@@ -1,0 +1,12 @@
+{
+  "name": "@local/dsh-workbench-update",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "在 DSH 运行期间协调 AI一人公司插件的已验证更新。",
+  "exports": { ".": "./dist/index.mjs" },
+  "files": ["dist/*", "cordis.patch.yml", "README.md", "LICENSE"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "scripts": { "build": "node build.mjs" }
+}

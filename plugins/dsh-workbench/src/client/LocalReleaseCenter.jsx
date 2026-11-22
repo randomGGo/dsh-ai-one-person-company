@@ -1,0 +1,482 @@
+import React, { useEffect, useRef, useState } from 'react';
+import pluginPackage from '../../package.json';
+import releaseNotes from '../release/current.json';
+import { ReleasePackageEvidence } from './ReleasePackageEvidence.jsx';
+import { LiveUpdateControls } from './LiveUpdateControls.jsx';
+import { RELEASE_REPOSITORY } from '../shared/release-source.mjs';
+import './release-center.css';
+
+const builtAt = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBENCH_BUILT_AT__;
+const readStateKey = 'ai-workbench.release.read.v1';
+const UPDATE_POLL_INTERVAL = 750;
+const UPDATE_POLL_LIMIT = 40;
+const WORKING_UPDATE_STATUSES = new Set(['checking', 'importing', 'changing-channel']);
+const BLOCKING_UPDATE_STATUSES = new Set([...WORKING_UPDATE_STATUSES, 'closing', 'closed']);
+const UPDATE_OPERATION_MESSAGES = {
+  idle: '更新器空闲。',
+  checking: '后台更新检查进行中。',
+  importing: '正在导入并校验离线更新包。',
+  'changing-channel': '正在切换更新渠道。',
+  closing: '更新器正在停止；更新操作已禁用。',
+  closed: '更新器已关闭；更新操作不可用。',
+};
+
+function savedReadRelease() {
+  try { return window.localStorage.getItem(readStateKey); } catch { return null; }
+}
+
+function runtimeMode(adapter, preview) {
+  if (adapter?.sharedBridge === true) return 'dsh-shared';
+  if (adapter?.persistentPreview === true) return 'local-persistent-preview';
+  if (preview) return 'synthetic-preview';
+  return 'dsh-host';
+}
+
+function diagnosticHost(updateState) {
+  const { currentVersion, runningBuildTime } = updateState ?? {};
+  const version = typeof currentVersion === 'string' && currentVersion.length <= 80
+    && /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(currentVersion) ? currentVersion : null;
+  const time = typeof runningBuildTime === 'string' && runningBuildTime.length === 24 ? Date.parse(runningBuildTime) : NaN;
+  const buildTime = Number.isFinite(time) && new Date(time).toISOString() === runningBuildTime ? runningBuildTime : null;
+  return version || buildTime ? { version, buildTime } : null;
+}
+
+export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability }) {
+  const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
+  const [readReleaseId, setReadReleaseId] = useState(savedReadRelease);
+  const [noticeOpen, setNoticeOpen] = useState(() => savedReadRelease() !== releaseId);
+  const [diagnosticMessage, setDiagnosticMessage] = useState('');
+  const diagnosticDetails = useRef(null);
+  const [updateState, setUpdateState] = useState(null);
+  const [updateStateAdapter, setUpdateStateAdapter] = useState(adapter);
+  const [updateMessage, setUpdateMessage] = useState('');
+  const [updateReadMessage, setUpdateReadMessage] = useState('');
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateStateRefreshing, setUpdateStateRefreshing] = useState(false);
+  const [updateStateLoading, setUpdateStateLoading] = useState(() => active && typeof adapter?.getUpdateState === 'function');
+  const [pendingUpdateOperation, setPendingUpdateOperation] = useState(null);
+  const [updatePollRevision, setUpdatePollRevision] = useState(0);
+  const updateGeneration = useRef(0);
+  const updateReadSequence = useRef(0);
+  const updateStateRefreshRef = useRef(null);
+  const adapterRef = useRef(adapter);
+  const activeRef = useRef(active);
+  adapterRef.current = adapter;
+  activeRef.current = active;
+  const updateAvailable = typeof adapter?.getUpdateState === 'function';
+  const visibleUpdateState = updateStateAdapter === adapter ? updateState : null;
+  const observedOperation = visibleUpdateState?.operationStatus;
+  const staged = visibleUpdateState?.staged;
+  const stagedDsh = staged?.receipt?.dshCompatibility;
+  const incompatibleDsh = stagedDsh && visibleUpdateState?.dshCompatibility && stagedDsh !== visibleUpdateState.dshCompatibility;
+  const liveCandidate = staged?.status === 'pending-safe-install' && visibleUpdateState.stagedVersionRelation === 'newer'
+    && staged.channel === visibleUpdateState.channel && stagedDsh && stagedDsh === visibleUpdateState.dshCompatibility
+    && staged.sourceVerification === 'github-release-metadata-and-asset-digest' && staged.receipt?.reviewedRecovery === true
+    && /^sha256:[a-f0-9]{64}$/.test(staged.archiveDigest ?? '') ? staged : null;
+  const hostBuildMismatch = builtAt && visibleUpdateState?.runningBuildTime && builtAt !== visibleUpdateState.runningBuildTime;
+  const updateOperation = observedOperation === 'closing' || observedOperation === 'closed'
+    ? observedOperation : updateBusy && pendingUpdateOperation ? pendingUpdateOperation : observedOperation;
+  const updateOperationBlocksActions = BLOCKING_UPDATE_STATUSES.has(observedOperation)
+    || updateStateLoading || updateStateAdapter !== adapter;
+  const updateControlsDisabled = updateBusy || updateOperationBlocksActions;
+  const checkStart = visibleUpdateState?.lastCheckAt;
+  const checkStartBasis = visibleUpdateState?.lastCheckAtBasis;
+  const parsedCheckStart = typeof checkStart === 'string' ? Date.parse(checkStart) : NaN;
+  const checkStartLabel = Number.isFinite(parsedCheckStart) && checkStartBasis === 'attempt-start'
+    ? `${observedOperation === 'checking' ? '本次' : '最近一次'}检查尝试开始于 ${new Date(parsedCheckStart).toLocaleString()}。`
+    : Number.isFinite(parsedCheckStart)
+      ? `最近记录的检查时间：${new Date(parsedCheckStart).toLocaleString()}（起点口径未提供）。`
+    : observedOperation === 'checking' ? '检查进行中；未提供尝试开始时点。'
+      : '尚未提供检查尝试开始时点。';
+  const isRead = readReleaseId === releaseId;
+  const diagnostic = {
+    schemaVersion: 1,
+    app: { version: pluginPackage.version, buildTime: builtAt },
+    host: diagnosticHost(visibleUpdateState),
+    dshCompatibility: releaseNotes.dshCompatibility,
+    runtimeMode: runtimeMode(adapter, preview),
+    availableFeatures: { archiveWorkspace: archiveWorkspaceCapability === true },
+  };
+  const diagnosticText = JSON.stringify(diagnostic, null, 2);
+  const acceptUpdateState = (requestAdapter, value) => {
+    setUpdateState(value);
+    setUpdateStateAdapter(requestAdapter);
+    setUpdateStateLoading(false);
+  };
+
+  useEffect(() => {
+    const generation = ++updateGeneration.current;
+    const requestSequence = ++updateReadSequence.current;
+    let current = true;
+    const isCurrent = () => current && activeRef.current && generation === updateGeneration.current && adapterRef.current === adapter;
+    const adapterChanged = updateStateAdapter !== adapter;
+    if (adapterChanged) {
+      setUpdateState(null);
+      setUpdateStateAdapter(adapter);
+      setUpdateBusy(false);
+      setPendingUpdateOperation(null);
+    }
+    updateStateRefreshRef.current = null;
+    setUpdateStateRefreshing(false);
+    if (!active) {
+      setUpdateStateLoading(false);
+      return () => {
+        current = false;
+        if (generation === updateGeneration.current) updateGeneration.current += 1;
+      };
+    }
+    if (!updateAvailable) {
+      setUpdateStateLoading(false);
+      return () => {
+        current = false;
+        if (generation === updateGeneration.current) updateGeneration.current += 1;
+      };
+    }
+    if (adapterChanged) setUpdateMessage('');
+    setUpdateStateLoading(true);
+    adapter.getUpdateState().then((value) => {
+      if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
+      acceptUpdateState(adapter, value);
+      setUpdateBusy(false);
+      setPendingUpdateOperation(null);
+      setUpdateReadMessage('');
+      if (value?.message) setUpdateMessage(value.message);
+    }).catch((error) => {
+      if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
+      setUpdateStateLoading(false);
+      setUpdateBusy(false);
+      setPendingUpdateOperation(null);
+      setUpdateMessage(error?.message ?? '无法读取更新状态。');
+    });
+    return () => {
+      current = false;
+      if (generation === updateGeneration.current) updateGeneration.current += 1;
+    };
+  }, [adapter, active, updateAvailable]);
+
+  useEffect(() => {
+    const requestAdapter = adapter;
+    const operationStatus = visibleUpdateState?.operationStatus;
+    if (!active || !updateAvailable || !WORKING_UPDATE_STATUSES.has(operationStatus)) return undefined;
+    let live = true;
+    let timer;
+    let refreshCount = 0;
+    const generation = updateGeneration.current;
+    const isCurrent = () => live && activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
+    const refresh = async () => {
+      const requestSequence = ++updateReadSequence.current;
+      try {
+        const current = await requestAdapter.getUpdateState();
+        if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
+        acceptUpdateState(requestAdapter, current);
+        setUpdateReadMessage('');
+        if (current?.message) setUpdateMessage(current.message);
+        refreshCount += 1;
+        if (WORKING_UPDATE_STATUSES.has(current?.operationStatus) && refreshCount < UPDATE_POLL_LIMIT) {
+          timer = window.setTimeout(refresh, UPDATE_POLL_INTERVAL);
+        } else if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) {
+          setUpdateReadMessage('自动状态刷新已暂停；保留了最后读取状态。可手动刷新状态。');
+        }
+      } catch (error) {
+        if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
+        setUpdateStateLoading(false);
+        setUpdateReadMessage(`${error?.message ?? '无法读取更新状态。'} 已保留上次读取状态；可手动刷新状态。`);
+      }
+    };
+    timer = window.setTimeout(refresh, UPDATE_POLL_INTERVAL);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [adapter, active, updateAvailable, updatePollRevision, visibleUpdateState?.operationStatus]);
+
+  const refreshUpdateState = async () => {
+    const requestAdapter = adapter;
+    const generation = updateGeneration.current;
+    const isCurrent = () => activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
+    if (!active || !updateAvailable || updateStateRefreshRef.current) return;
+    const requestSequence = ++updateReadSequence.current;
+    const requestToken = {};
+    updateStateRefreshRef.current = requestToken;
+    setUpdateStateRefreshing(true);
+    setUpdateReadMessage('正在只读刷新更新状态…');
+    try {
+      const current = await requestAdapter.getUpdateState();
+      if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
+      acceptUpdateState(requestAdapter, current);
+      setUpdateReadMessage('');
+      if (current?.message) setUpdateMessage(current.message);
+      if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
+    } catch (error) {
+      if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
+      setUpdateStateLoading(false);
+      setUpdateReadMessage(`${error?.message ?? '无法读取更新状态。'} 已保留上次读取状态；可稍后重试。`);
+      if (WORKING_UPDATE_STATUSES.has(visibleUpdateState?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
+    } finally {
+      if (updateStateRefreshRef.current === requestToken) {
+        updateStateRefreshRef.current = null;
+        if (isCurrent()) {
+          setUpdateStateRefreshing(false);
+          if (requestSequence !== updateReadSequence.current) setUpdateReadMessage('');
+        }
+      }
+    }
+  };
+
+  const runUpdateAction = async (action, operationStatus) => {
+    const requestAdapter = adapter;
+    const generation = updateGeneration.current;
+    const isCurrent = () => activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
+    updateReadSequence.current += 1;
+    setUpdateBusy(true);
+    setPendingUpdateOperation(operationStatus);
+    setUpdateMessage('');
+    try {
+      const value = await action();
+      if (!isCurrent()) return;
+      updateReadSequence.current += 1;
+      acceptUpdateState(requestAdapter, value);
+      setUpdateReadMessage('');
+      setUpdateMessage(value?.message ?? '更新状态已刷新。');
+      if (WORKING_UPDATE_STATUSES.has(value?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
+    } catch (error) {
+      if (!isCurrent()) return;
+      setUpdateMessage(error?.message ?? '更新操作失败。');
+      if (typeof requestAdapter?.getUpdateState === 'function') {
+        try {
+          const requestSequence = ++updateReadSequence.current;
+          const current = await requestAdapter.getUpdateState();
+          if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
+          acceptUpdateState(requestAdapter, current);
+          if (current?.message) setUpdateMessage(current.message);
+          if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
+        } catch { /* Keep the original action failure visible. */ }
+      }
+    } finally {
+      if (isCurrent()) {
+        setUpdateBusy(false);
+        setPendingUpdateOperation(null);
+      }
+    }
+  };
+
+  const selectUpdateFile = async (event) => {
+    const requestAdapter = adapter;
+    const generation = updateGeneration.current;
+    const isCurrent = () => activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.zip') || file.size < 1 || file.size > 32 * 1024 * 1024) {
+      setUpdateMessage('离线包必须是 ZIP 文件，且不超过 32 MiB。');
+      return;
+    }
+    setUpdateBusy(true);
+    updateReadSequence.current += 1;
+    setPendingUpdateOperation('importing');
+    setUpdateMessage('正在读取并校验离线包…');
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!isCurrent()) return;
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+      }
+      const result = await requestAdapter.importOfflineUpdatePackage({ fileName: file.name, bytesBase64: btoa(binary) });
+      if (!isCurrent()) return;
+      updateReadSequence.current += 1;
+      acceptUpdateState(requestAdapter, result);
+      setUpdateReadMessage('');
+      setUpdateMessage(result?.message ?? '离线包已完成校验。');
+      if (WORKING_UPDATE_STATUSES.has(result?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
+    } catch (error) {
+      if (!isCurrent()) return;
+      setUpdateMessage(error?.message ?? '离线包校验失败，暂存包未替换。');
+      try {
+        const requestSequence = ++updateReadSequence.current;
+        const current = await requestAdapter.getUpdateState();
+        if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
+        acceptUpdateState(requestAdapter, current);
+        if (current?.message) setUpdateMessage(current.message);
+        if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
+      } catch { /* Keep the original package failure visible. */ }
+    } finally {
+      if (isCurrent()) {
+        setUpdateBusy(false);
+        setPendingUpdateOperation(null);
+      }
+    }
+  };
+
+  const updateErrorText = (message) => ({
+    'update-no-public-release': '上次检查无法确认该 GitHub 发行源的版本。可重新检查。',
+    'update-release-source-unavailable': '当前 DSH 无法读取指定的 GitHub 发行源。仓库可能为私有，或链接已失效。',
+    'update-no-stable-release': '可以读取发行源，但 GitHub 未返回最新稳定版。',
+    'update-no-test-release': '可以读取发行源，最近的发行记录中没有测试版。',
+    'update-no-compatible-release-asset': '该渠道没有符合要求的更新包。',
+    'update-release-digest-missing': 'Release 未提供 SHA-256 文件摘要，已拒绝下载。',
+    'update-release-digest-mismatch': '下载包与 GitHub Release 的 SHA-256 不一致；原暂存包未更改。',
+    'update-release-origin-mismatch': 'GitHub Release 来源或标签与固定发行仓库不匹配。',
+    'update-release-metadata-mismatch': '下载包版本与 GitHub Release 标签不一致。',
+    'update-release-invalid': 'GitHub 返回的发行记录格式有误，请在发行页核对版本标签。',
+    'update-invalid-json': 'GitHub 返回了无法读取的发行信息。请稍后再检查。',
+    'update-release-asset-missing': '发行页缺少可用的更新 ZIP。请等待发布者补齐附件。',
+    'update-download-origin-mismatch': '下载跳转到了未经认可的地址，已停止更新。请联系发布者。',
+    'update-download-too-large': '发行信息或安装包超出大小上限，已停止更新。请联系发布者。',
+    'update-channel-mismatch': '发行版本与所选渠道不匹配。',
+    'update-manifest-invalid': '更新包版本清单无效或 DSH 兼容版本不匹配。',
+    'update-not-newer': '更新包版本不高于当前版本，未暂存。',
+    'update-zip-invalid': 'ZIP 包结构损坏或无效，原暂存包未更改。',
+    'update-zip-file-not-allowed': 'ZIP 包包含不在白名单中的文件路径。',
+    'update-zip-special-file': 'ZIP 包包含符号链接、特殊文件或加密内容。',
+    'update-zip-crc-mismatch': 'ZIP 文件 CRC 校验失败，原暂存包未更改。',
+    'update-zip-entry-too-large': 'ZIP 中有文件超过大小上限。',
+    'update-zip-total-too-large': 'ZIP 解压后的总大小超过上限。',
+    'update-package-files-incomplete': '更新包文件清单不完整或含有额外文件。',
+    'update-provenance-mismatch': '构建来源记录与包版本不一致。',
+    'update-stage-path-invalid': '更新暂存目录路径不安全，已拒绝写入。',
+    'update-version-already-staged': '相同版本已暂存，现有包保持不变。',
+    'update-stage-repair-failed': '暂存包修复未完成，可再次检查更新。',
+    'update-stage-repair-rollback-failed': '旧暂存包已保留，未能恢复到原位置。请重新检查更新。',
+    'update-http-403': 'GitHub 拒绝访问。请确认能打开公开发行页，或稍后再试。',
+    'update-http-404': '待下载的发行附件已移除或暂不可用。请重新检查更新。',
+    'update-http-429': 'GitHub API 请求次数已达上限，请稍后重试。',
+    'update-http-500': 'GitHub 服务暂时不可用，请稍后重试。',
+    'update-network-timeout': '连接 GitHub 或下载超时。请检查网络后重试。',
+    'update-network-unavailable': '无法连接 GitHub 或下载中断。请检查网络后重试。',
+    'update-operation-failed': '更新检查或暂存未完成。请重新检查，若重复失败可查看本机诊断。',
+    'update-operation-cancelled': '本次更新操作已取消；未进入安装。',
+    'update-zip-reader-unavailable': '当前 Host 缺少 ZIP 读取能力，无法导入。',
+    'update-offline-file-invalid': '所选离线文件格式无效。',
+    'update-operation-in-progress': '已有更新校验正在进行。',
+    'update-updater-closed': '更新器已关闭，本次无法检查或导入。',
+  })[message] ?? (message?.startsWith('update-http-') ? `GitHub 请求失败（${message.slice('update-http-'.length)}）。` : message);
+  const rawUpdateMessage = updateMessage || visibleUpdateState?.message || '';
+  const shownUpdateMessage = rawUpdateMessage.startsWith('update-asset-integrity-failed:')
+    ? '包内文件的大小或指纹与清单不符，原暂存包未更改。'
+    : updateErrorText(rawUpdateMessage);
+  const rejection = rawUpdateMessage === 'update-manifest-invalid' ? visibleUpdateState?.lastRejection : null;
+
+  const markRead = () => {
+    try { window.localStorage.setItem(readStateKey, releaseId); } catch { /* Read state is a convenience and remains available for this session. */ }
+    setReadReleaseId(releaseId);
+    setNoticeOpen(false);
+  };
+  const copyDiagnostic = async () => {
+    try {
+      await navigator.clipboard.writeText(diagnosticText);
+      setDiagnosticMessage('诊断信息已复制到剪贴板；内容仅在本机生成，没有自动发送。');
+    } catch {
+      if (diagnosticDetails.current) diagnosticDetails.current.open = true;
+      setDiagnosticMessage('复制失败。可从预览中手动复制，或下载 JSON。');
+    }
+  };
+  const downloadDiagnostic = () => {
+    const url = URL.createObjectURL(new Blob([diagnosticText], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ai-workbench-diagnostic.json';
+    link.click();
+    URL.revokeObjectURL(url);
+    setDiagnosticMessage('诊断文件已下载到本机；没有自动发送。');
+  };
+
+  return <section className="release-center wb-ui-surface" aria-label="版本与更新">
+    <header className="release-center-heading">
+      <div><span className="release-channel">本机内部构建</span><h2>版本与更新</h2><p>当前包信息、更新说明与本机诊断工具。</p></div>
+      <div className="release-version" aria-label="当前客户端版本"><b>客户端版本 {pluginPackage.version}</b><span>构建时间：{builtAt ?? '当前构建未提供时间'}</span><span>要求 DSH {releaseNotes.dshCompatibility}</span></div>
+    </header>
+
+    <section className="release-notice" aria-label="当前更新说明">
+      <div className="release-notice-top"><div><h3>{releaseNotes.title}</h3><span className={`release-read-state${isRead ? ' is-read' : ''}`}>{isRead ? '已读' : '未读'}</span></div>
+        {noticeOpen ? <button className="button" type="button" onClick={markRead}>标记已读并收起</button> : <button className="button" type="button" onClick={() => setNoticeOpen(true)}>查看更新</button>}
+      </div>
+      {noticeOpen && <div className="release-notice-body">
+        <p className="release-internal-note">此为随包提供的版本说明。版本取自实际插件包，构建时间取自本次客户端构建；更新检查仅连接固定 GitHub Releases 仓库，并且不会自动替换运行中的插件。</p>
+        <h4>本次变更</h4><ul>{releaseNotes.changes.map((item) => <li key={item}>{item}</li>)}</ul>
+        <h4>已知限制</h4><ul>{releaseNotes.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
+        <div className="release-guides">
+          <details><summary>安装指引</summary><ol>{releaseNotes.installSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
+          <details><summary>回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
+        </div>
+      </div>}
+    </section>
+
+    <section className="release-update" aria-label="插件更新">
+      <div className="release-update-heading"><div><h3>插件更新</h3><p>固定检查 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases；启动时每天最多检查一次。</p></div>
+        {updateAvailable && <label className="release-channel-select">更新渠道
+          <select aria-label="更新渠道" value={visibleUpdateState?.channel ?? 'stable'} disabled={updateControlsDisabled}
+            onChange={(event) => runUpdateAction(() => adapter.setUpdateChannel({ channel: event.target.value }), 'changing-channel')}>
+            <option value="stable">稳定版（默认）</option><option value="test">测试版（主动选择）</option>
+          </select>
+        </label>}
+      </div>
+      {updateAvailable ? <>
+        {visibleUpdateState?.currentVersion && <p>运行中的 Host · 当前版本 {visibleUpdateState.currentVersion} · 要求 DSH {visibleUpdateState.dshCompatibility ?? '未记录'}
+          {visibleUpdateState.runningBuildTime ? ` · 构建于 ${visibleUpdateState.runningBuildTime}` : ''}</p>}
+        {hostBuildMismatch && <p role="alert">客户端与 Host 的构建时间不同。更新应用完成后，可刷新页面再核对版本。</p>}
+        <p className="release-update-status" role="status">{UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。')} {checkStartLabel}</p>
+        {visibleUpdateState?.latest && <p>最近读取的发行版本 {visibleUpdateState.latest.version}（{channelLabel(visibleUpdateState.latest.channel)}）</p>}
+        {staged && <div className="release-update-stage" role="status">
+          <b>暂存记录 {staged.version}（{channelLabel(staged.channel)}）</b>
+          {stagedDsh && <span>包要求 DSH {stagedDsh}{incompatibleDsh ? `，当前更新器要求 DSH ${visibleUpdateState.dshCompatibility}。此包与当前 DSH 要求不匹配。` : ''}</span>}
+          <span>{staged.sourceVerification === 'github-release-metadata-and-asset-digest'
+            ? '在线获取时已比对固定 GitHub Release 与附件 SHA-256。'
+            : ['local-cached-release-digest-match-not-reauthenticated', 'previous-github-api-release-digest-match'].includes(staged.sourceVerification)
+              ? '离线 ZIP 通过包内校验，摘要匹配缓存记录，发行来源待核对。'
+              : staged.sourceVerification === 'unsigned-source-claim-only' ? '离线 ZIP 通过包内校验，发行来源待核对。' : '旧记录未提供可确认的发行来源。'}</span>
+          <span>{stagedUsage(staged, visibleUpdateState)}</span>
+        </div>}
+        <div className="release-update-actions">
+          <button className="button" type="button" disabled={updateControlsDisabled} onClick={() => runUpdateAction(() => adapter.checkForUpdates(), 'checking')}>立即检查并下载</button>
+          <button className="button" type="button" disabled={updateStateRefreshing} onClick={refreshUpdateState}>{updateStateRefreshing ? '正在刷新状态…' : '刷新状态'}</button>
+          <label className={`button release-update-import${updateControlsDisabled ? ' is-disabled' : ''}`}>导入离线 ZIP
+            <input type="file" accept=".zip,application/zip" disabled={updateControlsDisabled} onChange={selectUpdateFile} />
+          </label>
+        </div>
+        {active && adapter.liveUpdate && <LiveUpdateControls connection={adapter.liveUpdate} candidate={liveCandidate}
+          clientBuildTime={builtAt} disabled={updateControlsDisabled} />}
+        {rejection?.reason === 'dsh-compatibility-mismatch' && <p role="alert">候选包 {rejection.packageVersion} 要求 DSH {rejection.packageDshCompatibility}，当前更新器校验 DSH {visibleUpdateState.dshCompatibility}。请选择兼容包，原暂存记录仍可查看。</p>}
+        {rejection?.reason === 'channel-mismatch' && <p role="alert">候选包属于{channelLabel(rejection.packageChannel)}，当前选择{channelLabel(visibleUpdateState.channel)}。可切换渠道后再导入。</p>}
+        {active && typeof adapter.getReleasePackageEvidence === 'function' && <ReleasePackageEvidence adapter={adapter} staged={staged} />}
+        <div className="release-guides"><details>
+          <summary>更新受阻与回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol>
+        </details></div>
+      </> : <p>当前运行模式没有更新 Host 接口，无法进行检查或导入。</p>}
+      {shownUpdateMessage && <p className="release-update-status" role="status">{shownUpdateMessage}</p>}
+      {updateReadMessage && <p className="release-update-status" role="status">{updateReadMessage}</p>}
+    </section>
+
+    <section className="release-support" aria-label="反馈与支持指引">
+      <h3>反馈与支持</h3><p>向维护者说明问题类别、复现步骤、预期及实际结果。可从下方「本机诊断」复制或下载脱敏信息，核对后自行提供。</p>
+    </section>
+
+    <section className="release-diagnostic" aria-label="本机诊断信息">
+      <div className="release-diagnostic-heading"><div><h3>本机诊断</h3><p>包括客户端、最近读回的 Host 版本与构建时间，以及运行模式和档案功能开关。</p></div><div className="release-diagnostic-actions"><button className="button" type="button" onClick={copyDiagnostic}>复制诊断</button><button className="button" type="button" onClick={downloadDiagnostic}>下载 JSON</button></div></div>
+      <details className="release-diagnostic-details" ref={diagnosticDetails}>
+        <summary>查看脱敏诊断预览</summary>
+        <pre className="release-diagnostic-preview" aria-label="脱敏诊断预览">{diagnosticText}</pre>
+      </details>
+      <p className="release-diagnostic-privacy">不会包含文件路径、账号、凭据、模型、目标内容、卡片或任务文本；不会自动上传或发送。</p>
+      {diagnosticMessage && <p className="release-diagnostic-status" role="status">{diagnosticMessage}</p>}
+    </section>
+  </section>;
+}
+
+function stagedUsage(staged, state) {
+  if (state.stagedVersionRelation === 'same' || staged.version === state.currentVersion) {
+    return '运行版本号与此暂存记录相同。可核对两者的构建清单。';
+  }
+  if (state.stagedVersionRelation === 'older') return '暂存包低于当前运行版本，仅保留供核对。';
+  if (staged.channel !== state.channel) return '暂存包所属渠道与当前选择不同。';
+  if (staged.sourceVerification !== 'github-release-metadata-and-asset-digest') return '当前仅保留离线暂存。';
+  if (state.stagedVersionRelation !== 'newer' || !staged.receipt?.dshCompatibility || !state.dshCompatibility) {
+    return '暂存包的当前安装条件待核对。';
+  }
+  if (staged.receipt.dshCompatibility !== state.dshCompatibility) return '暂存记录仍可用于核对来源和文件指纹。';
+  return staged.receipt.reviewedRecovery ? '可在安全启动时重新检查安装条件。' : '缺少与当前安装匹配的回退演练条件，需维护者核对。';
+}
+
+function channelLabel(channel) {
+  return channel === 'stable' ? '稳定版' : channel === 'test' ? '测试版' : '渠道待核对';
+}

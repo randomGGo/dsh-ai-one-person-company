@@ -1,0 +1,104 @@
+import { handoffsForCard } from './actions.mjs';
+import { describeTodoActivity, TODO_STATUSES } from './workspace-navigation.mjs';
+import { localDateKey } from '../shared/local-dates.mjs';
+
+const activeStatuses = new Set(['starting', 'running']);
+const interruptedStatuses = new Set(['interrupted']);
+
+export function groupCardsByLabel(cards) {
+  const groups = new Map();
+  for (const card of cards) {
+    const name = typeof card.groupName === 'string' ? card.groupName.trim() || null : null;
+    if (!groups.has(name)) groups.set(name, { name, cards: [] });
+    groups.get(name).cards.push(card);
+  }
+  return [...groups.values()];
+}
+
+export function groupCardsByProject(cards, agents, handoffs) {
+  const projects = new Map();
+  for (const card of cards) {
+    const name = typeof card.projectName === 'string' && card.projectName.trim() ? card.projectName : null;
+    const key = name === null ? null : `project:${name}`;
+    if (!projects.has(key)) projects.set(key, { key, name, cards: [], handoffs: [], counts: { executing: 0, followUp: 0, failed: 0, completed: 0, other: 0, unknown: 0 } });
+    projects.get(key).cards.push(card);
+  }
+  const cardProjects = new Map();
+  for (const project of projects.values()) {
+    for (const card of project.cards) cardProjects.set(card.id, project);
+  }
+  for (const handoff of handoffs) {
+    const project = cardProjects.get(handoff.cardId);
+    if (!project) continue;
+    project.handoffs.push(handoff);
+    const status = handoff.execution?.status;
+    if (activeStatuses.has(status)) project.counts.executing += 1;
+    else if (TODO_STATUSES.has(status)) project.counts.followUp += 1;
+    else if (status === 'failed') project.counts.failed += 1;
+    else if (status === 'completed') project.counts.completed += 1;
+    else if (status === 'cancelled') project.counts.other += 1;
+    else project.counts.unknown += 1;
+  }
+  const agentById = new Map(agents.map((agent) => [agent.id, agent]));
+  return [...projects.values()].map((project) => ({
+    ...project,
+    cards: project.cards.map((card) => {
+      const agent = card.responsibleAgentId ? agentById.get(card.responsibleAgentId) ?? null : null;
+      return { card, agent, agentState: !card.responsibleAgentId ? 'unassigned' : !agent ? 'missing' : agent.status !== 'enabled' ? 'disabled' : 'assigned' };
+    }),
+  }));
+}
+
+export function groupCardsByAgent(cards, agents, handoffs) {
+  const groups = agents.map((agent) => ({ agent, cards: [] }));
+  if (!cards.length) return groups;
+  const byAgent = new Map(groups.map((group) => [group.agent.id, group]));
+  const unassigned = { agent: null, cards: [] };
+  const handoffByCard = indexOverviewHandoffsByCard(handoffs);
+
+  for (const card of cards) {
+    const group = byAgent.get(card.responsibleAgentId) ?? unassigned;
+    group.cards.push({ card, handoff: handoffByCard.get(card.id) ?? null });
+  }
+
+  return [...groups, ...(unassigned.cards.length ? [unassigned] : [])];
+}
+
+export function indexOverviewHandoffsByCard(handoffs) {
+  const byCard = new Map();
+  for (const handoff of handoffs) {
+    if (!handoff.cardId) continue;
+    if (!byCard.has(handoff.cardId)) byCard.set(handoff.cardId, []);
+    byCard.get(handoff.cardId).push(handoff);
+  }
+
+  const representative = new Map();
+  for (const [cardId, rows] of byCard) {
+    const related = handoffsForCard(rows, cardId);
+    representative.set(cardId, related.find((item) => activeStatuses.has(item.execution?.status))
+      ?? related.find((item) => interruptedStatuses.has(item.execution?.status))
+      ?? related[0]);
+  }
+  return representative;
+}
+
+export function overviewMetric(card) {
+  return card.metrics.find((metric) => metric.value !== null && metric.value !== undefined) ?? card.metrics[0] ?? null;
+}
+
+export function overviewTaskTime(handoff) {
+  return handoff?.execution?.completedAt ?? handoff?.execution?.startedAt ?? handoff?.createdAt ?? null;
+}
+
+export function projectCycle(handoffs, progress, today, days) {
+  const start = new Date(`${today}T12:00:00`);
+  start.setDate(start.getDate() - days + 1);
+  const startDate = localDateKey(start.toString());
+  const inPeriod = (date) => date && date >= startDate && date <= today;
+  const activities = handoffs.map((handoff) => {
+    const recordedAt = describeTodoActivity(handoff).recentAt;
+    return { handoff, recordedAt, date: localDateKey(recordedAt) };
+  }).filter((item) => inPeriod(item.date))
+    .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || a.handoff.id.localeCompare(b.handoff.id));
+  return { startDate, activities, businessProgress: inPeriod(progress?.lastProgressDate) ? progress : null };
+}

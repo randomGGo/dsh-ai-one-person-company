@@ -1,0 +1,41 @@
+.task-memory-manifest {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.task-memory-manifest li,
+.task-memory-manifest p,
+.task-memory-manifest small,
+.task-memory-manifest b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.task-memory-manifest header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.task-memory-manifest li > b,
+.task-memory-manifest li > small,
+.task-memory-manifest .task-memory-digests > small {
+  display: block;
+}
+
+.task-memory-manifest .task-memory-earlier,
+.task-memory-manifest .task-memory-source {
+  margin-block: 0.5rem;
+}
+
+.task-memory-manifest .task-memory-source pre {
+  max-height: 15rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

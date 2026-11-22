@@ -1,0 +1,757 @@
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+it('reads only the workflow data needed by a child, existing plan, or new plan', async () => {
+  const { outputFiles } = await build({
+    stdin: { contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
+      const root = createRoot(document.getElementById('root'));
+      const calls = window.panelReads = [];
+      const child = { id: 'assigned-child', goal: '合成子任务', execution: { status: 'pending' } };
+      const card = { responsibleAgentId: 'executor', projectName: '合成项目' };
+      const assigned = [];
+      const reworkSteps = Array.from({ length: 12 }, (_, index) => ({ id: 'rework-step-' + index,
+        title: '合成返工步骤 ' + index, acceptance: '核对结果', status: index === 0 ? 'accepted' : 'planned', attempt: index === 0 ? 2 : 0 }));
+      const historicalRework = { receiptId: 'historical-rework', status: 'finished', expiresAt: 0, executorUsed: 1, reviewerUsed: 1,
+        additionalBudgets: { executorModelRequests: 1, reviewerModelRequests: 1, maxAdditionalDispatches: 2 }, tasks: [] };
+      const adapter = {
+        async getGoalWorkflow(id) {
+          calls.push(['workflow', id]);
+          if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
+          if (id === 'child') return { handoffId: id, status: 'child', parentHandoffId: 'parent', steps: [] };
+          if (id === 'parent') return { handoffId: id, status: 'active', steps: [] };
+          if (id === 'rework-batch' || id === 'rework-fallback') return { handoffId: id, status: 'active',
+            steps: id === 'rework-batch' ? reworkSteps : reworkSteps.slice(0, 2) };
+          if (['control-stale', 'control-parent'].includes(id)) return { handoffId: id, status: 'active', steps: [
+            { id: 'dispatch-step', title: '已派发的合成步骤', acceptance: '可核对', status: 'dispatched', attempt: 1, childHandoffId: child.id },
+          ] };
+          return null;
+        },
+        async getGoalWorkflowSuggestion(id) {
+          calls.push(['suggestion', id]);
+          if (id === 'template-slow') return new Promise(resolve => {
+            window.finishTemplateRead = () => resolve({ kind: 'software', steps: [], agentIds: [] });
+          });
+          if (id === 'template-unavailable') throw new Error('fixture template unavailable');
+          return { kind: 'software', steps: [], agentIds: [] };
+        },
+        async listAssignedTaskControls(id) {
+          calls.push(['controls', id]);
+          if (id === 'control-stale') return new Promise(resolve => {
+            window.finishStaleControlRead = () => resolve([
+              { controlId: 'stale-control', childHandoffId: child.id, status: 'authorized', expiresAt: Date.now() + 60_000 },
+            ]);
+          });
+          if (id !== 'control-parent') return [];
+          if (!window.finishInitialControlRead) return new Promise((_resolve, reject) => {
+            window.finishInitialControlRead = () => reject(new Error('fixture slow control read unavailable'));
+          });
+          if (!window.allowControlReads) throw new Error('fixture control read unavailable');
+          return [...assigned];
+        },
+        async previewAssignedTaskControl(input) { return { expiresAt: input.expiresAt, previewDigest: 'synthetic', choice: 'new' }; },
+        async issueAssignedTaskControl(input) {
+          calls.push(['issue', input.childHandoffId]);
+          assigned.push({ controlId: 'fixture-control', childHandoffId: input.childHandoffId, status: 'authorized', expiresAt: input.expiresAt });
+          window.allowControlReads = false;
+          throw new Error('fixture write reply lost');
+        },
+        async getRecoveredReviewReworkStates({ handoffId, stepIds }) {
+          calls.push(['rework-batch', handoffId, stepIds]);
+          if (handoffId === 'rework-fallback') return { states: [] };
+          return { states: stepIds.map(stepId => ({ stepId, receipt: stepId === 'rework-step-0' ? historicalRework : null })) };
+        },
+        async getRecoveredReviewReworkState({ handoffId, stepId }) {
+          calls.push(['rework-single', handoffId, stepId]);
+          return { receipt: stepId === 'rework-step-0' ? historicalRework : null };
+        },
+        ...Object.fromEntries(['previewRecoveredReviewRework', 'approveRecoveredReviewRework', 'reserveRecoveredReviewRework',
+          'previewRecoveredReviewReworkActivation', 'activateRecoveredReviewRework', 'revokeRecoveredReviewRework'].map(name =>
+          [name, async () => { throw new Error('unexpected rework mutation'); }])),
+      };
+      window.openWorkflow = id => root.render(<GoalWorkflowPanel adapter={adapter} handoff={{ id, snapshot: { card } }} agents={[]}
+        handoffs={[child]} workspaceBindingVersions={{}} />);
+    `, resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'), loader: 'jsx' },
+    bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.evaluate(() => window.openWorkflow('stale'));
+    await page.waitForFunction(() => typeof window.finishOldRead === 'function');
+    await page.evaluate(() => window.openWorkflow('child'));
+    await page.getByText(/这是工作流子任务/).waitFor();
+    await page.evaluate(() => window.finishOldRead());
+    await page.evaluate(() => window.openWorkflow('parent'));
+    await page.getByText('状态：进行中', { exact: true }).waitFor();
+    await page.evaluate(() => window.openWorkflow('template-slow'));
+    await page.waitForFunction(() => typeof window.finishTemplateRead === 'function');
+    const title = page.getByLabel('任务标题');
+    await title.fill('等待建议时填写的计划', { timeout: 3000 });
+    await page.evaluate(() => window.finishTemplateRead());
+    await page.getByRole('button', { name: '载入模板建议' }).waitFor();
+    expect(await page.getByRole('button', { name: '载入模板建议' }).isEnabled()).toBe(false);
+    expect(await title.inputValue()).toBe('等待建议时填写的计划');
+    await title.clear();
+    expect(await page.evaluate(() => window.panelReads)).toEqual([
+      ['workflow', 'stale'], ['workflow', 'child'], ['workflow', 'parent'],
+      ['workflow', 'template-slow'], ['suggestion', 'template-slow'],
+    ]);
+    await page.evaluate(() => window.openWorkflow('template-unavailable'));
+    await page.getByText('模板建议暂不可用，可以手动填写计划。').waitFor();
+    await page.getByLabel('任务标题').fill('手工计划');
+    await page.getByLabel('验收标准', { exact: true }).fill('有可核对的成果');
+    expect(await page.getByRole('button', { name: '保存工作流计划' }).isEnabled()).toBe(true);
+
+    await page.evaluate(() => window.openWorkflow('control-stale'));
+    await page.waitForFunction(() => typeof window.finishStaleControlRead === 'function');
+    await page.evaluate(() => window.openWorkflow('control-parent'));
+    await page.waitForFunction(() => typeof window.finishInitialControlRead === 'function');
+    await page.getByText('已派发的合成步骤', { exact: true }).waitFor({ timeout: 3000 });
+    expect(await page.getByRole('button', { name: '提交结果供复核' }).count()).toBe(1);
+    await page.getByText('员工在授权范围内启动此子任务', { exact: true }).click();
+    const retry = page.getByRole('button', { name: '重新读取授权记录' });
+    const preview = page.getByRole('button', { name: '预览本次授权' });
+    await page.getByText('正在核对授权记录…', { exact: true }).waitFor();
+    expect(await retry.isEnabled()).toBe(false);
+    expect(await preview.count()).toBe(0);
+    await page.evaluate(async () => {
+      window.finishStaleControlRead();
+      await new Promise(requestAnimationFrame);
+    });
+    expect(await page.getByText(/授权状态：待使用/).count()).toBe(0);
+    await page.evaluate(() => window.finishInitialControlRead());
+    await page.getByText('授权记录暂不可核对。', { exact: true }).waitFor();
+    await retry.waitFor();
+    expect(await preview.count()).toBe(0);
+    await page.evaluate(() => { window.allowControlReads = true; });
+    await retry.click();
+    await preview.click();
+    await page.getByRole('button', { name: '签发启动授权（不立即启动）' }).click();
+    await retry.waitFor();
+    expect(await preview.count()).toBe(0);
+    await page.evaluate(() => { window.allowControlReads = true; });
+    await retry.click();
+    await page.getByText(/授权状态：待使用/).waitFor();
+    expect(await preview.count()).toBe(0);
+    expect(await page.evaluate(() => window.panelReads.filter(([method]) => method === 'issue')))
+      .toEqual([['issue', 'assigned-child']]);
+
+    await page.evaluate(() => window.openWorkflow('rework-batch'));
+    const rework = page.getByRole('region', { name: '返工与复核：合成返工步骤 0' });
+    await rework.getByText('本轮已结束，请查看复核结论。结束不代表审核通过。', { exact: true }).waitFor();
+    const reworkReads = (id) => page.evaluate(id => window.panelReads.filter(([method, handoff]) => method.startsWith('rework-') && handoff === id), id);
+    const stepIds = Array.from({ length: 12 }, (_, index) => 'rework-step-' + index);
+    expect(await reworkReads('rework-batch')).toEqual([['rework-batch', 'rework-batch', stepIds]]);
+    await rework.getByRole('button', { name: '刷新返工状态' }).click();
+    await expect.poll(() => reworkReads('rework-batch')).toEqual([['rework-batch', 'rework-batch', stepIds], ['rework-single', 'rework-batch', stepIds[0]]]);
+
+    await page.evaluate(() => window.openWorkflow('rework-fallback'));
+    await rework.getByText('本轮已结束，请查看复核结论。结束不代表审核通过。', { exact: true }).waitFor();
+    await expect.poll(() => reworkReads('rework-fallback')).toEqual([['rework-batch', 'rework-fallback', stepIds.slice(0, 2)],
+      ['rework-single', 'rework-fallback', stepIds[0]], ['rework-single', 'rework-fallback', stepIds[1]]]);
+  } finally { await browser.close(); }
+}, 12_000);
+
+it('wraps long review criteria inside a narrow task sidebar and keeps the report reachable by keyboard', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { WorkflowReviewChecks } from './TaskDeliverablesPanel.jsx';
+        const digest = 'e'.repeat(64);
+        const check = { itemId: 'fixture', criterion: '核对合成配置包的初次交付、独立退回、一次修订和最终受测文件指纹。'.repeat(4),
+          status: 'pending_verification', method: 'run', fileVersion: 'f'.repeat(40), evidence: '原报告可回查',
+          runEvidence: { status: 'failed', reference: 'run-before.json', logDigest: digest } };
+        createRoot(document.getElementById('root')).render(<aside className="detail-panel wb-ui-surface" style={{ width: 320, boxSizing: 'border-box' }}>
+          <details className="handoff-row" open>
+            <summary><b>合成交付</b><span>执行者 · 2026-11-21</span><span className="status-pill">已完成</span></summary>
+            <div className="handoff-snapshot team-workflow-details">
+              <WorkflowReviewChecks review={{ resultDigest: digest, checks: [check] }} statusText={() => '待核验'}
+                onPreviewFile={async () => ({ status: 'verified', file: { status: 'verified', digest, preview: '首轮合成报告' } })} />
+            </div>
+          </details>
+        </aside>);
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'), loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent('<!doctype html><main class="workbench"><div id="root"></div></main>');
+    for (const file of ['workbench.css', 'interface.css']) {
+      await page.addStyleTag({ content: readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8') });
+    }
+    await page.addScriptTag({ content: outputFiles[0].text });
+    const criterion = page.locator('.workflow-review-results summary');
+    await criterion.press('Enter');
+    const preview = page.getByRole('button', { name: '在绑定工作区预览运行记录：run-before.json' });
+    await preview.press('Enter');
+    await page.getByText('当前日志与登记指纹一致。', { exact: true }).waitFor();
+    expect(await criterion.evaluate(summary => {
+      const bounds = summary.getBoundingClientRect();
+      const contents = document.createRange();
+      contents.selectNodeContents(summary);
+      return {
+        fits: [...contents.getClientRects()].every(rect => rect.right <= bounds.right + 1),
+        sidebarFits: summary.closest('aside').scrollWidth <= summary.closest('aside').clientWidth + 1,
+        handoffGrid: getComputedStyle(summary.closest('.handoff-row').firstElementChild).display === 'grid',
+      };
+    })).toEqual({ fits: true, sidebarFits: true, handoffGrid: true });
+  } finally { await browser.close(); }
+}, 12_000);
+
+it('opens the targeted delivery, recovers acceptance receipts and keeps older reports', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { Workbench } from './Workbench.jsx';
+
+        const agent = { id: 'fixture-agent', name: '合成执行者', status: 'enabled', projectName: '合成项目' };
+        const card = { id: 'fixture-card', title: '合成项目卡', projectName: agent.projectName, responsibleAgentId: agent.id, metrics: [] };
+        const acceptanceScenario = window.acceptanceScenario;
+        const task = { id: 'fixture-task', requestId: 'fixture-request', goal: '合成交付任务', cardId: card.id, agentId: agent.id,
+          createdAt: '2026-11-20T00:00:00.000Z', execution: { status: acceptanceScenario ? 'completed' : 'pending' },
+          snapshot: { version: 1, card, agent } };
+        const review = { decision: 'accept', reviewedAt: '2026-11-20T00:00:00.000Z', checks: [] };
+        const result = { summary: '合成交付结果' };
+        const attempt = { attempt: 3, resultDigest: 'a'.repeat(64), result, review };
+        const firstResult = '1'.repeat(64);
+        const reportDigest = 'b'.repeat(64);
+        const check = { itemId: 'fixture-check', criterion: '第 1 轮真实运行记录', status: 'pending_verification',
+          evidence: '已登记原始报告', method: 'run', fileVersion: 'f'.repeat(40),
+          runEvidence: { status: 'failed', reference: 'round-one.json', logDigest: reportDigest } };
+        const first = { attempt: 1, resultDigest: firstResult, status: 'rework', result: { summary: '第一轮成果' },
+          review: { attempt: 1, resultDigest: firstResult, decision: 'rework', checks: [], history: [
+            { attempt: 1, resultDigest: firstResult, decision: 'rework', checks: [check] },
+            { attempt: 1, resultDigest: '9'.repeat(64), decision: 'rework',
+              checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: 'mismatched.json' } }] },
+          ] } };
+        const second = { attempt: 2, resultDigest: '2'.repeat(64), status: 'rework',
+          result: { summary: '第二轮成果' }, review: { decision: 'rework', checks: [] } };
+        const reviewScenario = acceptanceScenario?.startsWith('review-');
+        const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
+        const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
+        const hasDeliveryFile = ['stale-file', 'unbound-file'].includes(acceptanceScenario);
+        const child = { ...task, id: 'fixture-child', goal: '合成交付文件' };
+        const reviewer = { ...agent, id: 'fixture-reviewer', name: '合成复核者' };
+        const reviewTask = { ...task, id: 'fixture-review-task', requestId: 'fixture-review-request', agentId: reviewer.id,
+          goal: '本轮合成复核任务', execution: { status: 'pending' }, snapshot: { ...task.snapshot, agent: reviewer } };
+        const reworkTask = { ...reviewTask, id: 'fixture-rework-task', goal: '回执绑定的合成返工复核',
+          agentId: acceptanceScenario === 'rework-link-mismatch' ? agent.id : reviewer.id };
+        const step = { id: 'fixture-step', title: '核对交付', acceptance: '记录回执', attempt: 3,
+          status: 'accepted', result, review, attempts: [first, second, attempt],
+          ...(hasDeliveryFile ? { childHandoffId: child.id, requiredFiles: ['delivery.txt'] } : {}) };
+        const another = { ...step, id: 'other-step', title: '核对另一份成果', attempt: 1,
+          attempts: [{ ...attempt, attempt: 1, resultDigest: 'c'.repeat(64) }] };
+        const isMultiple = acceptanceScenario === 'multiple';
+        const alreadyAccepted = { ...step, attempts: [first, second, { ...attempt,
+          deliveryAcceptance: { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: attempt.resultDigest, note: '其他窗口已接受' } }] };
+        const submitted = { ...step, status: 'submitted', assigneeId: agent.id, childHandoffId: child.id, review: null };
+        const rework = { ...step, status: 'rework', attempt: 2, assigneeId: agent.id, attempts: [first, second] };
+        const workflow = dispatchScenario ? { status: 'active', handoffId: task.id, steps: [rework] }
+          : reviewScenario ? { status: 'active', handoffId: task.id, steps: [submitted] } : { status: 'complete', handoffId: task.id,
+          steps: isMultiple ? [step, another] : [acceptanceScenario === 'already-accepted' ? alreadyAccepted : step] };
+        const pending = (reviewScenario || dispatchScenario ? [] : [step, ...(isMultiple ? [another] : [])]).map(item => ({
+          handoffId: task.id, stepId:item.id, stepTitle: item.title,
+          attempt: acceptanceScenario === 'changed' ? item.attempt - 1 : item.attempt,
+        }));
+        let savedWorkflow = workflow;
+        let writeCount = 0;
+        window.deliveryWrites = () => writeCount;
+        window.reviewWrites = [];
+        window.dispatchWrites = [];
+        window.reviewDetailReads = [];
+        window.fixture = { reads: 0, accepted: null, inspected: [], archives: [] };
+        window.workspaceReads = { overview: 0, full: 0, details: [], handoffs: [] };
+        const compact = window.useCompactTodo;
+        const tasks = hasDeliveryFile || reviewScenario ? [task, child] : [task];
+        const common = { cards: [card], agents: reviewScenario ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
+          pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
+          completedWorkflowHandoffIds: acceptanceScenario ? [] : [task.id],
+          taskHistoryBodyScopeCapability: compact };
+        const overviewHandoffs = tasks.map(({ id, cardId, agentId, goal, execution, createdAt }) =>
+          ({ id, cardId, agentId, goal, execution, createdAt,
+            snapshot: { card: { title: card.title, projectName: card.projectName }, agent: { name: agent.name } } }));
+        const adapter = {
+          ...(compact ? {
+            getWorkspaceOverview: async () => {
+              window.workspaceReads.overview++;
+              return { ...common, handoffs: [], overviewHandoffs };
+            },
+            getWorkspaceDetail: async () => { throw new Error('Unexpected full card history'); },
+            getWorkspaceTaskHistory: async (cardId, ids) => {
+              window.workspaceReads.details.push(cardId);
+              if (reviewScenario || reworkScenario) window.reviewDetailReads.push(ids);
+              if (acceptanceScenario === 'review-detail' && ids.includes(reviewTask.id) && !window.allowReviewReadback) throw new Error('fixture review detail unavailable');
+              if (acceptanceScenario === 'dispatch-detail' && ids.includes(child.id) && !window.allowDispatchReadback) throw new Error('fixture dispatch detail unavailable');
+              return { ...common, detailCardId: cardId, detailHandoffIds: ids, overviewHandoffs,
+                handoffs: (reworkScenario ? [...tasks, reworkTask] : tasks).filter(task => task.cardId === cardId && ids.includes(task.id)) };
+            },
+          } : {}),
+          ...(compact || reworkScenario ? {
+            getHandoff: async (id) => {
+              window.workspaceReads.handoffs.push(id);
+              if (reworkScenario && id === reworkTask.id) return reworkTask;
+              return tasks.find(task => task.id === id);
+            },
+          } : {}),
+          getWorkspace: async () => {
+            window.workspaceReads.full++;
+            return { ...common, handoffs: tasks };
+          },
+          listCardLinks: async () => ({ links: [] }),
+          ...(reworkScenario ? {
+            async getRecoveredReviewReworkState({ handoffId, stepId }) {
+              if (handoffId !== task.id || stepId !== step.id) return { receipt: null };
+              return { receipt: { receiptId: 'fixture-rework-receipt', status: 'finished', expiresAt: 0, executorUsed: 1, reviewerUsed: 1,
+                additionalBudgets: { executorModelRequests: 1, reviewerModelRequests: 1, maxAdditionalDispatches: 2 },
+                binding: { participants: { reviewer: { agentId: reviewer.id } } },
+                tasks: [{ handoffId: reworkTask.id, role: 'reviewer', status: 'completed' }] } };
+            },
+            ...Object.fromEntries(['previewRecoveredReviewRework', 'approveRecoveredReviewRework', 'reserveRecoveredReviewRework',
+              'previewRecoveredReviewReworkActivation', 'activateRecoveredReviewRework', 'revokeRecoveredReviewRework'].map(name =>
+              [name, async () => { (window.unexpectedReworkActions ??= []).push(name); throw new Error('unexpected rework mutation'); }])),
+          } : {}),
+          getGoalWorkflow: async (handoffId) => {
+            if (reworkScenario && handoffId === reworkTask.id) return null;
+            window.fixture.reads++;
+            if (acceptanceScenario === 'workflow-unbound' && window.fixture.reads === 1) {
+              return { ...workflow, handoffId: 'other-fixture-task' };
+            }
+            if (reviewScenario && window.reviewWrites.length) {
+              if (acceptanceScenario === 'review-unavailable' && !window.allowReviewReadback) throw new Error('fixture review readback unavailable');
+              return savedWorkflow;
+            }
+            if (dispatchScenario && window.dispatchWrites.length) {
+              if (acceptanceScenario === 'dispatch-unavailable' && !window.allowDispatchReadback) throw new Error('fixture dispatch readback unavailable');
+              return savedWorkflow ?? workflow;
+            }
+            if (acceptanceScenario && window.fixture.accepted) {
+              if (!hasDeliveryFile && window.fixture.reads === 2) throw new Error('fixture workflow reread unavailable');
+              return savedWorkflow;
+            }
+            if (acceptanceScenario?.startsWith('archive-') && window.fixture.archives.length) {
+              if (acceptanceScenario === 'archive-lost' && window.fixture.reads === 2) throw new Error('fixture archive reread unavailable');
+              return savedWorkflow;
+            }
+            if (window.fixture.accepted || window.fixture.archives.length) throw new Error('fixture workflow reread unavailable');
+            return workflow;
+          },
+          inspectGoalWorkflowDeliveryFile: async (input) => {
+            window.fixture.inspected.push(input);
+            if (input.file === 'delivery.txt') {
+              if (acceptanceScenario === 'unbound-file') return { status: 'unavailable', reason: 'workspace-binding-missing', file: null };
+              const revision = writeCount + 1;
+              return { status: 'verified', version: { revision },
+                file: { status: 'verified', digest: String(revision).repeat(64), preview: '合成交付文件 v' + revision } };
+            }
+            return { status: 'verified', file: { status: 'verified', digest: reportDigest, preview: '第一轮原始报告内容' } };
+          },
+          recordGoalWorkflowDeliveryAcceptance: async (input) => {
+            writeCount++;
+            window.fixture.accepted = input;
+            if (['lost-before-save', 'different-result'].includes(acceptanceScenario) && writeCount === 1) {
+              if (acceptanceScenario === 'different-result') {
+                const newer = { ...attempt, resultDigest: 'd'.repeat(64) };
+                savedWorkflow = { ...workflow, steps: [{ ...step, attempts: [first, second, newer] }] };
+              }
+              throw new Error('fixture request did not save');
+            }
+            if (hasDeliveryFile && writeCount === 1) throw new Error('goal-workflow-delivery-file-version-changed');
+            const deliveryAcceptance = { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: input.resultDigest, note: input.note,
+              ...(input.fileEvidence ? { fileEvidence: input.fileEvidence } : {}) };
+            savedWorkflow = { ...workflow, steps: [{ ...step, attempts: [first, second, { ...attempt, deliveryAcceptance }] }] };
+            if (acceptanceScenario === 'lost') throw new Error('fixture reply lost after saving');
+            if (acceptanceScenario === 'missing') return null;
+            return savedWorkflow;
+          },
+          updateGoalWorkflow: async (input) => {
+            if (input.action === 'dispatch') {
+              window.dispatchWrites.push(input);
+              if (acceptanceScenario === 'dispatch-not-saved') throw new Error('fixture dispatch not saved');
+              tasks.push(child);
+              const dispatched = { attempt: 3, assigneeId: agent.id, childHandoffId: child.id, status: 'dispatched' };
+              savedWorkflow = { ...workflow, steps: [{ ...rework, ...dispatched, attempts: [first, second, dispatched] }] };
+              if (acceptanceScenario === 'dispatch-lost' || acceptanceScenario === 'dispatch-unavailable') throw new Error('fixture lost dispatch reply');
+              return savedWorkflow;
+            }
+            if (input.action === 'assign-review') {
+              window.reviewWrites.push(input);
+              if (acceptanceScenario === 'review-stale') {
+                const next = { ...attempt, attempt: 4, resultDigest: 'd'.repeat(64) };
+                savedWorkflow = { ...workflow, steps: [{ ...submitted, attempt: 4, attempts: [first, second, attempt, next] }] };
+                throw new Error('goal-workflow-review-binding-changed');
+              }
+              tasks.push(reviewTask);
+              const reviewAssignment = { handoffId: reviewTask.id, reviewerAgentId: reviewer.id,
+                attempt: 3, reviewRound: 1, resultDigest: attempt.resultDigest, status: 'pending' };
+              savedWorkflow = { ...workflow, steps: [{ ...submitted, reviewAssignment }] };
+              if (acceptanceScenario === 'review-lost' || acceptanceScenario === 'review-unavailable') throw new Error('fixture lost reply after assignment');
+              return { ...savedWorkflow, reviewHandoffId: reviewTask.id };
+            }
+            window.fixture.archives.push(input);
+            const firstArchive = window.fixture.archives.length === 1;
+            if (acceptanceScenario === 'archive-unsent' && firstArchive) throw new Error('fixture archive did not save');
+            savedWorkflow = { ...savedWorkflow, status: 'archived', archivedAt: '2026-11-20T00:02:00.000Z' };
+            if (acceptanceScenario === 'archive-lost') throw new Error('fixture archive reply lost');
+            if (acceptanceScenario === 'archive-wrong-workflow') return { ...savedWorkflow, handoffId: 'other-fixture-task' };
+            return savedWorkflow;
+          },
+        };
+        createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview={!compact} />);
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    const openTodo = async (acceptanceScenario = null, width = 1200, compact = true) => {
+      const page = await browser.newPage({ viewport: { width, height: 800 } });
+      await page.setContent('<!doctype html><div id="root"></div>');
+      await page.evaluate(({ scenario, compact }) => {
+        window.acceptanceScenario = scenario;
+        window.useCompactTodo = compact;
+      }, { scenario: acceptanceScenario, compact });
+      await page.addScriptTag({ content: outputFiles[0].text });
+      await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+      if (/^(review|dispatch)-/.test(acceptanceScenario ?? '')) return page;
+      await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^等待处理/u }).click();
+      await page.getByRole('region', { name: '任务筛选结果' }).getByText('待用户终验', { exact: true }).waitFor();
+      expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1, details: [], handoffs: [] });
+      return page;
+    };
+    const openTask = async (acceptanceScenario = null, compact = true) => {
+      const page = await openTodo(acceptanceScenario, 1200, compact);
+      await page.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: '查看待终验任务', exact: true }).click();
+      await page.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
+      expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1,
+        details: compact ? ['fixture-card'] : [], handoffs: [] });
+      return page;
+    };
+    const page = await openTask();
+    const diagnostics = page.getByLabel('任务排查');
+    await diagnostics.locator('summary').first().click();
+    await diagnostics.getByText('各步骤的验收与返工轮次', { exact: true }).click();
+    await diagnostics.getByText('核对交付 · 已验收 · 第 3 次执行', { exact: true }).waitFor();
+    expect(await page.evaluate(() => window.fixture.reads)).toBe(1);
+    const historyTitle = page.getByText('派发与返工历史（3 次）', { exact: true });
+    await historyTitle.click();
+    const first = historyTitle.locator('..').locator('ol > li').first();
+    const reviews = first.getByText(/^此前复核：/u);
+    await reviews.nth(0).click();
+    await reviews.nth(0).locator('..').getByText('第 1 轮真实运行记录', { exact: true }).click();
+    await first.getByRole('button', { name: '在绑定工作区预览运行记录：round-one.json', exact: true }).click({ timeout: 3500 });
+    await first.getByText('第一轮原始报告内容', { exact: true }).waitFor();
+    await reviews.nth(1).click();
+    await reviews.nth(1).locator('..').getByText('第 1 轮真实运行记录', { exact: true }).click();
+    expect(await first.getByRole('button', { name: '在绑定工作区预览运行记录：mismatched.json', exact: true }).count()).toBe(0);
+    const delivery = page.getByLabel('交付详情');
+    await page.getByText('归档工作流', { exact: true }).click();
+    await page.getByText('归档后，以下步骤将无法补记用户终验。', { exact: true }).waitFor({ timeout: 3500 });
+    expect(await page.evaluate(() => window.fixture.archives)).toEqual([]);
+    await page.getByRole('button', { name: '查看终验：核对交付', exact: true }).click();
+    expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement)).toBe(true);
+    await delivery.getByLabel('交付小结（可选）').fill('保留本轮回执');
+    await delivery.getByRole('button', { name: '接受此版本' }).click();
+    await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
+    await page.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+    const todo = page.getByRole('region', { name: '任务筛选结果' });
+    await page.getByLabel('全部状态').selectOption('all');
+    await todo.locator('.todo-completed .workspace-task-row.is-completed').getByText('工作流已完成', { exact: true }).waitFor();
+    await page.getByLabel('全部状态').selectOption('followUp');
+    expect(await todo.getByText('合成交付任务', { exact: true }).count()).toBe(0);
+    expect(await page.evaluate(() => window.fixture)).toEqual({ reads: 1, accepted: {
+      handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64), note: '保留本轮回执',
+    }, inspected: [{
+      handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 1, resultDigest: '1'.repeat(64), file: 'round-one.json',
+      logDigest: 'b'.repeat(64),
+    }], archives: [] });
+    expect(await page.getByRole('button', { name: '仍要归档', exact: true }).count()).toBe(0);
+    await page.getByRole('button', { name: '归档工作流', exact: true }).click();
+    await page.getByText(/^状态：已归档/u).waitFor({ timeout: 4000 });
+    expect(await page.evaluate(() => window.fixture.archives)).toEqual([{ handoffId: 'fixture-task', action: 'archive' }]);
+    expect(await page.evaluate(() => window.fixture.reads)).toBe(1);
+    await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor();
+
+    const unboundWorkflow = await openTodo('workflow-unbound');
+    await unboundWorkflow.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: '查看待终验任务', exact: true }).click();
+    await unboundWorkflow.getByText(/^工作流读取失败：/).waitFor({ timeout: 3500 });
+    const unboundDiagnostics = unboundWorkflow.getByLabel('任务排查');
+    await unboundDiagnostics.locator('summary').first().click();
+    expect(await unboundDiagnostics.getByText('各步骤的验收与返工轮次').count()).toBe(0);
+    await unboundDiagnostics.getByRole('button', { name: '重读归属' }).click();
+    await unboundDiagnostics.getByText('各步骤的验收与返工轮次', { exact: true }).waitFor();
+    await unboundWorkflow.getByRole('region', { name: '目标工作流' }).getByText('状态：已完成', { exact: true }).waitFor();
+    expect(await unboundWorkflow.evaluate(() => window.fixture.reads)).toBe(2);
+    await unboundDiagnostics.getByRole('button', { name: '重读归属' }).click();
+    await unboundDiagnostics.getByText('各步骤的验收与返工轮次', { exact: true }).waitFor();
+    expect(await unboundWorkflow.evaluate(() => window.fixture.reads)).toBe(3);
+    await unboundWorkflow.close();
+
+    const skip = await openTask(null, false);
+    await skip.getByText('归档工作流', { exact: true }).click();
+    await skip.getByRole('button', { name: '仍要归档', exact: true }).click();
+    await skip.getByText(/^状态：已归档/u).waitFor({ timeout: 4000 });
+    await skip.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+    expect(await skip.evaluate(() => ({ accepted: window.fixture.accepted, archives: window.fixture.archives }))).toEqual({
+      accepted: null,
+      archives: [{ handoffId: 'fixture-task', action: 'archive' }],
+    });
+    for (const scenario of ['archive-lost', 'archive-unsent', 'archive-wrong-workflow']) {
+      const recovery = await openTask(scenario);
+      const flow = recovery.getByRole('region', { name: '目标工作流' });
+      await flow.getByText('归档工作流', { exact: true }).click();
+      await flow.getByRole('button', { name: '仍要归档', exact: true }).click();
+      const recheck = flow.getByRole('button', { name: '核对归档状态', exact: true });
+      await recheck.waitFor({ timeout: 2500 });
+      expect(await flow.getByRole('button', { name: '仍要归档', exact: true }).count()).toBe(0);
+      expect(await flow.getByRole('button', { name: '接受此版本', exact: true }).count()).toBe(0);
+      await recheck.click();
+      if (scenario === 'archive-lost') {
+        await flow.getByText('当前归档状态读取失败，请重试。', { exact: true }).waitFor();
+        expect(await recovery.evaluate(() => window.fixture.archives.length)).toBe(1);
+        await recheck.click();
+      }
+      if (scenario === 'archive-unsent') {
+        await flow.getByText('状态：已完成', { exact: true }).waitFor();
+        await recheck.waitFor({ state: 'hidden' });
+        expect(await recovery.evaluate(() => window.fixture.archives.length)).toBe(1);
+        await flow.getByText('归档工作流', { exact: true }).click();
+        await flow.getByRole('button', { name: '仍要归档', exact: true }).click();
+      }
+      await flow.getByText(/^状态：已归档/u).waitFor();
+      await recovery.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+      expect(await recovery.evaluate(() => window.fixture.archives.length)).toBe(scenario === 'archive-unsent' ? 2 : 1);
+      await recovery.close();
+    }
+
+    for (const scenario of ['lost', 'missing']) {
+      const recovery = await openTask(scenario);
+      const result = recovery.getByLabel('交付详情');
+      await result.getByLabel('交付小结（可选）').fill('回查已保存的终验');
+      await result.getByRole('button', { name: '接受此版本' }).click();
+      await result.getByText('终验保存结果待核对，请先读取当前成果。', { exact: true }).waitFor({ timeout: 3000 });
+      expect(await result.getByRole('button', { name: '接受此版本' }).isDisabled()).toBe(true);
+      const recheck = result.getByRole('button', { name: '打开当前成果' });
+      await recheck.click();
+      await result.getByText('当前成果读取失败，请重试。', { exact: true }).waitFor();
+      expect(await result.getByRole('button', { name: '接受此版本' }).isDisabled()).toBe(true);
+      await recheck.click();
+      await result.getByText('交付小结 · 回查已保存的终验', { exact: true }).waitFor();
+      await recovery.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+      expect(await recovery.evaluate(() => ({ writes: window.deliveryWrites(), reads: window.fixture.reads }))).toEqual({ writes: 1, reads: 3 });
+      await recovery.close();
+    }
+    const unsaved = await openTask('lost-before-save');
+    const unsavedDelivery = unsaved.getByLabel('交付详情');
+    const draftNote = unsavedDelivery.getByLabel('交付小结（可选）');
+    const acceptUnsaved = unsavedDelivery.getByRole('button', { name: '接受此版本' });
+    const readUnsaved = unsavedDelivery.getByRole('button', { name: '打开当前成果' });
+    await draftNote.fill('人工核对后保留的终验小结');
+    await acceptUnsaved.click();
+    await readUnsaved.click();
+    await unsavedDelivery.getByText('当前成果读取失败，请重试。', { exact: true }).waitFor();
+    expect(await acceptUnsaved.isDisabled()).toBe(true);
+    await readUnsaved.click();
+    await unsavedDelivery.getByText('确认接受本轮交付', { exact: true }).click();
+    expect(await draftNote.inputValue()).toBe('人工核对后保留的终验小结');
+    expect(await unsaved.evaluate(() => window.deliveryWrites())).toBe(1);
+    await acceptUnsaved.click();
+    await unsavedDelivery.getByText('交付小结 · 人工核对后保留的终验小结', { exact: true }).waitFor();
+    expect(await unsaved.evaluate(() => window.deliveryWrites())).toBe(2);
+    await unsaved.close();
+
+    const different = await openTask('different-result');
+    const differentDelivery = different.getByLabel('交付详情');
+    const differentNote = differentDelivery.getByLabel('交付小结（可选）');
+    const readDifferent = differentDelivery.getByRole('button', { name: '打开当前成果' });
+    await differentNote.fill('只属于旧成果的小结');
+    await differentDelivery.getByRole('button', { name: '接受此版本' }).click();
+    await readDifferent.click();
+    await differentDelivery.getByText('当前成果读取失败，请重试。', { exact: true }).waitFor();
+    await readDifferent.click();
+    await differentDelivery.getByText('确认接受本轮交付', { exact: true }).click();
+    expect(await differentNote.inputValue()).toBe('');
+    expect(await different.evaluate(() => window.deliveryWrites())).toBe(1);
+    await different.close();
+
+    const unbound = await openTask('unbound-file');
+    const unboundDelivery = unbound.getByLabel('交付详情');
+    await unboundDelivery.getByRole('button', { name: '预览此文件：delivery.txt' }).click();
+    await unboundDelivery.getByRole('status').filter({ hasText: '执行任务未登记独立 Git 工作区' }).waitFor({ timeout: 3000 });
+    expect(await unboundDelivery.getByRole('button', { name: '接受此版本' }).isDisabled()).toBe(true);
+    expect(await unbound.evaluate(() => window.deliveryWrites())).toBe(0);
+    await unbound.close();
+
+    const stale = await openTask('stale-file');
+    const deliveryFile = stale.getByLabel('交付详情');
+    const previewFile = deliveryFile.getByRole('button', { name: '预览此文件：delivery.txt' });
+    const acceptFile = deliveryFile.getByRole('button', { name: '接受此版本' });
+    await previewFile.click();
+    await acceptFile.click();
+    await deliveryFile.getByRole('button', { name: '打开当前成果' }).click();
+    await deliveryFile.getByText('确认接受本轮交付', { exact: true }).click();
+    expect(await acceptFile.isDisabled()).toBe(true);
+    expect(await deliveryFile.getByText('合成交付文件 v1', { exact: true }).count()).toBe(0);
+    await previewFile.click();
+    await deliveryFile.getByText('合成交付文件 v2', { exact: true }).waitFor();
+    await acceptFile.click();
+    await deliveryFile.getByText('已确认第 3 轮交付', { exact: false }).waitFor();
+    await deliveryFile.getByText('本次预览与终验时的文件指纹一致。', { exact: true }).waitFor();
+    await previewFile.click();
+    await deliveryFile.getByText('合成交付文件 v3', { exact: true }).waitFor();
+    const mismatch = deliveryFile.getByRole('status').filter({ hasText: '本次预览与终验时的文件指纹不同。' });
+    await mismatch.getByText('2'.repeat(64), { exact: true }).waitFor();
+    await deliveryFile.getByText('已确认第 3 轮交付', { exact: false }).waitFor();
+    expect(await stale.evaluate(() => ({ writes: window.deliveryWrites(), reads: window.fixture.reads,
+      acceptedFiles: window.fixture.accepted.fileEvidence }))).toEqual({
+      writes: 2, reads: 2, acceptedFiles: { revision: 2, files: [{ path: 'delivery.txt', digest: '2'.repeat(64) }] },
+    });
+    await stale.close();
+
+    const multiple = await openTodo('multiple', 390);
+    const waiting = multiple.getByRole('region', { name: '任务筛选结果' });
+    await waiting.getByText('2 个步骤待终验', { exact: true }).waitFor();
+    await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).click();
+    await multiple.locator('#workflow-delivery-acceptance-other-step[open] summary:focus').waitFor();
+    expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
+    const firstDecision = multiple.getByRole('region', { name: '需要你决定' }).locator('article').filter({ hasText: '核对交付' });
+    await firstDecision.getByRole('button', { name: '查看待终验任务', exact: true }).click();
+    await multiple.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
+    expect(await multiple.locator('#workflow-delivery-acceptance-other-step[open]').count()).toBe(0);
+    expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 2, writes: 0 });
+    await multiple.close();
+
+    for (const scenario of ['changed', 'already-accepted']) {
+      const current = await openTodo(scenario);
+      await current.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: '查看待终验任务', exact: true }).click();
+      if (scenario === 'changed') {
+        await current.getByRole('region', { name: '目标工作流' }).getByText('该待终验步骤或轮次已变化，请核对当前工作流。', { exact: true }).waitFor();
+        expect(await current.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
+      } else {
+        await current.locator('#workflow-delivery-acceptance-fixture-step:focus').getByText('交付小结 · 其他窗口已接受', { exact: true }).waitFor();
+        await current.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+      }
+      expect(await current.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 1, writes: 0 });
+      await current.close();
+    }
+    for (const [scenario, message] of [
+      ['review-direct', '已创建独立复核任务'], ['review-lost', '已核对本轮独立复核任务'],
+      ['review-stale', '交付轮次或成果已变化。请核对当前轮次再创建独立复核。'],
+      ['review-unavailable', '独立复核任务创建结果暂未确认。请使用「核对复核分配」。'],
+      ['review-detail', '复核分配已确认，任务详情暂不可用。请使用「读取复核任务详情」。'],
+    ]) {
+      const current = await openTodo(scenario);
+      await current.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^最近交办/ }).click();
+      await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
+        .getByRole('button', { name: '查看任务', exact: true }).click();
+      const panel = current.getByRole('region', { name: '目标工作流' });
+      await panel.getByLabel('独立复核 Agent').selectOption('fixture-reviewer');
+      await panel.getByRole('button', { name: '创建独立复核任务' }).click();
+      await current.getByText(message, { exact: true }).waitFor({ timeout: 3500 });
+      expect(await current.evaluate(() => window.reviewWrites)).toEqual([{
+        handoffId: 'fixture-task', action: 'assign-review', stepId: 'fixture-step', reviewerAgentId: 'fixture-reviewer',
+        attempt: 3, resultDigest: 'a'.repeat(64),
+      }]);
+      const confirmed = scenario === 'review-direct' || scenario === 'review-lost';
+      const detailOnly = scenario === 'review-detail';
+      expect(await current.evaluate(() => window.fixture.reads)).toBe(scenario === 'review-direct' || detailOnly ? 1 : 2);
+      expect(await current.evaluate(() => window.reviewDetailReads)).toEqual(confirmed || detailOnly
+        ? [['fixture-task'], ['fixture-task', 'fixture-review-task']] : [['fixture-task']]);
+      const reviewDetails = panel.getByRole('button', { name: '查看复核任务' });
+      expect(await reviewDetails.count()).toBe(confirmed ? 1 : 0);
+      if (confirmed) {
+        expect(await panel.getByRole('button', { name: '创建独立复核任务' }).isDisabled()).toBe(true);
+        await reviewDetails.click();
+        await current.locator('.handoff-row[open]').getByText('本轮合成复核任务', { exact: true }).waitFor({ timeout: 3500 });
+      }
+      if (scenario === 'review-unavailable' || detailOnly) {
+        expect(await panel.getByRole('button', { name: '创建独立复核任务' }).isDisabled()).toBe(true);
+        await current.evaluate(() => { window.allowReviewReadback = true; });
+        await panel.getByRole('button', { name: detailOnly ? '读取复核任务详情' : '核对复核分配' }).click();
+        await current.getByText('已核对本轮独立复核任务', { exact: true }).waitFor();
+        await reviewDetails.waitFor();
+        expect(await current.evaluate(() => ({ writes: window.reviewWrites.length, reads: window.fixture.reads }))).toEqual({ writes: 1, reads: detailOnly ? 2 : 3 });
+      }
+      await current.close();
+    }
+    for (const scenario of ['dispatch-lost', 'dispatch-unavailable', 'dispatch-not-saved', 'dispatch-detail']) {
+      const current = await openTodo(scenario);
+      await current.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^最近交办/ }).click();
+      await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
+        .getByRole('button', { name: '查看任务', exact: true }).click();
+      const panel = current.getByRole('region', { name: '目标工作流' });
+      const dispatch = panel.getByRole('button', { name: '派发子任务' });
+      await dispatch.click();
+      const reconcile = panel.getByRole('button', { name: '核对派发状态' });
+      if (scenario === 'dispatch-unavailable' || scenario === 'dispatch-not-saved') {
+        await reconcile.waitFor({ timeout: 3500 });
+        expect(await dispatch.isDisabled()).toBe(true);
+        await current.evaluate(() => { window.allowDispatchReadback = true; });
+        await reconcile.click();
+      }
+      if (scenario === 'dispatch-not-saved') {
+        await current.getByText('已读取当前步骤，请核对轮次和执行 Agent。', { exact: true }).waitFor();
+        expect(await dispatch.isEnabled()).toBe(true);
+      } else if (scenario === 'dispatch-detail') {
+        await current.getByText('子任务派发已确认，任务详情暂不可用。', { exact: true }).waitFor();
+        await current.evaluate(() => { window.allowDispatchReadback = true; });
+        await panel.getByRole('button', { name: '读取子任务详情' }).click();
+        await current.locator('.handoff-row[open]').getByText('合成交付文件', { exact: true }).waitFor();
+      } else {
+        await current.getByText('已确认本轮子任务派发', { exact: true }).waitFor({ timeout: 3500 });
+        await panel.getByText('派发与返工历史（3 次）', { exact: true }).click();
+        await panel.getByRole('button', { name: '查看子任务详情' }).click();
+        await current.locator('.handoff-row[open]').getByText('合成交付文件', { exact: true }).waitFor();
+      }
+      expect(await current.evaluate(() => window.dispatchWrites)).toEqual([{
+        handoffId: 'fixture-task', action: 'dispatch', stepId: 'fixture-step', attempt: 2, agentId: 'fixture-agent',
+      }]);
+      await current.close();
+    }
+    for (const scenario of ['rework-link-current', 'rework-link-mismatch', 'rework-link-legacy']) {
+      const compact = scenario !== 'rework-link-legacy';
+      const current = await openTask(scenario, compact);
+      const panel = current.getByRole('region', { name: '返工与复核：核对交付' });
+      await panel.getByRole('button', { name: '查看任务', exact: true }).click();
+      const linked = current.locator('.handoff-row[open]').getByText('回执绑定的合成返工复核', { exact: true });
+      if (scenario === 'rework-link-mismatch') {
+        await current.getByText('任务归属与返工回执不一致。', { exact: true }).waitFor({ timeout: 3000 });
+        expect(await linked.count()).toBe(0);
+      } else await linked.waitFor({ timeout: 3000 });
+      expect(await current.evaluate(() => window.reviewDetailReads)).toEqual(compact ? [['fixture-task'], ['fixture-task', 'fixture-rework-task']] : []);
+      expect(await current.evaluate(() => ({ full: window.workspaceReads.full, direct: window.workspaceReads.handoffs,
+        mutations: window.unexpectedReworkActions ?? [] })))
+        .toEqual({ full: compact ? 0 : 1, direct: compact ? [] : ['fixture-rework-task'], mutations: [] });
+      await current.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}, 45_000);

@@ -1,0 +1,139 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+const POLL_DELAY = 1000;
+const POLL_LIMIT = 45;
+const CONSECUTIVE_READ_FAILURE_LIMIT = 3;
+const STATUS_TEXT = {
+  running: '正在应用更新。工作台操作可能短暂停止。',
+  accepted: '更新已应用。可刷新 DSH 页面，载入新的工作台。',
+  restored: '已恢复旧版插件资产。工作库保留最新记录。',
+  cancelled: '已停止本次更新。请核对任务状态后再试。',
+  'candidate-digest-mismatch': '候选包已变化。请刷新更新状态并核对版本。',
+  'candidate-previously-restored': '此候选包已回退。请等待修正后的版本。',
+  'candidate-review-required': '新版缺少与当前插件和工作库匹配的升级验证。请联系发布者核对适用版本。',
+  'initial-host-unavailable': '暂时无法核对当前工作台版本，无法应用更新。',
+  'launcher-already-running': '另一个更新或恢复操作正在运行。',
+  'live-update-recovery-blocked': '升级未能完成。请核对状态和回退指引。',
+  'recovery-unavailable': '工作台的恢复记录需要核对。请查看回退指引。',
+  'no-recovery-required': '当前没有需要恢复的升级。',
+  'no-candidate': '当前没有可应用的新版本。',
+  'invalid-archive-digest': '暂存包的校验信息已失效，请重新检查并下载。',
+  'safe-start-recovery-pending': '安全启动的恢复尚未完成。请查看回退指引。',
+  'same-build': '候选包和正在运行的是同一个构建。',
+  unavailable: '运行中升级暂不可用。请核对更新协调插件及当前安装状态。',
+};
+const REASON_TEXT = {
+  'live-update-work-in-progress': '工作台仍有正在执行、排队或收尾的任务。待任务处理完毕后再升级。',
+  'live-update-work-or-host-not-ready': '工作台尚未进入可升级状态。请等任务结束，或重新打开工作台后再试。',
+  'workbench-update-automation-active': '工作台的自动任务仍在运行。请停用相关计划后再升级。',
+  'live-update-backup-not-accepted': '升级前的一致备份未能验证。请保留当前工作库，并联系维护者。',
+  'live-update-workspace-not-ready': '工作库有未解决的状态，或结构与当前发行包不匹配。请先核对本机回退指引。',
+  'live-update-desktop-runtime-unsupported': '当前 DSH 版本不支持此包的运行中升级。请查看发行页的兼容版本。',
+  'live-update-required-bundle-not-selected': '工作台或更新协调插件尚未启用。请到插件管理检查。',
+  'update-release-digest-mismatch': '发行包的 SHA-256 与已下载的包不同。请重新检查并下载。',
+  'update-http-404': '该发行版或附件已不可用。请重新检查更新。',
+  'update-network-timeout': '重新核验发行来源时连接超时。请检查网络后再试。',
+  'update-network-unavailable': '暂时无法重新核验 GitHub 发行来源。请检查网络后再试。',
+};
+
+export function LiveUpdateControls({ connection, candidate, clientBuildTime, disabled = false, allowRefresh = true }) {
+  const [state, setState] = useState(null);
+  const [readProblem, setReadProblem] = useState(null);
+  const [check, setCheck] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const current = useRef(null);
+  const lastAppliedDigest = useRef(null);
+  const operationPending = useRef(false);
+
+  useEffect(() => {
+    const token = {};
+    current.current = token;
+    let timer;
+    let consecutiveFailures = 0;
+    async function read(remaining) {
+      let retry;
+      try {
+        const value = await connection.getStatus();
+        if (current.current !== token) return;
+        consecutiveFailures = 0;
+        retry = value?.status === 'running';
+        operationPending.current = retry || value?.recoveryRequired === true;
+        setState(value);
+        setReadProblem(null);
+      } catch {
+        if (current.current !== token) return;
+        consecutiveFailures += 1;
+        retry = consecutiveFailures < CONSECUTIVE_READ_FAILURE_LIMIT;
+        setReadProblem(operationPending.current ? 'result' : 'connection');
+      }
+      if (retry && remaining > 1) {
+        timer = window.setTimeout(() => { void read(remaining - 1); }, POLL_DELAY);
+      }
+    }
+    void read(POLL_LIMIT);
+    return () => {
+      if (current.current === token) current.current = null;
+      window.clearTimeout(timer);
+    };
+  }, [connection, check]);
+
+  useEffect(() => {
+    setState(null);
+    setSubmitting(false);
+    setReadProblem(null);
+    lastAppliedDigest.current = null;
+    operationPending.current = false;
+  }, [connection]);
+
+  const inProgress = submitting || state?.status === 'running';
+  const recovery = state?.recoveryRequired === true;
+  const appliedBuildLoaded = clientBuildTime && state?.status === 'accepted' && state.appliedBuildTime === clientBuildTime;
+  const outcome = appliedBuildLoaded ? '更新已应用。当前页面已载入此构建。'
+    : ['cancelled', 'live-update-recovery-blocked', 'unavailable'].includes(state?.status)
+      ? REASON_TEXT[state.reason] ?? STATUS_TEXT[state.status] : STATUS_TEXT[state?.status];
+  const applyBlocked = ['unavailable', 'recovery-unavailable', 'safe-start-recovery-pending'].includes(state?.status);
+  if (!state && !submitting && !readProblem) return null;
+  if (!candidate && !recovery && !outcome && !readProblem) return null;
+
+  async function run(action, digest = null) {
+    const token = current.current;
+    if (!token || token.submitting || inProgress || readProblem) return;
+    token.submitting = true;
+    lastAppliedDigest.current = digest;
+    operationPending.current = true;
+    setSubmitting(true);
+    try {
+      const reply = await action();
+      if (current.current === token) setState(reply);
+    } catch {
+      if (current.current === token) setReadProblem('result');
+    } finally {
+      if (current.current === token) {
+        token.submitting = false;
+        setSubmitting(false);
+        setCheck((value) => value + 1);
+      }
+    }
+  }
+
+  return <div className="release-update-stage">
+    {inProgress || outcome || recovery || readProblem ? <span role="status">
+      {readProblem === 'connection' ? '暂时无法连接升级协调服务。请在插件管理中确认更新协调插件已启用，再重新读取状态。'
+        : readProblem === 'result' ? '暂时无法确认升级结果，请重新读取状态。'
+        : inProgress ? STATUS_TEXT.running : outcome || '有一项升级尚未完成，可恢复工作台。'}
+    </span> : <span>升级期间工作台会短暂停止操作。请先保存其他窗口里的草稿。</span>}
+    <div className="release-update-actions">
+      {candidate && !recovery && !applyBlocked && !(state?.status === 'accepted' && candidate.archiveDigest === lastAppliedDigest.current) && <button className="button" type="button"
+        disabled={disabled || inProgress || readProblem}
+        onClick={() => { void run(() => connection.applyStagedUpdate(candidate.archiveDigest), candidate.archiveDigest); }}>
+        升级到 {candidate.version}
+      </button>}
+      {recovery && <button className="button" type="button" disabled={inProgress || readProblem}
+        onClick={() => { void run(connection.recoverUpdate); }}>恢复工作台</button>}
+      {allowRefresh && !appliedBuildLoaded && ['accepted', 'restored'].includes(state?.status) && <button className="button" type="button"
+        onClick={() => window.location.reload()}>刷新 DSH 页面</button>}
+      {(inProgress || readProblem || state?.status === 'unavailable') && <button className="button" type="button" disabled={submitting}
+        onClick={() => setCheck((value) => value + 1)}>重新读取升级状态</button>}
+    </div>
+  </div>;
+}

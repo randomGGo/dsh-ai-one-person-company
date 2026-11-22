@@ -1,0 +1,640 @@
+import { randomUUID } from 'node:crypto';
+import { deserialize, serialize } from 'node:v8';
+import { LIVE_UPDATE_PROTOCOL } from '../shared/live-update-hold.mjs';
+import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
+import { invokeDesktopProductAction, formTeamForUnassignedTarget } from './desktop-product.mjs';
+
+// Some workspace fields are backed by the runtime clock or by services outside SQLite.
+const WORKSPACE_RECHECK_MS = 15_000;
+const WORKSPACE_READ_ACTIONS = new Set([
+  'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
+  'getOrganizationCatalog', 'getModelTrialState',
+]);
+const validWorkspaceRevision = (revision) => typeof revision === 'string'
+  && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);
+
+function scopedWorkspaceOptions(value) {
+  if (value === undefined || validWorkspaceRevision(value)) return { revision: value, includeCatalog: true, includeModelTrial: true };
+  const exclusions = ['includeOrganizationCatalog', 'includeModelTrial'];
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || !exclusions.some((key) => Object.hasOwn(value, key))
+    || Reflect.ownKeys(value).some((key) => key !== 'revision' && (!exclusions.includes(key) || value[key] !== false))
+    || (Object.hasOwn(value, 'revision') && !validWorkspaceRevision(value.revision))) throw new Error('invalid-workspace-revision');
+  return { revision: Object.hasOwn(value, 'revision') ? value.revision : undefined,
+    includeCatalog: !Object.hasOwn(value, 'includeOrganizationCatalog'), includeModelTrial: !Object.hasOwn(value, 'includeModelTrial') };
+}
+
+function overviewHandoff(handoff) {
+  const { id, cardId, agentId, goal, createdAt, snapshot, execution } = handoff;
+  const { status, sessionId, sessionKind, requestId, promptIntentAt, startedAt, completedAt, queue, error, slotPark,
+    diagnostic, result, modelSelection, telemetry } = execution;
+  return {
+    id, cardId, agentId, goal, createdAt,
+    snapshot: {
+      ...(snapshot?.purpose === 'query' ? {
+        purpose: 'query',
+        ...(snapshot.queryThread ? { queryThread: { threadId: snapshot.queryThread.threadId, turnNumber: snapshot.queryThread.turnNumber } } : {}),
+      } : {}),
+      card: snapshot?.card ? { title: snapshot.card.title, projectName: snapshot.card.projectName } : null,
+      agent: snapshot?.agent ? { name: snapshot.agent.name } : null,
+    },
+    execution: {
+      status, sessionId, sessionKind, requestId, promptIntentAt, startedAt, completedAt, queue, error,
+      slotPark: slotPark ? { status: slotPark.status, updatedAt: slotPark.updatedAt } : null,
+      ...(modelSelection ? { hasModelSelection: true } : {}),
+      ...(telemetry ? { telemetry: { sessionId: telemetry.sessionId, requestId: telemetry.requestId,
+        firstVisibleAt: telemetry.firstVisibleAt, requestStartedAt: telemetry.requestStartedAt } } : {}),
+      diagnostic: diagnostic ? { code: diagnostic.code, reasonKind: diagnostic.reasonKind, retry: diagnostic.retry, maxRetries: diagnostic.maxRetries } : null,
+      result: result ? { summary: result.summary } : null,
+    },
+  };
+}
+
+function executionConcurrencyValue(input) {
+  if (!input || Array.isArray(input) || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
+    || Reflect.ownKeys(input).length !== 1 || !Object.hasOwn(input, 'maxConcurrent')) throw new Error('invalid-execution-concurrency');
+  const descriptor = Object.getOwnPropertyDescriptor(input, 'maxConcurrent');
+  if (!descriptor || !Object.hasOwn(descriptor, 'value') || !Number.isSafeInteger(descriptor.value) || descriptor.value < 1) {
+    throw new Error('invalid-execution-concurrency');
+  }
+  return descriptor.value;
+}
+
+export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
+  const methodInitializers = [];
+  class WorkbenchRemoteService extends TypertRemoteService {
+    constructor(ctx, store, executor, product, updater = null, runningBuildTime = null, maintenance = null) {
+      super(ctx, 'workbenchController', { namespace: 'workbench' });
+      this.store = store;
+      this.executor = executor;
+      this.product = product ?? { actions: {}, capabilities: {}, unassignedTargetHandoff: null };
+      this.updater = updater;
+      this.hostInstanceId = runningBuildTime ? randomUUID() : null;
+      this.maintenance = maintenance;
+      this.sharedWorkspace = false;
+      this.workspaceRefresh = null;
+      this.overviewWorkspaceRefresh = null;
+      this.detailWorkspaceRefresh = null;
+      this.compactHistory = null;
+      this.browserBridgeMethods = new Map([
+        ['getWorkspace', () => this.getWorkspaceData({ bridge: true })],
+        ['getUpdateState', () => this.getUpdateStateData()],
+        ['getReleasePackageEvidence', () => this.getReleasePackageEvidenceData()],
+        ['setUpdateChannel', (input) => this.setUpdateChannelData(input)],
+        ['checkForUpdates', () => this.checkForUpdatesData()],
+        ['importOfflineUpdatePackage', (input) => this.importOfflineUpdatePackageData(input)],
+        ['setExecutionConcurrency', (input) => this.setExecutionConcurrencyData(input)],
+        ['getCard', (...args) => this.getCardData(...args)],
+        ['listCardLinks', (cardId) => ({ links: this.store.listCardLinks(cardId) })],
+        ['listMetricHistory', (cardId, metricId) => ({ items: this.store.listMetricHistory(cardId, metricId) })],
+        ['addCardLink', (input) => this.store.addCardLink(input.cardId, input.relatedCardId)],
+        ['removeCardLink', (input) => this.store.removeCardLink(input.cardId, input.relatedCardId)],
+        ['saveCard', (...args) => this.store.saveCard(...args)],
+        ['saveMetric', (...args) => this.store.saveMetric(...args)],
+        ['createAgent', (...args) => this.store.createAgent(...args)],
+        ['updateAgent', (...args) => this.store.updateAgent(...args)],
+        ['deleteAgent', (...args) => this.store.deleteAgent(...args)],
+        ['deleteCard', (...args) => this.store.deleteCard(...args)],
+        ['saveProjectProgress', (...args) => this.store.saveProjectProgress(...args)],
+        ['createHandoff', (...args) => this.store.createHandoff(...args)],
+        ['saveUnassignedTarget', (...args) => this.saveUnassignedTargetData(...args)],
+        ['updateUnassignedTargetCard', (...args) => this.updateUnassignedTargetCardData(...args)],
+        ['getHandoff', (handoffId) => this.getHandoffData(handoffId)],
+        ['createExecutionPermissionRequest', (...args) => this.store.createExecutionPermissionRequest(...args)],
+        ['createReviewRequest', (...args) => this.store.createReviewRequest(...args)],
+        ['decideReviewRequest', (...args) => this.store.decideReviewRequest(...args)],
+        ['cancelQueuedHandoff', (...args) => this.executor.cancelQueued(...args)],
+        ...['getSemanticSearchStatus', 'configureSemanticSearchModel', 'indexSemanticDocuments', 'searchSemanticDocuments', 'cancelSemanticOperation', 'listDshAgentModels', 'getDshAgentModel', 'setDshAgentModel', 'getGoalWorkflow', 'getGoalWorkflowSuggestion', 'updateGoalWorkflow', 'createGoalWorkflowCollectionHandoff',
+          'getContextGovernance', 'getSessionGovernanceEvents', 'getSessionGovernanceOverview', 'listSessionHistoryReadGrants', 'issueSessionHistoryReadGrant', 'revokeSessionHistoryReadGrant',
+          'scanRequiredArchiveMaintenanceQueue', 'saveContextCheckpoint', 'prepareContextRotation', 'readContextResumePacket', 'getExecutionPlatformPreflight',
+          'getTaskDelegationBudget', 'issueTaskDelegationBudget', 'revokeTaskDelegationBudget', 'createUnassignedTargetHandoff', 'createUnassignedTargetAttributionHandoff',
+          'getNativeTextAuthorizationPreview', 'issueNativeTextAuthorization', 'getNativeTextAuthorization', 'revokeNativeTextAuthorization',
+          'getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace', 'inspectTaskDeliverables',
+          'getCeoManualPatrol', 'runCeoManualPatrol', 'createCeoManualReviewHandoff', 'prepareCeoScheduleIntake', 'createCeoSchedule', 'disableCeoSchedule',
+          'configureCeoLifecyclePatrol',
+          'createTopicCandidateHandoff',
+          'listArchiveMaintenanceProposals', 'getArchiveMaintenanceOwnerView', 'reviewArchiveMaintenanceByOwner', 'prepareArchiveMaintenanceWriteGrant',
+          'createArchiveMaintenanceReviewHandoff', 'recordArchiveMaintenanceIndependentReview', 'applyArchiveMaintenanceProposal',
+          'reconcileArchiveMaintenanceProposal', 'recoverArchiveMaintenanceProposal', 'attachContextArchiveProposal',
+          'listAgentSessionUsages',
+          'getArchiveLocation', 'getArchiveOverview', 'createArchiveLocation', 'bindArchiveLocation',
+          'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry',
+          'syncArchiveCards', 'listCardArchiveLinks', 'listArchiveCardSources', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages']
+          .map((method) => [method, (...args) => {
+            const action = this.product.actions?.[method];
+            if (typeof action !== 'function') throw new Error('unknown-browser-bridge-method');
+            return action(...args);
+          }]),
+      ]);
+      for (const init of methodInitializers) init.call(this);
+    }
+
+    assertOwner() {
+      if (this.ctx.invocation?.peer?.principal?.kind !== 'owner') throw new Error('owner-required');
+    }
+
+    assertPage(hostInstanceId) {
+      this.assertOwner();
+      if (!this.hostInstanceId) return;
+      if (hostInstanceId !== this.hostInstanceId) throw new Error('workbench-host-instance-changed');
+      if (this.updater.isClosing()) throw new Error('workbench-host-closing');
+    }
+
+    withPage(hostInstanceId, action, canChangeAutomation = false) {
+      this.assertPage(hostInstanceId);
+      return this.maintenance ? this.maintenance.run(action, canChangeAutomation) : action();
+    }
+
+    updateMaintenanceOperation(input) {
+      if (!validWorkspaceRevision(input?.operationId) || Reflect.ownKeys(input).length !== 1
+        || !Object.hasOwn(input, 'operationId')) throw new Error('workbench-update-maintenance-operation-invalid');
+      if (!this.maintenance) throw new Error('workbench-update-maintenance-unavailable');
+      return input.operationId;
+    }
+
+    async beginUpdateMaintenance(input, hostInstanceId) {
+      this.assertPage(hostInstanceId);
+      const operationId = this.updateMaintenanceOperation(input);
+      this.maintenance.begin(operationId);
+      return this.updateMaintenanceStatus();
+    }
+
+    async endUpdateMaintenance(input, hostInstanceId) {
+      this.assertPage(hostInstanceId);
+      const operationId = this.updateMaintenanceOperation(input);
+      if (this.maintenance.end(operationId)) await this.executor.resumeAfterUpdateMaintenance();
+      return this.updateMaintenanceStatus();
+    }
+
+    updateMaintenanceStatus() {
+      const state = this.maintenance?.status() ?? { active: false, inFlightActions: 0 };
+      if (!state.active) return state;
+      const execution = this.executor.getUpdateMaintenanceActivity();
+      const reworkOperations = this.product?.getPendingRecoveredReworkOperations?.() ?? 0;
+      if (reworkOperations) execution.operations += reworkOperations;
+      return { ...state, execution };
+    }
+
+    readWorkspaceHistory({ bridge, overview, detailCardId, detailHandoffIds, databaseVersion }) {
+      const compact = overview || detailCardId !== undefined;
+      const cacheable = !bridge && compact && databaseVersion !== undefined && !this.store.db.isTransaction;
+      const cached = this.compactHistory;
+      if (cacheable && cached?.databaseVersion === databaseVersion) {
+        const handoffs = detailCardId === undefined ? [] : this.store.listHandoffs({
+          cardId: detailCardId, handoffIds: detailHandoffIds, onInvalidJson: () => {}, includeNativeUsage: false,
+        });
+        if (databaseVersion === this.workspaceDatabaseVersion()) {
+          const history = deserialize(cached.metadata);
+          const includeOverview = detailCardId === undefined || handoffs.length < history.handoffIds.length;
+          return { ...history, ...(includeOverview ? { overviewHandoffs: deserialize(cached.overview) } : {}),
+            handoffs: detailCardId === undefined ? handoffs : this.store.attachNativeModelUsage(handoffs) };
+        }
+      }
+
+      const unreadableHandoffs = [];
+      const detailIds = detailHandoffIds === undefined ? null : new Set(detailHandoffIds);
+      const saved = this.store.listHandoffs({
+        onInvalidJson: (handoff) => unreadableHandoffs.push(handoff), includeNativeUsage: !compact,
+        compactResults: compact, fullResultCardId: detailCardId, fullResultHandoffIds: detailIds,
+      });
+      const handoffs = compact
+        ? detailCardId === undefined ? [] : this.store.attachNativeModelUsage(saved.filter(
+          (handoff) => handoff.cardId === detailCardId && (!detailIds || detailIds.has(handoff.id)),
+        ))
+        : saved;
+      const history = {
+        handoffIds: saved.map((handoff) => handoff.id),
+        unreadableHandoffs,
+        pendingDeliveryAcceptances: bridge ? [] : this.product.goalWorkflow?.listPendingDeliveryAcceptances?.(saved) ?? [],
+        completedWorkflowHandoffIds: bridge ? [] : this.product.goalWorkflow?.listCompletedWorkflowHandoffIds?.(saved) ?? [],
+        ...(overview || (compact && handoffs.length < saved.length) ? { overviewHandoffs: saved.map(overviewHandoff) } : {}),
+      };
+      if (cacheable) {
+        // Scoped reads retain compact history only. Authorization and time-dependent fields still read live.
+        this.compactHistory = null;
+        if (history.overviewHandoffs && databaseVersion === this.workspaceDatabaseVersion()) {
+          const { overviewHandoffs, ...metadata } = history;
+          try { this.compactHistory = { databaseVersion, overview: serialize(overviewHandoffs), metadata: serialize(metadata) }; }
+          catch (error) {
+            // A deeply nested legacy value can be readable but exceed the cache encoder limit.
+            if (!(error instanceof RangeError)) throw error;
+          }
+        }
+      }
+      return { ...history, handoffs };
+    }
+
+    readModelTrialState() {
+      const modelTrialPreparations = this.store.listModelTrialPreparations();
+      return {
+        modelTrialPreparations,
+        modelTrialTransportDiagnostics: modelTrialPreparations.map((preparation) => this.store.getModelTrialTransportDiagnostic?.(preparation)
+          ?? { preparationId: preparation.id, routeStatus: 'unavailable', modelStatus: 'not_checked', credentialStatus: 'not_checked', providerAdapterAttested: false,
+            credentialBindingAttested: false, upstreamSingleAttemptVerified: false, paidFallbackDisabled: false,
+            amountCeilingSupported: false, trustedCostReceiptSupported: false, sendAvailable: false,
+            blockers: ['provider-adapter-identity-unattested', 'model-and-credential-binding-unverified', 'upstream-single-attempt-unverified',
+              'paid-fallback-disable-unverified', 'amount-ceiling-unsupported', 'trusted-cost-receipt-unsupported'] }),
+        modelTrialAttempts: this.store.listModelTrialAttempts?.() ?? [],
+        modelTrialConditionConfirmations: this.store.listModelTrialConditionConfirmations?.() ?? [],
+        modelTrialRunAvailable: this.store.hasModelTrialCapability?.() === true,
+        modelTrialReconcileAvailable: this.store.hasModelTrialReconciliationCapability?.() === true,
+        longTermServiceContractDraftConcurrencyAvailable: true,
+        longTermServiceContractDraft: this.store.getLongTermModelContractDraft?.() ?? null,
+      };
+    }
+
+    getWorkspaceData({ bridge = false, overview = false, detailCardId, detailHandoffIds, databaseVersion, includeCatalog = false, includeModelTrial = true } = {}) {
+      const cardLinks = this.store.db.prepare('SELECT card_id AS cardId,related_card_id AS relatedCardId FROM workbench_card_links ORDER BY card_id,related_card_id').all();
+      const includeTargetHandoffs = Boolean(this.product.unassignedTargetHandoff);
+      const targets = this.store.listUnassignedTargets({ includeHandoffIds: includeTargetHandoffs });
+      const unassignedTargets = includeTargetHandoffs ? targets : targets.map((target) => ({
+        ...target, handoffId: null, attributionHandoffId: null,
+      }));
+      const includeTopicHandoffs = Boolean(this.product.topicCandidateHandoff);
+      const candidates = this.store.listTopicCandidates({ includeHandoffId: includeTopicHandoffs });
+      const topicCandidates = includeTopicHandoffs ? candidates : candidates.map((candidate) => ({ ...candidate, handoffId: null }));
+      const reviewOptions = { summary: overview || detailCardId !== undefined, detailCardId, detailHandoffIds };
+      // Populate verified summaries before a fresh overview history scan can reuse them.
+      const earlyReviews = overview && !bridge && databaseVersion !== undefined && this.compactHistory?.databaseVersion !== databaseVersion
+        ? this.store.listReviewRequests(reviewOptions) : null;
+      const { handoffs, overviewHandoffs, unreadableHandoffs, pendingDeliveryAcceptances, completedWorkflowHandoffIds, handoffIds } =
+        this.readWorkspaceHistory({ bridge, overview, detailCardId, detailHandoffIds, databaseVersion });
+      const unreadableHandoffIds = new Set(unreadableHandoffs.map(({ handoffId }) => handoffId));
+      const findHandoff = (handoffId) => (overviewHandoffs ?? handoffs).find((handoff) => handoff.id === handoffId) ?? null;
+      const ceoManualPatrol = this.product.ceoManualOperations?.getLatest?.(findHandoff) ?? null;
+      const ceoManualReviewHandoff = ceoManualPatrol?.analysisHandoffId ? findHandoff(ceoManualPatrol.analysisHandoffId) : null;
+      let executionPermissionRequests = this.store.listExecutionPermissionRequests({ summary: overview || detailCardId !== undefined });
+      if (detailCardId !== undefined && executionPermissionRequests.length && detailHandoffIds?.length !== 0) {
+        const details = this.store.listExecutionPermissionRequests({ cardId: detailCardId, handoffIds: detailHandoffIds });
+        const detailsById = new Map(details.map((request) => [request.id, request]));
+        executionPermissionRequests = executionPermissionRequests.map((request) => detailsById.get(request.id) ?? request);
+      }
+      return {
+        cards: this.store.listCards(), ...this.store.getWorkspaceOrganization(includeCatalog),
+        handoffs,
+        ...(overviewHandoffs ? { overviewHandoffs } : {}),
+        ...(detailCardId !== undefined ? { detailCardId } : {}),
+        ...(detailHandoffIds !== undefined ? { detailHandoffIds } : {}),
+        ...(!bridge ? { todoOverviewCapability: true, taskDetailScopeCapability: true, taskHistoryBodyScopeCapability: true,
+          taskHistoryEntryCapability: true, executionPermissionReadCapability: true } : {}),
+        unreadableHandoffs,
+        agentSessionUsages: overview ? [] : this.store.listAgentSessionUsages(undefined, {
+          unreadableHandoffIds, cardId: detailCardId, taskIds: detailHandoffIds,
+        }),
+        unassignedTargets,
+        executionSettings: this.store.getExecutionSettings(),
+        projectProgress: this.store.listProjectProgress(),
+        // Recheck at the ordinary read point if either SQLite connection wrote during assembly.
+        reviewRequests: earlyReviews && this.workspaceDatabaseVersion() === databaseVersion
+          ? earlyReviews : this.store.listReviewRequests(reviewOptions),
+        workflowDecisions: this.product.goalWorkflowContinuation?.listWorkspaceDecisions?.(unreadableHandoffIds) ?? [],
+        ...(!bridge ? { pendingDeliveryAcceptances, completedWorkflowHandoffIds } : {}),
+        executionPermissionRequests,
+        osActionProposals: bridge ? this.store.listOsActionProposals().map(({ proposalId, status }) => ({ proposalId, status }))
+          : this.store.listOsActionProposals(), cardLinks,
+        nativeTextAuthorizations: this.store.listNativeTextAuthorizations(handoffIds,
+          overview ? [] : detailHandoffIds !== undefined ? handoffs.map(handoff => handoff.id) : undefined),
+        nativeTextExecutionReadiness: this.executor.nativeExecutionReadiness?.() ?? { ready: false },
+        ...(this.sharedWorkspace ? { sharedWorkspace: true } : {}),
+        ...this.product.capabilities,
+        runtimeDiagnostics: this.product.getRuntimeDiagnostics?.() ?? null,
+        ...(bridge ? { localTextExecutionCapability: false, douyinObservationCapability: false, referenceSuggestionsCapability: false, agentAssistantCapability: false } : {}),
+        topicCandidates,
+        ...(includeModelTrial ? this.readModelTrialState() : {}),
+        ceoManualPatrol,
+        ...(!bridge && !overview && detailCardId === undefined
+          ? { ceoControlledPatrol: this.product.listCeoControlledPatrolState?.() ?? { grants: [], occurrences: [] } } : {}),
+        ceoScheduleAdapter: this.product.ceoScheduleAdapter?.getState?.() ?? { status: 'unavailable', enabled: false },
+        ceoScheduleIntake: this.product.getCeoScheduleIntakeState?.() ?? { prepared: false, registered: false, sessionId: null },
+        ceoManualReviewHandoff,
+        syntheticArchiveDrill: this.store.getSyntheticArchiveDrill(), syntheticRead: this.store.getSyntheticReadMetadata(),
+        syntheticOfflineTrial: this.store.getSyntheticOfflineTrial(), publicTopicSearchAvailable: this.store.hasPublicTopicSearchCapability?.() === true,
+      };
+    }
+
+    workspaceDatabaseVersion() {
+      const db = this.store.db;
+      // data_version changes for other connections. total_changes covers this connection.
+      const { changes } = db.prepare('SELECT total_changes() AS changes').get();
+      const { data_version: dataVersion } = db.prepare('PRAGMA data_version').get();
+      return `${changes}:${dataVersion}`;
+    }
+
+    readWorkspace(previousRevision = null, overview = false, detailCardId, detailHandoffIds, includeCatalog = true, includeModelTrial = true) {
+      const databaseVersion = this.store.db.isTransaction ? undefined : this.workspaceDatabaseVersion();
+      const now = Date.now();
+      const cacheKey = detailCardId !== undefined ? 'detailWorkspaceRefresh' : overview ? 'overviewWorkspaceRefresh' : 'workspaceRefresh';
+      const cached = this[cacheKey];
+      const historyScope = detailHandoffIds === undefined ? null : JSON.stringify(detailHandoffIds);
+      const fresh = databaseVersion !== undefined && cached?.databaseVersion === databaseVersion && cached.detailCardId === detailCardId
+        && cached.historyScope === historyScope && cached.includeCatalog === includeCatalog && cached.includeModelTrial === includeModelTrial
+        && now >= cached.observedAt && now < cached.recheckAt;
+      if (fresh && cached.revision === previousRevision) return { unchanged: true };
+
+      const workspace = this.getWorkspaceData({ overview, detailCardId, detailHandoffIds, databaseVersion, includeCatalog, includeModelTrial });
+      let authorizationExpiresAt = Infinity;
+      for (const authorization of workspace.nativeTextAuthorizations) {
+        if (!authorization.revokedAt && authorization.expiresAt > now) authorizationExpiresAt = Math.min(authorizationExpiresAt, authorization.expiresAt);
+      }
+      for (const request of workspace.executionPermissionRequests) {
+        if (request.grant?.expiresAt > now) authorizationExpiresAt = Math.min(authorizationExpiresAt, request.grant.expiresAt);
+      }
+      const remainingMs = workspace.syntheticRead?.grant?.remainingMs;
+      if (Number.isFinite(remainingMs) && remainingMs > 0) authorizationExpiresAt = Math.min(authorizationExpiresAt, now + remainingMs);
+      const recheckAt = Math.min(now + WORKSPACE_RECHECK_MS, authorizationExpiresAt);
+      const revision = fresh ? cached.revision : randomUUID();
+      if (databaseVersion !== undefined) {
+        this[cacheKey] = { databaseVersion, revision, detailCardId, historyScope, includeCatalog, includeModelTrial,
+          observedAt: now, recheckAt: Math.min(recheckAt, fresh ? cached.recheckAt : Infinity) };
+      }
+      return { ...workspace, workspaceRevision: revision, workspaceAuthorizationExpiresAt: Number.isFinite(authorizationExpiresAt) ? authorizationExpiresAt : null };
+    }
+
+    async getWorkspace(hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.readWorkspace());
+    }
+
+    async getWorkspaceRefresh(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, async () => {
+        if (!validWorkspaceRevision(input?.revision)) {
+          throw new Error('invalid-workspace-revision');
+        }
+        return this.readWorkspace(input.revision);
+      });
+    }
+
+    async getUpdateState() {
+      this.assertOwner();
+      return { ...this.getUpdateStateData(), hostInstanceId: this.hostInstanceId, hostPid: process.pid,
+        liveUpdateProtocol: LIVE_UPDATE_PROTOCOL, maintenance: this.updateMaintenanceStatus() };
+    }
+
+    getUpdateStateData() {
+      if (!this.updater) throw new Error('update-service-unavailable');
+      return this.updater.getState();
+    }
+
+    async getReleasePackageEvidence() {
+      this.assertOwner();
+      return this.getReleasePackageEvidenceData();
+    }
+
+    getReleasePackageEvidenceData() {
+      if (!this.updater?.getPackageEvidence) throw new Error('update-evidence-unavailable');
+      return this.updater.getPackageEvidence();
+    }
+
+    async setUpdateChannel(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.setUpdateChannelData(input));
+    }
+
+    setUpdateChannelData(input) {
+      if (!input || Object.getPrototypeOf(input) !== Object.prototype || Reflect.ownKeys(input).length !== 1
+        || !Object.hasOwn(input, 'channel') || !['stable', 'test'].includes(input.channel)) throw new Error('update-channel-invalid');
+      if (!this.updater) throw new Error('update-service-unavailable');
+      return this.updater.setChannel(input.channel);
+    }
+
+    async checkForUpdates(hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.checkForUpdatesData());
+    }
+
+    checkForUpdatesData() {
+      if (!this.updater) throw new Error('update-service-unavailable');
+      return this.updater.checkNow();
+    }
+
+    async importOfflineUpdatePackage(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.importOfflineUpdatePackageData(input));
+    }
+
+    importOfflineUpdatePackageData(input) {
+      if (!input || Object.getPrototypeOf(input) !== Object.prototype || Reflect.ownKeys(input).length !== 2
+        || !Object.hasOwn(input, 'fileName') || !Object.hasOwn(input, 'bytesBase64')
+        || typeof input.fileName !== 'string' || !/^[A-Za-z0-9._-]{1,180}\.zip$/i.test(input.fileName)
+        || typeof input.bytesBase64 !== 'string') throw new Error('update-offline-file-invalid');
+      if (!this.updater) throw new Error('update-service-unavailable');
+      return this.updater.importOfflinePackage(input);
+    }
+
+    async invokeBrowserBridge(method, args) {
+      if (typeof method !== 'string' || !this.browserBridgeMethods.has(method) || !Array.isArray(args)) throw new Error('unknown-browser-bridge-method');
+      if (!this.maintenance || ['getUpdateState', 'getReleasePackageEvidence'].includes(method)) {
+        return this.callBrowserBridge(method, args);
+      }
+      return this.maintenance.run(() => this.callBrowserBridge(method, args),
+        ['createCeoSchedule', 'configureCeoLifecyclePatrol'].includes(method));
+    }
+
+    callBrowserBridge(method, args) {
+      if (['getNativeTextAuthorizationPreview', 'issueNativeTextAuthorization'].includes(method)
+        && args.length === 1 && args[0]?.forContinuation === true) throw new Error('continuation-native-authorization-owner-only');
+      if (this.product.invokeOwnerAction && ['listArchiveMaintenanceProposals', 'getArchiveMaintenanceOwnerView', 'reviewArchiveMaintenanceByOwner', 'prepareArchiveMaintenanceWriteGrant',
+        'createArchiveMaintenanceReviewHandoff', 'recordArchiveMaintenanceIndependentReview', 'applyArchiveMaintenanceProposal',
+        'reconcileArchiveMaintenanceProposal', 'recoverArchiveMaintenanceProposal', 'attachContextArchiveProposal',
+        'getSessionGovernanceOverview', 'listSessionHistoryReadGrants', 'issueSessionHistoryReadGrant', 'revokeSessionHistoryReadGrant', 'scanRequiredArchiveMaintenanceQueue',
+        'getTaskDelegationBudget', 'issueTaskDelegationBudget', 'revokeTaskDelegationBudget', 'prepareCeoScheduleIntake',
+        'getNativeTextAuthorizationPreview', 'issueNativeTextAuthorization', 'getNativeTextAuthorization', 'revokeNativeTextAuthorization',
+        'createCeoSchedule', 'disableCeoSchedule', 'configureCeoLifecyclePatrol', 'getSemanticSearchStatus', 'configureSemanticSearchModel', 'indexSemanticDocuments', 'searchSemanticDocuments', 'cancelSemanticOperation',
+        'getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace', 'inspectTaskDeliverables', 'cardArchivePassages'].includes(method)) {
+        return this.product.invokeOwnerAction(method, args);
+      }
+      return this.browserBridgeMethods.get(method)(...args);
+    }
+
+    async invokeProductAction(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, async () => {
+        if (input.method === 'getWorkspaceOverview') {
+          if (!Array.isArray(input.args) || input.args.length > 1) {
+            throw new Error('invalid-workspace-revision');
+          }
+          const { revision, includeCatalog, includeModelTrial } = scopedWorkspaceOptions(input.args[0]);
+          return { value: this.readWorkspace(revision, true, undefined, undefined, includeCatalog, includeModelTrial) };
+        }
+        if (input.method === 'getOrganizationCatalog') {
+          if (!Array.isArray(input.args) || input.args.length !== 0) throw new Error('invalid-organization-catalog-read');
+          return { value: this.store.getOrganizationCatalog({ includeSkillDetails: true }) };
+        }
+        if (input.method === 'getModelTrialState') {
+          if (!Array.isArray(input.args) || input.args.length !== 0) throw new Error('invalid-model-trial-state-read');
+          return { value: this.readModelTrialState() };
+        }
+        if (input.method === 'getWorkspaceDetail') {
+          if (!Array.isArray(input.args) || input.args.length < 1 || input.args.length > 2) throw new Error('invalid-workspace-revision');
+          const [cardId, options] = input.args;
+          const { revision, includeCatalog, includeModelTrial } = scopedWorkspaceOptions(options);
+          if (cardId !== null && (typeof cardId !== 'string' || !cardId.trim() || cardId.length > 80)) throw new Error('invalid-card-id');
+          return { value: this.readWorkspace(revision, false, cardId, undefined, includeCatalog, includeModelTrial) };
+        }
+        if (input.method === 'getWorkspaceTaskHistory') {
+          if (!Array.isArray(input.args) || input.args.length < 2 || input.args.length > 3) throw new Error('invalid-workspace-revision');
+          const [cardId, handoffIds, options] = input.args;
+          const { revision, includeCatalog, includeModelTrial } = scopedWorkspaceOptions(options);
+          if (cardId !== null && (typeof cardId !== 'string' || !cardId.trim() || cardId.length > 80)) throw new Error('invalid-card-id');
+          if (!Array.isArray(handoffIds) || handoffIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > 120)) {
+            throw new Error('invalid-handoff-ids');
+          }
+          return { value: this.readWorkspace(revision, false, cardId, [...new Set(handoffIds)].sort(), includeCatalog, includeModelTrial) };
+        }
+        if (input.method === 'getTaskHistoryEntry') {
+          const handoffId = input.args?.[0];
+          if (!Array.isArray(input.args) || input.args.length !== 1 || typeof handoffId !== 'string'
+            || !handoffId.trim() || handoffId.length > 120) throw new Error('invalid-task-history-entry');
+          const handoff = this.getHandoffData(handoffId, { includeSessionUsage: true });
+          return { value: { handoff, reviewRequests: this.store.listReviewRequests({ handoffIds: [handoff.id] }),
+            executionPermissionRequests: this.store.listExecutionPermissionRequests({ handoffId: handoff.id }),
+            nativeTextAuthorization: this.store.getNativeTextAuthorization(handoff.id) } };
+        }
+        if (input.method === 'getExecutionPermissionRequest') {
+          if (!Array.isArray(input.args) || input.args.length !== 2
+            || input.args.some((id) => typeof id !== 'string' || !id.trim() || id.length > 120)) {
+            throw new Error('invalid-execution-permission-read');
+          }
+          return { value: this.store.getExecutionPermissionRequest(...input.args) };
+        }
+        const value = await (this.product.invokeOwnerAction ? this.product.invokeOwnerAction(input.method, input.args) : invokeDesktopProductAction(this.product.actions, input));
+        return { value: value === undefined ? null : value };
+      }, !WORKSPACE_READ_ACTIONS.has(input?.method));
+    }
+
+    async saveProjectProgress(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.saveProjectProgress(input)); }
+    async exploreTopic(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.exploreTopic(input)); }
+    async searchPublicTopicOnce(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.searchPublicTopicOnce(input)); }
+    async prepareModelTrial(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, async () => {
+        const preparation = this.store.prepareModelTrial(input);
+        const capability = this.store.modelTrialCapability;
+        return typeof capability?.prepareModelTrial === 'function'
+          ? capability.prepareModelTrial(preparation)
+          : preparation;
+      });
+    }
+    async saveLongTermModelContractDraft(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.saveLongTermModelContractDraft(input)); }
+    async confirmModelTrialConditions(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, async () => {
+        if (!input || typeof input !== 'object' || Array.isArray(input)
+          || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
+          || Reflect.ownKeys(input).length !== 2 || !Object.hasOwn(input, 'preparationId') || !Object.hasOwn(input, 'expectedContractContentDigest')) {
+          throw new Error('invalid-model-trial-condition-confirmation');
+        }
+        return this.store.confirmModelTrialConditions(input);
+      });
+    }
+    async revokeModelTrialConditionConfirmation(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, async () => {
+        if (!input || typeof input !== 'object' || Array.isArray(input)
+          || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
+          || Reflect.ownKeys(input).length !== 1 || !Object.hasOwn(input, 'confirmationId')) {
+          throw new Error('invalid-model-trial-condition-revocation');
+        }
+        return this.store.revokeModelTrialConditionConfirmation(input);
+      });
+    }
+    async runPreparedModelTrialOnce(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, async () => {
+        if (!input || typeof input !== 'object' || Array.isArray(input)
+          || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
+          || Reflect.ownKeys(input).length !== 1 || Reflect.ownKeys(input)[0] !== 'preparationId') throw new Error('invalid-model-trial-run-request');
+        const descriptor = Object.getOwnPropertyDescriptor(input, 'preparationId');
+        if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new Error('invalid-model-trial-run-request');
+        const receipt = await this.store.runPreparedModelTrialOnce(descriptor.value);
+        return { preparationId: receipt.preparationId, status: receipt.status };
+      });
+    }
+    async reconcileModelTrialAttempt(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, async () => {
+        if (!input || typeof input !== 'object' || Array.isArray(input)
+          || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
+          || Reflect.ownKeys(input).length !== 1 || Reflect.ownKeys(input)[0] !== 'preparationId') throw new Error('invalid-model-trial-reconcile-request');
+        const descriptor = Object.getOwnPropertyDescriptor(input, 'preparationId');
+        if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new Error('invalid-model-trial-reconcile-request');
+        const receipt = await this.store.reconcileModelTrialAttempt(descriptor.value);
+        return { preparationId: receipt.preparationId, status: receipt.status };
+      });
+    }
+    async runSyntheticOfflineTrial(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.runSyntheticOfflineTrial(input)); }
+    async startSyntheticArchiveDrill(hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.startSyntheticArchiveDrill()); }
+    async reviewSyntheticArchiveDrill(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.reviewSyntheticArchiveDrill(input)); }
+    async confirmSyntheticArchiveDrill(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.confirmSyntheticArchiveDrill(input)); }
+    async rollbackSyntheticArchiveDrill(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.rollbackSyntheticArchiveDrill(input)); }
+    async issueSyntheticReadGrant(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.issueSyntheticReadGrant(input)); }
+    async readSyntheticResource(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.readSyntheticResource(input)); }
+    async revokeSyntheticReadGrant(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.revokeSyntheticReadGrant(input)); }
+    async createExecutionPermissionRequest(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.createExecutionPermissionRequest(input)); }
+    async createReviewRequest(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.createReviewRequest(input)); }
+    async decideReviewRequest(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.decideReviewRequest(input)); }
+    async submitIndependentReview(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.submitIndependentReview(input)); }
+
+    async getCard(cardId, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.getCardData(cardId));
+    }
+
+    getCardData(cardId) {
+      const card = this.store.getCard(cardId);
+      if (!card) throw new Error('card-not-found');
+      return card;
+    }
+
+    async listCardLinks(cardId, hostInstanceId) { return this.withPage(hostInstanceId, () => ({ links: this.store.listCardLinks(cardId) })); }
+    async listMetricHistory(cardId, metricId, hostInstanceId) { return this.withPage(hostInstanceId, () => ({ items: this.store.listMetricHistory(cardId, metricId) })); }
+    async addCardLink(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.addCardLink(input.cardId, input.relatedCardId)); }
+    async removeCardLink(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.removeCardLink(input.cardId, input.relatedCardId)); }
+
+    async saveCard(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.saveCard(input)); }
+    async saveMetric(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.saveMetric(input)); }
+    async createAgent(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.createAgent(input)); }
+    async updateAgent(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.updateAgent(input)); }
+    async createPosition(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.createPosition(input)); }
+    async updatePosition(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.updatePosition(input)); }
+    async createSkill(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.createSkill(input)); }
+    async updateSkill(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.updateSkill(input)); }
+    async createHandoff(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.createHandoff(input)); }
+    async createQueryFollowup(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.store.createQueryFollowup(input)); }
+    async setExecutionConcurrency(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.setExecutionConcurrencyData(input));
+    }
+    setExecutionConcurrencyData(input) { return this.executor.setExecutionConcurrency(executionConcurrencyValue(input)); }
+    async saveUnassignedTargetData(input) {
+      if (this.store.unassignedTargetAttributionCapability?.syntheticOnly === true
+        || typeof this.product.targetAttributionIntake?.ensurePendingAttribution !== 'function') {
+        const target = await this.store.saveUnassignedTargetWithAttribution(input);
+        return formTeamForUnassignedTarget(this.store, target);
+      }
+      const target = this.store.saveUnassignedTarget(input);
+      const revision = this.store.db.prepare('SELECT revision FROM workbench_unassigned_targets WHERE id=?').get(target.id)?.revision;
+      if (!Number.isInteger(revision)) throw new Error('unassigned-target-revision-unavailable');
+      const attribution = this.product.targetAttributionIntake.ensurePendingAttribution({ targetId: target.id, expectedRevision: revision });
+      return { ...target, attributionHandoffId: attribution.handoffId ?? null,
+        attributionHandoffStatus: attribution.handoffStatus ?? attribution.status };
+    }
+    async saveUnassignedTarget(input, hostInstanceId) { return this.withPage(hostInstanceId, () => this.saveUnassignedTargetData(input)); }
+    async updateUnassignedTargetCard(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.updateUnassignedTargetCardData(input));
+    }
+    async updateUnassignedTargetCardData(input) {
+      const target = this.store.updateUnassignedTargetCard(input);
+      return target.cardId ? formTeamForUnassignedTarget(this.store, target) : target;
+    }
+    async executeHandoff(handoffId, hostInstanceId) { return this.withPage(hostInstanceId, () => this.executor.start(handoffId), true); }
+    async cancelQueuedHandoff(handoffId, hostInstanceId) { return this.withPage(hostInstanceId, () => this.executor.cancelQueued(handoffId)); }
+    async refreshHandoff(handoffId, hostInstanceId) { return this.withPage(hostInstanceId, () => this.executor.refresh(handoffId)); }
+
+    async getHandoff(handoffId, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.getHandoffData(handoffId, { includeSessionUsage: true }));
+    }
+
+    getHandoffData(handoffId, options) {
+      const handoff = this.store.getHandoff(handoffId, options);
+      if (!handoff) throw new Error('handoff-not-found');
+      return handoff;
+    }
+  }
+
+  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdates', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance']) {
+    Remote(workbenchPageEndpoint(method))(WorkbenchRemoteService.prototype[method], {
+      kind: 'method', name: method, static: false, private: false,
+      addInitializer(initializer) { methodInitializers.push(initializer); },
+    });
+  }
+  return WorkbenchRemoteService;
+}

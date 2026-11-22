@@ -1,0 +1,88 @@
+.ceo-controlled-patrol {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  color: var(--ui-text, #edf5fa);
+}
+.ceo-controlled-patrol h3,
+.ceo-controlled-patrol h4,
+.ceo-controlled-patrol h5 { margin: 0 0 7px; }
+.ceo-controlled-patrol p { margin: 6px 0; color: var(--ui-text-secondary, #b5c5d1); }
+.ceo-patrol-card {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--ui-border, #2b4153);
+  border-radius: 9px;
+  background: var(--ui-surface, #101a26);
+}
+.ceo-patrol-card > label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+.ceo-lifecycle-settings > label { display: grid; min-width: 0; gap: 5px; margin-block: 10px; }
+.ceo-controlled-patrol input:not([type="checkbox"]),
+.ceo-controlled-patrol select,
+.ceo-controlled-patrol textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.ceo-controlled-patrol .ceo-patrol-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ceo-controlled-patrol .ceo-patrol-check input[type="checkbox"] {
+  box-sizing: border-box;
+  flex: 0 0 16px;
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+}
+.ceo-patrol-preview,
+.ceo-patrol-binding,
+.ceo-patrol-record {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--ui-border, #2b4153);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.ceo-patrol-preview code,
+.ceo-patrol-binding code,
+.ceo-patrol-record code { overflow-wrap: anywhere; }
+.ceo-patrol-preview ul { margin: 4px 0 8px; padding-left: 22px; }
+.ceo-controlled-patrol details { min-width: 0; }
+.ceo-controlled-patrol button { justify-self: start; max-width: 100%; }
+.workbench .ceo-controlled-patrol.wb-ui-surface { gap: 16px; }
+.workbench .ceo-controlled-patrol.wb-ui-surface > header { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--ui-border); }
+.workbench .ceo-controlled-patrol.wb-ui-surface > header h3 { margin: 0; color: var(--ui-text); font-size: 18px; }
+.workbench .ceo-controlled-patrol.wb-ui-surface > header p { margin: 0; color: var(--ui-muted); font-size: 12px; }
+.workbench .ceo-controlled-patrol.wb-ui-surface h4 { margin: 0; color: var(--ui-text); font-size: 15px; }
+.workbench .ceo-controlled-patrol.wb-ui-surface h5 { margin: 0; color: #c4e9e4; font-size: 13px; }
+.workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-card { gap: 10px; padding: 16px; border-radius: 10px; background: linear-gradient(145deg, #14232f, #101b26); }
+.workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-card > p { margin: 0; color: var(--ui-muted); font-size: 12px; line-height: 1.55; }
+.workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-preview,
+.workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-binding,
+.workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-record { display: grid; gap: 8px; padding: 12px; border-radius: 8px; background: #0f1c27; }
+.workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-record > p { font-size: 12px; }
+.workbench .ceo-controlled-patrol.wb-ui-surface details > summary { min-height: 36px; display: flex; align-items: center; color: #b9d2dd; cursor: pointer; font-size: 12px; list-style: none; }
+.workbench .ceo-controlled-patrol.wb-ui-surface details > summary::-webkit-details-marker { display: none; }
+.workbench .ceo-controlled-patrol.wb-ui-surface details > summary::before { content: '›'; display: inline-flex; flex: 0 0 12px; align-items: center; justify-content: center; margin-right: 8px; color: var(--ui-accent); font-size: 17px; line-height: 1; }
+.workbench .ceo-controlled-patrol.wb-ui-surface details[open] > summary::before { transform: rotate(90deg); }
+.workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-check { min-height: 36px; align-items: center; }
+.workbench .ceo-controlled-recovery.wb-ui-surface { display: grid; gap: 10px; margin-top: 12px; }
+.workbench .ceo-controlled-recovery.wb-ui-surface h3 { margin: 0; color: var(--ui-text); font-size: 15px; }
+.workbench .ceo-controlled-recovery.wb-ui-surface .ceo-controlled-recovery__item { display: grid; gap: 6px; padding: 12px; border: 1px solid #72543a; border-radius: 9px; background: #211e1a; }
+.workbench .ceo-controlled-recovery.wb-ui-surface .ceo-controlled-recovery__item > p { margin: 0; font-size: 12px; line-height: 1.55; }
+.workbench .ceo-controlled-recovery.wb-ui-surface .ceo-controlled-recovery__item > p:first-child { color: #f0d39f; font-size: 13px; }
+.workbench .ceo-controlled-recovery.wb-ui-surface details > summary { min-height: 32px; color: #b9d2dd; cursor: pointer; font-size: 12px; }
+@media (max-width: 680px) {
+  .workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-card { padding: 12px; }
+}

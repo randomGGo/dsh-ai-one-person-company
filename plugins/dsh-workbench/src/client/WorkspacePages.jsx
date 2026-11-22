@@ -1,0 +1,1896 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+
+import { AgentManagement } from './AgentManagement.jsx';
+import { AgentLocalTextModel } from './AgentLocalTextModel.jsx';
+import { AgentDshModel } from './AgentDshModel.jsx';
+import { AgentCreationAssistant } from './AgentCreationAssistant.jsx';
+import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
+import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
+import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
+import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
+import { cardsForSearch, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, rootHandoffForWorkflowDecision, TASK_GROUPS, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
+import { localDateKey } from '../shared/local-dates.mjs';
+import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
+import { explainExecutionPermissionDecision } from '../shared/execution-permission-explanation.mjs';
+import { MODEL_TRIAL_PROMPT, MODEL_TRIAL_PROMPT_ID } from '../shared/model-trial.mjs';
+import { PublicTopicSearchAuthorizationPanel } from './PublicTopicSearchAuthorizationPanel.jsx';
+import { MobileSharingPreview } from './MobileSharingPreview.jsx';
+export { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, nativeTextAuthorizationErrorMessage } from './NativeSessionPanels.jsx';
+
+export function TaskReadScopePanel({ adapter, handoff, busy, archived = false }) {
+  const [operation, setOperation] = useState('card');
+  const [query, setQuery] = useState('');
+  const [metricId, setMetricId] = useState('');
+  const [relativePath, setRelativePath] = useState('');
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const eligible = !archived && handoff?.status === 'pending_execution_adapter' && ['pending', 'queued', 'queued_paused'].includes(handoff.execution?.status);
+  const metrics = handoff?.snapshot?.card?.metrics ?? [];
+  const check = async () => {
+    if (!eligible || busy) return;
+    setError(''); setResult(null);
+    const request = operation === 'search' ? { operation, query }
+      : operation === 'metricHistory' ? { operation, metricId }
+        : operation === 'archive' ? { operation, relativePath }
+          : { operation };
+    try { setResult(await adapter.checkTaskReadScope({ handoffId: handoff.id, request })); }
+    catch (cause) { setError(readableTaskReadError(cause.message)); }
+  };
+  return <details className="agent-management-info">
+    <summary>当前任务读取范围检查</summary>
+    {!adapter || typeof adapter.checkTaskReadScope !== 'function'
+      ? <p className="note">当前环境未启用按任务读取范围检查。</p>
+      : archived || !eligible
+        ? <p className="note">历史记录仍可查看，当前任务状态无法校验读取范围。</p>
+        : <>
+          <p>查看这条交办能读取的信息。结果以当前资料和权限为准。</p>
+    <label>读取范围<select value={operation} onChange={(event) => { setOperation(event.target.value); setResult(null); }}><option value="card">业务卡基本信息</option><option value="metrics">当前指标</option><option value="metricHistory">单项指标历史</option><option value="history">任务历史摘要</option><option value="search">卡片与指标内搜索</option><option value="archive">已授权并关联的档案原文</option></select></label>
+    {operation === 'metricHistory' && <label>指标<select value={metricId} onChange={(event) => setMetricId(event.target.value)}><option value="">选择冻结快照中的指标</option>{metrics.map((metric) => <option key={metric.id} value={metric.id}>{metric.name}</option>)}</select></label>}
+    {operation === 'search' && <label>搜索词<input maxLength={120} value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
+    {operation === 'archive' && <label>已链接 Markdown 相对路径<input maxLength={500} value={relativePath} onChange={(event) => setRelativePath(event.target.value)} placeholder="例如 02-项目档案/工作记录.md" /></label>}
+    <button className="button" type="button" disabled={busy || operation === 'search' && !query.trim() || operation === 'metricHistory' && !metricId || operation === 'archive' && !relativePath.trim()} onClick={check}>验证并读取一次</button>
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {result && <TaskReadResult result={result} />}
+        </>}
+  </details>;
+}
+
+function TaskReadResult({ result }) {
+  if (result?.card) return <div className="task-read-scope-result"><b>{result.card.title || '业务卡片'}</b><p>项目：{result.card.projectName || '未归属项目'}</p><p>{result.card.description || '无资料说明'}</p></div>;
+  if (Array.isArray(result?.metrics)) return <div className="task-read-scope-result">{result.metrics.length ? result.metrics.map((metric) => <p key={metric.id}><b>{metric.name}</b>：{metric.value ?? '暂无数据'}{metric.unit ? ` ${metric.unit}` : ''} · {metric.period || '未标期间'}</p>) : <p>当前没有指标。</p>}</div>;
+  if (Array.isArray(result?.metricHistory)) return <div className="task-read-scope-result">{result.metricHistory.length ? result.metricHistory.map((row, index) => <p key={`${row.name}-${row.capturedAt}-${index}`}><b>{row.name}</b>：{row.value ?? '暂无数据'}{row.unit ? ` ${row.unit}` : ''} · {row.period || '未标期间'}</p>) : <p>当前没有指标历史记录。</p>}</div>;
+  if (result?.history) return <div className="task-read-scope-result"><p><b>{result.history.goal}</b> · {result.history.status}</p>{result.history.summary && <p>{result.history.summary}</p>}</div>;
+  if (Array.isArray(result?.hits)) return <div className="task-read-scope-result">{result.hits.length ? result.hits.map((hit, index) => <p key={`${hit.type}-${index}`}>{hit.text}</p>) : <p>没有匹配内容。</p>}</div>;
+  if (result?.document) return <div className="task-read-scope-result"><b>{result.document.relativePath}</b><pre>{result.document.text}</pre>{result.document.truncated && <small>内容已截断。</small>}</div>;
+  return null;
+}
+
+function readableTaskReadError(message = '') {
+  if (message.includes('archive-grant-required') || message.includes('archive-link-required')) return '档案权限或这张卡片的档案关联未满足，未读取原文。';
+  if (message.includes('archive-unavailable')) return '档案读取能力当前不可用。';
+  if (message.includes('handoff-not-live') || message.includes('snapshot-changed') || message.includes('assignment-changed')) return '任务或冻结信息已变化，当前无法校验读取范围。';
+  if (message.includes('metric-not-assigned')) return '该指标不在此任务的冻结卡片范围内。';
+  if (message.includes('operation-not-allowed')) return '此读取操作不在允许范围内。';
+  return '读取校验失败，请确认任务仍有效且档案或指标属于当前任务范围。';
+}
+
+export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, query, onQueryChange }) {
+  const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
+  const matches = cardsForSearch(cards, agents, query);
+  const grouped = matches.some((card) => card.groupName?.trim());
+  const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} />)}</div>;
+  return <section className="graph-overview overview-card-list">
+    <header className="graph-heading overview-card-heading"><div><p className="eyebrow">总览</p><h2>全部业务卡 <small>{cards.length} 张</small></h2></div>
+      <label className="overview-card-search">查找卡片<input type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="标题、项目、分组或负责人 Agent" /></label>
+    </header>
+    {matches.length ? grouped ? <div className="overview-card-groups">{groupCardsByLabel(matches).map((group) => <section key={group.name === null ? 'ungrouped' : `group:${group.name}`} className="overview-card-group"><h3>{group.name ?? '未分组'} <small>{group.cards.length} 张</small></h3>{renderCards(group.cards)}</section>)}</div> : renderCards(matches)
+      : <div className="workspace-empty"><b>{cards.length ? '没有匹配的卡片' : '暂无业务卡片'}</b><span>{cards.length ? '可调整关键词，或清除搜索查看全部业务卡。' : '可使用页面上方的“新建业务卡片”添加卡片。'}</span>{query && <button className="text-link" type="button" onClick={() => onQueryChange('')}>清除搜索</button>}</div>}
+  </section>;
+}
+
+function useLocalToday() {
+  const [today, setToday] = useState(() => localDateKey(new Date().toISOString()));
+  useEffect(() => {
+    let timer = null;
+    const schedule = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      const now = new Date();
+      const nextMidnight = new Date(now);
+      nextMidnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(() => {
+        setToday(localDateKey(new Date().toISOString()));
+        schedule();
+      }, Math.max(1, nextMidnight.getTime() - now.getTime()));
+    };
+    const sync = () => {
+      setToday(localDateKey(new Date().toISOString()));
+      schedule();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') sync();
+    };
+    schedule();
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
+  return today;
+}
+
+export function ProjectOverview({ cards, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, formatDate, query, onQueryChange }) {
+  const [editingProjectName, setEditingProjectName] = useState(null);
+  const [projectDraft, setProjectDraft] = useState(null);
+  const [projectBaseline, setProjectBaseline] = useState(null);
+  const today = useLocalToday();
+  const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
+  const projects = groupCardsByProject(cards, agents, handoffs);
+  const progressByName = new Map(projectProgress.map((item) => [item.projectName, item]));
+  const needle = query.trim().toLocaleLowerCase();
+  const visible = projects.filter((project) => !needle || `${project.name ?? ''} ${project.cards.map(({ card, agent }) => `${card.title ?? ''} ${agent?.name ?? ''}`).join(' ')}`.toLocaleLowerCase().includes(needle));
+  const projectCount = projects.filter((project) => project.name !== null).length;
+  const unassignedCount = projects.find((project) => project.key === null)?.cards.length ?? 0;
+  const projectDraftDirty = !sameProjectProgress(projectDraft, projectBaseline);
+  const startProjectEdit = (projectName) => {
+    if (editingProjectName && projectDraftDirty) return;
+    const baseline = progressByName.get(projectName) ?? emptyProjectProgress(projectName);
+    setEditingProjectName(projectName);
+    setProjectBaseline(baseline);
+    setProjectDraft({ ...baseline });
+    onProjectProgressDraftDirtyChange(false);
+  };
+  const updateProjectDraft = (field, value) => {
+    const changes = typeof field === 'string' ? { [field]: value } : field;
+    const next = { ...projectDraft, ...changes };
+    setProjectDraft(next);
+    onProjectProgressDraftDirtyChange(!sameProjectProgress(next, projectBaseline));
+  };
+  const cancelProjectEdit = () => {
+    setEditingProjectName(null);
+    setProjectDraft(null);
+    setProjectBaseline(null);
+    onProjectProgressDraftDirtyChange(false);
+  };
+  const saveProjectEdit = async () => {
+    const input = {
+      projectName: projectDraft.projectName,
+      checkDate: projectDraft.checkDate,
+      lastProgressDate: projectDraft.lastProgressDate,
+      lastProgressNote: projectDraft.lastProgressNote,
+      businessStatus: projectDraft.businessStatus,
+      statusReason: projectDraft.statusReason,
+      baseline: { checkDate: projectBaseline.checkDate, lastProgressDate: projectBaseline.lastProgressDate, lastProgressNote: projectBaseline.lastProgressNote, businessStatus: projectBaseline.businessStatus, statusReason: projectBaseline.statusReason },
+    };
+    if (!await onSaveProjectProgress(input)) return;
+    cancelProjectEdit();
+  };
+  return <section className="graph-overview overview-project-list">
+      <header className="graph-heading overview-card-heading"><div><h2>项目总览 <small>{projectCount} 个项目{unassignedCount ? ` · ${unassignedCount} 张未归属卡片` : ''}</small></h2></div>
+      <label className="overview-card-search">查找项目<input type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="项目、卡片或负责人 Agent" /></label>
+    </header>
+    {editingProjectName && <section className="project-progress-editor" aria-label="编辑项目进展">
+      <header><div><p className="eyebrow">项目记录</p><h3>{editingProjectName}</h3></div><button className="button" disabled={busy} type="button" onClick={cancelProjectEdit}>取消编辑</button></header>
+      <div className="project-progress-fields">
+        <label>检查日<input type="date" disabled={busy} value={projectDraft.checkDate ?? ''} onChange={(event) => updateProjectDraft('checkDate', event.target.value || null)} /></label>
+        <button className="button" disabled={busy || !projectDraft.checkDate} type="button" onClick={() => updateProjectDraft('checkDate', null)}>清除检查日</button>
+        <label>最近业务进展日期<input type="date" disabled={busy} value={projectDraft.lastProgressDate ?? ''} onChange={(event) => updateProjectDraft(event.target.value ? { lastProgressDate: event.target.value } : { lastProgressDate: null, lastProgressNote: '' })} /></label>
+        <button className="button" disabled={busy || !projectDraft.lastProgressDate} type="button" onClick={() => updateProjectDraft({ lastProgressDate: null, lastProgressNote: '' })}>清除进展记录</button>
+        <label className="project-progress-note">进展说明（可选）<input maxLength={240} disabled={busy || !projectDraft.lastProgressDate} value={projectDraft.lastProgressNote} onChange={(event) => updateProjectDraft('lastProgressNote', event.target.value)} placeholder="简短记录本次业务变化" /></label>
+        <label>当前业务状态<select disabled={busy} value={projectDraft.businessStatus} onChange={(event) => updateProjectDraft({ businessStatus: event.target.value, ...(event.target.value === 'normal' ? { statusReason: '' } : {}) })}><option value="normal">正常</option><option value="paused">暂停</option><option value="blocked">阻塞</option><option value="waiting_input">等待输入</option></select></label>
+        {projectDraft.businessStatus !== 'normal' && <label className="project-progress-note">状态原因（可选）<input maxLength={400} disabled={busy} value={projectDraft.statusReason} onChange={(event) => updateProjectDraft('statusReason', event.target.value)} placeholder="说明暂停、阻塞或等待输入的原因" /></label>}
+      </div>
+      <p className="project-progress-hint">日期按本地日历保存。清除操作会随“保存记录”一并写入。</p>
+      <footer><button className="button button-primary" disabled={busy || sameProjectProgress(projectDraft, projectBaseline)} type="button" onClick={() => { void saveProjectEdit(); }}>保存记录</button></footer>
+    </section>}
+    {visible.length ? <div className="overview-project-scroll">{visible.map((project) => <section className="overview-project" key={project.key ?? 'unassigned'}>
+        <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{project.cards.length} 张卡片</small></div>
+        <div className="overview-project-counts" aria-label="项目任务状态">
+          {project.counts.executing > 0 && <span className="is-executing">执行中 {project.counts.executing}</span>}
+          {project.counts.followUp > 0 && <span className="is-follow-up">待跟进 {project.counts.followUp}</span>}
+          {project.counts.failed > 0 && <span className="is-failed">失败 {project.counts.failed}</span>}
+          {project.counts.completed > 0 && <span className="is-completed">已完成 {project.counts.completed}</span>}
+          {project.counts.other > 0 && <span className="is-neutral">已撤回 {project.counts.other}</span>}
+          {project.counts.unknown > 0 && <span className="is-neutral">未知 {project.counts.unknown}</span>}
+          {Object.values(project.counts).every((count) => count === 0) && <small>暂无交办</small>}
+        </div>
+      </header>
+      {project.name !== null && <ProjectProgressSummary projectName={project.name} today={today} progress={progressByName.get(project.name)} editing={editingProjectName === project.name} editBlocked={Boolean(editingProjectName && projectDraftDirty && editingProjectName !== project.name)} busy={busy} onEdit={() => startProjectEdit(project.name)} />}
+      {project.name !== null && <ProjectCycleView project={project} today={today} progress={progressByName.get(project.name)}
+        view={cycleViews[project.key]} onViewChange={changes => onCycleViewChange(project.key, changes)}
+        busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
+      <div className="business-card-grid">{project.cards.map(({ card, agentState }) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} agentState={agentState} inProject />)}</div>
+    </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span>{query && <button className="text-link" type="button" onClick={() => onQueryChange('')}>清除搜索</button>}</div>}
+  </section>;
+}
+
+const PROJECT_CYCLE_PAGE_SIZE = 12;
+
+function ProjectCycleView({ project, today, progress, view, onViewChange, busy, executionStatus, formatDate, onViewHandoff }) {
+  const { open = false, days = 7, limit = PROJECT_CYCLE_PAGE_SIZE } = view ?? {};
+  const cycle = open ? projectCycle(project.handoffs, progress, today, days) : null;
+  const titles = new Map(project.cards.map(({ card }) => [card.id, card.title]));
+  return <details className="overview-project-cycle" open={open} onToggle={(event) => {
+    if (event.currentTarget.open !== open) onViewChange({ open: event.currentTarget.open });
+  }}>
+    <summary>项目周期</summary>
+    {cycle && <div className="overview-project-cycle-body">
+      <label>记录范围<select value={days} onChange={(event) => onViewChange({ days: Number(event.target.value), limit: PROJECT_CYCLE_PAGE_SIZE })}>
+        <option value={7}>最近 7 天</option><option value={30}>最近 30 天</option><option value={90}>最近 90 天</option>
+      </select></label>
+      <small>{cycle.startDate} 至 {today}</small>
+      <p>{cycle.businessProgress
+        ? <>业务进展 · {cycle.businessProgress.lastProgressDate}{cycle.businessProgress.lastProgressNote && ` · ${cycle.businessProgress.lastProgressNote}`}</>
+        : '本周期无手工登记的业务进展。'}</p>
+      {cycle.activities.length === 0 ? <p className="empty">本周期无带时间的交办记录。</p> : <ul className="workspace-task-list">
+        {cycle.activities.slice(0, limit).map(({ handoff, recordedAt }) => <li key={handoff.id} className="workspace-task-row">
+          <div className="workspace-task-copy"><div className="workspace-task-title">
+            <b>{handoff.goal}</b>
+            <span className="workspace-task-status">{executionStatus(handoff.execution?.status, handoff)}</span>
+          </div><small>{titles.get(handoff.cardId) ?? handoff.snapshot?.card?.title ?? '业务卡片'} · 最近任务记录 {formatDate?.(recordedAt) ?? recordedAt}</small></div>
+          {onViewHandoff && <button className="button" type="button" disabled={busy} aria-label={`查看交办：${handoff.goal}`} onClick={() => onViewHandoff(handoff)}>查看交办</button>}
+        </li>)}
+      </ul>}
+      {cycle.activities.length > limit && <button className="button" type="button" onClick={() => onViewChange({ limit: limit + PROJECT_CYCLE_PAGE_SIZE })}>再显示 {PROJECT_CYCLE_PAGE_SIZE} 条（共 {cycle.activities.length} 条）</button>}
+    </div>}
+  </details>;
+}
+
+function ProjectProgressSummary({ projectName, today, progress, editing, editBlocked, busy, onEdit }) {
+  const statusLabels = { normal: '正常', paused: '暂停', blocked: '阻塞', waiting_input: '等待输入' };
+  const status = progress?.businessStatus;
+  return <div className="overview-project-progress">
+    <div className="overview-project-progress-copy">
+      <span className={`project-state${status ? ` is-${status}` : ' is-unrecorded'}`}>业务状态：{status ? statusLabels[status] : '未记录'}</span>
+      {status && status !== 'normal' && progress?.statusReason && <small>{progress.statusReason}</small>}
+      {progress?.checkDate && <span>{progress.checkDate <= today ? `到期需核对 · ${progress.checkDate}` : `检查日 · ${progress.checkDate}`}</span>}
+      {progress?.lastProgressDate && <span>最近进展 · {progress.lastProgressDate}{progress.lastProgressNote ? ` · ${progress.lastProgressNote}` : ''}</span>}
+    </div>
+    <button className="button" aria-label={`编辑项目记录：${projectName}`} disabled={busy || editing || editBlocked} type="button" onClick={onEdit}>{editing ? '正在编辑' : '记录进展'}</button>
+  </div>;
+}
+
+function emptyProjectProgress(projectName) {
+  return { projectName, checkDate: null, lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '', updatedAt: null };
+}
+
+function sameProjectProgress(left, right) {
+  if (!left || !right) return true;
+  return ['projectName', 'checkDate', 'lastProgressDate', 'lastProgressNote', 'businessStatus', 'statusReason']
+    .every((field) => (left[field] ?? '') === (right[field] ?? ''));
+}
+
+export function AgentSettingsPage({ adapter, initialTeamProposal, preview = false, companyHierarchyCapability = false, localTextExecutionCapability = false, dshAgentModelsCapability = false, agentAssistantCapability = false, archiveBindingId = null, onOpenArchiveSettings, agents, teamProposalAgents = agents, cards, organizationCatalog, busy, retirementBlocked = false, onSelectCard, agentManagementDraft, onAgentDraftChange, onStartAgentCreate, onStartAgentEdit, onCancelAgentDraft, onSaveAgentDraft, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange }) {
+  const [archiveLocation, setArchiveLocation] = useState(null);
+  const currentArchiveBindingId = archiveLocation ? archiveLocation.bindingId ?? null : archiveBindingId;
+  useEffect(() => {
+    let active = true;
+    if (typeof adapter?.getArchiveLocation === 'function') adapter.getArchiveLocation().then((location) => { if (active) setArchiveLocation(location); }).catch(() => { if (active) setArchiveLocation(null); });
+    return () => { active = false; };
+  }, [adapter]);
+  return <section className="workspace-page agent-settings-page wb-ui-surface">
+    <PageHeading title="Agent 设置" description="成员职责、组织关系与模型。" />
+    <AgentManagement agents={agents} teamProposalAgents={teamProposalAgents} initialTeamProposal={initialTeamProposal} cards={cards} organizationCatalog={organizationCatalog} draft={agentManagementDraft} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={preview || companyHierarchyCapability} archiveBindingId={currentArchiveBindingId} archiveLocation={archiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onSelectCard={onSelectCard} onDraftChange={onAgentDraftChange} onStartCreate={onStartAgentCreate} onStartEdit={onStartAgentEdit} onCancel={onCancelAgentDraft} onSave={onSaveAgentDraft} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onPreviewAgentReactivation={onPreviewAgentReactivation} onReactivateAgent={onReactivateAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} onOrganizationSuggestionEdit={onOrganizationSuggestionEdit} onOrganizationSuggestionCreate={onOrganizationSuggestionCreate} onOrganizationSuggestionTemporaryTask={onOrganizationSuggestionTemporaryTask} onSavePosition={onSavePosition} onSaveSkill={onSaveSkill} onCatalogDraftDirtyChange={onCatalogDraftDirtyChange} agentTemplateApi={adapter} onListPublicSkillSources={adapter?.listPublicSkillSources} onPreviewPublicSkillSource={(url) => adapter?.previewPublicSkillSource?.(url)}
+      renderCreationAssistant={agentAssistantCapability || preview && adapter?.persistentPreview === true ? ({ onStartCreate, onStartEdit }) => <AgentCreationAssistant adapter={adapter} agents={agents} cards={cards} busy={busy} onUseDraft={onStartCreate} onStartEdit={(agent) => onStartEdit(agent)} /> : undefined}
+      renderExistingAgentSettings={dshAgentModelsCapability || localTextExecutionCapability && (!preview || adapter?.persistentPreview === true) ? (draft) => <>
+        {dshAgentModelsCapability && <AgentDshModel key={`dsh-${draft.id}`} adapter={adapter} agentId={draft.id} agentName={draft.name} busy={busy} />}
+        {localTextExecutionCapability && (!preview || adapter?.persistentPreview === true) && <AgentLocalTextModel key={`local-${draft.id}`} adapter={adapter} agentId={draft.id} agentName={draft.name} busy={busy} hideWhenUnavailable={dshAgentModelsCapability} />}
+      </> : undefined} />
+  </section>;
+}
+
+export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onViewHandoff, executionStatus, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, onRunManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule }) {
+  const [reportExpanded, setReportExpanded] = useState(false);
+  const [selectedReportDate, setSelectedReportDate] = useState(null);
+  const [scheduleCadence, setScheduleCadence] = useState('daily');
+  const [scheduleTime, setScheduleTime] = useState('');
+  const [scheduleTimeZone, setScheduleTimeZone] = useState('');
+  const [scheduleInterval, setScheduleInterval] = useState('');
+  const [scheduleMaxOccurrences, setScheduleMaxOccurrences] = useState('');
+  const today = useLocalToday();
+  const { dates, undated, countEvents } = useMemo(() => dailyReportDates(handoffs), [handoffs, today]);
+  const reportDate = selectedReportDate && dates.includes(selectedReportDate) ? selectedReportDate : today;
+  useEffect(() => {
+    if (selectedReportDate && selectedReportDate !== reportDate) setSelectedReportDate(null);
+  }, [selectedReportDate, reportDate]);
+  const events = reportExpanded ? dailyReportEvents(handoffs, reportDate) : [];
+  const { followUp, failed } = currentDailyFollowUp(handoffs);
+  const pendingUserReviews = reviewRequests.filter((item) => item.status === 'pending_user' && item.resultBinding !== 'stale').length;
+  return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
+      <summary><span><b>CEO 日报</b><small>按任务实际记录时间汇总</small></span><small>{countEvents(reportDate)} 条当日记录 · {followUp.length} 条待跟进 · {pendingUserReviews} 条待用户决策</small></summary>
+      <div className="daily-report-body">
+        <section className="daily-report-current" aria-label="手动状态巡查">
+          <h4>CEO 手动巡查</h4>
+          <p>程序巡查提醒会保存状态快照并创建待分析的 CEO 任务；需要手动启动任务后才会进行语义分析。当前状态汇总不调用模型、不联网。</p>
+          <p>DSH Schedule 接收：{ceoScheduleAdapter?.enabled ? '已启用' : ceoScheduleAdapter?.scheduleId ? '已停用，删除状态待确认' : '未启用'} · {ceoScheduleAdapter?.configured ? '已配置' : '尚未配置'}。技术收件会话：{ceoScheduleIntake?.registered ? '已注册安全接收工具' : ceoScheduleIntake?.prepared ? '会话已准备，工具当前未注册' : '尚未准备'}。当前工作台不会自动创建 schedule。点击启用会创建真实 DSH 定时消息：每次会唤醒绑定 Session；达到已填写的任务次数上限后尝试删除，已投递消息可能仍再次唤醒但不会再创建巡查任务。</p>
+          {typeof onPrepareScheduleIntake === 'function' && <button className="button" type="button" disabled={busy || ceoScheduleIntake?.registered} onClick={onPrepareScheduleIntake}>{ceoScheduleIntake?.prepared ? '重新注册收件工具' : '准备技术收件会话'}</button>}
+          {ceoScheduleIntake?.sessionId && <small>收件 Session：{ceoScheduleIntake.sessionId}</small>}
+          {!ceoScheduleAdapter?.configured && <>
+            <label>巡查频率<select value={scheduleCadence} onChange={(event) => setScheduleCadence(event.target.value)} disabled={busy}><option value="daily">每天一次</option><option value="interval">固定间隔</option></select></label>
+            {scheduleCadence === 'daily'
+              ? <><label>当地时间（HH:MM:SS）<input value={scheduleTime} onChange={(event) => setScheduleTime(event.target.value)} placeholder="例如 08:30:00" /></label><label>时区<input value={scheduleTimeZone} onChange={(event) => setScheduleTimeZone(event.target.value)} placeholder="例如 Asia/Hong_Kong" /></label></>
+              : <label>间隔秒数（至少 60）<input type="number" min="60" max="31536000" step="1" value={scheduleInterval} onChange={(event) => setScheduleInterval(event.target.value)} /></label>}
+            <label>最多创建巡查任务数（1–1000）<input type="number" min="1" max="1000" step="1" value={scheduleMaxOccurrences} onChange={(event) => setScheduleMaxOccurrences(event.target.value)} /></label>
+            {typeof onCreateSchedule === 'function' && <button className="button button-primary" type="button" disabled={busy || !ceoScheduleIntake?.registered
+              || !Number.isInteger(Number(scheduleMaxOccurrences)) || Number(scheduleMaxOccurrences) < 1 || Number(scheduleMaxOccurrences) > 1000
+              || scheduleCadence === 'daily' && (!scheduleTime.trim() || !scheduleTimeZone.trim())
+              || scheduleCadence === 'interval' && (!Number.isInteger(Number(scheduleInterval)) || Number(scheduleInterval) < 60)}
+              onClick={() => onCreateSchedule(scheduleCadence === 'daily'
+                ? { daily: { time: scheduleTime.trim(), time_zone: scheduleTimeZone.trim() } }
+                : { every_seconds: Number(scheduleInterval) }, Number(scheduleMaxOccurrences))}>创建并启用巡查 Schedule</button>}
+          </>}
+          {ceoScheduleAdapter?.configured && <p>频率：{ceoScheduleAdapter.selector?.daily ? `${ceoScheduleAdapter.selector.daily.time} ${ceoScheduleAdapter.selector.daily.time_zone} 每日` : ceoScheduleAdapter.selector?.every_seconds ? `每 ${ceoScheduleAdapter.selector.every_seconds} 秒` : '未知'} · 巡查任务上限 {ceoScheduleAdapter.maxOccurrences} · 已处理 {ceoScheduleAdapter.processedOccurrences ?? 0}</p>}
+          {ceoScheduleAdapter?.scheduleId && typeof onDisableSchedule === 'function' && <button className="button" type="button" disabled={busy} onClick={onDisableSchedule}>{ceoScheduleAdapter.enabled ? '停用并删除 Schedule' : '重试停用 / 删除 Schedule'}</button>}
+          {typeof onRunManualPatrol === 'function' && <button className="button" type="button" disabled={busy} onClick={onRunManualPatrol}>立即巡查</button>}
+          {ceoManualPatrol?.analysisHandoffId && !ceoManualReviewHandoff
+            ? <p>已关联的 CEO 分析任务记录无法读取。</p>
+            : ceoManualPatrol && typeof onCreateCEOReview === 'function' && <button className="button button-primary" type="button" disabled={busy} onClick={onCreateCEOReview}>{ceoManualReviewHandoff ? '打开 CEO 分析任务' : '创建 CEO 分析任务'}</button>}
+          {ceoManualReviewHandoff && <p>已创建待手动启动的 CEO 任务：{executionStatus(ceoManualReviewHandoff.execution?.status, ceoManualReviewHandoff)} <button className="button" type="button" disabled={busy} onClick={() => onViewHandoff(ceoManualReviewHandoff)}>打开任务</button></p>}
+          {ceoManualPatrol && <><p>最近快照：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `扫描到 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项，可能更多）' : ''}` : '不可用'}。</p>
+            {(ceoManualPatrol.items ?? []).map((item) => <p key={`${item.type}:${item.handoffId ?? item.targetId ?? item.taskId}`}>
+              {item.type === 'failed_handoff' ? '失败任务' : item.type === 'queued_paused' ? `暂停队列（${item.pauseReason ?? '原因未记录'}）` : item.type === 'parked_waiting_governance' ? '已安全让出执行槽，等待会话治理' : item.type === 'unknown_interruption' ? '中断状态待核实（仍占执行槽）' : item.type === 'pending_execution_permission' ? '待处理执行权限请求' : item.type === 'unassigned_target' ? '未归属目标' : item.type === 'active_session' ? '活动会话' : '工作项'}：{item.goal ?? item.taskId ?? item.handoffId ?? item.employeeId}
+              {item.handoffId && <button className="button" type="button" disabled={busy} onClick={() => { const handoff = handoffs.find((value) => value.id === item.handoffId); if (handoff) onViewHandoff(handoff); }}>查看任务</button>}
+            </p>)}
+          </>}
+        </section>
+        <section className="daily-report-current" aria-label="运行与效率状态">
+          <h4>运行与效率状态</h4>
+          {runtimeDiagnostics?.modelRequests
+            ? <><p>模型请求闸门：活动 {runtimeDiagnostics.modelRequests.active} · 排队 {runtimeDiagnostics.modelRequests.queued} · 上限 {runtimeDiagnostics.modelRequests.limit}（{runtimeDiagnostics.modelRequests.coverage}）。</p><p>最近一次请求池排队等待：{Number.isFinite(runtimeDiagnostics.lastQueueWaitMs) ? `${runtimeDiagnostics.lastQueueWaitMs} ms` : '尚无测量'}；最近一次占用共享流槽：{Number.isFinite(runtimeDiagnostics.lastStreamSlotHeldMs) ? `${runtimeDiagnostics.lastStreamSlotHeldMs} ms` : '尚无测量'}。流槽占用时间不等于模型生成耗时；模型执行耗时：尚无测量。</p>
+              <h5>按已核实模型渠道的近期观测</h5>
+              {runtimeDiagnostics.modelRequests.observationWindowLimit
+                ? <small>仅统计最近 {runtimeDiagnostics.modelRequests.observationWindowLimit} 次受管请求；平均/最长排队时间与占用流槽时间按各渠道有记录的样本计算，不代表模型生成时间或费用。</small>
+                : <small>观测窗口尚未提供。</small>}
+              {(runtimeDiagnostics.modelRequests.modelRoutes ?? []).length
+                ? <ul>{runtimeDiagnostics.modelRequests.modelRoutes.map((route) => <li key={JSON.stringify([route.provider, route.model])} style={{ overflowWrap: 'anywhere' }}>
+                  <code>{route.provider}/{route.model}</code>：样本 {route.count}（完成 {route.outcomes.completed}、拒绝 {route.outcomes.rejected}、取消 {route.outcomes.cancelled}、失败 {route.outcomes.failed}）；当前排队 {route.queued}（目标路由匹配，尚待最终授权）、已授权占用流槽 {route.active}；排队均值/最长 {route.queueWaitMs.average === null ? '—' : `${Math.round(route.queueWaitMs.average)} / ${Math.round(route.queueWaitMs.max)} ms`}；流槽占用均值/最长 {route.streamSlotHeldMs.average === null ? '—' : `${Math.round(route.streamSlotHeldMs.average)} / ${Math.round(route.streamSlotHeldMs.max)} ms`}。
+                </li>)}</ul>
+                : <p>暂无可按已核实渠道归属的请求样本。</p>}
+              {runtimeDiagnostics.modelRequests.unattributed && <p>渠道未知或未覆盖：样本 {runtimeDiagnostics.modelRequests.unattributed.count} · 当前排队 {runtimeDiagnostics.modelRequests.unattributed.queued} · 未归属流槽 {runtimeDiagnostics.modelRequests.unattributed.active}。不会根据用户填写的渠道名称归类。</p>}
+            </>
+            : <p>模型请求闸门状态：尚未接入读数。模型排队耗时与模型执行耗时：尚无测量。</p>}
+          <p>任务执行状态、会话绑定和排队状态来自 Host 持久记录；任务级并发与模型请求闸门是不同指标。</p>
+        </section>
+        <label>日报日期<select value={reportDate} onChange={(event) => setSelectedReportDate(event.target.value === today ? null : event.target.value)}>
+          <option value={today}>{today}（当前本地日期）</option>
+          {dates.filter((date) => date !== today).map((date) => <option key={date} value={date}>{date}</option>)}
+        </select></label>
+        <p className="daily-report-source">任务创建、开始与结束记录按浏览器本地时区归日；验收队列来自 Host 持久请求且不随日期切换。验收记录不代表业务指标变化或正式业务审批。</p>
+        {reportExpanded && <ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={onViewHandoff} />}
+        {reportExpanded && (events.length ? <div className="daily-report-events">{events.map(({ handoff, kind, time }, index) => {
+          const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
+          const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
+          return <article key={`${handoff.id}-${kind}-${index}`}><span>{label} · {formatDate(time)}</span><div><b>{handoff.goal}</b><small>{handoff.snapshot?.card?.title ?? cards.find((card) => card.id === handoff.cardId)?.title ?? '卡片已不存在'} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>{result?.summary && <small>已有结果：{result.summary}</small>}</div><button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看任务</button></article>;
+        })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b><span>可切换到有记录的日期查看创建、开始或结束事件。</span></div>)}
+        <section className="daily-report-current"><h4>当前待跟进 <small>{followUp.length} 条</small></h4><p>以下为工作台当前状态，表示等待人工开始、确认继续或处理中断；不构成产品决策队列或正式审批。</p>
+          {reportExpanded && (followUp.length ? <TaskList items={followUp} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有待跟进任务。" /> : <p className="empty">当前没有待跟进任务。</p>)}
+        </section>
+        <section className="daily-report-current"><h4>失败诊断 <small>{failed.length} 条</small></h4>
+          {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
+        </section>
+        {undated > 0 && <p className="daily-report-note">另有 {undated} 条任务记录缺少可用日期字段，无法归入日报；验收队列按持久记录汇总，不受日期切换影响。</p>}
+      </div>
+  </details>;
+}
+
+export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards }) {
+  const [section, setSection] = useState('archive');
+  useEffect(() => {
+    if (archiveOpenRequest) setSection('archive');
+  }, [archiveOpenRequest]);
+  return <section className="workspace-page ai-page wb-ui-surface">
+    <PageHeading title="工作台设置" description="档案、任务调度与版本。" />
+    <nav className="ai-workspace-sections" aria-label="工作台设置页面">
+      <button id="ai-workspace-tab-archive" className={`ai-workspace-section is-archive${section === 'archive' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'archive'} aria-controls="ai-workspace-archive" onClick={() => setSection('archive')}><span>协作档案</span><small>位置绑定与查阅</small></button>
+      <button id="ai-workspace-tab-execution" className={`ai-workspace-section is-execution${section === 'execution' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'execution'} aria-controls="ai-workspace-execution" onClick={() => setSection('execution')}><span>任务调度</span><small>并发任务数量</small></button>
+      <button id="ai-workspace-tab-mobile-sharing" className={`ai-workspace-section is-mobile-sharing${section === 'mobile-sharing' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'mobile-sharing'} aria-controls="ai-workspace-mobile-sharing" onClick={() => setSection('mobile-sharing')}><span>任务快照</span><small>本机状态与用量</small></button>
+      <button id="ai-workspace-tab-release" className={`ai-workspace-section is-release${section === 'release' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'release'} aria-controls="ai-workspace-release" onClick={() => setSection('release')}><span>版本与更新</span><small>本地版本管理</small></button>
+    </nav>
+    <div id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
+      {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
+        ? <ArchiveWorkspace adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} />
+        : <p className="note">当前环境未启用协作档案管理。</p>}
+    </div>
+    <div id="ai-workspace-release" hidden={section !== 'release'} aria-labelledby="ai-workspace-tab-release">
+      <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} />
+    </div>
+    <div id="ai-workspace-execution" hidden={section !== 'execution'} aria-labelledby="ai-workspace-tab-execution">
+      <ExecutionConcurrencySettings adapter={adapter} busy={busy} settings={executionSettings} onSave={onSetExecutionConcurrency} />
+    </div>
+    <div id="ai-workspace-mobile-sharing" hidden={section !== 'mobile-sharing'} aria-labelledby="ai-workspace-tab-mobile-sharing">
+      <MobileSharingPreview adapter={adapter} />
+    </div>
+  </section>;
+}
+
+export function ExecutionConcurrencySettings({ adapter, busy = false, settings, onSave }) {
+  const maxConcurrent = Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0 ? settings.maxConcurrent : 1;
+  const [draft, setDraft] = useState(String(maxConcurrent));
+  useEffect(() => setDraft(String(maxConcurrent)), [maxConcurrent]);
+  const parsed = draft.trim() ? Number(draft) : NaN;
+  const valid = Number.isSafeInteger(parsed) && parsed > 0;
+  const available = typeof adapter?.setExecutionConcurrency === 'function' && typeof onSave === 'function'
+    && Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0;
+  return <section className="workspace-page" aria-label="工作台任务并发">
+    <PageHeading title="任务调度" description="调整工作台同时启动或运行的任务数量。" />
+    <p>当前活动任务：{Number.isSafeInteger(settings?.activeCount) ? settings.activeCount : '未知'} · 已安全让出执行槽、等待治理：{Number.isSafeInteger(settings?.parkedCount) ? settings.parkedCount : '未知'}。中断且缺少终止与空闲证据的任务仍占用执行槽。</p>
+    {available ? <form onSubmit={(event) => { event.preventDefault(); if (valid) onSave(parsed); }}>
+      <label htmlFor="workbench-execution-concurrency">最大并发任务数</label>
+      <input id="workbench-execution-concurrency" type="number" min="1" step="1" inputMode="numeric" value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
+      <button className="button button-primary" type="submit" disabled={busy || !valid}>保存调度设置</button>
+      <p className="note">默认值为 1。修改只影响后续调度，不会中断已启动的任务；模型请求仍由独立闸门限制为同时一个流，不代表 token 或费用上限。</p>
+    </form> : <p className="note">当前环境暂不支持调整任务并发。</p>}
+  </section>;
+}
+
+export function ModelTrialPanel({
+  records = [],
+  draft = {},
+  onDraftChange = () => {},
+  busy,
+  onPrepare,
+  preview = false,
+  modelTrialRunAvailable = false,
+  modelTrialReconcileAvailable = false,
+  transportDiagnostics = [],
+  attempts = [],
+  uncertainPreparationIds = [],
+  onRunPrepared = async () => null,
+  onRecheck = async () => false,
+  onReconcile = async () => null
+}) {
+  const [receipt, setReceipt] = useState(null);
+  const [failure, setFailure] = useState("");
+  const setField = field => event => {
+    onDraftChange({
+      ...draft,
+      [field]: event.target.value
+    });
+    setReceipt(null);
+    setFailure("");
+  };
+  const hasInput = Object.values(draft).some(Boolean);
+  const canRun = !preview && modelTrialRunAvailable === true;
+  const canReconcile = !preview && modelTrialReconcileAvailable === true;
+  const submit = async event => {
+    event.preventDefault();
+    const input = {
+      providerId: draft.providerId ?? "",
+      modelId: draft.modelId ?? "",
+      currency: draft.currency ?? "",
+      amountCeiling: draft.amountCeiling ?? "",
+      billingBasis: draft.billingBasis ?? ""
+    };
+    const saved = await onPrepare(input);
+    if (!saved) {
+      setFailure("条件未收到持久化回执；输入已保留，请查看工作台提示。");
+      return;
+    }
+    setFailure("");
+    setReceipt(saved);
+    onDraftChange({
+      providerId: "",
+      modelId: "",
+      currency: "",
+      amountCeiling: "",
+      billingBasis: ""
+    });
+  };
+  const clear = () => {
+    onDraftChange({
+      providerId: "",
+      modelId: "",
+      currency: "",
+      amountCeiling: "",
+      billingBasis: ""
+    });
+    setReceipt(null);
+    setFailure("");
+  };
+  const runPrepared = async record2 => {
+    if (!canRun || busy || attempts.some(item => item.preparationId === record2.id) || uncertainPreparationIds.includes(record2.id)) return;
+    setFailure("");
+    const result = await onRunPrepared(record2.id);
+    if (result?.preparationId === record2.id && ["reserved", "transport_accepted", "outcome_unknown"].includes(result.status)) return;
+    if (result?.message) {
+      setFailure(result.message);
+      return;
+    }
+    setFailure("试跑状态未确认；本次页面会话已锁定此条件，请先重新核对 Host 记录，不要重试。");
+  };
+  const recheck = async record2 => {
+    setFailure("");
+    if (await onRecheck(record2.id)) setFailure("已从 Host 重新核对占位状态。请以当前记录状态为准。");else setFailure("未能重新读取 Host 占位状态；此条件仍保持锁定，请勿重试。");
+  };
+  const reconcile = async record2 => {
+    if (!canReconcile || busy || !attempts.some(item => item.preparationId === record2.id && ["reserved", "outcome_unknown"].includes(item.status))) return;
+    setFailure("");
+    const result = await onReconcile(record2.id);
+    if (result?.message) {
+      setFailure(result.message);
+      return;
+    }
+    if (result?.preparationId !== record2.id || !["reserved", "transport_accepted", "outcome_unknown"].includes(result.status)) {
+      setFailure("Host 核对结果未确认；原占位不会清除，禁止重试。");
+    }
+  };
+  return <section className="model-trial" aria-label="合成模型试跑条件">
+  {<div className="model-trial-heading">
+    {<div>
+      {<p className="eyebrow">试跑条件</p>}
+      {<h3>合成模型试跑条件</h3>}
+    </div>}
+    {<span className="status-pill">
+      {records.length}
+      {" 条记录"}
+    </span>}
+  </div>}
+  {<p className="model-trial-note">
+    {"填写精确 provider/model ID、计费依据与意向金额上限。0 不等于免费；计费依据由人工填写、尚未核验。不收 API Key 或任意提示正文。"}
+    {preview ? "合成预览只在当前页面保存条件，刷新后重置；不查询模型服务或发送提示。" : "保存时会核对模型参数，可能查询已配置的模型服务能力；不会发送固定提示或生成内容。"}
+    {canRun ? "手动单次试跑仍由 Host 针对冻结记录独立核验批准、报价、隔离与请求次数；可用仅表示此 Host 存在能力，不代表本条已获授权。" + (canReconcile ? " 原传输回执核对只接受精确匹配的正向终局回执；核对能力存在不代表旧占位已确认。" : "") : preview ? "预览模式不提供单次试跑入口。" : "当前 Host 未提供可信单次试跑能力；没有可点击的发送入口。"}
+  </p>}
+  {<div className="model-trial-prompt">
+    {<b>
+      {"固定合成提示 · "}
+      {MODEL_TRIAL_PROMPT_ID}
+    </b>}
+    {<code>{MODEL_TRIAL_PROMPT}</code>}
+  </div>}
+  {<form className="model-trial-form" onSubmit={event => {
+      void submit(event);
+    }}>
+    {<label>
+      {"Provider ID"}
+      {<input required disabled={busy} maxLength={120} pattern={"[A-Za-z0-9][A-Za-z0-9._:\\x2f\\x2d]{0,119}"} value={draft.providerId ?? ""} onChange={setField("providerId")} placeholder="精确标识，不自动补全" />}
+    </label>}
+    {<label>
+      {"Model ID"}
+      {<input required disabled={busy} maxLength={160} pattern={"[A-Za-z0-9][A-Za-z0-9._:+\\x2f\\x2d]{0,159}"} value={draft.modelId ?? ""} onChange={setField("modelId")} placeholder="精确模型标识" />}
+    </label>}
+    {<label>意向金额上限{<input required disabled={busy} inputMode="decimal" maxLength={20} pattern={"(?:0|[1-9][0-9]{0,11})(?:\\.[0-9]{1,6})?"} value={draft.amountCeiling ?? ""} onChange={setField("amountCeiling")} placeholder="例如 0.25" />}</label>}
+    {<label>
+      {"币种代码（3 个大写字母）"}
+      {<input required disabled={busy} maxLength={3} pattern="[A-Z]{3}" value={draft.currency ?? ""} onChange={setField("currency")} placeholder="USD" />}
+    </label>}
+    {<label className="model-trial-basis">
+      {"计费依据 / 出处（人工填写，待核验）"}
+      {<input required disabled={busy} maxLength={400} value={draft.billingBasis ?? ""} onChange={setField("billingBasis")} placeholder="例如官方价格表名称与版本；不要填写凭据" />}
+    </label>}
+    {<p className="model-trial-note">{"金额以十进制文本精确保存，不使用浮点数；该意向上限目前不能被 RC5 强制执行。拟议请求次数为 1，记录不代表获批或额度预留。"}</p>}
+    {<div className="model-trial-actions">
+    {<button className="button button-primary" type="submit" disabled={busy || !Object.values(draft).every(value => Boolean(value?.trim?.() ?? value))}>{"记录条件 / 核对模型参数"}</button>}
+      {hasInput && <button className="button" type="button" disabled={busy} onClick={clear}>清除未保存条件</button>}
+    </div>}
+  </form>}
+  {failure && <p className="model-trial-error" role="status">{failure}</p>}
+  {receipt && <p className="model-trial-success" role="status">条件已记录（{receipt.id}）；{preview ? "模型参数尚未核对；未发送提示。" : receipt.controlsMaterialized === true ? "模型参数已核对；未发送固定提示或生成请求。" : "模型参数尚未核对；未发送请求。"}</p>}
+  {records.length ? <div className="model-trial-records">{records.map(record2 => {
+        const attempt = attempts.find(item => item.preparationId === record2.id) ?? null;
+        const uncertain = uncertainPreparationIds.includes(record2.id) && !attempt;
+        const transportDiagnostic = transportDiagnostics.find(item => item.preparationId === record2.id) ?? null;
+        const recordCanRun = canRun && (!transportDiagnostic || transportDiagnostic.sendAvailable === true);
+        return <ModelTrialReceipt key={record2.id} record={record2} transportDiagnostic={transportDiagnostic} attempt={attempt} uncertain={uncertain} busy={busy} canRun={recordCanRun} canReconcile={canReconcile} onRun={() => runPrepared(record2)} onRecheck={() => recheck(record2)} onReconcile={() => reconcile(record2)} />;
+      })}</div> : <div className="workspace-empty daily-report-empty">
+    {<b>暂无试跑条件记录</b>}
+    {<span>{"保存条件只生成一条待核验记录；是否能单次试跑由 Host 按已保存记录单独核验。"}</span>}
+  </div>}
+</section>;
+}
+function ModelTrialReceipt({
+  record: record2,
+  transportDiagnostic,
+  attempt,
+  uncertain,
+  busy,
+  canRun,
+  canReconcile,
+  onRun,
+  onRecheck,
+  onReconcile
+}) {
+  const statusText = {
+    reserved: "额度已占用，尚未确认结果",
+    transport_accepted: "传输适配器已接受回执",
+    outcome_unknown: "结果未知（已占位）"
+  };
+  return <article className="model-trial-receipt">
+  {<div>
+    {<b>
+      {record2.providerId}
+      {" / "}
+      {record2.modelId}
+    </b>}
+    {<span>
+      {record2.currency}
+      {" "}
+      {record2.amountCeiling}
+      {" · 意向上限 · 拟议请求次数 "}
+      {record2.requestCount}
+    </span>}
+  </div>}
+  {<span>计费依据：{record2.billingBasis}（待核验）</span>}
+  {record2.controlsMaterialized === true && <span>已冻结模型调用控件：{record2.config?.reasoningEffort ?? "当前没有显式 reasoning effort"}；请求摘要 {record2.requestDigest?.slice(0, 12)}。</span>}
+  {transportDiagnostic && <span>DSH 路由检查：{transportDiagnostic.routeStatus === "registered" ? "Provider 路由已注册" : transportDiagnostic.routeStatus === "not_registered" ? "Provider 路由未注册" : "路由注册状态不可用"}；{transportDiagnostic.sendAvailable ? `已核对本地费率政策 ${transportDiagnostic.costPolicyId} v${transportDiagnostic.costPolicyVersion} 与本次请求范围。` : "当前没有适用的可信费率政策和完整计费上界，暂不能发送。"}真实账单凭证仍不可用。</span>}
+  {<code>{record2.prompt}</code>}
+  {<b>{"预检结果（当时）：拒绝 · requestSent=false（预检时未发送请求）"}</b>}
+  {record2.blockers.map(item => <span key={item.code}>{item.label}</span>)}
+  {attempt && <div className="model-trial-attempt" role="status">
+    {<b>一次性试跑：{statusText[attempt.status] ?? "状态无法识别"}{" · 禁止重试"}</b>}
+    {attempt.status === "transport_accepted" && <span>{"Host 传输回执不证明供应商实际调用或产生账单。"}</span>}
+    {attempt.status === "reserved" && <span>占位已持久化；进程可能仍在运行或曾中断。普通读取不会改变状态。</span>}
+    {attempt.status === "outcome_unknown" && <span>原传输结果仍未知；可手动核对同一占位的终局回执，不会重发或再次占用额度。</span>}
+    {["reserved", "outcome_unknown"].includes(attempt.status) && canReconcile && <button className="button" type="button" disabled={busy} onClick={onReconcile}>核对原传输回执</button>}
+    {attempt.createdAt && <span>占位时间：{attempt.createdAt}</span>}
+  </div>}
+  {uncertain && <div className="model-trial-attempt" role="status">
+    {<b>试跑响应未确认；本次页面会话已锁定此条件，不得重发。</b>}
+    {<button className="button" type="button" disabled={busy} onClick={onRecheck}>{"重新核对 Host 占位记录"}</button>}
+  </div>}
+  {!attempt && !uncertain && canRun && record2.status === "preflight_blocked" && record2.requestSent === false && <button className="button button-primary" type="button" disabled={busy} onClick={onRun}>{"手动单次试跑（Host 独立核验）"}</button>}
+</article>;
+}
+export function LongTermServiceContractPanel({
+  draft = null,
+  concurrencyAvailable = false,
+  preview = false,
+  busy,
+  onSave = async () => null,
+  preparations = [],
+  attempts = [],
+  confirmations = [],
+  onConfirmPreparation = async () => null,
+  onRevokeConfirmation = async () => null
+}) {
+  const empty = { supplierName: "", providerId: "", chargePolicy: "", retentionPolicy: "" };
+  const formFor = (value) => value ? { supplierName: value.supplierName, providerId: value.providerId, chargePolicy: value.chargePolicy, retentionPolicy: value.retentionPolicy } : empty;
+  const [form, setForm] = useState(() => formFor(draft));
+  const [message, setMessage] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [baselineDigest, setBaselineDigest] = useState(() => concurrencyAvailable ? draft?.contentDigest ?? null : undefined);
+  const [conflictDraft, setConflictDraft] = useState(null);
+  const [hasConflict, setHasConflict] = useState(false);
+  const [selectedPreparationId, setSelectedPreparationId] = useState("");
+  const [conditionReviewed, setConditionReviewed] = useState(false);
+  const matchingPreparations = preparations.filter(record => record.providerId === draft?.providerId
+    && record.status === "preflight_blocked" && record.requestSent === false);
+  const eligiblePreparationKey = matchingPreparations.map(record => record.id).join("|");
+  const selectedPreparation = matchingPreparations.find(record => record.id === selectedPreparationId) ?? matchingPreparations[0] ?? null;
+  const selectedAttempt = selectedPreparation ? attempts.find(attempt => attempt.preparationId === selectedPreparation.id) ?? null : null;
+  const selectedConfirmationHistory = selectedPreparation
+    ? confirmations.filter(item => item.preparationId === selectedPreparation.id).sort((a, b) => String(b.confirmedAt).localeCompare(String(a.confirmedAt))) : [];
+  const activeConfirmation = selectedConfirmationHistory.find(item => !item.revokedAt && item.contractContentDigest === draft?.contentDigest) ?? null;
+  const latestConfirmation = selectedConfirmationHistory[0] ?? null;
+  const savedReceiptText = draft?.contentDigest ? JSON.stringify({
+    contentDigestVersion: draft.contentDigestVersion, supplierName: draft.supplierName, providerId: draft.providerId,
+    chargePolicy: draft.chargePolicy, retentionPolicy: draft.retentionPolicy, contentScope: draft.contentScope,
+    credentialPolicy: draft.credentialPolicy, verificationStatus: draft.verificationStatus, approvalStatus: draft.approvalStatus,
+    contentDigest: draft.contentDigest, updatedAt: draft.updatedAt,
+  }, null, 2) : "";
+  useEffect(() => {
+    if (dirty) return;
+    setForm(formFor(draft));
+    setBaselineDigest(concurrencyAvailable ? draft?.contentDigest ?? null : undefined);
+    setConflictDraft(null); setHasConflict(false);
+  }, [draft?.updatedAt, draft?.contentDigest, dirty, concurrencyAvailable]);
+  useEffect(() => {
+    if (!matchingPreparations.some(record => record.id === selectedPreparationId)) {
+      setSelectedPreparationId(matchingPreparations[0]?.id ?? "");
+    }
+    setConditionReviewed(false);
+  }, [draft?.contentDigest, eligiblePreparationKey]);
+  const change = field => event => {
+    setForm(old => ({ ...old, [field]: event.target.value }));
+    setDirty(true); setMessage("");
+  };
+  const submit = async event => {
+    event.preventDefault();
+    if (busy) return;
+    const input = { supplierName: form.supplierName.trim(), providerId: form.providerId, chargePolicy: form.chargePolicy.trim(), retentionPolicy: form.retentionPolicy.trim() };
+    if (concurrencyAvailable) input.expectedContentDigest = baselineDigest ?? null;
+    const saved = await onSave(input);
+    if (saved?.conflict) {
+      setConflictDraft(saved.latestDraft ?? null); setHasConflict(true);
+      setMessage("保存未应用：当前已存版本已变化，输入仍保留。核对当前版本并明确采用新基线后，可再次手动保存。");
+      return;
+    }
+    if (!saved) { setMessage("草稿未收到保存回执；请查看工作台提示。"); return; }
+    setForm(formFor(saved)); setBaselineDigest(concurrencyAvailable ? saved.contentDigest ?? null : undefined);
+    setDirty(false); setConflictDraft(null); setHasConflict(false);
+    setMessage("已替换当前条件草稿；状态仍为待核验 / 待批准。");
+  };
+  const adoptLatestBaseline = () => {
+    setBaselineDigest(concurrencyAvailable ? conflictDraft?.contentDigest ?? null : undefined);
+    setHasConflict(false); setConflictDraft(null);
+    setMessage("已采用当前已存版本作为保存基线；输入未变更，请再次手动保存以应用。");
+  };
+  return <details className="long-term-contract">
+    <summary><b>长期服务接入条件草稿</b><span>{draft ? "当前草稿已保存" : "尚无已保存草稿"}{" · 仅合成输入 · 待核验 / 待批准"}</span></summary>
+    <p className="long-term-contract-note">{preview ? "合成预览仅在内存中保存本草稿；" : "本区仅保存 Host 当前草稿；"}当前不连接供应方、不读取本机服务配置、不调用模型。后续获批时仅允许合成输入；凭据由用户在服务本地配置。请勿填写凭据、原始资料或提示词正文、接口密钥。</p>
+    {draft && <p className="long-term-contract-note" role="status">{"当前保存状态：内容范围仅合成输入 · 凭据本地配置 · 待核验 · 待批准 · 最近更新 "}{draft.updatedAt}</p>}
+    {draft?.contentDigest && <><label className="long-term-contract-receipt">已保存核对凭证（点击选择后可复制）<textarea aria-label="已保存核对凭证" readOnly rows={10} value={savedReceiptText} onFocus={(event) => event.currentTarget.select()} /></label><p className="long-term-contract-note">凭证只对应最近一次成功保存的四项条件；当前未保存表单改动不在凭证或摘要中。</p></>}
+    {draft?.contentDigest && <div className="long-term-contract-confirmation">
+      <h4>确认本次合成试跑适用的服务条件</h4>
+      <p className="long-term-contract-note">该确认只绑定下面选定的固定合成试跑与当前条件摘要；不证明报价真实、不构成金额硬上限或隔离证明，也不允许调用。实际发送仍需 Host 的独立单次批准。</p>
+      {!matchingPreparations.length && <p className="long-term-contract-note">暂无 Provider 匹配的固定合成试跑准备项。先在上方记录一条准备项。</p>}
+      {matchingPreparations.length > 0 && <>
+        <label>固定合成试跑准备项<select disabled={busy || dirty} value={selectedPreparation?.id ?? ""} onChange={event => { setSelectedPreparationId(event.target.value); setConditionReviewed(false); }}>
+          {matchingPreparations.map(record => <option key={record.id} value={record.id}>{record.modelId} · {record.currency} {record.amountCeiling}{attempts.some(attempt => attempt.preparationId === record.id) ? " · 已消费" : ""} · {record.id}</option>)}
+        </select></label>
+        {selectedPreparation && <div className="long-term-contract-fixed">
+          <b>本次试跑：{selectedPreparation.id}</b>
+          <span>Provider / Model：{selectedPreparation.providerId} / {selectedPreparation.modelId}</span>
+          <span>固定提示：{selectedPreparation.promptId} · 仅合成输入 · 请求次数 {selectedPreparation.requestCount}</span>
+          <span>供应方：{draft.supplierName} · Provider：{draft.providerId}</span>
+          <span>收费条件：{draft.chargePolicy}</span>
+          <span>保留策略：{draft.retentionPolicy}</span>
+          <code>条件摘要：{draft.contentDigest}</code>
+        </div>}
+        {activeConfirmation
+          ? <div role="status"><p>此准备项已有匹配的有效确认（{activeConfirmation.id}）。草稿摘要变化会撤销旧确认；撤回也不能取消已发送请求。</p><button className="button" type="button" disabled={busy} onClick={() => { void onRevokeConfirmation(activeConfirmation.id); }}>撤回本次确认</button></div>
+          : selectedAttempt
+            ? <p className="long-term-contract-note" role="status">该准备项已有一次性占位，不能新增或重复使用确认。历史确认仍可按上方状态审阅。</p>
+          : <>
+            {latestConfirmation?.revokedAt && <p className="long-term-contract-note" role="status">上次确认已撤回或因服务条件变化失效；如仍同意当前版本，请重新核对并确认。</p>}
+            <label className="long-term-contract-review"><input type="checkbox" checked={conditionReviewed} disabled={busy || dirty || !selectedPreparation} onChange={event => setConditionReviewed(event.target.checked)} />我已核对上方完整服务条件，并确认仅用于这条固定合成试跑。</label>
+            <button className="button button-primary" type="button" disabled={busy || preview || dirty || !selectedPreparation || Boolean(selectedAttempt) || !conditionReviewed || !draft.contentDigest} onClick={() => { if (selectedPreparation && draft.contentDigest && !selectedAttempt) void onConfirmPreparation({ preparationId: selectedPreparation.id, expectedContractContentDigest: draft.contentDigest }); }}>确认此试跑的当前服务条件</button>
+          </>}
+      </>}
+    </div>}
+    {draft && !draft.contentDigest && <p className="long-term-contract-note" role="status">当前 Host 未提供内容摘要；现有草稿与表单仍可继续查看和维护。</p>}
+    {hasConflict && <div className="long-term-contract-note" role="alert">
+      <p>{conflictDraft ? `当前已存摘要：${conflictDraft.contentDigest ?? "当前 Host 未提供摘要"} · 状态：待核验 / 待批准 · 更新时间：${conflictDraft.updatedAt}` : "当前没有已存草稿；另一窗口的保存状态已变化。"}</p>
+      <button type="button" className="button" disabled={busy} onClick={adoptLatestBaseline}>采用当前已存版本作为新基线，保留我的输入</button>
+    </div>}
+    <form className="long-term-contract-form" onSubmit={event => { void submit(event); }}>
+      <label>供应方名称<input required disabled={busy} maxLength="120" value={form.supplierName} onChange={change("supplierName")} placeholder="仅填名称，不填账号或凭据" /></label>
+      <label>精确 Provider ID<input required disabled={busy} maxLength="120" value={form.providerId} onChange={change("providerId")} placeholder="按服务方给出的标识填写" /></label>
+      <label>收费条件与依据<textarea required disabled={busy} maxLength="600" rows="3" value={form.chargePolicy} onChange={change("chargePolicy")} placeholder="例如计费单位、计价依据与版本；不要填写接口密钥" /></label>
+      <label>保留策略与依据<textarea required disabled={busy} maxLength="600" rows="3" value={form.retentionPolicy} onChange={change("retentionPolicy")} placeholder="例如输入/输出保留期限与删除依据" /></label>
+      <div className="long-term-contract-fixed"><span>内容：后续获批时仅允许合成输入</span><span>凭据：用户在服务本地配置，插件不收集</span><span>状态：待核验 / 待批准；此草稿不包含批准动作</span></div>
+      <button className="button button-primary" type="submit" disabled={busy || !form.supplierName.trim() || !form.providerId.trim() || !form.chargePolicy.trim() || !form.retentionPolicy.trim()}>保存草稿 / 替换当前条件</button>
+    </form>
+    {message && <p className="long-term-contract-note" role="status">{message}</p>}
+  </details>;
+}
+export function discoveryReviewDecisionLabel(status) {
+  if (["accepted", "pending_user", "adopted_pending"].includes(status)) return "通过";
+  if (status === "rework") return "返工";
+  if (status === "rejected") return "拒绝";
+  return "待处理";
+}
+
+export function TopicExplorationPanel({
+  candidates = [],
+  cards = [],
+  handoffs = [],
+  draft = {},
+  onDraftChange = () => {},
+  busy,
+  onExplore,
+  onAdoptCandidate,
+  onViewHandoff = () => {},
+  onUpdated = () => {},
+  authorizationAdapter,
+  publicTopicSearchAvailable = false,
+  preview = false,
+  connectorOnly = false
+}) {
+  const mode = connectorOnly ? "public_connector" : draft.mode ?? "synthetic";
+  const topic = draft.topic ?? "";
+  const candidateTitle = draft.candidateTitle ?? "";
+  const sourceTitle = draft.sourceTitle ?? "";
+  const sourceUrl = draft.sourceUrl ?? "";
+  const note = draft.note ?? "";
+  const connectorAvailable = !preview && publicTopicSearchAvailable === true;
+  const [receipt, setReceipt] = useState(null);
+  const [failure, setFailure] = useState("");
+  const [adoptionCardIds, setAdoptionCardIds] = useState({});
+  const [agentProposals, setAgentProposals] = useState([]);
+  const [agentApprovals, setAgentApprovals] = useState([]);
+  const [agentContextPreviews, setAgentContextPreviews] = useState({});
+  const [selectedAgentContextHandoff, setSelectedAgentContextHandoff] = useState("");
+  const [agentDiscoveryBusy, setAgentDiscoveryBusy] = useState(false);
+  const [agentDiscoveryFailure, setAgentDiscoveryFailure] = useState("");
+  const [agentApprovalIds, setAgentApprovalIds] = useState({});
+  const canReviewAgentProposals = !preview && typeof authorizationAdapter?.listAgentDiscoveryProposals === "function"
+    && typeof authorizationAdapter?.previewAgentDiscoveryContext === "function"
+    && typeof authorizationAdapter?.approveAgentDiscoveryContext === "function"
+    && typeof authorizationAdapter?.revokeAgentDiscoveryContext === "function"
+    && typeof authorizationAdapter?.bindAgentDiscoveryProposalSearchApproval === "function"
+    && typeof authorizationAdapter?.searchAgentDiscoveryProposalOnce === "function"
+    && typeof authorizationAdapter?.captureCompletedAgentDiscoveryReview === "function";
+  const captureAgentReview = async (subjectId) => {
+    if (agentDiscoveryBusy || !subjectId) return;
+    setAgentDiscoveryBusy(true);
+    try {
+      await authorizationAdapter.captureCompletedAgentDiscoveryReview({ subjectId });
+      await refreshAgentProposals();
+    } catch { setAgentDiscoveryFailure("未能读取已完成的独立审核结果；请核对当前审核任务与结果。界面不会代替审核人作出结论。"); }
+    finally { setAgentDiscoveryBusy(false); }
+  };
+  const reviewStatusLabel = (assignment) => {
+    if (!assignment) return "等待主管关系配置";
+    const labels = { awaiting_supervisor: "等待主管筛选", review_assigned: "独立审核处理中", accepted: "审核已通过，等待CEO范围内采纳",
+      rework: "审核要求返工", rejected: "审核拒绝", pending_user: "已升级为用户待决", adopted_pending: "已由CEO采纳" };
+    const taskStatus = assignment.adoptionTaskStatus;
+    const taskLabel = taskStatus === "completed" ? " · 执行已完成" : taskStatus === "failed" ? " · 执行失败"
+      : taskStatus === "interrupted" ? " · 执行中断" : taskStatus === "running" || taskStatus === "starting" ? " · 正在执行"
+        : taskStatus === "pending" ? " · 等待执行授权或领取" : "";
+    return `${labels[assignment.reviewStatus] ?? assignment.reviewStatus}${taskLabel}${assignment.managerTaskStatus === "pending" ? " · 主管任务待启动" : ""}`;
+  };
+  const executionStatusLabel = (assignment) => assignment?.adoptionTaskStatus === "completed" ? "采纳任务已完成"
+    : ["failed", "interrupted"].includes(assignment?.adoptionTaskStatus) ? "采纳任务异常中止 · 请按现有恢复流程核对"
+    : assignment?.executionStatus === "awaiting_authorization"
+    ? "已审核通过 · 等待对应执行授权；可从CEO任务继续" : assignment?.executionStatus === "awaiting_activation"
+      ? "建议已进入CEO授权工作流 · 等待执行者领取" : assignment?.executionStatus === "started"
+        ? "执行任务已启动" : assignment?.executionStatus === "stale"
+      ? "原执行范围已变化 · 需要重新核对" : assignment?.reviewStatus === "accepted" && assignment?.ceoHandoffStatus === "pending"
+          ? "审核已通过 · CEO任务待授权或启动" : "";
+  const refreshAgentProposals = async () => {
+    setAgentDiscoveryBusy(true);
+    try {
+      const [proposals, approvals] = await Promise.all([
+        authorizationAdapter.listAgentDiscoveryProposals(), authorizationAdapter.getPublicTopicSearchAuthorizations()
+      ]);
+      setAgentProposals(Array.isArray(proposals) ? proposals : []);
+      setAgentApprovals(Array.isArray(approvals) ? approvals.filter((item) => item.status === "active" && !item.consumed) : []);
+      setAgentDiscoveryFailure("");
+    } catch { setAgentDiscoveryFailure("无法读取当前待审核建议或授权列表。只能在Host与Owner授权可用时继续。"); }
+    finally { setAgentDiscoveryBusy(false); }
+  };
+  const previewAgentContext = async (handoffId) => {
+    setAgentDiscoveryBusy(true);
+    try {
+      const preview = await authorizationAdapter.previewAgentDiscoveryContext({ handoffId });
+      setAgentContextPreviews((old) => ({ ...old, [handoffId]: preview }));
+      setAgentDiscoveryFailure("");
+    } catch { setAgentDiscoveryFailure("无法预览资料范围：需要当前任务仍有效且已有模型/任务授权。"); }
+    finally { setAgentDiscoveryBusy(false); }
+  };
+  const approveAgentContext = async (handoffId) => {
+    const scope = agentContextPreviews[handoffId];
+    if (!scope || agentDiscoveryBusy || !window.confirm("确认只向此 handoff、当前会话和 request、当前业务卡及冻结账号/作品范围提供任务上下文？授权有效期为 60 分钟。")) return;
+    setAgentDiscoveryBusy(true);
+    try {
+      await authorizationAdapter.approveAgentDiscoveryContext({ handoffId, expectedContextDigest: scope.contextDigest, acknowledgeScope: true, ttlMinutes: 60 });
+      setAgentContextPreviews((old) => ({ ...old, [handoffId]: null }));
+      await refreshAgentProposals();
+    } catch { setAgentDiscoveryFailure("资料范围未通过确认，或当前任务、账号绑定、作品快照已变化。"); }
+    finally { setAgentDiscoveryBusy(false); }
+  };
+  const revokeAgentContext = async (handoffId, grantId) => {
+    if (!grantId || agentDiscoveryBusy || !window.confirm("撤销此 handoff 的 Agent选题资料授权？后续读取需要重新预览并批准。")) return;
+    setAgentDiscoveryBusy(true);
+    try {
+      await authorizationAdapter.revokeAgentDiscoveryContext({ handoffId, grantId });
+      await refreshAgentProposals();
+    } catch { setAgentDiscoveryFailure("资料授权已变化或无法撤销，请刷新后核对当前状态。"); }
+    finally { setAgentDiscoveryBusy(false); }
+  };
+  const bindAgentProposal = async (proposalId) => {
+    const approvalId = agentApprovalIds[proposalId];
+    if (!approvalId || agentDiscoveryBusy) return;
+    setAgentDiscoveryBusy(true);
+    try {
+      await authorizationAdapter.bindAgentDiscoveryProposalSearchApproval({ proposalId, approvalId });
+      await refreshAgentProposals();
+    } catch { setAgentDiscoveryFailure("绑定失败：请核对主题、授权范围、到期时间和建议所属业务卡。"); }
+    finally { setAgentDiscoveryBusy(false); }
+  };
+  const searchAgentProposal = async (proposalId) => {
+    if (agentDiscoveryBusy || !window.confirm("将使用该建议专属的 synthetic_only 单次授权执行公开检索，并把结果留在待评估状态。继续？")) return;
+    setAgentDiscoveryBusy(true);
+    try {
+      await authorizationAdapter.searchAgentDiscoveryProposalOnce({ proposalId });
+      await refreshAgentProposals();
+      await onUpdated();
+    } catch { setAgentDiscoveryFailure("单次检索未完成。请查看Host授权、期限、建议上下文及服务状态。"); }
+    finally { setAgentDiscoveryBusy(false); }
+  };
+  const canSubmit = mode === "synthetic" ? Boolean(topic.trim()) : mode === "public_connector" ? connectorAvailable && Boolean(topic.trim()) : Boolean(topic.trim() && candidateTitle.trim() && sourceTitle.trim() && sourceUrl.trim());
+  const change = field => event => {
+    onDraftChange({
+      ...draft,
+      [field]: event.target.value
+    });
+    setReceipt(null);
+    setFailure("");
+  };
+  const submit = async event => {
+    event.preventDefault();
+    if (busy || !canSubmit) return;
+    const input = mode === "public_declaration" ? {
+      topic: topic.trim(),
+      mode,
+      candidateTitle: candidateTitle.trim(),
+      sourceTitle: sourceTitle.trim(),
+      sourceUrl,
+      ...(note.trim() ? {
+        note: note.trim()
+      } : {})
+    } : {
+      topic: topic.trim(),
+      mode
+    };
+    const saved = await onExplore(input);
+    if (!saved) {
+      setFailure("本次没有保存回执；输入已保留，请查看工作台提示后重试。");
+      return;
+    }
+    setFailure("");
+    setReceipt(saved);
+  };
+  return <section className="topic-exploration" aria-label="单主题探索与待评估候选">
+  {<div className="topic-exploration-heading">
+    {<div>
+      {<p className="eyebrow">本机记录</p>}
+      {<h3>{"单主题探索 / 待评估"}</h3>}
+    </div>}
+    {<span className="status-pill">
+      {candidates.length}
+      {" 项待评估"}
+    </span>}
+  </div>}
+  {<p className="topic-exploration-note">{"候选只保留在“待评估”；公开连接器仅在当前 Host 明确提供且授权后执行单次主题检索。"}</p>}
+  {canReviewAgentProposals && <section className="topic-exploration-authorization" aria-label="Agent选题和GitHub项目建议">
+    <h4>Agent 建议审核</h4>
+    <p className="topic-exploration-note">Agent 只提交建议，不会自行检索或采纳。GitHub 建议仅能绑定 github.com 的 synthetic_only 单次授权；检索结果仍待独立评估。</p>
+    <div className="button-row">
+      <select disabled={agentDiscoveryBusy} aria-label="选择运行中的Agent任务以预览发现资料范围" value={selectedAgentContextHandoff}
+        onChange={(event) => setSelectedAgentContextHandoff(event.target.value)}>
+        <option value="">选择运行中的Agent任务</option>
+        {handoffs.filter((item) => item.execution?.status === "running").map((item) => <option key={item.id} value={item.id}>
+          {cards.find((card) => card.id === item.cardId)?.title ?? item.cardId} · {item.snapshot?.agent?.name ?? item.agentId}
+        </option>)}
+      </select>
+      <button type="button" disabled={agentDiscoveryBusy || !selectedAgentContextHandoff} onClick={() => void previewAgentContext(selectedAgentContextHandoff)}>预览本任务资料范围</button>
+    </div>
+    {agentContextPreviews[selectedAgentContextHandoff] && <div>
+      <p>业务卡：{cards.find((card) => card.id === agentContextPreviews[selectedAgentContextHandoff].cardId)?.title ?? agentContextPreviews[selectedAgentContextHandoff].cardId} · 项目：{agentContextPreviews[selectedAgentContextHandoff].projectName ?? "未关联项目"}</p>
+      <p>账号：{agentContextPreviews[selectedAgentContextHandoff].accountIdentity ?? "未绑定"} · 快照：{agentContextPreviews[selectedAgentContextHandoff].snapshotId ?? "无"}</p>
+      <p>已发布作品：{agentContextPreviews[selectedAgentContextHandoff].publishedWorks.map((work) => work.title).join("、") || "无"}</p>
+      <p>档案路径：{agentContextPreviews[selectedAgentContextHandoff].archivePathReferences.join("、") || "无"}</p>
+      <button type="button" disabled={agentDiscoveryBusy} onClick={() => void approveAgentContext(selectedAgentContextHandoff)}>确认批准此任务资料范围（60分钟）</button>
+    </div>}
+    <button type="button" disabled={agentDiscoveryBusy} onClick={() => void refreshAgentProposals()}>读取待审核建议和未消费授权</button>
+    {agentDiscoveryFailure && <p role="alert">{agentDiscoveryFailure}</p>}
+    {agentProposals.map((proposal) => <article key={proposal.proposalId} className="topic-candidate-card">
+      <strong>{proposal.kind === "github" ? "GitHub 项目建议" : "选题建议"}：{proposal.publicTopic}</strong>
+      <p>{proposal.rationale}</p><p>限制：{proposal.limitations}</p><p>采纳建议：{proposal.adoptionAdvice}</p>
+      <p>业务卡：{cards.find((card) => card.id === proposal.cardId)?.title ?? proposal.cardId}{proposal.projectName ? ` · ${proposal.projectName}` : ""} · 状态：{proposal.status === "submitted_for_review" ? "已提交待独立审核" : "候选待评估"}{proposal.modelAuthorizationStatus === "pending" ? " · 模型授权待批" : ""} · Agent资料范围：{proposal.dataAccessCurrent ? "已批准" : "待批准"}</p>
+      <p>主管筛选与独立审核：{reviewStatusLabel(proposal.reviewAssignment)}</p>
+      {executionStatusLabel(proposal.reviewAssignment) && <p>执行状态：{executionStatusLabel(proposal.reviewAssignment)}</p>}
+      {proposal.reviewAssignment?.managerHandoffId && proposal.reviewAssignment.managerTaskStatus !== "completed" && <button type="button" onClick={() => onViewHandoff(proposal.reviewAssignment.managerHandoffId)}>查看主管筛选任务</button>}
+      {proposal.reviewAssignment?.reviewHandoffId && <div>
+        <button type="button" onClick={() => onViewHandoff(proposal.reviewAssignment.reviewHandoffId)}>查看独立审核任务</button>
+        {proposal.reviewAssignment.reviewTaskStatus === "completed" && !proposal.reviewAssignment.reviewerResultDigest
+          && <button type="button" disabled={agentDiscoveryBusy} onClick={() => void captureAgentReview(proposal.proposalId)}>读取已完成的审核结果</button>}
+        {proposal.reviewAssignment.reviewerResultDigest && <p>Host已核对实际审核结果：{discoveryReviewDecisionLabel(proposal.reviewAssignment.reviewStatus)} · 结果摘要 {proposal.reviewAssignment.reviewerResultDigest.slice(0, 12)}</p>}
+      </div>}
+      {proposal.reviewAssignment?.pendingUserRequestId && <p>用户待决请求：{proposal.reviewAssignment.pendingUserRequestId}</p>}
+      {proposal.reviewAssignment?.adoptionHandoffId && <button type="button" onClick={() => onViewHandoff(proposal.reviewAssignment.adoptionHandoffId)}>查看CEO既有任务中的待采纳建议</button>}
+      {proposal.reviewAssignment?.ceoHandoffId && proposal.reviewAssignment.ceoHandoffId !== proposal.reviewAssignment.adoptionHandoffId
+        && <button type="button" onClick={() => onViewHandoff(proposal.reviewAssignment.ceoHandoffId)}>打开CEO建议任务 / 执行授权入口</button>}
+      {proposal.dataAccessCurrent && proposal.contextGrantId && <button type="button" disabled={agentDiscoveryBusy} onClick={() => void revokeAgentContext(proposal.handoffId, proposal.contextGrantId)}>撤销本任务资料范围</button>}
+      {proposal.dataAccessStatus === "pending" && <div>
+        {!agentContextPreviews[proposal.handoffId] && <button type="button" disabled={agentDiscoveryBusy} onClick={() => void previewAgentContext(proposal.handoffId)}>预览本任务资料范围</button>}
+        {agentContextPreviews[proposal.handoffId] && <div><p>账号：{agentContextPreviews[proposal.handoffId].accountIdentity ?? "未绑定"} · 快照：{agentContextPreviews[proposal.handoffId].snapshotId ?? "无"}</p>
+          <p>已发布作品：{agentContextPreviews[proposal.handoffId].publishedWorks.map((work) => work.title).join("、") || "无"}</p>
+          <p>档案路径：{agentContextPreviews[proposal.handoffId].archivePathReferences.join("、") || "无"}</p>
+          <button type="button" disabled={agentDiscoveryBusy} onClick={() => void approveAgentContext(proposal.handoffId)}>确认批准此任务资料范围（60分钟）</button></div>}
+      </div>}
+      {proposal.receipt?.retrievals?.map((item, index) => <p key={`${item.candidateId}-${index}`}>{item.title} · <a href={item.canonicalUrl} target="_blank" rel="noreferrer">核查来源</a></p>)}
+      {proposal.candidateIds?.length > 0 && <details><summary>候选ID证据</summary><p>{proposal.candidateIds.join("、")}</p></details>}
+      {proposal.recommendations?.map((recommendation) => <div key={recommendation.recommendationId}>
+        <p>具体候选建议：{recommendation.rationale} · 限制：{recommendation.limitations} · 建议：{recommendation.adoptionAdvice}</p>
+        <p>审核状态：{reviewStatusLabel(recommendation.reviewAssignment)}</p>
+        {executionStatusLabel(recommendation.reviewAssignment) && <p>执行状态：{executionStatusLabel(recommendation.reviewAssignment)}</p>}
+        {recommendation.reviewAssignment?.managerHandoffId && recommendation.reviewAssignment.managerTaskStatus !== "completed" && <button type="button" onClick={() => onViewHandoff(recommendation.reviewAssignment.managerHandoffId)}>查看主管筛选任务</button>}
+        {recommendation.reviewAssignment?.reviewHandoffId && <>
+          <button type="button" onClick={() => onViewHandoff(recommendation.reviewAssignment.reviewHandoffId)}>查看独立审核任务</button>
+          {recommendation.reviewAssignment.reviewTaskStatus === "completed" && !recommendation.reviewAssignment.reviewerResultDigest
+            && <button type="button" disabled={agentDiscoveryBusy} onClick={() => void captureAgentReview(recommendation.recommendationId)}>读取已完成的审核结果</button>}
+          {recommendation.reviewAssignment.reviewerResultDigest && <p>已核对审核结果：{discoveryReviewDecisionLabel(recommendation.reviewAssignment.reviewStatus)} · {recommendation.reviewAssignment.reviewerResultDigest.slice(0, 12)}</p>}
+        </>}
+        {recommendation.reviewAssignment?.pendingUserRequestId && <p>用户待决请求：{recommendation.reviewAssignment.pendingUserRequestId}</p>}
+        {recommendation.reviewAssignment?.adoptionHandoffId && <button type="button" onClick={() => onViewHandoff(recommendation.reviewAssignment.adoptionHandoffId)}>查看CEO既有任务中的待采纳建议</button>}
+        {recommendation.reviewAssignment?.ceoHandoffId && recommendation.reviewAssignment.ceoHandoffId !== recommendation.reviewAssignment.adoptionHandoffId
+          && <button type="button" onClick={() => onViewHandoff(recommendation.reviewAssignment.ceoHandoffId)}>打开CEO建议任务 / 执行授权入口</button>}
+      </div>)}
+      {!proposal.approvalId && <div className="button-row">
+        <select disabled={agentDiscoveryBusy} aria-label={`为 ${proposal.publicTopic} 选择精确授权`} value={agentApprovalIds[proposal.proposalId] ?? ""}
+          onChange={(event) => setAgentApprovalIds((old) => ({ ...old, [proposal.proposalId]: event.target.value }))}>
+          <option value="">选择同主题且范围匹配的未消费授权</option>
+          {agentApprovals.filter((approval) => approval.topic === proposal.publicTopic
+            && (proposal.kind !== "github" || JSON.stringify(approval.allowedHosts) === '["github.com"]'))
+            .map((approval) => <option key={approval.approvalId} value={approval.approvalId}>仅合成资料 · {approval.approvalId} · 到期 {new Date(approval.expiresAt).toLocaleString()}</option>)}
+        </select>
+        <button type="button" disabled={agentDiscoveryBusy || !agentApprovalIds[proposal.proposalId]} onClick={() => void bindAgentProposal(proposal.proposalId)}>绑定到此建议</button>
+      </div>}
+      {proposal.approvalId && proposal.status === "submitted_for_review" && <button type="button" disabled={agentDiscoveryBusy} onClick={() => void searchAgentProposal(proposal.proposalId)}>确认后单次公开检索</button>}
+    </article>)}
+  </section>}
+  <details className="topic-exploration-authorization">
+    <summary>公开主题搜索授权</summary>
+    {!connectorAvailable && <p className="topic-exploration-note">当前固定搜索服务不可用；签发授权不会自动连接或发送请求。</p>}
+    <PublicTopicSearchAuthorizationPanel adapter={authorizationAdapter} busy={busy} previewMode={preview} />
+  </details>
+  {<form className="topic-exploration-form" onSubmit={event => {
+      void submit(event);
+    }}>
+    {!connectorOnly && <label>候选来源方式{<select disabled={busy} value={mode} onChange={event => {
+          onDraftChange({
+            ...draft,
+            mode: event.target.value
+          });
+          setReceipt(null);
+          setFailure("");
+        }}>
+        {<option value="synthetic">本地合成目录</option>}
+        {<option value="public_declaration">登记用户已核对的公开来源</option>}
+        {(connectorAvailable || mode === "public_connector") && <option value="public_connector" disabled={!connectorAvailable}>{"Host 受控公开连接器"}</option>}
+      </select>}</label>}
+    {<label>主题{<input disabled={busy} maxLength={120} value={topic} onChange={change("topic")} placeholder="每次输入一个主题，例如：内容互动" />}</label>}
+    {mode === "public_declaration" && <>
+      {<label>候选标题{<input disabled={busy} maxLength={120} value={candidateTitle} onChange={change("candidateTitle")} />}</label>}
+      {<label>来源标题{<input disabled={busy} maxLength={160} value={sourceTitle} onChange={change("sourceTitle")} />}</label>}
+      {<label>
+        {"公开页面 HTTPS 地址"}
+        {<input disabled={busy} maxLength={2048} value={sourceUrl} onChange={change("sourceUrl")} placeholder="https://example.org/page" />}
+      </label>}
+      {<label>补充说明（可选）{<textarea disabled={busy} maxLength={240} rows={2} value={note} onChange={change("note")} />}</label>}
+      {<p className="topic-exploration-note">{"此表单仅登记用户声明的公开页面地址；此表单不联网请求或验证网址，也不会主动打开外链。只接受 HTTPS 域名格式，拒绝账号密码、非默认端口、IP 字面地址、本地域名、查询串和片段；格式检查不证明公网可达性。"}</p>}
+    </>}
+    {mode === "synthetic" && <p className="topic-exploration-note">只匹配内置合成目录；来源会醒目标为合成示例，不代表真实资料。</p>}
+    {mode === "public_connector" && (connectorAvailable ? <p className="topic-exploration-note">{"可用只表示当前 Host 存在连接器；每次提交仍由 Host 按主题独立授权，仅提交合成主题，不填真实资料。连接器声明与返回来源未独立验证，新候选只进入待评估。"}</p> : <div className="topic-exploration-note">
+      {<p>{connectorOnly ? "当前 Host 的公开主题连接器不可用；不会发送请求。请核对固定连接器是否已加载。" : "当前 Host 的公开主题连接器不可用；不会发送检索请求。请切换到本地合成目录或人工登记。"}</p>}
+      {!connectorOnly && <button className="button" type="button" disabled={busy} onClick={() => {
+          onDraftChange({
+            ...draft,
+            mode: "synthetic"
+          });
+          setReceipt(null);
+          setFailure("");
+        }}>切换到本地合成目录</button>}
+    </div>)}
+    {mode !== "public_connector" && !connectorAvailable && <p className="topic-exploration-note">{"Host 公开主题连接器不可用；本页不会发送公开检索请求。"}</p>}
+    {<div className="topic-exploration-actions">{<button className="button button-primary" disabled={busy || !canSubmit} type="submit">{mode === "public_connector" ? "手动检索此主题" : mode === "synthetic" ? "本地匹配并登记候选" : "登记候选 / 来源"}</button>}</div>}
+  </form>}
+  {failure && <p className="topic-exploration-error" role="status">{failure}</p>}
+  {receipt && <div className="topic-exploration-receipt" role="status">
+    {<b>
+      {"保存回执：新增候选 "}
+      {receipt.createdCount}
+      {" 项，追加来源 "}
+      {receipt.sourceAddedCount - receipt.createdCount}
+      {" 条，重复来源 "}
+      {receipt.duplicateCount}
+      {" 项；新记录均为待评估。"}
+    </b>}
+    {receipt.outcomes.map((item, index) => <span key={`${item.candidateId}-${index}`}>{item.title}：{item.result === "created" ? "已登记" : item.result === "source_added" ? "保留了另一来源" : item.result === "receipt_added" ? "已为既有来源补充连接器回执" : "同一来源已存在，未重复添加"}</span>)}
+    {receipt.mode === "synthetic" && receipt.candidates.length === 0 && <span>本地合成目录没有匹配项；没有访问外部来源。</span>}
+    {receipt.mode === "public_connector" && receipt.outcomes.length === 0 && <span>连接器没有返回匹配项；没有新增候选。</span>}
+  </div>}
+  {candidates.length ? <div className="topic-candidate-list">{candidates.map(candidate => <article className="topic-candidate" key={candidate.id}>
+      {<div className="topic-candidate-heading">
+        {<div>
+          {<small>主题：{candidate.topic}</small>}
+          {<b>{candidate.title}</b>}
+        </div>}
+        {<span className="status-pill">待评估</span>}
+      </div>}
+      {<div className="topic-candidate-sources">{candidate.sources.map((source, index) => <div className="topic-candidate-source" key={`${source.sourceKey}-${index}`}>
+          {<b>{source.sourceType === "synthetic" ? "合成来源（合成示例）" : source.sourceType === "public_connector" ? "连接器返回的公开来源（回执未独立验证）" : "用户声明的公开来源（未请求 / 未验证）"}</b>}
+          {<span>{source.sourceTitle}</span>}
+          {source.connectorReceipt && <small>检索回执：{source.connectorReceipt.sourceTitle}{" · 提供方 "}{source.connectorReceipt.providerId}{" · "}{source.connectorReceipt.retrievedAt}（连接器声明，未独立验证）</small>}
+          {source.sourceUrl && <code className="topic-source-url" title="可选择并复制的文本；不会打开">{source.sourceUrl}</code>}
+          {source.note && <small>{source.note}</small>}
+        </div>)}</div>}
+      {candidate.handoffId
+        ? <p className="topic-exploration-note">已采纳为待启动任务：{candidate.handoffId} {handoffs.find((item) => item.id === candidate.handoffId) && <button className="button" type="button" disabled={busy} onClick={() => onViewHandoff(handoffs.find((item) => item.id === candidate.handoffId))}>查看任务</button>}</p>
+        : candidate.status === 'pending_evaluation' && typeof onAdoptCandidate === 'function' && <div className="button-row"><label>采纳到业务卡片<select disabled={busy} value={adoptionCardIds[candidate.id] ?? ''} onChange={(event) => setAdoptionCardIds((old) => ({ ...old, [candidate.id]: event.target.value }))}><option value="">选择已负责的卡片</option>{cards.filter((card) => card.responsibleAgentId).map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}</select></label><button className="button" type="button" disabled={busy || !adoptionCardIds[candidate.id]} onClick={async () => { const adopted = await onAdoptCandidate({ candidateId: candidate.id, cardId: adoptionCardIds[candidate.id] }); if (adopted) setAdoptionCardIds((old) => ({ ...old, [candidate.id]: adoptionCardIds[candidate.id] })); }}>采纳并创建待启动任务</button></div>}
+    </article>)}</div> : <div className="workspace-empty daily-report-empty">
+    {<b>暂无待评估候选</b>}
+    {<span>{connectorOnly ? "手动检索结果将在此显示为待评估候选；是否采纳由你逐项决定。" : "可手动触发一个主题进行本地合成匹配，或登记一条用户声明的公开来源。"}</span>}
+  </div>}
+</section>;
+}
+export function HandoffReviewPanel({
+  handoff,
+  reviewRequests = [],
+  busy,
+  preview,
+  formatDate: formatDate2,
+  onCreate,
+  onDecide,
+  onSubmitIndependentReview,
+  onDraftDirtyChange = () => {}
+}) {
+  const [risk, setRisk] = useState("ordinary");
+  const [rationale, setRationale] = useState("");
+  const [authorizationRef, setAuthorizationRef] = useState("");
+  const [decisionReason, setDecisionReason] = useState("");
+  const [escalationRisk, setEscalationRisk] = useState("important");
+  const [escalationReason, setEscalationReason] = useState("");
+  const [draftDirty, setDraftDirty] = useState({});
+  const draftDirtyRef = useRef({});
+  const updateDraftDirty = (key, value) => {
+    const next = {
+      ...draftDirtyRef.current,
+      [key]: value
+    };
+    draftDirtyRef.current = next;
+    setDraftDirty(next);
+    onDraftDirtyChange(Object.values(next).some(Boolean));
+  };
+  const execution = handoff.execution ?? {};
+  const hasResult = execution.status === "completed" && Boolean(execution.result && execution.sessionId);
+  const handoffRequests = reviewRequests.filter(item => item.handoffId === handoff.id);
+  const resultChanged = handoffRequests.some(item => item.resultBinding === "stale" || item.sessionId !== execution.sessionId) || handoffRequests.length > 0 && !hasResult;
+  const canSubmit = Boolean(rationale.trim()) && (risk !== "ordinary" || Boolean(authorizationRef.trim()));
+  const setCreateDraft = next => {
+    const value = {
+      risk,
+      rationale,
+      authorizationRef,
+      ...next
+    };
+    setRisk(value.risk);
+    setRationale(value.rationale);
+    setAuthorizationRef(value.authorizationRef);
+    updateDraftDirty("panel", Boolean(value.rationale.trim() || value.authorizationRef.trim() || value.risk !== "ordinary"));
+  };
+  const cancelDraft = () => {
+    setRisk("ordinary");
+    setRationale("");
+    setAuthorizationRef("");
+    updateDraftDirty("panel", Boolean(decisionReason.trim()));
+  };
+  const submitCreate = async event => {
+    event.preventDefault();
+    if (!canSubmit) return;
+    const saved = await onCreate({
+      handoffId: handoff.id,
+      risk,
+      rationale: rationale.trim(),
+      authorizationRef: authorizationRef.trim() || null
+    });
+    if (!saved) return;
+    setRisk("ordinary");
+    setRationale("");
+    setAuthorizationRef("");
+    updateDraftDirty("panel", Boolean(decisionReason.trim()));
+  };
+  const submitDecision = async (request, decision) => {
+    if (!decisionReason.trim()) return;
+    const saved = await onDecide({
+      id: request.id,
+      decision,
+      reason: decisionReason.trim()
+    });
+    if (!saved) return;
+    setDecisionReason("");
+    updateDraftDirty("panel", Boolean(rationale.trim() || authorizationRef.trim() || risk !== "ordinary"));
+  };
+  const clearDecisionDraft = () => {
+    setDecisionReason("");
+    updateDraftDirty("decision", false);
+    updateDraftDirty("panel", Boolean(rationale.trim() || authorizationRef.trim() || risk !== "ordinary"));
+  };
+  useEffect(() => () => onDraftDirtyChange(false), [handoff.id]);
+  return <section id={`task-diagnostic-review-${handoff.id}`} className="review-request-panel" aria-label="结果复核与用户决策">
+  {<h4>结果复核与用户决策</h4>}
+  {resultChanged && <p className="review-request-warning">该任务已有验收请求，但关联执行会话或成果已变化/不可用。旧请求仅保留作历史凭证，不能决定或复核当前成果。</p>}
+  {handoffRequests.length ? <div className="review-request-list">{handoffRequests.map(request => {
+        const stale = request.resultBinding === "stale" || resultChanged || request.sessionId !== execution.sessionId;
+        return <article className="review-request-receipt" key={request.id}>
+      {<p>
+        {<b>{reviewStatusLabel(request.status)}</b>}
+        {<span>{reviewRiskLabel(request.risk)}</span>}
+        {<small>
+          {"提交于 "}
+          {formatDate2(request.createdAt)}
+        </small>}
+      </p>}
+      {request.rationale && <p>提出理由：{request.rationale}</p>}
+      {<p>{request.originalRisk ? "原提交时引用的授权依据" : "授权依据"}：{request.authorizationRef || "未提供；需用户决策"}{request.originalRisk && <small>（历史引用，不代表升级后获得权限批准）</small>}</p>}
+      {request.originalRisk && <p>原提交风险：{reviewRiskLabel(request.originalRisk)}{" · 原提出理由："}{request.rationale}{" · 升级原因："}{request.escalationReason}</p>}
+      {request.resultSummary && <p>绑定结果：{request.resultSummary}</p>}
+      {<details className="review-binding-details">
+        {<summary>查看绑定凭证</summary>}
+        {<p>任务：{<code>{request.handoffId}</code>}{" · 会话："}{<code>{request.sessionId}</code>}</p>}
+        {<p>结果摘要：{<code>{request.resultDigest}</code>}</p>}
+      </details>}
+      {stale && <p className="review-request-warning">历史状态：{reviewStatusLabel(request.status)}。关联成果已变化；原申请与既有凭证保留，此请求不可操作。</p>}
+      {!stale && request.status === "pending_review" && <p className="review-request-note">等待独立复核。本工作台不提供手工冒充独立验收的入口。</p>}
+      {!stale && request.status === "pending_review" && <IndependentReviewImport request={request} busy={busy} preview={preview} blocked={Boolean(draftDirty.escalation)} onSubmit={onSubmitIndependentReview} onDraftDirtyChange={value => updateDraftDirty("independent", value)} />}
+      {!stale && request.status === "pending_review" && <form className="review-escalation-form" onSubmit={async event => {
+            event.preventDefault();
+            if (!escalationReason.trim()) return;
+            const saved = await onCreate({
+              handoffId: request.handoffId,
+              risk: escalationRisk,
+              rationale: escalationReason.trim(),
+              escalateRequestId: request.id
+            });
+            if (saved) {
+              setEscalationReason("");
+              updateDraftDirty("escalation", false);
+              updateDraftDirty("independent", false);
+            }
+          }}>
+        {<p>如复核发现成果涉及重要、不可逆或超出授权范围，可转交用户决定。升级保留原请求及成果绑定，撤销旧签名路径；原授权引用仅作历史记录。</p>}
+        {<label>升级风险{<select disabled={busy} value={escalationRisk} onChange={event => {
+                setEscalationRisk(event.target.value);
+                updateDraftDirty("escalation", true);
+              }}>
+            {<option value="important">重要：需用户决定</option>}
+            {<option value="irreversible">不可逆：需用户决定</option>}
+            {<option value="outside_scope">超出明确授权：需用户决定</option>}
+          </select>}</label>}
+        {<label>升级原因{<textarea maxLength={1e3} disabled={busy} value={escalationReason} onChange={event => {
+                setEscalationReason(event.target.value);
+                updateDraftDirty("escalation", Boolean(event.target.value.trim()));
+              }} placeholder="说明为什么应转由用户决定" />}</label>}
+        {<div>
+          {<button className="button" disabled={busy || !escalationReason.trim() || Boolean(draftDirty.independent)} type="submit">转交用户决定</button>}
+          {(escalationReason || escalationRisk !== "important") && <button className="button" disabled={busy} type="button" onClick={() => {
+                setEscalationReason("");
+                setEscalationRisk("important");
+                updateDraftDirty("escalation", false);
+              }}>取消升级草稿</button>}
+        </div>}
+      </form>}
+      {!stale && request.status === "pending_user" && <div className="review-decision-form">
+        {<p>此记录只供用户作验收决定；提交不会执行任务、改变权限或写入正式业务档案。</p>}
+        {<label>决定理由{<textarea maxLength={1e3} disabled={busy} value={decisionReason} onChange={event => {
+                setDecisionReason(event.target.value);
+                updateDraftDirty("decision", Boolean(event.target.value.trim()));
+              }} placeholder="说明接受或驳回该验收请求的理由" />}</label>}
+        {<div>
+          {<button className="button button-primary" disabled={busy || !decisionReason.trim()} type="button" onClick={() => {
+                void submitDecision(request, "accept");
+              }}>记录接受此验收请求</button>}
+          {<button className="button" disabled={busy || !decisionReason.trim()} type="button" onClick={() => {
+                void submitDecision(request, "reject");
+              }}>记录驳回此验收请求</button>}
+          {decisionReason && <button className="button" disabled={busy} type="button" onClick={clearDecisionDraft}>取消决定草稿</button>}
+        </div>}
+      </div>}
+      {["accepted", "rejected"].includes(request.status) && <>
+        {<p className="review-request-receipt-note">决定：{request.status === "accepted" ? "接受" : "驳回"}{" · "}{reviewActorLabel(request.decidedBy, preview)}{" · "}{formatDate2(request.decidedAt)}{request.reason ? ` \xB7 ${request.reason}` : ""}</p>}
+        {request.decidedBy === "independent" && request.reviewerId && <p>
+          {"经 Host 验签的复核者 ID："}
+          {<code>{request.reviewerId}</code>}
+        </p>}
+        {request.decidedBy === "independent" && (request.reviewSignature || request.reviewerKeyFingerprint) && <details className="review-binding-details">
+          {<summary>查看签名验真回执</summary>}
+          {request.reviewEvidence && <p>复核证据：{request.reviewEvidence}</p>}
+          {request.reviewerKeyFingerprint && <p>公钥指纹：{<code>{request.reviewerKeyFingerprint}</code>}</p>}
+          {request.reviewSignature && <p>签名：{<code>{request.reviewSignature}</code>}</p>}
+        </details>}
+      </>}
+    </article>;
+      })}</div> : hasResult && !resultChanged ? <>
+    {<p className="review-request-note">提交验收请求只记录待复核或待用户决策状态，不会启动任务、授予权限或写入正式业务档案。</p>}
+    {<form className="review-request-form" onSubmit={event => {
+        void submitCreate(event);
+      }}>
+      {<label>风险类型{<select disabled={busy} value={risk} onChange={event => setCreateDraft({
+            risk: event.target.value
+          })}>
+          {<option value="ordinary">普通：已有授权范围内</option>}
+          {<option value="important">重要：需用户决定</option>}
+          {<option value="irreversible">不可逆：需用户决定</option>}
+          {<option value="outside_scope">超出明确授权：需用户决定</option>}
+        </select>}</label>}
+      {<label>提出理由{<textarea maxLength={1e3} disabled={busy} value={rationale} onChange={event => setCreateDraft({
+            rationale: event.target.value
+          })} placeholder="说明要验收的结果和原因" />}</label>}
+      {<label>现有授权依据{risk === "ordinary" ? "（必填）" : "（可选）"}{<input maxLength={240} disabled={busy} value={authorizationRef} onChange={event => setCreateDraft({
+            authorizationRef: event.target.value
+          })} placeholder="仅引用已有授权，不会增加权限" />}</label>}
+      {<p>{risk === "ordinary" ? "普通结果会进入待独立复核；此页不能把它直接标为通过。" : "该风险类型会进入待用户决策；验收记录不会授权或执行具体操作。"}</p>}
+      {<div>
+        {<button className="button button-primary" disabled={busy || !canSubmit} type="submit">提交验收请求</button>}
+        {(rationale || authorizationRef || risk !== "ordinary") && <button className="button" disabled={busy} type="button" onClick={cancelDraft}>取消草稿</button>}
+      </div>}
+    </form>}
+  </> : !resultChanged ? <p className="review-request-note">只有已有完成结果和执行会话的任务可提交验收请求。</p> : null}
+  {preview && <small className="review-preview-note">合成预览：只模拟验收记录，不执行任务或授予权限。</small>}
+</section>;
+}
+
+export function ExecutionPermissionPanel({ handoff, requests = [], busy, formatDate, preflight = null, onSubmit, onChooseRoot, onPreviewApproval, onApprove, onRevoke, onRefreshRequest, onDraftDirtyChange = () => {} }) {
+  const canRecord = isUnstartedHandoffExecution(handoff);
+  const canApprove = handoff.execution?.status === 'pending' && !handoff.execution.queue;
+  const [tools, setTools] = useState([]);
+  const [directories, setDirectories] = useState('');
+  const [domains, setDomains] = useState('');
+  const [sideEffects, setSideEffects] = useState([]);
+  const [terminalCommandsText, setTerminalCommandsText] = useState('');
+  const [receipt, setReceipt] = useState(null);
+  const [failure, setFailure] = useState('');
+  const [rootSelection, setRootSelection] = useState(null);
+  const [approvalPreview, setApprovalPreview] = useState(null);
+  const [approvalConfirmed, setApprovalConfirmed] = useState(false);
+  const [approvalExpiresAt, setApprovalExpiresAt] = useState(null);
+  const handoffRequests = requests.filter((item) => item.handoffId === handoff.id);
+  const [expiryTick, refreshExpiryState] = useState(0);
+  useEffect(() => {
+    const nextExpiry = [...handoffRequests.map((request) => request.grant?.expiresAt), rootSelection?.expiresAt, approvalExpiresAt]
+      .filter((value) => Number.isSafeInteger(value) && value > Date.now()).sort((a, b) => a - b)[0];
+    if (!nextExpiry) return undefined;
+    const timer = setTimeout(() => refreshExpiryState(Date.now()), nextExpiry - Date.now() + 1);
+    return () => clearTimeout(timer);
+  }, [handoff.id, requests, rootSelection?.expiresAt, approvalExpiresAt, expiryTick]);
+  const updateDraft = (field, value) => {
+    const next = { tools, directories, domains, sideEffects, terminalCommandsText, [field]: value };
+    if (field === 'tools') setTools(value);
+    if (field === 'directories') setDirectories(value);
+    if (field === 'domains') setDomains(value);
+    if (field === 'sideEffects') setSideEffects(value);
+    if (field === 'terminalCommandsText') setTerminalCommandsText(value);
+    onDraftDirtyChange(Boolean(next.tools.length || next.directories.trim() || next.domains.trim() || next.sideEffects.length || next.terminalCommandsText.trim()));
+    setReceipt(null); setFailure('');
+  };
+  const toggle = (values, field, value) => {
+    let next = values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+    if (field === 'sideEffects' && next.includes('read_only') && next.length > 1) next = value === 'read_only' ? ['read_only'] : next.filter((item) => item !== 'read_only');
+    updateDraft(field, next);
+  };
+  useEffect(() => () => onDraftDirtyChange(false), [handoff.id]);
+  const submit = async (event) => {
+    event.preventDefault();
+    let terminalCommands = [];
+    if (tools.includes('terminal')) {
+      const lines = terminalCommandsText.split(/\r?\n/u).filter((line) => line.trim());
+      try { terminalCommands = lines.map((line) => JSON.parse(line)); }
+      catch { setFailure('终端命令格式无效；每行输入一个 JSON argv 数组，原输入已保留。'); return; }
+      if (!terminalCommands.length || terminalCommands.some((argv) => !Array.isArray(argv) || !argv.length)) {
+        setFailure('选择终端后必须列出非空 JSON argv 命令与项目相对目录；原输入已保留。');
+        return;
+      }
+    }
+    let saved;
+    try {
+      saved = await onSubmit({
+        handoffId: handoff.id,
+        tools,
+        directories: directories.split(/\r?\n/u).filter((item) => item.trim()),
+        domains: domains.split(/\r?\n/u).map((item) => item.trim()).filter(Boolean),
+        sideEffects,
+        terminalCommands,
+      });
+    } catch {
+      setFailure('权限范围未保存；请检查终端命令、目录、域名与副作用意向，输入已保留。');
+      return;
+    }
+    if (!saved) { setFailure('记录未保存；输入仍保留，可核对后重试。'); return; }
+    setFailure(''); setReceipt(saved); setTools([]); setDirectories(''); setDomains(''); setSideEffects([]); setTerminalCommandsText(''); onDraftDirtyChange(false);
+  };
+  const cancelDraft = () => { setTools([]); setDirectories(''); setDomains(''); setSideEffects([]); setTerminalCommandsText(''); setReceipt(null); setFailure(''); onDraftDirtyChange(false); };
+  const decisionLabel = (status) => ({ allowed: '允许（预检通过）', needs_confirmation: '需确认 / 核验', refused: '拒绝启动' })[status] ?? '状态未知';
+  if (!canRecord && !handoffRequests.length) return null;
+  return <details id={`task-diagnostic-permissions-${handoff.id}`} className="execution-permission-panel">
+    <summary>{handoffRequests.length ? `权限范围记录（${handoffRequests.length}）` : '记录本任务权限范围'}</summary>
+    <p className="execution-permission-note">目标固定为本条交办。范围记录不代表批准或授予权限；启动时Host会再次核对授权与范围。本说明是预检结论，不代表任务或命令已经执行成功。</p>
+    {handoffRequests.map((request) => !Array.isArray(request.tools) ? <article className="execution-permission-record" key={request.id}>
+      <p>权限范围尚未读取。</p>
+      {onRefreshRequest && <button className="button" type="button" disabled={busy}
+        onClick={() => { void onRefreshRequest({ handoffId: handoff.id, permissionRequestId: request.id }); }}>重新读取权限状态</button>}
+    </article> : <article className="execution-permission-record" key={request.id}>
+      {(() => {
+        const decision = explainExecutionPermissionDecision(request, preflight);
+        return <section className="execution-permission-decision" aria-label="本次权限判定说明">
+          <b>本次判定：{decisionLabel(decision.status)}</b>
+          <p>{decision.reason}</p>
+          <small>匹配范围：{decision.scopeMatch === 'matched' ? '与本次Host预检一致' : decision.scopeMatch === 'mismatch' ? '不匹配' : '未知'} · Owner授权引用：{decision.authorizationRef ?? '未知'} · 到期：{decision.expiresAt === null ? '未知' : formatDate(new Date(decision.expiresAt).toISOString())} · OS隔离：{decision.isolation === 'verified' ? '已核验' : decision.isolation === 'unknown' ? '未知' : decision.isolation}</small>
+          {decision.technicalReason && <small>Host预检原因：<code>{decision.technicalReason}</code></small>}
+          {preflight?.taskScope?.permissionRequestId && <small>Host预检请求：<code>{preflight.taskScope.permissionRequestId}</code> · 授权引用：{preflight.taskScope.authorizationRef ?? '未知'} · 授权期限：{Number.isSafeInteger(preflight.taskScope.authorizationExpiresAt) ? formatDate(new Date(preflight.taskScope.authorizationExpiresAt).toISOString()) : '未知'}{preflight.taskScope.scopeSignature && <> · 范围签名 <code>{preflight.taskScope.scopeSignature}</code></>}</small>}
+        </section>;
+      })()}
+      <b>{!request.grant ? '已记录 · 未验证 / 未授权' : request.grant.status === 'active' && (request.grant.expired || Number.isSafeInteger(request.grant.expiresAt) && request.grant.expiresAt <= Date.now()) ? 'Owner已批准 · 已过期' : explainExecutionPermissionDecision(request, preflight).status === 'allowed' ? 'Owner已批准 · 本次预检通过' : request.grant.status === 'active' ? 'Owner已批准 · 当前范围或隔离仍需核验' : request.grant.status === 'revoked' ? 'Owner授权已撤回' : request.grant.status === 'consumed' ? '一次性Owner授权已消耗' : `授权状态：${request.grant.status ?? '未知'}`}</b><small>记录于 {formatDate(request.createdAt)}</small>
+      <p><b>固定目标：</b>{request.handoffGoal}</p>
+      <p><b>工具：</b>{request.tools.map(permissionToolLabel).join('、')}</p>
+      <p><b>目录范围：</b>{request.directories.length ? request.directories.map((item) => <code key={item}>{item}</code>) : '未列出'}</p>
+      <p><b>域名范围：</b>{request.domains.length ? request.domains.map((item) => <code key={item}>{item}</code>) : '未列出'}</p>
+      <p><b>终端命令（仅记录）：</b>{request.terminalCommands?.length ? request.terminalCommands.map((argv, index) => <code key={index}>{JSON.stringify(argv)}</code>) : request.tools.includes('terminal') ? '旧记录未列具体命令，重新记录后才能审阅。' : '未列出'}</p>
+      <p><b>允许的副作用意向：</b>{request.sideEffects.map(permissionSideEffectLabel).join('、')}</p>
+      {request.grant && <p><b>Host授权：</b>{request.grant.status === 'active' && request.grant.expired ? '已过期' : request.grant.status} · 到期 {formatDate(new Date(request.grant.expiresAt).toISOString())} · 本次启动上限 1 次</p>}
+      {request.grant?.status === 'revoked' && request.grant.requestId && <p role="note">授权已撤回，原执行请求 <code>{request.grant.requestId}</code> 的结果请在任务详情核对。</p>}
+      {onRefreshRequest && <button className="button" type="button" disabled={busy}
+        onClick={() => { void onRefreshRequest({ handoffId: handoff.id, permissionRequestId: request.id }); }}>重新读取权限状态</button>}
+      {['active', 'consumed'].includes(request.grant?.status) && <button className="button" type="button" disabled={busy} onClick={() => { void onRevoke({ handoffId: handoff.id, permissionRequestId: request.id, grantId: request.grant.grantId, confirmed: true }); }}>{request.grant.status === 'consumed' ? '撤回并取消OS任务' : '撤回OS权限'}</button>}
+      {!request.grant || request.grant.status === 'revoked' ? <section className="execution-permission-form">
+        <p><b>Owner显式审批：</b>此动作只批准本条固定命令一次，不证明OS隔离已就绪，也不是模型费用授权。</p>
+        <button className="button" type="button" disabled={busy || !canApprove || !request.tools.includes('terminal') || request.terminalCommands?.length !== 1 || request.domains?.length > 0} onClick={async () => {
+          setFailure(''); setApprovalPreview(null); setRootSelection(null); setApprovalConfirmed(false); setApprovalExpiresAt(null);
+          try {
+            const selected = await onChooseRoot({ handoffId: handoff.id, permissionRequestId: request.id });
+            if (!selected?.selectionId) return;
+            setRootSelection(selected);
+            const preview = await onPreviewApproval({ handoffId: handoff.id, permissionRequestId: request.id, selectionId: selected.selectionId });
+            if (!preview?.previewDigest || preview.handoffId !== handoff.id || preview.permissionRequestId !== request.id) throw new Error('approval-preview-unavailable');
+            setApprovalPreview(preview);
+          } catch { setFailure('Host目录选择或审批预览失败；权限未授予。'); }
+        }}>选择项目根并预览</button>
+        {approvalPreview?.handoffId === handoff.id && approvalPreview.permissionRequestId === request.id && rootSelection && <div className="execution-permission-record" aria-label="本次授权预览">
+          <p><b>本次执行对象：</b>{approvalPreview.handoffGoal ?? request.handoffGoal}{handoff.snapshot?.agent?.name && ` · 任务负责人 ${handoff.snapshot.agent.name}`}</p>
+          <p><b>Host选择的项目根：</b><code>{approvalPreview.projectRoot}</code></p>
+          <p><b>将执行的固定命令：</b><code>{JSON.stringify(approvalPreview.command.argv)}</code></p>
+          <p><b>可访问目录：</b>{approvalPreview.directories.map((item) => <code key={item}>{item}</code>)}</p>
+          <p><b>申请的影响：</b>{(approvalPreview.scope?.sideEffects ?? request.sideEffects).map(permissionSideEffectLabel).join('、')} · 域名 {(approvalPreview.scope?.domains ?? request.domains).join('、') || '无'}</p>
+          <p>{approvalExpiresAt === null ? '批准后有效 15 分钟，最多启动一次。'
+            : `本次批准期限至 ${formatDate(new Date(approvalExpiresAt).toISOString())}，最多启动一次。`}实际启动前由 Host 再核对本次范围和隔离状态。</p>
+          <details><summary>核对可执行文件与计划指纹</summary>
+            <p><b>执行文件 SHA-256：</b><code>{approvalPreview.command.executableSha256}</code></p>
+            {approvalPreview.command.script && <p><b>固定脚本：</b><code>{approvalPreview.command.script}</code> · <code>{approvalPreview.command.scriptSha256}</code></p>}
+            {approvalPreview.command.inlineCodeSha256 && <p><b>内联代码 SHA-256：</b><code>{approvalPreview.command.inlineCodeSha256}</code></p>}
+            <p><b>计划指纹：</b><code>{approvalPreview.planDigest}</code></p>
+          </details>
+          {rootSelection.expiresAt <= Date.now() && <p role="status">目录选择已到期。重新读取可核对已保存的批准，新批准须重新预览。</p>}
+          <label><input type="checkbox" disabled={busy} checked={approvalConfirmed} onChange={(event) => setApprovalConfirmed(event.target.checked)} />我确认以上任务、命令、目录和影响</label>
+          <button className="button button-primary" type="button" disabled={busy || !canApprove || !approvalConfirmed || rootSelection.expiresAt <= Date.now() || approvalExpiresAt !== null && approvalExpiresAt <= Date.now()} onClick={async () => {
+            const expiresAt = approvalExpiresAt ?? Date.now() + 15 * 60 * 1000;
+            setApprovalExpiresAt(expiresAt);
+            const grant = await onApprove({ handoffId: handoff.id, permissionRequestId: request.id, selectionId: rootSelection.selectionId,
+              expectedPreviewDigest: approvalPreview.previewDigest, expiresAt, confirmed: true }, approvalPreview);
+            if (grant) { setApprovalPreview(null); setRootSelection(null); setApprovalConfirmed(false); setApprovalExpiresAt(null); }
+          }}>批准这条OS命令</button>
+        </div>}
+      </section> : null}
+    </article>)}
+    {canRecord && <form className="execution-permission-form" onSubmit={(event) => { void submit(event); }}>
+      <p><b>目标：</b>{handoff.goal}</p>
+      <fieldset><legend>本次工具</legend>{EXECUTION_PERMISSION_TOOLS.map((tool) => <label key={tool}><input type="checkbox" disabled={busy} checked={tools.includes(tool)} onChange={() => toggle(tools, 'tools', tool)} />{permissionToolLabel(tool)}</label>)}</fieldset>
+      {tools.includes('terminal') && <><label>终端命令（每行一个 JSON argv 数组，仅记录，不会执行）<textarea className='terminal-command-input' maxLength={12000} rows={3} disabled={busy} value={terminalCommandsText} onChange={(event) => updateDraft('terminalCommandsText', event.target.value)} /></label><small>示例：<code>{JSON.stringify(['git', 'status', '--short'])}</code>。不要填写凭据或秘密；此处只记录文字，不会执行。</small></>}
+      <label>项目相对目录（每行一项，不检查或探测本机路径）<textarea maxLength={2200} rows={2} disabled={busy} value={directories} onChange={(event) => updateDraft('directories', event.target.value)} placeholder="例如：reports/季度 汇总" /></label>
+      <label>域名（每行一个，不请求网络）<textarea maxLength={3050} rows={2} disabled={busy} value={domains} onChange={(event) => updateDraft('domains', event.target.value)} placeholder="例如：docs.example.org" /></label>
+      <fieldset><legend>副作用意向（只读与其他选项互斥）</legend>{EXECUTION_PERMISSION_SIDE_EFFECTS.map((effect) => <label key={effect}><input type="checkbox" disabled={busy} checked={sideEffects.includes(effect)} onChange={() => toggle(sideEffects, 'sideEffects', effect)} />{permissionSideEffectLabel(effect)}</label>)}</fieldset>
+      <button className="button button-primary" disabled={busy || !tools.length || !sideEffects.length || !(directories.trim() || domains.trim())} type="submit">保存权限范围记录</button>
+      {Boolean(tools.length || directories || domains || sideEffects.length || terminalCommandsText) && <button className="button" disabled={busy} type="button" onClick={cancelDraft}>取消范围草稿</button>}
+    </form>}
+    {failure && <p className="execution-permission-error" role="status">{failure}</p>}
+    {receipt && <p className="execution-permission-receipt" role="status">持久化回执已收到：范围已记录，未验证隔离、未授权、未启动。任务等待隔离验证。</p>}
+  </details>;
+}
+
+export function OsActionProposalPanel({ adapter, handoff, proposals = [], handoffs = [], executionPermissionRequests = [], busy, onViewHandoff, onStart, onRevoke }) {
+  const sourceProposals = proposals.filter((item) => item.sourceHandoffId === handoff.id);
+  const childProposal = proposals.find((item) => item.childHandoffId === handoff.id);
+  const legacyOsTask = !childProposal && executionPermissionRequests.some((item) => item.handoffId === handoff.id
+    && item.grant?.runnerId === 'mxc-os-runner-v1');
+  const { requestId, sessionId, osRunnerBound } = handoff.execution ?? {};
+  const terminal = ['completed','failed','interrupted'].includes(childProposal?.childExecutionStatus ?? handoff.execution?.status);
+  return <section id={`task-diagnostic-os-action-${handoff.id}`} className="execution-isolation-note">
+    {sourceProposals.length > 0 && <>
+      <p><b>Agent 本机动作提案：</b>{handoff.execution?.status === 'completed'
+        ? `文本分析已完成；另有 ${sourceProposals.length} 项待Owner确认或处理的本机动作。`
+        : `文本分析尚未完成；已记录 ${sourceProposals.length} 项未授权动作提案。`}</p>
+      {sourceProposals.map((proposal) => {
+        const child = handoffs.find((item) => item.id === proposal.childHandoffId);
+        return <div key={proposal.proposalId}><p>{proposal.intent} · {proposal.status}</p>
+          {child && <button className="button" disabled={busy} type="button" onClick={() => onViewHandoff?.(child)}>
+            查看具体命令与权限范围
+          </button>}
+        </div>;
+      })}
+    </>}
+    {childProposal && <>
+      <p><b>本机动作回执：</b>{childProposal.status} · 提案 {childProposal.proposalId}</p>
+      {childProposal.status === 'approved' && childProposal.childExecutionStatus === 'pending'
+        && <button className="button button-primary" disabled={busy} type="button" onClick={() => onStart?.(handoff.id)}>
+          启动已批准的本机动作
+        </button>}
+      {childProposal.status === 'proposed' && <button className="button" disabled={busy} type="button"
+        onClick={() => onRevoke?.(childProposal.proposalId)}>撤回未批准提案</button>}
+    </>}
+    {legacyOsTask && osRunnerBound === true && <p><b>Owner 本机任务回执：</b>{handoff.execution.status} · OS runner</p>}
+    {(childProposal || legacyOsTask) && terminal && osRunnerBound === true && requestId && sessionId
+      && <OsExecutionReceiptReader key={JSON.stringify([handoff.id, requestId, sessionId])}
+        adapter={adapter} handoffId={handoff.id} requestId={requestId} sessionId={sessionId} busy={busy} />}
+  </section>;
+}
+
+function OsExecutionReceiptReader({ adapter, handoffId, requestId, sessionId, busy }) {
+  const [receipt, setReceipt] = useState(null);
+  const [state, setState] = useState('idle');
+  const readReceipt = async () => {
+    setReceipt(null);
+    setState('loading');
+    try {
+      const value = await adapter.getOsExecutionLocalReceipt(handoffId);
+      if (value?.handoffId === handoffId && value.requestId === requestId && value.sessionId === sessionId
+        && typeof value.stdout === 'string' && typeof value.stderr === 'string') {
+        setReceipt(value);
+        setState('loaded');
+        return;
+      }
+    } catch { /* The local receipt remains unavailable if the read fails. */ }
+    setState('unavailable');
+  };
+  return <>
+    <button className="button" disabled={busy || state === 'loading'} type="button" onClick={readReceipt}>
+      {state === 'loaded' ? '重新读取本地回执' : '读取仅本地可见的命令回执'}
+    </button>
+    {state === 'unavailable' && <p>本地回执尚不可用；执行结果未知时不会自动重发。</p>}
+    {receipt && <div><p>状态：{receipt.status} · 退出码：{receipt.exitCode ?? '未知'} · 回执 {receipt.receiptId}</p>
+      {receipt.stdout && <><b>stdout</b><pre>{receipt.stdout}</pre></>}
+      {receipt.stderr && <><b>stderr / 本地诊断</b><pre>{receipt.stderr}</pre></>}
+    </div>}
+  </>;
+}
+
+function permissionToolLabel(value) {
+  return ({ browser: '浏览器', terminal: '终端', project_files: '项目文件', public_network: '公开网络', other: '其他' })[value] ?? value;
+}
+
+function permissionSideEffectLabel(value) {
+  return ({ read_only: '只读（不写入、不外发）', write_project_files: '写入项目文件', contact_external_service: '联系外部服务', publish_or_send: '发布或发送内容', purchase_or_payment: '购买或付款' })[value] ?? value;
+}
+
+function IndependentReviewImport({ request, busy, preview, blocked = false, onSubmit, onDraftDirtyChange }) {
+  const [payloadText, setPayloadText] = useState('');
+  const [importError, setImportError] = useState('');
+  const [copyStatus, setCopyStatus] = useState('');
+  const binding = {
+    id: request.id,
+    handoffId: request.handoffId,
+    sessionId: request.sessionId,
+    resultDigest: request.resultDigest,
+    authorizationRef: request.authorizationRef,
+  };
+  const copyBinding = async () => {
+    try {
+      if (!globalThis.navigator?.clipboard?.writeText) throw new Error('clipboard-unavailable');
+      await globalThis.navigator.clipboard.writeText(JSON.stringify(binding, null, 2));
+      setCopyStatus('绑定字段已复制');
+    } catch {
+      setCopyStatus('自动复制不可用；可选择上方字段手动复制');
+    }
+  };
+  const cancel = () => {
+    setPayloadText(''); setImportError(''); setCopyStatus('');
+    onDraftDirtyChange(false);
+  };
+  const submit = async (event) => {
+    event.preventDefault();
+    setImportError('');
+    let parsed;
+    try { parsed = JSON.parse(payloadText); }
+    catch { setImportError('凭证必须是有效 JSON；输入已保留。'); return; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.id !== request.id) {
+      setImportError('凭证 ID 与当前申请不匹配；输入已保留。'); return;
+    }
+    if (typeof parsed.reviewerId !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(parsed.reviewerId)
+      || !['accept', 'reject'].includes(parsed.decision)
+      || typeof parsed.evidence !== 'string' || !parsed.evidence.trim() || parsed.evidence.length > 1000
+      || typeof parsed.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(parsed.signature)) {
+      setImportError('凭证字段不完整或格式错误；需 reviewerId、decision、evidence 和 Ed25519 签名；输入已保留。'); return;
+    }
+    const result = await onSubmit({
+      id: request.id,
+      reviewerId: parsed.reviewerId,
+      decision: parsed.decision,
+      evidence: parsed.evidence,
+      signature: parsed.signature,
+    });
+    if (!result?.ok) { setImportError(`${result?.error || 'Host 未验收该凭证'}；输入已保留。`); return; }
+    setPayloadText(''); setImportError(''); setCopyStatus('');
+    onDraftDirtyChange(false);
+  };
+  return <div className="independent-review-import">
+    <details className="review-binding-details"><summary>查看并复制独立复核绑定字段</summary><pre>{JSON.stringify(binding, null, 2)}</pre><button className="button" disabled={busy} type="button" onClick={() => { void copyBinding(); }}>复制绑定字段</button>{copyStatus && <small role="status">{copyStatus}</small>}</details>
+    <form onSubmit={(event) => { void submit(event); }}>
+      <label>粘贴独立签名复核凭证 JSON<textarea maxLength={5000} disabled={busy} value={payloadText} onChange={(event) => { setPayloadText(event.target.value); setImportError(''); onDraftDirtyChange(Boolean(event.target.value)); }} placeholder={'{"id":"…","reviewerId":"…","decision":"accept","evidence":"…","signature":"…"}'} /></label>
+      <p>只读取 id、reviewerId、decision、evidence、signature；不会导入公钥或私钥。Host 验签失败时会保留原输入。</p>
+      {importError && <p className="review-import-error" role="alert">{importError}</p>}
+      {preview && <p className="review-preview-note">合成预览不会验签或登记独立通过，真实验签由 Host 完成。</p>}
+      <div><button className="button button-primary" disabled={busy || blocked || !payloadText.trim()} type="submit">提交并由 Host 验签</button>{payloadText && <button className="button" disabled={busy} type="button" onClick={cancel}>取消凭证草稿</button>}</div>
+    </form>
+  </div>;
+}
+
+function ReviewQueues({ reviewRequests, handoffs, cards, busy, onViewHandoff }) {
+  const pendingUser = reviewRequests.filter((item) => item.status === 'pending_user' && item.resultBinding !== 'stale');
+  const pendingReview = reviewRequests.filter((item) => item.status === 'pending_review' && item.resultBinding !== 'stale');
+  const staleRequests = reviewRequests.filter((item) => item.resultBinding === 'stale');
+  const cardById = new Map(cards.map((card) => [card.id, card]));
+  const handoffById = new Map(handoffs.map((item) => [item.id, item]));
+  const renderRows = (items) => items.map((request) => {
+    const handoff = handoffById.get(request.handoffId);
+    const card = cardById.get(handoff?.cardId);
+    return <article className="review-queue-row" key={request.id}><div><b>{request.resultSummary || handoff?.goal || '验收请求'}</b><small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联任务不可用'} · {reviewRiskLabel(request.risk)} · {reviewStatusLabel(request.status)}</small><small>理由：{request.escalationReason || request.rationale || '未提供'} · 授权依据：{request.authorizationRef || '未提供'}{request.originalRisk && '（历史引用）'}</small></div>{handoff && card && <button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看对应任务</button>}</article>;
+  });
+  return <section className="daily-review-queues"><h4>验收队列 <small>{pendingUser.length} 条待用户决策 · {pendingReview.length} 条待独立复核</small></h4><p>队列不随日报日期切换；任务待跟进与失败诊断分别显示。</p>
+    <section><h5>待用户决策</h5>{pendingUser.length ? renderRows(pendingUser) : <p className="empty">当前没有待用户决策的验收请求。</p>}</section>
+    <section><h5>待独立复核</h5>{pendingReview.length ? renderRows(pendingReview) : <p className="empty">当前没有待独立复核的验收请求。</p>}</section>
+    {staleRequests.length > 0 && <section><h5>历史验收记录 <small>{staleRequests.length} 条</small></h5>{renderRows(staleRequests)}</section>}
+  </section>;
+}
+
+function reviewRiskLabel(risk) {
+  return ({ ordinary: '普通授权内', important: '重要', irreversible: '不可逆', outside_scope: '超出明确授权' })[risk] ?? '风险类型未知';
+}
+
+function reviewStatusLabel(status) {
+  return ({ pending_review: '待独立复核', pending_user: '待用户决策', accepted: '已记录接受', rejected: '已记录驳回' })[status] ?? '验收状态未知';
+}
+
+function reviewActorLabel(actor, preview = false) {
+  if (actor === 'independent') return '已验签独立复核';
+  if (actor?.kind === 'owner' || actor === 'owner') return preview ? '合成用户决定' : 'Host记录的Owner决定';
+  return '决定者身份未提供';
+}
+
+const EMPTY_TODO_RECORDS = [];
+
+export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose }) {
+  const [filter, setFilter] = useState('followUp');
+  const [query, setQuery] = useState('');
+  const filterControl = useRef(null);
+  const searchControl = useRef(null);
+  const { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
+    activeCount, failedCount, activityById, waitingCount } = useMemo(() => {
+    const allGroups = tasksForGroups(handoffs, TASK_GROUPS, completedWorkflowIds);
+    const followUpCount = todoCount(handoffs, completedWorkflowIds);
+    const pendingUserDecisions = pendingUserDecisionRequests(reviewRequests);
+    const pendingGoalWorkflowDecisions = pendingWorkflowDecisions(workflowDecisions);
+    const decisionCount = pendingUserDecisions.length + pendingGoalWorkflowDecisions.length + pendingDeliveryAcceptances.length;
+    const handoffById = new Map(handoffs.map((handoff) => [handoff.id, handoff]));
+    const activeCount = allGroups.find((group) => group.id === 'active')?.items.length ?? 0;
+    const failedCount = allGroups.find((group) => group.id === 'failed')?.items.length ?? 0;
+    const decisionByTask = new Map();
+    for (const decision of pendingGoalWorkflowDecisions) {
+      for (const id of [decision.rootHandoffId, decision.handoffId].filter(Boolean)) {
+        const handoff = handoffById.get(id);
+        if (!handoff || !workflowDecisionAppliesToTask(decision, handoff)) continue;
+        const prior = decisionByTask.get(id);
+        if (!prior || (decision.updatedAt ?? '') > (prior.updatedAt ?? '')) decisionByTask.set(id, decision);
+      }
+    }
+    const reviewByTask = new Map(reviewRequests.filter(request => request.status === 'pending_review' && request.resultBinding !== 'stale')
+      .map(request => [request.handoffId, request]));
+    for (const request of pendingUserDecisions) reviewByTask.set(request.handoffId, request);
+    const proposalByTask = new Map(osActionProposals.map(proposal => [proposal.childHandoffId, proposal]));
+    const permissionByTask = new Map();
+    for (const request of executionPermissionRequests) {
+      if (request.status !== 'recorded_unverified' || request.grant) continue;
+      const prior = permissionByTask.get(request.handoffId);
+      if (!prior || (request.createdAt ?? '') > (prior.createdAt ?? '')) permissionByTask.set(request.handoffId, request);
+    }
+    const deliveryByTask = new Map();
+    for (const item of pendingDeliveryAcceptances) {
+      if (!deliveryByTask.has(item.handoffId)) deliveryByTask.set(item.handoffId, []);
+      deliveryByTask.get(item.handoffId).push(item);
+    }
+    const activityById = new Map(handoffs.map(item => [item.id, describeTodoActivity(item, {
+      decision: decisionByTask.get(item.id), review: reviewByTask.get(item.id), proposal: proposalByTask.get(item.id),
+      permission: permissionByTask.get(item.id), deliveries: deliveryByTask.get(item.id), completedWorkflowIds,
+    })]));
+    const waitingCount = [...activityById.values()].filter(activity => activity.waiting).length;
+    return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
+      activeCount, failedCount, activityById, waitingCount };
+  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, completedWorkflowIds]);
+  const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
+  const recentCount = Math.min(8, handoffs.length);
+  const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
+  const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
+  return <section className="workspace-page todo-page wb-ui-surface">
+    <PageHeading title="待办" description={`${followUpCount} 条待跟进 · 共 ${handoffs.length} 条任务`} actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose}>新建交办</button>} />
+    <section className="todo-status-summary" aria-label="任务状态概览">
+      <div className="todo-status-summary-item is-follow-up"><strong>{followUpCount}</strong><span>待跟进</span></div>
+      <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
+      <div className="todo-status-summary-item is-decision"><strong>{decisionCount}</strong><span>需要你决定</span></div>
+      <div className="todo-status-summary-item is-failed"><strong>{failedCount}</strong><span>执行失败</span></div>
+    </section>
+    <section className={`daily-review-queues ${decisionCount === 0 ? 'is-clear' : ''}`} aria-label="需要你决定">
+      <h4>需要你决定 <small>{decisionCount} 项</small></h4>
+      {decisionCount === 0 ? <p className="empty">暂无待处理决定。</p> : <>
+      {pendingDeliveryAcceptances.length > 0 && <section>
+        <h5>待用户终验</h5>
+        {pendingDeliveryAcceptances.map(({ handoffId, stepId, stepTitle, attempt }) => {
+          const handoff = handoffById.get(handoffId);
+          const card = handoff && cardById.get(handoff.cardId);
+          return <article className="review-queue-row" key={`${handoffId}:${stepId}`}>
+            <div><b>{stepTitle}</b><small>{handoff?.goal ?? '任务尚未读回'} · 第 {attempt} 轮审核通过，等你确认</small></div>
+            {handoff && card ? <button type="button" className="button" disabled={busy}
+              onClick={() => onViewHandoff(handoff, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt } })}>查看待终验任务</button>
+              : <small>关联任务或卡片不可用。</small>}
+          </article>;
+        })}
+      </section>}
+      <section><h5>待用户决策</h5>{pendingUserDecisions.length ? pendingUserDecisions.map((request) => {
+        const handoff = handoffById.get(request.handoffId);
+        const card = handoff ? cardById.get(handoff.cardId) : null;
+        return <article className="review-queue-row" key={request.id}>
+          <div><b>{request.resultSummary || handoff?.goal || '交付验收需要你决定'}</b>
+            <small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联任务不可用'} · 风险：{reviewRiskLabel(request.risk)} · 提交时间：{formatDate(request.escalatedAt ?? request.createdAt)}</small>
+            <small>理由：{request.escalationReason || request.rationale || request.reason || '未提供'}</small>
+          </div>
+          {handoff && card ? <button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看任务并决定</button>
+            : <small>关联任务或卡片不可用，当前无法打开并处理此决定。</small>}
+        </article>;
+      }) : <p className="empty">当前没有待你决定的验收请求。</p>}</section>
+      <section><h5>工作流决策</h5>{pendingGoalWorkflowDecisions.length ? pendingGoalWorkflowDecisions.map((decision) => {
+        const handoff = rootHandoffForWorkflowDecision(decision, handoffs);
+        const card = handoff ? cardById.get(handoff.cardId) : null;
+        const action = describeTodoActivity(handoff ?? { id: decision.rootHandoffId }, { decision }).nextAction;
+        const target = handoffById.get(action.handoffId);
+        const recommended = decision.options?.find((option) => option.id === decision.recommendedOptionId);
+        const recommendedEffect = recommended?.effect === 'continue' ? '答复后继续现有授权范围内的工作流'
+          : recommended?.effect === 'stay_paused' ? '答复后保持暂停，不自动推进' : 'Host 未提供确定的答复后动作';
+        return <article className="review-queue-row" key={decision.decisionId}>
+          <div><b>{decision.question}</b>
+            <small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联根任务不可用'} · {handoff?.goal ?? '根任务尚未读回'}</small>
+            <small>决策版本 {decision.version}</small>
+            {decision.waitState && <small role={decision.answerReady === true ? 'status' : 'note'}>{({
+              'waiting-finalization': '本轮正在收尾，结束后可答复。', 'waiting-user': decision.answerReady === true ? '本轮已可靠完成，可以答复。' : '等待宿主确认原任务结果，当前不能答复。',
+              'waiting-external': '等待你核实外部条件；Host 不会自动检查外部系统。',
+              'result-unknown': '本轮结果未知，请先核对原任务结果。', failed: '本轮执行失败，请先核对原任务。',
+              cancelled: '本轮已取消，请先核对原任务。',
+            })[decision.waitState] ?? '工作流决策当前等待核对。'}</small>}
+            {decision.conditionReceipt?.outcome === 'condition-not-satisfied' && <small>已记录外部条件尚未满足 · {formatDate(decision.conditionReceipt.checkedAt)}</small>}
+            {decision.controlledWaitSourceValid === true && <small role="note">原收尾请求在受控额度边界后失败；请核对来源任务原终态和续作包，不能把该失败当作业务完成。</small>}
+            {decision.resultSummary && <small>当前结果：{decision.resultSummary}</small>}
+            {decision.blockedReason && <small>阻塞问题：{decision.blockedReason}</small>}
+            {(decision.completedSteps ?? []).length > 0 && <small>已完成：{decision.completedSteps.map((step) => step.title ?? step.stepId).join('、')}</small>}
+            {(decision.remainingSteps ?? []).length > 0 && <small>答复后剩余动作：{decision.remainingSteps.map((step) => step.title ?? step.stepId).join('、')}</small>}
+            {recommended && <small>推荐：{recommended.label} · 影响：{recommended.impact} · {recommendedEffect}</small>}
+            <details><summary>绑定记录</summary><small>根任务 {decision.rootHandoffId} · 决策 {decision.decisionId} · 来源子任务 {decision.handoffId ?? '—'} · 工作流请求 {decision.taskRequestId ?? '—'} · 执行请求 {decision.requestId ?? '—'} · Session {decision.sessionId ?? '—'}</small></details>
+            {!goalWorkflowDecisionCapability && <small role="note">当前 Host 未提供工作流决策处理能力；可打开根任务查看绑定状态。</small>}
+          </div>
+          {todoActionMatchesTask(action, target) ? <button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(target, { preserveSameCardDraft: true })}>{action.label}</button>
+            : <small>关联任务或来源记录待核对，当前无法打开处理入口。</small>}
+          {handoff && target?.id !== handoff.id && <button className="button" disabled={busy} type="button"
+            onClick={() => onViewHandoff(handoff, { preserveSameCardDraft: true })}>查看根任务</button>}
+        </article>;
+      }) : <p className="empty">当前没有待答复的工作流决策。</p>}</section>
+      </>}
+    </section>
+    <section className="todo-task-queue" aria-label="任务跟进">
+    <nav className="todo-quick-filters" aria-label="常用任务筛选">
+      {[{ id: 'followUp', label: '待跟进', count: followUpCount }, { id: 'waiting', label: '等待处理', count: waitingCount }, { id: 'active', label: '正在执行', count: activeCount }, { id: 'failed', label: '执行失败', count: failedCount }, { id: 'recent', label: '最近交办', count: recentCount }].map((item) => <button key={item.id} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
+    </nav>
+    <div className="todo-toolbar">
+      <label className="todo-filter">全部状态<select ref={filterControl} value={filter} aria-controls="todo-task-results" onChange={(event) => setFilter(event.target.value)}>
+        <option value="followUp">待跟进（{followUpCount}）</option>
+        <option value="waiting">等待处理（{waitingCount}）</option>
+        <option value="recent">最近交办（{recentCount}）</option>
+        <option value="all">全部任务（{handoffs.length}）</option>
+        {allGroups.map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
+      </select></label>
+      {handoffs.length > 0 && <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务目标、卡片、项目或 Agent" /></label>}
+    </div>
+    {handoffs.length > 0 && <p className="todo-task-result-count" role="status">匹配 {matchedCount} 条任务</p>}
+    <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>
+      <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
+        onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} />
+    )}</div>
+    {!handoffs.length && <p className="workspace-empty"><b>还没有交办记录</b><span>可展开“新建交办”选择已有卡片，或保存为待归属。</span></p>}
+    {handoffs.length > 0 && !matchedCount && <div className="workspace-empty"><b>{query.trim() ? '没有匹配的任务' : '此状态暂无任务'}</b>
+      <div className="todo-empty-actions">
+        {query.trim() && <button className="text-link" type="button" onClick={() => { setQuery(''); searchControl.current?.focus(); }}>清除搜索</button>}
+        {filter !== 'all' && <button className="text-link" type="button" onClick={() => { setFilter('all'); filterControl.current?.focus(); }}>查看全部状态</button>}
+      </div>
+    </div>}
+    </section>
+    <section className="todo-tools" aria-label="交办与工具">
+      <h3>交办与工具</h3>
+    {children}
+    {modelTrialProps && longTermContractProps && <details className="todo-handoff-fold todo-model-trial-fold"
+      onToggle={(event) => modelTrialDisclosure?.onToggle(event.currentTarget.open)}>
+      <summary>单次合成模型试跑</summary>
+      <p className="note">{modelTrialProps.preview ? "仅保存当前页合成条件，刷新后重置；不查询模型服务或发送提示。" : "保存时核对模型参数，可能查询已配置模型服务能力；不发送固定提示或生成。"}计费依据尚未核验，0 不等于免费；意向金额上限不代表实际费用限制或调用许可。</p>
+      {modelTrialDisclosure?.loading && !modelTrialDisclosure.loaded && <p role="status">正在读取模型试跑记录…</p>}
+      {modelTrialDisclosure?.error && <p role="alert">试跑记录读取失败。请收起后重新展开。{modelTrialDisclosure.error}</p>}
+      {(!modelTrialDisclosure || modelTrialDisclosure.loaded) && <>
+        <ModelTrialPanel {...modelTrialProps} />
+        <LongTermServiceContractPanel {...longTermContractProps} />
+      </>}
+    </details>}
+    </section>
+    {onRunArchiveSummary && previewArchiveSummaryCapability && <details className="todo-handoff-fold todo-readonly-sample">
+      <summary>协作档案只读样例 · 预览专用</summary>
+      <p className="note">用固定合成文件 {previewArchiveSummaryCapability.sampleName} 生成摘要。</p>
+      {previewArchiveSummary && <p role="status">{executionStatus(previewArchiveSummary.status, handoffs.find((handoff) => handoff.id === previewArchiveSummary.handoffId))}{previewArchiveSummary.summary ? ` · ${previewArchiveSummary.summary}` : ''}</p>}
+      <div className="button-row"><button className="button" type="button" disabled={busy || ['pending', 'queued', 'queued_paused', 'starting', 'running', 'interrupted'].includes(previewArchiveSummary?.status)} onClick={onRunArchiveSummary}>运行只读样例</button>
+        {previewArchiveSummary && onRefreshArchiveSummary && <button className="button" type="button" disabled={busy} onClick={onRefreshArchiveSummary}>刷新样例状态</button>}
+        {previewArchiveSummary?.handoffId && <button className="button" type="button" disabled={busy} onClick={() => { const item = handoffs.find((handoff) => handoff.id === previewArchiveSummary.handoffId); if (item) onViewHandoff(item); }}>查看任务</button>}
+      </div>
+    </details>}
+  </section>;
+}
+
+function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, agentState, inProject = false }) {
+  const agent = agents.find((item) => item.id === card.responsibleAgentId);
+  const summary = card.description?.trim();
+  const metric = overviewMetric(card);
+  const result = completedResultForHandoff(handoff);
+  const failure = failedExecutionDetails(handoff);
+  const status = handoff?.execution?.status ?? 'idle';
+  return <article className={`workspace-business-card is-${status}`}>
+    <button className="workspace-card-main" type="button" disabled={busy} onClick={() => onSelect(card)}>
+      <span className="workspace-card-title">{card.title}</span>
+      <span className="workspace-card-project">{!inProject && card.projectName ? `${card.projectName} · ` : ''}{agentState === 'missing' ? '负责 Agent 不存在' : agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? '待分配 Agent'}</span>
+      {metric?.value != null && <span className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
+      {handoff && <span className={`workspace-card-status is-${status}`} title="显示最近一条任务状态"><i aria-hidden="true" />{executionStatus(status, handoff)}</span>}
+      {summary && <span className="workspace-card-summary">{summary}</span>}
+      {result?.summary && <span className="workspace-card-result" title={result.summary}>{result.summary}</span>}
+      {failure && <span className="workspace-card-result is-warning" title={failure.error || failure.reason}>{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '任务中断，可打开详情查看')}</span>}
+      <span className="workspace-card-open-label">打开详情 <span aria-hidden="true">→</span></span>
+    </button>
+  </article>;
+}
+
+const TODO_TASK_BATCH_SIZE = 50;
+
+function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById }) {
+  const [limit, setLimit] = useState(TODO_TASK_BATCH_SIZE);
+  const section = useRef(null);
+  const focusTaskIndex = useRef(null);
+  useEffect(() => {
+    if (focusTaskIndex.current === null) return;
+    section.current?.querySelectorAll('.workspace-task-row')[focusTaskIndex.current]?.focus();
+    focusTaskIndex.current = null;
+  }, [limit]);
+
+  const total = group.items.length;
+  const remaining = Math.max(0, total - limit);
+  return <section className={`todo-group todo-${group.id}`} ref={section}>
+    <h3>{group.label}<span>{total}</span></h3>
+    <TaskList items={remaining > 0 ? group.items.slice(0, limit) : group.items} cards={cards} busy={busy} onView={onView}
+      executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} emptyText="暂无记录。" />
+    {remaining > 0 && <button className="button" type="button" aria-label={`加载更多${group.label}任务，剩余 ${remaining} 条`} onClick={() => {
+      focusTaskIndex.current = limit;
+      setLimit(limit + TODO_TASK_BATCH_SIZE);
+    }}>加载更多（剩余 {remaining} 条）</button>}
+  </section>;
+}
+
+function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById }) {
+  const cardById = new Map(cards.map((card) => [card.id, card]));
+  if (!items.length) return <p className="empty">{emptyText}</p>;
+  return <div className="workspace-task-list">{items.map((item) => {
+    const card = cardById.get(item.cardId);
+    const result = item.execution?.status === 'completed' ? item.execution.result || null : null;
+    const failure = failedExecutionDetails(item);
+    const activity = activityById?.get(item.id);
+    const nextAction = activity?.nextAction;
+    const target = nextAction && handoffById?.get(nextAction.handoffId);
+    const canOpenAction = todoActionMatchesTask(nextAction, target) && (!nextAction.deliveries || Boolean(card));
+    const viewTask = <button className="button" disabled={busy} type="button" onClick={() => {
+      if (result && activityById) onView(item, { openDeliverables: true });
+      else onView(item);
+    }}>{result ? '查看结果' : '查看任务'}</button>;
+    return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined}>
+      <div className="workspace-task-copy"><div className="workspace-task-title"><b>{item.goal}</b><span className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{card?.title ?? item.snapshot?.card?.title ?? '卡片已不存在'}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
+        {result?.summary && <small>结果：{result.summary}</small>}
+        {failure && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '执行失败或中断')}{failure.code ? ` · ${failure.code}` : ''}</small>}
+        {activity?.reason && <small>{activity.reason}</small>}
+        {activity?.responsible && <small>接下来由 {activity.responsible} 处理</small>}
+        {activity?.next && <small>下一步 · {activity.next}</small>}
+        {nextAction && !canOpenAction && <small>关联任务或来源记录待核对。</small>}
+        <small>{activity ? `最近记录 ${formatDate(activity.recentAt)} · ${activity.location}` : `任务时间 ${formatDate(overviewTaskTime(item))}`}</small>
+      </div>
+      {canOpenAction ? <div className="button-row">
+        {nextAction.deliveries ? nextAction.deliveries.map(({ stepId, stepTitle, attempt }) =>
+          <button key={stepId} className="button" disabled={busy} type="button"
+            onClick={() => onView(target, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt } })}>
+            {nextAction.deliveries.length === 1 ? nextAction.label : `查看终验：${stepTitle}`}
+          </button>) : <button className="button" disabled={busy} type="button"
+          onClick={() => onView(target, { preserveSameCardDraft: true })}>{nextAction.label}</button>}
+        {result && viewTask}
+      </div> : viewTask}
+    </article>;
+  })}</div>;
+}
+
+export function PageHeading({ title, description, actions }) {
+  return <header className="workspace-page-heading"><div><h2>{title}</h2></div><p>{description}</p>{actions && <div className="workspace-page-actions">{actions}</div>}</header>;
+}

@@ -1,0 +1,487 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+it('reads delegation budget again after a parent session change and ignores the previous read', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { TaskDelegationBudgetPanel } from './Workbench.jsx';
+        const root = createRoot(document.getElementById('root'));
+        const active = { grantId: 'budget', status: 'active', usedDelegations: 1, maxDelegations: 2, expiresAt: Date.now() + 60000 };
+        let reads = 0;
+        const adapter = {
+          getTaskDelegationBudget() {
+            reads++;
+            if (reads === 2) return new Promise(resolve => { window.finishOldRead = () => resolve(active); });
+            return Promise.resolve(reads === 1 ? active : { ...active, status: 'stale' });
+          },
+        };
+        window.showBinding = (sessionId, model = 'original') => root.render(<TaskDelegationBudgetPanel adapter={adapter}
+          handoff={{ id: 'fixture-delegation', agentId: 'fixture-agent', execution: {
+            status: 'running', sessionId, requestId: 'request-' + sessionId,
+            modelSelection: { source: 'agent', selection: { provider: 'fixture', model } },
+          } }} />);
+        window.showBinding('first');
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3500);
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.getByText('本任务临时子代理额度：已授权', { exact: true }).click();
+    await page.evaluate(() => window.showBinding('second'));
+    await page.waitForFunction(() => typeof window.finishOldRead === 'function', undefined, { timeout: 2500 });
+    await page.getByText('本任务临时子代理额度：正在核对', { exact: true }).waitFor();
+    expect(await page.getByRole('button', { name: '授权此任务' }).isDisabled()).toBe(true);
+    await page.evaluate(() => window.showBinding('third', 'changed'));
+    const stale = page.getByText('本任务临时子代理额度：绑定已变化', { exact: true });
+    await stale.waitFor();
+    await page.evaluate(async () => { window.finishOldRead(); await new Promise(requestAnimationFrame); });
+    expect(await stale.isVisible()).toBe(true);
+  } finally { await browser.close(); }
+});
+
+it('invalidates the history preview and ignores delayed session choices when Native authorization changes', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React, { useState } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { ManagedSessionChoicePanel } from './NativeSessionPanels.jsx';
+
+        const handoff = { id: 'fixture-task', snapshot: {}, execution: { status: 'pending' } };
+        const fixture = { reads: [], modes: [], candidates: [], grants: 0 };
+        window.fixture = fixture;
+        let currentAuthorization = 'grant-a';
+        const adapter = {
+          async listManagedSessionReuseCandidates() {
+            fixture.candidates.push(currentAuthorization);
+            return [{ sessionId: 'fixture-session', sourceCardTitle: '合成任务', lineage: [] }];
+          },
+          getManagedSessionReuseChoice() {
+            fixture.reads.push(currentAuthorization);
+            if (currentAuthorization === 'grant-b') {
+              return new Promise(resolve => { window.releaseStaleChoice = () => resolve({ mode: 'reuse' }); });
+            }
+            if (currentAuthorization === 'grant-executor') return Promise.resolve({ mode: 'unselected', manualFileSession: { role: 'executor' } });
+            if (currentAuthorization === 'grant-reviewer') return Promise.resolve({ mode: 'unselected', manualFileSession: { role: 'reviewer' } });
+            return Promise.resolve({ mode: 'new' });
+          },
+          async previewManagedSessionReuse({ handoffId, sessionId }) {
+            return { targetHandoffId: handoffId, sourceSessionId: sessionId, targetNativeAuthorizationId: currentAuthorization,
+              targetNativeExpiresAt: Date.now() + 3_600_000, targetProjectName: '合成项目', targetRoute: { provider: 'fixture', model: 'fixture' },
+              historyBoundary: { lastSeq: 1, eventCount: 2 }, lineage: [], previewDigest: 'preview:' + currentAuthorization };
+          },
+          async issueManagedSessionHistoryGrant() { fixture.grants += 1; },
+          async chooseManagedSessionForHandoff() {},
+          async revokeManagedSessionHistoryGrant() {},
+        };
+        function Fixture() {
+          const [authorizationId, setAuthorizationId] = useState(currentAuthorization);
+          window.renewAuthorization = (id) => { currentAuthorization = id; setAuthorizationId(id); };
+          return <ManagedSessionChoicePanel adapter={adapter} handoff={handoff}
+            authorization={{ authorizationId, status: 'active' }} formatDate={() => '合成有效期'}
+            onChoiceUpdated={(taskId, mode) => fixture.modes.push({ taskId, mode })} />;
+        }
+        createRoot(document.getElementById('root')).render(<Fixture />);
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife',
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    const session = page.getByLabel('可复用 Session');
+    const preview = page.getByRole('button', { name: '预览完整历史范围' });
+    const issue = page.getByRole('button', { name: '签发历史共享授权（不启动）' });
+    await session.selectOption('fixture-session');
+    await preview.click();
+    await issue.waitFor();
+
+    await page.evaluate(() => window.renewAuthorization('grant-b'));
+    await page.waitForFunction(() => typeof window.releaseStaleChoice === 'function');
+    expect(await issue.count()).toBe(0);
+
+    await page.evaluate(() => window.renewAuthorization('grant-c'));
+    await page.waitForFunction(() => window.fixture.reads.includes('grant-c') && window.fixture.modes.length === 2);
+    await page.evaluate(async () => {
+      window.releaseStaleChoice();
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+    expect(await page.evaluate(() => window.fixture.modes)).toEqual([
+      { taskId: 'fixture-task', mode: 'new' },
+      { taskId: 'fixture-task', mode: 'new' },
+    ]);
+    expect(await issue.count()).toBe(0);
+    await session.selectOption('fixture-session');
+    await preview.click();
+    await issue.waitFor();
+    expect(await page.evaluate(() => window.fixture.grants)).toBe(0);
+
+    await page.evaluate(() => window.renewAuthorization('grant-executor'));
+    await page.getByText('此分步有必交文件。请先取得文件工具授权，再在目标工作区新建 Session，并选择「工作区内修改」。', { exact: true }).waitFor();
+    expect(await session.count()).toBe(0);
+    expect(await preview.count()).toBe(0);
+    await page.evaluate(() => window.renewAuthorization('grant-reviewer'));
+    await page.getByText('独立复核须在原执行任务的同一工作区新建 Session，并选择「仅可查看」。', { exact: true }).waitFor();
+    expect(await session.count()).toBe(0);
+    expect(await preview.count()).toBe(0);
+    expect(await page.evaluate(() => window.fixture.candidates)).toEqual(['grant-a', 'grant-c']);
+  } finally {
+    await browser.close();
+  }
+}, 15_000);
+
+it('keeps the workbench start button disabled until the current authorization choice is read back', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { Workbench } from './Workbench.jsx';
+
+        const agent = { id: 'fixture-agent', name: '合成执行者', status: 'enabled', projectName: '合成项目' };
+        const card = { id: 'fixture-card', title: '合成卡片', projectName: agent.projectName, responsibleAgentId: agent.id, metrics: [] };
+        const task = { id: 'fixture-task', requestId: 'fixture-request', goal: '合成启动绑定任务', cardId: card.id, agentId: agent.id,
+          status: 'pending_execution_adapter', createdAt: '2026-11-21T00:00:00.000Z', execution: { status: 'pending' },
+          snapshot: { version: 1, card, agent } };
+        const directTask = { ...task, id: 'fixture-cancel', requestId: 'fixture-cancel-request', goal: '合成直接取消任务' };
+        let authorizationId = 'fixture-first-grant';
+        let savedSettings = { workspaceId: 'fixture-workspace', permissionPreset: 'read-only' };
+        const previousSettings = savedSettings;
+        let readCurrentGrant = false;
+        let holdReboundRead = false;
+        let loseBindingReply = false;
+        let queue = null;
+        window.nativeStarts = [];
+        window.startReadbacks = [];
+        window.nativeCancels = [];
+        window.fullWorkspaceReads = 0;
+        window.startBehavior = 'reject';
+        window.allowStartReadback = true;
+        window.savedNativeChoices = [];
+        const nativeOptions = {
+          workspaces: [
+            { id: 'fixture-workspace', title: '合成工作区', label: '合成工作区 · /synthetic/first/workspace' },
+            { id: 'fixture-other-workspace', title: '合成工作区', label: '合成工作区 · /synthetic/second/workspace' },
+          ],
+          permissionPresets: [{ value: 'read-only' }, { value: 'workspace-write' }],
+        };
+        const currentChoice = (settings = savedSettings) => ({ mode: window.staleNativeSettings ? 'unselected' : 'new',
+          nativeSessionSettingsPathMatches: !window.staleNativeSettings, nativeSessionSettingsOptions: nativeOptions,
+          executionChoice: { nativeAuthorizationId: authorizationId, nativeSessionSettings: { ...settings, nativeAuthorizationId: authorizationId } } });
+        const authorization = () => ({ handoffId: task.id, authorizationId, status: 'active', expiresAt: Date.now() + 60_000,
+          maxModelRequests: 1, modelRequests: 0, provider: 'fixture', model: 'fixture' });
+        const adapter = {
+          sharedBridge: true,
+          async getWorkspace() {
+            window.fullWorkspaceReads++;
+            if (window.failWorkspaceReads) throw new Error('fixture full workspace unavailable');
+            const grant = authorization();
+            if (window.hideNativeRoute) { delete grant.provider; delete grant.model; }
+            const handoffs = window.showBothTasks ? [task, directTask] : [window.useDirectCancelTask ? directTask : task];
+            return { cards: [card], agents: [agent], handoffs, nativeTextAuthorizations: [grant],
+              nativeTextExecutionReadiness: { ready: true } };
+          },
+          async listCardLinks() { return { links: [] }; },
+          async getNativeTextAuthorization() { return authorization(); },
+          async executeHandoff(handoffId) {
+            window.nativeStarts.push(handoffId);
+            if (window.startBehavior === 'reject') throw new Error('manual-workflow-file-executor-workspace-required');
+            if (window.startBehavior === 'retry-choice') throw new Error('native-retry-new-session-choice-required');
+            queue = { state: 'queued' };
+            throw new Error('fixture start reply lost after enqueue');
+          },
+          async cancelQueuedHandoff(handoffId) {
+            window.nativeCancels.push(handoffId);
+            if (handoffId === directTask.id) return { ...directTask, execution: { status: 'cancelled', queue: { state: 'cancelled' } } };
+            if (window.cancelBehavior === 'stale-receipt') {
+              return { ...task, id: 'unrelated-task', execution: { status: 'cancelled', queue: { state: 'cancelled' } } };
+            }
+            queue = { state: 'cancelled' };
+            throw new Error('fixture cancel reply lost after commit');
+          },
+          async getHandoff(handoffId) {
+            window.startReadbacks.push(handoffId);
+            if (!window.allowStartReadback) throw new Error('fixture start readback unavailable');
+            if (window.allowStartReadback === 'wrong-task') return { ...task, id: 'unrelated-task', execution: { status: 'queued', queue } };
+            return queue ? { ...task, execution: { status: queue.state, queue } } : task;
+          },
+          async listManagedSessionReuseCandidates() {
+            if (authorizationId === 'fixture-new-grant') throw new Error('fixture reuse candidates unavailable');
+            return [];
+          },
+          getManagedSessionReuseChoice(handoffId) {
+            if (handoffId !== task.id) return Promise.resolve({ mode: 'unselected' });
+            if (window.failNativeChoiceRead) return Promise.reject(new Error('fixture choice read unavailable'));
+            if (window.holdStaleNativeRead) return new Promise(resolve => {
+              window.releaseStaleNativeRead = () => {
+                window.holdStaleNativeRead = false;
+                delete window.releaseStaleNativeRead;
+                resolve(currentChoice());
+              };
+            });
+            if (authorizationId === 'fixture-new-grant' && !readCurrentGrant) {
+              return new Promise(resolve => {
+                window.releaseCurrentChoice = () => { readCurrentGrant = true; resolve(currentChoice()); };
+              });
+            }
+            if (holdReboundRead) return new Promise(resolve => {
+              window.releaseReboundChoice = (previous = false) => {
+                delete window.releaseReboundChoice;
+                holdReboundRead = false;
+                resolve(currentChoice(previous ? previousSettings : savedSettings));
+              };
+            });
+            if (window.readPreviousBinding) {
+              window.readPreviousBinding = false;
+              window.previousBindingRead = true;
+              return Promise.resolve(currentChoice(previousSettings));
+            }
+            return Promise.resolve(currentChoice());
+          },
+          async previewManagedSessionReuse() {},
+          async issueManagedSessionHistoryGrant() {},
+          async chooseManagedSessionForHandoff({ handoffId, mode, workspaceId, permissionPreset }) {
+            window.savedNativeChoices.push({ handoffId, mode, workspaceId, permissionPreset });
+            if (window.holdNextBindingWrite) await new Promise(resolve => {
+              window.finishBindingWrite = () => { window.holdNextBindingWrite = false; resolve(); };
+            });
+            savedSettings = { workspaceId, permissionPreset };
+            holdReboundRead = true;
+            if (loseBindingReply) throw new Error('fixture binding reply lost after commit');
+          },
+          async revokeManagedSessionHistoryGrant() {},
+        };
+        window.renewKickoffAuthorization = () => { authorizationId = 'fixture-new-grant'; };
+        window.loseNextBindingReply = () => { loseBindingReply = true; };
+        createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+    const results = page.getByRole('region', { name: '任务筛选结果' });
+    await results.getByRole('button', { name: '查看任务', exact: true }).click();
+    const start = page.getByRole('button', { name: '启动受控 DSH 任务' });
+    const refresh = page.getByRole('button', { name: '刷新工作台' });
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent === '启动受控 DSH 任务'));
+
+    await page.evaluate(() => { window.staleNativeSettings = true; window.holdStaleNativeRead = true; });
+    await refresh.click();
+    await page.waitForFunction(() => typeof window.releaseStaleNativeRead === 'function');
+    expect(await start.isDisabled()).toBe(true);
+    await page.evaluate(() => window.releaseStaleNativeRead());
+    await page.getByText('原生工作区或权限配置已变化，请重新绑定。', { exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    expect(await page.evaluate(() => window.nativeStarts)).toEqual([]);
+    await page.evaluate(() => { window.staleNativeSettings = false; });
+    await refresh.click();
+    await expect.poll(() => start.isEnabled()).toBe(true);
+
+    await page.evaluate(() => { window.failNativeChoiceRead = true; });
+    await refresh.click();
+    await page.getByText('暂时无法读取会话选择状态。', { exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    const stalePreset = page.getByRole('group', { name: '新建 Session 的 DSH 原生设置' }).getByLabel('权限预设');
+    if (await stalePreset.isVisible()) {
+      await stalePreset.selectOption('workspace-write');
+      await stalePreset.selectOption('read-only');
+    }
+    expect(await start.isDisabled()).toBe(true);
+    expect(await stalePreset.isVisible()).toBe(false);
+    await page.evaluate(() => { window.failNativeChoiceRead = false; });
+    await page.getByRole('button', { name: '重新读取会话选择' }).click();
+    await expect.poll(() => start.isEnabled()).toBe(true);
+
+    await page.evaluate(() => { window.showBothTasks = true; });
+    await refresh.click();
+    await results.locator('article').filter({ hasText: '合成直接取消任务' }).getByRole('button', { name: '查看任务', exact: true }).click();
+    const taskSummary = page.locator('details.handoff-row > summary').filter({ hasText: '合成启动绑定任务' });
+    await taskSummary.click();
+    expect(await start.isVisible()).toBe(false);
+    await page.evaluate(() => { window.staleNativeSettings = true; window.holdStaleNativeRead = true; });
+    await refresh.click();
+    await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+    expect(await page.evaluate(() => typeof window.releaseStaleNativeRead)).toBe('undefined');
+    await taskSummary.click();
+    expect(await start.isDisabled()).toBe(true);
+    await page.waitForFunction(() => typeof window.releaseStaleNativeRead === 'function');
+    await page.evaluate(() => window.releaseStaleNativeRead());
+    await page.getByText('原生工作区或权限配置已变化，请重新绑定。', { exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    await page.evaluate(() => { window.staleNativeSettings = false; window.showBothTasks = false; });
+    await refresh.click();
+    await expect.poll(() => start.isEnabled()).toBe(true);
+
+    await page.evaluate(() => { window.hideNativeRoute = true; });
+    await refresh.click();
+    await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    await page.evaluate(() => { window.hideNativeRoute = false; });
+    await refresh.click();
+    await expect.poll(() => start.isEnabled()).toBe(true);
+
+    await page.evaluate(() => window.renewKickoffAuthorization());
+    await refresh.click();
+    await page.waitForFunction(() => typeof window.releaseCurrentChoice === 'function');
+    await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+    expect(await refresh.isEnabled()).toBe(true);
+    expect(await start.isDisabled()).toBe(true);
+
+    await page.evaluate(() => window.releaseCurrentChoice());
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent === '启动受控 DSH 任务'));
+    await page.getByText('暂时无法读取可复用会话。仍可绑定新 Session。', { exact: true }).waitFor();
+
+    const settings = page.getByRole('group', { name: '新建 Session 的 DSH 原生设置' });
+    const preset = settings.getByLabel('权限预设');
+    const workspace = settings.getByRole('combobox', { name: /^工作区/ });
+    expect(await workspace.locator('option').allTextContents()).toEqual([
+      '明确选择工作区', '合成工作区 · /synthetic/first/workspace', '合成工作区 · /synthetic/second/workspace',
+    ]);
+    await preset.selectOption('workspace-write');
+    expect(await start.isDisabled()).toBe(true);
+    await preset.selectOption('read-only');
+    expect(await start.isEnabled()).toBe(true);
+
+    await workspace.selectOption({ label: '合成工作区 · /synthetic/second/workspace' });
+    await preset.selectOption('workspace-write');
+    expect(await start.isDisabled()).toBe(true);
+    await page.getByRole('button', { name: '更新原生设置' }).click();
+    await page.waitForFunction(() => typeof window.releaseReboundChoice === 'function');
+    expect(await start.isDisabled()).toBe(true);
+    expect(await page.evaluate(() => window.savedNativeChoices)).toEqual([
+      { handoffId: 'fixture-task', mode: 'new', workspaceId: 'fixture-other-workspace', permissionPreset: 'workspace-write' },
+    ]);
+    await page.evaluate(() => window.releaseReboundChoice(true));
+    await page.getByText('尚未读回本次绑定的工作区和权限预设。请先重新核对。', { exact: true }).waitFor();
+    await page.evaluate(() => { window.readPreviousBinding = true; });
+    await refresh.click();
+    await page.waitForFunction(() => window.previousBindingRead === true);
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled
+      && button.textContent === '重新核对本次绑定') || [...document.querySelectorAll('button')].some(button => !button.disabled
+      && button.textContent === '启动受控 DSH 任务'));
+    expect(await start.isDisabled()).toBe(true);
+    expect(await workspace.inputValue()).toBe('fixture-other-workspace');
+    expect(await preset.inputValue()).toBe('workspace-write');
+    await workspace.selectOption('fixture-workspace');
+    await preset.selectOption('read-only');
+    expect(await start.isDisabled()).toBe(true);
+    await workspace.selectOption('fixture-other-workspace');
+    await preset.selectOption('workspace-write');
+    await page.getByRole('button', { name: '重新核对本次绑定' }).click();
+    await settings.getByText('已选：合成工作区 · /synthetic/second/workspace · 工作区内修改', { exact: true }).waitFor();
+    expect(await start.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.savedNativeChoices.length)).toBe(1);
+
+    await page.evaluate(() => { window.loseNextBindingReply(); window.holdNextBindingWrite = true; });
+    await preset.selectOption('read-only');
+    await page.getByRole('button', { name: '更新原生设置' }).click();
+    await page.waitForFunction(() => typeof window.finishBindingWrite === 'function');
+    await refresh.click();
+    await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    await page.evaluate(() => window.finishBindingWrite());
+    await page.waitForFunction(() => typeof window.releaseReboundChoice === 'function');
+    expect(await start.isDisabled()).toBe(true);
+    await page.evaluate(() => window.releaseReboundChoice());
+    await settings.getByText('已选：合成工作区 · /synthetic/second/workspace · 仅可查看', { exact: true }).waitFor();
+    expect(await start.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.savedNativeChoices.length)).toBe(2);
+
+    await start.click();
+    await page.getByText('有必交文件的手工分步需要文件授权和新会话。请选择目标 DSH 工作区及「工作区内修改」。任务尚未启动。', { exact: true }).waitFor();
+    expect(await start.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.startReadbacks)).toEqual(['fixture-task']);
+
+    await page.evaluate(() => { window.startBehavior = 'retry-choice'; });
+    await start.click();
+    await page.getByText('重新准备后需要为当前授权选择新会话，再启动任务。', { exact: true }).waitFor();
+    expect(await page.getByRole('button', { name: '核对启动状态' }).count()).toBe(0);
+
+    await page.evaluate(() => { window.startBehavior = 'lost'; window.allowStartReadback = false; });
+    await start.click();
+    await page.getByText('启动结果待核对。请先读取当前任务状态。', { exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    await page.evaluate(() => { window.allowStartReadback = 'wrong-task'; });
+    const check = page.getByRole('button', { name: '核对启动状态' });
+    await check.click();
+    await page.getByText('暂时无法核对当前任务的启动状态。', { exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    await page.evaluate(() => { window.allowStartReadback = true; });
+    await check.click();
+    await page.getByText('已核对任务状态：排队中。', { exact: true }).waitFor();
+    await page.locator('summary .status-pill').getByText('排队中', { exact: true }).waitFor();
+    expect(await start.count()).toBe(0);
+    expect(await page.evaluate(() => ({ starts: window.nativeStarts, readbacks: window.startReadbacks }))).toEqual({
+      starts: ['fixture-task', 'fixture-task', 'fixture-task'], readbacks: Array(5).fill('fixture-task'),
+    });
+
+    const fullReads = await page.evaluate(() => {
+      window.failWorkspaceReads = true;
+      window.cancelBehavior = 'stale-receipt';
+      return window.fullWorkspaceReads;
+    });
+    const cancel = page.getByRole('button', { name: '取消未启动任务' });
+    await cancel.click();
+    await page.getByText('本次未取消，请核对最新任务状态', { exact: true }).waitFor();
+    await page.locator('summary .status-pill').getByText('排队中', { exact: true }).waitFor();
+    await page.evaluate(() => { window.cancelBehavior = 'lost'; });
+    await cancel.click();
+    await page.getByText('未启动任务已取消', { exact: true }).waitFor();
+    await page.locator('summary .status-pill').getByText('已撤回', { exact: true }).waitFor();
+    expect(await cancel.count()).toBe(0);
+    expect(await page.evaluate(() => ({ cancels: window.nativeCancels, fullReads: window.fullWorkspaceReads, readbacks: window.startReadbacks.length }))).toEqual({
+      cancels: ['fixture-task', 'fixture-task'], fullReads, readbacks: 7,
+    });
+
+    await page.evaluate(() => { window.useDirectCancelTask = true; window.failWorkspaceReads = false; });
+    await refresh.click();
+    await results.getByRole('button', { name: '查看任务', exact: true }).click();
+    const directFullReads = await page.evaluate(() => { window.failWorkspaceReads = true; return window.fullWorkspaceReads; });
+    await cancel.click();
+    await page.getByText('未启动任务已取消', { exact: true }).waitFor();
+    expect(await page.evaluate(() => ({ cancels: window.nativeCancels, fullReads: window.fullWorkspaceReads, readbacks: window.startReadbacks.length }))).toEqual({
+      cancels: ['fixture-task', 'fixture-task', 'fixture-cancel'], fullReads: directFullReads, readbacks: 7,
+    });
+  } finally {
+    await browser.close();
+  }
+}, 15_000);

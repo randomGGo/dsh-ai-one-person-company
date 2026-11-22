@@ -1,0 +1,2938 @@
+import { createAgentSaveController } from './agent-save-controller.mjs';
+import { createAgentSaveIntent, agentSaveSessionStorage } from '../shared/agent-save-intent.mjs';
+import { formatLocalDateTime as formatDate } from '../shared/local-dates.mjs';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import pluginPackage from '../../package.json';
+
+import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHandoff, failedExecutionDetails, executionStatusText, handoffsForCard, messageOf, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
+import { DEFAULT_POLL_INTERVAL_MS, PARKED_POLL_INTERVAL_MS, createAutoRefresh, getAutoRefreshInterval, mergeAutoRefresh } from './auto-refresh.mjs';
+import { groupCardsByAgent } from './overview.mjs';
+import { GraphCanvas } from './GraphCanvas.jsx';
+import { AiWorkspacePage, AgentSettingsPage, DailyReport, ExecutionPermissionPanel, HandoffReviewPanel, OsActionProposalPanel, OverviewCardList, ProjectOverview, TaskReadScopePanel, TodoPage, TopicExplorationPanel } from './WorkspacePages.jsx';
+import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSessionChoiceBinding } from './NativeSessionPanels.jsx';
+import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
+import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
+import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
+import { agentManagementDraftDirty } from './agent-management.mjs';
+import { canInspectTaskContinuation, DEV_ACCEPTANCE_TAB, todoBadgeCount, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
+import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
+import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
+import { TaskTelemetryPanel } from './TaskTelemetryPanel.jsx';
+import { TaskDiagnosticsPanel } from './TaskDiagnosticsPanel.jsx';
+import { TaskMemoryManifest } from './TaskMemoryManifest.jsx';
+import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
+import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
+import { pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
+import { matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
+import { CardReferencesPanel } from './CardReferencesPanel.jsx';
+import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
+import { ContextGovernancePanel } from './ContextGovernancePanel.jsx';
+import { updateHandoffNativeTextAuthorization } from './task-continuation.mjs';
+import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
+import { teamWorkflowForGoal } from '../shared/team-workflows.mjs';
+import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
+import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
+import { ArchiveMaintenancePanel as ArchiveMaintenanceProposalPanel } from './ArchiveMaintenancePanel.jsx';
+import { CeoControlledPatrolSection } from './CeoControlledPatrolPanel.jsx';
+
+const emptyCard = () => ({ title: '', projectName: '', groupName: '', responsibleAgentId: null, description: '', metrics: [] });
+const HANDOFF_HISTORY_BATCH_SIZE = 50;
+const workbenchDateTime = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
+
+const pageIsVisible = () => globalThis.document?.visibilityState !== 'hidden';
+
+function WorkbenchBuildMeta({ pageVisible }) {
+  const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  const builtAt = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBENCH_BUILT_AT__;
+  useEffect(() => {
+    if (!open || !pageVisible) return;
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, [open, pageVisible]);
+  return <details className="workbench-build-meta" aria-label="工作台版本信息"
+    onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary aria-label="版本与执行说明" title="版本与执行说明">v{pluginPackage.version}</summary>
+    <div className="workbench-build-values">
+      <span>版本 {pluginPackage.version}</span>
+      <span>当前时间 <time dateTime={now.toISOString()}>{workbenchDateTime.format(now)}</time></span>
+      <span title="此时间对应当前客户端构建，不随页面刷新变化">更新时间 {builtAt ? <time dateTime={builtAt}>{workbenchDateTime.format(new Date(builtAt))}</time> : '—'}</span>
+      <p>任务按当前授权和额度执行；暂停与中断需手动核对。Agent 读取档案正文需任务授权。</p>
+    </div>
+  </details>;
+}
+
+export function QueryConversationPanel({ handoff, turns, authorization, busy, onSubmit }) {
+  const [question, setQuestion] = useState('');
+  const latest = turns.at(-1);
+  const knownComplete = latest?.execution?.status === 'completed' && Boolean(latest.execution.result?.summary);
+  const canContinue = knownComplete && authorization?.status === 'active';
+  const canPrepareRenewal = knownComplete && ['revoked', 'expired', 'exhausted'].includes(authorization?.status);
+  return <section className="query-conversation-panel" aria-label="同一问答线程">
+    <h4>同一问答线程 · 第 {handoff.snapshot.queryThread.turnNumber} 轮</h4>
+    <details className="context-help"><summary>上下文范围</summary><p>完整轮次记录保存在本地。模型上下文每次只载入最近 6 轮已完成问答摘要；更早轮次如有省略会明确标注，不代表无限记忆。</p></details>
+    <ol>{turns.map((turn) => <li key={turn.id}>
+      <p><b>问题：</b>{turn.goal}</p>
+      <p><b>状态：</b>{executionStatusText(turn.execution?.status ?? 'pending', turn)} · 会话 {turn.execution?.sessionId || '尚未创建'} · 请求 {turn.execution?.requestId || '尚未创建'}</p>
+      {turn.execution?.result?.summary && <p><b>回答摘要：</b>{turn.execution.result.summary}</p>}
+      {turn.execution?.status === 'failed' && <p role="note">该轮失败后不会自动重试。</p>}
+      {turn.execution?.status === 'cancelled' && <p role="note">该轮已取消，线程不再接受追问。</p>}
+      {turn.execution?.status === 'interrupted' && <p role="note">该轮结果需按原任务流程核对；不会通过追问自动重发。</p>}
+    </li>)}</ol>
+    {handoff.snapshot.queryHistoryOmitted > 0 && <p role="note">本轮模型输入省略了更早的 {handoff.snapshot.queryHistoryOmitted} 轮摘要；完整记录仍保存在上方。</p>}
+    {knownComplete && canPrepareRenewal && <p role="note">同一线程授权已{authorization.status === 'revoked' ? '撤回' : authorization.status === 'expired' ? '过期' : '用尽'}。可先建立同线程的待授权追问，再明确核对并签发新的额度与期限；不会自动执行或重置旧额度。</p>}
+    {(canContinue || canPrepareRenewal) && <div>
+      <label>继续追问<textarea maxLength={500} value={question} disabled={busy} onChange={(event) => setQuestion(event.target.value)} /></label>
+      <button className="button button-primary" type="button" disabled={busy || !question.trim() || typeof onSubmit !== 'function'}
+        onClick={async () => { if (await onSubmit(question.trim())) setQuestion(''); }}>{canPrepareRenewal ? '建立待授权追问' : '加入同一线程'}</button>
+      <small>{canPrepareRenewal ? '只创建同一线程的待处理问题；执行前需查看并明确签发新的 Native 授权。历史轮次及旧额度保留。'
+        : '使用同一 Native 授权、模型路由、范围、到期时间和累计请求额度；新轮次不会获得业务工具、档案或其他任务权限。'}</small>
+    </div>}
+    {latest?.execution?.status !== 'completed' && <p role="note">当前最新轮次未以已知完整结果完成；未知、取消、失败或中断状态不会自动继续或重发。</p>}
+  </section>;
+}
+
+function workspaceWithDefaults(next) {
+  return {
+    ...next,
+    organizationCatalog: next.organizationCatalog ?? null,
+    unreadableHandoffs: next.unreadableHandoffs ?? [],
+    unassignedTargets: next.unassignedTargets ?? [],
+    projectProgress: next.projectProgress ?? [],
+    reviewRequests: next.reviewRequests ?? [],
+    workflowDecisions: next.workflowDecisions ?? [],
+    goalWorkflowDecisionCapability: next.goalWorkflowDecisionCapability === true,
+    executionPermissionRequests: next.executionPermissionRequests ?? [],
+    topicCandidates: next.topicCandidates ?? [],
+    modelTrialPreparations: next.modelTrialPreparations ?? [],
+    modelTrialTransportDiagnostics: next.modelTrialTransportDiagnostics ?? [],
+    modelTrialAttempts: next.modelTrialAttempts ?? [],
+    modelTrialConditionConfirmations: next.modelTrialConditionConfirmations ?? [],
+    modelTrialRunAvailable: next.modelTrialRunAvailable === true,
+    modelTrialReconcileAvailable: next.modelTrialReconcileAvailable === true,
+    longTermServiceContractDraft: next.longTermServiceContractDraft ?? null,
+    longTermServiceContractDraftConcurrencyAvailable: next.longTermServiceContractDraftConcurrencyAvailable === true,
+    syntheticArchiveDrill: next.syntheticArchiveDrill ?? null,
+    syntheticRead: next.syntheticRead ?? null,
+    syntheticOfflineTrial: next.syntheticOfflineTrial ?? null,
+    archiveBindingId: next.archiveBindingId ?? null,
+    nativeTextAuthorizations: next.nativeTextAuthorizations ?? [],
+    nativeTextExecutionReadiness: next.nativeTextExecutionReadiness ?? { ready: false },
+  };
+}
+
+function hasWorkspaceHistory(workspace, cardId) {
+  if (!Array.isArray(workspace?.handoffs)) return false;
+  if (workspace.detailCardId === undefined) return !Array.isArray(workspace.overviewHandoffs);
+  return workspace.detailCardId === cardId
+    && workspace.handoffs.every((handoff) => handoff?.cardId === cardId && typeof handoff.requestId === 'string');
+}
+
+export function openAgentSettings(agent, startDraft, setActiveTab) {
+  if (!startDraft(agent)) return false;
+  setActiveTab('agentSettings');
+  return true;
+}
+
+export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
+  const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
+  const hasOverviewHandoffs = Array.isArray(workspace.overviewHandoffs);
+  const hasPartialWorkspace = hasOverviewHandoffs || workspace.detailCardId !== undefined;
+  const overviewHandoffs = workspace.overviewHandoffs ?? workspace.handoffs;
+  const todoHandoffs = useMemo(() => hasOverviewHandoffs && workspace.handoffs.length
+    ? mergeHandoffLists(overviewHandoffs, workspace.handoffs) : overviewHandoffs, [hasOverviewHandoffs, overviewHandoffs, workspace.handoffs]);
+  const completedWorkflowIds = useMemo(() => new Set(workspace.completedWorkflowHandoffIds), [workspace.completedWorkflowHandoffIds]);
+  const relatedHandoffs = workspace.detailCardId !== undefined ? todoHandoffs : workspace.handoffs;
+  const useOverviewRead = !preview && typeof adapter.getWorkspaceOverview === 'function';
+  const [workspaceBootPending, setWorkspaceBootPending] = useState(useOverviewRead);
+  const showOverview = !workspaceBootPending || workspace.workspaceRevision != null;
+  const [workspaceReadRetry, setWorkspaceReadRetry] = useState(0);
+  const [workspaceReadError, setWorkspaceReadError] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [draft, setDraft] = useState(emptyCard);
+  const [editingCard, setEditingCard] = useState(false);
+  const [metricDraft, setMetricDraft] = useState({ name: '', value: '', unit: '', period: '', sourceLabel: '' });
+  const [metricOpen, setMetricOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentDraft, setAgentDraft] = useState({ name: '', description: '' });
+  const [editingAgentId, setEditingAgentId] = useState(null);
+  const [editingAgentDraft, setEditingAgentDraft] = useState({ name: '', description: '' });
+  const [agentManagementDraft, setAgentManagementDraft] = useState(null);
+  const [catalogDraftDirty, setCatalogDraftDirty] = useState(false);
+  const [goal, setGoal] = useState('');
+  const [handoffIntent, setHandoffIntent] = useState(null);
+  const [ceoGoal, setCeoGoal] = useState('');
+  const [ceoSavedTargetId, setCeoSavedTargetId] = useState(null);
+  const [temporaryAssignmentDraft, setTemporaryAssignmentDraft] = useState({ cardId: null, agentId: '', reason: '' });
+  const [unassignedTargetCardDrafts, setUnassignedTargetCardDrafts] = useState({});
+  const [topicExplorationDraft, setTopicExplorationDraft] = useState({ mode: 'synthetic', topic: '', candidateTitle: '', sourceTitle: '', sourceUrl: '', note: '' });
+  const [publicTopicSearchDraft, setPublicTopicSearchDraft] = useState({ mode: 'public_connector', topic: '' });
+  const [modelTrialDraft, setModelTrialDraft] = useState({ providerId: '', modelId: '', currency: '', amountCeiling: '', billingBasis: '' });
+  const [uncertainModelTrialIds, setUncertainModelTrialIds] = useState([]);
+  const useScopedModelTrial = !preview && typeof adapter.getModelTrialState === 'function';
+  const [modelTrialOpen, setModelTrialOpen] = useState(false);
+  const [scopedModelTrial, setScopedModelTrial] = useState(null);
+  const [modelTrialRead, setModelTrialRead] = useState({ loading: false, error: null });
+  const modelTrialWorkspace = useScopedModelTrial ? scopedModelTrial : workspace;
+  const setModelTrialWorkspace = useScopedModelTrial ? setScopedModelTrial : setWorkspace;
+  const readModelTrialWorkspace = useCallback(async () => {
+    const next = useScopedModelTrial ? await adapter.getModelTrialState() : await adapter.getWorkspace();
+    if (!Array.isArray(next?.modelTrialPreparations) || !Array.isArray(next.modelTrialAttempts) || typeof next.modelTrialRunAvailable !== 'boolean') {
+      throw new Error('试跑记录读回格式无效');
+    }
+    return next;
+  }, [adapter, useScopedModelTrial]);
+  const [composerCardId, setComposerCardId] = useState('');
+  const [directQuestionAgentId, setDirectQuestionAgentId] = useState('');
+  const [composerOpen, setComposerOpen] = useState(false);
+  const composerRef = useRef(null);
+  const pendingDouyinDraftRef = useRef(null);
+  const [douyinRefreshNonce, setDouyinRefreshNonce] = useState(0);
+  const [goalWorkflowRefreshNonce, setGoalWorkflowRefreshNonce] = useState(0);
+  const [selectedHandoffId, setSelectedHandoffId] = useState(null);
+  const [workspaceBindingVersions, setWorkspaceBindingVersions] = useState({});
+  const [archivedHandoff, setArchivedHandoff] = useState(null);
+  const archivedHandoffRef = useRef(null);
+  const archivedHandoffOriginRef = useRef(null);
+  const todoResultsRef = useRef(null);
+  const [selectedArchiveSources, setSelectedArchiveSources] = useState({ status: 'idle', sources: [] });
+  const [archiveSourcesRefreshNonce, setArchiveSourcesRefreshNonce] = useState(0);
+  const [archivePassageRevision, setArchivePassageRevision] = useState(0);
+  const [archiveOpenRequest, setArchiveOpenRequest] = useState(null);
+  const [archivePathDirty, setArchivePathDirty] = useState(false);
+  const [cardReferenceDirty, setCardReferenceDirty] = useState(false);
+  const archiveSourcesSequence = useRef(0);
+  const archiveBindingSequence = useRef(0);
+  const [cardLinksState, setCardLinksState] = useState({ cardId: null, links: [], status: 'loaded' });
+  const [metricHistory, setMetricHistory] = useState({ key: null, open: false, status: 'idle', items: [] });
+  const [metricConflict, setMetricConflict] = useState(null);
+  const metricCreateRequest = useRef(null);
+  const [relatedCardId, setRelatedCardId] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [projectProgressDraftDirty, setProjectProgressDraftDirty] = useState(false);
+  const [reviewDraftHandoffIds, setReviewDraftHandoffIds] = useState(() => new Set());
+  const [executionPermissionDraftHandoffIds, setExecutionPermissionDraftHandoffIds] = useState(() => new Set());
+  const [openedHandoffDetailIds, setOpenedHandoffDetailIds] = useState(() => new Set());
+  const [handoffHistoryPage, setHandoffHistoryPage] = useState(null);
+  const [focusedHistoryId, setFocusedHistoryId] = useState(null);
+  const [handoffFocusRequest, setHandoffFocusRequest] = useState(null);
+  const [deliveryFocusByTask, setDeliveryFocusByTask] = useState({});
+  const [executionPreflights, setExecutionPreflights] = useState({});
+  const [managedSessionChoices, setManagedSessionChoices] = useState({});
+  const [unconfirmedNativeStarts, setUnconfirmedNativeStarts] = useState(() => new Set());
+  const requestId = useRef(null);
+  const queryFollowupRequest = useRef(null);
+  const ceoRequestId = useRef(null);
+  const detailRef = useRef(null);
+  const handoffRefs = useRef(new Map());
+  const nextHistoryFocus = useRef(null);
+  const overviewRef = useRef(null);
+  // 自动结果刷新用的最新状态镜像：定时器只创建一次，读回时按当前状态合并，避免闭包拿到旧值。
+  const busyRef = useRef(false);
+  const agentSaveIntent=useRef(null);if(!agentSaveIntent.current)agentSaveIntent.current=createAgentSaveIntent(undefined,agentSaveSessionStorage());
+  const [agentSaveState,setAgentSaveState]=useState('idle');
+  const agentSaveController=useRef(null);
+  if(!agentSaveController.current)agentSaveController.current=createAgentSaveController({intent:agentSaveIntent.current,onState:setAgentSaveState});
+  useEffect(()=>{if(!agentSaveController.current)agentSaveController.current=createAgentSaveController({intent:agentSaveIntent.current,onState:setAgentSaveState});return()=>{agentSaveController.current.dispose();agentSaveController.current=null;};},[]);
+  const writeEpochRef = useRef(0);
+  const workspaceRef = useRef(workspace);
+  const selectedIdRef = useRef(selectedId);
+  const autoRefreshRef = useRef(null);
+  const [refreshStatus, setRefreshStatus] = useState(null);
+  const [pageVisible, setPageVisible] = useState(pageIsVisible);
+  const wasPageVisible = useRef(pageVisible);
+  useEffect(() => {
+    const syncPageVisibility = () => setPageVisible(pageIsVisible());
+    document.addEventListener('visibilitychange', syncPageVisibility);
+    syncPageVisibility();
+    return () => document.removeEventListener('visibilitychange', syncPageVisibility);
+  }, []);
+  const developmentAcceptanceEnabled = preview && Boolean(DevelopmentAcceptancePage);
+  const [activeTab, setActiveTab] = useState(developmentAcceptanceEnabled ? DEV_ACCEPTANCE_TAB.id : 'overview');
+  useEffect(() => {
+    if (activeTab !== 'todo') setModelTrialOpen(false);
+  }, [activeTab]);
+  useEffect(() => {
+    if (!useScopedModelTrial || !modelTrialOpen || activeTab !== 'todo' || !pageVisible || busy) return;
+    let current = true;
+    const epoch = writeEpochRef.current;
+    const isCurrent = () => current && epoch === writeEpochRef.current;
+    setModelTrialRead({ loading: true, error: null });
+    readModelTrialWorkspace().then((next) => {
+      if (!isCurrent()) return;
+      setScopedModelTrial(next);
+      setModelTrialRead({ loading: false, error: null });
+    }).catch((reason) => {
+      if (isCurrent()) setModelTrialRead({ loading: false, error: messageOf(reason) });
+    });
+    return () => { current = false; };
+  }, [activeTab, busy, modelTrialOpen, pageVisible, readModelTrialWorkspace, useScopedModelTrial, workspace.workspaceRevision]);
+  const toggleModelTrial = (open) => {
+    if (open) setModelTrialRead({ loading: true, error: null });
+    setModelTrialOpen(open);
+  };
+  const includeOrganizationCatalog = adapter.scopedOrganizationCatalog !== true || activeTab === 'agentSettings';
+  const includeCatalogRef = useRef(includeOrganizationCatalog);
+  includeCatalogRef.current = includeOrganizationCatalog;
+  const canUseTodoOverview = useOverviewRead && workspace.todoOverviewCapability === true;
+  const canUseTaskScope = canUseTodoOverview && workspace.taskDetailScopeCapability === true && typeof adapter.getWorkspaceDetail === 'function';
+  const canReadHistoryBodies = canUseTaskScope && workspace.taskHistoryBodyScopeCapability === true
+    && typeof adapter.getWorkspaceTaskHistory === 'function';
+  const readTaskHistory = useCallback((cardId, taskIds, revision) => canReadHistoryBodies
+    ? adapter.getWorkspaceTaskHistory(cardId, taskIds, revision, includeCatalogRef.current)
+    : adapter.getWorkspaceDetail(cardId, revision, includeCatalogRef.current), [adapter, canReadHistoryBodies]);
+  const showTaskHistory = activeTab === 'todo' || (activeTab === 'agentSettings' && selectedId !== null);
+  const detailCardId = canUseTaskScope && showTaskHistory
+    ? selectedId ?? (!editingCard && (archivedHandoff || selectedHandoffId) ? archivedHandoff?.cardId ?? null : undefined)
+    : undefined;
+  const useTodoOverview = canUseTodoOverview && activeTab === 'todo' && (canUseTaskScope
+    ? detailCardId === undefined : !selectedId && !editingCard && !archivedHandoff && !composerOpen);
+  const useSettingsOverview = canUseTodoOverview && (activeTab === 'aiWork'
+    || (activeTab === 'agentSettings' && !selectedId && !editingCard));
+  const needsTaskScope = hasPartialWorkspace && activeTab !== 'overview' && !useTodoOverview && !useSettingsOverview
+    && (detailCardId === undefined || workspace.detailCardId !== detailCardId);
+  const needsAgentCatalog = adapter.scopedOrganizationCatalog === true && canUseTodoOverview
+    && activeTab === 'agentSettings' && workspace.organizationCatalog === null;
+  const needsFullWorkspace = needsTaskScope || needsAgentCatalog;
+  const useOverviewForTab = useTodoOverview || useSettingsOverview || (activeTab === 'overview' && useOverviewRead);
+  const todoBusy = busy || needsFullWorkspace;
+  const modelTrialBusy = todoBusy || (useScopedModelTrial && (modelTrialRead.loading || Boolean(modelTrialRead.error)));
+  const useOverviewForTabRef = useRef(useOverviewForTab);
+  useOverviewForTabRef.current = useOverviewForTab;
+  const detailCardIdRef = useRef(detailCardId);
+  detailCardIdRef.current = detailCardId;
+  const [teamProposalRequest, setTeamProposalRequest] = useState(null);
+  useEffect(() => {
+    if (activeTab === 'agentSettings' && teamProposalRequest) setTeamProposalRequest(null);
+  }, [activeTab, teamProposalRequest]);
+  const [overviewView, setOverviewView] = useState('graph');
+  const [projectOverviewVisited, setProjectOverviewVisited] = useState(false);
+  const [overviewCardSearch, setOverviewCardSearch] = useState('');
+  const [overviewProjectSearch, setOverviewProjectSearch] = useState('');
+  const [projectCycleViews, setProjectCycleViews] = useState({});
+  const isProjectPilotHandoff = (handoff) => workspace.projectPilotCapability
+    && handoff?.cardId === workspace.projectPilotCapability.cardId
+    && handoff?.agentId === workspace.projectPilotCapability.agentId;
+  const osActionProposalFor = (handoff) => (workspace.osActionProposals ?? []).find((proposal) => proposal.childHandoffId === handoff?.id) ?? null;
+  const executionStatus = (status, handoff) => osActionProposalFor(handoff)
+    ? ({ proposed: '待Owner确认本机动作', approved: '本机动作已批准，待启动', running: '本机动作执行中', completed: '本机动作已完成', failed: '本机动作失败', unknown: '本机动作状态待核实', revoked: '本机动作已撤回' })[osActionProposalFor(handoff).status] ?? '本机动作待处理'
+    : isProjectPilotHandoff(handoff)
+    ? status === 'pending' ? '可生成合成结果' : status === 'completed' ? '合成结果已保存' : formatExecutionStatus(status, handoff)
+    : nativeTextCompletionDisclosure(handoff, workspace.nativeTextAuthorizations ?? [], workspace.executionPermissionRequests ?? [])
+      ?? (status === 'pending' && isUnstartedHandoffExecution(handoff) ? (() => {
+      const nativeAuthorization = (workspace.nativeTextAuthorizations ?? []).find((item) => item.handoffId === handoff.id && item.status === 'active');
+      const pendingActions = (workspace.executionPermissionRequests ?? []).some((item) => item.handoffId === handoff.id && item.status === 'recorded_unverified');
+      if (nativeAuthorization) return workspace.nativeTextExecutionReadiness?.ready === true
+        ? pendingActions ? '文本任务已授权，启动前复核；其他动作待审批' : '文本任务已授权，启动前复核'
+        : '文本任务已授权；执行环境尚未就绪';
+      return pendingActions ? '待文本授权 / 其他动作待审批' : '待文本授权';
+    })() : formatExecutionStatus(status, handoff));
+
+  const updateReviewDraftDirty = (handoffId, dirty) => setReviewDraftHandoffIds((old) => {
+    const next = new Set(old);
+    if (dirty) next.add(handoffId);
+    else next.delete(handoffId);
+    return next;
+  });
+
+  const updateExecutionPermissionDraftDirty = (handoffId, dirty) => setExecutionPermissionDraftHandoffIds((old) => {
+    const next = new Set(old);
+    if (dirty) next.add(handoffId);
+    else next.delete(handoffId);
+    return next;
+  });
+
+  useEffect(() => {
+    if (!selectedId && !editingCard) return;
+    const panel = detailRef.current;
+    if (!panel) return;
+    const bounds = panel.getBoundingClientRect();
+    if (bounds.top > window.innerHeight || bounds.bottom < 0) panel.scrollIntoView({ block: 'start', behavior: 'auto' });
+  }, [selectedId, editingCard]);
+
+  useEffect(() => {
+    if (archivedHandoff) archivedHandoffRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
+  }, [archivedHandoff]);
+
+  useEffect(() => {
+    if (activeTab === 'todo' && composerOpen) composerRef.current?.querySelector('textarea')?.focus();
+  }, [activeTab, composerOpen, needsFullWorkspace]);
+
+  useEffect(() => {
+    if (activeTab !== 'todo' || !ceoSavedTargetId) return;
+    document.getElementById(`unassigned-target-${ceoSavedTargetId}`)?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+    setCeoSavedTargetId(null);
+  }, [activeTab, ceoSavedTargetId]);
+
+  const editingManagedAgentId = agentManagementDraft?.id;
+  useEffect(() => {
+    if (activeTab !== 'agentSettings' || needsFullWorkspace || editingManagedAgentId === undefined) return;
+    const editor = document.querySelector('.agent-management-editor');
+    editor?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+    editor?.querySelector('input')?.focus({ preventScroll: true });
+  }, [activeTab, needsFullWorkspace, editingManagedAgentId]);
+
+  workspaceRef.current = workspace;
+  selectedIdRef.current = selectedId;
+
+  const reload = async (keepSelection = true, read = () => adapter.getWorkspace(), isCurrent = () => true, deferArchiveWhile = null) => {
+    const archiveSequence = ++archiveBindingSequence.current;
+    const next = await read();
+    if (!isCurrent()) return;
+    const readArchiveBindingId = async () => {
+      if (next.projectPilotCapability || typeof adapter.getArchiveLocation !== 'function') return null;
+      try { return (await adapter.getArchiveLocation())?.bindingId ?? null; } catch { return null; }
+    };
+    const archiveBindingId = deferArchiveWhile ? null : await readArchiveBindingId();
+    if (!isCurrent()) return;
+    setWorkspace((old) => workspaceWithDefaults({
+      ...next, archiveBindingId: archiveSequence === archiveBindingSequence.current ? archiveBindingId : old.archiveBindingId,
+    }));
+    const nextId = keepSelection && next.cards.some((card) => card.id === selectedId) ? selectedId : null;
+    setSelectedId(nextId);
+    selectedIdRef.current = nextId;
+    setDraft(next.cards.find((card) => card.id === nextId) ?? emptyCard());
+    if (deferArchiveWhile) void readArchiveBindingId().then((bindingId) => {
+      if (!deferArchiveWhile() || archiveSequence !== archiveBindingSequence.current) return;
+      setWorkspace((old) => deferArchiveWhile() && archiveSequence === archiveBindingSequence.current && old.archiveBindingId !== bindingId
+        ? { ...old, archiveBindingId: bindingId } : old);
+    });
+  };
+
+  useEffect(() => {
+    let active = true;
+    const epoch = writeEpochRef.current;
+    const isCurrent = () => active && writeEpochRef.current === epoch;
+    setWorkspaceBootPending(useOverviewRead);
+    const read = () => useOverviewRead ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current) : adapter.getWorkspace();
+    reload(true, read, isCurrent, useOverviewRead ? () => active : null).catch((reason) => { if (isCurrent()) setError(messageOf(reason)); })
+      .finally(() => { if (active) setWorkspaceBootPending(false); });
+    return () => { active = false; };
+  }, [adapter, useOverviewRead]);
+
+  useEffect(() => {
+    if (!needsFullWorkspace) return;
+    let active = true;
+    const epoch = writeEpochRef.current;
+    setWorkspaceReadError(null);
+    const needsOnlyAgentCatalog = needsAgentCatalog && !needsTaskScope;
+    const readCatalog = needsOnlyAgentCatalog && typeof adapter.getOrganizationCatalog === 'function';
+    const catalogOnlyOverview = needsOnlyAgentCatalog && detailCardId === undefined;
+    const current = workspaceRef.current;
+    const taskIds = detailCardId !== undefined && current.detailCardId === detailCardId ? current.handoffs.map(task => task.id) : [];
+    const read = readCatalog ? adapter.getOrganizationCatalog() : catalogOnlyOverview ? adapter.getWorkspaceOverview()
+      : detailCardId === undefined ? adapter.getWorkspace() : readTaskHistory(detailCardId, taskIds);
+    read.then((next) => {
+      if (!active) return;
+      if (!readCatalog && !catalogOnlyOverview && !hasWorkspaceHistory(next, detailCardId)) throw new Error('完整任务记录不可用。');
+      const catalog = readCatalog ? next : next?.organizationCatalog;
+      if (needsAgentCatalog && (!Array.isArray(catalog?.positions) || !Array.isArray(catalog?.skills))) {
+        throw new Error('岗位与技能目录暂不可用。');
+      }
+      if (writeEpochRef.current !== epoch) {
+        setWorkspaceReadError('工作区已变化，请重新读取。');
+        return;
+      }
+      writeEpochRef.current += 1;
+      if (readCatalog) {
+        setWorkspace((old) => ({ ...old, organizationCatalog: catalog }));
+        return;
+      }
+      setWorkspace((old) => old.detailCardId !== undefined || Array.isArray(old.overviewHandoffs)
+        ? workspaceWithDefaults({ ...next, archiveBindingId: next.archiveBindingId ?? old.archiveBindingId })
+        : old);
+    }).catch((reason) => { if (active) setWorkspaceReadError(messageOf(reason)); });
+    return () => { active = false; };
+  }, [adapter, detailCardId, needsFullWorkspace, needsTaskScope, needsAgentCatalog, readTaskHistory, workspaceReadRetry]);
+
+  // 按当前任务的执行状态只读刷新。旧 Host 仍走原工作区入口。
+  // 预览模式不连 Host，因此不建轮询。
+  useEffect(() => {
+    if (preview) return undefined;
+    const controller = createAutoRefresh({
+      loadWorkspace: () => {
+        const current = workspaceRef.current;
+        const revision = current.workspaceRevision;
+        const currentIsOverview = Array.isArray(current.overviewHandoffs);
+        if (current.detailCardId !== undefined && current.detailCardId === detailCardIdRef.current) {
+          if (Array.isArray(current.detailHandoffIds)) {
+            const ids = current.handoffs.filter(task => task.cardId === current.detailCardId).map(task => task.id);
+            return adapter.getWorkspaceTaskHistory(current.detailCardId, ids, revision, includeCatalogRef.current);
+          }
+          return adapter.getWorkspaceDetail(current.detailCardId, revision, includeCatalogRef.current);
+        }
+        if ((currentIsOverview || useOverviewForTabRef.current) && typeof adapter.getWorkspaceOverview === 'function') {
+          return adapter.getWorkspaceOverview(currentIsOverview && current.detailCardId === undefined ? revision : undefined, includeCatalogRef.current);
+        }
+        return revision && typeof adapter.getWorkspaceRefresh === 'function'
+          ? adapter.getWorkspaceRefresh(revision) : adapter.getWorkspace();
+      },
+      isPaused: () => busyRef.current || !pageIsVisible(),
+      getWriteEpoch: () => writeEpochRef.current,
+      onSync: (next) => {
+        const canApply = (current) => {
+          if (adapter.scopedOrganizationCatalog === true && includeCatalogRef.current && next?.unchanged !== true
+            && !next?.organizationCatalog) return false;
+          if (next?.detailCardId !== undefined) return hasWorkspaceHistory(next, detailCardIdRef.current);
+          if (!Array.isArray(next?.overviewHandoffs)) return true;
+          if (current.detailCardId !== undefined && detailCardIdRef.current !== undefined) return false;
+          return Array.isArray(current.overviewHandoffs) || useOverviewForTabRef.current;
+        };
+        if (!canApply(workspaceRef.current)) return;
+        if (next?.unchanged === true) {
+          setRefreshStatus(null);
+          return;
+        }
+        const merged = mergeAutoRefresh(
+          { workspace: workspaceRef.current, selectedId: selectedIdRef.current },
+          next,
+        );
+        if (!merged.changed) return;
+        setWorkspace((old) => !canApply(old) ? old
+          : workspaceWithDefaults({ ...merged.workspace, archiveBindingId: merged.workspace.archiveBindingId ?? old.archiveBindingId }));
+        // 使用函数式更新，并在应用时读取当前卡片，避免覆盖新输入或把迟到指标串到另一张卡片。
+        setDraft((old) => mergeAutoRefresh(
+          { selectedId: selectedIdRef.current, draft: old },
+          next,
+        ).draft);
+        setRefreshStatus(null);
+      },
+      onError: (text) => setRefreshStatus(text),
+    });
+    autoRefreshRef.current = controller;
+    return () => {
+      autoRefreshRef.current = null;
+      controller.dispose();
+    };
+  }, [adapter, preview]);
+
+  const pollInterval = useMemo(() => getAutoRefreshInterval({ workspace, preview }), [workspace, preview]);
+  useEffect(() => {
+    const controller = autoRefreshRef.current;
+    const becameVisible = pageVisible && !wasPageVisible.current;
+    wasPageVisible.current = pageVisible;
+    if (!controller) return;
+    if (!pageVisible || pollInterval === null) {
+      controller.stop();
+      return;
+    }
+    controller.start(pollInterval);
+    if (becameVisible) void controller.tick();
+    if (pollInterval !== PARKED_POLL_INTERVAL_MS) return;
+
+    const refreshOnFocus = () => { void controller.tick(); };
+    window.addEventListener('focus', refreshOnFocus);
+    return () => window.removeEventListener('focus', refreshOnFocus);
+  }, [pollInterval, pageVisible, preview, adapter]);
+
+  const parkedAuthorizationExpiry = pageVisible && pollInterval === PARKED_POLL_INTERVAL_MS ? workspace.workspaceAuthorizationExpiresAt : null;
+  useEffect(() => {
+    const controller = autoRefreshRef.current;
+    if (!controller || busy || !Number.isSafeInteger(parkedAuthorizationExpiry)) return;
+    let cancelled = false;
+    let timer;
+    function scheduleExpiryCheck(delay) {
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        // 到期前发起的请求可能已经读了旧授权。沿用活动任务间隔，等该请求结束后再读。
+        if (await controller.tick() === 'in-flight' && !cancelled) scheduleExpiryCheck(DEFAULT_POLL_INTERVAL_MS);
+      }, delay);
+    }
+    scheduleExpiryCheck(Math.max(0, Math.min(parkedAuthorizationExpiry - Date.now(), 2_147_483_647)));
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [parkedAuthorizationExpiry, adapter, busy]);
+
+
+  const selectedCard = useMemo(() => workspace.cards.find((card) => card.id === selectedId) ?? null, [workspace.cards, selectedId]);
+  useEffect(() => {
+    const sequence = ++archiveSourcesSequence.current;
+    if ((!preview && workspace.archiveWorkspaceCapability !== true) || !workspace.archiveBindingId || !selectedId || typeof adapter.listArchiveCardSources !== 'function') {
+      setSelectedArchiveSources({ status: 'idle', sources: [] });
+      return;
+    }
+    setSelectedArchiveSources({ status: 'loading', sources: [] });
+    adapter.listArchiveCardSources(selectedId).then((sources) => {
+      if (sequence === archiveSourcesSequence.current) setSelectedArchiveSources({ status: 'loaded', sources });
+    }).catch(() => {
+      if (sequence === archiveSourcesSequence.current) setSelectedArchiveSources({ status: 'failed', sources: [] });
+    });
+    return () => { if (sequence === archiveSourcesSequence.current) archiveSourcesSequence.current += 1; };
+  }, [adapter, preview, selectedId, workspace.archiveBindingId, archiveSourcesRefreshNonce]);
+  useEffect(() => { metricCreateRequest.current = null; }, [selectedId]);
+  const cardLinks = cardLinksState.cardId === selectedId ? cardLinksState.links : [];
+  const cardLinksLoading = Boolean(selectedId) && (cardLinksState.cardId !== selectedId || cardLinksState.status === 'loading');
+  const cardLinksFailed = cardLinksState.cardId === selectedId && cardLinksState.status === 'failed';
+  useEffect(() => {
+    let current = true;
+    setCardLinksState({ cardId: selectedId, links: [], status: selectedId ? 'loading' : 'loaded' });
+    setRelatedCardId('');
+    if (selectedId) adapter.listCardLinks(selectedId).then(({ links }) => { if (current) setCardLinksState({ cardId: selectedId, links, status: 'loaded' }); }).catch((reason) => { if (current) { setCardLinksState({ cardId: selectedId, links: [], status: 'failed' }); setError(messageOf(reason)); } });
+    return () => { current = false; };
+  }, [adapter, selectedId]);
+  const taskHistory = Array.isArray(workspace.detailHandoffIds) ? todoHandoffs : workspace.handoffs;
+  const selectedHandoffs = useMemo(() => selectedId ? handoffsForCard(taskHistory, selectedId)
+    : activeTab === 'todo' ? taskHistory.filter((item) => item.cardId === null && item.snapshot?.purpose === 'query')
+      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)) : [], [taskHistory, selectedId, activeTab]);
+  const historyLimit = handoffHistoryPage?.cardId === selectedId ? handoffHistoryPage.limit : HANDOFF_HISTORY_BATCH_SIZE;
+  const { visibleHistory, firstHiddenHistoryIndex } = useMemo(() => {
+    if (selectedHandoffs.length <= historyLimit) return { visibleHistory: selectedHandoffs, firstHiddenHistoryIndex: -1 };
+    let firstHidden = -1;
+    const visible = selectedHandoffs.filter(({ id }, index) => {
+      if (index < historyLimit || id === selectedHandoffId || id === focusedHistoryId || openedHandoffDetailIds.has(id)) return true;
+      if (firstHidden === -1) firstHidden = index;
+      return false;
+    });
+    return { visibleHistory: visible, firstHiddenHistoryIndex: firstHidden };
+  }, [selectedHandoffs, historyLimit, selectedHandoffId, focusedHistoryId, openedHandoffDetailIds]);
+  const loadMoreHandoffHistory = () => {
+    const next = selectedHandoffs[firstHiddenHistoryIndex];
+    if (!next) return;
+    nextHistoryFocus.current = { id: next.id, cardId: selectedId };
+    setHandoffHistoryPage({ cardId: selectedId, limit: firstHiddenHistoryIndex + HANDOFF_HISTORY_BATCH_SIZE });
+  };
+  const overviewGroups = useMemo(() => groupCardsByAgent(workspace.cards, workspace.agents, overviewHandoffs), [workspace.cards, workspace.agents, overviewHandoffs]);
+  const availableAgents = workspace.agents.filter((agent) => agent.status === 'enabled' && (agent.projectName === null || agent.projectName === (draft.projectName || null)));
+  const cardDirty = selectedCard ? (
+    draft.title !== selectedCard.title ||
+    (draft.projectName || '') !== (selectedCard.projectName || '') ||
+    (draft.groupName || '') !== (selectedCard.groupName || '') ||
+    (draft.responsibleAgentId || null) !== (selectedCard.responsibleAgentId || null) ||
+    (draft.description || '') !== (selectedCard.description || '')
+  ) : Boolean(draft.title || draft.projectName || draft.groupName || draft.responsibleAgentId || draft.description);
+  const metricDirty = Boolean(metricDraft.name || metricDraft.value || metricDraft.unit || metricDraft.period || metricDraft.sourceLabel);
+  const activeMetricConflict = metricConflict && metricConflict.metricId === (metricDraft.id ?? (metricCreateRequest.current?.cardId === selectedId ? metricCreateRequest.current.id : null)) ? metricConflict : null;
+  const editingAgent = workspace.agents.find((agent) => agent.id === editingAgentId);
+  const agentEditDirty = Boolean(editingAgent && (editingAgentDraft.name !== editingAgent.name || editingAgentDraft.description !== (editingAgent.description ?? '')));
+  const agentDraftDirty = Boolean(agentDraft.name || agentDraft.description);
+  const managedAgentDirty = agentManagementDraftDirty(agentManagementDraft, workspace.agents);
+  const reviewDraftDirty = reviewDraftHandoffIds.size > 0;
+  const executionPermissionDraftDirty = executionPermissionDraftHandoffIds.size > 0;
+  const temporaryAssignmentDirty = Boolean(temporaryAssignmentDraft.agentId || temporaryAssignmentDraft.reason);
+  const modelTrialDraftDirty = Object.values(modelTrialDraft).some(Boolean);
+  const hasOtherDraft = cardDirty || cardReferenceDirty || metricDirty || agentEditDirty || agentDraftDirty || managedAgentDirty || catalogDraftDirty || projectProgressDraftDirty || reviewDraftDirty || executionPermissionDraftDirty || modelTrialDraftDirty;
+  const hasNonGoalDraft = hasOtherDraft || temporaryAssignmentDirty;
+  const hasUnsavedDraft = hasNonGoalDraft || Boolean(goal.trim());
+  const canSaveUnassignedTarget = typeof adapter.saveUnassignedTarget === 'function'
+    && ((!preview && workspace.unassignedTargetHandoffCapability === true) || (preview && adapter.persistentPreview === true));
+  const companyHierarchyEnabled = preview || workspace.companyRolesCapability === true;
+
+  useEffect(() => {
+    const focus = nextHistoryFocus.current;
+    if (!focus) return;
+    nextHistoryFocus.current = null;
+    if (focus.cardId === selectedId) handoffRefs.current.get(focus.id)?.querySelector(':scope > summary')?.focus();
+  }, [visibleHistory, selectedId]);
+
+  useEffect(() => {
+    if (!selectedHandoffId) return;
+    const handoff = workspace.handoffs.find((item) => item.id === selectedHandoffId);
+    if (!selectedCard && handoff?.cardId !== null) return;
+    const details = handoffRefs.current.get(selectedHandoffId);
+    if (!details) return;
+    details.open = true;
+    details.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+  }, [selectedHandoffId, selectedId, activeTab, selectedCard, workspace.handoffs]);
+
+  useEffect(() => {
+    if (!handoffFocusRequest || needsFullWorkspace) return;
+    const { handoffId, openDeliverables, openDouyinEvidence } = handoffFocusRequest;
+    const archived = archivedHandoff?.id === handoffId;
+    const task = archived ? archivedHandoffRef.current : handoffRefs.current.get(handoffId);
+    if (task) {
+      if (!archived) task.open = true;
+      const section = openDouyinEvidence ? task.querySelector('details.douyin-handoff-evidence')
+        : openDeliverables ? task.querySelector('details.task-deliverables') : null;
+      if (section) section.open = true;
+      const focus = section?.querySelector('summary') ?? task.querySelector(archived ? 'h2' : 'summary');
+      focus?.focus({ preventScroll: true });
+      focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    }
+    setHandoffFocusRequest(null);
+  }, [archivedHandoff, handoffFocusRequest, needsFullWorkspace]);
+
+  const run = async (action, success) => {
+    if (busyRef.current || workspaceBootPending) return false;
+    busyRef.current = true;
+    setBusy(true); setError(''); setMessage('');
+    // 写操作代号：轮询过程中发生任何写操作，迟到的读结果都会被丢弃。
+    writeEpochRef.current += 1;
+    try { await action(); if (success) setMessage(success); return true; }
+    catch (reason) { setError(messageOf(reason)); }
+    finally { busyRef.current = false; setBusy(false); }
+  };
+
+  const saveCard = () => run(async () => {
+    const saved = await adapter.saveCard(buildCardInput(draft));
+    setWorkspace((old) => ({
+      ...old,
+      cards: old.cards.some((card) => card.id === saved.id)
+        ? old.cards.map((card) => card.id === saved.id ? saved : card)
+        : [...old.cards, saved],
+    }));
+    setSelectedId(saved.id); selectedIdRef.current = saved.id;
+    setComposerCardId(saved.id);
+    setDraft(saved);
+    setEditingCard(false);
+  }, '卡片已保存');
+
+  const saveProjectProgress = (input) => run(async () => {
+    let saved;
+    try { saved = await adapter.saveProjectProgress(input); }
+    catch (reason) {
+      if (messageOf(reason).includes('project-progress-conflict')) throw new Error('项目进度已被其他编辑更新；本次未保存。草稿已保留，请核对最新记录后再编辑。');
+      throw reason;
+    }
+    setWorkspace((old) => ({ ...old, projectProgress: [...(old.projectProgress ?? []).filter((item) => item.projectName !== saved.projectName), saved].sort((a, b) => a.projectName.localeCompare(b.projectName)) }));
+  }, '项目记录已保存');
+
+  const updateExecutionConcurrency = (maxConcurrent) => run(async () => {
+    const settings = await adapter.setExecutionConcurrency({ maxConcurrent });
+    setWorkspace((old) => ({ ...old, executionSettings: settings }));
+  }, '后续任务调度并发已更新；运行中任务未中断');
+
+  const createReviewRequest = (input) => run(async () => {
+    const saved = await adapter.createReviewRequest(input);
+    const expectedStatus = input.risk === 'ordinary' ? 'pending_review' : 'pending_user';
+    if (!saved?.id || saved.handoffId !== input.handoffId || saved.status !== expectedStatus) throw new Error('复核请求未返回有效的持久化回执');
+    setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
+    updateReviewDraftDirty(saved.handoffId, false);
+  }, input.risk === 'ordinary' ? '普通授权内成果已提交独立复核请求' : '待用户决策记录已提交；未执行任务或增加权限');
+
+  const decideReviewRequest = (input) => run(async () => {
+    const saved = await adapter.decideReviewRequest(input);
+    const expectedStatus = input.decision === 'accept' ? 'accepted' : 'rejected';
+    if (!saved?.id || saved.id !== input.id || saved.status !== expectedStatus || saved.decidedBy !== 'owner') throw new Error('用户决策未返回有效的持久化回执');
+    setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
+    updateReviewDraftDirty(saved.handoffId, false);
+  }, '用户验收记录已保存；未执行任务或增加权限');
+
+  const submitIndependentReview = (input) => {
+    let failure = null;
+    return run(async () => {
+      try {
+        const saved = await adapter.submitIndependentReview(input);
+        if (!saved?.id || saved.decidedBy !== 'independent' || !['accepted', 'rejected'].includes(saved.status)) throw new Error('Host未返回有效的独立复核验签回执');
+        setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
+        updateReviewDraftDirty(saved.handoffId, false);
+      } catch (reason) {
+        failure = reason;
+        throw reason;
+      }
+    }, 'Host已验签并记录独立复核；未执行任务或增加权限').then((ok) => ({
+      ok,
+      error: ok ? null : failure ? messageOf(failure) : '操作处理中，请完成后重试',
+    }));
+  };
+
+  const addCard = () => {
+    if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建卡片'); return; }
+    setArchivedHandoff(null);
+    setSelectedHandoffId(null);
+    if (activeTab !== 'todo') setActiveTab('overview');
+    const fresh = emptyCard();
+    setSelectedId(null);
+    selectedIdRef.current = null;
+    setDraft(fresh);
+    setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' });
+    metricCreateRequest.current = null;
+    setMetricConflict(null);
+    setMetricOpen(false);
+    setEditingCard(true);
+    setError(''); setMessage('');
+  };
+
+  const selectCard = (card) => {
+    if (busyRef.current) return false;
+    if (card.id === selectedId) { setComposerCardId(card.id); return true; }
+    if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再切换卡片'); return false; }
+    setArchivedHandoff(null);
+    setSelectedHandoffId(null);
+    setComposerCardId(card.id);
+    setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setMetricHistory({ key: null, open: false, status: 'idle', items: [] });
+    setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null); setMetricOpen(false); setEditingCard(false);
+    metricCreateRequest.current = null;
+    setError(''); setMessage('');
+    return true;
+  };
+
+  const closeDetails = () => {
+    if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再关闭详情'); return; }
+    setArchivedHandoff(null);
+    setSelectedHandoffId(null);
+    setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setMetricHistory({ key: null, open: false, status: 'idle', items: [] }); setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null);
+    metricCreateRequest.current = null;
+    setMetricOpen(false); setEditingCard(false); setError(''); setMessage('');
+    overviewRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
+  };
+
+  const startCardHandoff = (card) => {
+    if (busyRef.current) return;
+    if (hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
+    closeDetails();
+    setComposerCardId(card.id);
+    setComposerOpen(true);
+    setActiveTab('todo');
+  };
+
+  const discardEdits = () => {
+    setDraft(selectedCard ?? emptyCard());
+    setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' });
+    setMetricConflict(null);
+    metricCreateRequest.current = null;
+    setAgentDraft({ name: '', description: '' });
+    setEditingAgentId(null);
+    setEditingAgentDraft({ name: '', description: '' });
+    setAgentManagementDraft(null);
+    setGoal('');
+    setComposerOpen(false);
+    setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' });
+    requestId.current = null;
+    setMetricOpen(false); setAgentOpen(false); setEditingCard(false); setError('');
+  };
+
+  const saveMetric = () => {
+    if (!selectedCard) { setError('先保存卡片，再添加指标'); return; }
+    if (cardDirty) { setError('先保存卡片改动，再添加或编辑指标'); return; }
+    const value = metricDraft.value.trim() === '' ? null : Number(metricDraft.value);
+    if (value !== null && !Number.isFinite(value)) { setError('指标值需要是数字，或留空表示暂无数据'); return; }
+    const createOnly = !metricDraft.id;
+    if (createOnly && metricCreateRequest.current?.cardId !== selectedCard.id) metricCreateRequest.current = { cardId: selectedCard.id, id: globalThis.crypto.randomUUID() };
+    const metricId = metricDraft.id ?? metricCreateRequest.current?.id;
+    setMetricConflict(null);
+    run(async () => {
+      try {
+        const card = await adapter.saveMetric(buildMetricInput(metricDraft, selectedCard.id, value, createOnly ? metricId : null));
+        setWorkspace((old) => ({ ...old, cards: old.cards.map((item) => item.id === card.id ? card : item) }));
+        setDraft((old) => ({ ...old, metrics: card.metrics }));
+        setMetricHistory({ key: null, open: false, status: 'idle', items: [] });
+        setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' });
+        if (createOnly) metricCreateRequest.current = null;
+      } catch (reason) {
+        const isConflict = reason?.code === 'metric-version-conflict' || String(reason?.message ?? reason).includes('metric-version-conflict');
+        if (!isConflict) throw reason;
+        let latestMetric = null;
+        let readError = '';
+        try {
+          const latestCard = await adapter.getCard(selectedCard.id);
+          latestMetric = latestCard?.metrics?.find((item) => item.id === metricId) ?? null;
+          if (latestCard) setWorkspace((old) => ({ ...old, cards: old.cards.map((item) => item.id === latestCard.id ? latestCard : item) }));
+        } catch (readFailure) {
+          readError = messageOf(readFailure);
+        }
+        setMetricConflict({ metricId, latestMetric, readError, createOnly });
+        throw new Error(createOnly
+          ? '新增请求标识已用于不同指标内容；当前草稿已保留且未覆盖。请取消此新增草稿后，再明确开始另一个新建请求。未自动重试。'
+          : '指标已被其他更新修改；当前草稿已保留且未保存。请先对照最新记录；未自动重试。');
+      }
+    }, '指标已保存');
+  };
+
+  const addCardLink = () => {
+    if (!selectedCard || !relatedCardId || cardLinksLoading) return;
+    run(async () => {
+      const link = await adapter.addCardLink({ cardId: selectedCard.id, relatedCardId });
+      setCardLinksState((old) => old.cardId === selectedCard.id ? { ...old, links: old.links.some((item) => item.cardId === link.cardId && item.relatedCardId === link.relatedCardId) ? old.links : [...old.links, link] } : old);
+      setRelatedCardId('');
+    }, '关联已添加');
+  };
+
+  const removeCardLink = (link) => run(async () => {
+    const related = link.cardId === selectedCard.id ? link.relatedCardId : link.cardId;
+    const { removed } = await adapter.removeCardLink({ cardId: selectedCard.id, relatedCardId: related });
+    setCardLinksState((old) => old.cardId === selectedCard.id ? { ...old, links: old.links.filter((item) => !(item.cardId === link.cardId && item.relatedCardId === link.relatedCardId)) } : old);
+  }, '关联已移除');
+
+  const editMetric = (metric) => {
+    if (activeMetricConflict || metricDirty) {
+      setError('当前指标草稿未保存；请保存或取消后再切换指标。');
+      return;
+    }
+    metricCreateRequest.current = null;
+    setMetricConflict(null); setError(''); setMessage('');
+    setMetricDraft({ ...metric, id: metric.id, value: metric.value == null ? '' : String(metric.value), expectedBaseline: metricBaseline(metric) });
+  };
+
+  const continueMetricFromLatest = () => {
+    if (!activeMetricConflict?.latestMetric || activeMetricConflict.createOnly || activeMetricConflict.metricId !== metricDraft.id) return;
+    setMetricDraft((old) => ({ ...old, expectedBaseline: metricBaseline(metricConflict.latestMetric) }));
+    setMetricConflict(null); setError('');
+    setMessage('最新记录已明确设为本次编辑基线；当前草稿仍未保存，请确认后手动保存。');
+  };
+
+  const toggleMetricHistory = (metric) => {
+    const key = selectedCard.id + ':' + metric.id;
+    if (metricHistory.key === key && metricHistory.open) { setMetricHistory((old) => ({ ...old, open: false })); return; }
+    const requestState = { key, open: true, status: 'loading', items: [] };
+    setMetricHistory(requestState);
+    adapter.listMetricHistory(selectedCard.id, metric.id).then((items) => {
+      if (!Array.isArray(items)) throw new Error('invalid-metric-history');
+      setMetricHistory((old) => old === requestState ? { ...old, status: 'loaded', items } : old);
+    }).catch((reason) => {
+      setMetricHistory((old) => old === requestState ? { ...old, status: 'failed', error: messageOf(reason) } : old);
+    });
+  };
+
+  const reconcileAgentSave = (result) => {
+    setWorkspace(workspaceWithDefaults(result.workspace));
+    if(!result.agent)throw Error('该保存已有回执，但成员当前已停用或不存在。未恢复成员、未关联卡片，请核对当前成员状态。');
+    return result.agent;
+  };
+  const createAgent = () => run(async () => {
+    const result=await agentSaveController.current.run(adapter,{input:{...agentDraft,
+      projectName:selectedCard&&!cardDirty?selectedCard.projectName:null},origin:'inline'});
+    const agent=reconcileAgentSave(result);
+    setDraft(old=>({...old,responsibleAgentId:agent.id}));setAgentDraft({name:'',description:''});
+  }, 'Agent 配置已保存并核对当前状态');
+
+  const retryAgentSave = (mode='retry') => run(async()=>{
+    const result=await agentSaveController.current.run(adapter,{mode,readWorkspace:readVisibleWorkspace});
+    const agent=reconcileAgentSave(result);
+    if(result.origin==='management')setAgentManagementDraft(old=>old?.id===null?{...old,id:agent.id}:old);
+    else {setEditingAgentId(agent.id);setEditingAgentDraft(agentDraft.name.trim()?{...agentDraft}:{name:agent.name,description:agent.description??''});setAgentDraft({name:'',description:''});}
+  }, '原成员保存已确认；未重复添加。请核对现有成员后继续编辑。');
+
+  const beginEditAgent = () => {
+    const agent = workspace.agents.find((item) => item.id === draft.responsibleAgentId);
+    if (!agent) return;
+    setEditingAgentId(agent.id);
+    setEditingAgentDraft({ name: agent.name, description: agent.description ?? '' });
+    setError(''); setMessage('');
+  };
+
+  const cancelEditAgent = () => {
+    setEditingAgentId(null);
+    setEditingAgentDraft({ name: '', description: '' });
+  };
+
+  const saveAgent = () => run(async () => {
+    const saved = await adapter.updateAgent({ id: editingAgentId, ...editingAgentDraft });
+    setWorkspace((old) => ({ ...old, agents: old.agents.map((item) => item.id === saved.id ? saved : item) }));
+    cancelEditAgent();
+  }, 'Agent 信息已更新，仅影响之后创建的交办；已有快照保持不变');
+
+  const startAgentManagementDraft = (agent = null, initial = {}) => {
+    if(agentSaveIntent.current.pending()&&agentSaveIntent.current.hasPayload()){setError('上次成员保存结果尚未确认，请先重试原保存。');return false;}
+    if (busyRef.current) return false;
+    const otherDraft = cardDirty || metricDirty || agentEditDirty || agentDraftDirty || catalogDraftDirty || Boolean(goal.trim()) || temporaryAssignmentDirty;
+    const switchingDirtyAgent = managedAgentDirty && (agentManagementDraft?.id !== (agent?.id ?? null) || (companyHierarchyEnabled && agent?.id == null));
+    if (otherDraft || switchingDirtyAgent) { setError('当前有未保存草稿；保存或放弃后再切换 Agent 编辑'); return false; }
+    setAgentManagementDraft(agent
+      ? { id: agent.id, name: agent.name, description: displayAgentDescription(agent), managerId: agent.managerId ?? null, projectName: agent.projectName ?? null, positionId: agent.positionId ?? null, skillIds: Array.isArray(initial.skillIds) ? initial.skillIds : agent.skillIds ?? [], deliverables: agent.deliverables ?? '', color: agent.color ?? null, cardIds: agent.cardIds ?? [], archiveGrants: agent.archiveGrants ?? [], instructions: agent.instructions ?? '' }
+      : { id: null, name: initial.name ?? '', description: initial.description ?? '', managerId: initial.managerId ?? null, projectName: initial.projectName ?? null, positionId: initial.positionId ?? null, skillIds: initial.skillIds ?? [], deliverables: initial.deliverables ?? '', color: initial.color ?? null, cardIds: initial.cardIds ?? [], archiveGrants: initial.archiveGrants ?? [], instructions: initial.instructions ?? '' });
+    setError(''); setMessage('');
+    return true;
+  };
+
+  const editAgentFromOrganizationSuggestion = ({ agentId, addSkillIds = [] } = {}) => {
+    if (hasUnsavedDraft || busyRef.current) { setError('当前有未保存草稿；请保存或放弃后再采用组织配置建议'); return false; }
+    const agent = workspace.agents.find((item) => item.id === agentId && item.status === 'enabled');
+    if (!agent) { setError('该 Agent 当前不可编辑；请刷新后重新查看建议'); return false; }
+    const savedSkills = new Set((workspace.organizationCatalog?.skills ?? []).filter((item) => item.catalog?.status !== 'disabled').map((item) => item.id));
+    if (!Array.isArray(addSkillIds) || addSkillIds.some((id) => !savedSkills.has(id))) { setError('建议包含当前不可用的技能；请重新查看配置建议'); return false; }
+    const skillIds = [...new Set([...(agent.skillIds ?? []), ...addSkillIds])];
+    if (skillIds.length > 12) { setError('技能总数不能超过 12 项；请先调整草稿'); return false; }
+    return startAgentManagementDraft(agent, { skillIds });
+  };
+
+  const createAgentFromOrganizationSuggestion = (suggestion = {}) => {
+    if (hasUnsavedDraft || busyRef.current) { setError('当前有未保存草稿；请保存或放弃后再采用组织配置建议'); return false; }
+    const skills = new Set((workspace.organizationCatalog?.skills ?? []).filter((item) => item.catalog?.status !== 'disabled').map((item) => item.id));
+    const positions = new Set((workspace.organizationCatalog?.positions ?? []).map((item) => item.id));
+    const skillIds = Array.isArray(suggestion.skillIds) ? [...new Set(suggestion.skillIds)] : [];
+    const positionId = suggestion.positionId ?? null;
+    if (skillIds.length > 12 || skillIds.some((id) => !skills.has(id)) || positionId && !positions.has(positionId)) {
+      setError('建议的岗位或技能当前不可用，或技能超过 12 项；请先核对配置'); return false;
+    }
+    const initial = {
+      name: typeof suggestion.name === 'string' ? suggestion.name.slice(0, 80) : '',
+      description: typeof suggestion.description === 'string' ? suggestion.description.slice(0, 600) : '',
+      projectName: typeof suggestion.projectName === 'string' ? suggestion.projectName : null,
+      positionId,
+      skillIds,
+    };
+    return startAgentManagementDraft(null, initial);
+  };
+
+  const prepareTemporaryTaskFromOrganizationSuggestion = ({ cardId, agentId, goal: suggestedGoal, reason } = {}) => {
+    if (hasUnsavedDraft || busyRef.current) { setError('当前有未保存草稿；请保存或放弃后再带入临时任务'); return false; }
+    const card = workspace.cards.find((item) => item.id === cardId && typeof item.projectName === 'string' && item.projectName.trim());
+    const agent = workspace.agents.find((item) => item.id === agentId && item.status === 'enabled'
+      && item.projectName === card?.projectName && item.id !== card?.responsibleAgentId);
+    const taskGoal = typeof suggestedGoal === 'string' ? suggestedGoal.trim() : '';
+    const taskReason = typeof reason === 'string' ? reason.trim() : '';
+    if (!card || !agent || !taskGoal || taskGoal.length > 500 || !taskReason || taskReason.length > 240) {
+      setError('临时安排建议已变化或信息不完整；请核对项目、Agent、目标和理由'); return false;
+    }
+    setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false);
+    setSelectedHandoffId(null); setComposerCardId(card.id); setGoal(taskGoal);
+    setTemporaryAssignmentDraft({ cardId: card.id, agentId: agent.id, reason: taskReason });
+    requestId.current = null;
+    setActiveTab('todo'); setError(''); setMessage('临时任务已带入草稿；尚未保存或启动，请在待办中核对后手动保存。');
+    return true;
+  };
+
+  const cancelAgentManagementDraft = () => { setAgentManagementDraft(null); setError(''); };
+
+  const saveAgentManagementDraft = () => {
+    if (!agentManagementDraft) return;
+    const input = { ...agentManagementDraft };
+    run(async () => {
+      const managerId = companyHierarchyEnabled ? (input.id === DEFAULT_CEO_AGENT_ID ? null : input.managerId ?? DEFAULT_CEO_AGENT_ID) : input.managerId;
+      const createInput = { ...input };
+      delete createInput.id;
+      if(input.id===null){
+        reconcileAgentSave(await agentSaveController.current.run(adapter,{input:{...createInput,managerId},origin:'management',readWorkspace:readVisibleWorkspace}));
+      } else {
+        const saved=await adapter.updateAgent({...input,managerId});
+        setWorkspace(old=>({...old,agents:old.agents.map(agent=>agent.id===saved.id?saved:agent)}));
+      }
+      setAgentManagementDraft(null);
+    }, input.id === null
+      ? input.projectName ? 'Agent 配置已保存；未启动任务' : '全局 Agent 配置已保存；未关联业务卡、未启动任务'
+      : 'Agent 配置已更新；已有交办快照保持不变');
+  };
+
+  const saveOrganizationRecord = (kind, input) => run(async () => {
+    const isPosition = kind === 'position';
+    const saved = input.id
+      ? await (isPosition ? adapter.updatePosition(input) : adapter.updateSkill(input))
+      : await (isPosition ? adapter.createPosition(input) : adapter.createSkill(input));
+    setWorkspace((old) => {
+      const catalog = old.organizationCatalog ?? { positions: [], skills: [], samplePositions: [], sampleSkills: [] };
+      const key = isPosition ? 'positions' : 'skills';
+      const records = catalog[key] ?? [];
+      return { ...old, organizationCatalog: { ...catalog, [key]: records.some((item) => item.id === saved.id)
+        ? records.map((item) => item.id === saved.id ? saved : item)
+        : [...records, saved] } };
+    });
+  }, `${kind === 'position' ? '岗位' : '技能'}配置已保存；未授予权限`);
+
+  const previewAgentRetirement = async (agentId) => {
+    const agent = workspace.agents.find((item) => item.id === agentId);
+    if (hasUnsavedDraft || (!preview && workspace.companyRolesCapability !== true) || typeof adapter.previewAgentRetirement !== 'function'
+      || !agent || agentId === DEFAULT_CEO_AGENT_ID) return null;
+    let result = null;
+    const ok = await run(async () => { result = await adapter.previewAgentRetirement(agentId); });
+    return ok ? result : null;
+  };
+
+  const retireAgent = (input) => run(async () => {
+    if (hasUnsavedDraft) throw new Error('请先保存或放弃其他草稿，再确认停用与交接');
+    if (typeof adapter.retireAgent !== 'function') throw new Error('agent-retirement-unavailable');
+    let result;
+    try { result = await adapter.retireAgent(input); }
+    catch (reason) {
+      const code = messageOf(reason);
+      if (['agent-retirement-preview-stale', 'agent-retirement-agent-not-enabled'].includes(code)) {
+        throw new Error('配置已变化，本次未停用，请重新预览');
+      }
+      throw reason;
+    }
+    if (result?.retired !== true) throw new Error('agent-retirement-not-confirmed');
+    setAgentManagementDraft(null);
+    if (editingAgentId === input.agentId) cancelEditAgent();
+    setTemporaryAssignmentDraft((old) => old.agentId === input.agentId ? { cardId: old.cardId, agentId: '', reason: '' } : old);
+    try { setWorkspace(workspaceWithDefaults(await readVisibleWorkspace())); }
+    catch { setRefreshStatus('Agent 已停用，但工作台读回失败；请刷新核对当前配置。'); }
+  }, 'Agent 已停用；卡片和直属下级已按确认结果交接，任务历史与权限配置保留');
+
+  const previewAgentReactivation = async (agentId) => {
+    if (hasUnsavedDraft || (!preview && workspace.companyRolesCapability !== true)
+      || typeof adapter.previewAgentReactivation !== 'function') return null;
+    let result = null;
+    const ok = await run(async () => { result = await adapter.previewAgentReactivation(agentId); });
+    return ok ? result : null;
+  };
+
+  const reactivateAgent = async (input) => {
+    if (hasUnsavedDraft) { setError('请先保存或放弃其他草稿，再确认重新启用'); return false; }
+    let result = null;
+    const ok = await run(async () => {
+      if (typeof adapter.reactivateAgent !== 'function') throw new Error('agent-reactivation-unavailable');
+      try { result = await adapter.reactivateAgent(input); }
+      catch (reason) {
+        const code = messageOf(reason);
+        if (['agent-reactivation-preview-stale', 'agent-reactivation-agent-not-disabled'].includes(code)) {
+          throw new Error('配置已变化，本次未重新启用，请重新预览');
+        }
+        if (code === 'agent-reactivation-blocked') throw new Error('Agent 仍有未结束任务或无效组织引用，本次未重新启用；请核对当前配置');
+        throw reason;
+      }
+      if (result?.reactivated !== true) throw new Error('agent-reactivation-not-confirmed');
+      try { setWorkspace(workspaceWithDefaults(await readVisibleWorkspace())); }
+      catch { setRefreshStatus('Agent 已重新启用，但工作台读回失败；请刷新核对当前配置。'); }
+    }, 'Agent 已重新启用；责任、任务、档案声明和授权均保持现状');
+    return ok && result?.reactivated === true;
+  };
+
+  const listAgentProfileVersions = (agentId) => {
+    if (hasUnsavedDraft) throw new Error('请先保存或放弃当前草稿，再查看保存版本');
+    if (typeof adapter.listAgentProfileVersions !== 'function') throw new Error('当前宿主不支持 Agent 保存版本');
+    return adapter.listAgentProfileVersions(agentId);
+  };
+
+  const getAgentProfileVersion = ({ agentId, versionId } = {}) => {
+    if (hasUnsavedDraft) throw new Error('请先保存或放弃当前草稿，再读取保存版本');
+    if (typeof adapter.getAgentProfileVersion !== 'function') throw new Error('当前宿主不支持读取 Agent 保存版本');
+    return adapter.getAgentProfileVersion({ agentId, versionId });
+  };
+
+  const deleteCard = (card) => {
+    if ((!preview && typeof adapter.deleteCard !== 'function') || !card) return;
+    if (typeof globalThis.confirm !== 'function' || !globalThis.confirm(`删除业务卡片「${card.title}」？卡片关联会清理，目标会改为待归属，已保存任务快照与列表保留。`)) return;
+    run(async () => {
+      await adapter.deleteCard(card.id);
+      setWorkspace((old) => ({ ...old, cards: old.cards.filter((item) => item.id !== card.id), cardLinks: (old.cardLinks ?? []).filter((link) => link.cardId !== card.id && link.relatedCardId !== card.id), unassignedTargets: (old.unassignedTargets ?? []).map((target) => target.cardId === card.id ? { ...target, cardId: null, status: 'pending_attribution' } : target) }));
+      setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setEditingCard(false);
+      setComposerCardId((old) => old === card.id ? '' : old);
+      setTemporaryAssignmentDraft((old) => old.cardId === card.id ? { cardId: null, agentId: '', reason: '' } : old);
+      setSelectedHandoffId(null); setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricOpen(false); setMetricConflict(null); setMetricHistory({ key: null, open: false, status: 'idle', items: [] });
+      setRelatedCardId('');
+      setUnassignedTargetCardDrafts((old) => Object.fromEntries(Object.entries(old).filter(([, targetDraft]) => targetDraft.cardId !== card.id && targetDraft.expectedCardId !== card.id)));
+    }, '业务卡片已删除；关联已清理，目标已改为待归属，已保存任务快照保留');
+  };
+
+  const createHandoff = (cardId) => run(async () => {
+    const card = workspace.cards.find((item) => item.id === cardId);
+    const temporary = temporaryAssignmentDraft.cardId === cardId && temporaryAssignmentDraft.agentId
+      ? { agentId: temporaryAssignmentDraft.agentId, reason: temporaryAssignmentDraft.reason.trim() }
+      : null;
+    const agentId = temporary?.agentId ?? card?.responsibleAgentId;
+    const intent = canSaveUnassignedTarget ? handoffIntent ?? { value: suggestHandoffIntent(goal), source: 'suggestion' } : null;
+    if (hasOtherDraft || (selectedCard?.id === cardId && cardDirty)) throw new Error('请先保存或放弃卡片及其他草稿，再保存交办');
+    if (!card || !agentId || !goal.trim() || (temporary && !temporary.reason)) throw new Error('请选择可用执行者、填写交办目标和临时指派理由');
+    if (temporaryAssignmentDirty && temporaryAssignmentDraft.cardId !== cardId) throw new Error('临时指派草稿与当前卡片不匹配');
+    const signature = JSON.stringify(temporary
+      ? [goal.trim(), cardId, agentId, temporary.reason, ...(intent ? [{ intent }] : [])]
+      : intent ? [goal.trim(), cardId, agentId, { intent }] : [goal.trim(), cardId, agentId]);
+    if (!requestId.current || requestId.current.signature !== signature) {
+      requestId.current = { id: globalThis.crypto.randomUUID(), signature };
+    }
+    const input = {
+      goal,
+      cardId,
+      agentId,
+      ...(temporary ? { temporaryReason: temporary.reason } : {}),
+      ...(intent ? { intent } : {}),
+    };
+    const douyinDraft = pendingDouyinDraftRef.current;
+    if (douyinDraft && temporary) throw new Error('抖音观察草稿必须使用业务卡片当前负责 Agent；请清除临时指派后提交');
+    const handoff = douyinDraft
+      ? await adapter.createDouyinDraftHandoff({ draftId: douyinDraft.id, accountIdentity: douyinDraft.accountIdentity,
+        ...(douyinDraft.editVersion ? { expectedEditVersion: douyinDraft.editVersion } : {}), input: { goal: goal.trim(), cardId, agentId } })
+      : await submitHandoff(adapter, input, requestId.current.id);
+    if (douyinDraft) {
+      pendingDouyinDraftRef.current = null;
+      setDouyinRefreshNonce((value) => value + 1);
+    }
+    setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false); setActiveTab('todo');
+    setComposerCardId(card.id);
+    setSelectedHandoffId(handoff.id);
+    setWorkspace((old) => ({ ...old, handoffs: [handoff, ...old.handoffs.filter((item) => item.id !== handoff.id)] }));
+    setGoal('');
+    setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' });
+    requestId.current = null;
+    setMessage(temporary ? '交办已保存；临时指派仅记录本次任务，不能据此授权启动' : '交办已保存；文本任务取决于应用授权和执行环境，额外动作需单独审批，需要系统隔离时再核验');
+  });
+
+  const persistUnassignedTarget = async (text, targetRequestId, intent = null) => {
+    const signature = JSON.stringify(intent ? ['unassigned-target', text, { intent }] : ['unassigned-target', text]);
+    if (!targetRequestId.current || targetRequestId.current.signature !== signature) targetRequestId.current = { id: globalThis.crypto.randomUUID(), signature };
+    const target = await adapter.saveUnassignedTarget({ requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}) });
+    let refreshedWorkspace = null;
+    let teamReadbackFailed = false;
+    if (target.teamFormation || target.attributionHandoffId) {
+      try { refreshedWorkspace = workspaceWithDefaults(await adapter.getWorkspace()); }
+      catch { teamReadbackFailed = true; }
+    }
+    let associatedCard = null;
+    let cardReadbackFailed = false;
+    if (target.cardId && !workspace.cards.some((item) => item.id === target.cardId)) {
+      try {
+        associatedCard = await adapter.getCard(target.cardId);
+        if (!associatedCard) cardReadbackFailed = true;
+      } catch { cardReadbackFailed = true; }
+    }
+    setWorkspace((old) => refreshedWorkspace ? {
+      ...refreshedWorkspace,
+      cards: associatedCard ? [associatedCard, ...refreshedWorkspace.cards.filter((item) => item.id !== associatedCard.id)] : refreshedWorkspace.cards,
+      unassignedTargets: [target, ...(refreshedWorkspace.unassignedTargets ?? []).filter((item) => item.id !== target.id)],
+    } : {
+      ...old,
+      cards: associatedCard ? [associatedCard, ...old.cards.filter((item) => item.id !== associatedCard.id)] : old.cards,
+      unassignedTargets: [target, ...(old.unassignedTargets ?? []).filter((item) => item.id !== target.id)],
+    });
+    const status = target.teamFormation
+      ? `已保存目标。${target.teamFormation.projectName}团队建议：${target.teamFormation.agents.map((agent) => agent.name).join('、') || '暂无匹配的可用成员'}。${target.teamFormation.pendingQuestion ?? ''}${target.teamFormation.missingRoles?.length ? `待确认岗位：${target.teamFormation.missingRoles.join('、')}。` : ''}${teamReadbackFailed ? '项目读回失败，可刷新后查看。' : ''}`
+      : target.attributionHandoffId
+      ? `已保存目标；CEO语义归属任务状态：${executionStatusText(target.attributionHandoffStatus)}。保存不会启动或重发任务。${teamReadbackFailed ? '任务读回失败，可刷新后查看。' : ''}`
+      : target.cardId
+      ? cardReadbackFailed ? '归属已保存；卡片读回失败，可刷新后查看；尚未交办。' : '归属已保存；尚未交办。'
+      : target.attributionQuestion ? '已保存为待归属；归属问题待确认，尚未交办。' : '已保存为待归属；尚未交办，未创建业务卡片或指定负责人';
+    return { target, status };
+  };
+
+  const createDirectQuery = (cardId) => run(async () => {
+    const card = workspace.cards.find((item) => item.id === cardId);
+    const agent = workspace.agents.find((item) => item.id === card?.responsibleAgentId && item.status === 'enabled'
+      && (item.projectName == null || item.projectName === (card?.projectName || null)));
+    if (hasOtherDraft || (selectedCard?.id === cardId && cardDirty)) throw new Error('请先保存或放弃卡片及其他草稿，再直接回答');
+    if (!card || !agent || !goal.trim() || temporaryAssignmentDraft.cardId === cardId && temporaryAssignmentDraft.agentId) {
+      throw new Error('请选择有可用负责人的业务卡片并填写问题；直接回答不支持临时改派');
+    }
+    const signature = JSON.stringify([goal.trim(), cardId, agent.id, { purpose: 'query' }]);
+    if (!requestId.current || requestId.current.signature !== signature) {
+      requestId.current = { id: globalThis.crypto.randomUUID(), signature };
+    }
+    const handoff = await submitHandoff(adapter, { goal, cardId, agentId: agent.id, query: true }, requestId.current.id);
+    setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false); setActiveTab('todo');
+    setComposerCardId(card.id); setSelectedHandoffId(handoff.id);
+    setWorkspace((old) => ({ ...old, handoffs: [handoff, ...old.handoffs.filter((item) => item.id !== handoff.id)] }));
+    setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null;
+    setError(''); setMessage('查询任务已保存；尚未授权或启动。请打开任务详情，查看范围并明确授权后回答。');
+  }, '直接回答任务已保存；等待本次 Native 授权');
+
+  const createDirectQuestion = () => run(async () => {
+    const agent = workspace.agents.find((item) => item.id === directQuestionAgentId && item.status === 'enabled' && item.projectName == null);
+    if (activeTab !== 'todo' || composerCardId || !goal.trim() || !agent || hasOtherDraft || temporaryAssignmentDirty) {
+      throw new Error('请填写问题、选择已启用的全局 Agent，并先保存或放弃其他草稿');
+    }
+    const queryScope = { version: 1, kind: 'question-only' };
+    const signature = JSON.stringify([goal.trim(), null, agent.id, { purpose: 'query', queryScope }]);
+    if (!requestId.current || requestId.current.signature !== signature) {
+      requestId.current = { id: globalThis.crypto.randomUUID(), signature };
+    }
+    const handoff = await submitHandoff(adapter, { goal, cardId: null, agentId: agent.id, query: true, queryScope }, requestId.current.id);
+    setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setEditingCard(false); setSelectedHandoffId(handoff.id);
+    setWorkspace((old) => ({ ...old, handoffs: [handoff, ...old.handoffs.filter((item) => item.id !== handoff.id)] }));
+    setGoal(''); requestId.current = null;
+    setError(''); setMessage('问题已保存为无卡查询；尚未授权或启动。请打开任务，核对问答范围并签发本次 Native 授权。');
+  }, '无卡问题已保存；等待本次 Native 授权');
+
+  const saveUnassignedTarget = () => run(async () => {
+    const text = goal.trim();
+    if (activeTab !== 'todo' || composerCardId || !text || text.length > 500 || hasOtherDraft || temporaryAssignmentDirty) throw new Error('请填写不超过 500 字的目标，且先保存或放弃其他草稿');
+    const intent = canSaveUnassignedTarget ? handoffIntent ?? { value: suggestHandoffIntent(text), source: 'suggestion' } : null;
+    const { status } = await persistUnassignedTarget(text, requestId, intent);
+    setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null;
+    setMessage(status);
+  });
+
+  const saveCeoGoal = () => run(async () => {
+    const text = ceoGoal.trim();
+    if (activeTab !== 'overview' || !text || text.length > 500 || hasOtherDraft || temporaryAssignmentDirty || goal.trim()) throw new Error('请填写不超过 500 字的目标，且先保存或放弃其他草稿');
+    const { target } = await persistUnassignedTarget(text, ceoRequestId);
+    setCeoGoal(''); ceoRequestId.current = null; setCeoSavedTargetId(target.id);
+  });
+
+  const saveUnassignedTargetCard = (target) => run(async () => {
+    const draft = unassignedTargetCardDrafts[target.id];
+    if (!draft || draft.cardId === (target.cardId ?? null)) return;
+    let saved;
+    try {
+      saved = await adapter.updateUnassignedTargetCard({ targetId: target.id, cardId: draft.cardId, expectedCardId: draft.expectedCardId });
+    } catch (reason) {
+      if (messageOf(reason).includes('unassigned-target-version-conflict')) {
+        const latest = await adapter.getWorkspace();
+        const current = (latest.unassignedTargets ?? []).find((item) => item.id === target.id);
+        if (current) setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) => item.id === current.id ? current : item) }));
+        throw new Error('该记录归属已变化；已读回当前归属并保留本次选择。取消修改后可按当前归属重新选择。');
+      }
+      throw reason;
+    }
+    setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) => item.id === saved.id ? { ...saved, handoffId: target.handoffId ?? saved.handoffId ?? null } : item) }));
+    let teamReadbackFailed = false;
+    if (saved.teamFormation) {
+      try { setWorkspace(workspaceWithDefaults(await adapter.getWorkspace())); }
+      catch { teamReadbackFailed = true; }
+    }
+    setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[target.id]; return next; });
+    const card = saved.cardId && workspace.cards.find((item) => item.id === saved.cardId);
+    setMessage(saved.teamFormation
+      ? `已关联业务卡片「${card?.title ?? '现有卡片'}」。${saved.teamFormation.projectName}团队建议：${saved.teamFormation.agents.map((agent) => agent.name).join('、') || '暂无匹配的可用成员'}。${saved.teamFormation.pendingQuestion ?? ''}${saved.teamFormation.missingRoles?.length ? `待确认岗位：${saved.teamFormation.missingRoles.join('、')}。` : ''}${teamReadbackFailed ? '项目读回失败，可刷新后查看。' : ''}`
+      : saved.cardId ? `已关联业务卡片「${card?.title ?? '现有卡片'}」；尚未交办` : '已清除卡片归属；记录恢复为待归属，尚未交办');
+  });
+
+  const createHandoffFromUnassignedTarget = (target) => run(async () => {
+    const handoff = await adapter.createUnassignedTargetHandoff({ targetId: target.id });
+    setWorkspace((old) => ({
+      ...old,
+      handoffs: mergeHandoff(old.handoffs, handoff),
+      unassignedTargets: old.unassignedTargets.map((item) => item.id === target.id ? { ...item, handoffId: handoff.id } : item),
+    }));
+  }, '目标已有交办记录，原文及交办快照已保留；尚未启动。');
+
+  const createAttributionHandoffForTarget = (target) => run(async () => {
+    const handoff = await adapter.createUnassignedTargetAttributionHandoff({ targetId: target.id });
+    setWorkspace((old) => ({ ...old,
+      handoffs: mergeHandoff(old.handoffs, handoff),
+      unassignedTargets: old.unassignedTargets.map((item) => item.id === target.id ? { ...item, attributionHandoffId: handoff.id } : item),
+    }));
+  }, '已创建 CEO 目标归属判断任务；尚未启动。');
+
+  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, deliveryAcceptance = null } = {},
+    cards = workspace.cards) => {
+    const card = cards.find((item) => item.id === handoff.cardId);
+    if (handoff.id !== selectedHandoffId && hasUnsavedDraft && !(preserveSameCardDraft && card?.id === selectedId)) { setError('当前有未保存草稿；保存或放弃后再查看其他交办'); return; }
+    if (!card) {
+      if (!archivedHandoff) archivedHandoffOriginRef.current = globalThis.document?.activeElement;
+      setArchivedHandoff(handoff);
+      setSelectedId(null);
+      selectedIdRef.current = null;
+      setSelectedHandoffId(null);
+      setEditingCard(false);
+      setActiveTab('todo');
+      setHandoffFocusRequest({ handoffId: handoff.id, openDouyinEvidence });
+      setError('');
+      return true;
+    }
+    setArchivedHandoff(null);
+    if (card.id !== selectedId && !selectCard(card)) return;
+    setSelectedHandoffId(handoff.id);
+    setOpenedHandoffDetailIds(old => old.has(handoff.id) ? old : new Set(old).add(handoff.id));
+    setDeliveryFocusByTask(old => {
+      const prior = old[handoff.id];
+      if (!deliveryAcceptance && !prior?.target) return old;
+      const revision = deliveryAcceptance ? (prior?.revision ?? 0) + 1 : prior.revision;
+      return { ...old, [handoff.id]: { revision, target: deliveryAcceptance } };
+    });
+    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence });
+    if (activeTab === 'overview') setActiveTab('todo');
+    return true;
+  };
+  const viewOverviewHandoff = async (summary, options) => {
+    const expectedAgentId = options?.expectedAgentId;
+    const matchesBinding = (task) => !expectedAgentId || (task.cardId === summary.cardId && task.agentId === expectedAgentId);
+    if (!hasPartialWorkspace && !expectedAgentId) return viewHandoff(summary, options);
+    if (!hasPartialWorkspace || (detailCardId !== undefined && workspace.detailCardId === detailCardId)) {
+      const saved = workspace.handoffs.find((task) => task.id === summary.id
+        && (!hasPartialWorkspace || task.cardId === workspace.detailCardId));
+      if (saved && matchesBinding(saved)) return viewHandoff(saved, options);
+    }
+    let detailWorkspace;
+    let handoff;
+    const found = await run(async () => {
+      if (canUseTaskScope) {
+        const cardId = summary.cardId ?? null;
+        const currentIds = workspace.detailCardId === cardId
+          ? workspace.handoffs.filter(task => task.cardId === cardId).map(task => task.id) : [];
+        const next = await readTaskHistory(cardId, [...currentIds, summary.id]);
+        if (!hasWorkspaceHistory(next, cardId)) throw new Error('当前任务详情不可用。');
+        handoff = next.handoffs.find((task) => task.id === summary.id);
+        if (handoff) detailWorkspace = next;
+        else if (next.unreadableHandoffs?.some((task) => task.handoffId === summary.id)) throw new Error('当前任务详情不可用。');
+      }
+      if (!handoff) handoff = await adapter.getHandoff(summary.id);
+      if (handoff?.id !== summary.id || typeof handoff.requestId !== 'string' || !handoff.snapshot?.agent || !handoff.execution) {
+        throw new Error('当前任务详情不可用。');
+      }
+      if (!matchesBinding(handoff)) throw new Error('任务归属与返工回执不一致。');
+    });
+    const opened = found && viewHandoff(handoff, options, detailWorkspace?.cards ?? workspace.cards);
+    if (opened && detailWorkspace) setWorkspace((old) => workspaceWithDefaults({
+      ...detailWorkspace, archiveBindingId: detailWorkspace.archiveBindingId ?? old.archiveBindingId,
+    }));
+    else if (opened && expectedAgentId) setWorkspace((old) => ({ ...old, handoffs: mergeHandoff(old.handoffs, handoff),
+      ...(old.detailCardId === handoff.cardId && Array.isArray(old.detailHandoffIds)
+        ? { detailHandoffIds: [...new Set([...old.detailHandoffIds, handoff.id])] } : {}) }));
+    return opened;
+  };
+  const openHistoryBody = (item) => {
+    setOpenedHandoffDetailIds(old => old.has(item.id) ? old : new Set(old).add(item.id));
+    if (item.execution?.status === 'pending' && item.snapshot?.purpose !== 'query') {
+      setManagedSessionChoices((old) => {
+        const previous = old[item.id];
+        if (!previous?.refreshOnOpen) return old;
+        return { ...old, [item.id]: { ...previous, refreshOnOpen: false, refreshVersion: previous.refreshVersion + 1 } };
+      });
+    }
+    if (!Array.isArray(workspace.detailHandoffIds) || typeof item.requestId === 'string') return;
+    void run(async () => {
+      const readEntry = workspace.taskHistoryEntryCapability === true && typeof adapter.getTaskHistoryEntry === 'function';
+      const entry = readEntry ? await adapter.getTaskHistoryEntry(item.id) : { handoff: await adapter.getHandoff(item.id) };
+      const { handoff: full, reviewRequests, executionPermissionRequests, nativeTextAuthorization } = entry ?? {};
+      if (full?.id !== item.id || full.cardId !== item.cardId || full.agentId !== item.agentId
+        || typeof full.requestId !== 'string' || !full.snapshot?.agent || !full.execution
+        || (readEntry && [reviewRequests, executionPermissionRequests].some(records =>
+          !Array.isArray(records) || records.some(record => record?.handoffId !== full.id)))
+        || (readEntry && nativeTextAuthorization !== null && nativeTextAuthorization?.handoffId !== full.id)) {
+        throw new Error('当前任务详情不可用。');
+      }
+      setWorkspace(old => {
+        if (old.detailCardId !== item.cardId) return old;
+        const next = { ...old, handoffs: mergeHandoff(old.handoffs, full) };
+        if (readEntry) {
+          next.reviewRequests = mergeTaskHistoryRecords(old.reviewRequests, reviewRequests, full.id);
+          next.executionPermissionRequests = mergeTaskHistoryRecords(old.executionPermissionRequests, executionPermissionRequests, full.id);
+          next.nativeTextAuthorizations = (old.nativeTextAuthorizations ?? []).filter(grant => grant.handoffId !== full.id)
+            .concat(nativeTextAuthorization ? [nativeTextAuthorization] : []);
+        }
+        return next;
+      });
+    });
+  };
+  const finishDeliveryFocus = useCallback((handoffId, target) => setDeliveryFocusByTask(old => {
+    const entry = old[handoffId];
+    return entry?.target === target ? { ...old, [handoffId]: { ...entry, target: null } } : old;
+  }), []);
+  const viewDouyinHandoff = (handoff) => {
+    if (!viewHandoff(handoff, { preserveSameCardDraft: true, openDouyinEvidence: true })) return false;
+    setWorkspace(old => old.handoffs.some(item => item.id === handoff.id) ? old
+      : { ...old, handoffs: mergeHandoff(old.handoffs, handoff) });
+    return true;
+  };
+
+  const returnFromArchivedHandoff = () => {
+    const origin = archivedHandoffOriginRef.current;
+    archivedHandoffOriginRef.current = null;
+    setArchivedHandoff(null);
+    if (origin?.isConnected && origin !== globalThis.document?.body) origin.focus();
+    else todoResultsRef.current?.focus();
+  };
+
+  const syncWorkflowTodo = useCallback((workflow) => {
+    const current = pendingWorkflowDeliveryAcceptances(workflow);
+    setWorkspace(old => {
+      if (!Array.isArray(old.pendingDeliveryAcceptances)) return old;
+      const completed = old.completedWorkflowHandoffIds?.filter(id => id !== workflow.handoffId);
+      if (completed && ['complete', 'archived'].includes(workflow.status)) completed.push(workflow.handoffId);
+      return {
+        ...old, pendingDeliveryAcceptances: [...current, ...old.pendingDeliveryAcceptances.filter(item => item.handoffId !== workflow.handoffId)],
+        ...(completed ? { completedWorkflowHandoffIds: completed } : {}),
+      };
+    });
+  }, []);
+  const readCurrentTaskWorkspace = async (additionalHandoffId) => {
+    const current = workspaceRef.current;
+    const cardId = current.detailCardId;
+    const epoch = writeEpochRef.current;
+    const scoped = cardId !== undefined && cardId === detailCardIdRef.current;
+    const ids = scoped ? current.handoffs.filter(task => task.cardId === cardId).map(task => task.id) : [];
+    if (additionalHandoffId && !ids.includes(additionalHandoffId)) ids.push(additionalHandoffId);
+    const next = scoped ? await readTaskHistory(cardId, ids) : await adapter.getWorkspace();
+    if (!hasWorkspaceHistory(next, cardId)) throw new Error('完整任务记录不可用。');
+    if (scoped && (cardId !== detailCardIdRef.current || epoch !== writeEpochRef.current)) throw new Error('工作区已变化，请重新读取。');
+    return next;
+  };
+  const readVisibleWorkspace = () => useOverviewForTabRef.current
+    ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current) : readCurrentTaskWorkspace();
+  const runGoalWorkflowAction = async (input) => {
+    let saved = null;
+    let receiptError;
+    let assignmentError;
+    let assignment;
+    let recoveredAssignment = false;
+    let assignmentDetailUnavailable = false;
+    let dispatchError;
+    let dispatch;
+    let dispatchDetailUnavailable = false;
+    const recheckingArchive = input.action === 'read-archive';
+    const archiving = input.action === 'archive' || recheckingArchive;
+    const recheckingDispatch = input.action === 'read-dispatch';
+    const dispatching = input.action === 'dispatch' || recheckingDispatch;
+    const recheckingReview = input.action === 'read-review-assignment';
+    const assigningReview = input.action === 'assign-review' || recheckingReview;
+    const ok = await run(async () => {
+      try {
+        if (input.action === 'accept-delivery') {
+          const { action, ...acceptance } = input;
+          saved = await adapter.recordGoalWorkflowDeliveryAcceptance(acceptance);
+          const step = saved?.handoffId === acceptance.handoffId && Array.isArray(saved.steps)
+            ? saved.steps.find(item => item.id === acceptance.stepId) : null;
+          const attempt = reviewedDeliveryAttempt(step, step?.review);
+          const receipt = attempt?.deliveryAcceptance;
+          if (attempt?.attempt !== acceptance.attempt || attempt?.resultDigest !== acceptance.resultDigest
+            || receipt?.resultDigest !== acceptance.resultDigest || typeof receipt?.acceptedAt !== 'string'
+            || (receipt.note ?? null) !== (acceptance.note ?? null)
+            || JSON.stringify(receipt.fileEvidence ?? null) !== JSON.stringify(acceptance.fileEvidence ?? null)) {
+            throw new Error('goal-workflow-delivery-acceptance-unconfirmed');
+          }
+        } else if (archiving) {
+          saved = recheckingArchive ? await adapter.getGoalWorkflow(input.handoffId) : await adapter.updateGoalWorkflow(input);
+          const archived = saved?.status === 'archived' && typeof saved.archivedAt === 'string' && Number.isFinite(Date.parse(saved.archivedAt));
+          if (saved?.handoffId !== input.handoffId || !Array.isArray(saved.steps)
+            || !(archived || (recheckingArchive && saved.status === 'complete'))) {
+            throw new Error('goal-workflow-archive-unconfirmed');
+          }
+        } else if (!recheckingReview && !recheckingDispatch) {
+          saved = await adapter.updateGoalWorkflow(input);
+        }
+      }
+      catch (reason) {
+        if (input.action === 'plan') throw new Error(goalWorkflowPlanErrorMessage(reason));
+        if (input.action === 'accept-delivery' || archiving) {
+          receiptError = reason || new Error(archiving ? 'goal-workflow-archive-unconfirmed' : 'goal-workflow-delivery-acceptance-unconfirmed');
+          return;
+        }
+        if (dispatching) dispatchError = reason;
+        else if (assigningReview) assignmentError = reason;
+        else throw reason;
+      }
+      if (dispatching) {
+        dispatch = matchingWorkflowDispatch(workflowDispatchStep(saved, input), input);
+        if (!dispatch) {
+          let latest;
+          try { latest = await adapter.getGoalWorkflow(input.handoffId); } catch {}
+          const current = workflowDispatchStep(latest, input);
+          dispatch = matchingWorkflowDispatch(current, input);
+          const stillDispatchable = current && current.attempt === input.attempt && ['planned', 'rework'].includes(current.status);
+          saved = current && (recheckingDispatch || !stillDispatchable) ? latest : null;
+        }
+        if (!dispatch) return;
+      }
+      if (assigningReview) {
+        assignment = matchingWorkflowReviewAssignment(saved, input);
+        if (!assignment) {
+          let latest;
+          try { latest = await adapter.getGoalWorkflow(input.handoffId); } catch {}
+          saved = latest?.handoffId === input.handoffId && Array.isArray(latest.steps) ? latest : null;
+          assignment = matchingWorkflowReviewAssignment(saved, input);
+          if (!assignment) return;
+          recoveredAssignment = true;
+        }
+      }
+      if (dispatching || assigningReview) {
+        try {
+          const relatedTaskId = dispatch?.childHandoffId ?? assignment.handoffId;
+          const latest = await readCurrentTaskWorkspace(relatedTaskId);
+          const relatedTask = latest.handoffs.find(item => item.id === relatedTaskId);
+          const source = workspaceRef.current.handoffs.find(item => item.id === input.handoffId);
+          if (!source || relatedTask?.agentId !== (dispatch ? input.agentId : input.reviewerAgentId)
+            || relatedTask?.cardId !== source.cardId) {
+            throw new Error('goal-workflow-related-task-read-unconfirmed');
+          }
+          const unreadableHandoffs = latest.unreadableHandoffs ?? [];
+          const unreadableIds = new Set(unreadableHandoffs.map(({ handoffId }) => handoffId));
+          setWorkspace((old) => old.detailCardId !== undefined
+            ? workspaceWithDefaults({ ...latest, archiveBindingId: latest.archiveBindingId ?? old.archiveBindingId })
+            : { ...old, unreadableHandoffs, handoffs: mergeHandoffLists(
+            old.handoffs.filter((handoff) => !unreadableIds.has(handoff.id)), latest.handoffs,
+          ) });
+        } catch {
+          if (assignment) assignmentDetailUnavailable = true;
+          else dispatchDetailUnavailable = true;
+        }
+      }
+    }, input.action === 'accept-delivery' || archiving || assigningReview || dispatching ? undefined : '目标工作流已更新');
+    if (receiptError) throw receiptError;
+    if (ok) {
+      if (saved?.handoffId === input.handoffId && Array.isArray(saved.steps)) syncWorkflowTodo(saved);
+      if (dispatching) {
+        if (dispatchDetailUnavailable) setMessage('子任务派发已确认，任务详情暂不可用。');
+        else if (dispatch) setMessage('已确认本轮子任务派发');
+        else if (saved) setMessage('已读取当前步骤，请核对轮次和执行 Agent。');
+        else setError(dispatchError ? `${messageOf(dispatchError)}。派发结果待核对，请使用「核对派发状态」。`
+          : '派发结果待核对，请使用「核对派发状态」。');
+      } else if (assigningReview) {
+        if (assignmentDetailUnavailable) setMessage('复核分配已确认，任务详情暂不可用。请使用「读取复核任务详情」。');
+        else if (assignment) setMessage(recoveredAssignment ? '已核对本轮独立复核任务' : '已创建独立复核任务');
+        else setError(['goal-workflow-review-binding-changed', 'goal-workflow-reviewer-binding-conflict', 'goal-workflow-reviewer-unavailable',
+          'goal-workflow-continuation-owns-review', 'goal-workflow-step-not-reviewable'].includes(assignmentError?.message)
+          ? messageOf(assignmentError) : saved ? '已读取当前工作流，尚未核对到本次复核分配。'
+            : '独立复核任务创建结果暂未确认。请使用「核对复核分配」。');
+      } else if (input.action === 'accept-delivery') {
+        // The saved workflow already contains the acceptance receipt.
+        setMessage('已保存本轮交付的用户验收');
+      } else if (archiving) {
+        setMessage(saved.status === 'archived' ? '工作流已归档' : '工作流尚未归档，可核对后再提交。');
+      } else {
+        setGoalWorkflowRefreshNonce((value) => value + 1);
+      }
+    }
+    return ok ? saved : null;
+  };
+
+  const runCeoManualPatrol = async () => {
+    let snapshot = null;
+    await run(async () => {
+      snapshot = await adapter.runCeoManualPatrol();
+      const latest = await adapter.getWorkspace();
+      setWorkspace(workspaceWithDefaults(latest));
+    }, '已完成手动状态巡查');
+    return snapshot;
+  };
+
+  const createCeoManualReviewHandoff = async () => {
+    let handoff = null;
+    await run(async () => {
+      handoff = await adapter.createCeoManualReviewHandoff();
+      const latest = await adapter.getWorkspace();
+      setWorkspace(workspaceWithDefaults(latest));
+    }, 'CEO 分析任务已创建，需手动开始');
+    if (handoff) viewHandoff(handoff);
+  };
+
+  const prepareCeoScheduleIntake = async () => {
+    await run(async () => {
+      await adapter.prepareCeoScheduleIntake();
+      setWorkspace(workspaceWithDefaults(await adapter.getWorkspace()));
+    }, '定时接收会话状态已更新');
+  };
+
+  const createCeoSchedule = async (selector, maxOccurrences) => {
+    await run(async () => {
+      await adapter.createCeoSchedule({ selector, maxOccurrences });
+      setWorkspace(workspaceWithDefaults(await adapter.getWorkspace()));
+    }, 'DSH Schedule 已创建并绑定');
+  };
+
+  const disableCeoSchedule = async () => {
+    await run(async () => {
+      await adapter.disableCeoSchedule();
+      setWorkspace(workspaceWithDefaults(await adapter.getWorkspace()));
+    }, '已停用工作台 Schedule 接收');
+  };
+
+  const runLocalTextAction = async (method, input, success) => {
+    let saved = null;
+    const ok = await run(async () => {
+      saved = await adapter[method](input);
+      if (!saved?.id || saved.id !== input.handoffId) throw new Error('本机文本执行未返回有效任务回执');
+      setWorkspace((old) => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }));
+    }, success);
+    return { ok, saved: ok ? saved : null };
+  };
+
+  const changeComposerCard = (cardId) => {
+    if (busyRef.current) return;
+    if (hasNonGoalDraft) {
+      setError('当前有未保存草稿；保存或放弃后再更换卡片');
+      return;
+    }
+    setComposerCardId(cardId);
+    setSelectedHandoffId(null);
+    setError(''); setMessage('');
+  };
+
+  const cancelHandoffDraft = () => {
+    pendingDouyinDraftRef.current = null;
+    setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null; setError(''); setMessage('');
+  };
+
+  const changeTemporaryAssignment = (cardId, value) => setTemporaryAssignmentDraft(
+    value.agentId || value.reason
+      ? { cardId, agentId: value.agentId, reason: value.reason }
+      : { cardId: null, agentId: '', reason: '' },
+  );
+
+  const openCardSettings = (card) => {
+    if (cardReferenceDirty) { setError('请先保存或清空资料引用草稿'); return false; }
+    if (card.id !== selectedId) {
+      if (activeTab === 'todo' && goal.trim() && card.id === composerCardId && !hasNonGoalDraft) {
+        setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false);
+      } else if (!selectCard(card)) return false;
+    }
+    setEditingCard(true);
+    return true;
+  };
+
+  const executeHandoff = (handoffId, success = '执行状态已更新') => run(async () => {
+    const handoff = await adapter.executeHandoff(handoffId);
+    setWorkspace((old) => ({ ...old, handoffs: old.handoffs.map((item) => item.id === handoff.id ? handoff : item) }));
+  }, success);
+
+  const readQueueTask = async (source) => {
+    try {
+      const latest = typeof adapter.getHandoff === 'function' ? await adapter.getHandoff(source.id)
+        : (await readCurrentTaskWorkspace(source.id)).handoffs.find(task => task.id === source.id);
+      return matchesQueueTask(source, latest) ? latest : null;
+    } catch { return null; }
+  };
+
+  const applyQueueTask = (handoff, confirmedPendingStart = false) => {
+    setWorkspace(old => ({ ...old, handoffs: old.handoffs.map(item => matchesQueueTask(item, handoff) ? handoff : item) }));
+    if (handoff.execution.status === 'pending' && !confirmedPendingStart) return;
+    setUnconfirmedNativeStarts(old => {
+      if (!old.has(handoff.id)) return old;
+      const next = new Set(old);
+      next.delete(handoff.id);
+      return next;
+    });
+  };
+
+  const applyNativeStartReadback = (handoff) => {
+    applyQueueTask(handoff, true);
+    setMessage(handoff.execution.status === 'pending' ? '已核对，当前任务记录仍待启动。'
+      : `已核对任务状态：${formatExecutionStatus(handoff.execution.status, handoff)}。`);
+  };
+
+  const startNativeHandoff = (source) => {
+    if (unconfirmedNativeStarts.has(source.id)) return;
+    return run(async () => {
+      let response;
+      let startError;
+      try { response = await adapter.executeHandoff(source.id); }
+      catch (error) { startError = error; }
+      if (matchesQueueTask(source, response) && response.execution.status !== 'pending') {
+        applyNativeStartReadback(response);
+        return;
+      }
+      const latest = await readQueueTask(source);
+      if (latest && latest.execution.status !== 'pending') {
+        applyNativeStartReadback(latest);
+      } else if (latest && NATIVE_START_PRECHECK_FAILURES.has(startError?.message)) {
+        throw startError;
+      } else {
+        setUnconfirmedNativeStarts(old => new Set(old).add(source.id));
+      }
+    });
+  };
+
+  const checkNativeHandoffStart = (source) => run(async () => {
+    const latest = await readQueueTask(source);
+    if (!latest) throw new Error('暂时无法核对当前任务的启动状态。');
+    applyNativeStartReadback(latest);
+  });
+
+  const createQueryFollowup = (handoff, question) => run(async () => {
+    if (typeof adapter.createQueryFollowup !== 'function') throw new Error('当前宿主不支持同一问答线程追问');
+    const threadId = handoff.snapshot.queryThread?.threadId;
+    const signature = JSON.stringify([threadId, question]);
+    if (!queryFollowupRequest.current || queryFollowupRequest.current.signature !== signature) {
+      queryFollowupRequest.current = { signature, id: globalThis.crypto.randomUUID() };
+    }
+    const followup = await adapter.createQueryFollowup({ threadId,
+      requestId: queryFollowupRequest.current.id, goal: question });
+    setWorkspace((old) => ({ ...old, handoffs: mergeHandoff(old.handoffs, followup) }));
+    setSelectedHandoffId(followup.id);
+    setOpenedHandoffDetailIds((old) => new Set(old).add(followup.id));
+    setActiveTab('todo');
+    queryFollowupRequest.current = null;
+  }, '追问已加入同一问答线程；请在新轮次中使用既有授权回答');
+
+  const refreshGoalWorkflowWorkspace = async (requiredHandoffId) => {
+    const next = await readCurrentTaskWorkspace(requiredHandoffId);
+    if (requiredHandoffId && !next.handoffs.some((handoff) => handoff.id === requiredHandoffId)) {
+      throw new Error('暂时无法读取当前任务状态。');
+    }
+    setWorkspace((old) => workspaceWithDefaults({ ...next, archiveBindingId: old.archiveBindingId }));
+    setGoalWorkflowRefreshNonce((value) => value + 1);
+  };
+
+  const runArchiveSummarySample = async () => {
+    let handoff;
+    const submitted = await run(async () => {
+      handoff = await adapter.runPreviewArchiveSummarySample({ requestId: crypto.randomUUID() });
+      const next = await adapter.getWorkspace();
+      setWorkspace((old) => ({ ...old, ...next }));
+    }, '只读样例任务已提交');
+    if (submitted && handoff?.id) viewHandoff(handoff);
+  };
+
+  const refreshArchiveSummarySample = () => run(async () => {
+    const requestId = workspaceRef.current.previewArchiveSummary?.requestId;
+    if (requestId) await adapter.refreshPreviewArchiveSummary({ requestId });
+    const next = await adapter.getWorkspace();
+    setWorkspace((old) => ({ ...old, ...next }));
+  }, '样例状态已刷新');
+
+  const runProjectPilotResult = (handoffId) => run(async () => {
+    await adapter.runProjectPilotResult({ handoffId });
+    const next = await adapter.getWorkspace();
+    setWorkspace((old) => workspaceWithDefaults({ ...next, archiveBindingId: old.archiveBindingId }));
+  }, '合成试点结果已保存，可查看结果');
+
+  const cancelQueuedHandoff = (source) => run(async () => {
+    let response;
+    try { response = await adapter.cancelQueuedHandoff(source.id); } catch {}
+    const latest = matchesQueueTask(source, response) ? response : await readQueueTask(source);
+    if (!latest) throw new Error('取消结果待核对。请点击「刷新工作台」查看当前状态。');
+    applyQueueTask(latest);
+    if (latest.execution.status !== 'cancelled') throw new Error(['starting', 'running', 'interrupted', 'completed', 'failed'].includes(latest.execution.status)
+      ? '本次未取消，任务已开始或已结束，请核对任务状态' : '本次未取消，请核对最新任务状态');
+  }, '未启动任务已取消');
+
+  const refreshHandoff = async (handoffId) => (await run(async () => {
+    await adapter.refreshHandoff(handoffId);
+    const next = await readCurrentTaskWorkspace();
+    if (!next.handoffs.some((handoff) => handoff.id === handoffId)) throw new Error('当前任务详情不可用。');
+    setWorkspace((old) => workspaceWithDefaults({ ...next, archiveBindingId: old.archiveBindingId }));
+    setDraft((old) => {
+      const selected = next.cards.find((card) => card.id === selectedId);
+      return selected ? { ...old, metrics: selected.metrics } : old;
+    });
+  }, '执行状态已刷新')) === true;
+
+  const exploreTopic = async (input) => {
+    const connectorSearch = input.mode === 'public_connector';
+    if (connectorSearch && (preview || workspace.publicTopicSearchAvailable !== true)) {
+      setMessage('当前 Host 的公开主题连接器不可用；未发送请求。请切换模式后再提交。');
+      return null;
+    }
+    let receipt = null;
+    const saved = await run(async () => {
+      try {
+        receipt = connectorSearch
+          ? await adapter.searchPublicTopicOnce({ topic: input.topic })
+          : await adapter.exploreTopic(input);
+      } catch (reason) {
+        if (connectorSearch) {
+          const message = ({
+            'public-topic-search-unavailable': '当前 Host 的公开主题连接器不可用；未发送请求。请切换模式后再提交。',
+            'public-topic-search-not-approved': 'Host 未授权本次主题检索；未保存结果。',
+            'public-topic-search-approval-expired': '本次主题检索批准已过期，未发送请求；请重新批准后手动提交。',
+            'public-topic-search-approval-consumed': '本次主题检索批准已使用；请重新批准后手动提交。',
+            'public-topic-search-approval-scope-mismatch': '本次主题检索批准已绑定其他主题；请为当前主题重新批准。',
+            'public-topic-search-approval-storage-failed': '无法核对本次主题检索批准，未发送请求；请重新批准后再试。',
+            'public-topic-search-failed': 'Host 主题检索失败；本次批准已使用，须重新批准后手动重试。',
+            'invalid-public-topic-search-result': 'Host 拒绝了不符合约束的检索结果；本次批准已使用，须重新批准后重试。',
+            'public-topic-search-host-not-allowed': 'Host 拒绝了未获准域名的检索结果；本次批准已使用，须重新批准后重试。',
+          })[reason?.message];
+          if (message) throw new Error(message);
+        }
+        throw reason;
+      }
+      if (connectorSearch && (receipt?.topic !== input.topic || receipt?.mode !== 'public_connector')) throw new Error('检索回执与当前主题不匹配；未更新候选列表。');
+      setWorkspace((old) => ({ ...old, topicCandidates: mergeTopicCandidates(old.topicCandidates ?? [], receipt.candidates ?? []) }));
+    });
+    if (!saved) return null;
+    setMessage(receipt.createdCount
+      ? '已加入 ' + receipt.createdCount + ' 个候选，均处于待评估状态。'
+      : receipt.sourceAddedCount
+        ? '已为既有候选追加 ' + receipt.sourceAddedCount + ' 条来源，未产生新任务。'
+        : receipt.duplicateCount
+          ? '记录已存在；' + receipt.duplicateCount + ' 项未重复生成。'
+          : connectorSearch && receipt.outcomes?.some((item) => item.result === 'receipt_added')
+            ? '已为既有来源补充连接器回执；未新增候选。'
+            : connectorSearch ? '连接器没有返回匹配项；没有新增候选。' : '本地合成目录没有匹配项；没有访问外部来源。');
+    return receipt;
+  };
+
+  const adoptTopicCandidate = async ({ candidateId, cardId }) => {
+    let handoff = null;
+    const ok = await run(async () => {
+      handoff = await adapter.createTopicCandidateHandoff({ candidateId, cardId });
+      const latest = await adapter.getWorkspace();
+      setWorkspace(workspaceWithDefaults({ ...latest, archiveBindingId: workspaceRef.current.archiveBindingId }));
+    }, '已采纳候选并创建待启动任务');
+    if (ok && handoff) viewHandoff(handoff);
+    return ok ? handoff : null;
+  };
+
+  const prepareModelTrial = async (input) => {
+    let receipt = null;
+    const saved = await run(async () => {
+      receipt = await adapter.prepareModelTrial(input);
+      if (!receipt?.id || receipt.status !== 'preflight_blocked' || receipt.requestSent !== false || receipt.requestCount !== 1) {
+        throw new Error('试跑条件未返回有效的预检拒绝回执');
+      }
+      setModelTrialWorkspace((old) => ({ ...old, modelTrialPreparations: mergeModelTrialPreparations(old.modelTrialPreparations ?? [], [receipt]) }));
+    }, '条件已记录；预检拒绝，未调用模型，也未发送请求');
+    return saved ? receipt : null;
+  };
+
+  const refreshModelTrialWorkspace = async () => {
+    const next = await readModelTrialWorkspace();
+    setModelTrialWorkspace((old) => ({
+      ...old,
+      modelTrialPreparations: next.modelTrialPreparations,
+      modelTrialTransportDiagnostics: Array.isArray(next.modelTrialTransportDiagnostics) ? next.modelTrialTransportDiagnostics : [],
+      modelTrialAttempts: next.modelTrialAttempts,
+      modelTrialConditionConfirmations: Array.isArray(next.modelTrialConditionConfirmations) ? next.modelTrialConditionConfirmations : [],
+      modelTrialRunAvailable: next.modelTrialRunAvailable,
+      modelTrialReconcileAvailable: next.modelTrialReconcileAvailable === true,
+    }));
+    return next;
+  };
+
+  const runPreparedModelTrial = async (preparationId) => {
+    if (preview || modelTrialWorkspace?.modelTrialRunAvailable !== true) return { rejected: true, message: '当前 Host 未提供可信单次试跑能力；请求未占位、未发送。' };
+    if (modelTrialWorkspace.modelTrialAttempts?.some((item) => item.preparationId === preparationId)) return { rejected: true, message: '该条件已有一次性占位记录，不能重试。' };
+    if (uncertainModelTrialIds.includes(preparationId)) return { uncertain: true, message: '上次请求状态未确认；请先重新核对 Host 记录，不要重试。' };
+    let receipt = null;
+    let rejected = null;
+    let uncertain = false;
+    const saved = await run(async () => {
+      const refresh = async () => (await refreshModelTrialWorkspace()).modelTrialAttempts;
+      const preSendMessages = {
+        'owner-required': '当前调用者不是工作区所有者；Host 在执行前拒绝。',
+        'invalid-model-trial-run-request': '试跑请求必须只包含已保存的 preparationId；Host 在发送前拒绝。',
+        'invalid-model-trial-preparation-id': '已保存试跑条件标识无效；Host 在发送前拒绝。',
+        'model-trial-capability-unavailable': '当前 Host 未提供可信单次试跑能力；Host 在发送前拒绝。',
+        'model-trial-preparation-not-found': 'Host 未找到该试跑条件；在授权与发送前拒绝。',
+        'model-trial-preparation-invalid': 'Host 拒绝了已变更的试跑条件；在授权与发送前拒绝。',
+        'model-trial-condition-confirmation-required': '这条固定合成试跑尚未获得当前服务条件版本的明确确认；未占位、未发送。',
+        'model-trial-condition-digest-mismatch': '服务条件版本已变化或 Provider 不匹配；请核对新版本并重新确认，未占位、未发送。',
+        'model-trial-condition-confirmation-changed': '服务条件确认在占位前失效；未发送，请重新核对。',
+        'model-trial-condition-changed-before-send': '服务条件在发送前变化或确认已撤回；Host 已清理未发送占位。',
+        'model-trial-condition-cleanup-failed': '服务条件在发送前失效，但 Host 无法清理占位；请核对记录，不要重试。',
+        'model-trial-authorization-denied': 'Host 未批准本次试跑；尚未占位或发送。',
+        'model-trial-authorization-invalid': 'Host 拒绝了不符合条件的批准/报价/隔离策略；尚未占位或发送。',
+        'model-trial-approval-expired': '批准或报价已过期；Host 尚未占位、未发送，请取得新的有效批准后再手动试跑。',
+        'model-trial-approval-expired-before-send': '批准或报价在发送前过期；Host 已清除本次未发送占位，请取得新的有效批准后再手动试跑。',
+        'model-trial-expired-before-send-cleanup-failed': '批准或报价在发送前过期，但 Host 无法清除未发送占位；占位保留以阻止重复请求，请核对 Host 状态。',
+        'model-trial-authorization-must-be-synchronous': 'Host 拒绝了异步批准结果；尚未占位或发送。',
+        'model-trial-reservation-failed': 'Host 未能写入一次性占位；发送未开始。',
+        'model-trial-already-consumed': 'Host 拒绝了重复使用该一次性批准；请查看已保存占位状态。',
+        'model-trial-slot-busy': '已有一条试跑占位，结果尚未确认；本次未占位、未发送。请先核对上一条状态，再手动提交。',
+      };
+      try {
+        receipt = await adapter.runPreparedModelTrialOnce({ preparationId });
+      } catch (reason) {
+        const code = reason instanceof Error ? reason.message : String(reason);
+        rejected = Object.hasOwn(preSendMessages, code) ? preSendMessages[code] : null;
+        let attempts = null;
+        try { attempts = await refresh(); } catch {}
+        if (rejected) {
+          if (code === 'model-trial-already-consumed' && !attempts?.some((item) => item.preparationId === preparationId)) {
+            setUncertainModelTrialIds((old) => old.includes(preparationId) ? old : [...old, preparationId]);
+          }
+          return;
+        }
+        uncertain = true;
+        if (!attempts?.some((item) => item.preparationId === preparationId)) {
+          setUncertainModelTrialIds((old) => old.includes(preparationId) ? old : [...old, preparationId]);
+        }
+        return;
+      }
+      const allowedStatuses = ['reserved', 'transport_accepted', 'outcome_unknown'];
+      if (!receipt || Object.keys(receipt).length !== 2 || receipt.preparationId !== preparationId || !allowedStatuses.includes(receipt.status)) {
+        uncertain = true;
+        let attempts = null;
+        try { attempts = await refresh(); } catch {}
+        if (!attempts?.some((item) => item.preparationId === preparationId)) {
+          setUncertainModelTrialIds((old) => old.includes(preparationId) ? old : [...old, preparationId]);
+        }
+        return;
+      }
+      setModelTrialWorkspace((old) => ({
+        ...old,
+        modelTrialAttempts: [...(old.modelTrialAttempts ?? []).filter((item) => item.preparationId !== preparationId), receipt],
+      }));
+    });
+    if (!saved) return null;
+    if (rejected) { setError(rejected); return { rejected: true, message: rejected }; }
+    if (uncertain) {
+      const message = '试跑 RPC 未收到可核验回执；已尝试读取 Host 占位记录。本次页面会话已锁定该条件，请勿重试；可显式重新核对。';
+      setError(message);
+      return { uncertain: true, message };
+    }
+    return receipt;
+  };
+
+  const recheckModelTrial = async (preparationId) => {
+    const saved = await run(async () => {
+      await refreshModelTrialWorkspace();
+      setUncertainModelTrialIds((old) => old.filter((id) => id !== preparationId));
+    }, '已从 Host 重新核对试跑占位记录');
+    return saved;
+  };
+
+  const saveLongTermModelContractDraft = async (input) => {
+    let receipt = null;
+    let latestDraft;
+    let conflicted = false;
+    const saved = await run(async () => {
+      try {
+        receipt = await adapter.saveLongTermModelContractDraft(input);
+      } catch (reason) {
+        if (!messageOf(reason).includes('long-term-model-contract-version-conflict')) throw reason;
+        const latest = await readModelTrialWorkspace();
+        latestDraft = latest.longTermServiceContractDraft ?? null;
+        conflicted = true;
+        setModelTrialWorkspace((old) => ({ ...old, longTermServiceContractDraft: latestDraft, modelTrialConditionConfirmations: Array.isArray(latest.modelTrialConditionConfirmations) ? latest.modelTrialConditionConfirmations : [] }));
+        return;
+      }
+      if (!receipt?.id || receipt.supplierName !== input.supplierName || receipt.providerId !== input.providerId
+        || receipt.chargePolicy !== input.chargePolicy || receipt.retentionPolicy !== input.retentionPolicy
+        || receipt.contentScope !== 'synthetic_only' || receipt.credentialPolicy !== 'local_user_configuration'
+        || receipt.verificationStatus !== 'pending_verification' || receipt.approvalStatus !== 'pending_approval'
+        || typeof receipt.updatedAt !== 'string') throw new Error('长期服务接入条件没有返回有效的草稿回执');
+      setModelTrialWorkspace((old) => ({ ...old, longTermServiceContractDraft: receipt, modelTrialConditionConfirmations: [] }));
+      let latest = null;
+      try { latest = await readModelTrialWorkspace(); } catch {}
+      if (Array.isArray(latest?.modelTrialConditionConfirmations)) {
+        setModelTrialWorkspace((old) => ({ ...old, modelTrialConditionConfirmations: latest.modelTrialConditionConfirmations }));
+      }
+    });
+    if (conflicted) return { conflict: true, latestDraft };
+    return saved ? receipt : null;
+  };
+  const confirmModelTrialConditions = async ({ preparationId, expectedContractContentDigest }) => {
+    let receipt = null;
+    const saved = await run(async () => {
+      receipt = await adapter.confirmModelTrialConditions({ preparationId, expectedContractContentDigest });
+      if (!receipt?.id || receipt.preparationId !== preparationId || receipt.contractContentDigest !== expectedContractContentDigest || receipt.revokedAt) {
+        throw new Error('当前试跑未收到精确版本确认回执');
+      }
+      await refreshModelTrialWorkspace();
+    }, '已确认：仅绑定这条合成试跑与当前条件摘要；仍需独立单次批准');
+    return saved ? receipt : null;
+  };
+  const revokeModelTrialConditionConfirmation = async (confirmationId) => {
+    let receipt = null;
+    const saved = await run(async () => {
+      receipt = await adapter.revokeModelTrialConditionConfirmation({ confirmationId });
+      if (!receipt?.id || receipt.id !== confirmationId || !receipt.revokedAt) throw new Error('当前条件确认撤回状态未核实');
+      await refreshModelTrialWorkspace();
+    }, '已撤回该条件确认；若已有请求发出，其结果仍需另行核对');
+    return saved ? receipt : null;
+  };
+  const reconcileModelTrialAttempt = async (preparationId) => {
+    if (preview || modelTrialWorkspace?.modelTrialReconcileAvailable !== true) return { message: '当前 Host 未提供可信的原传输回执核对能力；未发起核对。' };
+    const current = modelTrialWorkspace.modelTrialAttempts?.find((item) => item.preparationId === preparationId);
+    if (!current || !['reserved', 'outcome_unknown'].includes(current.status)) return { message: '该记录当前没有可核对的未确认占位；请先读取 Host 状态。' };
+    let result = null;
+    let message = '';
+    let reconciled = false;
+    const saved = await run(async () => {
+      let receipt = null;
+      try { receipt = await adapter.reconcileModelTrialAttempt({ preparationId }); } catch {}
+      const receiptValid = receipt && Object.keys(receipt).length === 2
+        && receipt.preparationId === preparationId && ['reserved', 'transport_accepted'].includes(receipt.status);
+      let next;
+      try { next = await refreshModelTrialWorkspace(); }
+      catch { message = '当前占位状态未确认；禁止重试。请稍后重新核对 Host 记录。'; return; }
+      const attempt = next.modelTrialAttempts.find((item) => item.preparationId === preparationId);
+      if (!attempt || !['reserved', 'transport_accepted', 'outcome_unknown'].includes(attempt.status)) {
+        message = 'Host 未返回可核对的原占位状态；当前占位状态未确认，禁止重试。';
+        return;
+      }
+      result = { preparationId, status: attempt.status };
+      if (attempt.status === 'reserved') message = '未核验到匹配的正向终局传输回执；原占位仍保持未确认，禁止重试。';
+      else if (attempt.status === 'outcome_unknown') message = 'Host 记录显示原传输结果未知；占位仍已消耗，禁止重试。';
+      else if (receiptValid && receipt.status === 'transport_accepted') reconciled = true;
+      else message = 'Host 当前记录显示传输适配器已接受回执；该占位已消耗，禁止重试。';
+    });
+    if (!saved) return null;
+    if (reconciled) setMessage('已核对到匹配的正向终局传输回执；原占位仍已消耗，禁止重试。');
+    if (message) setError(message);
+    return result ? { ...result, ...(message ? { message } : {}) } : { message: message || '当前占位状态未确认；禁止重试。' };
+  };
+  const createExecutionPermissionRequest = async (input) => {
+    let receipt = null;
+    const saved = await run(async () => {
+      receipt = await adapter.createExecutionPermissionRequest(input);
+      if (!receipt?.id || receipt.handoffId !== input.handoffId || receipt.status !== 'recorded_unverified') throw new Error('权限范围记录未返回有效的持久化回执');
+      setWorkspace((old) => ({ ...old, executionPermissionRequests: [receipt, ...(old.executionPermissionRequests ?? []).filter((item) => item.id !== receipt.id)] }));
+      updateExecutionPermissionDraftDirty(receipt.handoffId, false);
+    }, '权限范围已记录；这不是授权，相关额外动作仍待审批，需要系统隔离时再核验');
+    return saved ? receipt : null;
+  };
+
+  const chooseExecutionProjectRoot = async (input) => {
+    let result = null;
+    const saved = await run(async () => { result = await adapter.chooseExecutionProjectRoot(input); }, '已选择Host文件夹；仍需核对精确命令和路径后单独批准');
+    return saved ? result : null;
+  };
+  const previewExecutionPermissionApproval = async (input) => {
+    let result = null;
+    const saved = await run(async () => { result = await adapter.previewExecutionPermissionApproval(input); }, '权限范围预览已由Host重新核对');
+    return saved ? result : null;
+  };
+  const readExecutionPermissionRequest = async ({ handoffId, permissionRequestId }) => {
+    if (workspace.executionPermissionReadCapability === true && typeof adapter.getExecutionPermissionRequest === 'function') {
+      const request = await adapter.getExecutionPermissionRequest(handoffId, permissionRequestId);
+      if (request?.id !== permissionRequestId || request.handoffId !== handoffId) throw new Error('当前任务的权限记录无法读回，请核对任务与权限请求。');
+      setWorkspace((old) => ({ ...old, executionPermissionRequests: old.executionPermissionRequests.map((item) =>
+        item.id === permissionRequestId && item.handoffId === handoffId ? request : item) }));
+      return request;
+    }
+    const latest = workspaceWithDefaults(await adapter.getWorkspace());
+    const request = latest.executionPermissionRequests.find((item) => item.id === permissionRequestId && item.handoffId === handoffId);
+    setWorkspace(latest);
+    if (!request) throw new Error('当前任务的权限记录无法读回，请核对任务与权限请求。');
+    return request;
+  };
+  const refreshExecutionPermissionRequest = (input) => run(async () => {
+    await readExecutionPermissionRequest(input);
+  }, '已重新读取持久化权限状态');
+  const rememberExecutionPermissionGrant = (grant) => setWorkspace((old) => ({ ...old,
+    executionPermissionRequests: old.executionPermissionRequests.map((item) => {
+      if (item.id !== grant.permissionRequestId || item.handoffId !== grant.handoffId) return item;
+      if (item.grant && item.grant.grantId !== grant.grantId && item.grant.createdAt >= grant.createdAt) return item;
+      return { ...item, grant };
+    }),
+  }));
+  const approveExecutionPermissionRequest = async (input, preview) => {
+    let result = null;
+    const matchesApproval = (grant) => grant?.grantId === input.selectionId
+      && grant.handoffId === input.handoffId && grant.permissionRequestId === input.permissionRequestId
+      && grant.expiresAt === input.expiresAt && grant.planDigest === preview.planDigest
+      && grant.scopeSignature === preview.scopeSignature && grant.snapshotDigest === preview.snapshotDigest
+      && ['active', 'consumed', 'revoked'].includes(grant.status);
+    const saved = await run(async () => {
+      try {
+        result = await adapter.approveExecutionPermissionRequest(input);
+        if (!matchesApproval(result)) throw new Error('execution-permission-grant-invalid');
+      } catch (reason) {
+        const request = await readExecutionPermissionRequest(input).catch(() => null);
+        const grant = request?.grant;
+        result = matchesApproval(grant) ? grant : null;
+        if (!result) {
+          const knownReason = ({
+            'execution-project-root-selection-expired': '目录选择已到期，请重新预览后确认批准。',
+            'execution-permission-approval-preview-stale': '任务范围或执行计划已变化，请重新预览。',
+            'execution-permission-approval-replay-mismatch': '本次批准参数与已保存回执不同，请重新读取权限状态。',
+            'execution-permission-grant-already-active': '此权限请求已有授权，请查看当前状态。',
+            'execution-permission-handoff-grant-already-active': '同一任务已有另一条授权，请先核对现有授权。',
+          })[messageOf(reason)];
+          throw new Error(knownReason ?? '本次批准结果待核对。可重新读取权限状态，原申请仍可查回。');
+        }
+      }
+      rememberExecutionPermissionGrant(result);
+      await readExecutionPermissionRequest(input).catch(() => null);
+    });
+    if (saved) setMessage(({ active: result.expired ? '已查回原批准，该授权已过期' : '已取得本次授权回执，启动仍需隔离预检',
+      consumed: '已查回原批准，该一次性授权已使用', revoked: '已查回原批准，该授权已撤回' })[result.status]);
+    return saved ? result : null;
+  };
+  const revokeExecutionPermissionGrant = async (input) => {
+    let result = null;
+    const saved = await run(async () => {
+      try {
+        result = await adapter.revokeExecutionPermissionGrant(input);
+        if (result?.revoked !== true || result.grant?.grantId !== input.grantId || result.grant.status !== 'revoked') throw new Error('execution-permission-grant-not-revoked');
+      } catch {
+        const request = await readExecutionPermissionRequest(input).catch(() => null);
+        result = request?.grant?.grantId === input.grantId && request.grant.status === 'revoked'
+          ? { revoked: true, grant: request.grant, alreadyRevoked: true } : null;
+        if (!result) throw new Error('本次撤回结果待核对。请重新读取权限状态。');
+      }
+      rememberExecutionPermissionGrant(result.grant);
+      await readExecutionPermissionRequest(input).catch(() => null);
+    });
+    if (saved) setMessage(result.grant.requestId ? '授权已撤回，原执行请求结果请在任务详情核对' : '已取得授权撤回回执');
+    return saved ? result : null;
+  };
+  const revokeOsActionProposal = (proposalId) => run(async () => {
+    await adapter.revokeOsActionProposal({ proposalId, confirmed: true });
+    setWorkspace(workspaceWithDefaults(await adapter.getWorkspace()));
+  }, '未批准的本机动作提案已撤回');
+
+  const staffingRoster = [...workspace.agents, ...(workspace.teamProposalAgents ?? []).filter(agent => !workspace.agents.some(active => active.id === agent.id))];
+  const inProgressCount = overviewHandoffs.filter((item) => ['starting', 'running'].includes(item.execution?.status)).length;
+  const pendingCount = todoBadgeCount(todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds);
+  const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab);
+  const changeTab = (tabId) => {
+    if (tabId === activeTab) return true;
+    if (busyRef.current) { setError('操作处理中，完成后再切换视图'); return false; }
+    if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
+    if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
+    if (tabId !== 'todo') setArchivedHandoff(null);
+    setActiveTab(tabId);
+    setError(''); setMessage('');
+    return true;
+  };
+
+  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null) => {
+    if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再查看档案来源'); return; }
+    setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), relativePath, passage, expectedBindingId });
+    setActiveTab('aiWork');
+    setError(''); setMessage('');
+  };
+  const archiveOpenRequestHandled = (key) => setArchiveOpenRequest((current) => current?.key === key ? null : current);
+  const openAgentArchiveSettings = () => {
+    if (!changeTab('aiWork')) return;
+    setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), openSettings: true });
+  };
+  const openTeamProposal = (workflow, goal) => {
+    if (!changeTab('agentSettings')) return;
+    setTeamProposalRequest({ templateId: workflow.id, projectName: workflow.projectName, goal });
+  };
+  const refreshWorkbench = () => run(async () => {
+    await reload(true, readVisibleWorkspace);
+    const pending = workspaceRef.current.handoffs.filter((item) => item.execution?.status === 'pending' && item.snapshot?.purpose !== 'query')
+      .map(({ id }) => ({ id, open: handoffRefs.current.get(id)?.open === true }));
+    if (pending.length) setManagedSessionChoices((old) => {
+      let next = old;
+      for (const { id, open } of pending) {
+        const previous = old[id];
+        if (!open && !previous && !openedHandoffDetailIds.has(id)) continue;
+        if (next === old) next = { ...old };
+        next[id] = { ...previous, mode: 'unselected', refreshOnOpen: !open,
+          refreshVersion: (previous?.refreshVersion ?? 0) + (open ? 1 : 0) };
+      }
+      return next;
+    });
+  }, '已从 DSH 刷新工作台数据');
+
+  const reloadAfterArchiveSync = async () => {
+    await reload(true, readVisibleWorkspace);
+    setArchiveSourcesRefreshNonce((nonce) => nonce + 1);
+  };
+
+  const renderCardMetric = (metric) => {
+    const historyKey = selectedCard.id + ":" + metric.id;
+    const historyOpen = metricHistory.key === historyKey && metricHistory.open;
+    return <div key={metric.id} className="metric-history-block">
+      <div className="metric-row metric-readonly"><span><b>{metric.name}</b></span><strong>{metric.value == null ? "暂无数据" : metric.value + (metric.unit ? " " + metric.unit : "")}</strong>
+        <details className="metric-record-details"><summary>记录与历史</summary>
+          <small>{metric.period || "未标统计期间"} · {metric.source === "agent" ? "Agent 回写" : "手动记录"} · {metric.sourceLabel || "来源未说明"}</small>
+          <small>记录更新 {formatDate(metric.updatedAt)}</small><button className="button" type="button" onClick={() => toggleMetricHistory(metric)}>{historyOpen ? "收起历史" : "查看历史"}</button>
+          {historyOpen && <div className="metric-history" aria-label={metric.name + "历史记录"}>{metricHistory.status === "loading" ? <p className="empty">正在读取历史…</p> : metricHistory.status === "failed" ? <p className="empty">历史读取失败：{metricHistory.error || "请重试"}</p> : metricHistory.items.length === 0 ? <p className="empty">暂无更早版本记录。</p> : metricHistory.items.map((item) => <div key={item.id} className="metric-history-row"><span>{item.name}：{item.value == null ? "暂无数据" : item.value + (item.unit ? " " + item.unit : "")}</span><small>{item.period || "未标统计期间"} · {item.source === "agent" ? "Agent 回写" : "手动记录"} · {item.sourceLabel || "来源未说明"}</small><small>原记录更新时间 {formatDate(item.updatedAt)} · 留存于 {formatDate(item.capturedAt)}</small></div>)}</div>}
+        </details>
+      </div>
+    </div>;
+  };
+
+  return <main className={`workbench ${preview ? 'workbench-preview' : ''}`}>
+    {preview && <div className="preview-banner">{adapter.persistentPreview ? '合成预览 · 独立数据；仅确认本机文本执行后调用所选模型' : '合成预览 · 刷新后重置，不连接正式资料'}</div>}
+    <header className="workbench-head wb-ui-surface">
+      <div className="workbench-brand"><h1>{ACTIVE_PROJECT_NAME}</h1><WorkbenchBuildMeta pageVisible={pageVisible} /></div>
+      <div className="workbench-head-actions">
+      {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
+      <button className={`button ${activeTab === 'overview' ? 'button-primary' : ''}`} disabled={busy || workspaceBootPending} onClick={addCard} type="button">新建业务卡片</button>
+      </div>
+    </header>
+    <nav className="workbench-nav wb-ui-surface" aria-label="工作台主导航">
+      <div className="workbench-tabs">{[...WORKSPACE_TABS, ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map((tab) => <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={busy || workspaceBootPending} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>
+        <span className="workbench-tab-copy"><span className="workbench-tab-label">{tab.label}</span><small className="workbench-tab-description">{WORKSPACE_TAB_HINTS[tab.id]}</small></span>
+        {tab.id === 'todo' && pendingCount > 0 && <span className="tab-badge" aria-label={`${pendingCount} 项待处理`}>{pendingCount}</span>}
+      </button>)}</div>
+      <div className="workbench-live-counts" aria-label="工作台运行摘要"><span className="workbench-live-count is-agents"><strong>{workspace.agents.length}</strong><span>个已配置 Agent</span></span><span className="workbench-live-count is-running"><strong>{inProgressCount}</strong><span>项执行中</span></span></div>
+    </nav>
+    {workspaceBootPending && <p className="notice" role="status">正在读取工作台…</p>}
+    {(error || message) && <div className={`notice ${error ? 'notice-error' : 'notice-success'}`} role="status">{error || message}</div>}
+    {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
+      <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
+      <p>原记录仍保留。以下任务的详情暂不可用。</p>
+      <ul>{workspace.unreadableHandoffs.map(({ handoffId, goal }) => <li key={handoffId}>{goal} <code>{handoffId}</code></li>)}</ul>
+    </details>}
+    {agentSaveState==='waiting' && <div className="notice" role="status">正在保存并核对成员状态…<button className="button" onClick={()=>agentSaveController.current.stop()}>停止等待</button><span>仅结束本地等待，不取消服务端请求。</span></div>}
+    {agentSaveIntent.current.pending() && !busy && <div className="notice" role="status">上次成员保存结果尚未确认。<button className="button" onClick={()=>retryAgentSave('refresh')}>只刷新保存结果</button><button className="button" onClick={()=>retryAgentSave()}>核对并重试原保存</button><span>先查保存回执；尚未保存时才重试，不新增第二个成员。</span></div>}
+    {refreshStatus && <p className="note refresh-status" role="status">{refreshStatus}</p>}
+    <div className={`workbench-grid ${(selectedCard || editingCard) && showCardDetail ? 'has-detail' : ''}`}>
+      {needsFullWorkspace && <p className="notice" role="status">{workspaceReadError ? <>
+        读取工作区失败：{workspaceReadError} <button className="button" type="button" onClick={() => setWorkspaceReadRetry((old) => old + 1)}>重新读取</button>
+      </> : needsAgentCatalog ? '正在读取岗位与技能目录…' : '正在读取完整任务记录…'}</p>}
+      {activeTab === 'overview' && showOverview && <div className={`overview-content ${canSaveUnassignedTarget ? 'has-ceo-goal-intake' : ''}`}>
+        {canSaveUnassignedTarget && <section className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
+          <form onSubmit={(event) => { event.preventDefault(); saveCeoGoal(); }}>
+            <label htmlFor="ceo-goal-input">给 CEO 交办</label>
+            <textarea id="ceo-goal-input" rows={2} value={ceoGoal} maxLength={500} disabled={busy} placeholder="直接写下你希望推进的目标" onChange={(event) => setCeoGoal(event.target.value)} />
+            <button className="button button-primary" type="submit" disabled={busy || !ceoGoal.trim() || ceoGoal.trim().length > 500}>保存目标</button>
+          </form>
+          <p>保存后在待办查看。</p>
+          {ceoSavedTargetId && <div role="status"><span>目标已记录。</span><button className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button></div>}
+        </section>}
+        <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
+          <span>总览方式</span>
+          <button className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'} onClick={() => setOverviewView('graph')}>关系画布</button>
+          <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'} onClick={() => setOverviewView('list')}>卡片列表</button>
+          <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); setOverviewView('projects'); }}>项目总览</button>
+        </div>
+        <div className="overview-view" hidden={overviewView !== 'graph'}><GraphCanvas
+          visible={overviewView === 'graph'}
+          groups={overviewGroups}
+          agents={workspace.agents}
+          handoffs={overviewHandoffs}
+          selectedId={selectedId}
+          busy={busy}
+          overviewRef={overviewRef}
+          onSelectCard={selectCard}
+          onEditAgent={(agent) => openAgentSettings(agent, startAgentManagementDraft, setActiveTab)}
+          executionStatus={executionStatus}
+          formatDate={formatDate}
+        /></div>
+        {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
+          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectCard}
+          executionStatus={executionStatus} query={overviewCardSearch} onQueryChange={setOverviewCardSearch}
+        /></div>}
+        {projectOverviewVisited && <div className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
+          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectCard} onViewHandoff={viewOverviewHandoff}
+          projectProgress={workspace.projectProgress} onSaveProjectProgress={saveProjectProgress} onProjectProgressDraftDirtyChange={setProjectProgressDraftDirty}
+          cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
+            ...old, [key]: { ...old[key], ...changes },
+          }))}
+          executionStatus={executionStatus} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
+        /></div>}
+        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics} onRunManualPatrol={runCeoManualPatrol} onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
+        {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
+          adapter={adapter} cards={workspace.cards} handoffs={overviewHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
+          onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
+      </div>}
+      {!needsFullWorkspace && activeTab === 'agentSettings' && <AgentSettingsPage
+        initialTeamProposal={teamProposalRequest}
+        adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId} onOpenArchiveSettings={openAgentArchiveSettings} retirementBlocked={hasUnsavedDraft}
+        agents={workspace.agents} teamProposalAgents={workspace.teamProposalAgents} cards={workspace.cards} organizationCatalog={workspace.organizationCatalog} busy={busy} onSelectCard={selectCard}
+        onSavePosition={(input) => saveOrganizationRecord('position', input)} onSaveSkill={(input) => saveOrganizationRecord('skill', input)}
+        agentManagementDraft={agentManagementDraft} onAgentDraftChange={setAgentManagementDraft}
+        onStartAgentCreate={(initial) => startAgentManagementDraft(null, initial)} onStartAgentEdit={startAgentManagementDraft}
+        onCancelAgentDraft={cancelAgentManagementDraft} onSaveAgentDraft={saveAgentManagementDraft}
+        onCatalogDraftDirtyChange={setCatalogDraftDirty}
+        previewHierarchy={companyHierarchyEnabled}
+        onOrganizationSuggestionEdit={editAgentFromOrganizationSuggestion}
+        onOrganizationSuggestionCreate={createAgentFromOrganizationSuggestion}
+        onOrganizationSuggestionTemporaryTask={prepareTemporaryTaskFromOrganizationSuggestion}
+        onPreviewAgentRetirement={typeof adapter.previewAgentRetirement === 'function' && (preview || workspace.companyRolesCapability === true) ? previewAgentRetirement : undefined}
+        onRetireAgent={typeof adapter.retireAgent === 'function' && (preview || workspace.companyRolesCapability === true) ? retireAgent : undefined}
+        onPreviewAgentReactivation={typeof adapter.previewAgentReactivation === 'function' && (preview || workspace.companyRolesCapability === true) ? previewAgentReactivation : undefined}
+        onReactivateAgent={typeof adapter.reactivateAgent === 'function' && (preview || workspace.companyRolesCapability === true) ? reactivateAgent : undefined}
+        onListAgentProfileVersions={typeof adapter.listAgentProfileVersions === 'function' && (preview || workspace.companyRolesCapability === true) ? listAgentProfileVersions : undefined}
+        onGetAgentProfileVersion={typeof adapter.getAgentProfileVersion === 'function' && (preview || workspace.companyRolesCapability === true) ? getAgentProfileVersion : undefined}
+      />}
+      {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage
+        adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId) => {
+          archiveBindingSequence.current += 1;
+          setWorkspace((old) => ({ ...old, archiveBindingId: bindingId ?? null }));
+        }} onArchiveCardsSynced={reloadAfterArchiveSync} canSyncArchiveCards={!hasUnsavedDraft} archiveOpenRequest={archiveOpenRequest} onArchiveOpenRequestHandled={archiveOpenRequestHandled} onArchivePathDirtyChange={setArchivePathDirty} onArchivePassageSaved={() => setArchivePassageRevision((revision) => revision + 1)} cards={workspace.cards}
+      />}
+      {activeTab === DEV_ACCEPTANCE_TAB.id && developmentAcceptanceEnabled && <DevelopmentAcceptancePage
+        workspace={workspace} adapter={adapter} busy={busy} run={run} setWorkspace={setWorkspace} setMessage={setMessage} setError={setError}
+        topicProps={{ candidates: workspace.topicCandidates ?? [], cards: workspace.cards, handoffs: workspace.handoffs, draft: topicExplorationDraft, onDraftChange: setTopicExplorationDraft, busy, onExplore: exploreTopic, onAdoptCandidate: adoptTopicCandidate, onViewHandoff: viewHandoff, onUpdated: () => reload(), authorizationAdapter: adapter, publicTopicSearchAvailable: workspace.publicTopicSearchAvailable === true }}
+        modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
+        longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
+      />}
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerOpen(true); if (composerOpen) composerRef.current?.querySelector('textarea')?.focus(); }}
+        previewArchiveSummary={workspace.previewArchiveSummary} previewArchiveSummaryCapability={workspace.previewArchiveSummaryCapability}
+        onRunArchiveSummary={adapter.persistentPreview === true ? runArchiveSummarySample : undefined} onRefreshArchiveSummary={adapter.persistentPreview === true ? refreshArchiveSummarySample : undefined}
+        modelTrialDisclosure={useScopedModelTrial ? { ...modelTrialRead, loaded: modelTrialWorkspace !== null, onToggle: toggleModelTrial } : undefined}
+        modelTrialProps={{ preview, records: modelTrialWorkspace?.modelTrialPreparations ?? [], transportDiagnostics: modelTrialWorkspace?.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy: modelTrialBusy, onPrepare: prepareModelTrial, modelTrialRunAvailable: modelTrialWorkspace?.modelTrialRunAvailable === true, modelTrialReconcileAvailable: modelTrialWorkspace?.modelTrialReconcileAvailable === true, attempts: modelTrialWorkspace?.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
+        longTermContractProps={{ draft: modelTrialWorkspace?.longTermServiceContractDraft ?? null, concurrencyAvailable: modelTrialWorkspace?.longTermServiceContractDraftConcurrencyAvailable === true, busy: modelTrialBusy, onSave: saveLongTermModelContractDraft, preparations: modelTrialWorkspace?.modelTrialPreparations ?? [], attempts: modelTrialWorkspace?.modelTrialAttempts ?? [], confirmations: modelTrialWorkspace?.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}>
+        {workspace.referenceSuggestionsCapability === true && <details className="todo-handoff-fold">
+          <summary>参考建议与采纳反馈</summary>
+          <ReferenceSuggestionsPanel adapter={adapter} cards={workspace.cards} archiveBindingId={workspace.archiveBindingId} busy={todoBusy}
+            onOpenArchive={openArchiveSource} formatDate={formatDate} />
+        </details>}
+        {!preview && <details className="todo-handoff-fold">
+          <summary>手动公开检索（仅合成主题）</summary>
+          <p className="note">只检索你在此输入的合成主题。授权与检索是分开的两步；签发授权不会自动发送请求。</p>
+          <TopicExplorationPanel connectorOnly candidates={workspace.topicCandidates ?? []} cards={workspace.cards} handoffs={todoHandoffs}
+            draft={publicTopicSearchDraft} onDraftChange={setPublicTopicSearchDraft} busy={todoBusy} onExplore={exploreTopic}
+            onAdoptCandidate={adoptTopicCandidate} onViewHandoff={viewOverviewHandoff} authorizationAdapter={adapter}
+            publicTopicSearchAvailable={workspace.publicTopicSearchAvailable === true} />
+        </details>}
+        {workspace.projectPilotCapability && adapter.persistentPreview === true && <section className="todo-handoff-fold" aria-label="合成项目管理试点">
+          <h3>合成项目管理试点</h3>
+          <p className="note">展开“新建交办”，选择「{`${ACTIVE_PROJECT_NAME}合成试点`}」卡片和「项目管理 Agent」并保存交办，再生成合成结果。只读取交办快照，不连接真实项目或 DSH 会话。</p>
+          {workspace.handoffs.filter((item) => item.cardId === workspace.projectPilotCapability.cardId && item.agentId === workspace.projectPilotCapability.agentId).map((item) => <div className="button-row" key={item.id}>
+            <span>{item.goal} · {item.execution?.status === 'completed' ? '合成结果已保存' : item.execution?.status === 'pending' ? '交办已保存' : '当前状态不支持生成'}</span>
+            {item.execution?.status === 'pending' && <button className="button button-primary" type="button" disabled={todoBusy} onClick={() => runProjectPilotResult(item.id)}>生成合成试点结果</button>}
+            {item.execution?.status === 'completed' && <button className="button" type="button" disabled={todoBusy} onClick={() => viewHandoff(item)}>查看结果</button>}
+          </div>)}
+        </section>}
+        <details className="todo-handoff-fold" ref={composerRef} open={composerOpen} onToggle={(event) => setComposerOpen(event.currentTarget.open)}>
+          <summary>新建交办</summary>
+          <HandoffComposer cards={workspace.cards} agents={workspace.agents} selectedCardId={composerCardId} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
+            directQuestionAgentId={directQuestionAgentId} onDirectQuestionAgentChange={setDirectQuestionAgentId}
+            temporaryAgentId={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.agentId : ''}
+            temporaryReason={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.reason : ''}
+            queryReceipt={workspace.handoffs.find((item) => item.id === selectedHandoffId && item.snapshot?.purpose === 'query' && item.cardId === composerCardId) ? (() => {
+              const queryHandoff = workspace.handoffs.find((item) => item.id === selectedHandoffId && item.snapshot?.purpose === 'query' && item.cardId === composerCardId);
+              return { goal: queryHandoff.goal, status: executionStatusText(queryHandoff.execution?.status ?? 'pending', queryHandoff),
+                summary: completedResultForHandoff(queryHandoff)?.summary ?? null };
+            })() : null}
+            onTemporaryChange={(value) => changeTemporaryAssignment(composerCardId, value)} onSubmit={() => createHandoff(composerCardId)}
+            onDirectQuery={!preview && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorizationPreview === 'function' && typeof adapter.issueNativeTextAuthorization === 'function'
+              ? () => createDirectQuery(composerCardId) : undefined}
+            onDirectQuestion={!preview && !composerCardId && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorizationPreview === 'function' && typeof adapter.issueNativeTextAuthorization === 'function'
+              ? createDirectQuestion : undefined}
+            onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={openCardSettings} onCancelDraft={cancelHandoffDraft} />
+        </details>
+        {workspace.douyinObservationCapability === true && (preview ? adapter.persistentPreview === true : true) && <details className="todo-handoff-fold douyin-observation-fold"><summary>抖音数据观察</summary><DouyinObservationPanel adapter={adapter} cards={workspace.cards} refreshToken={douyinRefreshNonce}
+          onViewLinkedHandoff={viewDouyinHandoff} onCreateHandoffDraft={(draft) => {
+          if (hasUnsavedDraft) throw new Error('请先保存或放弃其他草稿，再从抖音观察草稿创建交办');
+          pendingDouyinDraftRef.current = { id: draft.id, accountIdentity: draft.accountIdentity, cardId: draft.cardId, editVersion: draft.editVersion };
+          setGoal(draft.goal);
+          setComposerCardId(draft.cardId);
+          setComposerOpen(true);
+        }} /></details>}
+        {(workspace.unassignedTargets ?? []).length > 0 && <section className="unassigned-targets todo-unassigned-targets" aria-label="目标归属记录"><div className="section-title"><h3>目标归属</h3></div><p className="note">先关联业务卡片，再按需创建交办。保存关联不会自动执行任务。</p><ul>{workspace.unassignedTargets.map((item) => {
+          const cardDraft = unassignedTargetCardDrafts[item.id];
+          const selectedCardId = cardDraft ? cardDraft.cardId ?? '' : item.cardId ?? '';
+          const targetCard = workspace.cards.find((card) => card.id === item.cardId);
+          const workflow = teamWorkflowForGoal(item.goal, targetCard?.projectName, staffingRoster);
+          const linkedHandoff = item.handoffId ? todoHandoffs.find((handoff) => handoff.id === item.handoffId) : null;
+          const attributionHandoff = item.attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === item.attributionHandoffId) : null;
+          return <li key={item.id} id={`unassigned-target-${item.id}`}><div className="unassigned-target-copy"><strong className="unassigned-target-goal">{item.goal}</strong><small className="unassigned-target-status">{item.cardId ? `已关联：${targetCard?.title ?? '业务卡片'}` : '待归属'}</small>{item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}{workflow && <TeamWorkflowDetails workflow={workflow}
+            onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
+              ? () => openTeamProposal(workflow, item.goal) : undefined} />}{item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}{item.attributionHandoffId && <small>CEO归属任务：{attributionHandoff ? `${executionStatusText(attributionHandoff.execution?.status)} · ${item.attributionHandoffId}` : item.attributionHandoffId}</small>}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls"><label>关联业务卡片<select aria-label={`关联业务卡片：${item.goal}`} disabled={todoBusy} value={selectedCardId} onChange={(event) => setUnassignedTargetCardDrafts((old) => ({ ...old, [item.id]: { cardId: event.target.value || null, expectedCardId: old[item.id] ? old[item.id].expectedCardId : item.cardId ?? null } }))}><option value="">待归属</option>{workspace.cards.map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}</select></label><button className="button" type="button" disabled={todoBusy || !cardDraft || cardDraft.cardId === (item.cardId ?? null)} onClick={() => saveUnassignedTargetCard(item)}>保存关联</button>{cardDraft && <button className="button" type="button" disabled={todoBusy} onClick={() => setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[item.id]; return next; })}>取消修改</button>}{item.attributionHandoffId ? attributionHandoff ? <button className="button" type="button" disabled={todoBusy} onClick={() => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true })}>打开 CEO 归属任务</button> : <span>CEO归属任务尚未读回</span> : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className="button" type="button" disabled={todoBusy || typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'} onClick={() => createAttributionHandoffForTarget(item)}>交由 CEO 判断归属</button>}{workspace.unassignedTargetHandoffCapability === true && (item.handoffId ? linkedHandoff ? <button className="button" type="button" disabled={todoBusy} onClick={() => viewOverviewHandoff(linkedHandoff, { preserveSameCardDraft: true })}>打开既有交办</button> : <span>既有交办尚未读回</span> : <button className="button" type="button" disabled={todoBusy || !item.cardId || !targetCard?.responsibleAgentId} title={item.cardId ? targetCard?.responsibleAgentId ? '' : '请先为归属卡片指定负责人' : '请先保存卡片关联'} onClick={() => createHandoffFromUnassignedTarget(item)}>创建交办</button>)}</div></li>;
+        })}</ul></section>}
+      </TodoPage>}
+
+      {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
+        <div className="detail-head"><div><p className="eyebrow">{selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2>{draft.title || '新卡片'}</h2></div><button className="button" disabled={busy} onClick={closeDetails} type="button">关闭详情</button></div>
+        {selectedCard && !editingCard && <>
+          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>交办此卡片</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button></div>
+          {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
+          <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)?.name ?? '未分配'}</b></p></div>
+          {selectedCard.description?.trim() && <details className="card-detail-fold card-description"><summary>资料说明 / 指标口径</summary><p className="detail-description">{selectedCard.description}</p></details>}
+          {(preview || workspace.archiveWorkspaceCapability === true) && typeof adapter.listArchiveCardSources === 'function' && <details className="card-detail-fold card-archive-sources" aria-label="档案来源">
+            <summary>档案来源 <span className="muted">{selectedArchiveSources.sources.length} 项</span></summary>
+            {selectedArchiveSources.status === 'loading' ? <p className="empty">正在读取档案来源…</p>
+              : selectedArchiveSources.status === 'failed' ? <p className="empty">当前档案来源暂不可用。</p>
+                : selectedArchiveSources.sources.length ? <ul>{selectedArchiveSources.sources.map((source) => <li key={source.relativePath}><span><b>{source.label || source.relativePath}</b><small>{source.relativePath}</small></span><button className="button" type="button" disabled={busy} onClick={() => openArchiveSource(source.relativePath)}>查看原档案</button></li>)}</ul>
+                  : <p className="empty">此业务卡片暂无档案来源。</p>}
+          </details>}
+          {(preview || workspace.archiveWorkspaceCapability === true) && workspace.archiveBindingId && typeof adapter.listCardArchiveLinks === 'function' && <CardReferencesPanel key={`${selectedCard.id}:${workspace.archiveBindingId}`} adapter={adapter} cardId={selectedCard.id} busy={busy} archiveBindingId={workspace.archiveBindingId} refreshRevision={archivePassageRevision} onAction={run} onOpenArchive={openArchiveSource} onDraftDirtyChange={setCardReferenceDirty} />}
+          <details className="card-detail-fold card-links" aria-label="关联业务卡片">
+            <summary>关联卡片 <span className="muted">{cardLinks.length} 条</span></summary>
+            {cardLinksLoading ? <p className="empty">正在读取关联…</p> : cardLinksFailed ? <p className="empty">关联读取失败，无法管理关联。</p> : cardLinks.length ? <ul>{cardLinks.map((link) => {
+              const cardId = link.cardId === selectedCard.id ? link.relatedCardId : link.cardId;
+              const card = workspace.cards.find((item) => item.id === cardId);
+              return <li key={`${link.cardId}:${link.relatedCardId}`}><button className="text-link" disabled={busy} type="button" onClick={() => card && selectCard(card)}>{card?.title ?? '卡片已不存在'}</button><button className="button" disabled={busy} type="button" onClick={() => removeCardLink(link)}>移除</button></li>;
+            })}</ul> : <p className="empty">暂无关联卡片。</p>}
+            <div className="card-link-add"><select aria-label="选择关联卡片" disabled={busy || cardLinksLoading || cardLinksFailed || workspace.cards.length < 2} value={relatedCardId} onChange={(event) => setRelatedCardId(event.target.value)}><option value="">选择一张卡片</option>{workspace.cards.filter((card) => card.id !== selectedCard.id && !cardLinks.some((link) => link.cardId === card.id && link.relatedCardId === selectedCard.id || link.relatedCardId === card.id && link.cardId === selectedCard.id)).map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select><button className="button" disabled={busy || cardLinksLoading || cardLinksFailed || !relatedCardId} type="button" onClick={addCardLink}>添加关联</button></div>
+          </details>
+          <div className="section-title detail-section-title"><div><p className="eyebrow">现有记录</p><h3>关键指标</h3></div><span className="muted">{selectedCard.metrics.length} 项</span></div>
+          <div className="metric-list">{selectedCard.metrics.slice(0, 2).map(renderCardMetric)}{selectedCard.metrics.length === 0 && <p className="empty">这张卡片还没有指标记录。</p>}</div>
+          {selectedCard.metrics.length > 2 && <details className="card-detail-fold card-more-metrics"><summary>更多指标 <span className="muted">{selectedCard.metrics.length - 2} 项</span></summary><div className="metric-list">{selectedCard.metrics.slice(2).map(renderCardMetric)}</div></details>}
+          {typeof adapter.deleteCard === 'function' && <details className="card-detail-fold card-danger-fold"><summary>更多操作</summary><button className="button" type="button" disabled={busy} onClick={() => deleteCard(selectedCard)}>删除卡片</button></details>}
+        </>}
+
+        {editingCard && <section className="editor" aria-label="卡片编辑">
+        <div className="section-title"><div><p className="eyebrow">业务对象</p><h2>{draft.title || '新卡片'}</h2></div><div className="edit-actions"><button className="button" disabled={busy} onClick={discardEdits} type="button">放弃未保存修改</button><button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">保存卡片</button></div></div>
+          {activeTab === 'todo' && goal.trim() && !selectedCard && <p className="note">交办目标草稿已保留；保存卡片后可继续选择负责人并保存交办。</p>}
+        <div className="form-grid">
+          <label>卡片标题<input disabled={busy} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：抖音账号内容增长" /></label>
+          <label>归属项目<input disabled={busy} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
+          <label>卡片分组<input disabled={busy} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
+          <label>负责 Agent<select disabled={busy} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">暂不指定</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select><small>只列出已启用的本项目 Agent 和全局 Agent。</small></label>
+          <label className="wide-field">资料说明 / 指标口径<textarea disabled={busy} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label>
+        </div>
+
+        <details className="editor-fold" open={metricOpen} onToggle={(event) => setMetricOpen(event.currentTarget.open)}>
+        <summary>指标编辑与记录 <span>{selectedCard?.metrics.length ?? 0} 项</span></summary>
+        <div className="section-title metric-title"><div><p className="eyebrow">手动记录</p><h3>指标</h3></div><span className="muted">没有观测值 = 暂无数据，不按 0 处理</span></div>
+      <div className="metric-list">{(selectedCard?.metrics ?? []).map((metric) => <button key={metric.id} disabled={busy} className="metric-row" onClick={() => editMetric(metric)} type="button"><span><b>{metric.name}</b><small>{metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</small></span><strong>{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`}</strong><small>记录更新 {formatDate(metric.updatedAt)}</small></button>)}{selectedCard?.metrics.length === 0 && <p className="empty">这张卡片还没有指标记录。</p>}</div>
+        <div className="metric-form">
+          <label>指标名称<input disabled={busy} maxLength={120} value={metricDraft.name} onChange={(event) => setMetricDraft({ ...metricDraft, name: event.target.value })} placeholder="例如：今日增加播放量" /></label>
+          <label>观测值<input disabled={busy} inputMode="decimal" value={metricDraft.value} onChange={(event) => setMetricDraft({ ...metricDraft, value: event.target.value })} placeholder="留空表示暂无数据" /></label>
+          <label>单位<input disabled={busy} maxLength={40} value={metricDraft.unit} onChange={(event) => setMetricDraft({ ...metricDraft, unit: event.target.value })} placeholder="次、个、元" /></label>
+          <label>统计日期 / 期间<input disabled={busy} maxLength={120} value={metricDraft.period} onChange={(event) => setMetricDraft({ ...metricDraft, period: event.target.value })} placeholder="例如：2026-11-03" /></label>
+          <label>来源说明<input disabled={busy} maxLength={120} value={metricDraft.sourceLabel} onChange={(event) => setMetricDraft({ ...metricDraft, sourceLabel: event.target.value })} placeholder="手动记录来源" /></label>
+          <button className="button" disabled={busy || !selectedCard || cardDirty || !metricDraft.name.trim() || Boolean(activeMetricConflict)} onClick={saveMetric} type="button">保存指标</button>
+          {metricDirty && <button className="button" disabled={busy} onClick={() => { setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null); metricCreateRequest.current = null; }} type="button">取消指标编辑</button>}
+        </div>
+        {activeMetricConflict && <div className="notice notice-error metric-conflict" role="alert">
+          <b>{activeMetricConflict.createOnly ? '新增重试冲突：当前草稿仍保留，尚未覆盖已有记录。' : '保存冲突：编辑草稿仍保留，尚未覆盖当前记录。'}</b>
+          {activeMetricConflict.latestMetric ? <>
+            <p>当前最新记录：{activeMetricConflict.latestMetric.name} · {activeMetricConflict.latestMetric.value == null ? '暂无数据' : activeMetricConflict.latestMetric.value + (activeMetricConflict.latestMetric.unit ? ' ' + activeMetricConflict.latestMetric.unit : '')} · {activeMetricConflict.latestMetric.period || '未标期间'} · {activeMetricConflict.latestMetric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {activeMetricConflict.latestMetric.sourceLabel || '来源未说明'} · 更新时间 {activeMetricConflict.latestMetric.updatedAt}</p>
+            {activeMetricConflict.createOnly ? <p>请取消此新增草稿后，再明确开始另一个新建请求。</p> : <button className="button" type="button" onClick={continueMetricFromLatest}>以当前最新记录为基线继续编辑</button>}
+          </> : <p>{activeMetricConflict.readError ? '读取最新指标失败：' + activeMetricConflict.readError : '当前指标记录不可用。'} 草稿仍保留，未自动重试。</p>}
+        </div>}
+        <p className="note">指标来源会标记为手动记录或 Agent 回写；“记录更新”是系统更新时间，和统计期间分开保存。</p>
+        </details>
+
+        <details className="editor-fold" open={agentOpen} onToggle={(event) => setAgentOpen(event.currentTarget.open)}>
+        <summary>Agent 配置 <span>名称、职责与新建 Agent</span></summary>
+        <div className="section-title agent-title"><div><p className="eyebrow">Agent 配置</p><h3>Agent 名称与职责</h3></div></div>
+        {workspace.agents.some((agent) => agent.id === draft.responsibleAgentId) && <div className="agent-edit">
+          {editingAgentId === draft.responsibleAgentId ? <>
+            <label>名称<input disabled={busy} maxLength={80} value={editingAgentDraft.name} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, name: event.target.value })} /></label>
+            <label>职责说明<input disabled={busy} maxLength={600} value={editingAgentDraft.description} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, description: event.target.value })} /></label>
+            <button className="button button-primary" disabled={busy || !editingAgentDraft.name.trim()} onClick={saveAgent} type="button">保存 Agent 信息</button>
+            <button className="button" disabled={busy} onClick={cancelEditAgent} type="button">取消</button>
+          </> : <button className="button" disabled={busy} onClick={beginEditAgent} type="button">编辑当前负责 Agent：{workspace.agents.find((agent) => agent.id === draft.responsibleAgentId)?.name}</button>}
+        </div>}
+        <h3 className="agent-create-title">新增 Agent</h3>
+        <div className="agent-form">
+          <label>名称<input disabled={busy} maxLength={80} value={agentDraft.name} onChange={(event) => setAgentDraft({ ...agentDraft, name: event.target.value })} placeholder="Agent 名称" /></label>
+          <label>职责说明<input disabled={busy} maxLength={600} value={agentDraft.description} onChange={(event) => setAgentDraft({ ...agentDraft, description: event.target.value })} placeholder="描述职责，将作为交办上下文" /></label>
+          <button className="button" disabled={busy || !agentDraft.name.trim() || Boolean(selectedCard && cardDirty)} onClick={createAgent} type="button">保存并设为负责 Agent</button>
+        </div>
+        {!selectedCard && <p className="note">新卡片尚未保存前创建的 Agent 会作为全局 Agent。</p>}
+        {selectedCard && cardDirty && <p className="note">卡片有未保存改动；保存后才能写指标或创建交办快照。</p>}
+        </details>
+
+      </section>}
+      {!needsFullWorkspace && (selectedCard || selectedHandoffs.length > 0) && activeTab !== 'overview' && <section className="handoff-box detail-handoff-box" aria-label="交办执行历史">
+          <div className="section-title"><div><p className="eyebrow">交办记录</p><h3>{selectedCard ? '交办与执行历史' : '普通问题回答历史'}</h3></div><span className="status-pill">按执行路径校验</span></div>
+          <p className="execution-isolation-note">每条执行路径按实际工具能力分别校验：已签发的受控文本授权可在执行环境就绪后启动；额外权限请求仍待审批，需要系统隔离时再核验，范围记录不会增加工具能力。</p>
+          <details className="handoff-help"><summary>执行与数据说明</summary><p>没有有效文本授权或执行环境未就绪时，不会新建 Session 或发送任务提示；已签发任务启动时会复核当前授权。未启动队列可撤回，额外权限请求不能借文本授权执行。任务使用交办时的冻结快照。</p></details>
+          <div className="handoff-list">{visibleHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : visibleHistory.map((item) => <details className="handoff-row" key={item.id}
+            onFocus={() => setFocusedHistoryId(item.id)}
+            onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryId(old => old === item.id ? null : old); }}
+            onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) openHistoryBody(item); }}
+            ref={(node) => { if (node) handoffRefs.current.set(item.id, node); else handoffRefs.current.delete(item.id); }}>
+            <summary><b>{item.goal}</b><span>{item.snapshot?.agent?.name} · {formatDate(item.createdAt)}</span><span className="status-pill">{executionStatus(item.execution?.status ?? 'pending', item)}</span></summary>
+            {openedHandoffDetailIds.has(item.id) && (Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string'
+              ? <button className="button" type="button" disabled={busy} onClick={() => openHistoryBody(item)}>{busy ? '正在读取详情…' : '读取任务详情'}</button>
+              : (() => {
+              const nativeAuthorization = (workspace.nativeTextAuthorizations ?? []).find((grant) => grant.handoffId === item.id);
+              const binding = managedSessionChoiceBinding(item, nativeAuthorization);
+              const selectedChoice = managedSessionChoices[item.id];
+              const choiceRefreshVersion = selectedChoice?.refreshVersion ?? 0;
+              const managedSessionMode = selectedChoice?.binding === binding ? selectedChoice.mode : 'unselected';
+              const startUnconfirmed = unconfirmedNativeStarts.has(item.id);
+              const isTask = item.snapshot?.purpose !== 'query';
+              const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
+              const renderRelatedSections = (workflowRead) => <>
+                {isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function' &&
+                  <ContextGovernancePanel adapter={adapter} handoff={item} handoffs={relatedHandoffs} overviewAvailable={workspace.sessionGovernanceOverviewCapability === true} />}
+                <TaskDiagnosticsPanel workflowRead={workflowRead} handoff={item}
+                  platformAvailable={isTask && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function'}
+                  permissions={isTask ? workspace.executionPermissionRequests : []}
+                  reviews={isTask ? workspace.reviewRequests : []} decisions={workspace.workflowDecisions}
+                  proposal={osActionProposalFor(item)} handoffs={relatedHandoffs} onViewHandoff={viewOverviewHandoff}
+                  executionLabel={executionStatus(item.execution?.status ?? 'pending', item)} formatDate={formatDate} />
+              </>;
+              return <div className="handoff-snapshot">
+              <p><b>{item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>
+              {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
+              {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
+              {item.snapshot.card ? <><p><b>卡片：</b>{item.snapshot.card.title} · {item.snapshot.card.projectName || '未归属项目'}</p>
+                <p><b>资料说明：</b>{item.snapshot.card.description || '无'}</p></>
+                : <p><b>范围：</b>无卡普通问题；仅问题文本与冻结岗位配置，不读取业务卡片、指标或档案。</p>}
+              {<TaskDeliverablesPanel key={`deliverables-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`}
+                handoff={item} reviewRequests={workspace.reviewRequests ?? []}
+                onInspectArtifacts={workspace.taskWorkspaceBindingCapability === true && typeof adapter.inspectTaskDeliverables === 'function'
+                  ? (...args) => adapter.inspectTaskDeliverables(...args) : undefined} />}
+              {(item.snapshot.agent?.position || (item.snapshot.agent?.skills ?? []).length > 0) && <details className="snapshot-role-skills"><summary>任务冻结的岗位与技能说明</summary>
+                {item.snapshot.agent?.position && <p><b>{item.snapshot.agent.position.name}</b>{item.snapshot.agent.position.description ? `：${item.snapshot.agent.position.description}` : ''}</p>}
+                {(item.snapshot.agent?.skills ?? []).map((skill) => <p key={skill.id}><b>{skill.name}</b>{skill.description ? `：${skill.description}` : ''}</p>)}
+                <small>这些说明在创建交办时冻结，只提供工作上下文，不授予模型、工具或资料权限。</small>
+              </details>}
+              {item.snapshot?.purpose !== 'query' && (() => {
+                const teamWorkflow = teamWorkflowForGoal(item.goal, item.snapshot.card.projectName, staffingRoster);
+                return teamWorkflow && <TeamWorkflowDetails workflow={teamWorkflow}
+                  onOpenStaffingProposal={activeTab !== 'agentSettings' && item.snapshot.card.projectName && (preview || workspace.companyRolesCapability === true)
+                    ? () => openTeamProposal(teamWorkflow, item.goal) : undefined} />;
+              })()}
+              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
+                decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}
+                onRefreshWorkspace={refreshGoalWorkflowWorkspace} onDeliveryRead={syncWorkflowTodo} refreshToken={goalWorkflowRefreshNonce}
+                deliveryFocus={selectedHandoffId === item.id ? deliveryFocusByTask[item.id]?.target : null}
+                deliveryFocusRevision={deliveryFocusByTask[item.id]?.revision ?? 0} onDeliveryFocused={finishDeliveryFocus}
+                renderRelatedSections={renderRelatedSections} /> : renderRelatedSections()}
+              {<TaskTelemetryPanel handoff={item} formatDate={formatDate}
+                onReadReceipts={typeof adapter.listTaskModelRequestReceipts === 'function' ? input => adapter.listTaskModelRequestReceipts(input) : undefined} />}
+              {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`memory-${item.id}`} adapter={adapter} handoffId={item.id}
+                requestId={item.execution?.requestId} sessionId={item.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
+                onOpenArchive={openArchiveSource} onTaskRead={saved => setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }))} />}
+              {<TaskRecoveryPanel key={`recovery-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`} adapter={adapter} handoff={item}
+                continuationAvailable={!osActionProposalFor(item) && workspace.taskContinuationCapability === true && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
+                  && typeof adapter.inspectTaskContinuation === 'function'}
+                checkpointEnabled={item.snapshot?.purpose !== 'query' && workspace.contextGovernanceCapability === true}
+                workspaceBindingEnabled={item.snapshot?.purpose !== 'query' && workspace.taskWorkspaceBindingCapability === true}
+                reviewRequests={workspace.reviewRequests ?? []} />}
+              {item.snapshot?.purpose !== 'query' && workspace.taskWorkspaceBindingCapability === true && <TaskWorkspaceBindingPanel
+                key={`workspace-${item.id}`} adapter={adapter} handoffId={item.id} handoffs={relatedHandoffs} formatDate={formatDate}
+                onViewHandoff={task => viewOverviewHandoff(task, { preserveSameCardDraft: true })}
+                onBindingChanged={() => setWorkspaceBindingVersions((old) => ({ ...old, [item.id]: (old[item.id] ?? 0) + 1 }))} />}
+              {item.snapshot?.purpose !== 'query' && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function' && <ExecutionPlatformPreflightPanel adapter={adapter} handoff={item}
+                refreshKey={JSON.stringify([
+                  (workspace.executionPermissionRequests ?? []).filter((request) => request.handoffId === item.id),
+                  nativeAuthorization, managedSessionMode, item.execution?.requestId, item.execution?.sessionId, item.execution?.status, item.execution?.osRunnerBound,
+                ])}
+                onPreflight={(value) => setExecutionPreflights((old) => ({ ...old, [item.id]: value }))} />}
+              {item.snapshot?.purpose !== 'query' && typeof adapter.getTaskDelegationBudget === 'function' && <TaskDelegationBudgetPanel adapter={adapter} handoff={item} />}
+              <AgentSessionUsageDetails handoff={item} usages={workspace.agentSessionUsages ?? []} />
+              {item.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function' && <DouyinHandoffEvidence key={item.id} adapter={adapter} handoffId={item.id} />}
+              {item.snapshot?.purpose !== 'query' && workspace.archiveMaintenanceCapability === true && typeof adapter.listArchiveMaintenanceProposals === 'function' && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
+              {item.snapshot?.purpose !== 'query' && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}
+              {item.snapshot.card && <><p><b>冻结指标：</b></p>
+                {item.snapshot.card.metrics.length ? item.snapshot.card.metrics.map((metric) => <p key={metric.id} className="snapshot-metric">{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</p>) : <p>无指标记录</p>}</>}
+              <small>冻结于 {formatDate(item.snapshot.capturedAt)}；之后编辑卡片不会改此交办。</small>
+              {item.execution?.sessionId && <p><b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成会话' : item.execution.sessionKind === 'local-text' ? '本机文本会话' : item.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话'}：</b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成试点，不连接 DSH' : <code>{item.execution.sessionId}</code>}</p>}
+              {(() => {
+                const result = completedResultForHandoff(item);
+                if (!result) return null;
+                return <div className="execution-result"><p><b>执行结果：</b>{result.summary || '已完成'}</p>
+                  {result.metrics.length === 0 ? <p>本次没有回写指标</p> : result.metrics.map((metric) => <p key={metric.id}>{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未返回统计期间'}</p>)}
+                </div>;
+              })()}
+              {item.snapshot?.purpose === 'query' && item.snapshot.queryThread && (() => {
+                const threadTurns = taskHistory.filter((turn) => turn.cardId === item.cardId
+                  && turn.snapshot?.queryThread?.threadId === item.snapshot.queryThread.threadId)
+                  .sort((left, right) => left.snapshot.queryThread.turnNumber - right.snapshot.queryThread.turnNumber);
+                if (threadTurns.at(-1)?.id !== item.id) return null;
+                const authorization = (workspace.nativeTextAuthorizations ?? []).find((value) => value.handoffId === item.id);
+                return <QueryConversationPanel handoff={item} turns={threadTurns} authorization={authorization}
+                  busy={busy || preview} onSubmit={(question) => createQueryFollowup(item, question)} />;
+              })()}
+              {item.snapshot?.purpose === 'query' ? <p className="execution-isolation-note">{item.snapshot.card ? '直接回答只使用这张卡片的冻结说明与指标，以及下方另行明确授权的档案片段；' : '无卡查询只使用本问题及冻结岗位配置，不读卡片、指标或档案；'}不会写入指标、派发子任务或调用业务工具。撤回授权只阻止后续请求，不会撤销已发生的动作。</p>
+                : <ExecutionPermissionPanel handoff={item} requests={workspace.executionPermissionRequests ?? []} preflight={executionPreflights[item.id] ?? null} busy={busy} formatDate={formatDate}
+                  onSubmit={createExecutionPermissionRequest} onChooseRoot={chooseExecutionProjectRoot} onPreviewApproval={previewExecutionPermissionApproval} onApprove={approveExecutionPermissionRequest}
+                  onRevoke={revokeExecutionPermissionGrant} onRefreshRequest={refreshExecutionPermissionRequest} onDraftDirtyChange={(dirty) => updateExecutionPermissionDraftDirty(item.id, dirty)} />}
+              {<OsActionProposalPanel adapter={adapter} handoff={item} proposals={workspace.osActionProposals ?? []}
+                executionPermissionRequests={workspace.executionPermissionRequests ?? []}
+                handoffs={relatedHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
+                onStart={(handoffId) => executeHandoff(handoffId, '已启动Owner批准的独立本机动作')}
+                onRevoke={revokeOsActionProposal} />}
+              {!osActionProposalFor(item) && typeof adapter.getNativeTextAuthorization === 'function' && <NativeTextAuthorizationPanel
+                adapter={adapter} handoff={item} authorization={nativeAuthorization}
+                busy={busy} formatDate={formatDate} onUpdated={(authorization) => setWorkspace((old) => ({ ...old,
+                  nativeTextAuthorizations: (old.nativeTextAuthorizations ?? []).filter((value) => value.handoffId !== item.id).concat(authorization ? [authorization] : []) }))}
+                onIssuedAndAnswer={item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'
+                  ? () => executeHandoff(item.id, '直接回答请求已启动') : undefined}
+                canIssueAndAnswer={workspace.nativeTextExecutionReadiness?.ready === true} />}
+              {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item}
+                authorization={nativeAuthorization} refreshVersion={choiceRefreshVersion}
+                busy={busy} formatDate={formatDate} onChoiceUpdated={(handoffId, mode) => setManagedSessionChoices((old) => {
+                  const previous = old[handoffId];
+                  if (previous?.refreshOnOpen || (previous?.refreshVersion ?? 0) !== choiceRefreshVersion
+                    || (previous?.binding === binding && previous.mode === mode)) return old;
+                  return { ...old, [handoffId]: { binding, mode, refreshVersion: choiceRefreshVersion } };
+                })} />}
+              {!osActionProposalFor(item) && workspace.taskContinuationCapability === true
+                && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
+                && typeof adapter.inspectTaskContinuation === 'function' && <TaskContinuationPanel
+                adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
+                busy={busy} onRefresh={() => refreshHandoff(item.id)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
+                  updateHandoffNativeTextAuthorization(old, item.id, value))} />}
+              {item.snapshot?.purpose !== 'query' && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onDecide={decideReviewRequest} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)} />}
+              {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
+                adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
+              {item.snapshot?.purpose !== 'query' && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
+              {(() => {
+                const failure = failedExecutionDetails(item);
+                if (!failure) return null;
+                return <div className="execution-error"><p><b>{failure.status === 'failed' ? '历史执行失败：' : '执行中断：'}</b>{failure.error || '未提供错误说明'}</p>
+                  {failure.reason && <p>原因：{failure.reason}</p>}
+                  {failure.code && <p>错误代码：<code>{failure.code}</code></p>}
+                  {failure.retries && <p>模型请求重试：{failure.retries}</p>}
+                  <small>{failure.status === 'failed' ? '失败记录仅供查看；工作台未自动重试。' : '此记录可刷新执行状态。'}</small>
+                </div>;
+              })()}
+              {isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id && authorization.status === 'active') ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id) ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
+              {startUnconfirmed && item.execution?.status === 'pending' && <div>
+                <p role="status">启动结果待核对。请先读取当前任务状态。</p>
+                <button className="button" disabled={busy} type="button" onClick={() => checkNativeHandoffStart(item)}>核对启动状态</button>
+              </div>}
+              {item.snapshot?.purpose !== 'query' && item.execution?.status === 'pending' && !preview && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item) && !osActionProposalFor(item)
+                && (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id && authorization.status === 'active')
+                && <button className="button button-primary" disabled={busy || startUnconfirmed || !nativeAuthorization?.provider || !nativeAuthorization?.model
+                  || workspace.nativeTextExecutionReadiness?.ready !== true || !['new','reuse'].includes(managedSessionMode)} onClick={() => startNativeHandoff(item)} type="button">启动受控 DSH 任务</button>}
+              {['pending', 'queued'].includes(item.execution?.status) && <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>}
+              {item.execution?.status === 'queued_paused' && <div className="queue-actions">
+                <p className="execution-isolation-note">{item.execution.queue?.pauseReason ?? '排队已暂停'}。可撤回未启动任务。</p>
+                <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>
+              </div>}
+              {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && typeof adapter.refreshHandoff === 'function'
+                && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">只读刷新查询状态</button>}
+              {['starting', 'running', 'interrupted'].includes(item.execution?.status) && adapter.sharedBridge !== true && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">{preview ? '预览不连接 DSH，不能刷新执行状态' : '只读追读既有 Session'}</button>}
+              <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>
+            </div>;
+            })())}
+          </details>)}
+            {firstHiddenHistoryIndex >= 0 && <button className="button" type="button" onClick={loadMoreHandoffHistory}>
+              加载更多交办记录（剩余 {selectedHandoffs.length - visibleHistory.length} 条）
+            </button>}
+          </div>
+      </section>}
+      </aside>}
+    </div>
+    {!needsFullWorkspace && archivedHandoff && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === archivedHandoff.id)
+      && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情">
+      <div className="section-title"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{archivedHandoff.goal}</h2></div><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
+      <p className="status-pill">{executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
+      <div className="handoff-snapshot">
+        <p><b>原卡片：</b>{archivedHandoff.snapshot?.card?.title ?? '卡片已删除'} · {archivedHandoff.snapshot?.card?.projectName || '未归属项目'}</p>
+        <p><b>冻结 Agent：</b>{archivedHandoff.snapshot?.agent?.name ?? '未知'}</p>
+        <p><b>资料说明：</b>{archivedHandoff.snapshot?.card?.description || '无'}</p>
+        <p><b>冻结指标：</b></p>
+        {(archivedHandoff.snapshot?.card?.metrics ?? []).length ? archivedHandoff.snapshot.card.metrics.map((metric) => <p key={metric.id} className="snapshot-metric">{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未标期间'}</p>) : <p>无指标记录</p>}
+        <small>冻结于 {formatDate(archivedHandoff.snapshot?.capturedAt)}；此处只读保留原始任务快照。</small>
+        {preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={archivedHandoff} archived busy={busy} />}
+      </div>
+      {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={archivedHandoff.id} adapter={adapter} handoffId={archivedHandoff.id}
+        requestId={archivedHandoff.execution?.requestId} sessionId={archivedHandoff.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
+        onOpenArchive={openArchiveSource} onTaskRead={setArchivedHandoff} />}
+      {archivedHandoff.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function'
+        && <DouyinHandoffEvidence key={archivedHandoff.id} adapter={adapter} handoffId={archivedHandoff.id} />}
+      {completedResultForHandoff(archivedHandoff)?.summary && <p><b>执行结果：</b>{completedResultForHandoff(archivedHandoff).summary}</p>}
+      {failedExecutionDetails(archivedHandoff)?.error && <p className="execution-error"><b>历史执行信息：</b>{failedExecutionDetails(archivedHandoff).error}</p>}
+    </section>}
+  </main>;
+}
+
+function goalWorkflowPlanErrorMessage(reason) {
+  const message = messageOf(reason);
+  if (message.includes('invalid-goal-workflow-acceptance-scenarios')) return '请为每条不同的验收标准填写输入、操作和预期结果。修改验收标准后，请重新核对对应场景。';
+  if (message.includes('duplicate-required-file-path')) return '必交文件路径不能重复。';
+  if (message.includes('invalid-required-files')) return '每步最多填写 20 个必交文件路径。';
+  if (message.includes('invalid-required-file-path')) return '必交文件须是当前工作区内的相对路径，长度不超过 240 个字符；请移除盘符、上级目录或系统不支持的路径片段。';
+  return message;
+}
+
+function TeamWorkflowDetails({ workflow, onOpenStaffingProposal }) {
+  return <details className="team-workflow-details"><summary>团队交接与验收：{workflow.title}</summary><p><b>输入：</b>{workflow.input}</p><p><b>交付：</b>{workflow.output}</p><p><b>验收：</b>{workflow.acceptance}</p>
+    {workflow.staffing?.length > 0 && <><h5>岗位与现有候选</h5><ul>{workflow.staffing.map(role => <li key={role.key}>
+      <b>{role.roleLabel}</b> · {role.candidates.length ? role.candidates.map(candidate => `${candidate.name}${candidate.status === 'enabled' ? '' : '（当前不可用）'}`).join('、') : '暂无匹配成员'}
+      <div><small>{role.permissionNote}</small></div>
+    </li>)}</ul><small>任务分工在目标工作流中选择。</small>
+      {onOpenStaffingProposal && workflow.staffing.some((role) => role.candidates.length === 0) && <div>
+        <button className="button" type="button" onClick={onOpenStaffingProposal}>查看本项目补岗建议</button>
+      </div>}</>}
+  </details>;
+}
+
+function ExecutionPlatformPreflightPanel({ adapter, handoff, refreshKey, onPreflight }) {
+  const [preflight, setPreflight] = useState(null);
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setPreflight(null); setError(''); onPreflight?.(null);
+    adapter.getExecutionPlatformPreflight({ handoffId: handoff.id })
+      .then((value) => {
+        if (value?.handoffId !== handoff.id) throw new Error('execution-platform-preflight-task-mismatch');
+        if (active) { setPreflight(value); onPreflight?.(value); }
+      })
+      .catch((reason) => { if (active) setError(messageOf(reason)); });
+    return () => { active = false; };
+  }, [adapter, handoff.id, refreshKey, refresh]);
+  const osReceipt = preflight?.osExecutionReceipt;
+  const visiblePreflight = osReceipt && (handoff.execution?.osRunnerBound !== true || osReceipt.handoffId !== handoff.id || osReceipt.requestId !== handoff.execution?.requestId
+    || osReceipt.sessionId !== handoff.execution?.sessionId) ? { ...preflight, osExecutionReceipt: null } : preflight;
+  return <details id={`task-diagnostic-platform-${handoff.id}`} className="team-workflow-details">
+    <summary>文件工具与执行隔离</summary>
+    {error ? <p role="status">预查暂未读回。 <code>{error}</code></p>
+      : visiblePreflight ? <ExecutionPlatformEvidence preflight={visiblePreflight} /> : <p role="status">正在读取当前任务的能力证据…</p>}
+    <button className="button" type="button" disabled={!preflight && !error} onClick={() => setRefresh((value) => value + 1)}>重读预查</button>
+  </details>;
+}
+
+const executionPreflightLabels = {
+  verified: '已核验', unsupported: '当前未核验支持', blocked: '阻塞', unknown: '未核验',
+  'not-evaluated': '未检查', 'not-requested': '未申请', 'not-required': '无需额外隔离',
+  'not-required-for-local-text': '本机文本入口无需额外隔离',
+  authorized: '授权已核验', 'not-authorized': '未签发授权', active: '授权有效', expired: '授权已过期',
+  revoked: '授权已撤销', exhausted: '额度已用完', changed: '绑定已变化', 'reserved-not-executable': '预留任务待激活',
+  ready: 'Host 已就绪', 'not-ready': 'Host 未就绪', 'not-applicable': '不适用',
+  needs_approval: '待审批', approved: '已批准', 'partially-approved': '部分批准', required: '需要系统隔离',
+  'review-required': '需复核', 'application-constrained': '应用内约束', 'not-verified': '未核验',
+  'prepared-unverified': '已准备计划，主机证据待核对',
+};
+const nativeFilePreflightLabels = {
+  'unavailable-for-task': '此任务类型或岗位没有此入口',
+  'native-authorization-required': '先核对 Native 文本授权',
+  'file-authorization-required': '当前授权未包含项目文件操作',
+  'workspace-selection-required': '请选择任务工作区与权限预设',
+  'workspace-binding-changed': '工作区、预设或授权已变化，需核对绑定',
+  'workspace-binding-recorded': '已登记预设，当前环境待核对',
+  'workspace-selection-matched': '当前工作区与权限预设匹配',
+};
+
+export function ExecutionPlatformEvidence({ preflight }) {
+  const { hostOs, appRoute, isolation, taskScope, additionalActions, currentIsolationBackend, osExecutionReceipt } = preflight;
+  const platform = ({ win32: 'Windows', darwin: 'macOS', linux: 'Linux' })[hostOs?.platform] ?? '未知平台';
+  const label = (status) => executionPreflightLabels[status] ?? '状态待核对';
+  const capability = { project_files: '项目文件边界', terminal: '终端命令边界', network: '网络边界' };
+  const observation = (cap) => taskScope?.boundCapabilities && !taskScope.boundCapabilities.includes(cap) ? '其他申请待核对'
+    : preflight.missingCapabilities?.includes(cap) ? '证据未覆盖'
+    : isolation?.verifiedCapabilities?.includes(cap) ? '本任务范围有隔离证据'
+      : isolation?.environmentCapabilities?.includes(cap) ? '主机验证记录覆盖，当前任务待核验' : '待核验';
+  const reason = ({
+    'readonly-execution-scope-inspector-unavailable': '任务范围核对入口尚不可用',
+    'execution-scope-proof-unavailable': '任务范围证明尚不可用', 'trusted-execution-proof-required': '权限或任务范围尚未核验',
+    'scoped-runner-unavailable': '受控执行入口不可用', 'permission-tool-capability-unknown': '任务要求的能力不在当前实现范围',
+    'os-prepared-plan-invalid': '登记计划与当前权限不匹配', 'host-os-validation-required': '当前主机的隔离证据待核对',
+    'os-isolation-backend-unverified': '操作系统隔离后端尚未核实', 'os-isolation-evidence-unavailable': '无法取得系统隔离证明',
+    'os-isolation-evidence-mismatch': '系统隔离证明与任务或权限不匹配', 'os-isolation-component-missing': '所需隔离组件缺失',
+    'os-isolation-minimum-version-unknown': '隔离组件版本尚未核实', 'os-isolation-capability-missing': '隔离后端未覆盖所需能力',
+    'host-os-unsupported': '当前系统尚不支持该执行范围',
+  })[preflight.reason] ?? '预查条件尚未满足';
+  return <>
+    <p><b>当前主机</b> · {platform}{hostOs?.architecture && ` ${hostOs.architecture}`}。基础工作台可读取，系统兼容性需按实机证据核对。</p>
+    {appRoute && <p><b>DSH 文本执行</b> · {label(appRoute.authorization)} · {label(appRoute.readiness)}</p>}
+    {appRoute?.fileTools && <p><b>任务工作区文件</b> · {nativeFilePreflightLabels[appRoute.fileTools.status] ?? '待核对'}
+      {appRoute.fileTools.operations?.length > 0 && ` · 已登记操作 ${appRoute.fileTools.operations.map((operation) => ({ read: '读取', write: '写入', edit: '编辑' })[operation]).join('、')}`}。应用内约束会逐次检查任务和目标路径。</p>}
+    {additionalActions && <p><b>额外动作</b> · 审批 {label(additionalActions.approval)} · 隔离 {label(additionalActions.isolation)}</p>}
+    {taskScope?.requiredCapabilities?.length > 0 && <ul>{taskScope.requiredCapabilities.map((cap) =>
+      <li key={cap}>{capability[cap] ?? cap} · {observation(cap)}</li>)}</ul>}
+    {isolation?.environmentReadiness === 'verified' && <p>当前主机证据已核对。具体执行仍以本任务回执为准。</p>}
+    {isolation?.cancellation === 'host-validation-record' && <p>主机验证记录包含进程取消场景。</p>}
+    {osExecutionReceipt && <p><b>当前请求的本机回执</b> · {({
+      completed: '已完成', failed: '已失败', timed_out: '已记录超时', cancelled: '已记录取消',
+      unknown: '执行结果未知', unrecorded: '尚无回执',
+    })[osExecutionReceipt.status] ?? '待核对'}{osExecutionReceipt.createdAt && ` · ${formatDate(osExecutionReceipt.createdAt)}`}。资源回收仍待独立证据。</p>}
+    {preflight.reason && <p><b>待处理</b> · {reason}</p>}
+    <details><summary>平台与证据详情</summary>
+      <p>基础工作台随 DSH 运行。Windows、macOS 和 Linux 的最低版本需按各平台实机核对。</p>
+      {currentIsolationBackend?.kind === 'mxc-candidate'
+        && <p>此版本的固定 MXC 入口面向 Windows x64。{currentIsolationBackend.matchesHost === false
+          ? '当前主机与该入口的平台或架构不匹配。' : '实际适用性由当前任务的验证证据决定。'}</p>}
+      {taskScope?.permissionRequestId && <p>权限请求 <code>{taskScope.permissionRequestId}</code> · 执行器 {taskScope.runnerId}</p>}
+      {additionalActions?.pendingPermissionRequestIds?.length > 0 && <p>其他待核对范围 {additionalActions.pendingPermissionRequestIds.join('、')}</p>}
+      {isolation?.backendId && <p>隔离后端 {isolation.backendId} · 版本 {isolation.backendVersion ?? '未核对'}</p>}
+      {isolation?.minimumVersion && <p>最低版本 {isolation.minimumVersion}</p>}
+      {isolation?.expiresAt && <p>证据有效至 {formatDate(isolation.expiresAt)}</p>}
+      {isolation?.evidenceRef && <p>证据来源 <code>{isolation.evidenceRef}</code></p>}
+      {preflight.reason && <code>{preflight.reason}</code>}
+    </details>
+  </>;
+}
+
+export function TaskDelegationBudgetPanel({ adapter, handoff }) {
+  const execution = handoff.execution;
+  const modelSelection = JSON.stringify(execution?.modelSelection);
+  const scope = useMemo(() => ({ adapter, handoffId: handoff.id }), [
+    adapter, handoff.id, handoff.agentId, execution?.status, execution?.sessionId, execution?.requestId, modelSelection,
+  ]);
+  const [read, setRead] = useState(null);
+  const [maximum, setMaximum] = useState('1');
+  const [hours, setHours] = useState('1');
+  const inFlight = useRef(null);
+  const observation = read?.scope === scope ? read : null;
+  const grant = observation?.grant;
+  const busy = !observation || observation.pending;
+  const refresh = useCallback(async (action) => {
+    if (inFlight.current?.scope === scope) return;
+    const token = { scope };
+    inFlight.current = token;
+    setRead({ scope, pending: true });
+    let error;
+    if (action) {
+      try { await action(); } catch (reason) { error = messageOf(reason); }
+    }
+    if (inFlight.current !== token) return;
+    try {
+      const value = await scope.adapter.getTaskDelegationBudget(scope.handoffId);
+      if (inFlight.current === token) setRead({ scope, grant: value ?? null, error });
+    } catch (reason) {
+      if (inFlight.current === token) setRead({ scope, error: error || messageOf(reason) });
+    } finally {
+      if (inFlight.current === token) inFlight.current = null;
+    }
+  }, [scope]);
+  useEffect(() => {
+    void refresh();
+    return () => {
+      if (inFlight.current?.scope === scope) inFlight.current = null;
+    };
+  }, [refresh, scope]);
+  const issue = () => refresh(() => adapter.issueTaskDelegationBudget({
+    handoffId: handoff.id, maxDelegations: Number(maximum), expiresAt: Date.now() + Number(hours) * 60 * 60 * 1000,
+  }));
+  const revoke = () => refresh(() => adapter.revokeTaskDelegationBudget({ handoffId: handoff.id, grantId: grant.grantId }));
+  const statusLabels = { active: '已授权', stale: '绑定已变化', expired: '已过期', revoked: '已撤回' };
+  const statusLabel = busy ? '正在核对' : grant === undefined ? '状态待核对' : grant ? statusLabels[grant.status] : '未授权';
+  return <details className="team-workflow-details">
+    <summary>本任务临时子代理额度：{statusLabel}</summary>
+    <p>默认不允许创建子代理。此额度仅限制本任务子代理次数，不授权模型费用、项目文件、终端、网络或系统隔离能力。</p>
+    {grant && <p>已用 {grant.usedDelegations}/{grant.maxDelegations} · 到期 {formatDate(grant.expiresAt)} · 签发时会话 {grant.parentSessionId} / 请求 {grant.parentRequestId}</p>}
+    {execution?.status === 'running' && <><label>最多子代理次数<input type="number" min="1" max="20" value={maximum} onChange={(event) => setMaximum(event.target.value)} disabled={busy} /></label>
+      <label>有效小时数<input type="number" min="1" max="720" value={hours} onChange={(event) => setHours(event.target.value)} disabled={busy} /></label>
+      <button className="button" type="button" onClick={issue} disabled={busy || grant === undefined || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 20 || !Number.isSafeInteger(Number(hours)) || Number(hours) < 1 || Number(hours) > 720}>授权此任务</button>
+      {grant?.status === 'active' && <button className="button" type="button" onClick={revoke} disabled={busy}>撤回</button>}
+    </>}
+    {!busy && grant === undefined && <button className="button" type="button" onClick={() => refresh()}>重新读取额度</button>}
+    {observation?.error && <p role="alert">额度状态操作失败：{observation.error}</p>}
+    <small>同一任务由同一员工使用原模型继续时，剩余额度可沿用。每次委派仍须匹配当前会话和请求，并通过隔离与模型授权校验。</small>
+  </details>;
+}
+
+function AgentSessionUsageDetails({ handoff, usages }) {
+  const items = handoff.agentSessionUsage === undefined ? usages.filter((item) => item.taskId === handoff.id)
+    : handoff.agentSessionUsage ? [handoff.agentSessionUsage] : [];
+  if (!items.length) return null;
+  return <details className="team-workflow-details">
+    <summary>本任务当前会话记录（{items.length}）</summary>
+    {items.map((item) => <p key={`${item.sessionId}:${item.requestId}`}>
+      {item.employeeId} · {item.sessionId} · {item.sessionStatus === 'created' ? '已创建会话' : '仅分配ID，创建未确认'} · {item.status} · 请求 {item.requestId}
+      {item.modelSelection ? ` · ${item.modelSelection.source === 'dsh-default' ? 'DSH 默认模型' : 'Agent 覆盖'}${item.modelSelection.selection ? `：${item.modelSelection.selection.provider}/${item.modelSelection.selection.model}` : ''}` : ' · 模型选择未记录'}
+    </p>)}
+    <small>只展示当前可核对的任务绑定，不代表完整会话历史；不包含提示词、结果或档案正文。</small>
+  </details>;
+}
+
+function LocalTextExecutionPanel({ adapter, handoff, busy, onAction }) {
+  const [opened, setOpened] = useState(false);
+  const [info, setInfo] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [confirmed, setConfirmed] = useState(false);
+  const [error, setError] = useState('');
+  const [requestNonce, setRequestNonce] = useState(0);
+  const sequence = useRef(0);
+  useEffect(() => {
+    if (!opened) return undefined;
+    const request = ++sequence.current;
+    setLoading(true); setInfo(null); setError(''); setConfirmed(false);
+    adapter.getLocalTextExecutionInfo(handoff.id).then((value) => {
+      if (request === sequence.current) setInfo(value ?? null);
+    }).catch((reason) => {
+      if (request === sequence.current) setError(messageOf(reason));
+    }).finally(() => { if (request === sequence.current) setLoading(false); });
+    return () => { if (request === sequence.current) sequence.current += 1; };
+  }, [adapter, handoff.id, opened, requestNonce]);
+  const terminal = ['completed', 'failed', 'cancelled'].includes(handoff.execution?.status);
+  const act = async (method, input, success) => {
+    setError('');
+    const result = await onAction(method, input, success);
+    if (result.ok) {
+      setConfirmed(false);
+      setRequestNonce((old) => old + 1);
+    } else {
+      setError('操作未成功；请查看工作台提示。复核状态已重置，执行信息将重新读取。');
+      setConfirmed(false);
+      setRequestNonce((old) => old + 1);
+    }
+  };
+  return <details className="team-workflow-details local-text-execution" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) setOpened(true); }}>
+    <summary>本机文本模型执行</summary>
+    {loading ? <p role="status">正在读取本机模型能力…</p> : error && !info ? <p role="alert">读取模型能力失败：{error}</p> : <>
+      <p>本机文本模型会收到下方列出的任务文本和 Agent 指令；它没有工具或档案访问能力。</p>
+      {info?.modelId && <p>模型：{info.providerId ?? '本机文本模型'} · {info.modelId}{info.available !== true ? '（当前不可用，历史记录保留原模型）' : ''}</p>}
+      {info?.available !== true && <p className="execution-isolation-note">本机文本模型当前不可用。{info?.configError ? '请检查本机模型配置后再试。' : ''}</p>}
+      {info?.held === true && <p className="execution-isolation-note">此任务执行类型为“{({ archive_read: '读取档案', file_write: '写入文件', external_send: '外部发送', publish: '发布', terminal: '终端命令', spend: '资金操作', change_permissions: '修改权限', change_direction: '变更方向' })[info.executionKind] ?? info.executionKind}”；当前流程将其保留待办，尚未发送或执行。</p>}
+      <p><b>任务状态：</b>{executionStatusText(handoff.execution?.status, handoff)}</p>
+      {completedResultForHandoff(handoff)?.summary && <div className="execution-result"><p><b>文本结果：</b>{completedResultForHandoff(handoff).summary}</p></div>}
+      {info?.available === true && info.eligible === true && info.started !== true && <>
+        <label>将要发送的冻结任务文本<textarea aria-label="待发送的冻结任务文本" readOnly rows={3} value={handoff.goal} /></label>
+        {info.instructions && <label>将要发送的 Agent 当前保存指令<textarea aria-label="待发送的 Agent 指令" readOnly rows={5} value={info.instructions} /></label>}
+        <label><input type="checkbox" disabled={busy} checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />我已检查并确认将冻结任务文本{info.instructions ? '和 Agent 指令' : ''}发送给模型 {info.modelId}</label>
+        <button className="button button-primary" type="button" disabled={busy || !confirmed} onClick={() => act('startLocalTextExecution', { handoffId: handoff.id, reviewedText: handoff.goal, reviewedModelId: info.modelId, ...(info.reviewedInstructionsHash ? { reviewedInstructionsHash: info.reviewedInstructionsHash } : {}) }, '已提交本机文本执行请求')}>开始本机文本执行</button>
+      </>}
+      {info?.started === true && !terminal && <button className="button" type="button" disabled={busy} onClick={() => act('refreshLocalTextExecution', { handoffId: handoff.id }, '本机文本执行状态已刷新')}>刷新执行状态</button>}
+      {info?.available === true && info.eligible !== true && info.started !== true && <p className="note">此任务当前不符合本机执行条件，未发送请求。</p>}
+    </>}
+    {error && info && <p role="alert">{error}</p>}
+  </details>;
+}
+
+function formatExecutionStatus(status, handoff) {
+  if (isUnstartedHandoffExecution(handoff)) return ({ pending: '待启动', queued: '排队中', queued_paused: '排队已暂停' })[status] ?? '待启动';
+  if (handoff?.execution?.slotParkStatus === 'parked-awaiting-governance' || handoff?.execution?.slotPark?.status === 'parked') return '已让出执行槽，等待档案治理';
+  if (status === 'interrupted') return '中断，状态待核实';
+  return ({ pending: '待手动执行', queued: '排队等待', queued_paused: '排队已暂停', cancelled: '已撤回', starting: '创建会话中', running: '执行中', completed: '已完成', failed: '失败', interrupted: '中断，可刷新' })[status] ?? status;
+}
+
+function mergeReviewRequest(records, saved) {
+  return [...records.filter((item) => item.id !== saved.id && !(item.handoffId === saved.handoffId && item.sessionId === saved.sessionId && item.resultDigest === saved.resultDigest)), saved];
+}
+
+function mergeTaskHistoryRecords(records, readback, taskId) {
+  return [...records.filter(record => record.handoffId !== taskId), ...readback]
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+}
+
+const NATIVE_START_PRECHECK_FAILURES = new Set([
+  'manual-workflow-file-executor-workspace-required', 'manual-workflow-file-review-workspace-required',
+  'manual-workflow-file-review-source-unavailable', 'manual-workflow-file-review-report-changed',
+  'native-retry-new-session-choice-required', 'native-text-host-controls-not-ready', 'workbench-update-maintenance-active',
+]);
+
+function matchesQueueTask(source, latest) {
+  if (!latest || latest.id !== source.id || latest.requestId !== source.requestId
+    || latest.cardId !== source.cardId || latest.agentId !== source.agentId || !latest.snapshot?.agent) return false;
+  const execution = latest.execution;
+  if (execution?.status === 'pending') return !execution.queue && isUnstartedHandoffExecution(latest);
+  return ['queued', 'queued_paused', 'starting', 'running', 'interrupted', 'completed', 'failed', 'cancelled'].includes(execution?.status);
+}
+
+function mergeHandoff(records, saved) {
+  return records.some((item) => item.id === saved.id)
+    ? records.map((item) => item.id === saved.id ? saved : item)
+    : [saved, ...records];
+}
+
+function mergeHandoffLists(records, latest) {
+  const merged = new Map(latest.map((item) => [item.id, item]));
+  for (const item of records) if (!merged.has(item.id)) merged.set(item.id, item);
+  return [...merged.values()];
+}
+
+function mergeTopicCandidates(records, saved) {
+  const merged = new Map(records.map((item) => [item.id, item]));
+  for (const item of saved) merged.set(item.id, item);
+  return [...merged.values()].sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+}
+
+function mergeModelTrialPreparations(records, saved) {
+  const byId = new Map(records.map((item) => [item.id, item]));
+  for (const item of saved) byId.set(item.id, item);
+  return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}

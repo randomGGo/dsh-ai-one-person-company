@@ -1,0 +1,67 @@
+{
+  "name": "@local/dsh-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "在 DSH 中管理项目卡片、Agent 与任务，支持任务排队、执行状态追踪和结果回写。",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./client": "./dist/client.bundle.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": ["dist/*", "cordis.patch.yml", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "locale/*.json"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-renderer"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-ui-layout": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-ui-sidebar": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-api-remotes": "0.2.2-rc.5",
+    "yauzl": "2.10.0",
+    "react": "^18.2.0",
+    "zod": "4.6.6",
+    "playwright-core": "^1.56.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": { "optional": true },
+    "@deepseek-ai/dsh-home-paths": { "optional": true },
+    "@deepseek-ai/dsh-api-session-controller": { "optional": true },
+    "@deepseek-ai/dsh-agent": { "optional": true },
+    "@deepseek-ai/dsh-llm": { "optional": true },
+    "@deepseek-ai/dsh-tools": { "optional": true },
+    "@deepseek-ai/dsh-typert-protocol": { "optional": true },
+    "@deepseek-ai/dsh-client-ui-layout": { "optional": true },
+    "@deepseek-ai/dsh-client-ui-sidebar": { "optional": true },
+    "@deepseek-ai/dsh-client-ui-renderer": { "optional": true },
+    "@deepseek-ai/dsh-api-remotes": { "optional": true },
+    "yauzl": { "optional": true },
+    "react": { "optional": true },
+    "zod": { "optional": true },
+    "playwright-core": { "optional": true }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "preview": "vite --config vite.config.mjs --host 127.0.0.1",
+    "check": "node scripts/check.mjs",
+    "test": "node scripts/test.mjs",
+    "test:release-provenance": "node scripts/test-release-provenance.mjs"
+  }
+}

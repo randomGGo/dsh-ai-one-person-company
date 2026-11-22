@@ -1,0 +1,522 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { buildTaskReviewEvidenceDraft, deliveryAcceptanceId } from './task-review-evidence.mjs';
+import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
+import { WorkflowLocalTestEvidence, WorkflowRunReproduction } from './WorkflowRunReproduction.jsx';
+import { workflowRunChecks } from '../shared/workflow-run-reproduction.mjs';
+
+const statusLabel = {
+  pending_review: '待独立复核',
+  pending_user: '待用户决策',
+  accepted: '已接受',
+  rejected: '已驳回',
+  stale: '历史凭证（成果已变化）',
+};
+
+const artifactReasonLabel = {
+  'unsafe-path': '路径含不安全的 Windows 别名字符，未读取',
+  'path-or-reparse-point': '路径或重解析点，未读取',
+  'file-too-large': '文件过大，未读取',
+  'binary-file': '二进制文件，未读取',
+  'binary-diff': '二进制差异，未展示',
+  'path-changed': '读取期间路径发生变化',
+  'file-changed-during-read': '读取期间文件内容发生变化',
+  'git-index-changed-during-read': '读取期间暂存区发生变化，请重新查看',
+  'git-diff-unavailable': '差异无法安全读取',
+  'not-a-file': '不是普通文件，未读取',
+  'configured-filter-not-supported': '仓库配置了内容过滤器，本次未读取文件或生成差异',
+  'workspace-binding-missing': '执行任务未登记独立 Git 工作区。可在该任务的「代码工作区与修改范围」核对登记。',
+  'workspace-binding-not-verified': '当前任务工作区绑定无法核验',
+  'workspace-binding-changed': '当前任务工作区绑定已变化，请重新核验',
+  'workspace-binding-unavailable': '当前任务工作区不可用',
+  'workspace-binding-changed-during-read': '读取期间工作区绑定发生变化',
+  'workflow-delivery-file-binding-changed': '交付轮次、结果或文件关联已变化，请刷新任务后重新预览',
+  'file-outside-workspace-scope': '文件未在任务绑定的工作区范围内',
+  'file-not-in-observed-changes': '当前绑定范围内没有观测到此路径的改动',
+  'file-not-in-workspace-evidence': '未在绑定仓库中找到该文件',
+  'registered-test-evidence-digest-mismatch': '当前本地报告与登记指纹不一致，请查回原始报告',
+  'git-inspection-failed': 'Git 只读检查失败',
+  'inspection-failed': '文件与差异检查失败',
+};
+
+function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acceptedDigest, reproduction, onObservation, disabled }) {
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(null);
+  const preview = async () => {
+    setLoading(true);
+    setResult(null);
+    onObservation?.(file, null);
+    try {
+      const observation = await onPreview(file);
+      setResult(observation);
+      if (observation.status === 'verified' && observation.file?.status === 'verified' && observation.file.digest && observation.version) {
+        onObservation?.(file, { path: file, digest: observation.file.digest, revision: observation.version.revision });
+      }
+    }
+    catch { setResult({ status: 'unavailable', reason: 'inspection-failed' }); }
+    finally { setLoading(false); }
+  };
+  const observed = result?.file;
+  const digestMismatch = registeredLogDigest && observed?.status === 'verified' && observed.digest !== registeredLogDigest;
+  const reason = digestMismatch ? 'registered-test-evidence-digest-mismatch' : observed?.reason ?? result?.reason;
+  return <div className="workflow-file-preview" aria-busy={loading}>
+    <button type="button" className="button" aria-label={`${label}：${file}`} disabled={disabled || loading} onClick={preview}>{loading ? '正在读取工作区文件…' : label}</button>
+    {!digestMismatch && ['verified', 'deleted'].includes(observed?.status) ? <>
+      {result.version && <p>绑定版本 {result.version.revision} · {result.version.branch} · 基线 <code>{result.version.baseCommit}</code> · 登记提交 <code>{result.version.currentCommit}</code></p>}
+      <ArtifactChangeSummary artifact={observed} />
+      {observed.digest && <p>本次读取的文件指纹 <code>{observed.digest}</code></p>}
+      {registeredLogDigest && observed.digest && <p role="status">当前日志与登记指纹一致。</p>}
+      {acceptedDigest && observed.digest && <p role="status">{acceptedDigest === observed.digest
+        ? '本次预览与终验时的文件指纹一致。'
+        : <>本次预览与终验时的文件指纹不同。终验指纹 <code>{acceptedDigest}</code></>}</p>}
+      {Object.hasOwn(observed, 'localTestEvidence') && registeredLogDigest === observed.digest &&
+        <WorkflowLocalTestEvidence report={observed.localTestEvidence} reproduction={reproduction} />}
+      {observed.preview != null && <pre tabIndex={0} aria-label={`文件内容：${file}`}>{observed.preview}</pre>}
+      {observed.previewTruncated && <p>这里只显示文件开头，指纹对应完整文件。</p>}
+      {observed.status === 'deleted' && <p role="status">文件当前不存在。</p>}
+      <ArtifactDiff artifact={observed} />
+    </> : result && <p role="status">{artifactReasonLabel[reason] ?? '当前无法预览该文件。'}</p>}
+  </div>;
+}
+
+function ArtifactChangeSummary({ artifact }) {
+  const { impact } = artifact;
+  if (!impact) return null;
+  const label = ({ added: '新增文件', modified: '修改文件', deleted: '文件已缺失', untracked: '未跟踪文件', unchanged: '未观测到差异' })[impact.kind];
+  const unstaged = impact.unstaged === undefined ? (impact.workingTree ? ' · 含工作区变动' : '') : (impact.unstaged ? ' · 含未暂存变动' : '');
+  return <p>单文件影响 · {label}{impact.committed && ' · 含已提交差异'}{impact.staged && ' · 含已暂存差异'}
+    {unstaged}
+    {impact.bindingChange === 'present' ? '。绑定时此路径已有未提交变动。'
+      : impact.workingTree && impact.bindingChange === 'unknown' ? '。绑定时此路径的变动状态未知。' : ''}</p>;
+}
+
+function ArtifactDiff({ artifact }) {
+  if (artifact.diffStatus === 'too-large') return <p>差异过大，未展示。</p>;
+  if (artifact.diffStatus === 'untracked') return <p>未跟踪文件；展示受限文件预览，不提供 Git 差异。</p>;
+  if (artifact.diffStatus === 'no-diff') return <p>绑定基线到当前工作树之间无可展示差异。</p>;
+  if (artifact.diffStatus !== 'available' || !artifact.diff) return null;
+  const committedEnd = artifact.impact?.committedTextLength;
+  const stagedLength = artifact.impact?.stagedTextLength;
+  const sections = [{ label: '文件差异', text: artifact.diff }];
+  if (Number.isSafeInteger(committedEnd)) {
+    sections[0] = { label: '基线到登记提交', text: artifact.diff.slice(0, committedEnd) };
+    if (Number.isSafeInteger(stagedLength)) {
+      const stagedEnd = committedEnd + stagedLength;
+      sections.push({ label: '登记提交到暂存区', text: artifact.diff.slice(committedEnd, stagedEnd) },
+        { label: '暂存区到工作区', text: artifact.diff.slice(stagedEnd) });
+    } else {
+      sections.push({ label: '登记提交到工作区', text: artifact.diff.slice(committedEnd) });
+    }
+  }
+  return <details><summary>查看安全差异</summary>{sections.filter(section => section.text).map(section => <div key={section.label}>
+    <b>{section.label}</b><pre tabIndex={0} aria-label={`${section.label}：${artifact.path}`}>{section.text}</pre>
+  </div>)}</details>;
+}
+
+export function WorkflowCheckScenario({ scenario }) {
+  if (!scenario) return null;
+  return <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+    <p><b>输入或前置条件</b> {scenario.input}</p>
+    <p><b>操作</b> {scenario.action}</p>
+    <p><b>预期结果</b> {scenario.expected}</p>
+  </div>;
+}
+
+function WorkflowCheckEvidence({ check, onPreviewFile }) {
+  const reference = check.runEvidence?.reference;
+  const logDigest = check.runEvidence?.logDigest;
+  return <>
+    <p>受查文件版本 {check.fileVersion ? <code>{check.fileVersion}</code> : '未登记'}</p>
+    {check.runEvidence && <p>运行状态 · {reviewCheckRunLabel(check)}</p>}
+    {check.runEvidence?.environment && <p>运行环境 · {check.runEvidence.environment}</p>}
+    <WorkflowRunReproduction value={check.runEvidence?.reproduction} />
+    {reference && <p>运行记录位置 · <code>{reference}</code></p>}
+    {reference && <p>{check.runEvidence.logDigest
+      ? <>原始运行日志登记指纹 <code>{check.runEvidence.logDigest}</code></>
+      : '原始日志指纹未登记，具体运行来源待核验。'}</p>}
+    {onPreviewFile && reference && !/^[\\/]|:/.test(reference) && /^[a-f0-9]{64}$/.test(logDigest ?? '') &&
+      <WorkflowFilePreview key={`${reference}:${logDigest}`} file={reference} registeredLogDigest={logDigest}
+        reproduction={check.runEvidence.reproduction} label="在绑定工作区预览运行记录"
+        onPreview={file => onPreviewFile(file, logDigest)} />}
+    <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>检查记录 {check.evidence}</p>
+  </>;
+}
+
+export function WorkflowReviewChecks({ review, acceptanceItems, statusText, onPreviewFile }) {
+  if (!review.checks?.length) return null;
+  return <ul className="workflow-review-results">{review.checks.map((check) => <li key={check.itemId}>
+    <details>
+      <summary><span>{check.criterion}</span>{' · '}<strong>{statusText(check.status)}</strong>{' · '}
+        <small>{check.method === 'run' && check.fileVersion ? 'Owner 登记的运行结果，待独立核验' : reviewCheckRunLabel(check)}</small>
+      </summary>
+      <WorkflowCheckScenario scenario={acceptanceItems?.find((item) => item.id === check.itemId)?.scenario} />
+      <WorkflowRoleGuideSnapshot guide={acceptanceItems?.find((item) => item.id === check.itemId)?.roleGuide} />
+      {review.resultDigest && <p>交付结果指纹 <code>{review.resultDigest}</code></p>}
+      <WorkflowCheckEvidence check={check} onPreviewFile={onPreviewFile} />
+    </details>
+  </li>)}</ul>;
+}
+
+export function WorkflowHistoricalReview({ attempt, current, acceptanceItems, statusText, onPreviewAttemptFile }) {
+  const { review, attempt: number, resultDigest } = attempt;
+  if (!review) return null;
+  const onPreviewFile = onPreviewAttemptFile && resultDigest
+    ? (file, logDigest) => onPreviewAttemptFile({ attempt: number, resultDigest, file, logDigest }) : undefined;
+  const renderChecks = entry => <WorkflowReviewChecks review={entry} acceptanceItems={acceptanceItems} statusText={statusText}
+    onPreviewFile={entry.attempt === number && entry.resultDigest === resultDigest ? onPreviewFile : undefined} />;
+  return <>
+    <p>复核：{statusText(review.decision)}{review.note && <> · {review.note}</>}</p>
+    {!current && renderChecks(review)}
+    {review.history?.map((entry, index) => <details key={index}>
+      <summary>此前复核：{statusText(entry.decision)}{entry.note && <> · {entry.note}</>}</summary>
+      {renderChecks(entry)}
+    </details>)}
+  </>;
+}
+
+export function WorkflowRoleGuideSnapshot({ guide }) {
+  if (!guide) return null;
+  return <details>
+    <summary>已保存的岗位指南 · {guide.roleLabel} v{guide.version}</summary>
+    <p>接收 {guide.input}</p><p>交付 {guide.deliverable}</p><p>审核 {guide.review}</p>
+    <p>交用户决定 {guide.escalation}</p><small>参考 {guide.source}</small>
+  </details>;
+}
+
+function reviewCheckRunLabel(check) {
+  const labels = { passed: '登记通过', failed: '登记失败', skipped: '已跳过', not_run: '未运行' };
+  const run = labels[check.runEvidence?.status];
+  if (run) return check.method === 'static' ? `静态审阅 · ${run}` : run;
+  return check.method === 'static' ? '静态审阅，运行待核验' : '运行待核验';
+}
+
+function ReworkCheckResult({ check, runCheck, attempt, statusText, onPreviewFile }) {
+  return <section aria-label={`第 ${attempt} 轮检查`}>
+    <h6>第 {attempt} 轮</h6>
+    {check ? <>
+      <p>{statusText(check.status)}</p>
+      <WorkflowCheckEvidence check={check} onPreviewFile={onPreviewFile} />
+    </> : <p>该轮没有记录这一项的结果。</p>}
+    {runCheck && runCheck !== check && <details>
+      <summary>负责人登记的运行记录</summary>
+      <WorkflowCheckEvidence check={runCheck} onPreviewFile={onPreviewFile} />
+    </details>}
+  </section>;
+}
+
+function WorkflowReworkComparison({ step, statusText, onPreviewFile, onPreviewHistoricalFile }) {
+  const prior = step.attempts?.find(attempt => attempt.attempt === step.attempt - 1);
+  const current = step.attempts?.at(-1);
+  if (!prior || prior.review?.decision !== 'rework' || current?.attempt !== step.attempt) return null;
+  const priorChecks = new Map(prior.review.checks?.map(check => [check.itemId, check]));
+  const currentChecks = new Map(current.review?.checks?.map(check => [check.itemId, check]));
+  const priorRuns = new Map(workflowRunChecks(prior.review, prior).map(check => [check.itemId, check]));
+  const currentRuns = new Map(workflowRunChecks(current.review, current).map(check => [check.itemId, check]));
+  const items = (step.acceptanceItems ?? []).filter(item => priorChecks.has(item.id) || currentChecks.has(item.id));
+  return <details>
+    <summary>对照返工前后</summary>
+    {prior.review.note && <p><b>退回原因</b> · {prior.review.note}</p>}
+    <div className="workflow-rework-comparison">
+      {[prior, current].map(attempt => <section key={attempt.attempt} aria-label={`第 ${attempt.attempt} 轮成果记录`}>
+        <h6>第 {attempt.attempt} 轮 · {attempt === prior ? '退回版本' : '返工版本'}</h6>
+        <p>{attempt.result?.summary || (attempt.result ? '已提交' : '待提交')}</p>
+        {attempt.resultDigest && <p>交付结果指纹 <code>{attempt.resultDigest}</code></p>}
+        {attempt.review ? <>
+          <p>审核 · {statusText(attempt.review.decision)}</p>
+          {attempt === current && attempt.review.note && <p>{attempt.review.note}</p>}
+          {!items.length && <WorkflowReviewChecks review={attempt.review} acceptanceItems={step.acceptanceItems} statusText={statusText} />}
+        </> : <p>本轮审核待核对。</p>}
+      </section>)}
+    </div>
+    {items.length > 0 && <ul className="workflow-review-results">{items.map(item => {
+      const before = priorChecks.get(item.id);
+      const after = currentChecks.get(item.id);
+      const beforeRun = priorRuns.get(item.id) ?? before;
+      const afterRun = currentRuns.get(item.id) ?? after;
+      const runBefore = beforeRun?.runEvidence?.status;
+      const runAfter = afterRun?.runEvidence?.status;
+      const transition = item.scenario && beforeRun?.fileVersion && afterRun?.fileVersion
+        && (runBefore === 'failed' && runAfter === 'passed' ? '登记运行结果由失败转为通过'
+        : runBefore === 'passed' && runAfter === 'failed' ? '登记运行结果由通过转为失败' : null);
+      return <li key={item.id}><details>
+        <summary>{item.criterion}{transition && <strong> · {transition}</strong>}</summary>
+        {item.scenario ? <WorkflowCheckScenario scenario={item.scenario} /> : <p>旧计划未保存固定输入及预期，以下按验收条件并列。</p>}
+        <WorkflowRoleGuideSnapshot guide={item.roleGuide} />
+        <div className="workflow-rework-comparison">
+          <ReworkCheckResult check={before} runCheck={beforeRun} attempt={prior.attempt} statusText={statusText}
+            onPreviewFile={prior.resultDigest && onPreviewHistoricalFile
+              ? (file, logDigest) => onPreviewHistoricalFile({ file, logDigest, attempt: prior.attempt, resultDigest: prior.resultDigest }) : undefined} />
+          <ReworkCheckResult check={after} runCheck={afterRun} attempt={current.attempt} statusText={statusText} onPreviewFile={onPreviewFile} />
+        </div>
+      </details></li>;
+    })}</ul>}
+  </details>;
+}
+
+function WorkflowDeliveryAcceptance({ step, attempt, fileObservations, busy, onAccept, onRefresh, note, onNoteChange }) {
+  const [error, setError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const receipt = attempt.deliveryAcceptance?.resultDigest === attempt.resultDigest ? attempt.deliveryAcceptance : null;
+  const requiredFiles = step.requiredFiles ?? [];
+  const files = requiredFiles.map(file => fileObservations.get(file));
+  const filesReady = files.every(file => file && file.revision === files[0]?.revision);
+  const stale = /goal-workflow-(?:binding-changed|delivery-(?:acceptance-binding-changed|file-version-changed|acceptance-already-recorded|already-archived))/.test(error);
+  const submit = async () => {
+    setError('');
+    try {
+      await onAccept({ stepId: step.id, attempt: attempt.attempt, resultDigest: attempt.resultDigest,
+        ...(files.length ? { fileEvidence: { revision: files[0].revision, files: files.map(({ path, digest }) => ({ path, digest })) } } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}) });
+    } catch (reason) { setError(String(reason?.message ?? reason) || 'goal-workflow-delivery-acceptance-unconfirmed'); }
+  };
+  const reload = async () => {
+    setRefreshing(true);
+    try { await onRefresh(); }
+    catch { setError('goal-workflow-delivery-refresh-failed'); }
+    finally { setRefreshing(false); }
+  };
+  if (receipt) return <div id={deliveryAcceptanceId(step.id)} tabIndex={-1}>
+    <p><b>用户接受</b> · 已确认第 {attempt.attempt} 轮交付</p>
+    {receipt.fileVersion && <p>历史手工登记版本 <code>{receipt.fileVersion}</code></p>}
+    {receipt.fileEvidence && <details><summary>终验时核对的文件指纹</summary><ul>{receipt.fileEvidence.files.map(file =>
+      <li key={file.path}><code>{file.path}</code> · <code>{file.digest}</code></li>)}</ul></details>}
+    <p>确认时间 {receipt.acceptedAt}</p>
+    {receipt.note && <p>交付小结 · {receipt.note}</p>}
+  </div>;
+  return <div>
+    <p><b>用户接受</b> · {onAccept ? '待确认' : '未登记（当前只读）'}</p>
+    {onAccept && <details id={deliveryAcceptanceId(step.id)}>
+      <summary>确认接受本轮交付</summary>
+      <p>第 {attempt.attempt} 轮 · <code>{attempt.resultDigest}</code></p>
+      {files.length > 0 && <p>已预览 {files.filter(Boolean).length} / {files.length} 个必交文件。{filesReady
+        ? '保存时会重新核对文件版本。' : '请预览同一工作区版本的全部必交文件。'}</p>}
+      <label>交付小结（可选）<textarea disabled={busy} rows={2} maxLength={1000} value={note}
+        onChange={event => onNoteChange(event.target.value)} placeholder="留下采用结果或后续注意事项" /></label>
+      {error && <p role="alert">{stale ? '成果或验收记录已更新，请打开当前成果重新核对。'
+        : error === 'goal-workflow-delivery-refresh-failed' ? '当前成果读取失败，请重试。' : '终验保存结果待核对，请先读取当前成果。'}</p>}
+      {error && onRefresh &&
+        <button type="button" className="button" disabled={busy || refreshing} onClick={reload}>打开当前成果</button>}
+      <button type="button" className="button" disabled={busy || refreshing || !filesReady || Boolean(error)}
+        onClick={submit}>接受此版本</button>
+    </details>}
+  </div>;
+}
+
+export function WorkflowDeliveryDetail({ step, review, source, agents, statusText, onViewDeliverables, onAccept, onPreviewFile,
+  onPreviewHistoricalFile, onRefresh, acceptanceNote = '', onAcceptanceNoteChange, busy = false }) {
+  const [fileObservations, setFileObservations] = useState(() => new Map());
+  const observeFile = (file, observation) => setFileObservations(old => new Map(old).set(file, observation));
+  const attempt = step.attempts?.at(-1);
+  const reviewed = Boolean(reviewedDeliveryAttempt(step, review));
+  const accepted = reviewed && attempt.deliveryAcceptance?.resultDigest === attempt.resultDigest;
+  const acceptedFiles = accepted ? attempt.deliveryAcceptance.fileEvidence?.files ?? [] : [];
+  const assignment = step.reviewAssignment;
+  const currentReviewer = attempt?.resultDigest && assignment && assignment.attempt === step.attempt
+    && assignment.resultDigest === attempt.resultDigest ? assignment : null;
+  const agentName = id => agents.find(agent => agent.id === id)?.name ?? id;
+  let next = '负责人准备派发';
+  if (step.status === 'rework') next = '负责人安排返工';
+  if (step.status === 'dispatched') {
+    next = source?.execution?.status === 'completed' ? '负责人核对并提交成果'
+      : ['failed', 'interrupted', 'cancelled'].includes(source?.execution?.status) ? '负责人核对执行记录'
+      : step.assigneeId ? `${agentName(step.assigneeId)}处理交付` : '负责人核对执行任务';
+  }
+  if (step.status === 'submitted') {
+    next = currentReviewer && ['pending', 'starting', 'running', 'queued'].includes(currentReviewer.status)
+      ? `${agentName(currentReviewer.reviewerAgentId)}处理独立审核`
+      : currentReviewer || review ? '负责人核对审核与待核验项' : '负责人安排独立审核';
+  }
+  if (step.status === 'accepted') {
+    next = accepted ? '本轮交付已接受' : reviewed && onAccept ? '用户确认是否接受本轮成果' : '本步骤审核结束';
+  }
+  const checks = review?.checks ?? [];
+  const runChecks = attempt ? workflowRunChecks(review, attempt) : [];
+  const historicalRuns = runChecks.filter(check => !checks.includes(check));
+  const runItemIds = new Set(runChecks.map(check => check.itemId));
+  const runCounts = [['passed', '登记通过'], ['failed', '登记失败'], ['skipped', '跳过'], ['not_run', '未运行']].flatMap(([status, label]) => {
+    const count = runChecks.filter(check => check.runEvidence.status === status).length;
+    return count ? [`${label} ${count} 项`] : [];
+  });
+
+  return <section aria-label="交付详情" className="task-deliverables workflow-delivery">
+    <h5>交付详情</h5>
+    <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>
+    {step.result ? <>
+      <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>
+      {attempt?.resultDigest && <details><summary>第 {step.attempt} 轮 · 交付结果指纹</summary><code>{attempt.resultDigest}</code></details>}
+    </> : <p>本轮尚未提交成果。</p>}
+    {step.requiredFiles?.length > 0 && <section aria-label="必交文件">
+      <p><b>已声明必交文件</b></p>
+      <ul className="workflow-delivery-files">{step.requiredFiles.map(file => <li key={file}>
+        <code>{file}</code>
+        {onPreviewFile && <WorkflowFilePreview file={file} onPreview={onPreviewFile} label="预览此文件"
+          acceptedDigest={acceptedFiles.find(item => item.path === file)?.digest} onObservation={observeFile} disabled={busy} />}
+      </li>)}</ul>
+    </section>}
+    {source?.id && source.id === step.childHandoffId && <>
+      <p><b>执行任务</b> · {source.goal}</p>
+      <button type="button" className="button" onClick={() => onViewDeliverables(source)}>打开执行任务的成果与差异</button>
+    </>}
+    {review ? <details key={review.reviewedAt}>
+      <summary>{review.reviewTask ? '本轮独立审核' : '本轮审核'} · {statusText(review.decision)}</summary>
+      {review.note && <p>{review.note}</p>}
+      <WorkflowReviewChecks review={review} acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewFile={onPreviewFile} />
+    </details> : step.result && <p>本轮审核与逐项检查待核对。</p>}
+    {historicalRuns.length > 0 && <details>
+      <summary>负责人登记的运行记录</summary>
+      <WorkflowReviewChecks review={{ resultDigest: attempt.resultDigest, checks: historicalRuns }}
+        acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewFile={onPreviewFile} />
+    </details>}
+    {step.result && <p><b>运行记录</b> · {runCounts.join('，') || '未登记'}
+      {runCounts.length > 0 && checks.some(check => check.status === 'pending_verification' && !runItemIds.has(check.itemId))
+        && '，另有项目待核验'}</p>}
+    {reviewed && <WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
+      fileObservations={fileObservations} busy={busy} onAccept={onAccept} onRefresh={onRefresh}
+      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} />}
+    <WorkflowReworkComparison step={step} statusText={statusText} onPreviewFile={onPreviewFile} onPreviewHistoricalFile={onPreviewHistoricalFile} />
+  </section>;
+}
+
+function TaskArtifactEvidence({ artifact }) {
+  return <>
+    {artifact.status === 'deleted' ? '已删除' : artifact.status === 'verified' ? '已核验' : '未核验'}
+    {artifact.status === 'verified' && /^[a-f0-9]{64}$/.test(artifact.digest ?? '') && <details>
+      <summary>本次核验的文件指纹（SHA-256）</summary><code>{artifact.digest}</code>
+    </details>}
+    {artifact.reason && <p>{artifactReasonLabel[artifact.reason] ?? artifact.reason}</p>}
+    <ArtifactChangeSummary artifact={artifact} />
+    <ArtifactDiff artifact={artifact} />
+    {artifact.preview !== null && artifact.preview !== undefined && <details>
+      <summary>查看文件内容（限量）</summary><pre tabIndex={0} aria-label={`文件内容：${artifact.path}`}>{artifact.preview}</pre>
+    </details>}
+  </>;
+}
+
+export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceRevision = null, onInspectArtifacts }) {
+  const [loading, setLoading] = useState(false);
+  const [listResult, setListResult] = useState(null);
+  const [fileResult, setFileResult] = useState(null);
+  const [filePath, setFilePath] = useState('');
+  const inspectionRef = useRef(0);
+  const execution = handoff?.execution ?? {};
+  const resultKey = JSON.stringify(execution.result ?? null);
+  const taskSnapshotKey = JSON.stringify([handoff?.id, handoff?.goal, execution.status, execution.sessionId, execution.requestId, resultKey, workspaceRevision]);
+  const list = listResult?.taskSnapshot === taskSnapshotKey ? listResult : null;
+  const fileInspection = fileResult?.taskSnapshot === taskSnapshotKey ? fileResult : null;
+  const observedFile = fileInspection?.status === 'verified' ? fileInspection.artifacts[0] : null;
+  const verified = fileInspection?.status === 'verified' ? fileInspection : list?.status === 'verified' ? list : null;
+  const failure = fileInspection ?? list;
+  const activeTaskSnapshot = useRef(taskSnapshotKey);
+  activeTaskSnapshot.current = taskSnapshotKey;
+  const requests = reviewRequests.filter((item) => item.handoffId === handoff?.id);
+
+  useEffect(() => {
+    inspectionRef.current += 1;
+    setListResult(null);
+    setFileResult(null);
+    setLoading(false);
+    return () => { inspectionRef.current += 1; };
+  }, [taskSnapshotKey]);
+
+  const inspectArtifacts = async (file) => {
+    if (loading || typeof onInspectArtifacts !== 'function') return;
+    const request = ++inspectionRef.current;
+    const taskId = handoff.id;
+    const capturedTaskSnapshot = taskSnapshotKey;
+    const listing = file === undefined;
+    const setResult = listing ? setListResult : setFileResult;
+    setLoading(true);
+    setFileResult(null);
+    if (listing) setListResult(null);
+    try {
+      const result = await onInspectArtifacts(taskId, listing ? { listOnly: true } : file);
+      if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
+        if (!listing && (result.status === 'changed' || (result.binding && list?.binding
+          && (result.binding.id !== list.binding.id || result.binding.revision !== list.binding.revision)))) setListResult(null);
+        setResult({ ...result, file, checkedAt: new Date().toISOString(), taskSnapshot: capturedTaskSnapshot });
+      }
+    } catch {
+      if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
+        setResult({ status: 'unavailable', reason: 'inspection-failed', file, taskSnapshot: capturedTaskSnapshot });
+      }
+    } finally {
+      if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) setLoading(false);
+    }
+  };
+
+  return <details className="task-deliverables">
+    <summary>成果、审阅与履历{requests.length ? ` · ${requests.length} 条验收记录` : ''}</summary>
+    <section aria-label="任务执行履历">
+      <h4>执行记录</h4>
+      <p>逐项检查及运行证据可在「分工与连续推进」的审核记录中查看。</p>
+      <p>任务状态：{execution.status ?? '未知'}{execution.sessionId ? ` · Session ${execution.sessionId}` : ''}</p>
+      {(execution.startedAt || execution.completedAt) && <p>执行时间：{execution.startedAt ?? '未知'} → {execution.completedAt ?? '未结束'}</p>}
+      {execution.result?.summary && <p>结果摘要：{execution.result.summary}</p>}
+      {execution.error && <details><summary>{execution.status === 'interrupted' ? '中断记录' : '失败记录'}</summary><pre>{execution.error.slice(0, 2000)}</pre></details>}
+      {execution.diagnostic?.reasonKind && <p>失败类型：{execution.diagnostic.reasonKind}{execution.diagnostic.code ? ` · ${execution.diagnostic.code}` : ''}{Number.isSafeInteger(execution.diagnostic.retry) ? ` · 第 ${execution.diagnostic.retry + 1} 次尝试` : ''}</p>}
+      {execution.requestId && <p>请求：<code>{execution.requestId}</code></p>}
+    </section>
+
+    <section aria-label="现有审核与验收记录">
+      <h4>现有审核与验收</h4>
+      {requests.length ? <ol>{requests.slice(0, 20).map((request) => {
+        const status = request.resultBinding === 'stale' ? 'stale' : request.status;
+        return <li key={request.id}>
+          {statusLabel[status] ?? status} · {request.risk} · {request.createdAt ?? '时间未知'}
+          {request.decidedAt && <p>决定时间：{request.decidedAt}</p>}
+          {request.resultSummary && <p>绑定结果摘要：{request.resultSummary}</p>}
+          {request.reason && <p>决定理由：{request.reason}</p>}
+          {request.rationale && <p>申请理由：{request.rationale}</p>}
+          {request.reviewerId && <p>复核人：{request.reviewerId}</p>}
+          {request.reviewEvidence && <p>复核凭证：{request.reviewEvidence}</p>}
+          {request.resultBinding === 'stale' && <p>旧请求保留为历史凭证，不能代表当前成果已验收。</p>}
+        </li>;
+      })}</ol> : <p>尚无验收请求。</p>}
+      {requests.length > 20 && <p>另有 {requests.length - 20} 条较早记录未在此展开。</p>}
+      <p>验收状态沿用既有审核记录；任务结果或模型自述不代表已验收。</p>
+      <details>
+        <summary>准备验收证据草稿</summary>
+        <p>可选中文本复制后填写，交给现有审阅流程；这里不会提交、验签或改变验收状态。</p>
+        <textarea aria-label="验收证据草稿" readOnly rows={12} value={buildTaskReviewEvidenceDraft(handoff, workspaceRevision)} />
+      </details>
+    </section>
+
+    <section aria-label="工作区成果文件与差异">
+      <h4>成果文件与实际改动</h4>
+      <p>以下仅为绑定范围内观测到的文件状态和差异，可能包含预存 WIP，不能据此认定全部由本任务产生。</p>
+      {typeof onInspectArtifacts === 'function' && <>
+        <button className="button" type="button" disabled={loading} onClick={() => inspectArtifacts()}>
+          {list ? '刷新变更列表' : '查看变更文件'}
+        </button>
+        <form className="button-row" onSubmit={event => { event.preventDefault(); if (filePath.trim()) void inspectArtifacts(filePath); }}>
+          <label>变更文件的仓库相对路径<input type="text" maxLength={500} value={filePath} disabled={loading}
+            onChange={event => setFilePath(event.target.value)} placeholder="例如 src/result.txt" /></label>
+          <button className="button" type="submit" disabled={loading || !filePath.trim()}>核验此文件</button>
+        </form>
+      </>}
+      {loading && <p role="status">正在检查工作区…</p>}
+      {failure && failure.status !== 'verified' && <p role="status">
+        {failure.file && <><code>{failure.file}</code> · </>}工作区证据未核验：{artifactReasonLabel[failure.reason] ?? failure.reason ?? failure.status}
+      </p>}
+      {verified && <>
+        <p>{list?.status === 'verified' && <>列表时间：{list.checkedAt} · </>}
+          {observedFile && <>文件核验时间：{fileInspection.checkedAt} · </>}任务结果、会话或工作区绑定变化时失效。</p>
+        <p>绑定工作区 {verified.binding.branch} · {verified.binding.baseCommit.slice(0, 8)} → {verified.binding.currentCommit.slice(0, 8)}</p>
+        <p>工作区状态提示：{verified.workspaceState?.clean === true ? '干净' : verified.workspaceState?.clean === false ? '存在未提交改动' : '未知'}；状态摘要仅作提示。</p>
+        {verified.workspaceState?.submodulesExcluded && <p>子模块内容未检查，需单独绑定；此处清单不覆盖子模块内部文件。</p>}
+        {(verified.conflicts ?? []).length > 0 && <p role="status">存在 {verified.conflicts.length} 项修改范围交叉，请在工作区面板协调；以下只读证据不代表可以并行修改或已经验收。</p>}
+        {list?.status === 'verified' && (list.artifacts.length ? <ul>{list.artifacts.map(artifact => <li key={artifact.path}>
+          <code>{artifact.path}</code> · {artifact.status === 'candidate' ? <>
+            <button type="button" className="button" disabled={loading} aria-label={`核验 ${artifact.path}`} onClick={() => inspectArtifacts(artifact.path)}>
+              {observedFile?.path === artifact.path ? '重新核验' : '核验文件'}
+            </button>
+            {observedFile?.path === artifact.path && <> · <TaskArtifactEvidence artifact={observedFile} /></>}
+          </> : <TaskArtifactEvidence artifact={artifact} />}
+        </li>)}</ul> : <p>当前绑定范围内没有发现变更文件。</p>)}
+        {list?.truncated && <p>列表显示前 25 项。可按相对路径核验其他变更文件。</p>}
+        {observedFile && !list?.artifacts?.some(artifact => artifact.path === observedFile.path && artifact.status === 'candidate')
+          && <div><code>{observedFile.path}</code> · <TaskArtifactEvidence artifact={observedFile} /></div>}
+      </>}
+      {!onInspectArtifacts && <p>当前没有已绑定工作区的只读检查入口。</p>}
+    </section>
+  </details>;
+}

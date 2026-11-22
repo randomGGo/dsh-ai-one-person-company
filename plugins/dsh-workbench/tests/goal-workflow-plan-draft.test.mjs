@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+
+import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFilesValid, goalWorkflowDraftScenariosValid,
+  goalWorkflowDraftWithRoleGuide, goalWorkflowPlanInput, goalWorkflowStepDraft, updateGoalWorkflowDraftAcceptance } from '../src/client/goal-workflow-plan-draft.mjs';
+import { teamRoleGuide } from '../src/shared/team-workflows.mjs';
+
+describe('goal workflow plan draft', () => {
+  it('keeps a guide reference only while its selected criterion remains unmodified and unique', () => {
+    const step = { ...emptyGoalWorkflowStepDraft(), title: '合成复核', acceptance: '已有验收项' };
+    const guide = teamRoleGuide('reviewer');
+    const updated = goalWorkflowDraftWithRoleGuide(step, guide);
+    const criterion = updated.acceptance.split('\n')[1];
+    expect(goalWorkflowDraftWithRoleGuide(updated, guide)).toBe(updated);
+    expect(goalWorkflowPlanInput([updated])[0].acceptanceRoleGuides).toEqual([{ roleKey: 'reviewer', version: 1, criterion }]);
+    const reordered = updateGoalWorkflowDraftAcceptance(updated, criterion + '\n已有验收项');
+    expect(goalWorkflowPlanInput([reordered])[0].acceptanceRoleGuides[0].criterion).toBe(criterion);
+    const edited = updateGoalWorkflowDraftAcceptance(updated, '已有验收项\n用户自行改写');
+    expect(goalWorkflowPlanInput([edited])[0]).not.toHaveProperty('acceptanceRoleGuides');
+    expect(goalWorkflowPlanInput([{ ...updated, acceptance: criterion + '\n' + criterion }])[0]).not.toHaveProperty('acceptanceRoleGuides');
+  });
+  it('keeps required file paths optional and sends non-file plans without the field', () => {
+    const step = { ...emptyGoalWorkflowStepDraft(), title: 'Plan', acceptance: 'Explain', executionKind: 'local_text' };
+    expect(goalWorkflowPlanInput([step])).toEqual([{ title: 'Plan', acceptance: 'Explain', executionKind: 'local_text' }]);
+    expect(goalWorkflowDraftRequiredFilesValid([step])).toBe(true);
+  });
+
+  it('round-trips line-separated paths and keeps file paths in the saved plan input', () => {
+    const draft = { ...goalWorkflowStepDraft({ title: 'Write result', acceptance: 'File exists', executionKind: 'file_write',
+      requiredFiles: ['src/result.mjs', 'reports/final.txt'] }) };
+    expect(draft.requiredFilesText).toBe('src/result.mjs\nreports/final.txt');
+    draft.requiredFilesText = ' src/result.mjs \r\n\nreports/final.txt  ';
+    expect(goalWorkflowPlanInput([draft])).toEqual([{ title: 'Write result', acceptance: 'File exists', executionKind: 'file_write',
+      requiredFiles: ['src/result.mjs', 'reports/final.txt'] }]);
+  });
+
+  it('retains existing template declarations and matches server count and path length limits', () => {
+    expect(goalWorkflowStepDraft({ title: 'Existing', acceptance: 'Review', requiredFiles: ['deliverable.md'] }).requiredFilesText)
+      .toBe('deliverable.md');
+    const tooMany = { ...emptyGoalWorkflowStepDraft(), requiredFilesText: Array.from({ length: 21 }, (_, index) => `file-${index}.txt`).join('\n') };
+    const tooLong = { ...emptyGoalWorkflowStepDraft(), requiredFilesText: 'a'.repeat(241) };
+    expect(goalWorkflowDraftRequiredFilesValid([tooMany])).toBe(false);
+    expect(goalWorkflowDraftRequiredFilesValid([tooLong])).toBe(false);
+  });
+
+  it('keeps details with their criterion when reordered and requires completion after a criterion changes', () => {
+    const step = { ...emptyGoalWorkflowStepDraft(), scenariosEnabled: true, title: '订单汇总', acceptance: '空输入\n正常汇总',
+      scenarioDrafts: { 正常汇总: { input: '饮品 12 和 5', action: '计算', expected: '饮品 17' },
+        空输入: { input: '空订单', action: '计算', expected: '显示无订单' } } };
+    expect(goalWorkflowDraftScenariosValid(step)).toBe(true);
+    expect(goalWorkflowPlanInput([step])[0].acceptanceScenarios.map(({ criterion, expected }) => [criterion, expected]))
+      .toEqual([['空输入', '显示无订单'], ['正常汇总', '饮品 17']]);
+    expect(goalWorkflowDraftScenariosValid({ ...step, acceptance: '非法金额\n正常汇总' })).toBe(false);
+    expect(goalWorkflowDraftScenariosValid({ ...step, acceptance: '空输入\n空输入' })).toBe(false);
+  });
+});

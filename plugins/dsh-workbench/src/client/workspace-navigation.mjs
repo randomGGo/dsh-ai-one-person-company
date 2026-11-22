@@ -1,0 +1,240 @@
+export const WORKSPACE_TABS = [
+  { id: 'overview', label: '总览' },
+  { id: 'todo', label: '待办' },
+  { id: 'agentSettings', label: 'Agent 设置' },
+  { id: 'aiWork', label: '工作台设置' },
+];
+
+export const WORKSPACE_TAB_HINTS = {
+  overview: '业务卡片与项目状态',
+  todo: '决策与任务跟进',
+  agentSettings: '成员职责与岗位',
+  aiWork: '档案、调度与版本',
+  devAcceptance: '合成检查与草稿',
+};
+
+export const DEV_ACCEPTANCE_TAB = { id: 'devAcceptance', label: '开发验收' };
+
+export const TASK_GROUPS = [
+  { id: 'pending', label: '待启动', statuses: ['pending'] },
+  { id: 'queued', label: '排队中', statuses: ['queued'] },
+  { id: 'paused', label: '排队已暂停', statuses: ['queued_paused'] },
+  { id: 'interrupted', label: '中断待跟进', statuses: ['interrupted'] },
+  { id: 'failed', label: '执行失败', statuses: ['failed'] },
+  { id: 'active', label: '正在执行', statuses: ['starting', 'running'] },
+  { id: 'completed', label: '已完成', statuses: ['completed'] },
+  { id: 'cancelled', label: '已撤回', statuses: ['cancelled'] },
+];
+
+export const TODO_STATUSES = new Set(['pending', 'queued', 'queued_paused', 'interrupted']);
+
+export function cardsForSearch(cards, agents, query = '') {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return [...cards];
+  const agentById = new Map(agents.map((agent) => [agent.id, agent]));
+  return cards.filter((card) => {
+    const agent = agentById.get(card.responsibleAgentId);
+    return `${card.title ?? ''} ${card.projectName ?? ''} ${card.groupName ?? ''} ${agent?.name ?? ''}`.toLocaleLowerCase().includes(needle);
+  });
+}
+
+function todoTaskStatus(handoff, completedWorkflowIds) {
+  const execution = handoff.execution;
+  return execution?.status === 'pending' && completedWorkflowIds?.has(handoff.id)
+    && !execution.sessionId && !execution.requestId && !execution.promptIntentAt && !execution.queue ? 'completed' : execution?.status;
+}
+
+export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds) {
+  return groups.map((group) => ({ ...group,
+    items: handoffs.filter((item) => group.statuses.includes(todoTaskStatus(item, completedWorkflowIds))) }));
+}
+
+export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks) {
+  const customGroup = filter === 'recent'
+    ? [{ id: 'recent', label: '最近交办', statuses: [], items: [...handoffs].sort((a, b) => taskTime(b) - taskTime(a)).slice(0, 8) }]
+    : filter === 'waiting' ? [{ id: 'waiting', label: '等待处理', items: handoffs.filter((item) => activityById.get(item.id)?.waiting) }] : null;
+  const groups = customGroup ?? groupedTasks ?? tasksForGroups(handoffs);
+  const visibleGroups = customGroup || filter === 'all' ? groups : filter === 'followUp'
+    ? groups.filter((group) => group.statuses.some((status) => TODO_STATUSES.has(status)))
+    : groups.filter((group) => group.id === filter);
+  const cardById = new Map(cards.map((card) => [card.id, card]));
+  const needle = query.trim().toLocaleLowerCase();
+  return visibleGroups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => {
+      if (!needle) return true;
+      const card = cardById.get(item.cardId);
+      const frozenCard = item.snapshot?.card;
+      const frozenAgent = item.snapshot?.agent;
+      return `${item.goal ?? ''} ${card?.title ?? ''} ${card?.projectName ?? ''} ${frozenCard?.title ?? ''} ${frozenCard?.projectName ?? ''} ${frozenAgent?.name ?? ''}`
+        .toLocaleLowerCase().includes(needle);
+    }),
+  })).filter((group) => group.items.length > 0);
+}
+
+const workflowWaitActions = {
+  'waiting-finalization': ['本轮正在收尾', '待本轮收尾后核对结果', 'Host'],
+  'waiting-user': ['待用户决定', '打开工作流查看可选决定', '你'],
+  'waiting-external': ['等待外部条件', '核实外部条件，再到工作流答复', '你'],
+  'result-unknown': ['结果待核对', '核对来源任务记录后再决定是否续作', '你'],
+  'controlled-wait': ['暂停待核对', '核对原任务的终态及续作条件', '你'],
+  failed: ['来源任务失败', '查看来源任务记录并决定后续处理', '你'],
+  cancelled: ['来源任务已取消', '查看来源任务及已保存结果', '你'],
+};
+
+const executionActions = {
+  pending: ['待启动', '打开任务查看启动条件和授权'],
+  queued: ['等待执行名额', '等候队列分配'],
+  queued_paused: ['排队已暂停', '查看暂停原因，核对继续或撤回的条件', '你'],
+  starting: ['正在启动', '等待 Host 确认启动结果'],
+  running: ['正在执行', '查看任务进度'],
+  interrupted: ['中断，结果待核对', '核对原会话和已保存结果后再决定是否续作', '你'],
+  failed: ['执行失败', '打开任务排查失败原因'],
+};
+
+export function todoActionMatchesTask(action, handoff) {
+  return Boolean(action && handoff && action.handoffId === handoff.id && (!action.requestId || action.requestId === handoff.execution?.requestId)
+    && (!action.sessionId || action.sessionId === handoff.execution?.sessionId));
+}
+
+export function workflowDecisionAppliesToTask(decision, handoff) {
+  return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
+}
+
+export function describeTodoActivity(handoff, { decision, review, proposal, permission, deliveries = [], completedWorkflowIds } = {}) {
+  const execution = handoff.execution ?? {};
+  const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
+    permission?.createdAt, ...deliveries.map(item => item.reviewedAt), execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
+    execution.startedAt, execution.queue?.requestedAt, handoff.createdAt];
+  let recentAt = null;
+  let recentTime = -Infinity;
+  for (const value of activityTimes) {
+    if (value == null) continue;
+    const time = Date.parse(value);
+    if (time > recentTime) {
+      recentTime = time;
+      recentAt = value;
+    }
+  }
+  const location = proposal ? '本机动作' : execution.sessionKind === 'local-text' ? '本机文本会话'
+    : execution.sessionKind === 'archive-summary' ? '本机档案摘要会话'
+      : (execution.modelSelection || execution.hasModelSelection === true) && execution.sessionId ? '本机 DSH 会话' : '执行位置未记录';
+  const context = { recentAt, location };
+  const describe = ([label, next, responsible], { reason = null, waiting = true, nextAction } = {}) =>
+    ({ ...context, label, reason, next, responsible, waiting, nextAction });
+  const taskAction = (label) => ({ handoffId: handoff.id, label });
+
+  if (decision) {
+    const waitState = decision.controlledWaitSourceValid === true ? 'controlled-wait'
+      : decision.waitState === 'waiting-user' && decision.answerReady !== true ? 'result-unknown' : decision.waitState;
+    const answerAtRoot = ['waiting-user', 'waiting-external'].includes(waitState);
+    return describe(workflowWaitActions[waitState] ?? workflowWaitActions['result-unknown'], {
+      reason: [...new Set([decision.blockedReason, decision.question].filter(Boolean))].join(' · '),
+      nextAction: answerAtRoot ? { handoffId: decision.rootHandoffId, label: '打开工作流', section: 'workflow' }
+        : { handoffId: decision.handoffId, requestId: decision.requestId, sessionId: decision.sessionId,
+          label: waitState === 'controlled-wait' ? '打开来源任务并核对续作' : '打开来源任务', section: 'recovery' },
+    });
+  }
+  if (proposal?.status === 'unknown') return describe(['本机动作结果待核对', '查看本机动作的执行记录', '你'], { nextAction: taskAction('核对本机动作') });
+  if (proposal?.status === 'proposed') return describe(['等待批准', '打开任务核对本机动作及批准范围', '你'], { nextAction: taskAction('查看本机动作') });
+  if (proposal?.status === 'approved') return describe(['已批准，等待启动', '打开任务核对授权仍有效后启动', '你'], { nextAction: taskAction('查看本机动作') });
+  if (review?.status === 'pending_review') return describe(['待独立复核', '打开验收请求查看复核要求', '独立复核人'],
+    { reason: review.rationale ?? review.reason, nextAction: taskAction('查看复核要求') });
+  if (review?.status === 'pending_user') return describe(['待用户决定', '打开验收请求处理决定', '你'],
+    { reason: review.escalationReason ?? review.rationale ?? review.reason, nextAction: taskAction('查看验收请求') });
+  if (deliveries.length) return describe(['待用户终验', '打开交付详情核对并确认', '你'],
+    { reason: deliveries.length === 1 ? deliveries[0].stepTitle : `${deliveries.length} 个步骤待终验`,
+      nextAction: { ...taskAction('查看待终验任务'), section: 'workflow', deliveries } });
+  if (execution.status === 'pending' && todoTaskStatus(handoff, completedWorkflowIds) === 'completed') {
+    return { ...context, label: '工作流已完成', displayStatus: 'completed' };
+  }
+  if (!proposal && permission?.status === 'recorded_unverified' && !permission.grant && execution.status === 'pending' && !execution.queue) {
+    return describe(['待核对执行权限', '查看已记录的范围，再决定是否批准', '你'], { nextAction: taskAction('查看权限范围') });
+  }
+  if (execution.slotPark?.status === 'parked') return describe(['等待档案治理', '核对治理状态和原任务结果'],
+    { nextAction: taskAction('查看治理记录') });
+  const action = executionActions[execution.status];
+  if (!action) return context;
+  const paused = execution.status === 'queued_paused';
+  const interrupted = execution.status === 'interrupted';
+  return describe(action, { reason: paused ? execution.queue?.pauseReason : null, waiting: paused || interrupted,
+    nextAction: paused ? taskAction('查看暂停队列') : interrupted ? taskAction('核对原会话') : undefined });
+}
+
+function taskTime(item) {
+  const value = item?.execution?.completedAt ?? item?.execution?.startedAt ?? item?.createdAt ?? null;
+  const time = Date.parse(value ?? '');
+  return Number.isFinite(time) ? time : 0;
+}
+
+export function todoCount(handoffs, completedWorkflowIds) {
+  return handoffs.filter((item) => TODO_STATUSES.has(todoTaskStatus(item, completedWorkflowIds))).length;
+}
+
+export function pendingUserDecisionRequests(reviewRequests = []) {
+  const pending = reviewRequests.filter((item) => item.status === 'pending_user' && item.resultBinding !== 'stale');
+  const byHandoff = new Map();
+  for (const item of pending) {
+    const key = item.handoffId ?? `request:${item.id}`;
+    const existing = byHandoff.get(key);
+    const itemTime = Date.parse(item.escalatedAt ?? item.createdAt ?? '') || 0;
+    const existingTime = Date.parse(existing?.escalatedAt ?? existing?.createdAt ?? '') || 0;
+    if (!existing || itemTime > existingTime) byHandoff.set(key, item);
+  }
+  return [...byHandoff.values()].sort((a, b) => (Date.parse(b.escalatedAt ?? b.createdAt ?? '') || 0) - (Date.parse(a.escalatedAt ?? a.createdAt ?? '') || 0));
+}
+
+export function pendingWorkflowDecisions(decisions = []) {
+  return decisions.filter((decision) => decision.status === 'pending_user' || decision.controlledWaitSourceValid === true);
+}
+
+export function canInspectTaskContinuation(handoff, decisions = []) {
+  return handoff?.execution?.status === 'interrupted' || handoff?.execution?.status === 'failed'
+    && decisions.some((decision) => decision.handoffId === handoff.id && decision.controlledWaitSourceValid === true);
+}
+
+export function openWorkflowSourceHandoff(handoffId, handoffs = [], onViewHandoff, onMissing) {
+  const source = handoffs.find((item) => item.id === handoffId);
+  if (!source || typeof onViewHandoff !== 'function') {
+    onMissing?.(handoffId);
+    return false;
+  }
+  onViewHandoff(source, { preserveSameCardDraft: true });
+  return true;
+}
+
+export function rootHandoffForWorkflowDecision(decision, handoffs = []) {
+  return handoffs.find((handoff) => handoff.id === decision.rootHandoffId) ?? null;
+}
+
+export function todoBadgeCount(handoffs, reviewRequests = [], workflowDecisions = [], pendingDeliveries = [], completedWorkflowIds) {
+  const ids = new Set(handoffs.filter((item) => TODO_STATUSES.has(todoTaskStatus(item, completedWorkflowIds))).map((item) => item.id).filter(Boolean));
+  for (const request of pendingUserDecisionRequests(reviewRequests)) {
+    if (request.handoffId) ids.add(request.handoffId);
+  }
+  for (const decision of pendingWorkflowDecisions(workflowDecisions)) {
+    if (decision.rootHandoffId) ids.add(decision.rootHandoffId);
+  }
+  for (const item of pendingDeliveries) {
+    if (item.handoffId) ids.add(item.handoffId);
+  }
+  return ids.size;
+}
+
+export function workspaceTabChangeBlocked(hasUnsavedDraft) {
+  return Boolean(hasUnsavedDraft);
+}
+
+export function agentBranchIds(agentId, agents) {
+  const ids = new Set([agentId]);
+  const queue = [agentId];
+  for (let index = 0; index < queue.length; index += 1) {
+    for (const agent of agents) {
+      if (agent.managerId === queue[index] && !ids.has(agent.id)) {
+        ids.add(agent.id);
+        queue.push(agent.id);
+      }
+    }
+  }
+  return ids;
+}

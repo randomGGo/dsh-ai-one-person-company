@@ -1,0 +1,65 @@
+.workbench .ai-workspace-sections { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; padding-bottom: 14px; border-bottom: 1px solid #2a4051; }
+.workbench .ai-workspace-sections > .button { min-width: 104px; }
+.workbench .release-center { display: grid; gap: 12px; min-width: 0; color: var(--ui-text); font-size: 14px; line-height: 1.5; }
+.workbench .release-center-heading, .workbench .release-notice, .workbench .release-support, .workbench .release-diagnostic { min-width: 0; border: 1px solid #2d4756; border-radius: 12px; background: linear-gradient(145deg, #101c28, #0e1722); box-shadow: 0 6px 18px #02071128; }
+.workbench .release-center-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 18px; }
+.workbench .release-channel { color: #77d3d0; font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.workbench .release-center h2, .workbench .release-center h3, .workbench .release-center h4 { margin: 0; overflow-wrap: anywhere; }
+.workbench .release-center h2 { margin-top: 4px; color: #e4f1f5; font-size: 20px; line-height: 1.35; }
+.workbench .release-center h3 { color: #e0edf2; font-size: 15px; line-height: 1.4; }
+.workbench .release-center h4 { margin-top: 14px; color: #9cc4d0; font-size: 12px; }
+.workbench .release-center p { margin: 6px 0 0; color: #a4bac9; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.workbench .release-center-heading p { margin-top: 4px; }
+.workbench .release-version { display: grid; gap: 4px; max-width: 56%; color: #abc0cc; font-size: 12px; text-align: right; overflow-wrap: anywhere; }
+.workbench .release-version b { color: #b9efea; font-size: 14px; }
+.workbench .release-notice, .workbench .release-support, .workbench .release-diagnostic { padding: 16px 18px; }
+.workbench .release-notice-top, .workbench .release-notice-top > div, .workbench .release-diagnostic-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.workbench .release-notice-top { min-height: 36px; }
+.workbench .release-notice-top > div { justify-content: flex-start; flex-wrap: wrap; }
+.workbench .release-read-state { display: inline-flex; align-items: center; min-height: 26px; border: 1px solid #559e9e; border-radius: 999px; padding: 3px 8px; color: #9be7db; font-size: 10px; }
+.workbench .release-read-state.is-read { border-color: #526b78; color: #a3b5c1; }
+.workbench .release-notice-body ul, .workbench .release-guides ol { margin: 0; padding-left: 20px; color: #b7c8d2; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.workbench .release-internal-note { border-left: 2px solid #4aa8a6; padding-left: 10px; }
+.workbench .release-guides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 14px; }
+.workbench .release-guides details, .workbench .release-diagnostic-details { min-width: 0; border: 1px solid #304957; border-radius: 8px; padding: 10px 12px; background: #0c1620; }
+.workbench .release-guides summary, .workbench .release-diagnostic-details > summary { display: flex; align-items: center; min-height: 36px; color: #c5dae2; cursor: pointer; font-size: 12px; font-weight: 700; }
+.workbench .release-guides ol { margin-top: 8px; }
+.workbench .release-diagnostic-heading { align-items: flex-start; }
+.workbench .release-diagnostic-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.workbench .release-diagnostic-details { margin-top: 12px; }
+.workbench .release-diagnostic-preview { max-height: 260px; max-width: 100%; overflow: auto; margin: 12px 0 0; border: 1px solid #253b49; border-radius: 8px; padding: 12px; color: #a6d9d5; background: #08111a; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workbench .release-center :is(.release-diagnostic-privacy, .release-diagnostic-status) { font-size: 12px; }
+.workbench .release-center .release-diagnostic-privacy { color: #b2c7d2; }
+.workbench .release-center .release-diagnostic-status { color: #a7e3d8; }
+@media (max-width: 760px) {
+  .workbench .release-center-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .workbench .release-version { max-width: none; text-align: left; }
+  .workbench .release-guides { grid-template-columns: minmax(0, 1fr); }
+  .workbench .release-notice-top, .workbench .release-diagnostic-heading { align-items: flex-start; flex-direction: column; }
+  .workbench .release-diagnostic-actions { justify-content: flex-start; }
+}
+@media (max-width: 650px) {
+  .workbench .release-notice, .workbench .release-support, .workbench .release-diagnostic { padding: 14px; }
+  .workbench .release-center .button { min-height: 44px; }
+}
+
+.workbench .release-update { display: grid; gap: 10px; border: 1px solid #2d4756; border-radius: 10px; padding: 16px 18px; background: linear-gradient(145deg, #101c28, #0e1722); }
+.workbench .release-update-heading, .workbench .release-update-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.workbench .release-update h3 { margin: 0; color: #e0edf2; font-size: 14px; }
+.workbench .release-update p, .workbench .release-update-stage span { margin: 0; color: #9aafbd; font-size: 12px; line-height: 1.65; }
+.workbench .release-channel-select { display: grid; gap: 4px; color: #b2c7d2; font-size: 11px; }
+.workbench .release-channel-select select { min-width: 150px; border: 1px solid #375362; border-radius: 6px; padding: 7px; color: #d9e8ed; background: #101b25; }
+.workbench .release-update-stage { display: grid; gap: 3px; border-left: 3px solid #59bba5; padding: 8px 10px; background: #0c211f; }
+.workbench .release-update-stage b { color: #b8e9dc; font-size: 12px; }
+.workbench .release-update-import { position: relative; overflow: hidden; cursor: pointer; }
+.workbench .release-update-import input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.workbench .release-update-import.is-disabled { opacity: .55; pointer-events: none; }
+.workbench .release-update-status { color: #a7e3d8 !important; }
+.workbench .release-package-evidence { min-width: 0; border-top: 1px solid #2d4756; padding-top: 10px; }
+.workbench .release-package-evidence > div h4 { margin-top: 0; }
+.workbench .release-package-evidence dl, .workbench .release-package-evidence ul { color: #b7c8d2; font-size: 12px; overflow-wrap: anywhere; }
+.workbench .release-package-evidence ul { margin: 4px 0 8px; padding-left: 18px; }
+.workbench .release-package-evidence dt { font-weight: 700; margin-top: 5px; }
+.workbench .release-package-evidence dd { margin: 0; }
+.workbench .release-package-evidence details p { margin: 3px 0 8px; }
+@media (max-width: 620px) { .workbench .release-update-heading, .workbench .release-update-actions { align-items: stretch; flex-direction: column; } }

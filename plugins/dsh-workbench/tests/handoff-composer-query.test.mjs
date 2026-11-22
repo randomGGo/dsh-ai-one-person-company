@@ -1,0 +1,45 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { HandoffComposer } from '../src/client/HandoffComposer.jsx';
+
+describe('direct query composer entry', () => {
+  const props = {
+    cards: [{ id: 'card-one', title: '合成卡片', projectName: '合成项目', responsibleAgentId: 'agent-one' }],
+    agents: [{ id: 'agent-one', name: '合成负责人', projectName: '合成项目', status: 'enabled' }],
+    selectedCardId: 'card-one', goal: '这张卡片现在是什么情况？', busy: false,
+    onGoalChange() {}, onCardChange() {}, onSubmit() {}, onSaveUnassigned() {}, onCancelDraft() {},
+  };
+
+  it('shows the separate explicitly-authorized query action only when supplied and displays its receipt inline', () => {
+    const regular = renderToStaticMarkup(createElement(HandoffComposer, props));
+    expect(regular).toContain('保存交办');
+    expect(regular).not.toContain('直接回答（需本次授权）');
+    const query = renderToStaticMarkup(createElement(HandoffComposer, {
+      ...props, onDirectQuery() {}, queryReceipt: { goal: '旧问题', status: '已完成', summary: '合成答复' },
+    }));
+    expect(query).toContain('直接回答（需本次授权）');
+    expect(query).toContain('最近直接回答：旧问题 · 已完成 · 合成答复');
+    expect(query).toContain('另建 Native 查询任务');
+  });
+
+  it('offers a question-only query with an explicitly selected enabled global agent and no card', () => {
+    const question = renderToStaticMarkup(createElement(HandoffComposer, {
+      ...props,
+      selectedCardId: '',
+      onDirectQuestion() {},
+      directQuestionAgentId: 'global-agent',
+      agents: [
+        { id: 'global-agent', name: '合成全局回答者', projectName: null, status: 'enabled' },
+        { id: 'disabled-global', name: '停用回答者', projectName: null, status: 'disabled' },
+        { id: 'project-agent', name: '项目回答者', projectName: '其他项目', status: 'enabled' },
+      ],
+    }));
+    expect(question).toContain('普通问题回答 Agent');
+    expect(question).toContain('合成全局回答者');
+    expect(question).not.toContain('停用回答者');
+    expect(question).not.toContain('项目回答者');
+    expect(question).toContain('直接回答问题（需本次授权）');
+    expect(question).toContain('不读取业务卡片、指标或档案');
+  });
+});

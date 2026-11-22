@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+
+import { groupCardsByAgent, groupCardsByProject, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from '../src/client/overview.mjs';
+
+describe('Agent card overview', () => {
+  it('groups business cards by responsible Agent and leaves unassigned cards separate', () => {
+    const agents = [{ id: 'a1', name: 'Agent A' }, { id: 'a2', name: 'Agent B' }];
+    const cards = [
+      { id: 'c1', responsibleAgentId: 'a1', metrics: [] },
+      { id: 'c2', responsibleAgentId: 'a1', metrics: [] },
+      { id: 'c3', responsibleAgentId: null, metrics: [] },
+    ];
+    expect(groupCardsByAgent(cards, agents, []).map((group) => [group.agent?.id ?? null, group.cards.map(({ card }) => card.id)])).toEqual([
+      ['a1', ['c1', 'c2']], ['a2', []], [null, ['c3']],
+    ]);
+  });
+
+  it('prioritizes a still active handoff over newer completed or failed history', () => {
+    const cards = [{ id: 'c1', responsibleAgentId: 'a1', metrics: [] }];
+    const handoffs = [
+      { cardId: 'c1', createdAt: '2026-11-04T10:00:00Z', execution: { status: 'completed' } },
+      { cardId: 'c1', createdAt: '2026-11-04T09:00:00Z', execution: { status: 'failed' } },
+      { cardId: 'c1', createdAt: '2026-11-04T08:00:00Z', execution: { status: 'running', startedAt: '2026-11-04T08:30:00Z' } },
+    ];
+    expect(groupCardsByAgent(cards, [{ id: 'a1' }], handoffs)[0].cards[0].handoff.execution.status).toBe('running');
+    expect(overviewTaskTime(handoffs[2])).toBe('2026-11-04T08:30:00Z');
+  });
+
+  it('selects the same representative for each view without changing input order', () => {
+    const row = (id, cardId, day, status) => ({ id, cardId, createdAt: '2026-11-' + day + 'T10:00:00Z', execution: { status } });
+    const handoffs = [
+      row('old-active', 'a', '10', 'running'),
+      row('new-interrupted', 'a', '16', 'interrupted'),
+      row('new-completed', 'a', '18', 'completed'),
+      row('first-active', 'a', '12', 'starting'),
+      row('tied-active', 'a', '12', 'running'),
+      row('b-old-interrupted', 'b', '11', 'interrupted'),
+      row('b-interrupted', 'b', '12', 'interrupted'),
+      row('b-new-completed', 'b', '15', 'completed'),
+      row('c-old', 'c', '10', 'completed'),
+      row('c-new', 'c', '19', 'failed'),
+      row('unassigned', null, '19', 'running'),
+    ];
+    const snapshot = structuredClone(handoffs);
+    const indexed = indexOverviewHandoffsByCard(handoffs);
+    expect([...indexed.values()].map((item) => item.id)).toEqual(['first-active', 'b-interrupted', 'c-new']);
+    expect(indexed.get('a')).toBe(handoffs[3]);
+    expect(indexed.has(null)).toBe(false);
+    const cards = ['a', 'b', 'c', 'empty'].map((id) => ({ id, responsibleAgentId: null }));
+    expect(groupCardsByAgent(cards, [], handoffs)[0].cards.map((card) => card.handoff?.id ?? null))
+      .toEqual(['first-active', 'b-interrupted', 'c-new', null]);
+    expect(handoffs).toEqual(snapshot);
+  });
+
+  it('shows the first observed value and otherwise preserves the first null metric', () => {
+    const metrics = [{ name: '目标指标', value: null }, { name: '已观测', value: 0, unit: '次' }];
+    expect(overviewMetric({ metrics })).toBe(metrics[1]);
+    expect(overviewMetric({ metrics: [metrics[0]] })).toBe(metrics[0]);
+  });
+});
+
+describe('Project overview aggregation', () => {
+  it('uses local calendar bounds and actual recorded times, with manual progress reported separately', () => {
+    const rows = [
+      { id: 'old', createdAt: '2026-11-12T23:59:59', execution: { status: 'pending' } },
+      { id: 'start', createdAt: '2026-11-13T00:00:00', execution: { status: 'pending' } },
+      { id: 'latest', createdAt: '2026-11-01T12:00:00',
+        execution: { status: 'running', telemetry: { firstVisibleAt: '2026-11-19T10:05:00' } } },
+      { id: 'undated', execution: { status: 'failed' } },
+      { id: 'future', createdAt: '2026-11-20T00:00:00', execution: { status: 'pending' } },
+    ];
+    const progress = { lastProgressDate: '2026-11-18', lastProgressNote: '用户登记的业务进展', checkDate: '2026-11-19' };
+    const cycle = projectCycle(rows, progress, '2026-11-19', 7);
+    expect(cycle.startDate).toBe('2026-11-13');
+    expect(cycle.activities.map(({ handoff }) => handoff.id)).toEqual(['latest', 'start']);
+    expect(cycle.activities[0]).toMatchObject({ recordedAt: '2026-11-19T10:05:00', handoff: rows[2] });
+    expect(cycle.businessProgress).toBe(progress);
+    expect(projectCycle(rows, { ...progress, lastProgressDate: '2026-11-12' }, '2026-11-19', 7).businessProgress).toBeNull();
+    expect(projectCycle(rows, null, '2026-11-19', 30).activities.map(({ handoff }) => handoff.id)).toEqual(['latest', 'start', 'old']);
+  });
+
+  it('groups exact project names, keeps unassigned cards distinct, counts handoff statuses by current card ownership, and preserves inputs', () => {
+    const cards = [
+      { id: 'c1', projectName: 'Alpha', responsibleAgentId: 'a1' },
+      { id: 'c2', projectName: 'Alpha', responsibleAgentId: 'missing' },
+      { id: 'c3', projectName: 'Alpha ', responsibleAgentId: null },
+      { id: 'c4', projectName: '未归属项目', responsibleAgentId: null },
+      { id: 'c5', projectName: '  ', responsibleAgentId: null },
+    ];
+    const agents = [{ id: 'a1', name: 'Agent A' }];
+    const handoffs = [
+      { id: 'h1', cardId: 'c1', execution: { status: 'running' } },
+      { id: 'h2', cardId: 'c1', execution: { status: 'queued_paused' } },
+      { id: 'h3', cardId: 'c1', execution: { status: 'failed' } },
+      { id: 'h4', cardId: 'c2', execution: { status: 'completed' } },
+      { id: 'h5', cardId: 'c2', execution: { status: 'new-status' } },
+      { id: 'orphan', cardId: 'removed-card', execution: { status: 'completed' } },
+    ];
+    const before = structuredClone({ cards, agents, handoffs });
+    const groups = groupCardsByProject(cards, agents, handoffs);
+    expect(groups.map((project) => [project.key, project.name, project.cards.map(({ card }) => card.id)])).toEqual([
+      ['project:Alpha', 'Alpha', ['c1', 'c2']], ['project:Alpha ', 'Alpha ', ['c3']],
+      ['project:未归属项目', '未归属项目', ['c4']], [null, null, ['c5']],
+    ]);
+    expect(groups[0].counts).toEqual({ executing: 1, followUp: 1, failed: 1, completed: 1, other: 0, unknown: 1 });
+    expect(groups[0].cards.map(({ agent }) => agent?.name ?? null)).toEqual(['Agent A', null]);
+    expect(groups[0].handoffs.map(({ id }) => id)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(groupCardsByProject([], [], [])).toEqual([]);
+    expect({ cards, agents, handoffs }).toEqual(before);
+  });
+});

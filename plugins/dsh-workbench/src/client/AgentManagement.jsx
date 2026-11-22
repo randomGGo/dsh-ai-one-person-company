@@ -1,0 +1,638 @@
+import { PresetSkillReferences, StaffingProposalPanel } from './StaffingProposalPanel.jsx';
+import React, { useEffect, useRef, useState } from 'react';
+
+import { AGENT_TEMPLATES, agentCreationDraft, agentManagementDraftDirty, applyAgentProfileVersionToDraft, eligibleAgentManagers } from './agent-management.mjs';
+import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
+import { teamProposalForTemplate } from '../shared/team-workflows.mjs';
+import { OrganizationSuggestionsPanel } from './OrganizationSuggestionsPanel.jsx';
+import { agentDraftPreviewFromPresetFile, agentPresetProfileFromFile, presetFileFromAgentDraft } from './agent-preset-file.mjs';
+import { AgentTemplateCatalog } from './AgentTemplateCatalog.jsx';
+import { matchesSkillCatalog, skillCatalogDraft, SkillCatalogDetails, SkillCatalogEditor, SkillCatalogSummary } from './SkillCatalogFields.jsx';
+
+const DEFAULT_PROJECT_MANAGER_AGENT_ID = 'dsh-workbench-default-org-v1-project-manager';
+const DEFAULT_HR_AGENT_ID = 'dsh-workbench-preview-hr-v1';
+const DEFAULT_TASK_WORKFLOW_AGENT_ID = 'dsh-workbench-preview-task-workflow-v1';
+
+function roleProfile(agent, cards, archiveLocation, archiveIdentityValid) {
+  const ownedCards = cards.filter((card) => card.responsibleAgentId === agent.id).length;
+  if (agent.id === DEFAULT_CEO_AGENT_ID) return {
+    title: '公司统筹',
+    summary: '接收用户目标，汇总各 Agent 的工作状态，并处理需要用户决定的事项。',
+    scope: '组织关系：直属 Agent 与其负责的业务卡。当前工作台记录组织关系和交办，模型仍沿用 DSH 当前配置。',
+  };
+  if (agent.id === DEFAULT_ARCHIVE_AGENT_ID) return {
+    title: '协作档案管理',
+    summary: '维护协作档案，核对资料来源与版本，并将需要确认的变更交回待办。',
+    scope: `档案位置：${archiveLocation?.root || '尚未绑定'}。Agent 的目录声明：${(agent.archiveGrants ?? []).length} 条；目录身份${archiveIdentityValid ? '有效' : '尚未确认'}。实际读取仍受任务授权校验。`,
+    archive: true,
+  };
+  if (agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID) return {
+    title: '项目推进',
+    summary: '整理项目目标、进度、阻塞和交办结果，推动项目成员完成计划。',
+    scope: `当前负责 ${ownedCards} 张业务卡。任务执行仍按具体交办内容及其冻结项目卡信息进行。`,
+  };
+  if (agent.id === DEFAULT_HR_AGENT_ID || (agent.roleLabel === '人力资源' && !agent.projectName)) return {
+    title: '人力与团队配置',
+    summary: '按任务需求匹配岗位模板，协助创建团队成员并明确职责分工。',
+    scope: '仅记录人员配置与组织关系；不会自动获得项目资料、档案、模型或执行权限。',
+  };
+  if (agent.id === DEFAULT_TASK_WORKFLOW_AGENT_ID) return {
+    title: '任务拆分与验收',
+    summary: '将目标拆成边界清晰的子任务，并按交付标准核对实际结果。',
+    scope: '可记录缺项、证据缺口和返工要求；不代替用户批准，也不自行启动模型或外部执行。',
+  };
+  return {
+    title: displayAgentDescription(agent) ? '自定义 Agent' : agent.roleLabel || '自定义 Agent',
+    summary: displayAgentDescription(agent) || '请在职责中说明该 Agent 的工作目标。',
+    scope: `当前负责 ${ownedCards} 张业务卡。直属上级只决定组织归属，不额外授予数据权限。`,
+  };
+}
+
+function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate }) {
+  const [preview, setPreview] = useState(null);
+  const loadPreview = async () => {
+    const next = await onPreview?.(agent.id);
+    if (next) setPreview(next);
+  };
+  const confirm = async () => {
+    if (!preview) return;
+    const ok = await onReactivate?.({ agentId: agent.id, expectedPreviewDigest: preview.previewDigest });
+    if (ok) setPreview(null);
+  };
+  return <section className="agent-retirement-preview" aria-label={`${agent.name} 重新启用`}>
+    <h4>{agent.name} · 当前停用</h4>
+    <p>{agent.projectName || '全局'} · 上级：{agent.managerId || '无'} · 岗位：{agent.positionId || '未设置'} · 技能：{(agent.skillIds ?? []).join('、') || '未设置'}</p>
+    <div className="agent-management-actions"><button className="button" type="button" disabled={busy || blocked} onClick={() => { void loadPreview(); }}>预览重新启用</button></div>
+    {preview && <>
+      <p>此操作只把成员状态改为启用，不恢复之前的卡片、上级或权限，也不创建或启动任务。</p>
+      <p>当前负责卡片：{preview.cards.length} 张；直属下级：{preview.reports.length} 人；未结束任务或待核对记录：{preview.blockers.length} 条。</p>
+      <ul>{preview.cards.map((card) => <li key={card.id}>卡片：{card.title} · {card.projectName || '未绑定项目'}</li>)}
+        {preview.reports.map((report) => <li key={report.id}>直属下级：{report.name} · {report.status}</li>)}
+        {preview.blockers.map((item, index) => <li key={`${item.kind}-${item.id}-${index}`}>阻止项：{item.kind} · {item.id} · {item.status ?? ''}</li>)}</ul>
+      {preview.blockers.length > 0 && <p role="alert">存在未结束任务或无效组织引用；当前不能重新启用。</p>}
+      <details><summary>核验摘要</summary><code>{preview.previewDigest}</code></details>
+      <div className="agent-management-actions"><button className="button button-primary" type="button" disabled={busy || blocked || !preview.reactivationAllowed} onClick={() => { void confirm(); }}>确认仅重新启用</button><button className="button" type="button" disabled={busy} onClick={() => setPreview(null)}>关闭预览</button></div>
+    </>}
+  </section>;
+}
+
+export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, busy, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi }) {
+  const [creationOpen, setCreationOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const teamCardProjectNames = [...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort();
+  const proposalRoster = [...teamProposalAgents.filter((agent) => agent.status !== 'enabled' && !agents.some((live) => live.id === agent.id)), ...agents];
+  const suggestionAgents = [...new Map([...agents, ...(organizationCatalog?.inactiveAgents ?? [])].map((agent) => [agent.id, agent])).values()];
+  const teamProjectNames = [...new Set([...cards.map((card) => card.projectName), ...proposalRoster.map((agent) => agent.projectName)].filter(Boolean))].sort();
+  const [teamTemplateId, setTeamTemplateId] = useState(initialTeamProposal?.templateId ?? 'software-build');
+  const [teamProjectName, setTeamProjectName] = useState(() => initialTeamProposal?.projectName ?? (teamCardProjectNames.length === 1 ? teamCardProjectNames[0] : teamProjectNames.length === 1 ? teamProjectNames[0] : ''));
+  const [teamGoal, setTeamGoal] = useState(initialTeamProposal?.goal ?? '');
+  const [teamProposalOpen, setTeamProposalOpen] = useState(Boolean(initialTeamProposal));
+  const teamProposalRef = useRef(null);
+  useEffect(() => {
+    if (initialTeamProposal) teamProposalRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [initialTeamProposal]);
+  const [teamDraftNotice, setTeamDraftNotice] = useState('');
+  const [catalogDraft, setCatalogDraft] = useState(null);
+  const [skillSearch, setSkillSearch] = useState('');
+  const [skillStatus, setSkillStatus] = useState('');
+  const organizationCatalogRef = useRef(null);
+  const [importingSkill, setImportingSkill] = useState(false);
+  const [skillError, setSkillError] = useState('');
+  const [presetSelection, setPresetSelection] = useState(null);
+  const [draftPresetOrigin, setDraftPresetOrigin] = useState(null);
+  const presetPreview = presetSelection?.profile;
+  const [templateBusy, setTemplateBusy] = useState(false);
+  const skillImportSequence = useRef(0);
+  const [publicSkillSources, setPublicSkillSources] = useState([]);
+  const [publicSkillUrl, setPublicSkillUrl] = useState('');
+  const [publicSkillPreview, setPublicSkillPreview] = useState(null);
+  const [publicSkillError, setPublicSkillError] = useState('');
+  const [publicSkillBusy, setPublicSkillBusy] = useState(false);
+  const hasArchiveBinding = Boolean(archiveLocation?.root && archiveBindingId);
+  const archiveIdentityValid = hasArchiveBinding && archiveLocation.identityValid === true;
+  const savedAgent = draft?.id ? agents.find((agent) => agent.id === draft.id) : null;
+  const canEditCatalog = organizationCatalog && typeof onSavePosition === 'function' && typeof onSaveSkill === 'function';
+  const catalogSkills = organizationCatalog?.skills ?? [];
+  const visibleCatalogSkills = catalogSkills.filter((skill) => matchesSkillCatalog(skill, skillSearch, skillStatus));
+  useEffect(() => {
+    if (!draft || draft.id) setDraftPresetOrigin(null);
+  }, [draft?.id]);
+  useEffect(() => () => { skillImportSequence.current += 1; }, []);
+  useEffect(() => {
+    let active = true;
+    if (typeof onListPublicSkillSources === 'function') onListPublicSkillSources().then((items) => {
+      if (active && Array.isArray(items)) setPublicSkillSources(items);
+    }).catch(() => { if (active) setPublicSkillSources([]); });
+    return () => { active = false; };
+  }, [onListPublicSkillSources]);
+  useEffect(() => { onCatalogDraftDirtyChange?.(Boolean(catalogDraft)); }, [catalogDraft, onCatalogDraftDirtyChange]);
+  useEffect(() => () => { onCatalogDraftDirtyChange?.(false); }, [onCatalogDraftDirtyChange]);
+
+  const openCatalogDraft = (next) => {
+    if (catalogDraft) return;
+    setCatalogDraft(next);
+  };
+
+  const saveCatalogDraft = async () => {
+    if (!catalogDraft?.name?.trim()) return;
+    const save = catalogDraft.kind === 'position' ? onSavePosition : onSaveSkill;
+    if (typeof save !== 'function') return;
+    const { kind, ...input } = catalogDraft;
+    const saved = await save({ ...input, name: input.name.trim(), description: input.description ?? '', isTemplate: input.isTemplate === true });
+    if (saved === true) setCatalogDraft(null);
+  };
+
+  const importSkill = async (event) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    setSkillError('');
+    if (file.size > 100_000) { setSkillError('请选择小于 100 KB 的技能文件。'); return; }
+    const sequence = ++skillImportSequence.current;
+    setImportingSkill(true);
+    try {
+      const { agentDraftFromSkillFile } = await import('./agent-skill-file.mjs');
+      const imported = agentDraftFromSkillFile(await file.text());
+      const initial = imported.license
+        ? { ...imported, instructions: `${imported.instructions}\n\n许可证元数据：${imported.license}` }
+        : imported;
+      if (initial.instructions.length > 20000) throw new Error('技能正文及许可元数据超出指令字段的 20,000 字符上限。');
+      if (sequence !== skillImportSequence.current) return;
+      if (onStartCreate(initial)) { setCreationOpen(false); setAssistantOpen(false); }
+    } catch (error) {
+      if (sequence === skillImportSequence.current) setSkillError(error.message || '读取技能文件失败。');
+    } finally {
+      if (sequence === skillImportSequence.current) setImportingSkill(false);
+    }
+  };
+  const previewPublicSkill = async (url = publicSkillUrl) => {
+    if (typeof onPreviewPublicSkillSource !== 'function' || publicSkillBusy) return;
+    setPublicSkillError(''); setPublicSkillPreview(null); setPublicSkillBusy(true);
+    try {
+      const source = await onPreviewPublicSkillSource(url);
+      const { agentDraftPreviewFromPublicSkillSource } = await import('./agent-skill-file.mjs');
+      setPublicSkillPreview(agentDraftPreviewFromPublicSkillSource(source));
+      setPublicSkillUrl(source.sourceUrl);
+    } catch (error) { setPublicSkillError(error.message || '获取公开技能文本失败。'); }
+    finally { setPublicSkillBusy(false); }
+  };
+  const importPreset = async (event) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    setSkillError(''); setPresetSelection(null);
+    if (file.size > 64 * 1024) { setSkillError('请选择不超过 64 KiB 的 Agent 配置包。'); return; }
+    const sequence = ++skillImportSequence.current;
+    setImportingSkill(true);
+    try {
+      const text = await file.text();
+      if (sequence !== skillImportSequence.current) return;
+      setPresetSelection({ profile: agentPresetProfileFromFile(text), origin: { kind: 'file', filename: file.name } });
+    } catch (error) {
+      if (sequence === skillImportSequence.current) setSkillError(error.message || '读取配置包失败。');
+    } finally {
+      if (sequence === skillImportSequence.current) setImportingSkill(false);
+    }
+  };
+  // Resolve skills against the current catalogue again before creating a draft.
+  let presetDraftPreview = null;
+  let presetDraftError = '';
+  if (presetPreview) {
+    try { presetDraftPreview = agentDraftPreviewFromPresetFile(JSON.stringify({ schemaVersion: 1, type: 'agent-preset', profile: presetPreview }), suggestionAgents, organizationCatalog?.skills); }
+    catch (error) { presetDraftError = error.message; }
+  }
+  return <section className="agent-management" aria-label="Agent 管理">
+    <div className="section-title"><div><h3>Agent 列表</h3></div>{!draft && <button className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} onClick={() => { if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
+    <details className="agent-management-info"><summary>档案与权限状态</summary><p aria-label="工作台档案绑定状态">档案目录：{hasArchiveBinding ? <code>{archiveLocation.root}</code> : '未绑定'} · {!hasArchiveBinding ? '无可用绑定' : archiveIdentityValid ? '身份有效' : '身份无效，读取已锁定'}</p><p aria-label="Agent 执行权限状态">下方目录是此 Agent 的读取声明；声明匹配有效绑定也不等于已授权，运行时仍由宿主按当前任务校验。新建、修改、删除声明待启用或审批，保存配置本身不会授予 Agent 权限。直属上级只表示组织关系；保存所选业务卡后，此 Agent 会成为这些卡片的负责人。</p></details>
+    {previewHierarchy && organizationCatalog && <OrganizationSuggestionsPanel agents={suggestionAgents} cards={cards} organizationCatalog={organizationCatalog} busy={busy}
+      onEditAgentDraft={onOrganizationSuggestionEdit} onCreateAgentDraft={onOrganizationSuggestionCreate} onPrepareTemporaryTask={onOrganizationSuggestionTemporaryTask} />}
+    {previewHierarchy && <details className="agent-management-info" ref={teamProposalRef}
+      open={teamProposalOpen} onToggle={(event) => setTeamProposalOpen(event.currentTarget.open)}>
+      <summary>项目团队建议与补岗</summary>
+      <TeamProposalBuilder agents={agents} proposalAgents={proposalRoster} busy={busy}
+        projectNames={teamProjectNames} templateId={teamTemplateId} setTemplateId={setTeamTemplateId}
+        projectName={teamProjectName} setProjectName={setTeamProjectName} goal={teamGoal} setGoal={setTeamGoal}
+        draftNotice={teamDraftNotice} setDraftNotice={setTeamDraftNotice} onStartCreate={onStartCreate} />
+    </details>}
+    {previewHierarchy && onPreviewAgentReactivation && onReactivateAgent && (organizationCatalog?.inactiveAgents ?? []).length > 0 && <details className="agent-profile-advanced" aria-label="停用成员重新启用">
+      <summary>停用成员</summary>
+      <p>重新启用只恢复成员状态；当前卡片责任、上下级关系、配置声明、任务和授权保持原样。</p>
+      {(organizationCatalog.inactiveAgents ?? []).map((agent) => <AgentReactivationPanel key={agent.id} agent={agent} busy={busy} blocked={retirementBlocked} onPreview={onPreviewAgentReactivation} onReactivate={onReactivateAgent} />)}
+    </details>}
+    {!draft && previewHierarchy && <div className="agent-creation-options" aria-label="选择 Agent 创建方式">
+      <button className="button" type="button" aria-expanded={assistantOpen} disabled={busy || importingSkill || templateBusy || !renderCreationAssistant} onClick={() => { setCreationOpen(false); setAssistantOpen(!assistantOpen); }}>Agent 创建助手</button>
+      <label className="agent-skill-import">导入技能文件<input type="file" accept=".md,text/markdown" disabled={busy || importingSkill || templateBusy} onChange={importSkill} /></label>
+      <label className="agent-skill-import">导入 Agent 配置包<input type="file" accept=".json,application/json" disabled={busy || importingSkill || templateBusy} onChange={importPreset} /></label>
+      <StaffingProposalPanel api={agentTemplateApi} skills={organizationCatalog?.skills} busy={busy || importingSkill || templateBusy} onDraft={(proposal) => {
+        const imported = agentDraftPreviewFromPresetFile(JSON.stringify({schemaVersion:1,type:'agent-preset',profile:proposal.profile}),suggestionAgents,organizationCatalog?.skills);
+        const opened = onStartCreate({...imported.draft,projectName:proposal.projectName});
+        if (opened) setDraftPresetOrigin({ kind: proposal.selected?.source?.kind,
+          templateId: proposal.selected?.templateId, version: proposal.selected?.version,
+          digest: proposal.selected?.digest, pendingSkills: imported.unresolvedSkills });
+        return opened;
+      }} />
+      <AgentTemplateCatalog api={agentTemplateApi} profile={presetPreview} busy={busy || importingSkill} onBusyChange={setTemplateBusy} onPreview={(profile, origin) => {
+        setSkillError('');
+        const previewProfile = agentPresetProfileFromFile(JSON.stringify({ schemaVersion: 1, type: 'agent-preset', profile }));
+        setPresetSelection((previous) => ({ profile: previewProfile, origin,
+          comparedWith: origin?.templateId && previous?.origin?.templateId === origin.templateId && previous.origin.version !== origin.version
+            ? { version: previous.origin.version, profile: previous.profile } : null }));
+        setCreationOpen(false); setAssistantOpen(false);
+      }} />
+      {skillError && <p className="notice notice-error" role="alert">{skillError}</p>}
+      {presetPreview && <section className="agent-recommendation" aria-label="Agent 配置包预览">
+        <h4>{presetPreview.name}</h4><p>{presetPreview.description}</p>
+        <PresetOrigin origin={presetSelection.origin} />
+        {presetSelection.comparedWith && <PresetVersionChanges profile={presetPreview} previous={presetSelection.comparedWith} />}
+        {presetDraftPreview && <p>草稿名称 · <b>{presetDraftPreview.draft.name}</b>{presetDraftPreview.draft.name !== presetPreview.name && '（与现有成员同名，已加上新建标记，可在草稿中改名）'}</p>}
+        <p>交付内容：{presetPreview.deliverables || '未填写'}</p>
+        <PresetSkillReferences names={presetPreview.skills} skills={organizationCatalog?.skills} />
+        <details><summary>查看完整指令</summary><pre className="agent-skill-public-preview">{presetPreview.instructions}</pre></details>
+        <p>填入会打开新成员草稿，带入名称、职责、交付、指令和已匹配技能。归属项目、上级、模型、工作区和权限在本机确认。</p>
+        {presetDraftError && <p className="notice notice-error" role="alert">{presetDraftError}</p>}
+        <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy || !presetDraftPreview} onClick={() => {
+          if (onStartCreate(presetDraftPreview.draft)) {
+            setDraftPresetOrigin({ ...presetSelection.origin, pendingSkills: presetDraftPreview.unresolvedSkills });
+            setPresetSelection(null); setCreationOpen(false); setAssistantOpen(false);
+          }
+        }}>填入可编辑的 Agent 草稿</button>
+        <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => setPresetSelection(null)}>取消预览</button>
+      </section>}
+      {typeof onPreviewPublicSkillSource === 'function' && <details className="agent-skill-public-catalog">
+        <summary>精选公开技能目录与 GitHub 来源</summary>
+        <p>来源文本是不可信数据，只作内容预览；预览不会执行脚本或授予工具、资料权限。填入 Agent 草稿后还需你检查并手动保存。</p>
+        {publicSkillSources.map((source) => <div className="agent-organization-catalog-row" key={source.url}><span><b>{source.name}</b><small>{source.description}</small></span><button className="button" type="button" disabled={busy || publicSkillBusy} onClick={() => { setPublicSkillUrl(source.url); void previewPublicSkill(source.url); }}>预览草稿</button></div>)}
+        <label>公开 GitHub SKILL.md Blob URL<input type="url" value={publicSkillUrl} maxLength={2048} disabled={busy || publicSkillBusy} placeholder="https://github.com/owner/repo/blob/main/path/SKILL.md" onChange={(event) => { setPublicSkillUrl(event.target.value); setPublicSkillPreview(null); }} /></label>
+        <button className="button" type="button" disabled={busy || publicSkillBusy || !publicSkillUrl.trim()} onClick={() => { void previewPublicSkill(); }}>{publicSkillBusy ? '正在安全读取…' : '读取并预览'}</button>
+        {publicSkillError && <p className="notice notice-error" role="alert">{publicSkillError}</p>}
+        {publicSkillPreview && <section aria-label="公开技能文本预览">
+          <p>来源：<a href={publicSkillPreview.sourceUrl} target="_blank" rel="noreferrer">{publicSkillPreview.sourceUrl}</a></p>
+          <p>版本指纹（SHA-256）：<code>{publicSkillPreview.fingerprint}</code></p>
+          {publicSkillPreview.draft.license && <p>许可证元数据：{publicSkillPreview.draft.license}{publicSkillPreview.licenseSourceUrl && <> · 许可文件：<a href={publicSkillPreview.licenseSourceUrl} target="_blank" rel="noreferrer">{publicSkillPreview.licenseSourceUrl}</a></>}</p>}
+          <details><summary>查看完整文本（{publicSkillPreview.text.length} 字符）</summary><pre className="agent-skill-public-preview">{publicSkillPreview.text}</pre></details>
+          <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => {
+            if (onStartCreate(publicSkillPreview.draft)) { setPublicSkillPreview(null); setCreationOpen(false); setAssistantOpen(false); }
+          }}>填入可编辑的 Agent 草稿</button>
+          {canEditCatalog && <button className="button" type="button" disabled={busy || Boolean(catalogDraft)} onClick={() => {
+            const { draft: source, sourceUrl, normalizedUrl, fingerprint } = publicSkillPreview;
+            const revision = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/([a-f0-9]{40})\//i.exec(normalizedUrl)?.[1];
+            openCatalogDraft(skillCatalogDraft({
+              name: source.name, description: source.description,
+              catalog: {
+                status: 'active', sourceKind: 'reference', sourceUrl, fingerprint,
+                ...(revision ? { version: revision } : {}),
+                ...(source.license ? { license: source.license } : {}),
+              },
+            }));
+            const catalog = organizationCatalogRef.current;
+            if (catalog) {
+              catalog.open = true;
+              catalog.querySelector('summary')?.focus();
+            }
+          }}>登记为技能目录草稿</button>}
+        </section>}
+      </details>}
+      {creationOpen && <div className="agent-template-options" aria-label="手动创建模板"><button className="button" type="button" disabled={busy} onClick={() => { setCreationOpen(false); onStartCreate(); }}>空白创建</button>{AGENT_TEMPLATES.map((template) => <button className="button" key={template.key} type="button" disabled={busy} onClick={() => { setCreationOpen(false); onStartCreate(agentCreationDraft(template, agents)); }}>{template.key === 'project-management' ? '项目管理' : '协作档案'}</button>)}</div>}
+    </div>}
+    {!draft && previewHierarchy && assistantOpen && renderCreationAssistant?.({
+      agents, cards,
+      onStartCreate: (initial) => { setAssistantOpen(false); onStartCreate(initial); },
+      onStartEdit: (agent) => { setAssistantOpen(false); onStartEdit(agent); },
+      onCancel: () => { setAssistantOpen(false); onCancel(); },
+    })}
+    {draft && <section className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
+      <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{agentManagementDraftDirty(draft, agents) && <span className="agent-management-dirty">未保存</span>}</div>
+      {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
+      {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
+        导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
+      </small>}
+      {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} archiveLocation={archiveLocation} archiveIdentityValid={archiveIdentityValid} onOpenArchiveSettings={onOpenArchiveSettings} />}
+      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
+      {draft.id && renderExistingAgentSettings?.(draft)}
+    </section>}
+    {canEditCatalog && <details className="agent-organization-catalog" ref={organizationCatalogRef}>
+      <summary>岗位与技能配置</summary>
+      <p>岗位和技能仅是任务说明，不授予模型、工具、档案或其他资料权限。样例只进入草稿，保存后才加入可选项。</p>
+      <div className="agent-organization-catalog-grid">
+        <section aria-label="岗位配置"><h4>岗位</h4>
+          <button className="button agent-organization-sample" type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft({ kind: 'position', id: null, name: '', description: '', isTemplate: false })}>新建岗位</button>
+          {(organizationCatalog.positions ?? []).map((item) => <div className="agent-organization-catalog-row" key={item.id}><span><b>{item.name}</b><small>{item.description || '未填写说明'}{item.isTemplate ? ' · 模板' : ''}</small></span><button className="button" type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft({ kind: 'position', id: item.id, name: item.name, description: item.description, isTemplate: item.isTemplate })}>编辑</button></div>)}
+          {(organizationCatalog.samplePositions ?? []).filter((item) => !(organizationCatalog.positions ?? []).some((saved) => saved.name === item.name)).map((item, index) => <button className="button agent-organization-sample" key={`position-${index}`} type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft({ kind: 'position', id: null, name: item.name, description: item.description, isTemplate: true })}>岗位样例草稿：{item.name}</button>)}
+        </section>
+        <section aria-label="技能配置"><h4>技能</h4>
+          <button className="button agent-organization-sample" type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft(skillCatalogDraft())}>新建技能</button>
+          {catalogSkills.length > 0 && <>
+            <label>搜索已保存技能<input type="search" placeholder="名称、适用场景或来源" value={skillSearch} onChange={(event) => setSkillSearch(event.target.value)} /></label>
+            <label>目录状态<select value={skillStatus} onChange={(event) => setSkillStatus(event.target.value)}>
+              <option value="">全部</option><option value="active">可选</option><option value="disabled">已停用</option>
+            </select></label>
+          </>}
+          {!visibleCatalogSkills.length && <p>{catalogSkills.length ? '没有符合条件的技能。' : '尚未保存技能。'}</p>}
+          {visibleCatalogSkills.map((item) => <div className="agent-organization-catalog-row" key={item.id}>
+            <div className="agent-skill-catalog-item">
+              <b>{item.name}{item.isTemplate && ' · 样例'}</b>
+              <SkillCatalogSummary skill={item} />
+              <SkillCatalogDetails skill={item} />
+            </div>
+            <button className="button" type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} aria-label={`编辑技能 ${item.name}`} onClick={() => openCatalogDraft(skillCatalogDraft(item))}>编辑</button>
+          </div>)}
+          {(organizationCatalog.sampleSkills ?? []).filter((item) => !catalogSkills.some((saved) => saved.name === item.name)).map((item) => <button className="button agent-organization-sample" key={item.name} type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft(skillCatalogDraft({ ...item, id: null, isTemplate: true, catalog: { sourceKind: 'sample' } }))}>技能样例草稿：{item.name}</button>)}
+        </section>
+      </div>
+      {catalogDraft && <fieldset className="agent-organization-catalog-editor"><legend>{catalogDraft.id ? '编辑' : '新建'}{catalogDraft.kind === 'position' ? '岗位' : '技能'}草稿</legend>
+        <p>保存或放弃草稿后，才能编辑其他项目。</p>
+        <label>名称<input disabled={busy} maxLength={80} value={catalogDraft.name} onChange={(event) => setCatalogDraft({ ...catalogDraft, name: event.target.value })} /></label>
+        <label>工作说明<textarea disabled={busy} maxLength={600} rows={3} value={catalogDraft.description} onChange={(event) => setCatalogDraft({ ...catalogDraft, description: event.target.value })} /></label>
+        {catalogDraft.kind === 'skill' && <SkillCatalogEditor value={catalogDraft.catalog} disabled={busy} onChange={(catalog) => setCatalogDraft({ ...catalogDraft, catalog })} />}
+        <div className="agent-management-actions"><button className="button button-primary" type="button" disabled={busy || !catalogDraft.name.trim()} onClick={() => { void saveCatalogDraft(); }}>保存配置</button><button className="button" type="button" disabled={busy} onClick={() => setCatalogDraft(null)}>放弃草稿</button></div>
+      </fieldset>}
+    </details>}
+    {agents.length ? <div className="agent-management-grid">{agents.map((agent) => {
+      const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
+      const manager = agents.find((item) => item.id === agent.managerId);
+      return <article className={`agent-management-card${agent.status === 'enabled' ? ' is-enabled' : ' is-disabled'}`} key={agent.id}>
+        <div className="agent-management-summary"><div className="agent-management-name-row"><b>{agent.name}</b><span className={`agent-management-status${agent.status === 'enabled' ? ' is-enabled' : ''}`}>{agent.status === 'enabled' ? '已启用' : '已停用'}</span></div><span>{displayAgentDescription(agent) || agent.roleLabel || '暂无职责说明'}</span><small>{agent.projectName ? `项目：${agent.projectName} · ` : ''}上级：{manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级')} · {directCards.length} 张业务卡</small></div>
+        <button className="button agent-management-edit" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => onStartEdit(agent)}>设置</button>
+        {directCards.length > 0 && <details className="agent-management-cards"><summary>查看负责的 {directCards.length} 张卡</summary>{directCards.map((card) => <button className="agent-management-card-link" key={card.id} type="button" disabled={busy} onClick={() => onSelectCard(card)}>{card.title}</button>)}</details>}
+      </article>;
+    })}</div> : <p className="empty">暂无已配置 Agent。</p>}
+  </section>;
+}
+
+function PresetOrigin({ origin }) {
+  if (origin?.kind === 'file') return <p>来源 · 本地文件 <b>{origin.filename}</b> · 配置包格式 v1</p>;
+  if (!origin?.templateId) return <p>Agent 配置包格式 v1</p>;
+  return <div>
+    <p>来源 · {origin.kind === 'builtin' ? '内置模板' : '本机模板库'} · <code>{origin.templateId}</code> · v{origin.version}</p>
+    {origin.digest && <details><summary>查看模板指纹</summary><code>{origin.digest}</code></details>}
+  </div>;
+}
+
+function PresetVersionChanges({ profile, previous }) {
+  const fields = [['name', '名称'], ['description', '职责'], ['deliverables', '交付内容'], ['instructions', '工作指令']];
+  const changed = fields.filter(([field]) => profile[field] !== previous.profile[field]).map(([, label]) => label);
+  const added = profile.skills.filter(name => !previous.profile.skills.includes(name));
+  const removed = previous.profile.skills.filter(name => !profile.skills.includes(name));
+  if (JSON.stringify(profile.skills) !== JSON.stringify(previous.profile.skills)) changed.push('技能引用');
+  return <section aria-label="模板版本差异">
+    <p>相对刚预览的 v{previous.version} · {changed.length ? `变更 ${changed.join('、')}` : '配置内容相同'}</p>
+    {added.length > 0 && <small>新增技能引用 · {added.join('、')}</small>}
+    {removed.length > 0 && <small>移除技能引用 · {removed.join('、')}</small>}
+  </section>;
+}
+
+function TeamProposalBuilder({ agents, proposalAgents, busy, projectNames, templateId, setTemplateId, projectName, setProjectName, goal, setGoal, draftNotice, setDraftNotice, onStartCreate }) {
+  const proposal = teamProposalForTemplate(templateId, projectName, goal, proposalAgents);
+  const nextRole = proposal?.roles.find((role) => role.canCreate);
+  const projectManager = agents.find((agent) => agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID && agent.status === 'enabled')
+    ?? agents.find((agent) => agent.roleLabel === '项目管理' && agent.projectName == null && agent.status === 'enabled');
+  const beginDraft = (role) => {
+    const opened = onStartCreate({
+      name: role.name,
+      description: role.description,
+      projectName: projectName.trim(),
+      managerId: projectManager?.id ?? null,
+      deliverables: role.guide.deliverable,
+      instructions: role.instruction,
+    });
+    setDraftNotice(opened === false ? '当前有未保存编辑，岗位草稿尚未打开。' : `已打开「${role.roleLabel}」草稿；保存后才会新增成员。`);
+  };
+  return <section className="hr-team-proposal" aria-label="人事团队模板与缺岗提案">
+    <div><h4>按模板补充项目岗位</h4><p>按项目和已保存 Agent 标出在岗与缺岗；每次生成一名草稿，保存后才加入团队。</p></div>
+    <details className="agent-management-info"><summary>识别与权限说明</summary><p>仅按岗位标签、模板标记或标准岗位名识别，不推断自定义名称。这里不改权限，也不启动任务。</p></details>
+    <label>团队模板<select disabled={busy} value={templateId} onChange={(event) => { setTemplateId(event.target.value); setDraftNotice(''); }}>
+      <option value="software-build">软件开发</option>
+      <option value="video-script-storyboard">脚本与分镜</option>
+      <option value="video-existing-footage-edit">用已有素材剪成片</option>
+    </select></label>
+    <label>归属项目<input disabled={busy} list="hr-team-project-names" maxLength={80} value={projectName} placeholder="选择现有项目或填写新项目" onChange={(event) => { setProjectName(event.target.value); setDraftNotice(''); }} /></label>
+    <datalist id="hr-team-project-names">{projectNames.map((name) => <option key={name} value={name} />)}</datalist>
+    {templateId === 'software-build' && <label>软件目标 / 需求<textarea disabled={busy} rows={2} maxLength={500} value={goal} placeholder="例如：预约系统需要登录和支付；据此匹配后端、前端等岗位" onChange={(event) => { setGoal(event.target.value); setDraftNotice(''); }} /></label>}
+    {proposal ? <>
+      {projectManager ? <p><b>默认上级：</b>{projectManager.name}（可在草稿中调整）。</p> : <p className="note">未找到可用的项目管理 Agent；暂不能从此处补岗。</p>}
+      <p><b>输入：</b>{proposal.workflow.input}</p><p><b>交付：</b>{proposal.workflow.output}</p><p><b>交接与验收：</b>{proposal.workflow.acceptance}</p>
+      <ul className="hr-team-proposal-roles">{proposal.roles.map((role) => <li key={role.key}>
+        <b>{role.roleLabel}</b> · {role.description}<br />
+        <small>{role.candidates.length ? role.candidates.map(candidate => `${candidate.status === 'enabled' ? '已在岗' : candidate.status === 'disabled' ? '已停用' : '不可用'}：${candidate.name}`).join('、')
+          : '缺岗，可创建草稿（本项目暂无匹配成员）'}</small><br />
+        {role.existing && role.existing.status !== 'enabled' && <small>先在 Agent 列表确认现有成员状态。<br /></small>}
+        <small>{role.permissionNote}</small>
+        <details><summary>岗位职责 · 版本 {role.guide.version}</summary>
+          <p>接收 {role.guide.input}</p><p>交付 {role.guide.deliverable}</p>
+          <p>审核 {role.guide.review}</p><p>交用户决定 {role.guide.escalation}</p>
+          <small>参考 {role.guide.source}</small>
+        </details>
+      </li>)}</ul>
+      {nextRole && projectManager ? <button className="button" type="button" disabled={busy} onClick={() => beginDraft(nextRole)}>创建下一缺岗：{nextRole.roleLabel}</button>
+        : nextRole ? <p className="note">缺少项目管理 Agent，暂不能创建岗位草稿。</p>
+          : proposal.roles.some((role) => !role.canCreate && role.existing?.status !== 'enabled') ? <p className="note">模板岗位均有配置，但包含停用或不可用成员；请先在 Agent 列表中处理后再组队。</p>
+            : <p className="note">模板岗位均已有人在岗。</p>}
+      {draftNotice && <p role="status">{draftNotice}</p>}
+    </> : <p className="note">先填写项目名称，再查看岗位提案。</p>}
+  </section>;
+}
+
+function AgentRoleSettings({ agent, cards, archiveLocation, archiveIdentityValid, onOpenArchiveSettings }) {
+  const profile = roleProfile(agent, cards, archiveLocation, archiveIdentityValid);
+  return <section className="agent-role-settings" aria-label={`${agent.name} 的岗位信息`}>
+    <div><small>岗位说明</small><h4>{profile.title}</h4><p>{profile.summary}</p></div>
+    <p><b>工作范围</b>{profile.scope}</p>
+    {profile.archive && <div className="agent-role-settings-action"><span>{archiveLocation?.root ? '已连接当前协作档案目录' : '先绑定协作档案目录，再配置此 Agent 的读取范围。'}</span><button className="button" type="button" onClick={onOpenArchiveSettings}>打开协作档案设置</button></div>}
+    <details className="agent-role-settings-note"><summary>执行与权限说明</summary><p>通过任务权限校验后，执行会读取这个 Agent 当前保存的 Markdown 指令并带入任务上下文。指令只说明岗位要求，不授予工具或文件权限；协作档案读取仍需逐任务授权。</p></details>
+  </section>;
+}
+
+function AgentFields({ draft, agents, cards, organizationCatalog, busy, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
+  const [downloadError, setDownloadError] = useState('');
+  const [retirementPreview, setRetirementPreview] = useState(null);
+  const [retirementSuccessorId, setRetirementSuccessorId] = useState('');
+  const [profileVersions, setProfileVersions] = useState(null);
+  const [selectedProfileVersionId, setSelectedProfileVersionId] = useState('');
+  const [loadedProfileVersion, setLoadedProfileVersion] = useState(null);
+  const [profileHistoryBusy, setProfileHistoryBusy] = useState(false);
+  const [profileHistoryError, setProfileHistoryError] = useState('');
+  const managers = eligibleAgentManagers(draft.id, agents);
+  const ceo = agents.find((agent) => agent.id === DEFAULT_CEO_AGENT_ID);
+  const isCeo = draft.id === DEFAULT_CEO_AGENT_ID;
+  const selectedCards = new Set(draft.cardIds ?? []);
+  const selectedSkills = draft.skillIds ?? [];
+  const savedSkills = agents.find((agent) => agent.id === draft.id)?.skillIds ?? [];
+  const grants = draft.archiveGrants ?? [];
+  const draftDirty = agentManagementDraftDirty(draft, agents);
+  useEffect(() => {
+    setRetirementPreview(null); setRetirementSuccessorId('');
+    setProfileVersions(null); setSelectedProfileVersionId(''); setLoadedProfileVersion(null); setProfileHistoryError('');
+  }, [draft.id]);
+  const updateGrant = (index, grant) => onDraftChange({ ...draft, archiveGrants: grants.map((item, itemIndex) => itemIndex === index ? grant : item) });
+  const downloadSkill = async () => {
+    setDownloadError('');
+    try {
+      const { skillFileFromAgentDraft } = await import('./agent-skill-file.mjs');
+      const url = URL.createObjectURL(new Blob([skillFileFromAgentDraft(draft)], { type: 'text/markdown;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'SKILL.md';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setDownloadError('暂时无法导出技能文件。请重试。');
+    }
+  };
+  const downloadPreset = () => {
+    setDownloadError('');
+    try {
+      const text = presetFileFromAgentDraft(draft, organizationCatalog?.skills);
+      const url = URL.createObjectURL(new Blob([text], { type: 'application/json;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'agent-preset.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) { setDownloadError(error.message || '暂时无法导出配置包。'); }
+  };
+  const previewRetirement = async () => {
+    const result = await onPreviewAgentRetirement?.(draft.id);
+    if (result) { setRetirementPreview(result); setRetirementSuccessorId(''); }
+  };
+  const confirmRetirement = async () => {
+    const completed = await onRetireAgent?.({ agentId: draft.id, successorAgentId: retirementSuccessorId || null,
+      expectedPreviewDigest: retirementPreview?.previewDigest });
+    if (completed) { setRetirementPreview(null); setRetirementSuccessorId(''); }
+  };
+  const loadProfileVersions = async () => {
+    if (!draft.id || typeof onListAgentProfileVersions !== 'function' || retirementBlocked) return;
+    setProfileHistoryBusy(true); setProfileHistoryError(''); setLoadedProfileVersion(null);
+    try {
+      const result = await onListAgentProfileVersions(draft.id);
+      if (!Array.isArray(result)) throw new Error('版本列表暂时不可用。');
+      setProfileVersions(result);
+      setSelectedProfileVersionId(result[0]?.versionId ?? '');
+    } catch (error) {
+      setProfileHistoryError(error?.message || '读取版本列表失败；当前草稿未更改。');
+    } finally { setProfileHistoryBusy(false); }
+  };
+  const loadSelectedProfileVersion = async () => {
+    if (!draft.id || !selectedProfileVersionId || typeof onGetAgentProfileVersion !== 'function' || retirementBlocked) return;
+    setProfileHistoryBusy(true); setProfileHistoryError(''); setLoadedProfileVersion(null);
+    try {
+      setLoadedProfileVersion(await onGetAgentProfileVersion({ agentId: draft.id, versionId: selectedProfileVersionId }));
+    } catch (error) {
+      setProfileHistoryError(error?.message || '读取所选版本失败；当前草稿未更改。');
+    } finally { setProfileHistoryBusy(false); }
+  };
+  const restoreProfileVersion = () => {
+    if (!loadedProfileVersion || retirementBlocked || draftDirty) return;
+    try {
+      onDraftChange(applyAgentProfileVersionToDraft(draft, loadedProfileVersion, organizationCatalog));
+      setProfileHistoryError('');
+    } catch (error) {
+      const code = error?.message;
+      setProfileHistoryError(code === 'agent-profile-version-position-unavailable' || code === 'agent-profile-version-skill-unavailable'
+        ? '历史版本引用了当前未保存或不可用的岗位/技能；未带入草稿，请先核对配置。'
+        : '所选历史版本与当前 Agent 不匹配；草稿未更改。');
+    }
+  };
+  return <div className="agent-management-form">
+    <label>名称<input disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
+    <label>项目<select disabled={busy} value={draft.projectName ?? ''} onChange={(event) => onDraftChange({ ...draft, projectName: event.target.value || null })}>
+      <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
+      {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
+    </select></label>
+    <label>岗位<select disabled={busy} value={draft.positionId ?? ''} onChange={(event) => onDraftChange({ ...draft, positionId: event.target.value || null })}>
+      <option value="">未配置岗位</option>{(organizationCatalog?.positions ?? []).map((position) => <option key={position.id} value={position.id}>{position.name}</option>)}
+      {draft.positionId && !organizationCatalog?.positions?.some((item) => item.id === draft.positionId) && <option value={draft.positionId}>当前岗位不可用</option>}
+    </select><small>岗位说明只提供工作上下文，不改变权限。</small></label>
+    <fieldset className="agent-profile-skills"><legend>技能（可多选）</legend>
+      {(organizationCatalog?.skills ?? []).map((skill) => {
+        const checked = selectedSkills.includes(skill.id);
+        const saved = savedSkills.includes(skill.id);
+        const inactive = skill.catalog?.status === 'disabled';
+        return <label className="agent-profile-check" key={skill.id}>
+          <input type="checkbox" disabled={busy || (inactive && !checked && !saved)} checked={checked} onChange={(event) => onDraftChange({
+            ...draft, skillIds: event.target.checked ? [...new Set([...selectedSkills, skill.id])] : selectedSkills.filter((id) => id !== skill.id),
+          })} />
+          <span>{skill.name}<SkillCatalogSummary skill={skill} />
+            {inactive && checked && !saved && <small>目录状态已变化，请取消勾选再保存。</small>}
+            <small>{skill.description || '未填写说明'}</small></span>
+        </label>;
+      })}
+      {!organizationCatalog?.skills?.length && <p>尚无已保存技能。先在下方岗位与技能配置中保存技能草稿。</p>}
+      <small>技能说明只提供工作上下文，不加载文件或脚本，也不授予权限。</small>
+    </fieldset>
+    <label>上级<select disabled={busy || (previewHierarchy && isCeo)} value={draft.managerId ?? (previewHierarchy && !isCeo ? ceo?.id ?? '' : !isCeo ? ceo?.id ?? '' : '')} onChange={(event) => onDraftChange({ ...draft, managerId: event.target.value || null })}>
+      {(!previewHierarchy || isCeo) && <option value="">{isCeo && previewHierarchy ? 'CEO 固定组织根节点' : '无上级'}</option>}
+      {previewHierarchy && !isCeo && ceo && !managers.some((manager) => manager.id === ceo.id) && <option value={ceo.id}>{ceo.name}</option>}
+      {managers.map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}
+      {draft.managerId && !managers.some((manager) => manager.id === draft.managerId) && <option value={draft.managerId}>{agents.find((item) => item.id === draft.managerId)?.name ?? '当前上级配置不可用'}</option>}
+    </select></label>
+    <label className="agent-management-duty">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
+    <label className="agent-management-duty">交付内容<textarea disabled={busy} maxLength={2000} rows={2} value={draft.deliverables ?? ''} onChange={(event) => onDraftChange({ ...draft, deliverables: event.target.value })} /></label>
+    <details className="agent-profile-advanced"><summary>业务卡、权限与指令</summary>
+      <label>画布颜色<input disabled={busy} type="color" value={draft.color ?? '#6cb6b3'} onChange={(event) => onDraftChange({ ...draft, color: event.target.value })} /><small>未选颜色时沿用画布默认配色。</small></label>
+      <fieldset className="agent-profile-cards"><legend>负责的业务卡</legend><p>保存后会把所选卡片负责人设为此 Agent，替换卡片当前列出的负责人；其他 Agent 的下级关系不会变化。</p>
+        {cards.length ? cards.map((card) => <label className="agent-profile-check" key={card.id}><input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)} onChange={(event) => {
+          const next = new Set(selectedCards);
+          if (event.target.checked) next.add(card.id); else next.delete(card.id);
+          onDraftChange({ ...draft, cardIds: [...next] });
+        }} /><span>{card.title} <small>当前负责人：{agents.find((agent) => agent.id === card.responsibleAgentId)?.name ?? '无'}</small></span></label>) : <p>当前没有业务卡。</p>}
+      </fieldset>
+      <fieldset><legend>档案目录权限声明</legend><p>仅接受档案根目录下的相对目录。每个目录单独设置操作。读取还需档案已绑定且根目录身份相同；新建、修改、删除当前为待启用/审批。</p>
+        {!grants.some((grant) => grant.operations?.includes('read')) && <small>未配置可读目录。</small>}
+        {grants.map((grant, index) => <div className="agent-profile-grant" key={index}>
+          <label>档案子目录<input disabled={busy} maxLength={300} value={grant.path} placeholder="例如：03-项目/钓鱼软件" onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>
+          <small>目录声明：{grant.path || '未填写'}；{!grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效' : !archiveIdentityValid ? '档案目录身份无效，读取已锁定' : grant.archiveBindingId !== archiveBindingId ? '声明绑定与当前档案不符，声明未生效' : '声明与当前有效档案绑定匹配；运行时仍需宿主按当前任务授权校验'}</small>
+          <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy} checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}{value !== 'read' && <small>待启用/审批</small>}</label>)}</div>
+          <button className="button" type="button" disabled={busy} onClick={() => onDraftChange({ ...draft, archiveGrants: grants.filter((_, itemIndex) => itemIndex !== index) })}>移除目录</button>
+        </div>)}
+        <button className="button" type="button" disabled={busy || !archiveBindingId || !archiveIdentityValid} onClick={() => onDraftChange({ ...draft, archiveGrants: [...grants, { path: '', archiveBindingId, operations: [] }] })}>添加档案目录</button>
+      </fieldset>
+      <label>指令 / 说明 Markdown<textarea disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
+      {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadSkill}>导出 SKILL.md</button>}
+      {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadPreset}>导出 Agent 配置包</button>}
+      {downloadError && <p className="notice notice-error" role="alert">{downloadError}</p>}
+    </details>
+    {draft.id && typeof onListAgentProfileVersions === 'function' && typeof onGetAgentProfileVersion === 'function' && <details className="agent-profile-advanced agent-profile-history">
+      <summary>保存版本</summary>
+      <p>版本记录从你后续手动保存开始；更早的配置不会补录。带入只修改当前编辑草稿，不会保存、恢复权限或重新启用 Agent。</p>
+      <div className="agent-management-actions"><button className="button" type="button" disabled={busy || profileHistoryBusy || retirementBlocked || draftDirty} onClick={() => { void loadProfileVersions(); }}>查看保存版本</button></div>
+      {profileVersions && (profileVersions.length ? <>
+        <label>选择版本<select disabled={busy || profileHistoryBusy || retirementBlocked || draftDirty} value={selectedProfileVersionId} onChange={(event) => { setSelectedProfileVersionId(event.target.value); setLoadedProfileVersion(null); }}>
+          {profileVersions.map((version) => <option key={version.versionId} value={version.versionId}>第 {version.versionNumber} 版 · {version.name} · {version.createdAt}</option>)}
+        </select></label>
+        <div className="agent-management-actions"><button className="button" type="button" disabled={busy || profileHistoryBusy || retirementBlocked || draftDirty || !selectedProfileVersionId} onClick={() => { void loadSelectedProfileVersion(); }}>读取所选版本</button>
+          <button className="button" type="button" disabled={busy || profileHistoryBusy || retirementBlocked || draftDirty || !loadedProfileVersion} onClick={restoreProfileVersion}>带入编辑草稿</button></div>
+        {loadedProfileVersion && <section className="agent-profile-history-preview" aria-label="所选保存版本内容">
+          <h5>第 {loadedProfileVersion.versionNumber} 版：{loadedProfileVersion.profile.name}</h5>
+          <p>职责：{loadedProfileVersion.profile.description || '未填写'}</p>
+          <p>交付内容：{loadedProfileVersion.profile.deliverables || '未填写'}</p>
+          <p>岗位：{organizationCatalog?.positions?.find((item) => item.id === loadedProfileVersion.profile.positionId)?.name ?? (loadedProfileVersion.profile.positionId ? `当前不可用（${loadedProfileVersion.profile.positionId}）` : '未配置')}</p>
+          <p>技能：{loadedProfileVersion.profile.skillIds.map((id) => organizationCatalog?.skills?.find((item) => item.id === id)?.name ?? `当前不可用（${id}）`).join('、') || '未配置'}</p>
+          <details><summary>查看该版本的岗位指令</summary><pre>{loadedProfileVersion.instructions || '未填写'}</pre></details>
+          <p role="status">确认带入后仍需使用下方“保存”按钮生成新版本。</p>
+        </section>}
+      </> : <p>尚无已记录版本；本次及后续手动保存会开始记录。</p>)}
+      {retirementBlocked && <p role="status">当前有未保存内容；保存或放弃草稿后再查看/带入历史版本。</p>}
+      {profileHistoryError && <p className="notice notice-error" role="alert">{profileHistoryError}</p>}
+    </details>}
+    {previewHierarchy && isCeo && <p className="note">CEO 是固定组织根节点，不能停用或设置上级。</p>}
+    <div className="agent-management-actions"><button className="button button-primary" type="button" disabled={busy || !draft.name.trim()} onClick={() => onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' })}>保存</button><button className="button" type="button" disabled={busy} onClick={onCancel}>取消</button><span className="agent-management-action-gap" aria-hidden="true" />{onPreviewAgentRetirement && onRetireAgent && !isCeo && draft.id && <button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty} onClick={() => { void previewRetirement(); }}>预览停用与交接</button>}</div>
+    {retirementPreview && <section className="agent-retirement-preview" aria-label="Agent 停用与交接预览">
+      <h4>停用与交接预览</h4>
+      {draftDirty && <p role="status">Agent 草稿有未保存修改；请先保存或放弃，再重新预览。</p>}
+      <p>{retirementPreview.retirementAllowed ? '当前没有未处理任务，可以确认停用。' : '发现未处理活动；停用已阻止。先在待办中处理或取消允许取消的未启动任务，再重新预览。'}</p>
+      <ul>
+        {retirementPreview.cards.map((card) => <li key={card.id}>业务卡：{card.title} · {card.projectName || '未绑定项目'} <small>卡片 ID：{card.id}</small></li>)}
+        {retirementPreview.reports.map((report) => <li key={report.id}>直属下级：{report.name} · {report.projectName || '全局'} · {report.status} <small>Agent ID：{report.id}</small></li>)}
+        {retirementPreview.handoffs.map((task) => <li key={task.id}>任务：{task.id} · {task.status}</li>)}
+        {retirementPreview.subagentRuns.map((task) => <li key={task.delegationId}>子任务：{task.delegationId} · {task.status}</li>)}
+        {retirementPreview.continuationReceipts.map((receipt) => <li key={receipt.receiptId}>续作回执：{receipt.receiptId} · {receipt.status} · {receipt.handoffStatus}</li>)}
+      </ul>
+      {retirementPreview.requiresSuccessor ? <label>接任 Agent<select value={retirementSuccessorId} disabled={busy || draftDirty || !retirementPreview.retirementAllowed} onChange={(event) => setRetirementSuccessorId(event.target.value)}>
+        <option value="">请选择接任 Agent</option>{retirementPreview.successorCandidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name} · {candidate.projectName || '全局'}</option>)}
+      </select></label> : <p>该 Agent 没有负责卡片或直属下级，可在明确确认后直接停用。</p>}
+      {retirementPreview.requiresSuccessor && retirementPreview.successorCandidates.length === 0 && <p role="alert">没有同时符合项目负责范围与组织关系要求的接任 Agent；当前配置保持不变。</p>}
+      <details><summary>核验摘要</summary><code>{retirementPreview.previewDigest}</code></details>
+      <div className="agent-management-actions"><button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty || !retirementPreview.retirementAllowed || (retirementPreview.requiresSuccessor && (!retirementSuccessorId || !retirementPreview.successorCandidates.some((candidate) => candidate.id === retirementSuccessorId)))} onClick={() => { void confirmRetirement(); }}>确认停用并交接</button><button className="button" type="button" disabled={busy} onClick={() => { setRetirementPreview(null); setRetirementSuccessorId(''); }}>关闭预览</button></div>
+    </section>}
+  </div>;
+}

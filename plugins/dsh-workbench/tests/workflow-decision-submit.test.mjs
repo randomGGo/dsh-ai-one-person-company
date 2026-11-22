@@ -1,0 +1,337 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const runtime = vi.hoisted(() => ({ hooks: [], cursor: 0 }));
+vi.mock('react', () => {
+  const useState = (initial) => {
+    const index = runtime.cursor++;
+    if (!(index in runtime.hooks)) runtime.hooks[index] = typeof initial === 'function' ? initial() : initial;
+    return [runtime.hooks[index], (value) => { runtime.hooks[index] = typeof value === 'function' ? value(runtime.hooks[index]) : value; }];
+  };
+  const useRef = (initial) => {
+    const index = runtime.cursor++;
+    if (!(index in runtime.hooks)) runtime.hooks[index] = { current: initial };
+    return runtime.hooks[index];
+  };
+  const useEffect = (effect, dependencies) => {
+    const index = runtime.cursor++;
+    const previous = runtime.hooks[index];
+    if (!previous || dependencies.some((value, depIndex) => value !== previous[depIndex])) {
+      runtime.hooks[index] = dependencies;
+      effect();
+    }
+  };
+  return {
+    default: { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }) },
+    useState, useRef, useEffect,
+  };
+});
+
+import { GoalWorkflowContinuationPanel } from '../src/client/GoalWorkflowContinuationPanel.jsx';
+
+function renderComponent(props) {
+  runtime.cursor = 0;
+  return GoalWorkflowContinuationPanel(props);
+}
+
+function elements(root) {
+  const found = [];
+  const visit = (node) => {
+    if (Array.isArray(node)) { node.forEach(visit); return; }
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.type === 'function') { visit(node.type(node.props)); return; }
+    if ('type' in node && 'props' in node) found.push(node);
+    visit(node.props?.children);
+  };
+  visit(root);
+  return found;
+}
+
+function textContent(node) {
+  if (Array.isArray(node)) return node.map(textContent).join('');
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  return node?.props ? textContent(node.props.children) : '';
+}
+
+describe('goal workflow decision submission', () => {
+  beforeEach(() => { runtime.hooks = []; runtime.cursor = 0; });
+
+  it('keeps file tools off by default and binds an explicit DSH workspace choice to the preview', async () => {
+    const adapter = {
+      getGoalWorkflowContinuation: vi.fn(async () => null),
+      getManagedSessionReuseChoice: vi.fn(async () => ({ nativeSessionSettingsOptions: {
+        workspaces: [{ id: 'workspace-synthetic', title: 'Synthetic workspace' }],
+        permissionPresets: [{ value: 'workspace-write', name: 'Workspace write' }],
+      } })),
+      previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'synthetic-preview', maxDispatches: 2, participants: {} })),
+    };
+    const props = { adapter, handoff: { id: 'root-files', agentId: 'worker', snapshot: { card: { projectName: 'sample' } } },
+      workflow: { steps: [{ id: 'step-files', title: 'Synthetic change', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: [] };
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let found = elements(renderComponent(props));
+    expect(found.find((item) => item.type === 'input' && item.props.type === 'checkbox').props.checked).toBe(false);
+    await found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.onClick();
+    expect(adapter.previewGoalWorkflowContinuation.mock.calls[0][0]).not.toHaveProperty('fileTools');
+    expect(adapter.getManagedSessionReuseChoice).not.toHaveBeenCalled();
+    found.find((item) => item.type === 'input' && item.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    found = elements(renderComponent(props));
+    expect(found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.disabled).toBe(true);
+    const selects = found.filter((item) => item.type === 'select');
+    selects.at(-2).props.onChange({ target: { value: 'workspace-synthetic' } });
+    selects.at(-1).props.onChange({ target: { value: 'workspace-write' } });
+    found = elements(renderComponent(props));
+    await found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.onClick();
+    expect(adapter.previewGoalWorkflowContinuation.mock.lastCall[0].fileTools).toEqual({ workspaceId: 'workspace-synthetic', permissionPreset: 'workspace-write' });
+    found = elements(renderComponent(props));
+    found.filter((item) => item.type === 'select').at(-2).props.onChange({ target: { value: '' } });
+    expect(elements(renderComponent(props)).some((item) => item.type === 'button' && item.props.children[0] === '确认一次性授权并启动')).toBe(false);
+    let finishOldPreview;
+    adapter.previewGoalWorkflowContinuation.mockImplementationOnce(() => new Promise((resolve) => { finishOldPreview = resolve; }));
+    found.filter((item) => item.type === 'select').at(-2).props.onChange({ target: { value: 'workspace-synthetic' } });
+    found = elements(renderComponent(props));
+    const pending = found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.onClick();
+    found.filter((item) => item.type === 'select').at(-1).props.onChange({ target: { value: '' } });
+    finishOldPreview({ previewDigest: 'stale-preview', maxDispatches: 2, participants: {} });
+    await pending;
+    expect(elements(renderComponent(props)).some((item) => item.type === 'button' && item.props.children[0] === '确认一次性授权并启动')).toBe(false);
+  });
+
+  it.each([{ input: '1', expected: '1' }, { input: '3', expected: '2' }])(
+    'preserves an explicit dispatch cap only when it is within the preview bound ($input → $expected)', async ({ input, expected }) => {
+      const adapter = { getGoalWorkflowContinuation: vi.fn(async () => null),
+        previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'synthetic-cap', maxDispatches: 2, participants: {} })) };
+      const props = { adapter, handoff: { id: 'root-cap', agentId: 'worker', snapshot: { card: {} } },
+        workflow: { steps: [{ id: 'step-cap', title: 'Synthetic step', status: 'planned' }] }, agents: [] };
+      renderComponent(props);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      let found = elements(renderComponent(props));
+      found.filter((item) => item.type === 'input' && item.props.type === 'number').at(-1)
+        .props.onChange({ target: { value: input } });
+      found = elements(renderComponent(props));
+      await found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.onClick();
+      found = elements(renderComponent(props));
+      expect(found.filter((item) => item.type === 'input' && item.props.type === 'number').at(-1).props.value).toBe(expected);
+    });
+
+  it('requires a renewal dispatch cap above fresh usage while preserving another valid owner cap', async () => {
+    const grant = { grantId: 'grant-used-cap', status: 'active', dispatches: 1, maxDispatches: 1,
+      modelRequests: 2, maxModelRequests: 2, expiresAt: Date.now() + 60_000, decisions: [] };
+    const adapter = { getGoalWorkflowContinuation: vi.fn().mockResolvedValueOnce(grant).mockResolvedValueOnce(grant),
+      previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'synthetic-used-cap', maxDispatches: 4, participants: {} })) };
+    const props = { adapter, handoff: { id: 'root-used-cap', agentId: 'worker', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'step-used-cap', title: 'Synthetic step', status: 'planned' }] }, agents: [] };
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let found = elements(renderComponent(props));
+    await found.find((item) => item.type === 'button' && item.props.children[0] === '预览并重新授权剩余阶段').props.onClick();
+    found = elements(renderComponent(props));
+    let dispatchInput = found.filter((item) => item.type === 'input' && item.props.type === 'number').at(-1);
+    dispatchInput.props.onChange({ target: { value: '1' } });
+    found = elements(renderComponent(props));
+    await found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.onClick();
+    found = elements(renderComponent(props));
+    dispatchInput = found.filter((item) => item.type === 'input' && item.props.type === 'number').at(-1);
+    expect(dispatchInput.props.value).toBe('4');
+    dispatchInput.props.onChange({ target: { value: '2' } });
+    found = elements(renderComponent(props));
+    await found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.onClick();
+    found = elements(renderComponent(props));
+    expect(found.filter((item) => item.type === 'input' && item.props.type === 'number').at(-1).props.value).toBe('2');
+  });
+
+  it('reads the current grant before opening the renewal form or showing cumulative usage', async () => {
+    const oldGrant = { grantId: 'grant-freshness', status: 'active', dispatches: 1, maxDispatches: 1,
+      modelRequests: 2, maxModelRequests: 2, expiresAt: Date.now() + 60_000, decisions: [] };
+    const currentGrant = { ...oldGrant, dispatches: 5, maxDispatches: 6, modelRequests: 7, maxModelRequests: 8 };
+    let resolveFresh;
+    const freshRead = new Promise((resolve) => { resolveFresh = resolve; });
+    const adapter = { getGoalWorkflowContinuation: vi.fn().mockResolvedValueOnce(oldGrant).mockImplementationOnce(() => freshRead) };
+    const props = { adapter, handoff: { id: 'root-freshness', agentId: 'worker', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'step-freshness', title: 'Synthetic step', status: 'planned' }] }, agents: [] };
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let found = elements(renderComponent(props));
+    const begin = found.find((item) => item.type === 'button' && item.props.children[0] === '预览并重新授权剩余阶段');
+    const pending = begin.props.onClick();
+    found = elements(renderComponent(props));
+    expect(textContent(found)).toContain('正在读取续签前最新授权和累计用量');
+    expect(textContent(found)).not.toContain('重新确认剩余阶段');
+    resolveFresh(currentGrant);
+    await pending;
+    found = elements(renderComponent(props));
+    expect(textContent(found)).toContain('已累计使用 5 次派发、7 次模型分发');
+  });
+
+  it('keeps the prior grant visible and explicitly stale when renewal usage refresh fails', async () => {
+    const oldGrant = { grantId: 'grant-stale', status: 'active', dispatches: 1, maxDispatches: 1,
+      modelRequests: 2, maxModelRequests: 2, expiresAt: Date.now() + 60_000, decisions: [] };
+    const adapter = { getGoalWorkflowContinuation: vi.fn().mockResolvedValueOnce(oldGrant)
+      .mockRejectedValueOnce(new Error('synthetic-refresh-failed')) };
+    const props = { adapter, handoff: { id: 'root-stale', agentId: 'worker', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'step-stale', title: 'Synthetic step', status: 'planned' }] }, agents: [] };
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let found = elements(renderComponent(props));
+    await found.find((item) => item.type === 'button' && item.props.children[0] === '预览并重新授权剩余阶段').props.onClick();
+    found = elements(renderComponent(props));
+    expect(textContent(found)).toContain('仍保留上次读取状态，未重置额度');
+    expect(textContent(found)).not.toContain('重新确认剩余阶段');
+    expect(textContent(found)).toContain('已派发 1/1');
+  });
+
+  it('clears stale renewal loading on handoff change and ignores the old renewal result', async () => {
+    const oldGrant = { grantId: 'grant-old-page', status: 'active', dispatches: 1, maxDispatches: 1,
+      modelRequests: 2, maxModelRequests: 2, expiresAt: Date.now() + 60_000, decisions: [] };
+    const newGrant = { ...oldGrant, grantId: 'grant-new-page', dispatches: 6, modelRequests: 8 };
+    let resolveOldRenewal;
+    const oldRenewal = new Promise((resolve) => { resolveOldRenewal = resolve; });
+    const adapter = { getGoalWorkflowContinuation: vi.fn()
+      .mockResolvedValueOnce(oldGrant)
+      .mockImplementationOnce(() => oldRenewal)
+      .mockResolvedValueOnce(newGrant) };
+    const oldProps = { adapter, handoff: { id: 'root-old-page', agentId: 'worker', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'step-old-page', title: 'Old step', status: 'planned' }] }, agents: [] };
+    renderComponent(oldProps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let found = elements(renderComponent(oldProps));
+    const pendingRenewal = found.find((item) => item.type === 'button' && item.props.children[0] === '预览并重新授权剩余阶段').props.onClick();
+    expect(textContent(elements(renderComponent(oldProps)))).toContain('正在读取续签前最新授权和累计用量');
+
+    const newProps = { ...oldProps, handoff: { ...oldProps.handoff, id: 'root-new-page' },
+      workflow: { steps: [{ id: 'step-new-page', title: 'New step', status: 'planned' }] } };
+    renderComponent(newProps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    found = elements(renderComponent(newProps));
+    expect(textContent(found)).toContain('已派发 6/1');
+    expect(textContent(found)).not.toContain('正在读取续签前最新授权和累计用量');
+
+    resolveOldRenewal({ ...oldGrant, dispatches: 99, modelRequests: 99 });
+    await pendingRenewal;
+    found = elements(renderComponent(newProps));
+    expect(textContent(found)).toContain('已派发 6/1');
+    expect(textContent(found)).toContain('已用模型请求 8/2');
+    expect(textContent(found)).not.toContain('正在读取续签前最新授权和累计用量');
+  });
+
+  it('binds the selected option to the current decision version and ignores a repeated click while pending', async () => {
+    const decision = { decisionId: 'decision-1', rootHandoffId: 'root-1', version: 7, status: 'pending_user', answerReady: true,
+      question: '继续吗？', recommendedOptionId: 'yes', options: [{ id: 'yes', label: '继续', impact: '余下一步' }] };
+    const grant = { status: 'active', dispatches: 0, maxDispatches: 2, modelRequests: 0, maxModelRequests: 2, decisions: [decision] };
+    let currentGrant = grant;
+    let resolveAnswer;
+    const answerPending = new Promise((resolve) => { resolveAnswer = resolve; });
+    const adapter = {
+      getGoalWorkflowContinuation: vi.fn(async () => currentGrant),
+      answerGoalWorkflowDecision: vi.fn(() => answerPending),
+    };
+    const props = { adapter, handoff: { id: 'root-1', agentId: 'a', snapshot: { card: { projectName: 'sample' } } },
+      workflow: { steps: [{ id: 'step-1', status: 'planned' }] }, agents: [], decisionCapability: true, onUpdated: vi.fn(async () => {}) };
+
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let tree = renderComponent(props);
+    let found = elements(tree);
+    const radio = found.find((item) => item.type === 'input' && item.props.type === 'radio');
+    radio.props.onChange();
+    tree = renderComponent(props);
+    found = elements(tree);
+    const submit = found.find((item) => item.type === 'button' && item.props.children[0] === '记录此决定');
+    const firstClick = submit.props.onClick();
+    await submit.props.onClick();
+    expect(adapter.answerGoalWorkflowDecision).toHaveBeenCalledTimes(1);
+    expect(adapter.answerGoalWorkflowDecision).toHaveBeenCalledWith({ decisionId: 'decision-1', expectedVersion: 7, optionId: 'yes' });
+
+    currentGrant = { ...grant, decisions: [{ ...decision, status: 'answered', answer: { optionId: 'yes' } }] };
+    resolveAnswer({ decision: currentGrant.decisions[0], continuation: currentGrant });
+    await firstClick;
+    expect(props.onUpdated).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the selected option after answer failure', async () => {
+    const decision = { decisionId: 'decision-fail', version: 3, status: 'pending_user', answerReady: true, question: '继续吗？',
+      recommendedOptionId: 'yes', options: [{ id: 'yes', label: '继续', impact: '后续动作' }] };
+    const grant = { status: 'active', dispatches: 0, maxDispatches: 2, modelRequests: 0, maxModelRequests: 2, decisions: [decision] };
+    const adapter = { getGoalWorkflowContinuation: vi.fn(async () => grant),
+      answerGoalWorkflowDecision: vi.fn(async () => { throw new Error('synthetic-answer-failed'); }) };
+    const props = { adapter, handoff: { id: 'root-fail', agentId: 'a', snapshot: { card: { projectName: 'sample' } } },
+      workflow: { steps: [{ id: 'step-1', status: 'planned' }] }, agents: [], decisionCapability: true };
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let found = elements(renderComponent(props));
+    found.find((item) => item.type === 'input' && item.props.type === 'radio').props.onChange();
+    found = elements(renderComponent(props));
+    const submit = found.find((item) => item.type === 'button' && item.props.children[0] === '记录此决定');
+    await submit.props.onClick();
+    found = elements(renderComponent(props));
+    expect(found.find((item) => item.type === 'input' && item.props.type === 'radio').props.checked).toBe(true);
+    expect(found.find((item) => item.type === 'button' && item.props.children[0] === '记录此决定').props.disabled).toBe(false);
+    expect(found.find((item) => item.props.role === 'alert').props.children[0]).toContain('本次答复结果待核对');
+  });
+
+  it.each(['answered', 'waiting', 'wrong-version'])('reads back the exact %s receipt after a lost response without resubmitting', async (mode) => {
+    const optionId = mode === 'answered' ? 'yes' : 'waiting';
+    const decision = { decisionId: 'decision-lost', rootHandoffId: 'root-lost', version: 3, status: 'pending_user',
+      answerReady: true, question: '核对条件', options: [{ id: optionId, label: '确认', impact: '等待检查' }] };
+    const grant = { status: 'paused', dispatches: 1, maxDispatches: 2, modelRequests: 1, maxModelRequests: 2, decisions: [decision] };
+    const receipt = { decisionId: decision.decisionId, version: mode === 'wrong-version' ? 2 : 3,
+      optionId, outcome: 'condition-not-satisfied', checkedAt: '2026-11-19T10:00:00Z' };
+    const saved = mode === 'answered' ? { ...decision, status: 'answered', answer: { optionId } }
+      : { ...decision, conditionReceipt: receipt };
+    const adapter = { getGoalWorkflowContinuation: vi.fn().mockResolvedValueOnce(grant)
+      .mockResolvedValue({ ...grant, decisions: [saved] }),
+    answerGoalWorkflowDecision: vi.fn().mockRejectedValue(new Error('synthetic-lost-response')) };
+    const props = { adapter, handoff: { id: 'root-lost', agentId: 'a', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'step-1', status: 'planned' }] }, agents: [], decisionCapability: true, onUpdated: vi.fn() };
+
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    elements(renderComponent(props)).find((item) => item.type === 'input' && item.props.type === 'radio').props.onChange();
+    await elements(renderComponent(props)).find((item) => item.type === 'button' && item.props.children[0] === '记录此决定').props.onClick();
+
+    const found = elements(renderComponent(props));
+    expect(adapter.answerGoalWorkflowDecision).toHaveBeenCalledTimes(1);
+    expect(adapter.getGoalWorkflowContinuation).toHaveBeenCalledTimes(2);
+    expect(textContent(found).includes('已记录外部条件尚未满足')).toBe(mode === 'waiting');
+    if (mode === 'wrong-version') {
+      expect(found.find((item) => item.props.role === 'alert').props.children[0]).toContain('本次答复结果待核对');
+      expect(found.find((item) => item.type === 'input' && item.props.type === 'radio').props.checked).toBe(true);
+      expect(props.onUpdated).not.toHaveBeenCalled();
+    } else {
+      expect(found.some((item) => item.props.role === 'alert')).toBe(false);
+      expect(found.find((item) => item.type === 'input' && item.props.type === 'radio')?.props.checked).not.toBe(true);
+      expect(props.onUpdated).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('clears the continuation error after refresh confirms an active unblocked grant', async () => {
+    const decision = { decisionId: 'decision-resume', version: 5, status: 'pending_user', answerReady: true, question: '继续吗？',
+      recommendedOptionId: 'yes', options: [{ id: 'yes', label: '继续', impact: '既有范围内继续' }] };
+    const pendingGrant = { status: 'paused', reason: 'synthetic-continuation-block', dispatches: 1, maxDispatches: 2,
+      modelRequests: 1, maxModelRequests: 2, decisions: [decision] };
+    let currentGrant = pendingGrant;
+    const answerDecision = { ...decision, status: 'answered', answer: { optionId: 'yes' } };
+    const adapter = {
+      getGoalWorkflowContinuation: vi.fn(async () => currentGrant),
+      answerGoalWorkflowDecision: vi.fn(async () => ({ decision: answerDecision, continuation: pendingGrant, continuationError: 'synthetic-continuation-block' })),
+    };
+    const props = { adapter, handoff: { id: 'root-resume', agentId: 'a', snapshot: { card: { projectName: 'sample' } } },
+      workflow: { steps: [{ id: 'step-1', status: 'planned' }] }, agents: [], decisionCapability: true, onUpdated: vi.fn(async () => {}) };
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let found = elements(renderComponent(props));
+    found.find((item) => item.type === 'input' && item.props.type === 'radio').props.onChange();
+    found = elements(renderComponent(props));
+    await found.find((item) => item.type === 'button' && item.props.children[0] === '记录此决定').props.onClick();
+    found = elements(renderComponent(props));
+    const hasBlockedNotice = () => found.some((item) => item.type === 'p' && typeof item.props.children?.[0] === 'string'
+      && item.props.children[0].includes('答案已记录'));
+    expect(hasBlockedNotice()).toBe(true);
+
+    currentGrant = { ...pendingGrant, status: 'active', reason: null, decisions: [answerDecision] };
+    found.find((item) => item.type === 'button' && item.props.children[0] === '刷新阶段状态').props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    found = elements(renderComponent(props));
+    expect(hasBlockedNotice()).toBe(false);
+  });
+});

@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-workbench-update
+      name: '@local/dsh-workbench-update'

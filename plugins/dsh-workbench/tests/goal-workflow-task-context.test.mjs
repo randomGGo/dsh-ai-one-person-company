@@ -1,0 +1,250 @@
+import { afterEach, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { WorkbenchStore } from '../src/host/store.mjs';
+import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
+import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+import { DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
+import { goalWorkflowPlanDigest } from '../src/shared/goal-workflow-plan.mjs';
+import { goalWorkflowRoleGuideCriterion } from '../src/shared/goal-workflow-acceptance.mjs';
+import { teamRoleGuide } from '../src/shared/team-workflows.mjs';
+import { WorkflowRoleGuideSnapshot } from '../src/client/TaskDeliverablesPanel.jsx';
+
+const resources = [];
+afterEach(() => {
+  for (const { store, stateDir } of resources.splice(0)) {
+    store.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+async function fixture({ goal = 'Synthetic software delivery', stepTitle = 'Write a result file', acceptance = 'File exists\nContents match the requirement',
+  acceptanceScenarios, acceptanceRoleGuides } = {}) {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-task-context-'));
+  const store = new WorkbenchStore(stateDir);
+  resources.push({ store, stateDir });
+  const card = store.saveCard({ title: 'Synthetic software project', projectName: 'Synthetic project' });
+  const worker = await store.createAgent({ name: 'Synthetic implementer', projectName: card.projectName });
+  const reviewer = await store.createAgent({ name: 'Synthetic independent reviewer', projectName: card.projectName });
+  store.saveCard({ ...card, responsibleAgentId: worker.id });
+  const root = store.createHandoff({ requestId: randomUUID(), goal, cardId: card.id, agentId: worker.id });
+  const workflow = createGoalWorkflowService(store);
+  const step = workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized',
+    steps: [{ title: stepTitle, acceptance, ...(acceptanceScenarios ? { acceptanceScenarios } : {}),
+      ...(acceptanceRoleGuides ? { acceptanceRoleGuides } : {}) }] }).steps[0];
+  const start = (id, sessionId = randomUUID()) => {
+    const requestId = randomUUID();
+    store.db.prepare("UPDATE workbench_handoffs SET execution_status='running',execution_session_id=?,execution_request_id=? WHERE id=?")
+      .run(sessionId, requestId, id);
+    return { handoff: store.getHandoff(id), sessionId, requestId };
+  };
+  const dispatch = () => workflow.update({ handoffId: root.id, action: 'dispatch', stepId: step.id }).steps[0].childHandoffId;
+  const complete = (id, summary) => {
+    store.db.prepare("UPDATE workbench_handoffs SET execution_status='completed',execution_result_json=? WHERE id=?")
+      .run(JSON.stringify({ version: 1, summary, metrics: [] }), id);
+    workflow.update({ handoffId: root.id, action: 'submit', stepId: step.id });
+  };
+  return { store, root, worker, reviewer, workflow, step, start, dispatch, complete };
+}
+
+it.each([['开发一个订单管理系统', 'reviewer'], ['用已有的新钓场实拍素材剪成片', 'contentReviewer']])(
+  'carries the saved version of %s into execution and independent review', async (goal, roleKey) => {
+    const guide = teamRoleGuide(roleKey);
+    const criterion = goalWorkflowRoleGuideCriterion(guide);
+    const f = await fixture({ goal, acceptance: criterion, acceptanceRoleGuides: [{ criterion, roleKey, version: guide.version }] });
+    const plan = f.workflow.get(f.root.id);
+    expect(plan.steps[0].acceptanceItems[0]).toMatchObject({ criterion, roleGuide: guide });
+    const markup = renderToStaticMarkup(createElement(WorkflowRoleGuideSnapshot, { guide: plan.steps[0].acceptanceItems[0].roleGuide }));
+    expect(markup).toContain(`已保存的岗位指南 · ${guide.roleLabel} v1`);
+    expect(markup).toContain(guide.escalation);
+    const changed = structuredClone(plan);
+    changed.steps[0].acceptanceItems[0].roleGuide.deliverable = 'other version';
+    expect(goalWorkflowPlanDigest(changed)).not.toBe(goalWorkflowPlanDigest(plan));
+    const child = f.dispatch();
+    const executing = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(child)).split('\n')[1]);
+    expect(executing.acceptanceItems[0].roleGuide).toEqual(guide);
+    f.complete(child, 'Synthetic result awaits review');
+    const assignment = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: f.step.id, reviewerAgentId: f.reviewer.id });
+    const reviewing = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(assignment.reviewHandoffId)).split('\n')[1]);
+    expect(reviewing.acceptanceItems).toEqual(executing.acceptanceItems);
+  },
+);
+
+it('rejects incompatible roles, changed guide versions, and relabelled criteria at the plan boundary', async () => {
+  const goal = '开发一个订单管理系统';
+  const guide = teamRoleGuide('reviewer');
+  const unrelated = teamRoleGuide('contentReviewer');
+  for (const [criterion, roleKey, version] of [
+    [goalWorkflowRoleGuideCriterion(unrelated), unrelated.roleKey, unrelated.version],
+    [goalWorkflowRoleGuideCriterion(guide), guide.roleKey, guide.version + 1],
+    ['手工改写的验收项', guide.roleKey, guide.version],
+  ]) {
+    await expect(fixture({ goal, acceptance: criterion, acceptanceRoleGuides: [{ criterion, roleKey, version }] }))
+      .rejects.toThrow('invalid-goal-workflow-acceptance-role-guides');
+  }
+});
+
+it('binds dispatch-time scenarios and later evidence to the same acceptance item', async () => {
+  const scenario = { input: 'empty synthetic order list', action: 'calculate totals', expected: 'show no orders' };
+  const f = await fixture({ acceptance: 'Handles empty orders', acceptanceScenarios: [{ criterion: 'Handles empty orders', ...scenario }] });
+  const initial = f.workflow.get(f.root.id);
+  const planDigest = goalWorkflowPlanDigest(initial);
+  const modified = structuredClone(initial);
+  modified.steps[0].acceptanceItems[0].scenario.expected = 'show a validation error';
+  expect(goalWorkflowPlanDigest(modified)).not.toBe(planDigest);
+  const child = f.dispatch();
+  const executing = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(child)).split('\n')[1]);
+  expect(executing.acceptanceItems[0]).toMatchObject({ scenario });
+  f.complete(child, 'Synthetic result awaits review');
+  const assignment = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: f.step.id, reviewerAgentId: f.reviewer.id });
+  const reviewing = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(assignment.reviewHandoffId)).split('\n')[1]);
+  expect(reviewing.acceptanceItems).toEqual(executing.acceptanceItems);
+  const recorded = f.workflow.update({ handoffId: f.root.id, action: 'review', stepId: f.step.id,
+    decision: 'pending_verification', note: 'Run record not available', attempt: reviewing.attempt, resultDigest: reviewing.resultDigest,
+    checks: [{ itemId: reviewing.acceptanceItems[0].id, status: 'pending_verification', evidence: 'No runtime result', runEvidence: { status: 'not_run' } }] });
+  expect(goalWorkflowPlanDigest(recorded)).toBe(planDigest);
+  expect(recorded.steps[0].review.checks[0]).toMatchObject({ itemId: executing.acceptanceItems[0].id, runEvidence: { status: 'not_run' } });
+  await expect(fixture({ acceptance: 'Handles empty orders', acceptanceScenarios: [{ criterion: 'Different criterion', ...scenario }] }))
+    .rejects.toThrow('invalid-goal-workflow-acceptance-scenarios');
+});
+
+it('tells the executor that result JSON follows real work and reports only authorized evidence', async () => {
+  const f = await fixture();
+  const child = f.dispatch();
+  const context = f.workflow.getTaskContextForPrompt(f.start(child));
+  expect(JSON.parse(context.split('\n')[1])).toMatchObject({ role: 'executor', title: 'Write a result file' });
+  expect(context).toContain('必须先实际完成验收条件，再返回最终JSON');
+  expect(context).toContain('JSON只是结果封装，不会执行任务或保存文件');
+  expect(context).toContain('测试脚本存在或模型叙述当作文件落地/测试已运行的证据');
+  expect(context).toContain('目标不明确或工具未获授权时停止并如实报告阻塞');
+});
+
+it('gives a CEO root task a planning entry and eligible employee identities without starting work', async () => {
+  const f = await fixture();
+  ensureDefaultOrganization(f.store);
+  const card = f.store.getCard(f.root.cardId);
+  f.store.saveCard({ ...card, responsibleAgentId: DEFAULT_CEO_AGENT_ID });
+  const root = f.store.createHandoff({ requestId: randomUUID(), goal: 'Plan the synthetic software task', cardId: card.id, agentId: DEFAULT_CEO_AGENT_ID });
+  const context = f.workflow.getTaskContextForPrompt(f.start(root.id));
+  const packet = JSON.parse(context.split('\n')[1]);
+  expect(packet.handoffId).toBe(root.id);
+  expect(packet.agents.map((agent) => agent.id)).toContain(f.worker.id);
+  expect(packet.agents.map((agent) => agent.id)).toContain(f.reviewer.id);
+  expect(packet.agents.every((agent) => !Object.hasOwn(agent, 'instructions'))).toBe(true);
+  expect(context).toContain('保存计划不会派发或启动阶段');
+  expect(f.workflow.get(root.id)).toBeNull();
+});
+
+it('gives the independent reviewer current result identity and itemized acceptance, rejecting changed sessions and accepted results', async () => {
+  const f = await fixture();
+  const child = f.dispatch();
+  f.start(child);
+  f.complete(child, 'Created result.txt; contents still need independent verification');
+  const review = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: f.step.id, reviewerAgentId: f.reviewer.id });
+  const input = f.start(review.reviewHandoffId);
+  const context = f.workflow.getTaskContextForPrompt(input);
+  const packet = JSON.parse(context.split('\n')[1]);
+  expect(packet).toMatchObject({ role: 'reviewer', rootHandoffId: f.root.id, stepId: f.step.id, attempt: 1,
+    sourceHandoffId: child, result: { summary: 'Created result.txt; contents still need independent verification' } });
+  expect(packet.resultDigest).toMatch(/^[a-f0-9]{64}$/);
+  expect(packet.acceptanceItems).toHaveLength(2);
+  expect(context).toContain('仅在实际核实后标passed');
+  expect(context).toContain('任务、验收或执行结果中明确列出的路径');
+  expect(context).toContain('结果中的路径只是待核实候选，不增加允许范围');
+  expect(context).toContain('不得猜测替代文件名、目录或扩展名');
+  expect(context).toContain('将acceptanceItems每项的id原样填入checks.itemId');
+  expect(context).toContain('逐项给出status和evidence');
+  expect(context).toContain('明确要求的目标确实缺失/内容不符');
+  expect(context).toContain('立即停止该项检查并提交有依据的判断');
+  expect(context).toContain('pending_verification');
+  expect(context).toContain('check_failed');
+  expect(context).toContain('handoffId使用rootHandoffId');
+  expect(context).toContain('非itemized验收只支持accept/rework且不传checks');
+  expect(() => f.workflow.getTaskContextForPrompt({ ...input, sessionId: 'wrong-session' })).toThrow('goal-workflow-task-context-stale');
+  f.workflow.update({ handoffId: f.root.id, action: 'review', stepId: f.step.id, decision: 'accept', note: 'Owner checked the synthetic result',
+    attempt: 1, resultDigest: packet.resultDigest,
+    checks: packet.acceptanceItems.map((item) => ({ itemId: item.id, status: 'passed', evidence: 'Synthetic inspection' })) });
+  expect(() => f.workflow.getTaskContextForPrompt(input)).toThrow('goal-workflow-task-context-stale');
+});
+
+it('accepts valid itemized rework, pending, and failed review decisions', async () => {
+  const f = await fixture();
+  const child = f.dispatch();
+  f.start(child);
+  f.complete(child, 'Synthetic file claim without independent evidence');
+  const review = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: f.step.id, reviewerAgentId: f.reviewer.id });
+  const input = f.start(review.reviewHandoffId);
+  const packet = JSON.parse(f.workflow.getTaskContextForPrompt(input).split('\n')[1]);
+
+  let updated = f.workflow.update({ handoffId: f.root.id, action: 'review', stepId: f.step.id, decision: 'rework',
+    note: 'Create the explicitly required result file at the specified target', attempt: packet.attempt, resultDigest: packet.resultDigest,
+    checks: packet.acceptanceItems.map((item, index) => ({ itemId: item.id, status: index === 0 ? 'rework' : 'passed',
+      evidence: 'The explicitly listed target was checked and absent' })) });
+  expect(updated.steps[0].review.decision).toBe('rework');
+  expect(updated.steps[0].review.checks[0]).toMatchObject({ itemId: packet.acceptanceItems[0].id, status: 'rework' });
+
+  const pendingFixture = await fixture();
+  const pendingChild = pendingFixture.dispatch();
+  pendingFixture.start(pendingChild);
+  pendingFixture.complete(pendingChild, 'Synthetic file claim without independent evidence');
+  const pendingAssignment = pendingFixture.workflow.update({ handoffId: pendingFixture.root.id, action: 'assign-review',
+    stepId: pendingFixture.step.id, reviewerAgentId: pendingFixture.reviewer.id });
+  const pendingInput = pendingFixture.start(pendingAssignment.reviewHandoffId);
+  const pendingPacket = JSON.parse(pendingFixture.workflow.getTaskContextForPrompt(pendingInput).split('\n')[1]);
+  const pendingChecks = (status) => pendingPacket.acceptanceItems.map((item) => ({ itemId: item.id, status, evidence: 'Synthetic review evidence' }));
+
+  updated = pendingFixture.workflow.update({ handoffId: pendingFixture.root.id, action: 'review', stepId: pendingFixture.step.id, decision: 'pending_verification',
+    note: 'The explicitly required target was not available to inspect', attempt: pendingPacket.attempt, resultDigest: pendingPacket.resultDigest,
+    checks: pendingChecks('pending_verification') });
+  expect(updated.steps[0].review.decision).toBe('pending_verification');
+  updated = pendingFixture.workflow.update({ handoffId: pendingFixture.root.id, action: 'review', stepId: pendingFixture.step.id, decision: 'check_failed',
+    note: 'The review mechanism failed to inspect the required target', attempt: pendingPacket.attempt, resultDigest: pendingPacket.resultDigest,
+    checks: pendingPacket.acceptanceItems.map((item, index) => ({ itemId: item.id,
+      status: index === 0 ? 'check_failed' : 'pending_verification', evidence: 'Synthetic target observation' })) });
+  expect(updated.steps[0].review.decision).toBe('check_failed');
+});
+
+it('carries the prior independent rework feedback and result into the next execution without reusing the old reviewer assignment', async () => {
+  const f = await fixture();
+  const first = f.dispatch();
+  f.start(first);
+  f.complete(first, 'Initial file contains the wrong value');
+  const review = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: f.step.id, reviewerAgentId: f.reviewer.id });
+  const oldReview = f.start(review.reviewHandoffId);
+  const packet = JSON.parse(f.workflow.getTaskContextForPrompt(oldReview).split('\n')[1]);
+  f.workflow.update({ handoffId: f.root.id, action: 'review', stepId: f.step.id, decision: 'rework', note: 'Correct result.txt and recheck its contents',
+    attempt: 1, resultDigest: packet.resultDigest,
+    checks: packet.acceptanceItems.map((item, index) => ({ itemId: item.id, status: index ? 'rework' : 'passed', evidence: 'Wrong file contents' })) });
+  const second = f.dispatch();
+  const input = f.start(second);
+  const next = JSON.parse(f.workflow.getTaskContextForPrompt(input).split('\n')[1]);
+  expect(next).toMatchObject({ role: 'executor', attempt: 2, rework: { previousAttempt: 1,
+    previousResult: { summary: 'Initial file contains the wrong value' }, note: 'Correct result.txt and recheck its contents' } });
+  expect(next.rework.checks).toHaveLength(2);
+  expect(() => f.workflow.getTaskContextForPrompt(oldReview)).toThrow('goal-workflow-task-context-stale');
+});
+
+it('does not require files for non-file acceptance criteria', async () => {
+  const f = await fixture({ stepTitle: 'Compare two estimates', acceptance: 'Compare the synthetic estimates and explain the difference' });
+  const child = f.dispatch();
+  const context = f.workflow.getTaskContextForPrompt(f.start(child));
+  expect(context).toContain('分析、比较或规划等非文件工作');
+  expect(context).toContain('不强制创建文件');
+});
+
+it('leaves ordinary tasks unchanged and does not forward discovery-review packets through the generic prompt', async () => {
+  const f = await fixture();
+  expect(f.workflow.getTaskContextForPrompt({ handoff: f.root })).toBeNull();
+  const child = f.dispatch();
+  f.start(child);
+  f.complete(child, 'Restricted discovery packet');
+  const review = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: f.step.id, reviewerAgentId: f.reviewer.id });
+  f.store.db.prepare(`INSERT INTO workbench_goal_workflow_discovery_reviews
+    (review_handoff_id,subject_id,packet_digest,source_handoff_id,source_session_id,source_request_id,source_result_digest)
+    VALUES (?,?,?,?,?,?,?)`).run(review.reviewHandoffId, 'synthetic-subject', 'synthetic-digest', child, 'source-session', 'source-request', 'result-digest');
+  expect(f.workflow.getTaskContextForPrompt(f.start(review.reviewHandoffId))).toBeNull();
+});

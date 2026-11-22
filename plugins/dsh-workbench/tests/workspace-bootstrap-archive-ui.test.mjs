@@ -1,0 +1,356 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+it('renders the overview and loads Todo before optional archive metadata, discarding old archive reads', async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const bundle = (await build({
+    stdin: { resolveDir: path.resolve(client), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+
+      const compact = window.compactTodo === true;
+      const card = { id: 'card', title: '合成业务卡', projectName: '合成项目', metrics: [] };
+      const task = { id: 'task', requestId: 'creation-request', cardId: card.id, agentId: 'agent', goal: '合成交办', createdAt: '2026-11-20T00:00:00Z',
+        snapshot: { card: { ...card, description: '合成冻结说明' }, agent: { name: '合成 Agent' } },
+        execution: { status: compact ? 'interrupted' : 'pending' } };
+      const { requestId, ...summary } = task;
+      summary.snapshot = { card: { title: card.title, projectName: card.projectName }, agent: { name: '合成 Agent' } };
+      const overviewHandoffs = window.largeTodo ? [summary, ...Array.from({ length: 120 }, (_, index) => ({
+        ...summary, id: 'extra-' + index, goal: '合成分页任务 ' + String(index + 1).padStart(3, '0'),
+      }))] : [summary];
+      const common = { cards: [card], agents: [], archiveWorkspaceCapability: true, todoOverviewCapability: compact, sharedWorkspace: compact };
+      const reportReviews = [
+        { id: 'independent', handoffId: 'another-task', resultSummary: '合成独立复核', status: 'pending_review', risk: 'ordinary' },
+        { id: 'older', handoffId: task.id, resultSummary: '已失效的合成回执', status: 'accepted', risk: 'important', resultBinding: 'stale' },
+      ];
+      if (window.reportReviews) common.reviewRequests = reportReviews;
+      window.reads = { full: 0, archive: 0, sources: [] };
+      window.todoReads = { overview: [], detail: [], fullRefresh: [] };
+      window.modelTrialReads = [];
+      const adapters = ['first', 'second'].map(name => ({
+        getModelTrialState: () => new Promise(resolve => window.modelTrialReads.push(resolve)),
+        getWorkspaceOverview: async (revision) => {
+          window.todoReads.overview.push(revision ?? null);
+          if (window.holdInitialOverview) {
+            window.holdInitialOverview = false;
+            await new Promise(resolve => { window.finishInitialOverview = resolve; });
+          }
+          return { ...common, handoffs: [], overviewHandoffs, workspaceRevision: 'fixture-overview' };
+        },
+        getWorkspace: async () => {
+          window.reads.full++;
+          if (window.failNextWorkspace) {
+            window.failNextWorkspace = false;
+            throw new Error('合成完整读取失败');
+          }
+          return { ...common, handoffs: [task], workspaceRevision: 'fixture-full' };
+        },
+        getWorkspaceRefresh: async (revision) => {
+          window.todoReads.fullRefresh.push(revision);
+          return { unchanged: true };
+        },
+        getHandoff: async (id) => {
+          window.todoReads.detail.push(id);
+          return window.returnOnlySummary ? summary : task;
+        },
+        getArchiveLocation: () => compact ? Promise.resolve({ bindingId: null }) : new Promise(resolve => {
+          window.reads.archive++;
+          window['finish-' + name] = (bindingId) => resolve({ bindingId });
+        }),
+        listCardLinks: async () => ({ links: [] }),
+        listArchiveCardSources: async (id) => {
+          window.reads.sources.push([name, id]);
+          return [{ label: '合成档案来源', relativePath: 'fixture.md' }];
+        },
+      }));
+      const root = createRoot(document.getElementById('root'));
+      window.mount = (index = 0) => root.render(React.createElement(Workbench, { adapter: adapters[index] }));
+    ` },
+    define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
+  })).outputFiles[0].text;
+
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await page.addScriptTag({ content: bundle });
+    await page.evaluate(() => { window.holdInitialOverview = true; window.mount(); });
+
+    await page.getByText('正在读取工作台…', { exact: true }).waitFor();
+    const canvas = page.getByRole('region', { name: 'Agent 与业务关系画布' });
+    expect(await canvas.count()).toBe(0);
+    expect(await page.getByText('CEO 日报', { exact: true }).count()).toBe(0);
+    await page.waitForFunction(() => typeof window.finishInitialOverview === 'function');
+    await page.evaluate(() => window.finishInitialOverview());
+    await canvas.waitFor();
+
+    await page.getByLabel('1 项待处理').waitFor();
+    expect(await page.evaluate(() => window.reads)).toEqual({ full: 0, archive: 1, sources: [] });
+    const nav = page.getByRole('navigation', { name: '工作台主导航' });
+    await nav.getByRole('button', { name: /待办/ }).click();
+    await page.locator('#todo-task-results').getByText('合成交办').waitFor();
+    expect(await page.evaluate(() => window.reads.full)).toBe(1);
+    expect(await page.evaluate(() => window.modelTrialReads.length)).toBe(0);
+    const trial = page.locator('details.todo-model-trial-fold');
+    const trialSummary = trial.locator(':scope > summary');
+    await trialSummary.click();
+    await trial.getByRole('status').filter({ hasText: '正在读取模型试跑记录' }).waitFor();
+    await page.waitForFunction(() => window.modelTrialReads.length === 1);
+    await trialSummary.click();
+    await trialSummary.click();
+    await page.waitForFunction(() => window.modelTrialReads.length === 2);
+    await page.evaluate(() => {
+      const state = { modelTrialPreparations: [], modelTrialAttempts: [], modelTrialRunAvailable: false };
+      window.modelTrialReads[1](state);
+      window.modelTrialReads[0]({ ...state, modelTrialRunAvailable: true });
+    });
+    await trial.getByText(/没有可点击的发送入口/).waitFor();
+    await trialSummary.click();
+    await nav.getByRole('button', { name: /总览/ }).click();
+    await page.getByRole('button', { name: '卡片列表', exact: true }).click();
+    await page.getByRole('button', { name: /合成业务卡/ }).first().click();
+    const source = page.locator('.card-archive-sources');
+    await source.locator('summary').click();
+    await source.getByText('此业务卡片暂无档案来源。').waitFor();
+    await page.evaluate(() => window['finish-first']('first-binding'));
+    await source.getByText('合成档案来源').waitFor();
+    expect(await page.evaluate(() => window.reads.sources)).toEqual([['first', 'card']]);
+
+    await page.evaluate(() => window.mount(1));
+    await page.waitForFunction(() => typeof window['finish-second'] === 'function');
+    await source.getByText('此业务卡片暂无档案来源。').waitFor();
+    await page.evaluate(() => window.mount());
+    await page.waitForFunction(() => window.reads.archive === 3);
+    const priorSources = await page.evaluate(() => window.reads.sources);
+    await page.evaluate(() => {
+      window['finish-first'](null);
+      window['finish-second']('obsolete-binding');
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await source.getByText('此业务卡片暂无档案来源。').waitFor();
+    expect(await page.evaluate(() => window.reads.sources)).toEqual(priorSources);
+    expect(errors).toEqual([]);
+
+    const todo = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
+    todo.setDefaultTimeout(6000);
+    const todoErrors = [];
+    todo.on('pageerror', error => todoErrors.push(error.message));
+    await todo.route('**/*', route => route.abort());
+    await todo.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await todo.evaluate(() => { window.compactTodo = true; window.reportReviews = true; });
+    await todo.addScriptTag({ content: bundle });
+    await todo.evaluate(() => window.mount());
+    await todo.getByLabel('1 项待处理').waitFor();
+    expect(await todo.locator('.overview-card-list, .overview-project-list').count()).toBe(0);
+    const view = todo.getByRole('group', { name: '总览视图' });
+    await view.getByRole('button', { name: '卡片列表', exact: true }).click();
+    await todo.getByRole('searchbox', { name: '查找卡片' }).fill('合成');
+    await todo.locator('.overview-card-list').getByText('合成业务卡', { exact: true }).waitFor();
+    await view.getByRole('button', { name: '项目总览', exact: true }).click();
+    await todo.locator('.overview-project-list').getByText('合成项目', { exact: true }).first().waitFor();
+    await view.getByRole('button', { name: '关系画布', exact: true }).click();
+    expect(await todo.locator('.overview-card-list').count()).toBe(0);
+    expect(await todo.locator('.overview-project-list').count()).toBe(1);
+    await view.getByRole('button', { name: '卡片列表', exact: true }).click();
+    expect(await todo.getByRole('searchbox', { name: '查找卡片' }).inputValue()).toBe('合成');
+    await view.getByRole('button', { name: '关系画布', exact: true }).click();
+    const report = todo.locator('details.daily-report');
+    expect(await report.locator('.workspace-task-row').count()).toBe(0);
+    expect(await report.locator('.review-queue-row').count()).toBe(0);
+    await report.locator(':scope > summary').press('Enter');
+    await report.locator('.workspace-task-row').getByText('合成交办', { exact: true }).waitFor();
+    await report.locator('.review-queue-row').getByText('合成独立复核', { exact: true }).waitFor();
+    await report.getByRole('heading', { name: /1 条待独立复核/ }).waitFor();
+    await report.getByText('队列不随日报日期切换；任务待跟进与失败诊断分别显示。', { exact: true }).waitFor();
+    const history = report.locator('.daily-review-queues > section').filter({
+      has: todo.getByRole('heading', { name: /历史验收记录/ }),
+    });
+    await history.getByText('已失效的合成回执', { exact: true }).waitFor();
+    await report.locator(':scope > summary').press('Enter');
+    await report.locator('.workspace-task-row').waitFor({ state: 'detached' });
+    expect(await report.locator('.review-queue-row').count()).toBe(0);
+    await report.locator(':scope > summary').press('Enter');
+    await report.locator('.review-queue-row').getByText('合成独立复核', { exact: true }).waitFor();
+    await report.locator(':scope > summary').press('Enter');
+    const initialOverviewReads = await todo.evaluate(() => window.todoReads.overview.length);
+    await todo.getByRole('button', { name: '刷新工作台', exact: true }).click();
+    await todo.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+    expect((await todo.evaluate(offset => window.todoReads.overview.slice(offset), initialOverviewReads)).at(-1)).toBeNull();
+    expect(await todo.evaluate(() => window.reads.full)).toBe(0);
+    await todo.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+    const taskList = todo.getByRole('region', { name: '任务筛选结果' });
+    await taskList.getByText('合成交办').waitFor();
+    expect(await todo.evaluate(() => window.reads.full)).toBe(0);
+    const search = todo.getByRole('searchbox', { name: '搜索任务' });
+    await search.fill('合成 Agent');
+    await taskList.getByText('合成交办').waitFor();
+    await todo.waitForFunction(() => window.todoReads.overview.includes('fixture-overview'));
+    expect(await todo.evaluate(() => window.todoReads.fullRefresh)).toEqual([]);
+    await todo.evaluate(() => { window.returnOnlySummary = true; });
+    const open = taskList.getByRole('button', { name: '核对原会话' });
+    await open.click();
+    await todo.getByText('当前任务详情不可用。', { exact: true }).waitFor();
+    expect(await todo.evaluate(() => window.reads.full)).toBe(0);
+
+    await todo.evaluate(() => {
+      window.returnOnlySummary = false;
+      window.failNextWorkspace = true;
+    });
+    await open.click();
+    await todo.getByText('读取工作区失败：合成完整读取失败', { exact: false }).waitFor();
+    await taskList.getByText('合成交办').waitFor();
+    expect(await search.inputValue()).toBe('合成 Agent');
+    await todo.getByRole('button', { name: '重新读取', exact: true }).click();
+    await todo.getByRole('region', { name: '交办执行历史' }).getByText('合成冻结说明').waitFor();
+    expect(await search.inputValue()).toBe('合成 Agent');
+    expect(await todo.evaluate(() => window.todoReads.detail)).toEqual(['task', 'task']);
+    expect(await todo.evaluate(() => window.reads.full)).toBe(2);
+    await todo.getByRole('button', { name: '关闭详情', exact: true }).click();
+    const count = await todo.evaluate(() => window.todoReads.overview.length);
+    await todo.waitForFunction(previous => window.todoReads.overview.length > previous, count);
+    expect(await todo.evaluate(() => window.todoReads.overview.at(-1))).toBeNull();
+    await todo.getByRole('button', { name: '刷新工作台', exact: true }).click();
+    await todo.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+    expect(await todo.evaluate(() => window.reads.full)).toBe(2);
+    expect(await search.inputValue()).toBe('合成 Agent');
+    await todo.getByRole('button', { name: '新建交办', exact: true }).click();
+    await todo.waitForFunction(() => window.reads.full === 3);
+    expect(await search.inputValue()).toBe('合成 Agent');
+    expect(todoErrors).toEqual([]);
+
+    const large = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
+    large.setDefaultTimeout(6000);
+    await large.route('**/*', route => route.abort());
+    await large.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await large.evaluate(() => { window.compactTodo = true; window.largeTodo = true; });
+    await large.addScriptTag({ content: bundle });
+    await large.evaluate(() => window.mount());
+    await large.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+    const results = large.getByRole('region', { name: '任务筛选结果' });
+    const rows = results.locator('.workspace-task-row');
+    await rows.first().waitFor();
+    expect(await rows.count()).toBe(50);
+    await large.getByText('匹配 121 条任务', { exact: true }).waitFor();
+    await results.getByRole('button', { name: '加载更多中断待跟进任务，剩余 71 条', exact: true }).press('Enter');
+    await large.waitForFunction(() => document.activeElement?.textContent.includes('合成分页任务 050'));
+    expect(await rows.count()).toBe(100);
+    const searchLarge = large.getByRole('searchbox', { name: '搜索任务' });
+    await searchLarge.fill('合成分页任务 120');
+    await results.getByText('合成分页任务 120', { exact: true }).waitFor();
+    expect(await rows.count()).toBe(1);
+    await searchLarge.fill('');
+    await large.getByText('匹配 121 条任务', { exact: true }).waitFor();
+    expect(await rows.count()).toBe(50);
+    expect(await large.evaluate(() => window.reads.full)).toBe(0);
+  } finally { await browser.close(); }
+}, 40_000);
+
+it('loads the local document library on first disclosure and keeps a preview across collapse', async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const bundle = (await build({
+    stdin: { resolveDir: client, loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
+
+      const stamp = '2026-11-20T00:00:00Z';
+      const item = {
+        id: 'synthetic-doc', name: '合成资料.txt', sourceModifiedAt: stamp,
+        size: 24, sha256: 'a'.repeat(64), extraction: 'plain-text',
+      };
+      window.reads = { archive: 0, settings: 0, list: 0, preview: 0, confirmed: 0, cancelled: [] };
+      let cancelPending;
+      const adapter = {
+        getArchiveLocation: async () => ({ root: null, defaultLocation: 'F:/synthetic-archive' }),
+        getArchiveOverview: async () => {
+          window.reads.archive++;
+          return { suggestedLocation: null, sections: [] };
+        },
+        getImportedDocumentLibrary: async () => {
+          window.reads.settings++;
+          return { path: 'F:/synthetic-library', ocrLanguage: 'chi_sim', tessdataDir: 'F:/synthetic-ocr' };
+        },
+        listImportedDocuments: () => {
+          window.reads.list++;
+          return new Promise((resolve) => { window.finishList = () => resolve([item]); });
+        },
+        configureImportedDocumentOcr: async () => { throw Error('fixture-unexpected-ocr-write'); },
+        previewImportedDocument: ({ name, operationId }) => {
+          window.reads.preview++;
+          if (window.reads.preview > 1) return new Promise((_, reject) => {
+            cancelPending = () => reject(Error('import-preview-cancelled'));
+            window.operationId = operationId;
+          });
+          return Promise.resolve({ ...item, name, token: 'synthetic-preview', text: '合成文本。' });
+        },
+        cancelImportedDocumentPreview: async (id) => {
+          window.reads.cancelled.push(id);
+          if (id !== window.operationId) throw Error('unexpected operation');
+          cancelPending();
+          return true;
+        },
+        confirmImportedDocument: async () => { window.reads.confirmed++; throw Error('fixture-unexpected-confirmation'); },
+      };
+      createRoot(document.getElementById('root')).render(React.createElement(ArchiveWorkspace, {
+        adapter, onPathDirtyChange: (dirty) => { window.archiveDirty = dirty; },
+      }));
+    ` },
+    bundle: true, write: false, format: 'iife', platform: 'browser',
+    define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.css': 'empty' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.route('**/*', (route) => route.request().url() === 'https://archive-fixture.test/'
+      ? route.fulfill({ contentType: 'text/html', body: '<html lang="zh"><body><main id="root"></main></body></html>' })
+      : route.abort());
+    await page.goto('https://archive-fixture.test/');
+    await page.addScriptTag({ content: bundle });
+    await page.waitForFunction(() => window.reads?.archive === 1);
+    const disclosure = page.locator('.archive-import-panel');
+    const summary = disclosure.locator('summary');
+    expect(await page.evaluate(() => ({ settings: window.reads.settings, list: window.reads.list }))).toEqual({ settings: 0, list: 0 });
+    expect(await disclosure.locator('.archive-import-body').count()).toBe(0);
+    await summary.press('Enter');
+    await disclosure.getByText('正在读取本机资料库…').waitFor();
+    await page.waitForFunction(() => window.reads.list === 1);
+    await page.evaluate(() => window.finishList());
+    await disclosure.getByRole('button', { name: /合成资料\.txt/ }).waitFor();
+    expect(await disclosure.getByLabel('本机 OCR 语言').inputValue()).toBe('chi_sim');
+    expect(await disclosure.getByLabel('PDF识别方式').inputValue()).toBe('auto');
+    await disclosure.getByText(/不会自动开放给 Agent/).waitFor();
+    const file = { name: '合成预览.txt', mimeType: 'text/plain', buffer: Buffer.from('合成文本。') };
+    await disclosure.locator('input[type=file]').setInputFiles(file);
+    await disclosure.getByText('待确认：合成预览.txt').waitFor();
+    await page.waitForFunction(() => window.archiveDirty === true);
+    await summary.press('Enter');
+    await summary.press('Enter');
+    await disclosure.getByText('待确认：合成预览.txt').waitFor();
+    await disclosure.getByRole('button', { name: '取消', exact: true }).click();
+    await page.waitForFunction(() => window.archiveDirty === false);
+    await disclosure.locator('input[type=file]').setInputFiles(file);
+    await disclosure.getByRole('button', { name: '取消预览', exact: true }).click();
+    await disclosure.getByText('已取消本机预览，未保存资料。').waitFor();
+    await page.waitForFunction(() => window.archiveDirty === false);
+    const evidence = await page.evaluate(() => ({ reads: window.reads, operationId: window.operationId }));
+    expect(evidence.reads).toEqual({ archive: 1, settings: 1, list: 1, preview: 2, confirmed: 0, cancelled: [evidence.operationId] });
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);

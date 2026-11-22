@@ -1,0 +1,265 @@
+import { describe, expect, it } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import { cardsForSearch, agentBranchIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, rootHandoffForWorkflowDecision, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
+import { AiWorkspacePage, TodoPage } from '../src/client/WorkspacePages.jsx';
+import { ArchiveWorkspace } from '../src/client/ArchiveWorkspace.jsx';
+
+describe('workspace navigation data views', () => {
+  it('keeps the local import workflow available behind a closed library disclosure', () => {
+    const markup = renderToStaticMarkup(React.createElement(ArchiveWorkspace, {
+      adapter: { getImportedDocumentLibrary() {}, configureImportedDocumentOcr() {} },
+    }));
+    expect(markup).toContain('<details class="archive-import-panel" aria-label="本机资料导入"><summary>');
+    expect(markup).toContain('本机资料库');
+    expect(markup).not.toContain('archive-import-body');
+  });
+  it('puts daily work before configuration pages', () => {
+    expect(WORKSPACE_TABS).toEqual([
+      { id: 'overview', label: '总览' },
+      { id: 'todo', label: '待办' },
+      { id: 'agentSettings', label: 'Agent 设置' },
+      { id: 'aiWork', label: '工作台设置' },
+    ]);
+    expect(WORKSPACE_TABS.every((tab) => typeof WORKSPACE_TAB_HINTS[tab.id] === 'string')).toBe(true);
+  });
+
+  it('keeps all three workbench settings destinations visible and labeled', () => {
+    const markup = renderToStaticMarkup(React.createElement(AiWorkspacePage, {
+      adapter: {}, preview: true, executionSettings: { maxConcurrent: 1 },
+    }));
+    expect(markup).toContain('协作档案');
+    expect(markup).toContain('任务调度');
+    expect(markup).toContain('版本与更新');
+    expect(markup).toContain('aria-controls="ai-workspace-archive"');
+    expect(markup).toContain('aria-controls="ai-workspace-execution"');
+    expect(markup).toContain('aria-controls="ai-workspace-release"');
+    expect(markup).toContain('aria-labelledby="ai-workspace-tab-archive"');
+    expect(markup).toContain('aria-labelledby="ai-workspace-tab-execution"');
+    expect(markup).toContain('aria-labelledby="ai-workspace-tab-release"');
+  });
+
+  it('counts only real pending states and keeps failed records separate', () => {
+    const handoffs = ['pending', 'queued', 'queued_paused', 'interrupted', 'failed', 'completed']
+      .map((status, index) => ({ id: String(index), execution: { status } }));
+    const groups = tasksForGroups(handoffs);
+    expect(todoCount(handoffs)).toBe(4);
+    expect(groups.find((group) => group.id === 'failed').items.map((item) => item.id)).toEqual(['4']);
+    expect(groups.find((group) => group.id === 'completed').items.map((item) => item.id)).toEqual(['5']);
+  });
+
+  it('deduplicates the top badge across follow-up tasks and live user decisions only', () => {
+    const handoffs = [
+      { id: 'follow-a', execution: { status: 'pending' } },
+      { id: 'follow-b', execution: { status: 'interrupted' } },
+      { id: 'done', execution: { status: 'completed' } },
+    ];
+    const reviews = [
+      { id: 'decision-a1', handoffId: 'follow-a', status: 'pending_user', resultBinding: 'current', createdAt: '2026-11-10T10:00:00Z' },
+      { id: 'decision-a2', handoffId: 'follow-a', status: 'pending_user', resultBinding: 'current', createdAt: '2026-11-10T11:00:00Z' },
+      { id: 'decision-done', handoffId: 'done', status: 'pending_user', resultBinding: 'current', createdAt: '2026-11-10T12:00:00Z' },
+      { id: 'decision-stale', handoffId: 'stale', status: 'pending_user', resultBinding: 'stale', createdAt: '2026-11-10T13:00:00Z' },
+      { id: 'decision-review', handoffId: 'review', status: 'pending_review', resultBinding: 'current', createdAt: '2026-11-10T14:00:00Z' },
+    ];
+    expect(todoCount(handoffs)).toBe(2);
+    expect(todoBadgeCount(handoffs, reviews)).toBe(3);
+    expect(pendingUserDecisionRequests(reviews).map((item) => item.id)).toEqual(['decision-done', 'decision-a2']);
+  });
+
+  it('counts pending workflow decisions once per root task and ignores answered or stale cards', () => {
+    const handoffs = [{ id: 'root-a', execution: { status: 'completed' } }, { id: 'root-b', execution: { status: 'pending' } }];
+    const decisions = [
+      { decisionId: 'a-v1', rootHandoffId: 'root-a', status: 'pending_user' },
+      { decisionId: 'a-v2', rootHandoffId: 'root-a', status: 'pending_user' },
+      { decisionId: 'b', rootHandoffId: 'root-b', status: 'pending_user' },
+      { decisionId: 'answered', rootHandoffId: 'root-c', status: 'answered', controlledWaitSourceValid: true },
+      { decisionId: 'answered-ordinary', rootHandoffId: 'root-c', status: 'answered' },
+      { decisionId: 'stale', rootHandoffId: 'root-d', status: 'stale' },
+    ];
+    expect(pendingWorkflowDecisions(decisions).map((item) => item.decisionId)).toEqual(['a-v1', 'a-v2', 'b', 'answered']);
+    expect(todoBadgeCount(handoffs, [], decisions)).toBe(3);
+    expect(rootHandoffForWorkflowDecision({ rootHandoffId: 'root-a', handoffId: 'child-a' }, [
+      { id: 'child-a' }, { id: 'root-a', goal: '原工作流根任务' },
+    ])).toEqual({ id: 'root-a', goal: '原工作流根任务' });
+  });
+
+  it('opens the existing B07 panel only for interrupted work or a validated controlled-wait source', () => {
+    const source = { id: 'source', execution: { status: 'failed' } };
+    expect(canInspectTaskContinuation(source, [])).toBe(false);
+    expect(canInspectTaskContinuation(source, [{ handoffId: 'source', controlledWaitSourceValid: false }])).toBe(false);
+    expect(canInspectTaskContinuation(source, [{ handoffId: 'other', controlledWaitSourceValid: true }])).toBe(false);
+    expect(canInspectTaskContinuation(source, [{ handoffId: 'source', controlledWaitSourceValid: true }])).toBe(true);
+    expect(canInspectTaskContinuation({ id: 'other', execution: { status: 'interrupted' } })).toBe(true);
+  });
+
+  it('routes a workflow answer to its root and a result check to the exact source request', () => {
+    const source = { id: 'child', execution: { status: 'completed', requestId: 'request-1', sessionId: 'session-1' } };
+    const decision = { rootHandoffId: 'root', handoffId: source.id, requestId: 'request-1', sessionId: 'session-1',
+      answerReady: true, waitState: 'waiting-external', question: '接通设备了吗', blockedReason: '采集设备未就绪' };
+    expect(describeTodoActivity(source, { decision })).toMatchObject({ waiting: true, label: '等待外部条件', responsible: '你',
+      reason: '采集设备未就绪 · 接通设备了吗', nextAction: { handoffId: 'root', section: 'workflow' } });
+    const blocked = { ...decision, waitState: 'waiting-user', answerReady: false };
+    const check = describeTodoActivity(source, { decision: blocked });
+    expect(check).toMatchObject({ label: '结果待核对', nextAction: { handoffId: source.id, section: 'recovery' } });
+    const newerSource = { ...source, execution: { ...source.execution, requestId: 'request-2' } };
+    expect(workflowDecisionAppliesToTask(blocked, source)).toBe(true);
+    expect(workflowDecisionAppliesToTask(blocked, newerSource)).toBe(false);
+    expect(todoActionMatchesTask(check.nextAction, source)).toBe(true);
+    expect(todoActionMatchesTask(check.nextAction, newerSource)).toBe(false);
+    expect(todoActionMatchesTask(check.nextAction, null)).toBe(false);
+    const recent = describeTodoActivity(source, { decision: { ...decision, waitState: 'waiting-finalization' } });
+    expect(recent).toMatchObject({ label: '本轮正在收尾', responsible: 'Host', nextAction: { handoffId: source.id } });
+  });
+
+  it('shows pending permission records in the waiting queue without promoting completed or granted tasks', () => {
+    const [pending, granted, completed] = ['pending', 'pending', 'completed'].map((status, index) => ({
+      id: String(index), goal: `permission-task-${index}`, cardId: 'card', execution: { status },
+    }));
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs: [pending, granted, completed], cards: [{ id: 'card', title: '项目卡片' }],
+      executionPermissionRequests: [pending, granted, completed].map((handoff) => ({ handoffId: handoff.id,
+        status: 'recorded_unverified', ...(handoff === granted ? { grant: { status: 'active' } } : {}) })),
+      busy: false, onViewHandoff() {}, executionStatus: String, formatDate: String,
+    }));
+    expect(markup).toContain('等待处理（1）');
+    expect(markup).toContain('待核对执行权限');
+    expect(markup).toContain('查看权限范围');
+    expect(markup).toContain('接下来由 你 处理');
+    expect(describeTodoActivity({ ...pending, execution: { status: 'queued_paused', queue: { pauseReason: '需明确继续' } } })).toMatchObject({
+      label: '排队已暂停', reason: '需明确继续', nextAction: { handoffId: pending.id, label: '查看暂停队列' },
+    });
+  });
+
+  it('renders only current user decisions and opens the existing task detail when available', () => {
+    const handoff = { id: 'handoff-1', goal: '检查钓鱼视频脚本', cardId: 'card-1', snapshot: { card: { title: '钓鱼视频' } }, execution: { status: 'completed' } };
+    const reviewRequests = [
+      { id: 'review-old', handoffId: handoff.id, status: 'pending_user', risk: 'outside_scope', resultBinding: 'current', resultSummary: '批准脚本试做', rationale: '原始提议', escalationReason: '需要确认公开发布范围', createdAt: '2026-11-10T10:00:00.000Z', escalatedAt: '2026-11-10T10:30:00.000Z' },
+      { id: 'review-new', handoffId: handoff.id, status: 'pending_user', risk: 'important', resultBinding: 'current', resultSummary: '最新验收提议', rationale: '更新后理由', createdAt: '2026-11-10T11:00:00.000Z' },
+      { id: 'review-stale', handoffId: 'stale', status: 'pending_user', resultBinding: 'stale', resultSummary: '旧结果', createdAt: '2026-11-10T12:00:00.000Z' },
+      { id: 'review-orphan', handoffId: 'missing', status: 'pending_user', resultBinding: 'current', risk: 'ordinary', rationale: '关联任务已丢失', createdAt: '2026-11-10T13:00:00.000Z' },
+    ];
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs: [handoff], cards: [{ id: 'card-1', title: '钓鱼视频' }], reviewRequests, busy: false,
+      onViewHandoff() {}, executionStatus: (status) => status, formatDate: (value) => `时间 ${value}`,
+    }));
+    expect(markup).toContain('需要你决定');
+    expect(markup).toContain('最新验收提议');
+    expect(markup).toContain('更新后理由');
+    expect(markup).toContain('重要');
+    expect(markup).toContain('时间 2026-11-10T11:00:00.000Z');
+    expect(markup).not.toContain('旧结果');
+    expect(markup).not.toContain('批准脚本试做');
+    expect(markup).toContain('查看任务并决定');
+    expect(markup).toContain('关联任务或卡片不可用，当前无法打开并处理此决定。');
+    expect(markup).toContain('待跟进（0）');
+  });
+
+  it('surfaces decision and execution counts with quick filters on the todo page', () => {
+    const handoffs = [
+      { id: 'pending', goal: '需要开始的任务', cardId: 'card-a', snapshot: { card: { title: '项目卡片' }, agent: { name: '执行 Agent' } }, execution: { status: 'pending' } },
+      { id: 'running', goal: '正在运行的任务', cardId: 'card-a', snapshot: { card: { title: '项目卡片' }, agent: { name: '执行 Agent' } }, execution: { status: 'running' } },
+      { id: 'failed', goal: '失败任务', cardId: 'card-a', snapshot: { card: { title: '项目卡片' }, agent: { name: '执行 Agent' } }, execution: { status: 'failed' } },
+    ];
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs,
+      cards: [{ id: 'card-a', title: '项目卡片' }],
+      reviewRequests: [{ id: 'decision-1', handoffId: 'running', status: 'pending_user', resultBinding: 'current', createdAt: '2026-11-15T10:00:00.000Z' }],
+      workflowDecisions: [],
+      busy: false,
+      onViewHandoff() {},
+      onCompose() {},
+      executionStatus: (status) => status,
+      formatDate: (value) => value,
+    }));
+
+    expect(markup).toContain('任务状态概览');
+    expect(markup).toContain('正在执行');
+    expect(markup).toContain('需要你决定');
+    expect(markup).toContain('常用任务筛选');
+    expect(markup).toContain('aria-pressed="true"');
+    expect(markup).toContain('新建交办');
+    expect(markup).toContain('全部状态');
+  });
+
+  it('lists completed workflows waiting for user acceptance without counting their root twice', () => {
+    const handoff = { id: 'root', goal: '正式双轮交付', execution: { status: 'pending' } };
+    const completedWorkflowIds = new Set([handoff.id]);
+    const groups = tasksForGroups([handoff], undefined, completedWorkflowIds);
+    expect(filterTodoGroups([handoff], [], 'followUp', '', undefined, groups)).toEqual([]);
+    expect(filterTodoGroups([handoff], [], 'all', '双轮', undefined, groups)).toEqual([
+      expect.objectContaining({ id: 'completed', items: [handoff] }),
+    ]);
+    expect(todoCount([handoff], completedWorkflowIds)).toBe(0);
+    expect(todoBadgeCount([handoff], [], [], [], completedWorkflowIds)).toBe(0);
+    expect(describeTodoActivity(handoff, { completedWorkflowIds })).toMatchObject({ label: '工作流已完成', displayStatus: 'completed' });
+    const starting = { ...handoff, execution: { status: 'pending', promptIntentAt: Date.now() } };
+    expect(todoCount([starting], completedWorkflowIds)).toBe(1);
+    expect(describeTodoActivity(starting, { completedWorkflowIds }).label).toBe('待启动');
+    const delivery = { handoffId: handoff.id, stepId: 'files', stepTitle: '确认必交文件' };
+    const activity = describeTodoActivity(handoff, { deliveries: [delivery], completedWorkflowIds });
+    expect(activity).toMatchObject({ label: '待用户终验', waiting: true, reason: delivery.stepTitle,
+      nextAction: { handoffId: handoff.id, section: 'workflow', deliveries: [delivery] } });
+    expect(filterTodoGroups([handoff], [], 'waiting', '', new Map([[handoff.id, activity]]))[0].items).toEqual([handoff]);
+    const deliveries = [delivery, { ...delivery, stepId: 'report', stepTitle: '确认运行报告' }];
+    expect(describeTodoActivity(handoff, { deliveries })).toMatchObject({ reason: '2 个步骤待终验', nextAction: { deliveries } });
+    expect(todoBadgeCount([handoff], [], [], deliveries, completedWorkflowIds)).toBe(1);
+  });
+
+  it('uses the latest valid activity time and keeps the first source when times match', () => {
+    const reviewedAt = '2026-11-20T08:00:00+08:00';
+    const handoff = { id: 'root', createdAt: '2026-11-18T00:00:00Z', execution: {
+      status: 'completed', startedAt: 'invalid time', completedAt: '2026-11-20T00:00:00Z',
+    } };
+    expect(describeTodoActivity(handoff, { deliveries: [{ reviewedAt }] }).recentAt).toBe(reviewedAt);
+    expect(describeTodoActivity({ id: 'empty', createdAt: 'unknown' }).recentAt).toBeNull();
+  });
+
+  it('shows a searchable recent handoff slice without duplicating the other task groups', () => {
+    const handoffs = Array.from({ length: 10 }, (_, index) => ({ id: String(index), goal: index === 9 ? 'latest match' : `task ${index}`, createdAt: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00.000Z`, execution: { status: 'completed' } }));
+    expect(filterTodoGroups(handoffs, [], 'recent').flatMap((group) => group.items.map((item) => item.id))).toEqual(['9', '8', '7', '6', '5', '4', '3', '2']);
+    expect(filterTodoGroups(handoffs, [], 'recent', 'latest').flatMap((group) => group.items.map((item) => item.id))).toEqual(['9']);
+    expect(filterTodoGroups(handoffs, [], 'all').flatMap((group) => group.items)).toHaveLength(10);
+  });
+
+  it('keeps single pending distinct from follow-up and combines task search with status filters', () => {
+    const handoffs = [
+      { id: 'pending', goal: '整理今天的数据', cardId: 'card-a', snapshot: { card: { title: '内容观察', projectName: '短视频' }, agent: { name: '内容Agent' } }, execution: { status: 'pending' } },
+      { id: 'queued', goal: '排队任务', cardId: 'card-a', snapshot: { card: { title: '内容观察' }, agent: { name: '内容Agent' } }, execution: { status: 'queued' } },
+      { id: 'paused', goal: '暂停任务', cardId: 'card-a', snapshot: { card: { title: '内容观察' }, agent: { name: '内容Agent' } }, execution: { status: 'queued_paused' } },
+      { id: 'interrupted', goal: '中断任务', cardId: 'card-a', snapshot: { card: { title: '内容观察' }, agent: { name: '内容Agent' } }, execution: { status: 'interrupted' } },
+      { id: 'starting', goal: '创建会话', cardId: 'card-a', snapshot: { card: { title: '内容观察' }, agent: { name: '内容Agent' } }, execution: { status: 'starting' } },
+      { id: 'running', goal: '执行任务', cardId: 'card-a', snapshot: { card: { title: '内容观察' }, agent: { name: '内容Agent' } }, execution: { status: 'running' } },
+      { id: 'failed', goal: '失败任务', cardId: 'card-a', snapshot: { card: { title: '内容观察' }, agent: { name: '内容Agent' } }, execution: { status: 'failed' } },
+    ];
+    const ids = (filter, query = '') => filterTodoGroups(handoffs, [], filter, query).flatMap((group) => group.items.map((item) => item.id));
+
+    expect(ids('pending')).toEqual(['pending']);
+    expect(ids('followUp').sort()).toEqual(['interrupted', 'paused', 'pending', 'queued']);
+    expect(ids('followUp', '内容Agent')).toEqual(['pending', 'queued', 'paused', 'interrupted']);
+    expect(ids('all').sort()).toEqual(['failed', 'interrupted', 'paused', 'pending', 'queued', 'running', 'starting']);
+    expect(ids('followUp', '今天')).toEqual(['pending']);
+    expect(ids('failed', '今天')).toEqual([]);
+    expect(ids('all', '不存在')).toEqual([]);
+  });
+
+  it('searches every existing business card by title, project, and responsible Agent', () => {
+    const cards = [
+      { id: 'unclassified', title: '每周规划', projectName: null, responsibleAgentId: 'a1' },
+      { id: 'unassigned', title: '没有负责人的卡', projectName: '未归属范围', responsibleAgentId: null },
+    ];
+    const agents = [{ id: 'a1', name: '内容Agent' }];
+    expect(cardsForSearch(cards, agents, '').map((card) => card.id)).toEqual(['unclassified', 'unassigned']);
+    expect(cardsForSearch(cards, agents, '每周')).toEqual([cards[0]]);
+    expect(cardsForSearch(cards, agents, '未归属范围')).toEqual([cards[1]]);
+    expect(cardsForSearch(cards, agents, '内容Agent')).toEqual([cards[0]]);
+    expect(cardsForSearch(cards, agents, '无匹配')).toEqual([]);
+  });
+
+  it('collects real manager descendants and blocks tab changes when drafts exist', () => {
+    const agents = [{ id: 'ceo' }, { id: 'archive', managerId: 'ceo' }, { id: 'child', managerId: 'archive' }, { id: 'other' }];
+    expect([...agentBranchIds('ceo', agents)]).toEqual(['ceo', 'archive', 'child']);
+    expect(workspaceTabChangeBlocked(true)).toBe(true);
+    expect(workspaceTabChangeBlocked(false)).toBe(false);
+  });
+});

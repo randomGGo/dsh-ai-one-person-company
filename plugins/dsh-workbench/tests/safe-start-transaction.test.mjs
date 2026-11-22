@@ -1,0 +1,618 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { hash, pluginRootContract } from '../scripts/safe-start-layout.mjs';
+import { runSafeStart } from '../scripts/safe-start-transaction.mjs';
+import { PROCESS_SCAN, preflight } from '../scripts/safe-start-launcher.mjs';
+import { readLiveUpdateStatus, runLiveUpdate } from '../scripts/live-update-transaction.mjs';
+import { verifyReleaseProvenance } from '../scripts/release-provenance.mjs';
+import { liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
+import { createUpdateMaintenance } from '../src/host/update-maintenance.mjs';
+import { readReleasePackageEvidence } from '../src/host/release-package-evidence.mjs';
+import { publishSafeStartHealth } from '../src/host/safe-start-health.mjs';
+
+const directories = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
+});
+
+function release(version, commit, startedAt) {
+  const files = new Map([
+    ['index.mjs', Buffer.from(`export const version = '${version}';`)],
+    ['client.bundle.js', Buffer.from(`version=${version}`)],
+    ['native-archive-metadata.py', Buffer.from('value = 1')],
+  ]);
+  const manifest = Buffer.from(JSON.stringify({
+    format: 'dsh-workbench-release-provenance', formatVersion: 1, sbomStandard: null,
+    package: { name: '@local/dsh-workbench', version },
+    source: { commit, dirty: false },
+    ...(startedAt ? { build: { startedAt, liveUpdateProtocol: 1 } } : {}),
+    assets: [...files].map(([name, bytes]) => ({ path: name, bytes: bytes.length, sha256: hash(bytes) })),
+  }));
+  files.set('release-provenance.json', manifest);
+  files.set('release-provenance.json.sha256', Buffer.from(`${hash(manifest)}  release-provenance.json\n`));
+  return files;
+}
+
+function fixture() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-safe-start-')));
+  directories.push(root);
+  const pluginRoot = path.join(root, 'plugin');
+  const stateDir = path.join(root, 'state');
+  const dist = path.join(pluginRoot, 'dist');
+  fs.mkdirSync(dist, { recursive: true });
+  fs.mkdirSync(path.join(pluginRoot, 'locale'));
+  fs.mkdirSync(stateDir);
+  fs.writeFileSync(path.join(pluginRoot, 'package.json'), JSON.stringify({
+    name: '@local/dsh-workbench', version: '1.0.0', exports: { '.': './dist/index.mjs', './client': './dist/client.bundle.js' },
+  }));
+  fs.writeFileSync(path.join(pluginRoot, 'cordis.patch.yml'), '[]');
+  fs.writeFileSync(path.join(pluginRoot, 'locale', 'zh.json'), '{}');
+  fs.writeFileSync(path.join(stateDir, 'update-state.json'), '{}');
+  const previous = release('1.0.0', 'a'.repeat(40));
+  for (const [name, bytes] of previous) fs.writeFileSync(path.join(dist, name), bytes);
+  const layout = { pluginRoot, stateDir, profilePlugin: pluginRoot };
+  const database = { integrity: 'ok', foreignKeys: 0, schemaHash: 'c'.repeat(64), dataHash: 'd'.repeat(64), blockers: [] };
+  const stage = {
+    archiveDigest: `sha256:${'f'.repeat(64)}`,
+    files: release('2.0.0', 'b'.repeat(40)),
+    manifest: { package: { version: '2.0.0' }, installPolicy: {
+      formatVersion: 1, databaseSchemaEffect: 'none', onFailure: 'asset-only-rollback-preserve-database',
+      previousVersion: '1.0.0', previousCommit: 'a'.repeat(40),
+      rootContractHash: pluginRootContract(pluginRoot), schemaHash: database.schemaHash,
+    } },
+  };
+  const system = {
+    listProcesses: vi.fn(async () => []),
+    checkUpdateEnvironment: vi.fn(async () => '1'.repeat(64)),
+    readCandidate: vi.fn(async () => stage),
+    inspectDatabase: vi.fn(async () => ({ ...database })),
+    backupDatabase: vi.fn(async (destination) => { fs.writeFileSync(destination, 'fixture snapshot'); return { ...database, backupCreated: true }; }),
+    startDsh: vi.fn(async () => 42),
+    waitForHealth: vi.fn(async ({ version }) => ({ version, pid: 42 })),
+  };
+  return { system, layout, stage, database, dist, previous, run: () => runSafeStart({ layout, system }) };
+}
+
+it.runIf(process.platform === 'win32')('ignores only the launcher when Node runs from the DSH installation', () => {
+  const processes = String.raw`
+function Get-CimInstance {
+  [PSCustomObject]@{ ProcessId = 101; Name = 'node.exe'; ExecutablePath = 'C:\Fixture\DSH\node.exe' }
+  [PSCustomObject]@{ ProcessId = 102; Name = 'DeepSeek Harness.exe'; ExecutablePath = 'C:\Fixture\DSH\DeepSeek Harness.exe' }
+  [PSCustomObject]@{ ProcessId = 103; Name = 'node.exe'; ExecutablePath = 'C:\Fixture\DSH\node.exe' }
+  [PSCustomObject]@{ ProcessId = 104; Name = 'node.exe'; ExecutablePath = 'C:\Other\node.exe'; CommandLine = 'node C:\Fixture\DSH\resources\app.asar' }
+  [PSCustomObject]@{ ProcessId = 105; Name = 'node.exe'; ExecutablePath = 'C:\Other\node.exe' }
+}
+`;
+  const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', processes + PROCESS_SCAN], {
+    windowsHide: true, encoding: 'utf8', timeout: 10_000,
+    env: { ...process.env, WORKBENCH_SAFE_START_DSH_EXE: 'C:\\Fixture\\DSH\\DeepSeek Harness.exe', WORKBENCH_SAFE_START_LAUNCHER_PID: '101' },
+  });
+  expect(JSON.parse(output).pids).toEqual([102, 103, 104]);
+});
+
+it('preserves the running instance and blocks updates without a clear database and a matching release policy', async () => {
+  const { run, system, stage, database } = fixture();
+  system.listProcesses.mockResolvedValueOnce([42]);
+  expect(await run()).toEqual({ status: 'already-running' });
+  expect(system.readCandidate).not.toHaveBeenCalled();
+  system.inspectDatabase.mockResolvedValueOnce({ ...database, blockers: ['workbench_goal_workflow_change_queue'] });
+  expect(await run()).toMatchObject({ status: 'startup-gate-blocked' });
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+  expect(system.startDsh).not.toHaveBeenCalled();
+  stage.manifest.installPolicy.rootContractHash = '1'.repeat(64);
+  expect(await run()).toMatchObject({ status: 'started-current', reason: 'safe-start-review-evidence-required' });
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+});
+
+it('reports a pending live update in the read-only preflight before inspecting the workbench database', async () => {
+  const { run, system, layout } = fixture();
+  expect(await preflight(layout, system)).toMatchObject({ status: 'preflight-ready' });
+  system.inspectDatabase.mockClear();
+  const hold = liveUpdateHoldPath(layout.stateDir);
+  const receipt = JSON.stringify({ version: 1, operationId: randomUUID() });
+  fs.writeFileSync(hold, receipt);
+  const pending = { status: 'live-update-recovery-pending' };
+  expect(await preflight(layout, system)).toEqual(pending);
+  expect(await run()).toEqual(pending);
+  expect(system.inspectDatabase).not.toHaveBeenCalled();
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+  expect(system.startDsh).not.toHaveBeenCalled();
+  expect(fs.readFileSync(hold, 'utf8')).toBe(receipt);
+});
+
+it('stops before native launch when the installed assets fail verification with an update staged', async () => {
+  const { run, system, dist } = fixture();
+  fs.appendFileSync(path.join(dist, 'index.mjs'), '\n// changed fixture asset');
+  expect(await run()).toMatchObject({ status: 'installed-integrity-blocked' });
+  expect(system.readCandidate).not.toHaveBeenCalled();
+  expect(system.startDsh).not.toHaveBeenCalled();
+});
+
+it('rechecks installed assets before falling back after a candidate error', async () => {
+  const { run, system, dist } = fixture();
+  system.readCandidate.mockImplementationOnce(async () => {
+    fs.appendFileSync(path.join(dist, 'index.mjs'), '\n// changed during candidate read');
+    throw new Error('candidate-unavailable');
+  });
+  expect(await run()).toEqual({ status: 'installed-integrity-blocked', reason: 'safe-start-asset-readback-mismatch' });
+  expect(system.startDsh).not.toHaveBeenCalled();
+});
+
+it('holds the launcher lock, switches complete assets and accepts only after boot and read-only database checks', async () => {
+  const { run, stage, system, dist, layout } = fixture();
+  let releaseCandidate, entered;
+  const reached = new Promise((resolve) => { entered = resolve; });
+  system.readCandidate.mockImplementationOnce(async () => {
+    entered();
+    return new Promise((resolve) => { releaseCandidate = resolve; });
+  });
+  const first = run();
+  await reached;
+  let concurrent;
+  try {
+    concurrent = await run();
+  } finally {
+    system.startDsh.mockImplementationOnce(async () => {
+      system.listProcesses.mockResolvedValue([42]);
+      return 42;
+    });
+    releaseCandidate(stage);
+  }
+  const result = await first;
+  expect(concurrent).toEqual({ status: 'launcher-already-running' });
+  expect(result).toMatchObject({ status: 'installed-readback-accepted', version: '2.0.0', pid: 42 });
+  expect(system.startDsh).toHaveBeenCalledWith(result.runId);
+  expect(system.waitForHealth).toHaveBeenCalledWith(expect.objectContaining({
+    challenge: result.runId, hostHash: hash(stage.files.get('index.mjs')),
+  }));
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
+  expect(JSON.parse(fs.readFileSync(path.join(layout.stateDir, 'safe-start', 'active.json'), 'utf8')).phase).toBe('accepted');
+});
+
+it('blocks the candidate switch when the startup configuration changes during the final database check', async () => {
+  const { run, system, database, dist, previous } = fixture();
+  system.inspectDatabase.mockResolvedValueOnce(database).mockImplementationOnce(async () => {
+    system.checkUpdateEnvironment.mockResolvedValue('2'.repeat(64));
+    return database;
+  });
+
+  await expect(run()).resolves.toMatchObject({ status: 'rollback-blocked', reason: 'safe-start-boot-configuration-changed' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  expect(system.startDsh).not.toHaveBeenCalled();
+});
+
+it('leaves the journal recoverable when the configuration changes after switching to candidate assets', async () => {
+  const { run, system, stage, dist, layout, previous } = fixture();
+  const originalRename = fs.renameSync;
+  const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    originalRename(from, to);
+    if (to === dist && from.endsWith('.new')) system.checkUpdateEnvironment.mockResolvedValue('2'.repeat(64));
+  });
+
+  await expect(run()).resolves.toMatchObject({ status: 'rollback-blocked', reason: 'safe-start-boot-configuration-changed' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
+  expect(readReleasePackageEvidence({ stateDir: layout.stateDir }).lastSafeStart).toMatchObject({
+    phase: 'awaiting-shutdown', recoveryBlock: 'boot-configuration-changed',
+  });
+  expect(system.startDsh).not.toHaveBeenCalled();
+
+  rename.mockRestore();
+  system.checkUpdateEnvironment.mockResolvedValue('1'.repeat(64));
+  expect(await run()).toMatchObject({ status: 'assets-rolled-back' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  expect(system.startDsh).toHaveBeenCalledTimes(1);
+});
+
+it('resumes a directory switch interrupted by a concurrent DSH start and retains data written after backup', async () => {
+  const { run, system, database, dist, previous, layout } = fixture();
+  const originalRename = fs.renameSync;
+  const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    originalRename(from, to);
+    if (from === dist && to.endsWith('.old')) system.listProcesses.mockResolvedValue([73]);
+  });
+  const interrupted = await run();
+  expect(interrupted.status).toBe('rollback-pending-dsh-running');
+  expect(fs.existsSync(dist)).toBe(false);
+  expect(system.startDsh).not.toHaveBeenCalled();
+  rename.mockRestore();
+  system.listProcesses.mockResolvedValue([]);
+  system.inspectDatabase.mockResolvedValue({ ...database, dataHash: 'e'.repeat(64) });
+  const liveData = path.join(layout.stateDir, 'untouched-fixture-data');
+  fs.writeFileSync(liveData, 'written after backup');
+  const resumed = await run();
+  expect(resumed).toMatchObject({ status: 'assets-rolled-back', runId: interrupted.runId, observedDataChange: true });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  expect(fs.readFileSync(liveData, 'utf8')).toBe('written after backup');
+  expect(system.startDsh).toHaveBeenCalledWith();
+});
+
+it('holds failed candidate assets for inspection if the database schema changed during its boot', async () => {
+  const { run, system, stage, database, dist, layout, previous } = fixture();
+  system.waitForHealth.mockImplementationOnce(async () => {
+    system.inspectDatabase.mockResolvedValue({ ...database, schemaHash: 'e'.repeat(64) });
+    throw new Error('fixture-host-timeout');
+  });
+  const blocked = await run();
+  expect(blocked).toMatchObject({ status: 'rollback-blocked', reason: 'safe-start-database-needs-review' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
+  expect(system.startDsh).toHaveBeenCalledTimes(1);
+  const lastSafeStart = () => readReleasePackageEvidence({ stateDir: layout.stateDir }).lastSafeStart;
+  expect(lastSafeStart()).toEqual({ phase: 'awaiting-shutdown', previousVersion: '1.0.0', nextVersion: '2.0.0', recoveryBlock: 'schema-changed' });
+  expect(await run()).toMatchObject({ status: 'rollback-blocked', runId: blocked.runId });
+  expect(system.startDsh).toHaveBeenCalledTimes(1);
+  system.inspectDatabase.mockResolvedValue({ ...database, dataHash: 'e'.repeat(64) });
+  expect(await run()).toMatchObject({ status: 'assets-rolled-back', runId: blocked.runId, observedDataChange: true });
+  expect(lastSafeStart()).toEqual({ phase: 'rolled-back', previousVersion: '1.0.0', nextVersion: '2.0.0' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+});
+
+it('keeps the new assets in place when the database schema changes while rollback is prepared', async () => {
+  const { run, system, stage, database, dist, layout } = fixture();
+  system.waitForHealth.mockImplementationOnce(async () => {
+    system.inspectDatabase.mockResolvedValueOnce(database);
+    system.inspectDatabase.mockResolvedValue({ ...database, schemaHash: 'e'.repeat(64) });
+    throw new Error('fixture-host-timeout');
+  });
+
+  expect(await run()).toMatchObject({ status: 'rollback-blocked' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
+  expect(readReleasePackageEvidence({ stateDir: layout.stateDir }).lastSafeStart).toMatchObject({
+    phase: 'awaiting-shutdown', recoveryBlock: 'schema-changed',
+  });
+  expect(system.startDsh).toHaveBeenCalledTimes(1);
+});
+
+it.each(['before restoring assets', 'before restarting the restored Host'])(
+  'keeps recovery pending when the startup configuration changes %s',
+  async (point) => {
+    const { run, system, stage, database, dist, layout, previous } = fixture();
+    const beforeRestore = point === 'before restoring assets';
+    system.waitForHealth.mockImplementationOnce(async () => {
+      system.inspectDatabase.mockResolvedValueOnce(database);
+      if (!beforeRestore) system.inspectDatabase.mockResolvedValueOnce(database);
+      system.inspectDatabase.mockImplementationOnce(async () => {
+        system.checkUpdateEnvironment.mockResolvedValue('2'.repeat(64));
+        return database;
+      });
+      throw new Error('fixture-host-timeout');
+    });
+
+    await expect(run()).resolves.toMatchObject({ status: 'rollback-blocked', reason: 'safe-start-boot-configuration-changed' });
+    const expected = beforeRestore ? stage.files : previous;
+    expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(expected.get('index.mjs'));
+    expect(readReleasePackageEvidence({ stateDir: layout.stateDir }).lastSafeStart).toMatchObject({
+      phase: 'awaiting-shutdown', recoveryBlock: 'boot-configuration-changed',
+    });
+    expect(system.startDsh).toHaveBeenCalledTimes(1);
+
+    system.checkUpdateEnvironment.mockResolvedValue('1'.repeat(64));
+    expect(await run()).toMatchObject({ status: 'assets-rolled-back' });
+    expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+    expect(system.startDsh).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('records a backup asset verification block and clears it after the exact original assets are restored', async () => {
+  const { run, system, stage, dist, layout, previous } = fixture();
+  let changedAsset;
+  system.waitForHealth.mockImplementationOnce(async ({ runDir }) => {
+    changedAsset = path.join(runDir, 'assets', 'index.mjs');
+    fs.appendFileSync(changedAsset, '\n// synthetic unexpected bytes');
+    throw new Error('fixture-host-timeout');
+  });
+
+  const blocked = await run();
+  expect(blocked).toMatchObject({ status: 'rollback-blocked', reason: 'safe-start-asset-readback-mismatch' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
+  expect(system.startDsh).toHaveBeenCalledTimes(1);
+  const lastSafeStart = () => readReleasePackageEvidence({ stateDir: layout.stateDir }).lastSafeStart;
+  expect(lastSafeStart()).toEqual({ phase: 'awaiting-shutdown', previousVersion: '1.0.0', nextVersion: '2.0.0',
+    recoveryBlock: 'assets-unverified' });
+
+  fs.writeFileSync(changedAsset, previous.get('index.mjs'));
+  expect(await run()).toMatchObject({ status: 'assets-rolled-back', runId: blocked.runId });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  expect(lastSafeStart()).toEqual({ phase: 'rolled-back', previousVersion: '1.0.0', nextVersion: '2.0.0' });
+});
+
+it('does not mark recovery finished or start the old Host if the database cannot be inspected after switching assets', async () => {
+  const { run, system, database, dist, layout, previous } = fixture();
+  system.waitForHealth.mockRejectedValueOnce(new Error('fixture-host-timeout'));
+  const originalRename = fs.renameSync;
+  const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    originalRename(from, to);
+    if (to === dist && from.endsWith('.old')) system.inspectDatabase.mockRejectedValue(new Error('fixture-inspect-failed'));
+  });
+
+  const blocked = await run();
+  expect(blocked).toMatchObject({ status: 'rollback-blocked' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  expect(readReleasePackageEvidence({ stateDir: layout.stateDir }).lastSafeStart).toMatchObject({
+    phase: 'awaiting-shutdown', recoveryBlock: 'database-check-failed',
+  });
+  expect(fs.existsSync(path.join(layout.stateDir, 'safe-start', 'runs', blocked.runId, 'result.json'))).toBe(false);
+  expect(await run()).toMatchObject({ status: 'rollback-blocked', runId: blocked.runId });
+  expect(system.startDsh).toHaveBeenCalledTimes(1);
+
+  rename.mockRestore();
+  system.inspectDatabase.mockResolvedValue({ ...database, dataHash: 'e'.repeat(64) });
+  expect(await run()).toMatchObject({ status: 'assets-rolled-back', runId: blocked.runId, observedDataChange: true });
+  expect(system.startDsh).toHaveBeenCalledTimes(2);
+});
+
+it('leaves recovery pending when a separate DSH process appears before the restart', async () => {
+  const { run, system, dist, layout, previous } = fixture();
+  system.waitForHealth.mockRejectedValueOnce(new Error('fixture-host-timeout'));
+  const originalRename = fs.renameSync;
+  const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    originalRename(from, to);
+    if (to === dist && from.endsWith('.old')) system.listProcesses.mockResolvedValue([73]);
+  });
+
+  const pending = await run();
+  expect(pending).toMatchObject({ status: 'rollback-pending-dsh-running' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  expect(readReleasePackageEvidence({ stateDir: layout.stateDir }).lastSafeStart).toMatchObject({ phase: 'awaiting-shutdown' });
+  expect(system.startDsh).toHaveBeenCalledTimes(1);
+
+  rename.mockRestore();
+  system.listProcesses.mockResolvedValue([]);
+  expect(await run()).toMatchObject({ status: 'assets-rolled-back', runId: pending.runId });
+  expect(system.startDsh).toHaveBeenCalledTimes(2);
+});
+
+it('records database inspection failures without exposing raw diagnostics in the version page', async () => {
+  const { run, system, layout, stage, dist } = fixture();
+  system.waitForHealth.mockImplementationOnce(async () => {
+    system.inspectDatabase.mockRejectedValue(new Error('fixture-private-database-path'));
+    throw new Error('fixture-host-timeout');
+  });
+  expect(await run()).toMatchObject({ status: 'rollback-blocked', reason: 'safe-start-database-needs-review' });
+  expect(readReleasePackageEvidence({ stateDir: layout.stateDir }).lastSafeStart).toEqual({
+    phase: 'awaiting-shutdown', previousVersion: '1.0.0', nextVersion: '2.0.0', recoveryBlock: 'database-check-failed',
+  });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
+  expect(system.startDsh).toHaveBeenCalledTimes(1);
+});
+
+it('writes a bounded local readiness receipt only for a valid launcher challenge', () => {
+  const { layout, dist, previous } = fixture();
+  const challenge = '00000000-0000-4000-8000-000000000001';
+  const runDir = path.join(layout.stateDir, 'safe-start', 'runs', challenge);
+  const hostUrl = pathToFileURL(path.join(dist, 'index.mjs')).href;
+  fs.mkdirSync(runDir, { recursive: true });
+  vi.stubEnv('WORKBENCH_SAFE_START_CHALLENGE', '../invalid');
+  const state = { stateDir: layout.stateDir, version: '1.0.0', dshCompatibility: '0.2.1-rc.5', hostUrl };
+  publishSafeStartHealth(state);
+  expect(fs.readdirSync(runDir)).toEqual([]);
+  vi.stubEnv('WORKBENCH_SAFE_START_CHALLENGE', challenge);
+  publishSafeStartHealth(state);
+  expect(JSON.parse(fs.readFileSync(path.join(runDir, 'host-ready.json'), 'utf8'))).toEqual({
+    challenge, version: state.version, dshCompatibility: state.dshCompatibility, hostHash: hash(previous.get('index.mjs')), pid: process.pid,
+  });
+});
+
+function liveFixture() {
+  const scenario = fixture();
+  const { system, layout, stage, dist, database } = scenario;
+  database.liveUpdateDataHash = database.dataHash;
+  const oldTime = '2026-11-21T00:00:00.000Z';
+  const newTime = '2026-11-22T00:00:00.000Z';
+  for (const [name, bytes] of release('1.0.0', 'a'.repeat(40), oldTime)) fs.writeFileSync(path.join(dist, name), bytes);
+  stage.files = release('2.0.0', 'b'.repeat(40), newTime);
+  const dbFile = path.join(layout.stateDir, 'workbench.sqlite3');
+  fs.writeFileSync(dbFile, 'baseline');
+  let hostPid = 4242;
+  let host;
+  const start = () => {
+    const runningBuildTime = verifyReleaseProvenance(path.join(dist, 'release-provenance.json')).build.startedAt;
+    host = { hostInstanceId: randomUUID(), runningBuildTime, hold: createUpdateMaintenance({
+      initialOperationId: readLiveUpdateHold(layout.stateDir), readPersistentOperation: () => readLiveUpdateHold(layout.stateDir),
+    }) };
+  };
+  start();
+  const previousInstanceId = host.hostInstanceId;
+  let busy = false;
+  let contextMatches = true;
+  const read = () => {
+    const maintenance = host.hold.status();
+    if (maintenance.active) maintenance.execution = { watches: Number(busy), operations: 0, launching: 0, preparing: 0, activeCount: 0, hasQueuedHandoffs: false };
+    return { hostPid, hostInstanceId: host.hostInstanceId, runningBuildTime: host.runningBuildTime, liveUpdateProtocol: 1, maintenance };
+  };
+  Object.assign(system, {
+    checkUpdateEnvironment: vi.fn(async () => ({ hash: (contextMatches ? '1' : '2').repeat(64), hostPid })),
+    withReloadLock: vi.fn((operation) => operation()),
+    readRuntime: vi.fn(async () => read()),
+    beginMaintenance: vi.fn(async ({ operationId, hostInstanceId }) => {
+      expect(hostInstanceId).toBe(host.hostInstanceId);
+      return host.hold.begin(operationId);
+    }),
+    endMaintenance: vi.fn(async ({ operationId, hostInstanceId }) => {
+      expect(hostInstanceId).toBe(host.hostInstanceId);
+      return host.hold.end(operationId);
+    }),
+    reloadPlugin: vi.fn(async () => {
+      expect(readLiveUpdateHold(layout.stateDir)).toBeTruthy();
+      start();
+      return { application: 'applied' };
+    }),
+    waitForRuntime: vi.fn(async () => read()),
+  });
+  return { ...scenario, dbFile, oldTime, newTime, getRuntime: read,
+    setBusy: (value) => { busy = value; }, setContextMatches: (value) => { contextMatches = value; },
+    live: () => runLiveUpdate({ layout, system, expectedArchiveDigest: stage.archiveDigest }), previousInstanceId,
+    restartHost: () => { hostPid++; start(); },
+    makeLatestWork: () => {
+      database.dataHash = database.liveUpdateDataHash = 'e'.repeat(64);
+      fs.writeFileSync(dbFile, '最新真实数据保留');
+    },
+  };
+}
+
+it('holds maintenance across a same-process plugin reload and releases only after exact readback', async () => {
+  const scenario = liveFixture();
+  const { system, layout } = scenario;
+  const apply = system.reloadPlugin.getMockImplementation();
+  system.reloadPlugin.mockImplementationOnce(async () => {
+    const old = scenario.getRuntime();
+    expect(old.maintenance.active).toBe(true);
+    await expect(system.endMaintenance({ hostInstanceId: old.hostInstanceId, operationId: old.maintenance.operationId }))
+      .rejects.toThrow('workbench-live-update-held-by-coordinator');
+    expect(await runSafeStart({ layout, system })).toEqual({ status: 'launcher-already-running' });
+    await apply();
+    const fresh = scenario.getRuntime();
+    expect(fresh.hostInstanceId).not.toBe(scenario.previousInstanceId);
+    expect(fresh.maintenance.operationId).toBe(old.maintenance.operationId);
+    return { application: 'applied' };
+  });
+  expect(await scenario.live()).toMatchObject({ status: 'accepted', appliedBuildTime: scenario.newTime });
+  expect(readLiveUpdateStatus({ layout, hostPid: scenario.getRuntime().hostPid }))
+    .toMatchObject({ status: 'accepted', appliedBuildTime: scenario.newTime });
+  expect(scenario.getRuntime()).toMatchObject({ runningBuildTime: scenario.newTime, maintenance: { active: false }, hostPid: 4242 });
+  expect(readLiveUpdateHold(layout.stateDir)).toBe(null);
+  expect(system.backupDatabase).toHaveBeenCalledOnce();
+  expect(system.startDsh).not.toHaveBeenCalled();
+  scenario.restartHost();
+  expect(readLiveUpdateStatus({ layout, hostPid: scenario.getRuntime().hostPid }))
+    .toEqual({ status: 'idle', recoveryRequired: false });
+  expect(readLiveUpdateStatus({ layout, hostPid: 4242 })).toMatchObject({ status: 'accepted', appliedBuildTime: scenario.newTime });
+});
+
+it('rejects a staged archive digest mismatch before creating a hold or backing up data', async () => {
+  const scenario = liveFixture();
+  const { layout, system, dist, previous } = scenario;
+  const result = await runLiveUpdate({ layout, system, expectedArchiveDigest: `sha256:${'0'.repeat(64)}` });
+  expect(result).toEqual({ status: 'candidate-digest-mismatch', reason: 'candidate-digest-mismatch' });
+  expect(readLiveUpdateHold(layout.stateDir)).toBe(null);
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+});
+
+it('cancels when the Host still has accepted work and leaves the assets in place', async () => {
+  const scenario = liveFixture();
+  scenario.setBusy(true);
+  expect(await scenario.live()).toMatchObject({ status: 'cancelled', reason: 'live-update-work-in-progress' });
+  expect(scenario.getRuntime()).toMatchObject({ hostInstanceId: scenario.previousInstanceId, maintenance: { active: false } });
+  expect(scenario.system.reloadPlugin).not.toHaveBeenCalled();
+  expect(scenario.system.backupDatabase).not.toHaveBeenCalled();
+});
+
+it('restores assets and keeps workspace changes if a loaded candidate modified business records', async () => {
+  const scenario = liveFixture();
+  const { system } = scenario;
+  const apply = system.reloadPlugin.getMockImplementation();
+  system.reloadPlugin.mockImplementationOnce(async () => {
+    const result = await apply();
+    scenario.makeLatestWork();
+    return result;
+  });
+  expect(await scenario.live()).toMatchObject({ status: 'restored', reason: 'live-update-workspace-changed-after-reload' });
+  expect(scenario.getRuntime()).toMatchObject({ runningBuildTime: scenario.oldTime, maintenance: { active: false } });
+  expect(fs.readFileSync(scenario.dbFile, 'utf8')).toBe('最新真实数据保留');
+});
+
+it('waits for the HMR queue before replacing assets and restores them before releasing it', async () => {
+  const scenario = liveFixture();
+  const { system, dist } = scenario;
+  const installedBuild = () => verifyReleaseProvenance(path.join(dist, 'release-provenance.json')).build.startedAt;
+  let ready;
+  const waiting = new Promise((resolve) => { ready = resolve; });
+  let allow;
+  const clearQueue = new Promise((resolve) => { allow = resolve; });
+  let locked = false;
+  system.withReloadLock.mockImplementation(async (operation) => {
+    ready();
+    await clearQueue;
+    locked = true;
+    try {
+      const outcome = await operation();
+      expect(installedBuild()).toBe(scenario.oldTime);
+      return outcome;
+    } finally { locked = false; }
+  });
+  const reload = system.reloadPlugin.getMockImplementation();
+  system.reloadPlugin.mockImplementation(async () => {
+    expect(locked).toBe(true);
+    return reload();
+  }).mockImplementationOnce(async () => {
+    expect(locked).toBe(true);
+    expect(installedBuild()).toBe(scenario.newTime);
+    await reload();
+    throw new Error('fixture-update-activation-failed');
+  });
+  const operation = scenario.live();
+  await waiting;
+  const before = installedBuild();
+  allow();
+  expect(before).toBe(scenario.oldTime);
+  expect(await operation).toMatchObject({ status: 'restored', reason: 'fixture-update-activation-failed' });
+  expect(system.reloadPlugin).toHaveBeenCalledTimes(2);
+  expect(system.withReloadLock).toHaveBeenCalledOnce();
+});
+
+it('recovers an interrupted switch only in the original context and never replaces the current workspace', async () => {
+  const scenario = liveFixture();
+  const { system, layout } = scenario;
+  system.reloadPlugin.mockImplementationOnce(async () => {
+    scenario.makeLatestWork();
+    scenario.setContextMatches(false);
+    return { application: 'failed' };
+  });
+  expect(await scenario.live()).toMatchObject({ status: 'live-update-recovery-blocked', reason: 'live-update-context-changed' });
+  expect(readLiveUpdateHold(layout.stateDir)).toBeTruthy();
+  expect(await runSafeStart({ layout, system })).toEqual({ status: 'live-update-recovery-pending' });
+  scenario.setContextMatches(true);
+  expect(await runLiveUpdate({ layout, system, mode: 'recover' }))
+    .toMatchObject({ status: 'restored', reason: 'live-update-interrupted' });
+  expect(scenario.getRuntime()).toMatchObject({ runningBuildTime: scenario.oldTime, maintenance: { active: false } });
+  expect(readLiveUpdateHold(layout.stateDir)).toBe(null);
+  expect(fs.readFileSync(scenario.dbFile, 'utf8')).toBe('最新真实数据保留');
+  expect(await scenario.live()).toEqual({ status: 'candidate-previously-restored' });
+  expect(system.startDsh).not.toHaveBeenCalled();
+});
+
+it('holds an independently reloaded Host during acquisition and cancels before any asset switch', async () => {
+  const scenario = liveFixture();
+  const { system, layout } = scenario;
+  const decision = system.beginMaintenance.getMockImplementation();
+  system.beginMaintenance.mockImplementationOnce(async (input) => {
+    expect(readLiveUpdateHold(layout.stateDir)).toBe(input.operationId);
+    await decision(input);
+    await system.reloadPlugin();
+    expect(scenario.getRuntime().maintenance.operationId).toBe(input.operationId);
+  });
+  expect(await scenario.live()).toMatchObject({ status: 'cancelled', reason: 'live-update-work-in-progress' });
+  expect(scenario.getRuntime()).toMatchObject({ runningBuildTime: scenario.oldTime, maintenance: { active: false } });
+  expect(scenario.getRuntime().hostInstanceId).not.toBe(scenario.previousInstanceId);
+  expect(system.reloadPlugin).toHaveBeenCalledOnce();
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+});
+
+it('recovers a persisted switch after DSH restarts on the same validated profile', async () => {
+  const scenario = liveFixture();
+  const { system, layout } = scenario;
+  system.reloadPlugin.mockImplementationOnce(async () => {
+    scenario.restartHost();
+    return { application: 'failed' };
+  });
+  expect(await scenario.live()).toMatchObject({ status: 'live-update-recovery-blocked', reason: 'live-update-context-changed' });
+  expect(scenario.getRuntime()).toMatchObject({ hostPid: 4243, maintenance: { active: true } });
+  expect(readLiveUpdateHold(layout.stateDir)).toBeTruthy();
+  expect(readLiveUpdateStatus({ layout, hostPid: scenario.getRuntime().hostPid })).toEqual({ status: 'recovery-required', recoveryRequired: true,
+    reason: 'live-update-recovery-pending' });
+  system.readCandidate.mockClear();
+  expect(await runLiveUpdate({ layout, system, expectedArchiveDigest: scenario.stage.archiveDigest }))
+    .toMatchObject({ status: 'recovery-required', recoveryRequired: true });
+  expect(system.readCandidate).not.toHaveBeenCalled();
+  expect(await runLiveUpdate({ layout, system, mode: 'recover' })).toMatchObject({ status: 'restored' });
+  expect(system.readCandidate).not.toHaveBeenCalled();
+  expect(scenario.getRuntime()).toMatchObject({ hostPid: 4243, runningBuildTime: scenario.oldTime, maintenance: { active: false } });
+  expect(readLiveUpdateHold(layout.stateDir)).toBe(null);
+});

@@ -1,0 +1,4 @@
+# 启动器 .bat 必须是 GBK + CRLF：本机 ANSI 代码页为 936，
+# 存成 UTF-8 或把 CRLF 归一成 LF 都会让 cmd.exe 解析中文路径失败。
+# 强制按二进制处理，避免 Git 的换行转换破坏字节。
+*.bat -text

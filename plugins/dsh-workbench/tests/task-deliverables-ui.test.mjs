@@ -1,0 +1,89 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+it('lists changed paths, inspects one at a time, and invalidates evidence across a rebind', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
+        const root = createRoot(document.getElementById('root'));
+        const handoff = { id: 'synthetic-task', goal: '合成任务', execution: { status: 'completed' } };
+        const paths = ['docs/合成 A.txt', 'docs/合成 B.txt'];
+        let revision = 1;
+        window.calls = [];
+        const inspect = async (id, selection) => {
+          window.calls.push([id, selection]);
+          const binding = { id: 'synthetic-binding', revision, branch: 'fixture', baseCommit: '1'.repeat(40), currentCommit: '1'.repeat(40) };
+          if (selection.listOnly) return { status: 'verified', binding, artifacts: paths.map(path => ({ path, status: 'candidate' })) };
+          if (selection === paths[1]) return { status: 'changed', reason: 'workspace-binding-changed', artifacts: [] };
+          return new Promise(resolve => { window.finishFile = () => resolve({ status: 'verified', binding, artifacts: [{
+            path: selection, status: 'verified', digest: 'a'.repeat(64), preview: '合成正文', diffStatus: 'available', diff: '+合成改动',
+          }] }); });
+        };
+        const render = () => root.render(<TaskDeliverablesPanel handoff={handoff} workspaceRevision={revision} onInspectArtifacts={inspect} />);
+        window.rebind = () => { revision++; render(); };
+        render();
+      `,
+      resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const startedAt = new Date().toISOString();
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  let ownedPids = [];
+  try {
+    const record = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+      `Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid} AND Name='msedge.exe'" | Where-Object CommandLine -Like '*--remote-debugging-pipe*' | Select-Object ProcessId,ParentProcessId,CreationDate | ConvertTo-Json -Compress`],
+    { encoding: 'utf8', windowsHide: true }).trim();
+    const processes = record ? [JSON.parse(record)].flat() : [];
+    ownedPids = processes.map(child => child.ProcessId);
+    console.info(JSON.stringify({ purpose: 'synthetic-task-deliverables-ui', startedAt, parentPid: process.pid, processes }));
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.getByText('成果、审阅与履历', { exact: true }).click();
+    const section = page.getByRole('region', { name: '工作区成果文件与差异' });
+    const first = section.getByRole('button', { name: '核验 docs/合成 A.txt' });
+    const second = section.getByRole('button', { name: '核验 docs/合成 B.txt' });
+    expect(await page.evaluate(() => window.calls)).toEqual([]);
+    await section.getByRole('button', { name: '查看变更文件' }).click();
+    await first.waitFor();
+    await second.waitFor();
+    expect(await page.evaluate(() => window.calls)).toEqual([['synthetic-task', { listOnly: true }]]);
+    expect(await section.getByText('已核验', { exact: true }).count()).toBe(0);
+    expect(await section.getByText('本次核验的文件指纹', { exact: false }).count()).toBe(0);
+
+    await first.click();
+    await expect.poll(() => second.isDisabled()).toBe(true);
+    await page.evaluate(() => window.finishFile());
+    await first.locator('..').getByText(/本次核验的文件指纹/u).waitFor();
+    expect(await section.getByText('合成正文', { exact: true }).count()).toBe(1);
+    expect(await page.evaluate(() => window.calls.at(-1))).toEqual(['synthetic-task', 'docs/合成 A.txt']);
+    await second.click();
+    await section.getByText(/当前任务工作区绑定已变化/u).waitFor();
+    expect(await first.count()).toBe(0);
+    expect(await section.getByText('合成正文', { exact: true }).count()).toBe(0);
+
+    await section.getByRole('button', { name: '查看变更文件' }).click();
+    await first.click();
+    await expect.poll(() => second.isDisabled()).toBe(true);
+    await page.evaluate(() => window.rebind());
+    await first.waitFor({ state: 'detached' });
+    await page.evaluate(() => window.finishFile());
+    expect(await section.getByText('合成正文', { exact: true }).count()).toBe(0);
+  } finally {
+    await browser.close();
+    if (ownedPids.length) {
+      const remaining = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+        `Get-Process -Id ${ownedPids.join(',')} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id; exit 0`],
+      { encoding: 'utf8', windowsHide: true }).trim();
+      expect(remaining).toBe('');
+    }
+  }
+}, 30000);

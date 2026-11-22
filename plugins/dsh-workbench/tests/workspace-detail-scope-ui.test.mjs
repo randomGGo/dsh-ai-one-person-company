@@ -1,0 +1,560 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+it('reads the editable organization catalog on entering Agent settings, with a scoped retry', async () => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      const skill = { id: 'fixture-skill', name: '合成停用技能', description: '完整技能说明',
+        isTemplate: false, catalog: { status: 'disabled', sourceKind: 'manual', applicability: '合成场景' } };
+      const organizationCatalog = { positions: [], skills: [skill], samplePositions: [], sampleSkills: [] };
+      window.overviewReads = [];
+      window.catalogReads = 0;
+      window.skillWrites = [];
+      const adapter = {
+        scopedOrganizationCatalog: true,
+        getWorkspaceOverview: async (revision, includeCatalog = true) => {
+          window.overviewReads.push(includeCatalog);
+          return { cards: [], agents: [], handoffs: [], overviewHandoffs: [], todoOverviewCapability: true,
+            ...(includeCatalog ? { organizationCatalog } : {}) };
+        },
+        async getOrganizationCatalog() {
+          window.catalogReads += 1;
+          if (window.catalogReads === 1) throw new Error('合成目录暂不可用');
+          return organizationCatalog;
+        },
+        async getWorkspace() { throw new Error('Unexpected full workspace read'); },
+        async updateSkill(input) {
+          window.skillWrites.push(input);
+          const saved = { ...skill, ...input };
+          organizationCatalog.skills = [saved];
+          return saved;
+        },
+      };
+      createRoot(document.getElementById('root')).render(React.createElement(Workbench, { adapter }));
+    ` }, define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser',
+    format: 'iife', loader: { '.css': 'empty' }, write: false,
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(4500);
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await page.addScriptTag({ content: bundle });
+    const navigation = page.getByRole('navigation', { name: '工作台主导航' });
+    const reads = () => page.evaluate(() => window.overviewReads);
+    await expect.poll(reads).toEqual([false]);
+    await navigation.getByRole('button', { name: /待办/ }).click();
+    expect(await reads()).toEqual([false]);
+    expect(await page.evaluate(() => window.catalogReads)).toBe(0);
+    await navigation.getByRole('button', { name: /Agent 设置/ }).click();
+    await page.getByText(/读取工作区失败：合成目录暂不可用/).waitFor();
+    await page.getByRole('button', { name: '重新读取', exact: true }).click();
+    await page.getByText('岗位与技能配置', { exact: true }).click();
+    await page.getByRole('button', { name: '编辑技能 合成停用技能' }).click();
+    const editor = page.getByRole('group', { name: '编辑技能草稿' });
+    expect(await editor.getByLabel('工作说明').inputValue()).toBe('完整技能说明');
+    expect(await editor.getByLabel('目录状态').inputValue()).toBe('disabled');
+    await editor.getByLabel('工作说明').fill('已编辑合成技能');
+    await editor.getByRole('button', { name: /保存/ }).click();
+    await page.getByText('技能配置已保存；未授予权限', { exact: true }).waitFor();
+    expect(await page.evaluate(() => window.skillWrites)).toMatchObject([{ id: 'fixture-skill', description: '已编辑合成技能' }]);
+    expect(await reads()).toEqual([false]);
+    expect(await page.evaluate(() => window.catalogReads)).toBe(2);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
+
+it('loads one controlled patrol snapshot only while the overview panel is open', async () => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      let patrolReads = 0;
+      window.patrolReads = () => patrolReads;
+      const card = { id: 'synthetic-card', title: '合成巡查卡', projectName: '合成项目', metrics: [] };
+      const adapter = {
+        sharedBridge: true,
+        getWorkspaceOverview: async () => ({ cards: [card], agents: [], handoffs: [], overviewHandoffs: [],
+          ceoControlledPatrolCapability: true, todoOverviewCapability: true }),
+        listCardLinks: async () => ({ links: [] }),
+        getCeoControlledPatrolState: async () => {
+          patrolReads += 1;
+          return { grants: [], occurrences: [{ occurrenceId: 'synthetic-occurrence', status: 'outcome_unknown',
+            projectName: '读回状态 ' + patrolReads }] };
+        },
+      };
+      for (const name of ['previewCeoControlledPatrolGrant', 'issueCeoControlledPatrolGrant', 'revokeCeoControlledPatrolGrant',
+        'createCeoControlledSchedule', 'disableCeoSchedule', 'configureCeoLifecyclePatrol'])
+        adapter[name] = async () => { throw new Error('Unexpected write'); };
+      createRoot(document.getElementById('root')).render(React.createElement(Workbench, { adapter }));
+    ` }, define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser',
+    format: 'iife', loader: { '.css': 'empty' }, write: false,
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await page.addStyleTag({ content: ['workbench.css', 'interface.css', 'CeoControlledPatrolPanel.css']
+      .map(file => readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8')).join('\n') });
+    await page.addScriptTag({ content: bundle });
+    const summary = page.getByText('CEO受控巡查与恢复', { exact: true });
+    const panel = page.getByRole('region', { name: 'CEO 受控巡查', exact: true });
+    const recovery = page.getByRole('region', { name: '受控巡查待核对事项' });
+    const project = panel.locator('label').filter({ hasText: /^项目(?!任务卡)/u }).locator('select');
+    const interval = panel.locator('.ceo-lifecycle-settings label').filter({ hasText: /^运行间隔/u }).locator('select');
+    const reads = () => page.evaluate(() => window.patrolReads());
+    await summary.waitFor();
+    expect(await reads()).toBe(0);
+    await summary.click();
+    await recovery.getByText('读回状态 1', { exact: true }).waitFor();
+    expect(await reads()).toBe(1);
+    expect(await recovery.getByRole('button', { name: '继续启动已排队任务' }).count()).toBe(0);
+    await project.selectOption('合成项目');
+    await panel.getByText('生命周期设置', { exact: true }).click();
+    await interval.selectOption('30');
+    await summary.click();
+    await page.getByRole('button', { name: '刷新工作台', exact: true }).click();
+    await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+    expect(await reads()).toBe(1);
+    await summary.click();
+    await recovery.getByText('读回状态 2', { exact: true }).waitFor();
+    expect(await reads()).toBe(2);
+    expect(await project.inputValue()).toBe('合成项目');
+    expect(await interval.inputValue()).toBe('30');
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
+
+it('slows parked-only reads while still checking expiry, window focus and resumed work', async () => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      const state = { status: 'interrupted', expiresAt: null, generation: 0 };
+      window.reads = [];
+      window.intervals = [];
+      window.clockTicks = 0;
+      const setInterval = window.setInterval.bind(window);
+      window.setInterval = (fn, ms) => {
+        window.intervals.push(ms);
+        return setInterval(ms === 1000 ? (...args) => { window.clockTicks++; fn(...args); } : fn, ms);
+      };
+      window.setWorkbenchVisibility = visibilityState => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: visibilityState });
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      window.changeRemoteWorkspace = patch => Object.assign(state, patch, { generation: state.generation + 1 });
+      const adapter = {
+        getWorkspaceOverview: async (previousRevision) => {
+          const expiresAt = state.expiresAt > Date.now() ? state.expiresAt : null;
+          const workspaceRevision = state.generation + ':' + expiresAt;
+          window.reads.push({ previousRevision: previousRevision ?? null, workspaceRevision });
+          if (workspaceRevision === previousRevision) return { unchanged: true };
+          const execution = { status: state.status, sessionId: 'synthetic-session', requestId: 'synthetic-request',
+            slotPark: state.status === 'interrupted' ? { status: 'parked', updatedAt: '2026-11-21T00:00:00Z' } : null };
+          return { cards: [], agents: [], handoffs: [], todoOverviewCapability: true,
+            overviewHandoffs: [{ id: 'parked-task', goal: '合成让槽任务', snapshot: {}, execution }],
+            workspaceRevision, workspaceAuthorizationExpiresAt: expiresAt };
+        },
+      };
+      createRoot(document.getElementById('root')).render(React.createElement(Workbench, { adapter }));
+    ` }, define: { 'process.env.NODE_ENV': '"test"' },
+    bundle: true, platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    const start = Date.parse('2026-11-21T00:00:00Z');
+    await page.clock.install({ time: start - 1000 });
+    await page.clock.pauseAt(start);
+    await page.addScriptTag({ content: bundle });
+    const reads = () => page.evaluate(() => window.reads);
+    const readCount = async () => (await reads()).length;
+    await expect.poll(() => page.evaluate(() => window.intervals.includes(15_000))).toBe(true);
+    expect(await readCount()).toBe(1);
+
+    await page.clock.runFor(60_000);
+    expect(await readCount()).toBe(5);
+    expect(await page.evaluate(() => window.clockTicks)).toBe(0);
+    expect((await reads()).slice(1).map(({ previousRevision }) => previousRevision)).toEqual(Array(4).fill('0:null'));
+
+    await page.evaluate(() => {
+      window.changeRemoteWorkspace({ expiresAt: Date.now() + 4500 });
+      window.dispatchEvent(new Event('focus'));
+    });
+    await expect.poll(readCount).toBe(6);
+    const granted = (await reads()).at(-1).workspaceRevision;
+    expect(granted).toBe('1:' + (start + 64_500));
+    await page.clock.runFor(4499);
+    expect(await readCount()).toBe(6);
+    await page.clock.runFor(1);
+    expect((await reads()).at(-1)).toEqual({ previousRevision: granted, workspaceRevision: '1:null' });
+
+    await page.evaluate(() => window.changeRemoteWorkspace({ status: 'running' }));
+    await page.clock.runFor(10_500);
+    await expect.poll(() => page.evaluate(() => window.intervals.includes(3000))).toBe(true);
+    expect((await reads()).at(-1)).toEqual({ previousRevision: '1:null', workspaceRevision: '2:null' });
+    await page.clock.runFor(3000);
+    expect((await reads()).at(-1)).toEqual({ previousRevision: '2:null', workspaceRevision: '2:null' });
+    expect(await readCount()).toBe(9);
+
+    const version = page.getByLabel('版本与执行说明', { exact: true });
+    const time = page.locator('.workbench-build-meta time').first();
+    await version.click();
+    await page.clock.runFor(1);
+    const openedAt = await time.getAttribute('datetime');
+    await page.clock.runFor(1000);
+    expect(await time.getAttribute('datetime')).not.toBe(openedAt);
+    const clockTicks = () => page.evaluate(() => window.clockTicks);
+    const beforeHidden = await clockTicks();
+    expect(beforeHidden).toBeGreaterThan(0);
+    await page.evaluate(() => {
+      window.setWorkbenchVisibility('hidden');
+      window.changeRemoteWorkspace({ status: 'interrupted', expiresAt: Date.now() + 64_000 });
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.clock.runFor(60_000);
+    expect(await readCount()).toBe(9);
+    expect(await clockTicks()).toBe(beforeHidden);
+    await page.evaluate(() => window.setWorkbenchVisibility('visible'));
+    await expect.poll(readCount).toBe(10);
+    const rechecked = (await reads()).at(-1);
+    expect(rechecked.previousRevision).toBe('2:null');
+    expect(rechecked.workspaceRevision).toMatch(/^3:\d+$/);
+
+    await page.evaluate(() => window.setWorkbenchVisibility('hidden'));
+    await page.clock.runFor(4000);
+    expect(await readCount()).toBe(10);
+    await page.evaluate(() => window.setWorkbenchVisibility('visible'));
+    await expect.poll(readCount).toBe(11);
+    expect((await reads()).at(-1)).toEqual({ previousRevision: rechecked.workspaceRevision, workspaceRevision: '3:null' });
+    const resumedAt = await time.getAttribute('datetime');
+    await page.clock.runFor(1000);
+    expect(await time.getAttribute('datetime')).not.toBe(resumedAt);
+    await version.click();
+    await page.clock.runFor(1);
+    const closedTicks = await clockTicks();
+    await page.clock.runFor(3000);
+    expect(await clockTicks()).toBe(closedTicks);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
+
+it.each([false, true])('opens one task history with individual body scope %s, keeps cross-card links and polls the current card', async (bodyScope) => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      const agent = { id: 'agent', name: '合成执行者', status: 'enabled', projectName: null };
+      const cards = ['A', 'B', 'C', 'D'].map(id => ({ id, title: '合成卡片 ' + id, projectName: id === 'D' ? '长历史合成项目' : '合成项目',
+        responsibleAgentId: agent.id, metrics: [] }));
+      const task = (id, goal, card, status = 'completed', offset = 0) => {
+        const description = '冻结说明 ' + id + (id === 'a-one' ? ' ' + 'LongSyntheticFileWithoutSpaces'.repeat(4) : '');
+        const sessionId = 'session-' + id, requestId = 'execution-' + id;
+        return { id, requestId: 'creation-' + id, goal, cardId: card?.id ?? null, agentId: agent.id,
+          createdAt: '2026-11-20T00:00:00Z', snapshot: { card: card && { ...card, description }, agent },
+          execution: { status, sessionId, requestId, startedAt: '2026-11-20T00:00:00Z',
+            completedAt: status === 'completed' ? new Date(Date.UTC(2026, 10, 20, 0, 0, 10 + offset)).toISOString() : null,
+            telemetry: { sessionId, requestId, requestStartedAt: new Date(Date.UTC(2026, 10, 20, 0, 0, offset)).toISOString() },
+            result: status === 'completed' ? { summary: '结果 ' + id } : null } };
+      };
+      const query = (id, turnNumber) => {
+        const item = task(id, '合成追问第 ' + turnNumber + ' 轮', cards[2]);
+        return { ...item, snapshot: { ...item.snapshot, purpose: 'query', queryThread: { threadId: 'query-thread', turnNumber } } };
+      };
+      const handoffs = [task('a-one', '卡片 A 主任务', cards[0]), task('a-two', '卡片 A 同卡历史', cards[0]),
+        task('b-one', '卡片 B 关联任务', cards[1], 'completed', 5), task('b-active', '卡片 B 活动任务', cards[1], 'running'),
+        task('old', '已归档的合成任务', null, 'pending'), query('query-one', 1), query('query-two', 2),
+        ...Array.from({ length: 65 }, (_, index) => ({
+          ...task('history-' + index, '长列表历史 ' + index, cards[3]),
+          createdAt: new Date(Date.UTC(2026, 10, 20, 0, 0, index)).toISOString(),
+        }))];
+      const overviewHandoffs = handoffs.map(({ id, goal, cardId, agentId, createdAt, snapshot, execution }) => ({
+        id, goal, cardId, agentId, createdAt, execution,
+        snapshot: { card: snapshot.card && { title: snapshot.card.title, projectName: snapshot.card.projectName }, agent: { name: agent.name },
+          purpose: snapshot.purpose, queryThread: snapshot.queryThread },
+      }));
+      const review = { id: 'review-a-two', handoffId: 'a-two', status: 'accepted', risk: 'ordinary',
+        createdAt: '2026-11-20T00:00:00Z', resultSummary: '合成验收摘要' };
+      const reviewDetail = { ...review, sessionId: 'session-a-two', decidedBy: 'independent', reviewerId: 'fixture-reviewer',
+        reviewEvidence: '合成历史验收证据', reviewSignature: 'synthetic-signature' };
+      const permission = { id: 'permission-a-two', handoffId: 'a-two', status: 'recorded_unverified',
+        createdAt: '2026-11-20T00:00:00Z', grant: null };
+      const permissionDetail = { ...permission, handoffGoal: '合成权限读取示例', tools: ['browser'], directories: [],
+        domains: ['fixture.example.org'], sideEffects: ['contact_external_service'] };
+      const grant = { authorizationId: 'native-a-two', handoffId: 'a-two', grantHandoffId: 'a-two', status: 'active',
+        expiresAt: Date.now() + 120_000, maxModelRequests: 2, modelRequests: 1 };
+      const grantDetail = { ...grant, provider: 'fixture-native', model: 'history-model', modelSelection: { source: 'dsh-default' } };
+      const common = { cards, agents: [agent], overviewHandoffs, todoOverviewCapability: true, taskDetailScopeCapability: true,
+        taskHistoryBodyScopeCapability: ${bodyScope}, taskHistoryEntryCapability: ${bodyScope}, reviewRequests: [review],
+        executionPermissionRequests: [permission], nativeTextAuthorizations: [grant],
+        taskWorkspaceBindingCapability: true, localTextExecutionCapability: true, sharedWorkspace: true };
+      window.calls = { detail: [], full: 0, byId: [] };
+      window.bodyScopes = [];
+      window.overviewReads = [];
+      window.localInfoReads = [];
+      window.sessionRefreshes = [];
+      window.historyEntryReads = [];
+      const usageFor = ({ agentId, id, execution }) => ({ employeeId: agentId, taskId: id,
+        sessionId: execution.sessionId, requestId: execution.requestId, status: execution.status,
+        sessionStatus: 'created', modelSelection: { source: 'dsh-default' } });
+      const binding = { workspaceRoot: 'F:/synthetic', declaredScope: ['src'], branch: 'synthetic',
+        baseCommit: 'a'.repeat(40), currentCommit: 'b'.repeat(40), revision: 1 };
+      const adapter = {
+        getWorkspaceOverview: async (revision) => {
+          window.overviewReads.push(revision ?? null);
+          return { ...common, handoffs: [], workspaceRevision: 'overview' };
+        },
+        getWorkspaceDetail: async (cardId, revision) => {
+          window.calls.detail.push([cardId, revision ?? null]);
+          if (window.failNextDetail === cardId) {
+            window.failNextDetail = undefined;
+            throw new Error('合成详情请求失败');
+          }
+          if (cardId === null) return { ...common, detailCardId: null, overviewHandoffs: undefined,
+            handoffs: handoffs.filter(item => item.cardId === null), workspaceRevision: 'detail-null' };
+          const readable = handoffs.filter(item => item.cardId === cardId && item.id !== window.omitHistoryTask);
+          return { ...common, detailCardId: cardId, handoffs: readable, agentSessionUsages: readable.map(usageFor),
+            reviewRequests: [cardId === 'A' ? reviewDetail : review],
+            executionPermissionRequests: [cardId === 'A' ? permissionDetail : permission],
+            nativeTextAuthorizations: [grantDetail],
+            workspaceRevision: 'detail-' + cardId };
+        },
+        getWorkspaceTaskHistory: async (cardId, ids, revision) => {
+          window.bodyScopes.push([cardId, ids, revision ?? null]);
+          const readable = await adapter.getWorkspaceDetail(cardId, revision);
+          const selected = readable.handoffs.filter(item => ids.includes(item.id));
+          return { ...readable, overviewHandoffs, detailHandoffIds: ids, handoffs: selected, agentSessionUsages: selected.map(usageFor),
+            reviewRequests: [selected.some(task => task.id === 'a-two') ? reviewDetail : review],
+            executionPermissionRequests: [selected.some(task => task.id === 'a-two') ? permissionDetail : permission],
+            nativeTextAuthorizations: [selected.some(task => task.id === 'a-two') ? grantDetail : grant] };
+        },
+        getWorkspace: async () => {
+          window.calls.full++;
+          return { ...common, overviewHandoffs: undefined, handoffs: handoffs.filter(item => item.cardId === null) };
+        },
+        getHandoff: async (id) => {
+          window.calls.byId.push(id);
+          const item = handoffs.find(task => task.id === id);
+          return item && { ...item, agentSessionUsage: usageFor(item) };
+        },
+        getTaskHistoryEntry: async (id) => {
+          window.historyEntryReads.push(id);
+          const item = handoffs.find(task => task.id === id);
+          return { handoff: { ...item, agentSessionUsage: usageFor(item) }, reviewRequests: id === 'a-two' ? [reviewDetail] : [],
+            executionPermissionRequests: id === 'a-two' ? [permissionDetail] : [], nativeTextAuthorization: id === 'a-two' ? grantDetail : null };
+        },
+        async getNativeTextAuthorization() { throw new Error('fixture separates the task entry from the optional authorization refresh'); },
+        refreshHandoff: async (id) => {
+          window.sessionRefreshes.push(id);
+          const index = handoffs.findIndex(item => item.id === id);
+          const task = handoffs[index];
+          handoffs[index] = { ...task, execution: { ...task.execution, status: 'completed',
+            result: { summary: '追读恢复的原会话结果', metrics: [] } } };
+        },
+        listCardLinks: async () => ({ links: [] }),
+        getLocalTextExecutionInfo: async (id) => { window.localInfoReads.push(id); return { available: false }; },
+        getTaskWorkspaceBinding: async () => binding,
+        inspectTaskWorkspaceBinding: async () => ({ status: 'verified', binding, conflicts: [{ handoffId: 'b-one', sameRoot: true }] }),
+        previewTaskWorkspaceBinding: async () => null,
+        bindTaskWorkspace: async () => { throw new Error('No write is expected'); },
+      };
+      createRoot(document.getElementById('root')).render(React.createElement(Workbench, { adapter }));
+    ` },
+    define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await page.addScriptTag({ content: bundle });
+    await page.getByLabel('1 项待处理').waitFor();
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+    await page.getByRole('button', { name: '新建交办', exact: true }).click();
+    const composer = page.locator('details.todo-handoff-fold').filter({ has: page.getByText('新建交办', { exact: true }) });
+    await expect.poll(() => composer.evaluate(element => element.open)).toBe(true);
+    expect(await page.evaluate(() => window.calls)).toEqual({ detail: [], full: 0, byId: [] });
+    await composer.locator('summary').click();
+    await page.getByLabel('全部状态').selectOption('all');
+    const list = page.getByRole('region', { name: '任务筛选结果' });
+    await list.locator('.workspace-task-row').filter({ hasText: '卡片 A 主任务' }).getByRole('button', { name: '查看结果' }).click();
+    const history = page.getByRole('region', { name: '交办执行历史' });
+    await history.getByText('冻结说明 a-one').waitFor();
+    const detail = page.getByRole('complementary', { name: '业务卡片详情' });
+    const styles = await page.addStyleTag({ content: ['workbench.css', 'interface.css']
+      .map(file => readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8')).join('\n') });
+    try {
+      for (const width of [1040, 390]) {
+        await page.setViewportSize({ width, height: 1000 });
+        const layout = await detail.evaluate(element => {
+          const close = element.querySelector('.detail-head button');
+          return {
+            overflow: element.scrollWidth - element.clientWidth,
+            closeEdge: close.getBoundingClientRect().right - element.getBoundingClientRect().right,
+          };
+        });
+        expect(layout.overflow, 'detail panel overflow at ' + width).toBeLessThanOrEqual(1);
+        expect(layout.closeEdge, 'close button position at ' + width).toBeLessThanOrEqual(0);
+      }
+    } finally {
+      await styles.evaluate(element => element.remove());
+      await page.setViewportSize({ width: 1440, height: 1000 });
+    }
+    expect(await history.getByText('卡片 A 同卡历史', { exact: true }).count()).toBe(1);
+    expect(await history.getByText('卡片 B 关联任务', { exact: true }).count()).toBe(0);
+    const rows = history.locator('.handoff-row');
+    expect(await rows.count()).toBe(2);
+    expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(1);
+    if (bodyScope) {
+      expect(await page.evaluate(() => window.bodyScopes[0])).toEqual(['A', ['a-one'], null]);
+      expect(await page.evaluate(() => window.calls.byId)).toEqual([]);
+    }
+    expect(await page.evaluate(() => window.localInfoReads)).toEqual([]);
+    const localText = history.locator('details.local-text-execution');
+    await localText.locator(':scope > summary').press('Enter');
+    await localText.getByText('本机文本模型当前不可用。').waitFor();
+    expect(await page.evaluate(() => window.localInfoReads)).toEqual(['a-one']);
+    await localText.locator(':scope > summary').press('Enter');
+    const otherRow = rows.filter({ has: page.getByText('卡片 A 同卡历史', { exact: true }) });
+    await otherRow.locator(':scope > summary').press('Enter');
+    await otherRow.getByText('冻结说明 a-two').waitFor();
+    const session = otherRow.getByText('本任务当前会话记录（1）', { exact: true });
+    await session.click();
+    await otherRow.getByText(/session-a-two.*请求 execution-a-two/).waitFor();
+    await otherRow.locator('details.task-deliverables > summary').click();
+    await otherRow.getByText('复核凭证：合成历史验收证据', { exact: true }).waitFor();
+    await otherRow.getByText('权限范围记录（1）', { exact: true }).click();
+    await otherRow.getByText('fixture.example.org', { exact: true }).waitFor();
+    await otherRow.locator('details.native-text-authorization-panel > summary').click();
+    await otherRow.getByText('fixture-native/history-model', { exact: true }).waitFor();
+    if (bodyScope) expect(await page.evaluate(() => window.historyEntryReads)).toEqual(['a-two']);
+    expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(2);
+    await otherRow.locator(':scope > summary').press('Enter');
+    expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(2);
+    expect(await page.evaluate(() => window.calls.detail[0])).toEqual(['A', null]);
+    await page.waitForFunction(() => window.calls.detail.some(([id, revision]) => id === 'A' && revision === 'detail-A'));
+    if (bodyScope) await page.waitForFunction(() => window.bodyScopes.some(([cardId, ids, revision]) =>
+      cardId === 'A' && ids.includes('a-one') && ids.includes('a-two') && revision === 'detail-A'));
+    await rows.filter({ has: page.getByText('卡片 A 主任务', { exact: true }) }).getByText('代码工作区与修改范围', { exact: true }).click();
+    await history.getByRole('button', { name: '核对当前工作区' }).click();
+    const conflict = history.getByLabel('修改范围需要协调');
+    await conflict.getByText('卡片 B 关联任务').waitFor();
+    await history.getByText('对照两项任务的请求时间', { exact: true }).click();
+    await history.getByLabel('同项目任务').selectOption('b-one');
+    await history.getByText('Host 任务观察区间重叠 5 秒。').waitFor();
+    await history.getByText(/区间可能包含模型排队和结果读回等待/u).waitFor();
+    const compare = history.getByText('对照两项任务的请求时间', { exact: true });
+    await compare.click();
+    await expect.poll(() => history.getByLabel('同项目任务').count()).toBe(0);
+    await compare.click();
+    expect(await history.getByLabel('同项目任务').inputValue()).toBe('b-one');
+    await page.evaluate(() => { window.failNextDetail = 'B'; });
+    await conflict.getByRole('button', { name: '打开相关任务' }).click();
+    await page.getByText('合成详情请求失败', { exact: true }).waitFor();
+    await history.getByText('冻结说明 a-one').waitFor();
+    await conflict.getByRole('button', { name: '打开相关任务' }).click();
+    await history.getByText('冻结说明 b-one').waitFor();
+    expect(await history.getByText('卡片 A 同卡历史').count()).toBe(0);
+    const navigation = page.getByRole('navigation', { name: '工作台主导航' });
+    await navigation.getByRole('button', { name: 'Agent 设置' }).click();
+    await page.getByRole('heading', { name: 'Agent 设置', exact: true }).waitFor();
+    await history.getByText('冻结说明 b-one').waitFor();
+    expect(await page.evaluate(() => window.calls.full)).toBe(0);
+    const active = rows.filter({ has: page.getByText('卡片 B 活动任务', { exact: true }) });
+    await active.locator(':scope > summary').press('Enter');
+    const follow = active.getByRole('button', { name: '只读追读既有 Session' });
+    await page.evaluate(() => { window.omitHistoryTask = 'b-active'; });
+    await follow.click();
+    await page.getByText('当前任务详情不可用。', { exact: true }).waitFor();
+    expect(await follow.isVisible()).toBe(true);
+    await page.evaluate(() => { delete window.omitHistoryTask; });
+    await follow.click();
+    await active.getByText('执行结果：追读恢复的原会话结果', { exact: true }).waitFor();
+    expect(await history.getByText('冻结说明 b-one').isVisible()).toBe(true);
+    expect(await page.evaluate(() => window.sessionRefreshes)).toEqual(['b-active', 'b-active']);
+    expect(await page.evaluate(() => window.calls.full)).toBe(0);
+    if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([id, ids, rev]) =>
+      id === 'B' && ids.length === 2 && ids.includes('b-one') && ids.includes('b-active') && rev === null))).toBe(true);
+    await navigation.getByRole('button', { name: /待办/ }).click();
+    await page.getByRole('button', { name: '关闭详情' }).click();
+    await page.getByLabel('全部状态').selectOption('all');
+    await list.locator('.workspace-task-row').filter({ hasText: '合成追问第 2 轮' }).getByRole('button', { name: '查看结果' }).click();
+    const thread = history.getByRole('region', { name: '同一问答线程' });
+    await thread.getByText('结果 query-one', { exact: false }).waitFor();
+    await thread.getByText('结果 query-two', { exact: false }).waitFor();
+    if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([cardId, ids]) =>
+      cardId === 'C' && ids.length === 1 && ids[0] === 'query-two'))).toBe(true);
+    await page.getByRole('button', { name: '关闭详情' }).click();
+    const search = page.getByRole('searchbox', { name: '搜索任务' });
+    await search.fill('长列表历史 0');
+    await list.locator('.workspace-task-row').filter({ hasText: '长列表历史 0' }).getByRole('button', { name: '查看结果' }).click();
+    await history.getByText('冻结说明 history-0', { exact: false }).waitFor();
+    expect(await rows.count()).toBe(51);
+    expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(1);
+    const oldest = rows.filter({ has: page.getByText('长列表历史 0', { exact: true }) });
+    await oldest.getByText('代码工作区与修改范围', { exact: true }).click();
+    const oldestCompare = oldest.getByText('对照两项任务的请求时间', { exact: true });
+    await oldestCompare.waitFor();
+    expect(await oldest.getByLabel('同项目任务').count()).toBe(0);
+    await oldestCompare.click();
+    await expect.poll(() => oldest.getByLabel('同项目任务').locator('option').count()).toBe(65);
+    await oldestCompare.click();
+    await expect.poll(() => oldest.getByLabel('同项目任务').count()).toBe(0);
+    await history.getByRole('button', { name: '加载更多交办记录（剩余 14 条）' }).press('Enter');
+    expect(await rows.count()).toBe(65);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.querySelector('b')?.textContent)).toBe('长列表历史 14');
+    expect(await history.getByText('冻结说明 history-0', { exact: false }).isVisible()).toBe(true);
+    await page.getByRole('button', { name: '关闭详情' }).click();
+    await search.fill('');
+    await list.locator('.workspace-task-row').filter({ hasText: '已归档的合成任务' }).getByRole('button', { name: '查看任务' }).click();
+    await page.getByRole('region', { name: '已删除卡片的历史交办详情' }).getByRole('heading', { name: '已归档的合成任务' }).waitFor();
+    const calls = await page.evaluate(() => window.calls);
+    expect(calls.detail).toContainEqual(['B', null]);
+    expect(calls.detail).toContainEqual([null, null]);
+    expect(calls.full).toBe(0);
+    expect(calls.byId).toEqual([]);
+    expect(await page.evaluate(() => window.historyEntryReads)).toEqual(bodyScope ? ['a-two', 'b-active'] : []);
+    await navigation.getByRole('button', { name: 'Agent 设置' }).click();
+    await page.getByRole('heading', { name: 'Agent 设置', exact: true }).waitFor();
+    await navigation.getByRole('button', { name: '工作台设置' }).click();
+    await page.getByRole('heading', { name: '工作台设置', exact: true }).waitFor();
+    await page.getByRole('button', { name: '任务调度' }).click();
+    await page.getByRole('heading', { name: '任务调度', exact: true }).waitFor();
+    const priorOverviewReads = await page.evaluate(() => window.overviewReads.length);
+    await page.getByRole('button', { name: '刷新工作台' }).click();
+    await expect.poll(() => page.evaluate(() => window.overviewReads.length)).toBeGreaterThan(priorOverviewReads);
+    expect(await page.evaluate(() => window.calls.full)).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);

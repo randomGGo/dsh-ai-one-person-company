@@ -1,0 +1,341 @@
+import React from 'react';
+import workbenchCss from './workbench.css';
+import interfaceCss from './interface.css';
+import archiveWorkspaceCss from './archive-workspace.css';
+import releaseCenterCss from './release-center.css';
+import ceoControlledPatrolCss from './CeoControlledPatrolPanel.css';
+import { TYPERT_REMOTE } from './remote.mjs';
+import { callRemote } from './actions.mjs';
+import { Workbench } from './Workbench.jsx';
+import { WorkbenchBuildGate } from './WorkbenchBuildGate.jsx';
+import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
+import { PANEL_ID } from '../shared/contracts.mjs';
+import { ACTIVE_PROJECT_NAME } from '../shared/default-organization.mjs';
+import { createDouyinProductActionAdapter } from './douyin-product-action-adapter.mjs';
+
+export const inject = ['remote', 'slots', 'layout'];
+const clientBuildTime = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBENCH_BUILT_AT__;
+
+export async function apply(ctx) {
+  const unmountRemote = await ctx.remote.$mount(TYPERT_REMOTE);
+  const style = document.createElement('style');
+  style.dataset.dshWorkbench = '';
+  style.textContent = [workbenchCss, archiveWorkspaceCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss].join('\n');
+  document.head.append(style);
+  const panelFiber = ctx.inject(['remote.workbench', 'remote.workbenchUpdate'], (scope) => {
+    const readUpdateState = () => callRemote(() => scope.remote.workbench.getUpdateState());
+    const liveUpdate = {
+      getStatus: () => callRemote(() => scope.remote.workbenchUpdate.getStatus()),
+      applyStagedUpdate: (digest) => callRemote(() => scope.remote.workbenchUpdate.applyStagedUpdate(digest)),
+      recoverUpdate: () => callRemote(() => scope.remote.workbenchUpdate.recoverUpdate()),
+    };
+    scope.slots.inject('main', () => scope.slots.register({ name: 'main', key: PANEL_ID }, WorkbenchPanel));
+    scope.slots.inject('sidebar.panellist', () => scope.slots.register({
+      name: 'sidebar.panellist', id: PANEL_ID, order: 60, label: ACTIVE_PROJECT_NAME,
+    }, PanelIcon));
+
+    function WorkbenchPanel() {
+      return React.createElement(WorkbenchBuildGate, { clientBuildTime, readUpdateState, liveUpdate }, (withHost) => React.createElement(ConnectedWorkbench, { withHost }));
+    }
+
+    function ConnectedWorkbench({ withHost }) {
+      const callPage = (method, ...args) => withHost((hostInstanceId) =>
+        callRemote(() => scope.remote.workbench[workbenchPageEndpoint(method)](...args, hostInstanceId)));
+      const productAction = (method, ...args) => callPage('invokeProductAction', { method, args }).then(({ value }) => value);
+      const addClientReadDeadline = (metadata, requestStartedAt) => {
+        const grant = metadata?.grant;
+        if (!grant || !Number.isFinite(grant.remainingMs) || grant.remainingMs < 0) return metadata;
+        return { ...metadata, grant: { ...grant, clientMonotonicDeadline: requestStartedAt + grant.remainingMs } };
+      };
+      const readWorkspace = async (revision, overview = false, detailCardId, detailHandoffIds, includeCatalog = true) => {
+        const requestStartedAt = performance.now();
+        const hasScope = overview || detailCardId !== undefined;
+        const readFull = () => revision && !hasScope
+          ? callPage('getWorkspaceRefresh', { revision }) : callPage('getWorkspace');
+        let workspace;
+        if (hasScope) {
+          try {
+            const scope = { includeModelTrial: false, ...(!includeCatalog ? { includeOrganizationCatalog: false } : {}),
+              ...(revision ? { revision } : {}) };
+            workspace = await productAction(
+              overview ? 'getWorkspaceOverview' : detailHandoffIds ? 'getWorkspaceTaskHistory' : 'getWorkspaceDetail',
+              ...(overview ? [] : [detailCardId]), ...(detailHandoffIds ? [detailHandoffIds] : []), scope,
+            );
+          } catch (error) {
+            if (error.code !== 'gateway/internal' || error.message !== 'unknown-product-action') throw error;
+            workspace = await readFull();
+          }
+        } else workspace = await readFull();
+        if (workspace?.unchanged === true) return workspace;
+        return { ...workspace, syntheticRead: addClientReadDeadline(workspace?.syntheticRead, requestStartedAt) };
+      };
+      const adapter = {
+        getWorkspace: () => readWorkspace(),
+        getWorkspaceRefresh: (revision) => readWorkspace(revision),
+        scopedOrganizationCatalog: true,
+        getOrganizationCatalog: () => productAction('getOrganizationCatalog'),
+        getModelTrialState: () => productAction('getModelTrialState'),
+        getWorkspaceOverview: (revision, includeCatalog) => readWorkspace(revision, true, undefined, undefined, includeCatalog),
+        getWorkspaceDetail: (cardId, revision, includeCatalog) => readWorkspace(revision, false, cardId, undefined, includeCatalog),
+        getWorkspaceTaskHistory: (cardId, handoffIds, revision, includeCatalog) => readWorkspace(revision, false, cardId, handoffIds, includeCatalog),
+        getTaskHistoryEntry: (handoffId) => productAction('getTaskHistoryEntry', handoffId),
+        getUpdateState: readUpdateState,
+        liveUpdate,
+        getReleasePackageEvidence: () => callRemote(() => scope.remote.workbench.getReleasePackageEvidence()),
+        setUpdateChannel: (input) => callPage('setUpdateChannel', input),
+        checkForUpdates: () => callPage('checkForUpdates'),
+        importOfflineUpdatePackage: (input) => callPage('importOfflineUpdatePackage', input),
+        setExecutionConcurrency: (input) => callPage('setExecutionConcurrency', input),
+        getMobileSharingPreview: () => productAction('getMobileSharingPreview'),
+        getGoalWorkflow: (handoffId) => productAction('getGoalWorkflow', handoffId),
+        inspectGoalWorkflowDeliveryFile: (input) => productAction('inspectGoalWorkflowDeliveryFile', input),
+        getGoalWorkflowSuggestion: (handoffId) => productAction('getGoalWorkflowSuggestion', handoffId),
+        updateGoalWorkflow: (input) => productAction('updateGoalWorkflow', input),
+        recordGoalWorkflowDeliveryAcceptance: (input) => productAction('recordGoalWorkflowDeliveryAcceptance', input),
+        getGoalWorkflowContinuation: (handoffId) => productAction('getGoalWorkflowContinuation', handoffId),
+        answerGoalWorkflowDecision: (input) => productAction('answerGoalWorkflowDecision', input),
+        revokeOsActionProposal: (input) => productAction('revokeOsActionProposal', input),
+        getOsExecutionLocalReceipt: (handoffId) => productAction('getOsExecutionLocalReceipt', handoffId),
+        previewGoalWorkflowContinuation: (input) => productAction('previewGoalWorkflowContinuation', input),
+        getRecoveredReviewReworkState: (input) => productAction('getRecoveredReviewReworkState', input),
+        getRecoveredReviewReworkStates: (input) => productAction('getRecoveredReviewReworkStates', input),
+        previewRecoveredReviewRework: (input) => productAction('previewRecoveredReviewRework', input),
+        approveRecoveredReviewRework: (input) => productAction('approveRecoveredReviewRework', input),
+        reserveRecoveredReviewRework: (input) => productAction('reserveRecoveredReviewRework', input),
+        previewRecoveredReviewReworkActivation: (input) => productAction('previewRecoveredReviewReworkActivation', input),
+        activateRecoveredReviewRework: (input) => productAction('activateRecoveredReviewRework', input),
+        revokeRecoveredReviewRework: (input) => productAction('revokeRecoveredReviewRework', input),
+        previewFailedGoalWorkflowReview: (input) => productAction('previewFailedGoalWorkflowReview', input),
+        approveFailedGoalWorkflowReview: (input) => productAction('approveFailedGoalWorkflowReview', input),
+        startFailedGoalWorkflowReview: (input) => productAction('startFailedGoalWorkflowReview', input),
+        issueGoalWorkflowContinuation: (input) => productAction('issueGoalWorkflowContinuation', input),
+        pauseGoalWorkflowContinuation: (handoffId) => productAction('pauseGoalWorkflowContinuation', handoffId),
+        resumeGoalWorkflowContinuation: (handoffId) => productAction('resumeGoalWorkflowContinuation', handoffId),
+        cancelGoalWorkflowContinuation: (handoffId) => productAction('cancelGoalWorkflowContinuation', handoffId),
+        listAssignedTaskControls: (handoffId) => productAction('listAssignedTaskControls', handoffId),
+        previewAssignedTaskControl: (input) => productAction('previewAssignedTaskControl', input),
+        issueAssignedTaskControl: (input) => productAction('issueAssignedTaskControl', input),
+        revokeAssignedTaskControl: (input) => productAction('revokeAssignedTaskControl', input),
+        createGoalWorkflowCollectionHandoff: (input) => productAction('createGoalWorkflowCollectionHandoff', input),
+        getContextGovernance: (handoffId) => productAction('getContextGovernance', handoffId),
+        getSemanticSearchStatus: () => productAction('getSemanticSearchStatus'),
+        configureSemanticSearchModel: (directory) => productAction('configureSemanticSearchModel', directory),
+        indexSemanticDocuments: (input) => productAction('indexSemanticDocuments', input),
+        searchSemanticDocuments: (input) => productAction('searchSemanticDocuments', input),
+        cancelSemanticOperation: () => productAction('cancelSemanticOperation'),
+        getSessionGovernanceEvents: (handoffId) => productAction('getSessionGovernanceEvents', handoffId),
+        getSessionGovernanceOverview: (handoffId) => productAction('getSessionGovernanceOverview', handoffId),
+        listSessionHistoryReadGrants: (eventId) => productAction('listSessionHistoryReadGrants', eventId),
+        issueSessionHistoryReadGrant: (input) => productAction('issueSessionHistoryReadGrant', input),
+        revokeSessionHistoryReadGrant: (input) => productAction('revokeSessionHistoryReadGrant', input),
+        scanRequiredArchiveMaintenanceQueue: () => productAction('scanRequiredArchiveMaintenanceQueue'),
+        dispatchRequiredArchiveMaintenance: (input) => productAction('dispatchRequiredArchiveMaintenance', input),
+        listArchiveRoutineWriterPolicies: (input) => productAction('listArchiveRoutineWriterPolicies', input),
+        issueArchiveRoutineWriterPolicy: (input) => productAction('issueArchiveRoutineWriterPolicy', input),
+        revokeArchiveRoutineWriterPolicy: (input) => productAction('revokeArchiveRoutineWriterPolicy', input),
+        saveContextCheckpoint: (input) => productAction('saveContextCheckpoint', input),
+        prepareContextRotation: (input) => productAction('prepareContextRotation', input),
+        readContextResumePacket: (input) => productAction('readContextResumePacket', input),
+        getExecutionPlatformPreflight: (input = {}) => productAction('getExecutionPlatformPreflight', input),
+        getTaskDelegationBudget: (handoffId) => productAction('getTaskDelegationBudget', handoffId),
+        issueTaskDelegationBudget: (input) => productAction('issueTaskDelegationBudget', input),
+        revokeTaskDelegationBudget: (input) => productAction('revokeTaskDelegationBudget', input),
+        getNativeTextAuthorizationPreview: (input) => productAction('getNativeTextAuthorizationPreview', input),
+        issueNativeTextAuthorization: (input) => productAction('issueNativeTextAuthorization', input),
+        getNativeTextAuthorization: (handoffId) => productAction('getNativeTextAuthorization', handoffId),
+        getTaskMemoryManifest: (handoffId) => productAction('getTaskMemoryManifest', handoffId),
+        inspectTaskMemorySource: (input) => productAction('inspectTaskMemorySource', input),
+        getTaskWorkspaceBinding: (handoffId) => productAction('getTaskWorkspaceBinding', handoffId),
+        inspectTaskWorkspaceBinding: (handoffId) => productAction('inspectTaskWorkspaceBinding', handoffId),
+        previewTaskWorkspaceBinding: (input) => productAction('previewTaskWorkspaceBinding', input),
+        bindTaskWorkspace: (input) => productAction('bindTaskWorkspace', input),
+        inspectTaskDeliverables: (...args) => productAction('inspectTaskDeliverables', ...args),
+        listManagedSessionReuseCandidates: (handoffId) => productAction('listManagedSessionReuseCandidates', handoffId),
+        previewManagedSessionReuse: (input) => productAction('previewManagedSessionReuse', input),
+        issueManagedSessionHistoryGrant: (input) => productAction('issueManagedSessionHistoryGrant', input),
+        chooseManagedSessionForHandoff: (input) => productAction('chooseManagedSessionForHandoff', input),
+        getManagedSessionReuseChoice: (handoffId) => productAction('getManagedSessionReuseChoice', handoffId),
+        previewUndispatchedNativeRetry: (handoffId) => productAction('previewUndispatchedNativeRetry', handoffId),
+        prepareUndispatchedNativeRetry: (input) => productAction('prepareUndispatchedNativeRetry', input),
+        listUndispatchedNativeRetryHistory: (handoffId) => productAction('listUndispatchedNativeRetryHistory', handoffId),
+        revokeManagedSessionHistoryGrant: (input) => productAction('revokeManagedSessionHistoryGrant', input),
+        revokeNativeTextAuthorization: (input) => productAction('revokeNativeTextAuthorization', input),
+        inspectTaskRecoverySession: (handoffId) => productAction('inspectTaskRecoverySession', handoffId),
+        listTaskModelRequestReceipts: (input) => productAction('listTaskModelRequestReceipts', input),
+        inspectTaskContinuation: (handoffId) => productAction('inspectTaskContinuation', { handoffId }),
+        approveTaskContinuation: (input) => productAction('approveTaskContinuation', input),
+        continueTaskContinuation: (receiptId) => productAction('continueTaskContinuation', { receiptId }),
+        cancelTaskContinuation: (receiptId) => productAction('cancelTaskContinuation', { receiptId }),
+        listAgentSessionUsages: (agentId) => agentId === undefined
+          ? productAction('listAgentSessionUsages')
+          : productAction('listAgentSessionUsages', agentId),
+        createUnassignedTargetHandoff: (input) => productAction('createUnassignedTargetHandoff', input),
+        createUnassignedTargetAttributionHandoff: (input) => productAction('createUnassignedTargetAttributionHandoff', input),
+        getCeoManualPatrol: () => productAction('getCeoManualPatrol'),
+        runCeoManualPatrol: () => productAction('runCeoManualPatrol'),
+        createCeoManualReviewHandoff: () => productAction('createCeoManualReviewHandoff'),
+        prepareCeoScheduleIntake: () => productAction('prepareCeoScheduleIntake'),
+        createCeoSchedule: (input) => productAction('createCeoSchedule', input),
+        disableCeoSchedule: () => productAction('disableCeoSchedule'),
+        getCeoControlledPatrolState: () => productAction('getCeoControlledPatrolState'),
+        configureCeoLifecyclePatrol: (input) => productAction('configureCeoLifecyclePatrol', input),
+        previewCeoControlledPatrolGrant: (input) => productAction('previewCeoControlledPatrolGrant', input),
+        issueCeoControlledPatrolGrant: (input) => productAction('issueCeoControlledPatrolGrant', input),
+        revokeCeoControlledPatrolGrant: (input) => productAction('revokeCeoControlledPatrolGrant', input),
+        closeCeoControlledBlockedOccurrence: (input) => productAction('closeCeoControlledBlockedOccurrence', input),
+        closeCeoControlledUnstartedOccurrence: (input) => productAction('closeCeoControlledUnstartedOccurrence', input),
+        resumeCeoControlledPendingOccurrence: (input) => productAction('resumeCeoControlledPendingOccurrence', input),
+        createCeoControlledSchedule: (input) => productAction('createCeoControlledSchedule', input),
+        createTopicCandidateHandoff: (input) => productAction('createTopicCandidateHandoff', input),
+        previewAgentRetirement: (agentId) => productAction('previewAgentRetirement', agentId),
+        retireAgent: (input) => productAction('retireAgent', input),
+        previewAgentReactivation: (agentId) => productAction('previewAgentReactivation', agentId),
+        reactivateAgent: (input) => productAction('reactivateAgent', input),
+        registerAgentTemplate: (input) => productAction('registerAgentTemplate', input),
+        listAgentTemplates: (input = {}) => productAction('listAgentTemplates', input),
+        listAgentTemplateVersions: (input) => productAction('listAgentTemplateVersions', input),
+        getAgentTemplate: (input) => productAction('getAgentTemplate', input),
+        previewAgentTemplate: (input) => productAction('previewAgentTemplate', input),
+        getAgentCreateReceipt: (input) => productAction('getAgentCreateReceipt', input),
+        listStaffingProposals: (input) => productAction('listStaffingProposals', input),
+        previewStaffingProposal: (input) => productAction('previewStaffingProposal', input),
+        confirmStaffingProposalDraft: (input) => productAction('confirmStaffingProposalDraft', input),
+        listAgentProfileVersions: (agentId) => productAction('listAgentProfileVersions', agentId),
+        getAgentProfileVersion: (input) => productAction('getAgentProfileVersion', input),
+        deleteAgent: (agentId) => productAction('deleteAgent', agentId),
+        deleteCard: (cardId) => productAction('deleteCard', cardId),
+        getArchiveLocation: () => productAction('getArchiveLocation'),
+        getArchiveOverview: () => productAction('getArchiveOverview'),
+        createArchiveLocation: () => productAction('createArchiveLocation'),
+        bindArchiveLocation: (input, options) => productAction('bindArchiveLocation', input, options),
+        chooseArchiveDirectory: () => productAction('chooseArchiveDirectory'),
+        listArchiveEntries: (relativePath) => productAction('listArchiveEntries', relativePath),
+        searchArchiveEntries: (query, options) => options === undefined
+          ? productAction('searchArchiveEntries', query)
+          : productAction('searchArchiveEntries', query, options),
+        previewArchiveEntry: (relativePath, bindingId) => bindingId
+          ? productAction('previewArchiveEntry', relativePath, bindingId) : productAction('previewArchiveEntry', relativePath),
+        listCardArchiveLinks: (cardId) => productAction('listCardArchiveLinks', cardId),
+        cardArchivePassages: (cardId, input) => productAction('cardArchivePassages', cardId, input),
+        saveCardArchiveLink: (cardId, relativePath) => productAction('saveCardArchiveLink', cardId, relativePath),
+        removeCardArchiveLink: (cardId, relativePath) => productAction('removeCardArchiveLink', cardId, relativePath),
+        syncArchiveCards: () => productAction('syncArchiveCards'),
+        listArchiveCardSources: (cardId) => productAction('listArchiveCardSources', cardId),
+        getImportedDocumentLibrary: () => productAction('getImportedDocumentLibrary'),
+        configureImportedDocumentOcr: (input) => productAction('configureImportedDocumentOcr', input),
+        previewImportedDocument: (input) => productAction('previewImportedDocument', input),
+        cancelImportedDocumentPreview: (operationId) => productAction('cancelImportedDocumentPreview', operationId),
+        confirmImportedDocument: (previewToken) => productAction('confirmImportedDocument', previewToken),
+        listImportedDocuments: () => productAction('listImportedDocuments'),
+        searchImportedDocuments: (query) => productAction('searchImportedDocuments', query),
+        readImportedDocument: (id) => productAction('readImportedDocument', id),
+        readImportedDocumentSource: (input) => productAction('readImportedDocumentSource', input),
+        createAssistantTask: (input) => productAction('createAssistantTask', input),
+        generateAssistantProfile: (input) => productAction('generateAssistantProfile', input),
+        getAssistantModelInfo: () => productAction('getAssistantModelInfo'),
+        listLocalTextModels: () => productAction('listLocalTextModels'),
+        getAgentLocalTextModel: (agentId) => productAction('getAgentLocalTextModel', agentId),
+        setAgentLocalTextModel: (input) => productAction('setAgentLocalTextModel', input),
+        listDshAgentModels: () => productAction('listDshAgentModels'),
+        getDshAgentModel: (agentId) => productAction('getDshAgentModel', agentId),
+        setDshAgentModel: (input) => productAction('setDshAgentModel', input),
+        getLocalTextExecutionInfo: (handoffId) => productAction('getLocalTextExecutionInfo', handoffId),
+        startLocalTextExecution: (input) => productAction('startLocalTextExecution', input),
+        refreshLocalTextExecution: (input) => productAction('refreshLocalTextExecution', input),
+        listArchiveMaintenanceProposals: (handoffId) => productAction('listArchiveMaintenanceProposals', handoffId),
+        getArchiveMaintenanceOwnerView: (input) => productAction('getArchiveMaintenanceOwnerView', input),
+        reviewArchiveMaintenanceByOwner: (input) => productAction('reviewArchiveMaintenanceByOwner', input),
+        prepareArchiveMaintenanceWriteGrant: (input) => productAction('prepareArchiveMaintenanceWriteGrant', input),
+        createArchiveMaintenanceReviewHandoff: (input) => productAction('createArchiveMaintenanceReviewHandoff', input),
+        recordArchiveMaintenanceIndependentReview: (input) => productAction('recordArchiveMaintenanceIndependentReview', input),
+        attachContextArchiveProposal: (input) => productAction('attachContextArchiveProposal', input),
+        reconcileArchiveMaintenanceProposal: (id) => productAction('reconcileArchiveMaintenanceProposal', id),
+        applyArchiveMaintenanceProposal: (input) => productAction('applyArchiveMaintenanceProposal', input),
+        recoverArchiveMaintenanceProposal: (input) => productAction('recoverArchiveMaintenanceProposal', input),
+        ...createDouyinProductActionAdapter(productAction),
+        listReferenceSuggestions: (input) => productAction('listReferenceSuggestions', input),
+        createReferenceSuggestion: (input) => productAction('createReferenceSuggestion', input),
+        recordReferenceSuggestionFeedback: (input) => productAction('recordReferenceSuggestionFeedback', input),
+        listReferenceSuggestionFeedback: (input) => productAction('listReferenceSuggestionFeedback', input),
+        saveProjectProgress: (input) => callPage('saveProjectProgress', input),
+        exploreTopic: (input) => callPage('exploreTopic', input),
+        searchPublicTopicOnce: (input) => callPage('searchPublicTopicOnce', input),
+        previewPublicTopicSearchAuthorization: (input) => productAction('previewPublicTopicSearchAuthorization', input),
+        issuePublicTopicSearchAuthorization: (input) => productAction('issuePublicTopicSearchAuthorization', input),
+        revokePublicTopicSearchAuthorization: (input) => productAction('revokePublicTopicSearchAuthorization', input),
+        getPublicTopicSearchAuthorizations: () => productAction('getPublicTopicSearchAuthorizations'),
+        listAgentDiscoveryProposals: () => productAction('listAgentDiscoveryProposals'),
+        previewAgentDiscoveryContext: (input) => productAction('previewAgentDiscoveryContext', input),
+        approveAgentDiscoveryContext: (input) => productAction('approveAgentDiscoveryContext', input),
+        revokeAgentDiscoveryContext: (input) => productAction('revokeAgentDiscoveryContext', input),
+        bindAgentDiscoveryProposalSearchApproval: (input) => productAction('bindAgentDiscoveryProposalSearchApproval', input),
+        searchAgentDiscoveryProposalOnce: (input) => productAction('searchAgentDiscoveryProposalOnce', input),
+        captureCompletedAgentDiscoveryReview: (input) => productAction('captureCompletedAgentDiscoveryReview', input),
+        prepareModelTrial: (input) => callPage('prepareModelTrial', input),
+        saveLongTermModelContractDraft: (input) => callPage('saveLongTermModelContractDraft', input),
+        confirmModelTrialConditions: (input) => callPage('confirmModelTrialConditions', input),
+        revokeModelTrialConditionConfirmation: (input) => callPage('revokeModelTrialConditionConfirmation', input),
+        runPreparedModelTrialOnce: (input) => callPage('runPreparedModelTrialOnce', input),
+        reconcileModelTrialAttempt: (input) => callPage('reconcileModelTrialAttempt', input),
+        runSyntheticOfflineTrial: (input) => callPage('runSyntheticOfflineTrial', input),
+        startSyntheticArchiveDrill: () => callPage('startSyntheticArchiveDrill'),
+        reviewSyntheticArchiveDrill: (input) => callPage('reviewSyntheticArchiveDrill', input),
+        confirmSyntheticArchiveDrill: (input) => callPage('confirmSyntheticArchiveDrill', input),
+        rollbackSyntheticArchiveDrill: (input) => callPage('rollbackSyntheticArchiveDrill', input),
+        issueSyntheticReadGrant: (input) => {
+          const requestStartedAt = performance.now();
+          return callPage('issueSyntheticReadGrant', input)
+            .then((state) => addClientReadDeadline(state, requestStartedAt));
+        },
+        readSyntheticResource: (input) => callPage('readSyntheticResource', input),
+        revokeSyntheticReadGrant: (input) => callPage('revokeSyntheticReadGrant', input),
+        createExecutionPermissionRequest: (input) => callPage('createExecutionPermissionRequest', input),
+        getExecutionPermissionRequest: (handoffId, permissionRequestId) => productAction('getExecutionPermissionRequest', handoffId, permissionRequestId),
+        chooseExecutionProjectRoot: (input) => productAction('chooseExecutionProjectRoot', input),
+        previewExecutionPermissionApproval: (input) => productAction('previewExecutionPermissionApproval', input),
+        approveExecutionPermissionRequest: (input) => productAction('approveExecutionPermissionRequest', input),
+        revokeExecutionPermissionGrant: (input) => productAction('revokeExecutionPermissionGrant', input),
+        createReviewRequest: (input) => callPage('createReviewRequest', input),
+        decideReviewRequest: (input) => callPage('decideReviewRequest', input),
+        submitIndependentReview: (input) => callPage('submitIndependentReview', input),
+        getCard: (id) => callPage('getCard', id),
+        listCardLinks: (id) => callPage('listCardLinks', id),
+        listMetricHistory: (cardId, metricId) => callPage('listMetricHistory', cardId, metricId).then((result) => result.items),
+        addCardLink: (input) => callPage('addCardLink', input),
+        removeCardLink: (input) => callPage('removeCardLink', input),
+        saveCard: (value) => callPage('saveCard', value),
+        saveMetric: (value) => callPage('saveMetric', value),
+        createAgent: (value) => callPage('createAgent', value),
+        updateAgent: (value) => callPage('updateAgent', value),
+        createPosition: (value) => callPage('createPosition', value),
+        updatePosition: (value) => callPage('updatePosition', value),
+        createSkill: (value) => callPage('createSkill', value),
+        listPublicSkillSources: () => productAction('listPublicSkillSources'),
+        previewPublicSkillSource: (url) => productAction('previewPublicSkillSource', { url }),
+        updateSkill: (value) => callPage('updateSkill', value),
+        createHandoff: (value) => callPage('createHandoff', value),
+        createQueryFollowup: (value) => callPage('createQueryFollowup', value),
+        saveUnassignedTarget: (value) => callPage('saveUnassignedTarget', value),
+        updateUnassignedTargetCard: (value) => callPage('updateUnassignedTargetCard', value),
+        executeHandoff: (id) => callPage('executeHandoff', id),
+        cancelQueuedHandoff: (id) => callPage('cancelQueuedHandoff', id),
+        refreshHandoff: (id) => callPage('refreshHandoff', id),
+        getHandoff: (id) => callPage('getHandoff', id),
+      };
+      return React.createElement(Workbench, { adapter });
+    }
+  });
+
+  ctx.effect(() => async () => {
+    await panelFiber.dispose();
+    await unmountRemote();
+    style.remove();
+  }, 'dsh-workbench.client');
+}
+
+function PanelIcon({ size = 18, active = false }) {
+  return React.createElement('span', {
+    role: 'img', 'aria-label': ACTIVE_PROJECT_NAME,
+    style: { display: 'grid', placeItems: 'center', width: size, height: size, color: active ? '#8ed5d1' : 'currentColor', fontSize: Math.max(12, size - 3), fontWeight: 800 },
+  }, '工');
+}

@@ -1,0 +1,39 @@
+node_modules/
+out/
+dist/
+coverage/
+.work/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# 本机凭据与运行数据
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.sqlite3-*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+
+# 浏览器验收产物与本机预览构建
+.playwright-cli/
+plugins/dsh-workbench/.playwright-cli/
+plugins/dsh-workbench/preview-dist/
+plugins/dsh-workbench/dist.safe-start-*
+plugins/dsh-workbench/scripts/safe-start.local.json
+
+# 本地历史验收截图与报告不纳入干净远端基线
+/docs/evidence*/
+
+# 临时工作与验证产物（已跟踪的历史文件仍保留跟踪）
+work/
+plugins/dsh-workbench/work/
+
+# 启动器运行时产物（日志与 Python 缓存）
+logs/
+__pycache__/
+*.pyc
