@@ -8,6 +8,7 @@ import { openTrustedFile } from '../../../../src/main/archive/resource-access.ts
 import { ACTIVE_PROJECT_NAME, LEGACY_ACTIVE_PROJECT_NAMES } from '../shared/default-organization.mjs';
 import { archiveDocumentLines, validArchiveLineRange } from '../shared/archive-passage.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
+import { archiveStarterTemplates } from './archive-starter-templates.mjs';
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.avif']);
 const IMAGE_MIME_TYPES = Object.freeze({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif' });
@@ -27,7 +28,13 @@ const ARCHIVE_SECTIONS = Object.freeze([
   { id: 'projects', label: '项目档案', relativePath: '02-项目档案' },
   { id: 'rules', label: '规则与方法', relativePath: '03-通用方法' },
 ]);
-const DEFAULT_SUBDIRS = ['00-入口', '02-项目档案', '04-推广', '90-历史归档'];
+const DEFAULT_SUBDIRS = [
+  '00-入口', '02-项目档案', '03-通用方法', '04-推广', '90-历史归档',
+  '02-项目档案/示例项目',
+  '02-项目档案/示例项目/02-计划与当前状态',
+  '02-项目档案/示例项目/03-决策台账',
+  '02-项目档案/示例项目/08-执行记录',
+];
 let directoryPickerActive = false;
 const WINDOWS_DOCUMENTS_SCRIPT = "$OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding; [Console]::Write([Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments))";
 const WINDOWS_DOCUMENTS_COMMAND = Buffer.from(WINDOWS_DOCUMENTS_SCRIPT, 'utf16le').toString('base64');
@@ -143,6 +150,48 @@ async function createChildDirectory(parent, name) {
     await fs.mkdir(target);
   }
   return target;
+}
+
+async function initializeDefaultArchive(docs, root) {
+  const relativeToDocuments = (target) => path.relative(docs, target).split(path.sep).join('/');
+  await assertNoLinkComponents(docs);
+  await createChildDirectory(docs, ACTIVE_PROJECT_NAME);
+  await assertNoLinkComponents(docs, relativeToDocuments(path.dirname(root)));
+
+  // Claim the whole archive exclusively before writing any starter content.
+  await fs.mkdir(root);
+  const created = new Map();
+  try {
+    created.set(root, await fs.lstat(root, { bigint: true }));
+    for (const relative of DEFAULT_SUBDIRS) {
+      const directory = path.join(root, relative);
+      await assertNoLinkComponents(docs, relativeToDocuments(path.dirname(directory)));
+      await fs.mkdir(directory);
+      created.set(directory, await fs.lstat(directory, { bigint: true }));
+    }
+    for (const [relative, contents] of Object.entries(archiveStarterTemplates)) {
+      const file = path.join(root, relative);
+      await assertNoLinkComponents(docs, relativeToDocuments(path.dirname(file)));
+      const handle = await fs.open(file, 'wx', 0o600);
+      try { await handle.writeFile(contents, 'utf8'); }
+      finally {
+        try { created.set(file, await handle.stat({ bigint: true })); }
+        finally { await handle.close(); }
+      }
+    }
+  } catch (error) {
+    // Roll back our own files and empty directories, leaving unrelated entries alone.
+    for (const [target, original] of [...created].reverse()) {
+      try {
+        await assertNoLinkComponents(docs, relativeToDocuments(path.dirname(target)));
+        const current = await fs.lstat(target, { bigint: true });
+        if (current.dev !== original.dev || current.ino !== original.ino || current.isSymbolicLink()) continue;
+        if (original.isDirectory()) await fs.rmdir(target);
+        else if (current.size === original.size && current.mtimeNs === original.mtimeNs) await fs.unlink(target);
+      } catch { /* Leave entries that could not be safely removed. */ }
+    }
+    throw new Error('archive-template-initialization-failed', { cause: error });
+  }
 }
 
 function rootsOverlap(first, second) {
@@ -438,22 +487,13 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       const previous = getRoot();
       if (previous && path.resolve(previous) !== path.resolve(root)) throw new Error('archive-rebind-requires-explicit-location-selection');
       if (previous) await requireRoot();
-      let exists = true;
-      try { await fs.lstat(root, { bigint: true }); } catch (error) { if (error.code === 'ENOENT') exists = false; else throw error; }
-      if (exists) {
-        const stat = await fs.lstat(root, { bigint: true });
-        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('archive-location-not-directory');
-        await assertNoLinkComponents(docs, path.relative(docs, root).split(path.sep).join('/'));
-      } else {
-        await assertNoLinkComponents(docs);
-        const workbenchDir = await createChildDirectory(docs, ACTIVE_PROJECT_NAME);
-        const createdRoot = await createChildDirectory(workbenchDir, '协作档案');
-        for (const dir of DEFAULT_SUBDIRS) await createChildDirectory(createdRoot, dir);
-        await assertNoLinkComponents(docs, path.relative(docs, root).split(path.sep).join('/'));
-      }
-      await assertNoLinkComponents(root);
+      let existing = null;
+      try { existing = await fs.lstat(root, { bigint: true }); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new Error('archive-location-not-directory');
+      if (!existing) await initializeDefaultArchive(docs, root);
+      await assertNoLinkComponents(docs, path.relative(docs, root).split(path.sep).join('/'));
       await setRoot(root);
-      return { root };
+      return { root, created: !existing };
     }); },
     async bindArchiveLocation(input, { movedArchive = false, switchArchive = false } = {}) { return serializeMutation(async () => {
       const root = checkedLocation(input);

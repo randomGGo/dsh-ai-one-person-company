@@ -33,13 +33,15 @@ afterEach(async () => {
   for (const folder of temporary.splice(0)) await fs.rm(folder, { recursive: true, force: true });
 });
 
-async function fixture() {
+async function fixture({ withDocuments = false } = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'archive-default-location-'));
   temporary.push(base);
   const stateDir = path.join(base, 'state');
   const servedRoot = path.join(base, 'served');
   const archiveRoot = path.join(base, 'archive');
+  const documentsDir = path.join(base, 'Documents');
   await Promise.all([fs.mkdir(stateDir), fs.mkdir(servedRoot), fs.mkdir(archiveRoot)]);
+  if (withDocuments) await fs.mkdir(documentsDir);
   for (const name of ['00-入口', '01-个人档案', '02-项目档案', '03-通用方法']) await fs.mkdir(path.join(archiveRoot, name));
   await fs.writeFile(path.join(archiveRoot, '00-入口', '00-开始这里.md'), '# synthetic archive entry');
 
@@ -48,7 +50,7 @@ async function fixture() {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE workbench_cards(id TEXT PRIMARY KEY, title TEXT, project_name TEXT, responsible_agent_id TEXT, description TEXT, created_at TEXT, updated_at TEXT, deleted_at TEXT);
     CREATE TABLE archive_workspace_card_sources(card_id TEXT, relative_path TEXT, label TEXT, binding_id TEXT, stable_key TEXT, created_at TEXT, PRIMARY KEY(card_id,relative_path,binding_id));`);
-  const adapter = createArchiveWorkspace({ store: { db }, stateDir, servedRoot, discoveryRoots: [archiveRoot], directoryPicker: async () => null });
+  const adapter = createArchiveWorkspace({ store: { db }, stateDir, servedRoot, documentsDir: withDocuments ? documentsDir : null, discoveryRoots: [archiveRoot], directoryPicker: async () => null });
   return { adapter, archiveRoot, base };
 }
 
@@ -95,5 +97,73 @@ describe.skipIf(!['win32', 'linux'].includes(process.platform))('archive workspa
       expect.objectContaining({ id: 'projects' }),
       expect.objectContaining({ id: 'rules' }),
     ]), directoryPickerAvailable: true });
+  });
+});
+
+describe('default archive initialization', () => {
+  it('binds a complete starter archive with readable links and a next action', async () => {
+    const { adapter } = await fixture({ withDocuments: true });
+    const { defaultLocation: root } = await adapter.getArchiveLocation();
+    await expect(Promise.all([adapter.createArchiveLocation(), adapter.createArchiveLocation()])).resolves.toEqual([
+      { root, created: true }, { root, created: false },
+    ]);
+    await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root, identityValid: true });
+
+    const start = '00-入口/00-开始这里.md';
+    const project = '02-项目档案/示例项目';
+    const entry = `${project}/00-项目入口.md`;
+    const status = `${project}/02-计划与当前状态/当前状态.md`;
+    const files = [start, '02-项目档案/README.md', entry, status, '03-通用方法/协作规则.md',
+      `${project}/03-决策台账/决策台账.md`, `${project}/08-执行记录/README.md`];
+    const documents = new Map();
+    for (const file of files) documents.set(file, (await adapter.readArchiveDocument(file)).text);
+    for (const [file, text] of documents) {
+      expect(text).toMatch(/^# /);
+      for (const [, relative] of text.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+        expect(documents.has(path.posix.join(path.posix.dirname(file), relative))).toBe(true);
+      }
+    }
+    expect(documents.get(start)).toContain('给新会话的接续指令');
+    expect(documents.get(entry)).toContain('新会话接续');
+    expect(documents.get(status)).toMatch(/下一步[\s\S]+验收条件/);
+  });
+
+  it('binds an existing archive without rewriting its files or adding missing templates', async () => {
+    const { adapter } = await fixture({ withDocuments: true });
+    const { defaultLocation: root } = await adapter.getArchiveLocation();
+    const directory = path.join(root, '00-入口');
+    const entry = path.join(directory, '00-开始这里.md');
+    await fs.mkdir(directory, { recursive: true });
+    const bytes = Buffer.from('# 我的档案\r\n保留原始换行\r\n');
+    await fs.writeFile(entry, bytes);
+
+    await expect(adapter.createArchiveLocation()).resolves.toEqual({ root, created: false });
+    await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root, identityValid: true });
+    await expect(fs.readFile(entry)).resolves.toEqual(bytes);
+    await expect(fs.readdir(root)).resolves.toEqual(['00-入口']);
+    await expect(fs.readdir(directory)).resolves.toEqual(['00-开始这里.md']);
+  });
+
+  it('leaves a failed initialization unbound and allows a clean retry', async () => {
+    const { adapter } = await fixture({ withDocuments: true });
+    const { defaultLocation: root } = await adapter.getArchiveLocation();
+    const open = fs.open.bind(fs);
+    const failure = vi.spyOn(fs, 'open').mockImplementation(async (file, ...args) => {
+      const handle = await open(file, ...args);
+      if (path.basename(file) === '决策台账.md') {
+        const writeFile = handle.writeFile.bind(handle);
+        vi.spyOn(handle, 'writeFile').mockImplementationOnce(async () => {
+          await writeFile('# 部分内容');
+          throw Object.assign(new Error('synthetic write error'), { code: 'ENOSPC' });
+        });
+      }
+      return handle;
+    });
+    await expect(adapter.createArchiveLocation()).rejects.toThrow('archive-template-initialization-failed');
+    await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root: null });
+    await expect(fs.stat(root)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    failure.mockRestore();
+    await expect(adapter.createArchiveLocation()).resolves.toEqual({ root, created: true });
   });
 });

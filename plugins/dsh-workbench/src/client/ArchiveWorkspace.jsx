@@ -10,6 +10,8 @@ function archiveError(cause) {
     'archive-location-not-directory': '所选位置不是可用的文件夹。',
     'archive-location-form-not-allowed': '此路径格式不支持，请选择普通本地文件夹。',
     'archive-location-overlaps-workbench-state-or-served-root': '不能把工作台自身目录选作协作档案。',
+    'archive-rebind-requires-explicit-location-selection': '当前已绑定其他档案。请先选择目标目录，再确认切换。',
+    'archive-template-initialization-failed': '档案模板未能完整生成，请检查默认文档目录和写入权限后重试。',
     'archive-rebind-requires-moved-archive-intent': '已有卡片引用。请确认这是同一档案移动后的新位置。',
     'archive-switch-requires-explicit-confirmation': '请确认要切换到另一档案目录。',
     'archive-move-missing-linked-paths': `新位置缺少现有卡片引用：${(cause.missing ?? []).join('、')}`,
@@ -264,7 +266,15 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setBindingMessage('');
     setSyncMessage('');
     setSyncError('');
-    try { await adapter.createArchiveLocation(); setBindingMessage('默认档案位置已创建并绑定。'); await refresh({ resetPathDraft: true }); if (canSyncArchiveCards) await syncCards(true); else setSyncMessage('档案已绑定；请先保存或放弃工作台草稿，再匹配总览卡片。'); }
+    try {
+      const result = await adapter.createArchiveLocation();
+      if (result?.created === true) setBindingMessage('档案模板已创建并绑定。请打开「入口 → 00-开始这里.md」，查看新会话接续指令。');
+      else if (result?.created === false) setBindingMessage('已绑定默认位置的现有档案，原文件保持不变。');
+      else setBindingMessage('默认档案位置已绑定。');
+      await refresh({ resetPathDraft: true });
+      if (canSyncArchiveCards) await syncCards(true);
+      else setSyncMessage('档案已绑定；请先保存或放弃工作台草稿，再匹配总览卡片。');
+    }
     catch (cause) {
       const message = archiveError(cause);
       await refresh();
