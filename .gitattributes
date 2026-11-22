@@ -2,3 +2,8 @@
 # 存成 UTF-8 或把 CRLF 归一成 LF 都会让 cmd.exe 解析中文路径失败。
 # 强制按二进制处理，避免 Git 的换行转换破坏字节。
 *.bat -text
+
+# 与 Git 标签中的字节保持一致，避免 Windows 检出改变插件安装指纹。
+plugins/dsh-workbench/package.json text eol=lf
+plugins/dsh-workbench/cordis.patch.yml text eol=lf
+plugins/dsh-workbench/locale/*.json text eol=lf
