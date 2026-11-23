@@ -397,7 +397,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     </header>
 
     <section className="release-update" aria-label="插件更新">
-      <div className="release-update-heading"><div><h3>插件更新</h3><p>固定检查 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases；启动时每天最多检查一次。</p></div>
+      <div className="release-update-heading"><div><h3>插件更新</h3><p>固定检查 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases。打开工作台时每天最多检查一次版本，不自动下载。</p></div>
         {updateAvailable && <label className="release-channel-select">更新渠道
           <select aria-label="更新渠道" value={visibleUpdateState?.channel ?? 'stable'} disabled={updateControlsDisabled}
             onChange={(event) => runUpdateAction(() => adapter.setUpdateChannel({ channel: event.target.value }), 'changing-channel')}>
