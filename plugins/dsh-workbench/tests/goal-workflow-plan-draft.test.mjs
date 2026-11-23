@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFilesValid, goalWorkflowDraftScenariosValid,
-  goalWorkflowDraftWithRoleGuide, goalWorkflowPlanInput, goalWorkflowStepDraft, updateGoalWorkflowDraftAcceptance } from '../src/client/goal-workflow-plan-draft.mjs';
+import { emptyGoalWorkflowStepDraft, goalWorkflowDraftScenariosValid, goalWorkflowDraftWithRoleGuide,
+  goalWorkflowPlanInput, goalWorkflowStepDraft, goalWorkflowStepValidation, updateGoalWorkflowDraftAcceptance } from '../src/client/goal-workflow-plan-draft.mjs';
 import { teamRoleGuide } from '../src/shared/team-workflows.mjs';
 
 describe('goal workflow plan draft', () => {
@@ -21,7 +21,7 @@ describe('goal workflow plan draft', () => {
   it('keeps required file paths optional and sends non-file plans without the field', () => {
     const step = { ...emptyGoalWorkflowStepDraft(), title: 'Plan', acceptance: 'Explain', executionKind: 'local_text' };
     expect(goalWorkflowPlanInput([step])).toEqual([{ title: 'Plan', acceptance: 'Explain', executionKind: 'local_text' }]);
-    expect(goalWorkflowDraftRequiredFilesValid([step])).toBe(true);
+    expect(goalWorkflowStepValidation(step).requiredFiles).toBe('');
   });
 
   it('round-trips line-separated paths and keeps file paths in the saved plan input', () => {
@@ -38,8 +38,8 @@ describe('goal workflow plan draft', () => {
       .toBe('deliverable.md');
     const tooMany = { ...emptyGoalWorkflowStepDraft(), requiredFilesText: Array.from({ length: 21 }, (_, index) => `file-${index}.txt`).join('\n') };
     const tooLong = { ...emptyGoalWorkflowStepDraft(), requiredFilesText: 'a'.repeat(241) };
-    expect(goalWorkflowDraftRequiredFilesValid([tooMany])).toBe(false);
-    expect(goalWorkflowDraftRequiredFilesValid([tooLong])).toBe(false);
+    expect(goalWorkflowStepValidation(tooMany).requiredFiles).toContain('最多 20 个');
+    expect(goalWorkflowStepValidation(tooLong).requiredFiles).toContain('最多 240 字');
   });
 
   it('keeps details with their criterion when reordered and requires completion after a criterion changes', () => {

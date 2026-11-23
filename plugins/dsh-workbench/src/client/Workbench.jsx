@@ -1636,6 +1636,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current) : readCurrentTaskWorkspace();
   const runGoalWorkflowAction = async (input) => {
     let saved = null;
+    let planError;
     let receiptError;
     let assignmentError;
     let assignment;
@@ -1644,6 +1645,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     let dispatchError;
     let dispatch;
     let dispatchDetailUnavailable = false;
+    const planning = input.action === 'plan';
     const recheckingArchive = input.action === 'read-archive';
     const archiving = input.action === 'archive' || recheckingArchive;
     const recheckingDispatch = input.action === 'read-dispatch';
@@ -1677,7 +1679,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         }
       }
       catch (reason) {
-        if (input.action === 'plan') throw new Error(goalWorkflowPlanErrorMessage(reason));
+        if (planning) { planError = new Error(goalWorkflowPlanErrorMessage(reason)); return; }
         if (input.action === 'accept-delivery' || archiving) {
           receiptError = reason || new Error(archiving ? 'goal-workflow-archive-unconfirmed' : 'goal-workflow-delivery-acceptance-unconfirmed');
           return;
@@ -1731,7 +1733,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           else dispatchDetailUnavailable = true;
         }
       }
-    }, input.action === 'accept-delivery' || archiving || assigningReview || dispatching ? undefined : '目标工作流已更新');
+    }, planning || input.action === 'accept-delivery' || archiving || assigningReview || dispatching ? undefined : '目标工作流已更新');
+    if (planError) throw planError;
     if (receiptError) throw receiptError;
     if (ok) {
       if (saved?.handoffId === input.handoffId && Array.isArray(saved.steps)) syncWorkflowTodo(saved);
@@ -1753,6 +1756,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         setMessage('已保存本轮交付的用户验收');
       } else if (archiving) {
         setMessage(saved.status === 'archived' ? '工作流已归档' : '工作流尚未归档，可核对后再提交。');
+      } else if (planning) {
+        if (saved?.handoffId === input.handoffId && Array.isArray(saved.steps)) {
+          setMessage('计划已保存，可以逐步安排派发。');
+          setGoalWorkflowRefreshNonce((value) => value + 1);
+        }
       } else {
         setGoalWorkflowRefreshNonce((value) => value + 1);
       }
@@ -3068,6 +3076,7 @@ function FullTaskGoal({ goal }) {
 
 function goalWorkflowPlanErrorMessage(reason) {
   const message = messageOf(reason);
+  if (message.includes('goal-workflow-already-planned')) return '当前任务已有计划，请使用「核对当前计划」读取';
   if (message.includes('invalid-goal-workflow-acceptance-scenarios')) return '请为每条不同的验收标准填写输入、操作和预期结果。修改验收标准后，请重新核对对应场景。';
   if (message.includes('duplicate-required-file-path')) return '必交文件路径不能重复。';
   if (message.includes('invalid-required-files')) return '每步最多填写 20 个必交文件路径。';

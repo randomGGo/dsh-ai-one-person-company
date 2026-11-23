@@ -13,6 +13,14 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
       const root = createRoot(document.getElementById('root'));
       const calls = window.panelReads = [];
+      const planWrites = window.planWrites = [];
+      let storedPlan = null;
+      async function savePlan(input) {
+        planWrites.push(input);
+        if (!window.storePlanBeforeError) throw new Error('合成保存失败');
+        storedPlan = { handoffId: input.handoffId, status: 'active', steps: [] };
+        throw new Error('合成保存回执失联');
+      }
       const child = { id: 'assigned-child', goal: '合成子任务', execution: { status: 'pending' } };
       const card = { responsibleAgentId: 'executor', projectName: '合成项目' };
       const assigned = [];
@@ -23,6 +31,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       const adapter = {
         async getGoalWorkflow(id) {
           calls.push(['workflow', id]);
+          if (storedPlan?.handoffId === id) return storedPlan;
           if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
           if (id === 'child') return { handoffId: id, status: 'child', parentHandoffId: 'parent', steps: [] };
           if (id === 'parent') return { handoffId: id, status: 'active', steps: [] };
@@ -75,7 +84,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           'previewRecoveredReviewReworkActivation', 'activateRecoveredReviewRework', 'revokeRecoveredReviewRework'].map(name =>
           [name, async () => { throw new Error('unexpected rework mutation'); }])),
       };
-      window.openWorkflow = id => root.render(<GoalWorkflowPanel adapter={adapter} handoff={{ id, snapshot: { card } }} agents={[]}
+      window.openWorkflow = id => root.render(<GoalWorkflowPanel adapter={adapter} handoff={{ id, snapshot: { card } }} agents={[]} onAction={savePlan}
         handoffs={[child]} workspaceBindingVersions={{}} />);
     `, resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'), loader: 'jsx' },
     bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
@@ -85,6 +94,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
   try {
     const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
     await page.setContent('<!doctype html><div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.evaluate(() => window.openWorkflow('stale'));
@@ -109,9 +119,47 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     ]);
     await page.evaluate(() => window.openWorkflow('template-unavailable'));
     await page.getByText('模板建议暂不可用，可以手动填写计划。').waitFor();
-    await page.getByLabel('任务标题').fill('手工计划');
-    await page.getByLabel('验收标准', { exact: true }).fill('有可核对的成果');
-    expect(await page.getByRole('button', { name: '保存工作流计划' }).isEnabled()).toBe(true);
+    await page.setViewportSize({ width: 720, height: 540 });
+    const savePlan = page.getByRole('button', { name: '保存工作流计划' });
+    const acceptance = page.getByLabel('验收标准', { exact: true });
+    const files = page.getByLabel('必交文件（可选）', { exact: true });
+    const addStep = page.getByRole('button', { name: '添加步骤' });
+    await savePlan.press('Enter');
+    expect(await title.evaluate(el => el === document.activeElement)).toBe(true);
+    await title.fill('手工计划');
+    await acceptance.fill('验'.repeat(490));
+    await savePlan.press('Enter');
+    expect(await acceptance.evaluate(el => el === document.activeElement)).toBe(true);
+    await page.getByText('子任务目标超出 1 字，请缩短标题或验收标准。', { exact: true }).waitFor();
+    await acceptance.fill('验'.repeat(489));
+    expect(await acceptance.getAttribute('aria-invalid')).toBe('false');
+    await files.fill(Array.from({ length: 21 }, (_, index) => `out/${index}.md`).join('\n'));
+    await savePlan.press('Enter');
+    expect(await files.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await page.evaluate(() => window.planWrites.length)).toBe(0);
+    await files.fill('out/readme.md\nout/changes.md');
+    for (let index = 1; index < 12; index += 1) await addStep.press('Enter');
+    expect(await addStep.isEnabled()).toBe(false);
+    await page.getByText('已达到 12 步上限。', { exact: true }).waitFor();
+    const removeStep = page.getByRole('button', { name: '移除此步骤' });
+    while (await removeStep.count()) await removeStep.last().press('Enter');
+    await savePlan.press('Enter');
+    await page.getByRole('alert').filter({ hasText: '合成保存失败' }).waitFor();
+    expect(await files.inputValue()).toBe('out/readme.md\nout/changes.md');
+    const readPlan = page.getByRole('button', { name: '核对当前计划' });
+    await readPlan.press('Enter');
+    await savePlan.waitFor();
+    expect(await title.inputValue()).toBe('手工计划');
+    expect(await acceptance.inputValue()).toHaveLength(489);
+    await page.evaluate(() => { window.storePlanBeforeError = true; });
+    await savePlan.press('Enter');
+    await page.getByRole('alert').filter({ hasText: '合成保存回执失联' }).waitFor();
+    await readPlan.press('Enter');
+    await page.getByText('状态：进行中', { exact: true }).waitFor();
+    const writes = await page.evaluate(() => window.planWrites);
+    expect(writes).toHaveLength(2);
+    expect(writes.map(input => input.action)).toEqual(['plan', 'plan']);
+    expect(writes[1].steps[0].requiredFiles).toEqual(['out/readme.md', 'out/changes.md']);
 
     await page.evaluate(() => window.openWorkflow('control-stale'));
     await page.waitForFunction(() => typeof window.finishStaleControlRead === 'function');

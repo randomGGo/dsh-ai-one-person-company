@@ -2,7 +2,7 @@ import { verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs'
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
-import { goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
+import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
@@ -1036,7 +1036,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
         if (workflow?.status === 'child') throw new Error('goal-workflow-child-cannot-be-root');
         if (workflow) throw new Error('goal-workflow-already-planned');
         const source = input.steps ?? defaultSteps(binding.goal);
-        if (!Array.isArray(source) || source.length < 1 || source.length > 12) throw new Error('invalid-goal-workflow-steps');
+        if (!Array.isArray(source) || source.length < 1 || source.length > GOAL_WORKFLOW_MAX_STEPS) throw new Error('invalid-goal-workflow-steps');
         if (input.acceptanceMode !== undefined && input.acceptanceMode !== 'itemized') throw new Error('invalid-goal-workflow-acceptance-mode');
         let availableRoleGuides;
         const steps = source.map((step) => {
@@ -1045,7 +1045,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           const acceptance = text(step.acceptance, 1000, 'invalid-goal-workflow-acceptance');
           const executionKind = step.executionKind ?? 'local_text';
           if (!EXECUTION_KINDS.has(executionKind)) throw new Error('invalid-goal-workflow-execution-kind');
-          if (`分步：${title}。验收：${acceptance}`.length > 500) throw new Error('goal-workflow-step-exceeds-handoff-limit');
+          if (`分步：${title}。验收：${acceptance}`.length > GOAL_WORKFLOW_CHILD_GOAL_LIMIT) throw new Error('goal-workflow-step-exceeds-handoff-limit');
           const criteria = input.acceptanceMode === 'itemized' ? goalWorkflowAcceptanceLines(acceptance) : null;
           if (criteria && (!criteria.length || criteria.length > 20)) throw new Error('invalid-goal-workflow-acceptance-items');
           let acceptanceItems = buildAcceptanceItems(criteria, step.acceptanceScenarios);

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatLocalDateTime as formatDate } from '../shared/local-dates.mjs';
 import { completedResultForHandoff, executionStatusText, messageOf } from './actions.mjs';
 import { GoalWorkflowContinuationPanel } from './GoalWorkflowContinuationPanel.jsx';
@@ -11,16 +11,18 @@ import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { openWorkflowSourceHandoff } from './workspace-navigation.mjs';
-import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftRequiredFilesValid, goalWorkflowDraftScenario, goalWorkflowDraftScenariosValid,
-  goalWorkflowDraftWithRoleGuide, goalWorkflowPlanInput, goalWorkflowScenarioComplete, goalWorkflowStepDraft, goalWorkflowStepValidation, updateGoalWorkflowDraftAcceptance } from './goal-workflow-plan-draft.mjs';
-import { goalWorkflowAcceptanceLines, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
+import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
+  goalWorkflowPlanInput, goalWorkflowScenarioComplete, goalWorkflowStepDraft, goalWorkflowStepGoalLength, goalWorkflowStepValidation, updateGoalWorkflowDraftAcceptance } from './goal-workflow-plan-draft.mjs';
+import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines,
+  WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 
-function WorkflowScenarioDraft({ step, disabled, onChange }) {
+function WorkflowScenarioDraft({ step, disabled, onChange, errorId }) {
   const lines = goalWorkflowAcceptanceLines(step.acceptance);
   const criteria = [...new Set(lines)];
   const labels = { input: '输入或前置条件', action: '操作', expected: '预期可见结果' };
   return <>
     <label><input type="checkbox" disabled={disabled} checked={Boolean(step.scenariosEnabled)}
+      aria-invalid={Boolean(errorId)} aria-describedby={errorId}
       onChange={(event) => onChange({ scenariosEnabled: event.target.checked })} />填写逐项验收场景</label>
     {step.scenariosEnabled && <>
       <small>每行验收标准对应一个场景。可以用固定样例描述正常、空输入和无效输入等情况。</small>
@@ -80,6 +82,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
 
 export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff,
   onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
+  const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
   const [retryRevision, setRetryRevision] = useState(0);
   const [steps, setSteps] = useState([emptyGoalWorkflowStepDraft()]);
@@ -106,6 +109,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const assignedControlReadbackVersion = useRef(0);
   const sequence = useRef(0);
   const workflowRegion = useRef(null);
+  const planSubmitting = useRef(false);
   const scope = useMemo(() => ({ adapter, handoffId: handoff.id }),
     [adapter, handoff.id, handoff.execution?.sessionId, handoff.execution?.requestId, refreshToken, deliveryFocusRevision, retryRevision]);
   const currentRead = workflowRead?.scope === scope ? workflowRead : null;
@@ -187,6 +191,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
     setError('');
     try {
       const saved = await onAction({ handoffId: handoff.id, ...input });
+      if (input.action === 'plan' && !matchesTaskWorkflow(saved, handoff.id)) {
+        throw new Error('请先核对当前计划');
+      }
       if (input.action === 'accept-delivery' && matchesTaskWorkflow(saved, handoff.id)) {
         const attempt = saved.steps.find(item => item.id === input.stepId)?.attempts
           ?.find(item => item.attempt === input.attempt && item.resultDigest === input.resultDigest);
@@ -217,7 +224,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
         if (request === sequence.current) setArchiveRecovery({ handoffId: handoff.id, readFailed: input.action === 'read-archive' });
         return;
       }
-      setError(messageOf(reason));
+      if (request === sequence.current) setError(messageOf(reason));
     }
   };
   const refreshDelivery = async (stepId) => {
@@ -285,7 +292,22 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
     if (assignedControls) return runAssignedControl(() => adapter.revokeAssignedTaskControl({ controlId }), true);
   };
   const statusText = (status) => ({ active: '进行中', complete: '已完成', archived: '已归档', planned: '待派发', dispatched: '已派发', submitted: '待复核', accepted: '已验收', accept: '验收通过', rework: '待返工', passed: '通过', pending_verification: '待核验', check_failed: '检查失败' })[status] ?? status;
-  const childGoalLength = (step) => `分步：${step.title.trim()}。验收：${step.acceptance.trim()}`.length;
+  const stepIssues = !workflow ? steps.map(goalWorkflowStepValidation) : [];
+  const savePlan = async () => {
+    if (busy || planSubmitting.current) return;
+    if (stepIssues.some((issues) => Object.values(issues).some(Boolean))) {
+      const invalidField = workflowRegion.current?.querySelector('fieldset [aria-invalid="true"]');
+      invalidField?.focus({ preventScroll: true });
+      invalidField?.scrollIntoView({ block: 'center', inline: 'nearest' });
+      return;
+    }
+    planSubmitting.current = true;
+    try {
+      await act({ action: 'plan', acceptanceMode: 'itemized', steps: goalWorkflowPlanInput(steps) });
+    } finally {
+      planSubmitting.current = false;
+    }
+  };
   const executionKindLabel = (kind) => ({ local_text: '本机文本', archive_read: '读取档案', file_write: '写入文件', external_send: '外部发送', publish: '发布', terminal: '终端命令', spend: '资金操作', change_permissions: '修改权限', change_direction: '变更方向' })[kind] ?? kind;
   const hasStepInput = steps.some((step) => step.title.trim() || step.acceptance.trim() || step.requiredFilesText.trim());
   const archiveUnconfirmed = archiveRecovery?.handoffId === handoff.id && workflow?.status === 'complete';
@@ -294,29 +316,35 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流">
     <h4>目标工作流</h4>
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
-    {loading ? <p role="status">正在读取工作流…</p> : readError || (error && !workflow) ? <p role="alert">工作流读取失败：{readError || error}</p> : !workflow ? <>
+    {loading ? <p role="status">正在读取工作流…</p> : readError ? <div>
+      <p role="alert">工作流读取失败：{readError}</p>
+      <button className="button" type="button" disabled={busy} onClick={() => setRetryRevision((revision) => revision + 1)}>重新读取工作流</button>
+    </div> : !workflow ? <>
       <p>将目标拆分为可派发、可验收的子任务。保存计划不会启动任务。</p>
       {suggestionUnavailable && <p role="status">模板建议暂不可用，可以手动填写计划。</p>}
       {suggestion?.kind && <div className="workflow-suggestion"><p>已有{suggestion.kind === 'video' ? '视频制作' : '软件实现'}模板建议；载入后仍是未保存草稿。</p>{suggestion.agentIds?.length > 0 && <small>匹配的项目 Agent：{suggestion.agentIds.map((id) => agents.find((agent) => agent.id === id)?.name ?? id).join('、')}</small>}<button className="button" type="button" disabled={busy || hasStepInput} onClick={() => setSteps(suggestion.steps.map(goalWorkflowStepDraft))}>载入模板建议</button>{hasStepInput && <small>当前已输入内容保留；清空后才可载入模板。</small>}</div>}
       {steps.map((step, index) => <fieldset key={index}>
         <legend>步骤 {index + 1}</legend>
         {(() => {
-          const issues = goalWorkflowStepValidation(step);
-          const fieldId = (field) => `workflow-step-${index}-${field}`;
+          const issues = stepIssues[index];
+          const fieldId = (field) => `${planId}-step-${index}-${field}`;
+          const remaining = GOAL_WORKFLOW_CHILD_GOAL_LIMIT - goalWorkflowStepGoalLength(step);
           return <>
         <label>任务标题<input id={fieldId('title')} disabled={busy} maxLength={200} value={step.title}
-          aria-invalid={Boolean(issues.title)} aria-describedby={issues.title ? `${fieldId('title-help')} ${fieldId('title-error')}` : fieldId('title-help')}
+          aria-required="true" aria-invalid={Boolean(issues.title)} aria-describedby={issues.title ? `${fieldId('title-help')} ${fieldId('title-error')}` : fieldId('title-help')}
           onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, title: event.target.value } : item))}
           placeholder="例如：核对发布说明并交付两份文件" /></label>
         <small id={fieldId('title-help')}>{step.title.length}/200 字。</small>
         {issues.title && <p id={fieldId('title-error')} className="notice-error">{issues.title}</p>}
-        <label>验收标准<textarea id={fieldId('acceptance')} disabled={busy} maxLength={1000} rows={2} value={step.acceptance}
-          aria-invalid={Boolean(issues.acceptance || issues.acceptanceCount || issues.childGoalLength)}
+        <label><span id={fieldId('acceptance-label')}>验收标准</span><textarea id={fieldId('acceptance')} disabled={busy} maxLength={1000} rows={2} value={step.acceptance}
+          aria-labelledby={fieldId('acceptance-label')}
+          aria-required="true" aria-invalid={Boolean(issues.acceptance || issues.acceptanceCount || issues.childGoalLength)}
           aria-describedby={issues.acceptance || issues.acceptanceCount || issues.childGoalLength
             ? `${fieldId('acceptance-help')} ${fieldId('acceptance-error')}` : fieldId('acceptance-help')}
           onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? updateGoalWorkflowDraftAcceptance(item, event.target.value) : item))}
           placeholder={'例如：发布版本号与发布日期一致\n下载链接可打开'} /></label>
-        <small id={fieldId('acceptance-help')}>{step.acceptance.length}/1000 字 · {goalWorkflowAcceptanceLines(step.acceptance).length}/20 项；每行会作为一项验收标准。</small>
+        <small id={fieldId('acceptance-help')}>{goalWorkflowAcceptanceLines(step.acceptance).length}/20 项，每行一项。
+          {remaining >= 0 ? `标题与验收标准合计还可填写 ${remaining} 字。` : '子任务目标上限为 500 字。'}</small>
         {(issues.acceptance || issues.acceptanceCount || issues.childGoalLength) && <p id={fieldId('acceptance-error')} className="notice-error">
           {[issues.acceptance, issues.acceptanceCount, issues.childGoalLength].filter(Boolean).join(' ')}</p>}
         {suggestion?.roleGuides?.length > 0 && <details><summary>选择岗位验收要点</summary>
@@ -330,22 +358,30 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
             </details>;
           })}
         </details>}
-        <WorkflowScenarioDraft step={step} disabled={busy} onChange={(changes) => setSteps((old) => old.map((item, i) => i === index ? { ...item, ...changes } : item))} />
+        <WorkflowScenarioDraft step={step} disabled={busy} errorId={issues.scenarios ? fieldId('scenarios-error') : undefined}
+          onChange={(changes) => setSteps((old) => old.map((item, i) => i === index ? { ...item, ...changes } : item))} />
+        {issues.scenarios && <p id={fieldId('scenarios-error')} className="notice-error">{issues.scenarios}</p>}
         <label>执行类型<select disabled={busy} value={step.executionKind ?? 'local_text'} onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, executionKind: event.target.value } : item))}>{['local_text', 'archive_read', 'file_write', 'external_send', 'publish', 'terminal', 'spend', 'change_permissions', 'change_direction'].map((kind) => <option key={kind} value={kind}>{executionKindLabel(kind)}</option>)}</select></label>
-        <label>必交文件（可选）<textarea id={fieldId('files')} disabled={busy} maxLength={4819} rows={2} value={step.requiredFilesText}
+        <label><span id={fieldId('files-label')}>必交文件（可选）</span><textarea id={fieldId('files')} disabled={busy} maxLength={4819} rows={2} value={step.requiredFilesText}
+          aria-labelledby={fieldId('files-label')}
           aria-invalid={Boolean(issues.requiredFiles)} aria-describedby={issues.requiredFiles
             ? `${fieldId('files-help')} ${fieldId('files-error')}` : fieldId('files-help')}
           onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, requiredFilesText: event.target.value } : item))}
           placeholder={'每行一个相对路径，例如：\nrelease/README.md\nrelease/CHANGELOG.md'} /></label>
         <small id={fieldId('files-help')}>{goalWorkflowDraftRequiredFiles(step).length}/20 个路径。每行最多 240 字；保存计划只记录路径。手工派发有必交文件的分步时，需另行授权文件工具，并为执行者新建「工作区内修改」会话，为独立复核者新建同工作区的「仅可查看」会话。</small>
         {issues.requiredFiles && <p id={fieldId('files-error')} className="notice-error">{issues.requiredFiles}</p>}
-        <small className={issues.childGoalLength ? 'notice-error' : ''}>生成的子任务目标 {`分步：${step.title.trim()}。验收：${step.acceptance.trim()}`.length}/500 字；标题、验收标准和固定说明合计不得超过 500 字。</small>
-        {issues.scenarios && <p className="notice-error">{issues.scenarios}</p>}
           </>;
         })()}
         {steps.length > 1 && <button className="button" type="button" disabled={busy} onClick={() => setSteps((old) => old.filter((_, i) => i !== index))}>移除此步骤</button>}
       </fieldset>)}
-      <div className="button-row"><button className="button" type="button" disabled={busy} onClick={() => setSteps((old) => [...old, emptyGoalWorkflowStepDraft()])}>添加步骤</button><button className="button button-primary" type="button" disabled={busy || !steps.length || !goalWorkflowDraftRequiredFilesValid(steps) || steps.some((step) => !step.title.trim() || !step.acceptance.trim() || childGoalLength(step) > 500 || goalWorkflowAcceptanceLines(step.acceptance).length > 20 || !goalWorkflowDraftScenariosValid(step))} onClick={() => act({ action: 'plan', acceptanceMode: 'itemized', steps: goalWorkflowPlanInput(steps) })}>保存工作流计划</button></div>
+      {error && <p className="notice-error" role="alert">计划保存未确认。{error} 草稿已保留。</p>}
+      <div className="button-row">
+        <button className="button" type="button" disabled={busy || steps.length >= GOAL_WORKFLOW_MAX_STEPS}
+          onClick={() => setSteps((old) => old.length < GOAL_WORKFLOW_MAX_STEPS ? [...old, emptyGoalWorkflowStepDraft()] : old)}>添加步骤</button>
+        <button className="button button-primary" type="button" disabled={busy} onClick={savePlan}>保存工作流计划</button>
+        {error && <button className="button" type="button" disabled={busy} onClick={() => setRetryRevision((revision) => revision + 1)}>核对当前计划</button>}
+      </div>
+      {steps.length >= GOAL_WORKFLOW_MAX_STEPS && <small>已达到 {GOAL_WORKFLOW_MAX_STEPS} 步上限。</small>}
     </> : workflow.status === 'child' || workflow.parentHandoffId ? <p className="execution-isolation-note">这是工作流子任务，不能再创建嵌套工作流。{workflow.parentHandoffId ? ` 所属父任务：${workflow.parentHandoffId}` : ''}</p> : <>
       <p>状态：{statusText(workflow.status)}{workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}</p>
       {workflow.status === 'active' && handoff.execution?.status === 'completed' && <p className="execution-isolation-note">当前 CEO / 协调回合已结束，目标工作流仍在进行；子任务必须逐项完成并手动创建结果收集任务，不会因回合结束而自动标记目标完成。</p>}

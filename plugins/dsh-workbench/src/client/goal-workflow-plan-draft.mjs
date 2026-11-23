@@ -1,4 +1,4 @@
-import { goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
+import { GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 
 const MAX_REQUIRED_FILES = 20;
 const MAX_REQUIRED_FILE_PATH = 240;
@@ -45,11 +45,15 @@ export function updateGoalWorkflowDraftAcceptance(step, acceptance) {
   return { ...step, acceptance, acceptanceRoleGuides };
 }
 
+export function goalWorkflowStepGoalLength(step) {
+  return `分步：${step.title.trim()}。验收：${step.acceptance.trim()}`.length;
+}
+
 export function goalWorkflowDraftWithRoleGuide(step, guide) {
   const criterion = goalWorkflowRoleGuideCriterion(guide);
   const lines = goalWorkflowAcceptanceLines(step.acceptance);
   const acceptance = [step.acceptance.trim(), criterion].filter(Boolean).join('\n');
-  if (lines.includes(criterion) || lines.length >= 20 || `分步：${step.title.trim()}。验收：${acceptance}`.length > 500) return step;
+  if (lines.includes(criterion) || lines.length >= 20 || goalWorkflowStepGoalLength({ ...step, acceptance }) > GOAL_WORKFLOW_CHILD_GOAL_LIMIT) return step;
   if (!guide.roleKey) return { ...step, acceptance };
   return { ...step, acceptance, acceptanceRoleGuides: [...(step.acceptanceRoleGuides ?? []),
     { criterion, roleKey: guide.roleKey, version: guide.version }] };
@@ -69,24 +73,18 @@ export function goalWorkflowPlanInput(steps) {
   });
 }
 
-export function goalWorkflowDraftRequiredFilesValid(steps) {
-  return steps.every((step) => {
-    const requiredFiles = goalWorkflowDraftRequiredFiles(step);
-    return requiredFiles.length <= MAX_REQUIRED_FILES && requiredFiles.every((item) => item.length <= MAX_REQUIRED_FILE_PATH);
-  });
-}
-
 export function goalWorkflowStepValidation(step) {
   const title = step.title.trim();
   const acceptance = step.acceptance.trim();
   const requiredFiles = goalWorkflowDraftRequiredFiles(step);
-  const childGoalLength = `分步：${title}。验收：${acceptance}`.length;
+  const childGoalLength = goalWorkflowStepGoalLength(step);
   const overlongFile = requiredFiles.find((item) => item.length > MAX_REQUIRED_FILE_PATH);
   return {
     title: title ? '' : '请填写任务标题。',
     acceptance: acceptance ? '' : '请填写验收标准。',
     acceptanceCount: goalWorkflowAcceptanceLines(acceptance).length > 20 ? '验收标准最多 20 项，请合并或删除多余条目。' : '',
-    childGoalLength: childGoalLength > 500 ? `标题与验收标准合计 ${childGoalLength} 字，超过子任务目标 500 字上限；请缩短验收标准或标题。` : '',
+    childGoalLength: childGoalLength > GOAL_WORKFLOW_CHILD_GOAL_LIMIT
+      ? `子任务目标超出 ${childGoalLength - GOAL_WORKFLOW_CHILD_GOAL_LIMIT} 字，请缩短标题或验收标准。` : '',
     requiredFiles: requiredFiles.length > MAX_REQUIRED_FILES
       ? `当前有 ${requiredFiles.length} 个文件路径，最多 20 个；请删除多余行。`
       : overlongFile ? `路径“${overlongFile}”有 ${overlongFile.length} 字，最多 240 字；请缩短此行。` : '',
