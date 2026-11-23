@@ -17,11 +17,13 @@ it('keeps Settings navigation visible and restores the active panel scroll witho
         const rememberedSection = useRef('archive');
         const [show, setShow] = useState(true);
         const [maxConcurrent, setMaxConcurrent] = useState(1);
+        const [executionLimitDraft, setExecutionLimitDraft] = useState(null);
         window.fixtureSaves ??= [];
         const [archiveRequest, setArchiveRequest] = useState(null);
         return <><button onClick={() => { setArchiveRequest(null); setShow(old => !old); }}>切换主页面</button>
           <button onClick={() => { setArchiveRequest({ key: 1, openSettings: true }); setShow(true); }}>从其他页面打开档案</button>
-          {show && <AiWorkspacePage adapter={{setExecutionConcurrency: () => {}}} executionSettings={{maxConcurrent}}
+          <button onClick={() => setMaxConcurrent(3)}>合成外部设置变更</button>
+          {show && <AiWorkspacePage adapter={{setExecutionConcurrency: () => {}}} executionSettings={{maxConcurrent}} executionLimitDraft={executionLimitDraft} onExecutionLimitDraftChange={setExecutionLimitDraft}
             onSetExecutionConcurrency={next => { window.fixtureSaves.push(next); setMaxConcurrent(next); }}
             rememberedSection={rememberedSection} archiveOpenRequest={archiveRequest} preview />}</>;
       }
@@ -79,5 +81,14 @@ it('keeps Settings navigation visible and restores the active panel scroll witho
     await mainTab.click();
     await page.getByRole('button', { name: '从其他页面打开档案' }).click();
     expect(await nav.getByRole('button', { name: /协作档案/ }).getAttribute('aria-pressed')).toBe('true');
+    await schedule.press('Enter');
+    await limit.fill('4');
+    await page.getByRole('button', { name: '切换主页面' }).click();
+    await page.getByRole('button', { name: '合成外部设置变更' }).click();
+    await page.getByRole('button', { name: '切换主页面' }).click();
+    expect(await limit.inputValue()).toBe('4');
+    await page.getByText('当前已保存：3 个。新上限尚未保存，只保留在当前工作台。').waitFor();
+    expect(await page.evaluate(() => window.fixtureSaves)).toEqual([2]);
+
   } finally { await browser.close(); }
 }, 20_000);

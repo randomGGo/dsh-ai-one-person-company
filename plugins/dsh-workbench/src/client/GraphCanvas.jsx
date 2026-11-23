@@ -269,7 +269,14 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
   const anchorAtCenter = () => ({ x: viewport.width / 2, y: viewport.height / 2 });
   const zoom = (factor) => { clearHover(); commitView(zoomGraphView(viewRef.current, factor, anchorAtCenter())); };
   const resetZoom = () => { clearHover(); commitView(resetGraphZoom(viewRef.current, layout, viewport)); };
-  const fit = () => { clearHover(); commitView(fitGraphView(viewRef.current, layout, viewport)); };
+  const fit = () => {
+    clearHover();
+    const stage = stageRef.current;
+    // A browser resize can precede the observer callback by one frame.
+    const fitViewport = stage?.clientWidth > 0 && stage.clientHeight > 0
+      ? { width: stage.clientWidth, height: stage.clientHeight } : viewport;
+    commitView(fitGraphView(viewRef.current, layout, fitViewport));
+  };
   const resetLayout = () => { clearHover(); commitView(resetGraphView(layout, viewport)); };
 
   const beginPan = (event) => {

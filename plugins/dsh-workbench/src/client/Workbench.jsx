@@ -169,6 +169,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
   const acceptanceDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
+  const [scheduleDraft, setScheduleDraft] = useState(null);
   const hasOverviewHandoffs = Array.isArray(workspace.overviewHandoffs);
   const hasPartialWorkspace = hasOverviewHandoffs || workspace.detailCardId !== undefined;
   const overviewHandoffs = workspace.overviewHandoffs ?? workspace.handoffs;
@@ -759,6 +760,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const updateExecutionConcurrency = (maxConcurrent) => run(async () => {
     const settings = await adapter.setExecutionConcurrency({ maxConcurrent });
+    if (settings?.maxConcurrent !== maxConcurrent) throw new Error('暂未读回相同的调度上限，草稿仍保留。');
+    setScheduleDraft(draft => draft?.adapter === adapter && Number(draft.value) === maxConcurrent ? null : draft);
     setWorkspace((old) => ({ ...old, executionSettings: settings }));
   }, '后续任务调度并发已更新；运行中任务未中断');
 
@@ -2431,7 +2434,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onGetAgentProfileVersion={typeof adapter.getAgentProfileVersion === 'function' && (preview || workspace.companyRolesCapability === true) ? getAgentProfileVersion : undefined}
       />}
       {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection}
-        adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId) => {
+        adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
+        executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}
+        onExecutionLimitDraftChange={value => setScheduleDraft(value === null ? null : { adapter, value })} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId) => {
           archiveBindingSequence.current += 1;
           setWorkspace((old) => ({ ...old, archiveBindingId: bindingId ?? null }));
         }} onArchiveCardsSynced={reloadAfterArchiveSync} canSyncArchiveCards={!hasUnsavedDraft} archiveOpenRequest={archiveOpenRequest} onArchiveOpenRequestHandled={archiveOpenRequestHandled} onArchivePathDirtyChange={setArchivePathDirty} onArchivePassageSaved={() => setArchivePassageRevision((revision) => revision + 1)} cards={workspace.cards}

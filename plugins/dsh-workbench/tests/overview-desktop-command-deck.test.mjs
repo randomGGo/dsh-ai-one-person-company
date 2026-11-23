@@ -55,14 +55,14 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       expect(nameFont.css).toBeGreaterThanOrEqual(20);
       expect(nameFont.zoom).toBeGreaterThan(0);
       await camera.getByRole('button', { name: '适配画布' }).press('Enter');
-      const clipped = await page.locator('.graph-stage').evaluate(el => {
+      await expect.poll(() => page.locator('.graph-stage').evaluate(el => {
         const stage = el.getBoundingClientRect();
         return [...el.querySelectorAll('article[data-graph-node-type]')].filter(node => {
           const r = node.getBoundingClientRect();
           return r.left < stage.left - 1 || r.top < stage.top - 1 || r.right > stage.right + 1 || r.bottom > stage.bottom + 1;
-        }).length;
-      });
-      expect(clipped).toBe(0);
+        }).map(node => ({id:node.dataset.graphNodeId,stage:stage.toJSON(),node:node.getBoundingClientRect().toJSON(),
+          client: [el.clientWidth,el.clientHeight],scroll:[el.scrollLeft,el.scrollTop],zoom:el.querySelector('.graph-world').style.transform}));
+      })).toEqual([]);
       await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
       const arrowDeltas = await page.locator('.workspace-card-main').evaluateAll(nodes => nodes.map(el =>
         Math.abs(el.querySelector('.workspace-card-open-label').getBoundingClientRect().top - el.getBoundingClientRect().top)));
