@@ -577,6 +577,7 @@ it('records Owner acceptance for the exact previewed files, including a register
       handoffId: f.root.id, stepId: f.stepId, attempt: 1,
     })]);
     expect(peer('owner').getWorkspaceData({ bridge: true }).pendingDeliveryAcceptances).toBeUndefined();
+    expect(peer('owner').getWorkspaceData({ bridge: true }).completedWorkflowDeliverySummaries).toBeUndefined();
     const rebind = async () => {
       const preview = await call('previewTaskWorkspaceBinding', { handoffId: source, workspaceRoot: f.workspace, declaredScope: [summary, report] });
       return call('bindTaskWorkspace', preview.input);
@@ -614,6 +615,11 @@ it('records Owner acceptance for the exact previewed files, including a register
     fs.writeFileSync(absoluteReport, body);
     const receipt = (await accept(newestEvidence)).steps[0].attempts[0].deliveryAcceptance;
     expect((await peer('owner').getWorkspace()).pendingDeliveryAcceptances).toEqual([]);
+    const overview = (await owner.invokeProductAction({ method: 'getWorkspaceOverview', args: [] })).value;
+    const scope = (await owner.invokeProductAction({ method: 'getWorkspaceDetail', args: [f.root.cardId] })).value;
+    const receiptOverview = [{ handoffId: f.root.id, acceptedSteps: 1, totalSteps: 1, attempt: 1, acceptedAt: receipt.acceptedAt }];
+    expect(overview.completedWorkflowDeliverySummaries).toEqual(receiptOverview);
+    expect(scope.completedWorkflowDeliverySummaries).toEqual(receiptOverview);
     expect(receipt).toMatchObject({ resultDigest: versions.resultDigest, fileEvidence: newestEvidence });
     expect((await accept(newestEvidence)).steps[0].attempts[0].deliveryAcceptance).toEqual(receipt);
     await expect(accept(newestEvidence, 'Different note')).rejects.toThrow('goal-workflow-delivery-acceptance-already-recorded');

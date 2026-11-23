@@ -1735,7 +1735,7 @@ function reviewActorLabel(actor, preview = false) {
 
 const EMPTY_TODO_RECORDS = [];
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const updateSearch = onSearchStateChange ?? setLocalSearchState;
@@ -1757,8 +1757,10 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         if (!prior || (decision.updatedAt ?? '') > (prior.updatedAt ?? '')) decisionByTask.set(id, decision);
       }
     }
-    const reviewByTask = new Map(reviewRequests.filter(request => request.status === 'pending_review' && request.resultBinding !== 'stale')
-      .map(request => [request.handoffId, request]));
+    const reviewByTask = new Map();
+    for (const request of reviewRequests) {
+      if (request.resultBinding !== 'stale' && !reviewByTask.has(request.handoffId)) reviewByTask.set(request.handoffId, request);
+    }
     for (const request of pendingUserDecisions) reviewByTask.set(request.handoffId, request);
     const proposalByTask = new Map(osActionProposals.map(proposal => [proposal.childHandoffId, proposal]));
     const authorizationByTask = new Map(nativeTextAuthorizations.map(authorization => [authorization.handoffId, authorization]));
@@ -1781,11 +1783,12 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     const activityById = new Map(handoffs.map(item => [item.id, describeTodoActivity(item, {
       decision: decisionByTask.get(item.id), review: reviewByTask.get(item.id), proposal: proposalByTask.get(item.id),
       permission: permissionByTask.get(item.id), authorization: authorizationByTask.get(item.id), deliveries: deliveryByTask.get(item.id), completedWorkflowIds,
+      completedDelivery: completedDeliveryByTask?.get(item.id),
     })]));
     const waitingCount = [...activityById.values()].filter(activity => activity.waiting).length;
     return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
       activeCount, failedCount, queuedCount, activityById, waitingCount };
-  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds]);
+  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask]);
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const recentCount = Math.min(8, handoffs.length);
   const allTasksControl = useRef(null);
@@ -2005,7 +2008,8 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const titleId = `${listId}-${index}-title`;
     const statusId = `${listId}-${index}-status`;
     const nextId = `${listId}-${index}-next`;
-    const descriptionId = activity?.next ? `${statusId} ${nextId}` : statusId;
+    const acceptanceId = `${listId}-${index}-acceptance`;
+    const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.next && nextId].filter(Boolean).join(' ');
     const viewLabel = exactTask ? '打开任务' : result ? '查看结果' : '查看任务';
     const viewTask = <button className="button" disabled={busy} type="button" onClick={() => {
       if (!exactTask && result && activityById) onView(item, { openDeliverables: true });
@@ -2015,6 +2019,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
         {result?.summary && <small>结果：{result.summary}</small>}
+        {activity?.acceptanceLabel && <small id={acceptanceId}>验收 · {activity.acceptanceLabel}</small>}
         {failure && !activity?.reason && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.reason || (activityById ? '可在任务详情查看故障记录。' : failure.error) || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
         {activity?.reason && <small>{activity.reason}</small>}
         {activity?.responsible && <small>接下来由 {activity.responsible} 处理</small>}

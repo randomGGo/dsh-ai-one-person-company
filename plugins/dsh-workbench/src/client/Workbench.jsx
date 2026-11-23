@@ -32,7 +32,7 @@ import { TaskDiagnosticsPanel } from './TaskDiagnosticsPanel.jsx';
 import { TaskMemoryManifest } from './TaskMemoryManifest.jsx';
 import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
 import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
-import { pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
+import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
 import { matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
 import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
@@ -231,6 +231,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const todoHandoffs = useMemo(() => hasOverviewHandoffs && workspace.handoffs.length
     ? mergeHandoffLists(overviewHandoffs, workspace.handoffs) : overviewHandoffs, [hasOverviewHandoffs, overviewHandoffs, workspace.handoffs]);
   const completedWorkflowIds = useMemo(() => new Set(workspace.completedWorkflowHandoffIds), [workspace.completedWorkflowHandoffIds]);
+  const completedDeliveryByTask = useMemo(() => new Map(workspace.completedWorkflowDeliverySummaries?.map(item => [item.handoffId, item])),
+    [workspace.completedWorkflowDeliverySummaries]);
   const pendingDeliveryIds = useMemo(() => new Set(workspace.pendingDeliveryAcceptances?.map(item => item.handoffId)), [workspace.pendingDeliveryAcceptances]);
   const statusForTask = useCallback(handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds), [completedWorkflowIds, pendingDeliveryIds]);
   const relatedHandoffs = workspace.detailCardId !== undefined ? todoHandoffs : workspace.handoffs;
@@ -1658,12 +1660,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const syncWorkflowTodo = useCallback((workflow) => {
     const current = pendingWorkflowDeliveryAcceptances(workflow);
+    const receipt = completedWorkflowDeliverySummary(workflow);
     setWorkspace(old => {
       if (!Array.isArray(old.pendingDeliveryAcceptances)) return old;
       const completed = old.completedWorkflowHandoffIds?.filter(id => id !== workflow.handoffId);
       if (completed && ['complete', 'archived'].includes(workflow.status)) completed.push(workflow.handoffId);
+      const summaries = (old.completedWorkflowDeliverySummaries ?? []).filter(item => item.handoffId !== workflow.handoffId);
+      if (receipt) summaries.push(receipt);
       return {
         ...old, pendingDeliveryAcceptances: [...current, ...old.pendingDeliveryAcceptances.filter(item => item.handoffId !== workflow.handoffId)],
+        completedWorkflowDeliverySummaries: summaries,
         ...(completed ? { completedWorkflowHandoffIds: completed } : {}),
       };
     });
@@ -2498,15 +2504,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const workflowProgressFor = (handoff) => {
     const deliveries = (workspace.pendingDeliveryAcceptances ?? []).filter((delivery) => delivery.handoffId === handoff.id);
     const workflowRoot = deliveries.length > 0 || completedWorkflowIds.has(handoff.id);
-    const activity = isIdleWorkflowRoot(handoff, workflowRoot) ? describeTodoActivity(handoff, { deliveries, completedWorkflowIds }) : null;
-    return { deliveries, activity };
+    const completedDelivery = completedDeliveryByTask.get(handoff.id);
+    const activity = isIdleWorkflowRoot(handoff, workflowRoot) ? describeTodoActivity(handoff, { deliveries, completedWorkflowIds, completedDelivery }) : null;
+    return { deliveries, activity, completedDelivery };
   };
   const selectedWorkflow = selectedTask ? workflowProgressFor(selectedTask) : null;
   const archivedWorkflow = archivedTodoDetail ? workflowProgressFor(archivedHandoff) : null;
   const selectedTaskStatus = selectedTask && (selectedWorkflow.activity?.label ?? executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask));
   const selectedAuthorization = (workspace.nativeTextAuthorizations ?? []).find(grant => grant.handoffId === selectedTask?.id);
   const selectedTaskActivity = selectedTask ? describeTodoActivity(selectedTask, { decision: selectedTaskDecision, review: selectedTaskReview,
-    proposal: osActionProposalFor(selectedTask), authorization: selectedAuthorization, deliveries: selectedWorkflow.deliveries, completedWorkflowIds }) : null;
+    proposal: osActionProposalFor(selectedTask), authorization: selectedAuthorization, deliveries: selectedWorkflow.deliveries,
+    completedWorkflowIds, completedDelivery: selectedWorkflow.completedDelivery }) : null;
   const selectedTaskPhase = selectedTask?.execution?.status;
   const canSetDeliveryPlan = selectedTaskWorkflowAvailable && selectedTaskPhase === 'pending' && !selectedWorkflow?.activity;
   const selectedTaskStartUnconfirmed = selectedTaskPhase === 'pending' && unconfirmedNativeStarts.has(selectedTask.id);
@@ -2522,7 +2530,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && (selectedQuestion || ['expired', 'revoked', 'exhausted'].includes(nativeTextAuthorizationStatus(selectedAuthorization)));
   const selectedTaskHandler = selectedTaskActivity?.responsible;
   const selectedTaskReviewPending = Boolean(selectedTaskReview && ['pending_review', 'pending_user'].includes(selectedTaskReview.status));
-  const selectedTaskReviewSummary = selectedTaskReview && !selectedTaskReviewPending
+  const selectedTaskReviewSummary = selectedWorkflow?.completedDelivery && selectedTaskActivity?.acceptanceLabel
+    ? selectedTaskActivity.acceptanceLabel : selectedTaskReview && !selectedTaskReviewPending
     ? (taskReviewLabels[selectedTaskReview.status] ?? '验收状态待核对')
     : selectedTaskPhase === 'completed' && !selectedQuestion && !selectedTaskReview && !selectedWorkflow?.activity
       ? (workspace.reviewRequests ?? []).some(request => request.handoffId === selectedTask.id)
@@ -2732,7 +2741,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
         if (!composerOpen) {
           if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
           if (!goal.trim() && !temporaryAssignmentDirty) {

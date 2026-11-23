@@ -153,10 +153,10 @@ export function workflowDecisionAppliesToTask(decision, handoff) {
   return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
 }
 
-export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds } = {}) {
+export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery } = {}) {
   const execution = handoff.execution ?? {};
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
-    permission?.createdAt, ...deliveries.map(item => item.reviewedAt), execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
+    permission?.createdAt, ...deliveries.map(item => item.reviewedAt), completedDelivery?.acceptedAt, execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
     execution.startedAt, execution.queue?.requestedAt, handoff.createdAt];
   let recentAt = null;
   let recentTime = -Infinity;
@@ -168,13 +168,17 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
       recentAt = value;
     }
   }
-  const location = proposal ? '本机动作' : execution.sessionKind === 'local-text' ? '本机文本会话'
+  const location = completedDelivery?.acceptedAt && recentAt === completedDelivery.acceptedAt ? '终验回执'
+    : proposal ? '本机动作' : execution.sessionKind === 'local-text' ? '本机文本会话'
     : execution.sessionKind === 'archive-summary' ? '本机档案摘要会话'
       : (execution.modelSelection || execution.hasModelSelection === true) && execution.sessionId ? '本机 DSH 会话' : '执行位置未记录';
   const context = { recentAt, location };
   const describe = ([label, next, defaultResponsible], { reason = null, waiting = true, nextAction, responsible = defaultResponsible } = {}) =>
     ({ ...context, label, reason, next, responsible, waiting, nextAction });
   const taskAction = (label) => ({ handoffId: handoff.id, label });
+  const acceptanceLabel = completedDelivery && (completedDelivery.attempt
+    ? `已接受第 ${completedDelivery.attempt} 轮`
+    : `已终验 ${completedDelivery.acceptedSteps}/${completedDelivery.totalSteps} 个步骤`);
 
   if (decision) {
     const waitState = decision.controlledWaitSourceValid === true ? 'controlled-wait'
@@ -201,13 +205,17 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
     return canShowWorkflowAcceptance(handoff) ? { ...activity, displayStatus: 'awaiting_acceptance' } : activity;
   }
   if (isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id))) {
-    return { ...context, label: '工作流已完成', next: '查看交付与终验回执', displayStatus: 'completed' };
+    return { ...context, label: '工作流已完成', next: '查看交付与终验回执', displayStatus: 'completed', acceptanceLabel };
   }
   if (!proposal && permission?.status === 'recorded_unverified' && !permission.grant && execution.status === 'pending' && !execution.queue) {
     return describe(['待核对执行权限', '查看已记录的范围，再决定是否批准', '你'], { nextAction: taskAction('查看权限范围') });
   }
   if (execution.slotPark?.status === 'parked') return describe(['等待档案治理', '核对治理状态和原任务结果'],
     { nextAction: taskAction('查看治理记录') });
+  if (execution.status === 'completed' && handoff.snapshot?.purpose !== 'query') {
+    return { ...context, acceptanceLabel: acceptanceLabel ?? ({ accepted: '已记录接受', rejected: '已记录驳回' })[review?.status]
+      ?? '当前成果尚未记录验收' };
+  }
   if (execution.status === 'pending') {
     const authorizationIssue = { expired: '执行授权已过期。', exhausted: '授权的模型请求次数已用完。', revoked: '执行授权已撤回。' }
       [nativeTextAuthorizationStatus(authorization)];

@@ -642,6 +642,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await delivery.getByRole('button', { name: '接受此版本' }).click();
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
     expect(await progress.getByRole('status').innerText()).toBe('工作流已完成');
+    await progress.getByText('验收 · 已接受第 3 轮', { exact: true }).waitFor();
     expect(await progress.innerText()).toContain('查看交付与终验回执');
     expect(await page.locator('.current-task-record > summary').innerText()).toBe('任务记录与设置');
     expect(await page.locator('.current-task-record .task-current-summary').count()).toBe(0);
@@ -652,6 +653,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const todo = page.getByRole('region', { name: '任务筛选结果' });
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await todo.locator('.todo-completed .workspace-task-row.is-completed').getByText('工作流已完成', { exact: true }).waitFor();
+    await todo.locator('.todo-completed .workspace-task-row.is-completed').getByText('验收 · 已接受第 3 轮', { exact: true }).waitFor();
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /需要你处理/ }).click();
     expect(await todo.getByText('合成交付任务', { exact: true }).count()).toBe(0);
     expect(await page.evaluate(() => window.fixture)).toEqual({ reads: 1, accepted: {

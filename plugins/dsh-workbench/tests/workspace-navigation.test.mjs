@@ -238,6 +238,14 @@ describe('workspace navigation data views', () => {
     expect(todoCount([handoff], completedWorkflowIds)).toBe(0);
     expect(todoBadgeCount([handoff], [], [], [], completedWorkflowIds)).toBe(0);
     expect(describeTodoActivity(handoff, { completedWorkflowIds })).toMatchObject({ label: '工作流已完成', displayStatus: 'completed' });
+    const acceptedAt = '2026-11-21T00:00:00.000Z';
+    const completedDelivery = { handoffId: handoff.id, attempt: 2, acceptedSteps: 1, totalSteps: 1, acceptedAt };
+    expect(describeTodoActivity(handoff, { completedWorkflowIds, completedDelivery })).toMatchObject({
+      label: '工作流已完成', acceptanceLabel: '已接受第 2 轮', recentAt: acceptedAt, location: '终验回执',
+    });
+    expect(describeTodoActivity(handoff, { completedWorkflowIds,
+      completedDelivery: { ...completedDelivery, attempt: null, totalSteps: 2 },
+    }).acceptanceLabel).toBe('已终验 1/2 个步骤');
     const starting = { ...handoff, execution: { status: 'pending', promptIntentAt: Date.now() } };
     expect(todoCount([starting], completedWorkflowIds)).toBe(1);
     expect(describeTodoActivity(starting, { completedWorkflowIds }).label).toBe('待启动');
@@ -249,6 +257,16 @@ describe('workspace navigation data views', () => {
     const deliveries = [delivery, { ...delivery, stepId: 'report', stepTitle: '确认运行报告' }];
     expect(describeTodoActivity(handoff, { deliveries })).toMatchObject({ reason: '2 个步骤待终验', nextAction: { deliveries } });
     expect(todoBadgeCount([handoff], [], [], deliveries, completedWorkflowIds)).toBe(1);
+    expect(describeTodoActivity(handoff, { completedWorkflowIds, completedDelivery, deliveries }).acceptanceLabel).toBeUndefined();
+  });
+
+  it('shows the current review state separately from execution completion', () => {
+    const task = { id: 'completed', execution: { status: 'completed' } };
+    expect(describeTodoActivity(task).acceptanceLabel).toBe('当前成果尚未记录验收');
+    expect(describeTodoActivity(task, { review: { status: 'accepted' } }).acceptanceLabel).toBe('已记录接受');
+    expect(describeTodoActivity(task, { review: { status: 'pending_review' } }).label).toBe('待独立复核');
+    expect(describeTodoActivity(task, { review: { status: 'pending_user' } }).label).toBe('待用户决定');
+    expect(describeTodoActivity({ ...task, snapshot: { purpose: 'query' } }).acceptanceLabel).toBeUndefined();
   });
 
   it('uses the latest valid activity time and keeps the first source when times match', () => {

@@ -727,6 +727,19 @@ describe('goal workflow lifecycle', () => {
     expect(rowsRead).toHaveLength(4);
     expect(rowsRead).not.toContain(settled);
     expect(service.get(settled).steps[0].attempts.at(-1).deliveryAcceptance).toEqual(receipt);
+
+    const archived = seed(9, [withReceipt(receipt)], { status: 'archived' });
+    seed(10, [withReceipt(receipt)], { staleBinding: true });
+    seed(11, [withReceipt({ ...receipt, resultDigest: 'f'.repeat(64) })]);
+    seed(12, [withReceipt({ ...receipt, acceptedAt: 'unknown' })]);
+    seed(13, [withReceipt(true)]);
+    seed(14, [{ ...withReceipt(receipt), result: { summary: '另一个结果' } }]);
+    expect(service.listCompletedDeliverySummaries(store.listHandoffs())).toEqual(expect.arrayContaining([
+      { handoffId: mixed, acceptedSteps: 1, totalSteps: 2, attempt: null, acceptedAt: review.reviewedAt },
+      { handoffId: settled, acceptedSteps: 1, totalSteps: 1, attempt: 2, acceptedAt: review.reviewedAt },
+      { handoffId: archived, acceptedSteps: 1, totalSteps: 1, attempt: 2, acceptedAt: review.reviewedAt },
+    ]));
+    expect(service.listCompletedDeliverySummaries(store.listHandoffs())).toHaveLength(3);
   });
 
 
