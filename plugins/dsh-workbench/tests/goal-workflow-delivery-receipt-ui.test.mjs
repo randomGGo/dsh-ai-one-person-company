@@ -477,6 +477,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await page.evaluate(() => window.fixture.archives)).toEqual([]);
     await page.getByRole('button', { name: '查看终验：核对交付', exact: true }).click();
     expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement)).toBe(true);
+    await delivery.getByRole('button', { name: '前往终验确认' }).click();
+    expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement && element.parentElement.open)).toBe(true);
+    expect(await page.evaluate(() => window.fixture.accepted)).toBeNull();
     await delivery.getByLabel('交付小结（可选）').fill('保留本轮回执');
     await delivery.getByRole('button', { name: '接受此版本' }).click();
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });

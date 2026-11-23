@@ -2316,6 +2316,27 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
       {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerFixedCard(false); setComposerOpen(true); if (composerOpen) composerRef.current?.querySelector('textarea')?.focus(); }}
+        composerOpen={composerOpen}
+        primaryComposer={<>
+        <details className="todo-handoff-fold todo-primary-composer" id="todo-primary-composer" hidden={!composerOpen} ref={composerRef} open={composerOpen} onToggle={(event) => setComposerOpen(event.currentTarget.open)}>
+          <summary>交办表单</summary>
+          <HandoffComposer cards={workspace.cards} agents={workspace.agents} selectedCardId={composerCardId} fixedCard={composerFixedCard} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
+            directQuestionAgentId={directQuestionAgentId} onDirectQuestionAgentChange={setDirectQuestionAgentId}
+            temporaryAgentId={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.agentId : ''}
+            temporaryReason={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.reason : ''}
+            queryReceipt={workspace.handoffs.find((item) => item.id === selectedHandoffId && item.snapshot?.purpose === 'query' && item.cardId === composerCardId) ? (() => {
+              const queryHandoff = workspace.handoffs.find((item) => item.id === selectedHandoffId && item.snapshot?.purpose === 'query' && item.cardId === composerCardId);
+              return { goal: queryHandoff.goal, status: executionStatusText(queryHandoff.execution?.status ?? 'pending', queryHandoff),
+                summary: completedResultForHandoff(queryHandoff)?.summary ?? null };
+            })() : null}
+            onTemporaryChange={(value) => changeTemporaryAssignment(composerCardId, value)} onSubmit={() => createHandoff(composerCardId)}
+            onDirectQuery={!preview && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorizationPreview === 'function' && typeof adapter.issueNativeTextAuthorization === 'function'
+              ? () => createDirectQuery(composerCardId) : undefined}
+            onDirectQuestion={!preview && !composerCardId && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorizationPreview === 'function' && typeof adapter.issueNativeTextAuthorization === 'function'
+              ? createDirectQuestion : undefined}
+            onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={(card) => openCardSettings(card, { assignmentOnly: true })} onCancelDraft={cancelHandoffDraft} />
+        </details>
+        </>}
         previewArchiveSummary={workspace.previewArchiveSummary} previewArchiveSummaryCapability={workspace.previewArchiveSummaryCapability}
         onRunArchiveSummary={adapter.persistentPreview === true ? runArchiveSummarySample : undefined} onRefreshArchiveSummary={adapter.persistentPreview === true ? refreshArchiveSummarySample : undefined}
         modelTrialDisclosure={useScopedModelTrial ? { ...modelTrialRead, loaded: modelTrialWorkspace !== null, onToggle: toggleModelTrial } : undefined}
@@ -2343,24 +2364,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {item.execution?.status === 'completed' && <button className="button" type="button" disabled={todoBusy} onClick={() => viewHandoff(item)}>查看结果</button>}
           </div>)}
         </section>}
-        <details className="todo-handoff-fold" ref={composerRef} open={composerOpen} onToggle={(event) => setComposerOpen(event.currentTarget.open)}>
-          <summary>新建交办</summary>
-          <HandoffComposer cards={workspace.cards} agents={workspace.agents} selectedCardId={composerCardId} fixedCard={composerFixedCard} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
-            directQuestionAgentId={directQuestionAgentId} onDirectQuestionAgentChange={setDirectQuestionAgentId}
-            temporaryAgentId={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.agentId : ''}
-            temporaryReason={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.reason : ''}
-            queryReceipt={workspace.handoffs.find((item) => item.id === selectedHandoffId && item.snapshot?.purpose === 'query' && item.cardId === composerCardId) ? (() => {
-              const queryHandoff = workspace.handoffs.find((item) => item.id === selectedHandoffId && item.snapshot?.purpose === 'query' && item.cardId === composerCardId);
-              return { goal: queryHandoff.goal, status: executionStatusText(queryHandoff.execution?.status ?? 'pending', queryHandoff),
-                summary: completedResultForHandoff(queryHandoff)?.summary ?? null };
-            })() : null}
-            onTemporaryChange={(value) => changeTemporaryAssignment(composerCardId, value)} onSubmit={() => createHandoff(composerCardId)}
-            onDirectQuery={!preview && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorizationPreview === 'function' && typeof adapter.issueNativeTextAuthorization === 'function'
-              ? () => createDirectQuery(composerCardId) : undefined}
-            onDirectQuestion={!preview && !composerCardId && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorizationPreview === 'function' && typeof adapter.issueNativeTextAuthorization === 'function'
-              ? createDirectQuestion : undefined}
-            onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={(card) => openCardSettings(card, { assignmentOnly: true })} onCancelDraft={cancelHandoffDraft} />
-        </details>
         {workspace.douyinObservationCapability === true && (preview ? adapter.persistentPreview === true : true) && <details className="todo-handoff-fold douyin-observation-fold"><summary>抖音数据观察</summary><DouyinObservationPanel adapter={adapter} cards={workspace.cards} refreshToken={douyinRefreshNonce}
           onViewLinkedHandoff={viewDouyinHandoff} onCreateHandoffDraft={(draft) => {
           if (hasUnsavedDraft) throw new Error('请先保存或放弃其他草稿，再从抖音观察草稿创建交办');

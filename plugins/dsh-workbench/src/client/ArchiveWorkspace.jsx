@@ -458,12 +458,6 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     {syncMessage && <p className="notice notice-success" role="status">{syncMessage}</p>}
     {syncError && <p className="notice notice-error" role="alert">卡片匹配失败：{syncError}</p>}
     {syncRefreshError && <p className="notice notice-error" role="alert">{syncRefreshError}</p>}
-    {location?.identityValid && typeof adapter.getSemanticSearchStatus === 'function' && <OfflineSemanticSearchPanel key={location.bindingId} adapter={adapter} selectedPath={selected?.relativePath} onOpen={(hit) => openSource({ relativePath: hit.relativePath, passage: hit.passage, expectedBindingId: hit.bindingId, key: openRequestKeyRef.current })} onDraftDirtyChange={setSemanticDraftDirty} />}
-    {typeof adapter.getImportedDocumentLibrary === 'function' && <details className="archive-import-panel" aria-label="本机资料导入" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) setImportLibraryOpened(true); }}>
-      <summary><span>本机资料库</span><small>导入、预览与检索</small></summary>
-      {importLibraryOpened && <LocalDocumentLibraryPanel adapter={adapter} onDraftDirtyChange={setImportDraftDirty} />}
-    </details>}
-
     {!location && loadingEntries && <p className="archive-loading" role="status">正在读取档案设置…</p>}
     {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root}>
       <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
@@ -548,6 +542,15 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
             : !selected.readAllowed && <p className="archive-meta-only">此文件类型不支持预览；仅显示名称、位置和文件属性。</p>}
           {previewError && <p className="notice notice-error" role="alert">{previewError}</p>}
           {!preview && !previewError && selected.readAllowed && ['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only" role="status">正在读取内容…</p>}
+        </> : <p className="archive-inspector-empty">选择一个条目查看其正文或属性。</p>}
+        <section className="archive-card-links">
+          <h4>业务卡片关联</h4>
+          <label>选择业务卡片<select value={cardId} onChange={(event) => setCardId(event.target.value)}><option value="">选择卡片</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
+          <button className="button button-primary" type="button" disabled={busy || !cardId || !selected?.linkAllowed || currentCardLinks.some((item) => item.relativePath === selected?.relativePath)} onClick={link}>关联所选条目</button>
+          {selected && !selected.linkAllowed && <small>此条目不能关联业务卡片。</small>}
+          {!selected && <small>选择允许关联的条目后，可将其链接到所选卡片。</small>}
+        </section>
+        {selected && <>
           {preview?.type === 'markdown'
             ? <ArchiveMarkdownPreview key={`${preview.relativePath}:${preview.passage?.id ?? ''}`} adapter={adapter} preview={preview} bindingId={location?.bindingId} cardId={cardId} busy={busy} onSaved={onPassageSaved} />
             : preview?.type === 'text' ? <div className="archive-text-preview"><pre>{preview.text}</pre>{preview.truncated && <small>文件较长，显示内容已截断。</small>}</div>
@@ -556,17 +559,19 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
               : preview?.previewAllowed === false
                 ? <p className="archive-meta-only">图片超过预览大小上限；未加载图片内容。</p>
                 : selected.readAllowed && !['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only">此附件不支持预览，可查看文件类型与位置。</p>}
-        </> : <p className="archive-inspector-empty">选择一个条目查看其正文或属性。</p>}
-        <section className="archive-card-links">
-          <h4>业务卡片关联</h4>
-          <label>选择业务卡片<select value={cardId} onChange={(event) => setCardId(event.target.value)}><option value="">选择卡片</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
-          <button className="button button-primary" type="button" disabled={busy || !cardId || !selected?.linkAllowed || currentCardLinks.some((item) => item.relativePath === selected?.relativePath)} onClick={link}>关联所选条目</button>
-          {selected && !selected.linkAllowed && <small>此条目不能关联业务卡片。</small>}
-          {!selected && <small>选择允许关联的条目后，可将其链接到所选卡片。</small>}
+        </>}
+        {currentCardLinks.length > 0 && <section className="archive-card-links" aria-label="已关联条目">
+          <h4>已关联条目</h4>
           <ul>{currentCardLinks.map((item) => <li key={item.relativePath}><span>{item.relativePath}</span><button type="button" className="text-link" disabled={busy} onClick={() => void removeLink(item.relativePath)}>移除</button></li>)}</ul>
-        </section>
+        </section>}
       </aside>
     </div>}
+    {location?.identityValid && typeof adapter.getSemanticSearchStatus === 'function' && <OfflineSemanticSearchPanel key={location.bindingId} adapter={adapter} selectedPath={selected?.relativePath} onOpen={(hit) => openSource({ relativePath: hit.relativePath, passage: hit.passage, expectedBindingId: hit.bindingId, key: openRequestKeyRef.current })} onDraftDirtyChange={setSemanticDraftDirty} />}
+    {typeof adapter.getImportedDocumentLibrary === 'function' && <details className="archive-import-panel" aria-label="本机资料导入" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) setImportLibraryOpened(true); }}>
+      <summary><span>本机资料库</span><small>导入、预览与检索</small></summary>
+      {importLibraryOpened && <LocalDocumentLibraryPanel adapter={adapter} onDraftDirtyChange={setImportDraftDirty} />}
+    </details>}
+
     {error && <p className="notice notice-error" role="alert">{error}</p>}
   </section>;
 }

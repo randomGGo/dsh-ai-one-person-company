@@ -283,6 +283,8 @@
 }
 .workbench .wb-ui-surface .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .workbench .editor .card-title-field { grid-column: 1 / -1; }
+.workbench .todo-primary-composer { margin-block: 0 14px; }
+.workbench .todo-primary-composer[hidden] { display: none; }
 .workbench .editor :is(.form-grid, .card-edit-actions) { margin-block: 12px; }
 .workbench .editor .card-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .workbench .detail-panel .detail-head { position: sticky; top: 0; z-index: 3; background: var(--ui-surface, #14232d); }

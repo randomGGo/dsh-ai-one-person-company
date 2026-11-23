@@ -124,6 +124,9 @@ function useLocalToday() {
 
 export function ProjectOverview({ cards, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, formatDate, query, onQueryChange }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
+  const projectEditorFirst = useRef(null);
+  const projectEditorOrigin = useRef(null);
+  useEffect(() => { if (editingProjectName) projectEditorFirst.current?.focus(); }, [editingProjectName]);
   const [projectDraft, setProjectDraft] = useState(null);
   const [projectBaseline, setProjectBaseline] = useState(null);
   const today = useLocalToday();
@@ -137,6 +140,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
   const projectDraftDirty = !sameProjectProgress(projectDraft, projectBaseline);
   const startProjectEdit = (projectName) => {
     if (editingProjectName && projectDraftDirty) return;
+    projectEditorOrigin.current = globalThis.document?.activeElement;
     const baseline = progressByName.get(projectName) ?? emptyProjectProgress(projectName);
     setEditingProjectName(projectName);
     setProjectBaseline(baseline);
@@ -154,6 +158,9 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
     setProjectDraft(null);
     setProjectBaseline(null);
     onProjectProgressDraftDirtyChange(false);
+    const origin = projectEditorOrigin.current;
+    projectEditorOrigin.current = null;
+    requestAnimationFrame(() => { if (origin?.isConnected) origin.focus(); });
   };
   const saveProjectEdit = async () => {
     const input = {
@@ -175,7 +182,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
     {editingProjectName && <section className="project-progress-editor" aria-label="编辑项目进展">
       <header><div><p className="eyebrow">项目记录</p><h3>{editingProjectName}</h3></div><button className="button" disabled={busy} type="button" onClick={cancelProjectEdit}>取消编辑</button></header>
       <div className="project-progress-fields">
-        <label>检查日<input type="date" disabled={busy} value={projectDraft.checkDate ?? ''} onChange={(event) => updateProjectDraft('checkDate', event.target.value || null)} /></label>
+        <label>检查日<input ref={projectEditorFirst} type="date" disabled={busy} value={projectDraft.checkDate ?? ''} onChange={(event) => updateProjectDraft('checkDate', event.target.value || null)} /></label>
         <button className="button" disabled={busy || !projectDraft.checkDate} type="button" onClick={() => updateProjectDraft('checkDate', null)}>清除检查日</button>
         <label>最近业务进展日期<input type="date" disabled={busy} value={projectDraft.lastProgressDate ?? ''} onChange={(event) => updateProjectDraft(event.target.value ? { lastProgressDate: event.target.value } : { lastProgressDate: null, lastProgressNote: '' })} /></label>
         <button className="button" disabled={busy || !projectDraft.lastProgressDate} type="button" onClick={() => updateProjectDraft({ lastProgressDate: null, lastProgressNote: '' })}>清除进展记录</button>
@@ -305,7 +312,57 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
       <div className="daily-report-body">
         <section className="daily-report-current" aria-label="手动状态巡查">
           <h4>CEO 手动巡查</h4>
+          {typeof onRunManualPatrol === 'function' && <button className="button" type="button" disabled={busy} onClick={onRunManualPatrol}>立即巡查</button>}
           <p>程序巡查提醒会保存状态快照并创建待分析的 CEO 任务；需要手动启动任务后才会进行语义分析。当前状态汇总不调用模型、不联网。</p>
+          {ceoManualReviewHandoff
+            ? <p>已创建待手动启动的 CEO 任务：{executionStatus(ceoManualReviewHandoff.execution?.status, ceoManualReviewHandoff)} <button className="button" type="button" disabled={busy} onClick={() => onViewHandoff(ceoManualReviewHandoff)}>打开 CEO 分析任务</button></p>
+            : ceoManualPatrol?.analysisHandoffId
+              ? <p>已关联的 CEO 分析任务记录无法读取。</p>
+              : ceoManualPatrol && typeof onCreateCEOReview === 'function' && <button className="button button-primary" type="button" disabled={busy} onClick={onCreateCEOReview}>创建 CEO 分析任务</button>}
+          {ceoManualPatrol && <><p>最近快照：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `扫描到 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项，可能更多）' : ''}` : '不可用'}。</p>
+            {(ceoManualPatrol.items ?? []).map((item) => <p key={`${item.type}:${item.handoffId ?? item.targetId ?? item.taskId}`}>
+              {item.type === 'failed_handoff' ? '失败任务' : item.type === 'queued_paused' ? `暂停队列（${item.pauseReason ?? '原因未记录'}）` : item.type === 'parked_waiting_governance' ? '已安全让出执行槽，等待会话治理' : item.type === 'unknown_interruption' ? '中断状态待核实（仍占执行槽）' : item.type === 'pending_execution_permission' ? '待处理执行权限请求' : item.type === 'unassigned_target' ? '未归属目标' : item.type === 'active_session' ? '活动会话' : '工作项'}：{item.goal ?? item.taskId ?? item.handoffId ?? item.employeeId}
+              {item.handoffId && <button className="button" type="button" disabled={busy} onClick={() => { const handoff = handoffs.find((value) => value.id === item.handoffId); if (handoff) onViewHandoff(handoff); }}>查看任务</button>}
+            </p>)}
+          </>}
+        </section>
+        <label>日报日期<select value={reportDate} onChange={(event) => setSelectedReportDate(event.target.value === today ? null : event.target.value)}>
+          <option value={today}>{today}（当前本地日期）</option>
+          {dates.filter((date) => date !== today).map((date) => <option key={date} value={date}>{date}</option>)}
+        </select></label>
+        <p className="daily-report-source">任务创建、开始与结束记录按浏览器本地时区归日；验收队列来自 Host 持久请求且不随日期切换。验收记录不代表业务指标变化或正式业务审批。</p>
+        {reportExpanded && <ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={onViewHandoff} />}
+        {reportExpanded && (events.length ? <div className="daily-report-events">{events.map(({ handoff, kind, time }, index) => {
+          const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
+          const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
+          return <article key={`${handoff.id}-${kind}-${index}`}><span>{label} · {formatDate(time)}</span><div><b>{handoff.goal}</b><small>{handoff.snapshot?.card?.title ?? cards.find((card) => card.id === handoff.cardId)?.title ?? '卡片已不存在'} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>{result?.summary && <small>已有结果：{result.summary}</small>}</div><button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看任务</button></article>;
+        })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b><span>可切换到有记录的日期查看创建、开始或结束事件。</span></div>)}
+        <section className="daily-report-current"><h4>当前待跟进 <small>{followUp.length} 条</small></h4><p>以下为工作台当前状态，表示等待人工开始、确认继续或处理中断；不构成产品决策队列或正式审批。</p>
+          {reportExpanded && (followUp.length ? <TaskList items={followUp} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有待跟进任务。" /> : <p className="empty">当前没有待跟进任务。</p>)}
+        </section>
+        <section className="daily-report-current"><h4>失败诊断 <small>{failed.length} 条</small></h4>
+          {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
+        </section>
+        <details className="daily-report-current">
+          <summary>运行与效率状态</summary>
+          {runtimeDiagnostics?.modelRequests
+            ? <><p>模型请求闸门：活动 {runtimeDiagnostics.modelRequests.active} · 排队 {runtimeDiagnostics.modelRequests.queued} · 上限 {runtimeDiagnostics.modelRequests.limit}（{runtimeDiagnostics.modelRequests.coverage}）。</p><p>最近一次请求池排队等待：{Number.isFinite(runtimeDiagnostics.lastQueueWaitMs) ? `${runtimeDiagnostics.lastQueueWaitMs} ms` : '尚无测量'}；最近一次占用共享流槽：{Number.isFinite(runtimeDiagnostics.lastStreamSlotHeldMs) ? `${runtimeDiagnostics.lastStreamSlotHeldMs} ms` : '尚无测量'}。流槽占用时间不等于模型生成耗时；模型执行耗时：尚无测量。</p>
+              <h5>按已核实模型渠道的近期观测</h5>
+              {runtimeDiagnostics.modelRequests.observationWindowLimit
+                ? <small>仅统计最近 {runtimeDiagnostics.modelRequests.observationWindowLimit} 次受管请求；平均/最长排队时间与占用流槽时间按各渠道有记录的样本计算，不代表模型生成时间或费用。</small>
+                : <small>观测窗口尚未提供。</small>}
+              {(runtimeDiagnostics.modelRequests.modelRoutes ?? []).length
+                ? <ul>{runtimeDiagnostics.modelRequests.modelRoutes.map((route) => <li key={JSON.stringify([route.provider, route.model])} style={{ overflowWrap: 'anywhere' }}>
+                  <code>{route.provider}/{route.model}</code>：样本 {route.count}（完成 {route.outcomes.completed}、拒绝 {route.outcomes.rejected}、取消 {route.outcomes.cancelled}、失败 {route.outcomes.failed}）；当前排队 {route.queued}（目标路由匹配，尚待最终授权）、已授权占用流槽 {route.active}；排队均值/最长 {route.queueWaitMs.average === null ? '—' : `${Math.round(route.queueWaitMs.average)} / ${Math.round(route.queueWaitMs.max)} ms`}；流槽占用均值/最长 {route.streamSlotHeldMs.average === null ? '—' : `${Math.round(route.streamSlotHeldMs.average)} / ${Math.round(route.streamSlotHeldMs.max)} ms`}。
+                </li>)}</ul>
+                : <p>暂无可按已核实渠道归属的请求样本。</p>}
+              {runtimeDiagnostics.modelRequests.unattributed && <p>渠道未知或未覆盖：样本 {runtimeDiagnostics.modelRequests.unattributed.count} · 当前排队 {runtimeDiagnostics.modelRequests.unattributed.queued} · 未归属流槽 {runtimeDiagnostics.modelRequests.unattributed.active}。不会根据用户填写的渠道名称归类。</p>}
+            </>
+            : <p>模型请求闸门状态：尚未接入读数。模型排队耗时与模型执行耗时：尚无测量。</p>}
+          <p>任务执行状态、会话绑定和排队状态来自 Host 持久记录；任务级并发与模型请求闸门是不同指标。</p>
+        </details>
+        {(ceoScheduleAdapter || ceoScheduleIntake || typeof onPrepareScheduleIntake === 'function' || typeof onCreateSchedule === 'function') && <details className="daily-report-current">
+          <summary>定时巡查设置 · {ceoScheduleAdapter?.enabled ? '已启用' : ceoScheduleAdapter?.scheduleId ? '停用待核对' : '未启用'}</summary>
           <p>DSH Schedule 接收：{ceoScheduleAdapter?.enabled ? '已启用' : ceoScheduleAdapter?.scheduleId ? '已停用，删除状态待确认' : '未启用'} · {ceoScheduleAdapter?.configured ? '已配置' : '尚未配置'}。技术收件会话：{ceoScheduleIntake?.registered ? '已注册安全接收工具' : ceoScheduleIntake?.prepared ? '会话已准备，工具当前未注册' : '尚未准备'}。当前工作台不会自动创建 schedule。点击启用会创建真实 DSH 定时消息：每次会唤醒绑定 Session；达到已填写的任务次数上限后尝试删除，已投递消息可能仍再次唤醒但不会再创建巡查任务。</p>
           {typeof onPrepareScheduleIntake === 'function' && <button className="button" type="button" disabled={busy || ceoScheduleIntake?.registered} onClick={onPrepareScheduleIntake}>{ceoScheduleIntake?.prepared ? '重新注册收件工具' : '准备技术收件会话'}</button>}
           {ceoScheduleIntake?.sessionId && <small>收件 Session：{ceoScheduleIntake.sessionId}</small>}
@@ -325,53 +382,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
           </>}
           {ceoScheduleAdapter?.configured && <p>频率：{ceoScheduleAdapter.selector?.daily ? `${ceoScheduleAdapter.selector.daily.time} ${ceoScheduleAdapter.selector.daily.time_zone} 每日` : ceoScheduleAdapter.selector?.every_seconds ? `每 ${ceoScheduleAdapter.selector.every_seconds} 秒` : '未知'} · 巡查任务上限 {ceoScheduleAdapter.maxOccurrences} · 已处理 {ceoScheduleAdapter.processedOccurrences ?? 0}</p>}
           {ceoScheduleAdapter?.scheduleId && typeof onDisableSchedule === 'function' && <button className="button" type="button" disabled={busy} onClick={onDisableSchedule}>{ceoScheduleAdapter.enabled ? '停用并删除 Schedule' : '重试停用 / 删除 Schedule'}</button>}
-          {typeof onRunManualPatrol === 'function' && <button className="button" type="button" disabled={busy} onClick={onRunManualPatrol}>立即巡查</button>}
-          {ceoManualPatrol?.analysisHandoffId && !ceoManualReviewHandoff
-            ? <p>已关联的 CEO 分析任务记录无法读取。</p>
-            : ceoManualPatrol && typeof onCreateCEOReview === 'function' && <button className="button button-primary" type="button" disabled={busy} onClick={onCreateCEOReview}>{ceoManualReviewHandoff ? '打开 CEO 分析任务' : '创建 CEO 分析任务'}</button>}
-          {ceoManualReviewHandoff && <p>已创建待手动启动的 CEO 任务：{executionStatus(ceoManualReviewHandoff.execution?.status, ceoManualReviewHandoff)} <button className="button" type="button" disabled={busy} onClick={() => onViewHandoff(ceoManualReviewHandoff)}>打开任务</button></p>}
-          {ceoManualPatrol && <><p>最近快照：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `扫描到 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项，可能更多）' : ''}` : '不可用'}。</p>
-            {(ceoManualPatrol.items ?? []).map((item) => <p key={`${item.type}:${item.handoffId ?? item.targetId ?? item.taskId}`}>
-              {item.type === 'failed_handoff' ? '失败任务' : item.type === 'queued_paused' ? `暂停队列（${item.pauseReason ?? '原因未记录'}）` : item.type === 'parked_waiting_governance' ? '已安全让出执行槽，等待会话治理' : item.type === 'unknown_interruption' ? '中断状态待核实（仍占执行槽）' : item.type === 'pending_execution_permission' ? '待处理执行权限请求' : item.type === 'unassigned_target' ? '未归属目标' : item.type === 'active_session' ? '活动会话' : '工作项'}：{item.goal ?? item.taskId ?? item.handoffId ?? item.employeeId}
-              {item.handoffId && <button className="button" type="button" disabled={busy} onClick={() => { const handoff = handoffs.find((value) => value.id === item.handoffId); if (handoff) onViewHandoff(handoff); }}>查看任务</button>}
-            </p>)}
-          </>}
-        </section>
-        <section className="daily-report-current" aria-label="运行与效率状态">
-          <h4>运行与效率状态</h4>
-          {runtimeDiagnostics?.modelRequests
-            ? <><p>模型请求闸门：活动 {runtimeDiagnostics.modelRequests.active} · 排队 {runtimeDiagnostics.modelRequests.queued} · 上限 {runtimeDiagnostics.modelRequests.limit}（{runtimeDiagnostics.modelRequests.coverage}）。</p><p>最近一次请求池排队等待：{Number.isFinite(runtimeDiagnostics.lastQueueWaitMs) ? `${runtimeDiagnostics.lastQueueWaitMs} ms` : '尚无测量'}；最近一次占用共享流槽：{Number.isFinite(runtimeDiagnostics.lastStreamSlotHeldMs) ? `${runtimeDiagnostics.lastStreamSlotHeldMs} ms` : '尚无测量'}。流槽占用时间不等于模型生成耗时；模型执行耗时：尚无测量。</p>
-              <h5>按已核实模型渠道的近期观测</h5>
-              {runtimeDiagnostics.modelRequests.observationWindowLimit
-                ? <small>仅统计最近 {runtimeDiagnostics.modelRequests.observationWindowLimit} 次受管请求；平均/最长排队时间与占用流槽时间按各渠道有记录的样本计算，不代表模型生成时间或费用。</small>
-                : <small>观测窗口尚未提供。</small>}
-              {(runtimeDiagnostics.modelRequests.modelRoutes ?? []).length
-                ? <ul>{runtimeDiagnostics.modelRequests.modelRoutes.map((route) => <li key={JSON.stringify([route.provider, route.model])} style={{ overflowWrap: 'anywhere' }}>
-                  <code>{route.provider}/{route.model}</code>：样本 {route.count}（完成 {route.outcomes.completed}、拒绝 {route.outcomes.rejected}、取消 {route.outcomes.cancelled}、失败 {route.outcomes.failed}）；当前排队 {route.queued}（目标路由匹配，尚待最终授权）、已授权占用流槽 {route.active}；排队均值/最长 {route.queueWaitMs.average === null ? '—' : `${Math.round(route.queueWaitMs.average)} / ${Math.round(route.queueWaitMs.max)} ms`}；流槽占用均值/最长 {route.streamSlotHeldMs.average === null ? '—' : `${Math.round(route.streamSlotHeldMs.average)} / ${Math.round(route.streamSlotHeldMs.max)} ms`}。
-                </li>)}</ul>
-                : <p>暂无可按已核实渠道归属的请求样本。</p>}
-              {runtimeDiagnostics.modelRequests.unattributed && <p>渠道未知或未覆盖：样本 {runtimeDiagnostics.modelRequests.unattributed.count} · 当前排队 {runtimeDiagnostics.modelRequests.unattributed.queued} · 未归属流槽 {runtimeDiagnostics.modelRequests.unattributed.active}。不会根据用户填写的渠道名称归类。</p>}
-            </>
-            : <p>模型请求闸门状态：尚未接入读数。模型排队耗时与模型执行耗时：尚无测量。</p>}
-          <p>任务执行状态、会话绑定和排队状态来自 Host 持久记录；任务级并发与模型请求闸门是不同指标。</p>
-        </section>
-        <label>日报日期<select value={reportDate} onChange={(event) => setSelectedReportDate(event.target.value === today ? null : event.target.value)}>
-          <option value={today}>{today}（当前本地日期）</option>
-          {dates.filter((date) => date !== today).map((date) => <option key={date} value={date}>{date}</option>)}
-        </select></label>
-        <p className="daily-report-source">任务创建、开始与结束记录按浏览器本地时区归日；验收队列来自 Host 持久请求且不随日期切换。验收记录不代表业务指标变化或正式业务审批。</p>
-        {reportExpanded && <ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={onViewHandoff} />}
-        {reportExpanded && (events.length ? <div className="daily-report-events">{events.map(({ handoff, kind, time }, index) => {
-          const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
-          const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
-          return <article key={`${handoff.id}-${kind}-${index}`}><span>{label} · {formatDate(time)}</span><div><b>{handoff.goal}</b><small>{handoff.snapshot?.card?.title ?? cards.find((card) => card.id === handoff.cardId)?.title ?? '卡片已不存在'} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>{result?.summary && <small>已有结果：{result.summary}</small>}</div><button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看任务</button></article>;
-        })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b><span>可切换到有记录的日期查看创建、开始或结束事件。</span></div>)}
-        <section className="daily-report-current"><h4>当前待跟进 <small>{followUp.length} 条</small></h4><p>以下为工作台当前状态，表示等待人工开始、确认继续或处理中断；不构成产品决策队列或正式审批。</p>
-          {reportExpanded && (followUp.length ? <TaskList items={followUp} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有待跟进任务。" /> : <p className="empty">当前没有待跟进任务。</p>)}
-        </section>
-        <section className="daily-report-current"><h4>失败诊断 <small>{failed.length} 条</small></h4>
-          {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
-        </section>
+        </details>}
         {undated > 0 && <p className="daily-report-note">另有 {undated} 条任务记录缺少可用日期字段，无法归入日报；验收队列按持久记录汇总，不受日期切换影响。</p>}
       </div>
   </details>;
@@ -1634,7 +1645,7 @@ function reviewActorLabel(actor, preview = false) {
 
 const EMPTY_TODO_RECORDS = [];
 
-export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose }) {
+export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose }) {
   const [filter, setFilter] = useState('followUp');
   const [query, setQuery] = useState('');
   const searchControl = useRef(null);
@@ -1687,7 +1698,8 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
   const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   return <section className="workspace-page todo-page wb-ui-surface">
-    <PageHeading title="待办" description={`共 ${handoffs.length} 条任务`} actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose}>新建交办</button>} />
+    <PageHeading title="待办" description={`共 ${handoffs.length} 条任务`} actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : "新建交办"}</button>} />
+    {primaryComposer}
     <section className="todo-status-summary" aria-label="任务状态概览">
       <div className="todo-status-summary-item is-follow-up"><strong>{followUpCount}</strong><span>待跟进</span></div>
       <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>

@@ -323,7 +323,7 @@ it('loads the local document library on first disclosure and keeps a preview acr
     await page.addScriptTag({ content: bundle });
     await page.waitForFunction(() => window.reads?.archive === 1);
     const disclosure = page.locator('.archive-import-panel');
-    const summary = disclosure.locator('summary');
+    const summary = disclosure.locator(':scope > summary');
     expect(await page.evaluate(() => ({ settings: window.reads.settings, list: window.reads.list }))).toEqual({ settings: 0, list: 0 });
     expect(await disclosure.locator('.archive-import-body').count()).toBe(0);
     await summary.press('Enter');
@@ -331,7 +331,11 @@ it('loads the local document library on first disclosure and keeps a preview acr
     await page.waitForFunction(() => window.reads.list === 1);
     await page.evaluate(() => window.finishList());
     await disclosure.getByRole('button', { name: /合成资料\.txt/ }).waitFor();
+    const technical = disclosure.getByText('资料位置与识别设置', { exact: true });
+    expect(await disclosure.getByLabel('本机 OCR 语言').isVisible()).toBe(false);
+    await technical.click();
     expect(await disclosure.getByLabel('本机 OCR 语言').inputValue()).toBe('chi_sim');
+    await technical.click();
     expect(await disclosure.getByLabel('PDF识别方式').inputValue()).toBe('auto');
     await disclosure.getByText(/不会自动开放给 Agent/).waitFor();
     const file = { name: '合成预览.txt', mimeType: 'text/plain', buffer: Buffer.from('合成文本。') };

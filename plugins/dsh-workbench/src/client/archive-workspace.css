@@ -160,6 +160,13 @@
 .archive-import-review, .archive-import-read { display: grid; gap: 8px; border: 1px solid #304755; border-radius: 8px; padding: 10px; background: #0b141b; }
 .archive-import-review > div:first-child, .archive-import-read > div { display: grid; gap: 4px; color: #d7e5ec; font-size: 12px; }
 .archive-import-review small, .archive-import-read small { color: #91a7b4; font-size: 10px; overflow-wrap: anywhere; }
+.archive-import-review-main { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; min-width: 0; }
+.archive-import-review-content { flex: 1 1 24rem; min-width: 0; }
+.archive-import-review-main > .archive-import-actions { flex: 0 1 auto; }
+.archive-import-technical { min-width: 0; color: #b6c8d3; font-size: 12px; overflow-wrap: anywhere; }
+.archive-import-technical > summary { cursor: pointer; padding-block: 5px; }
+.archive-import-technical > small { display: block; }
+.archive-import-technical[open] > :not(summary) { margin-block-start: 5px; }
 .archive-import-review pre, .archive-import-read pre { max-height: 280px; overflow: auto; margin: 0; border: 1px solid #263a46; border-radius: 6px; padding: 8px; color: #cad9df; background: #0a1218; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workbench .archive-import-text { display: grid; min-width: 0; gap: 6px; }
 .workbench .archive-import-text select { max-width: 100%; }

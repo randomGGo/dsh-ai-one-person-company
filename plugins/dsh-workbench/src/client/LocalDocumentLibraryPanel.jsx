@@ -229,22 +229,16 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
   if (loadedAdapter !== adapter) return <p className="archive-loading" role="status">正在读取本机资料库…</p>;
 
   return <div className="archive-import-body">
-  <p className="archive-import-boundary">手动选择单个 DOCX、PDF、TXT 或扫描图片；先预览，再确认保存。</p>
-  {importLibrary?.path && <p className="archive-import-location">资料位置：<code>{importLibrary.path}</code></p>}
-  <p className="archive-import-boundary">原件留在原位。确认后只复制到本机工作台资料库并建立可检索文本；不会写入绑定协作档案，也不会自动开放给 Agent。</p>
-  <p className="archive-import-boundary">图片 OCR：{importLibrary?.imageOcr === 'chi_sim-configured-fingerprint-checked-on-use' ? '已配置简体中文模型，首次使用会核对模型指纹' : '当前为英文模型'}。PDF 含图或无文字页面会整页识别；遮罩或隐藏文字请改选“全部页面 OCR”。</p>
-  {importLibrary?.ocrSettingsInvalid && <p className="archive-import-error" role="alert">本机 OCR 配置文件无效，当前沿用旧环境设置或英文默认值；重新选择并保存可修复配置。</p>}
-  {typeof adapter.configureImportedDocumentOcr === 'function' && <form className="archive-import-actions" onSubmit={(event) => void saveOcrConfiguration(event)}>
-    <label>本机 OCR 语言 <select aria-label="本机 OCR 语言" value={ocrLanguageDraft} disabled={importBusy || Boolean(importPreview)} onChange={(event) => setOcrLanguageDraft(event.target.value)}><option value="eng">English（默认）</option><option value="chi_sim">简体中文</option></select></label>
-    {ocrLanguageDraft === 'chi_sim' && <label>简体中文 tessdata 目录 <input aria-label="简体中文 tessdata 目录" type="text" value={tessdataDirDraft} maxLength={1024} disabled={importBusy || Boolean(importPreview)} onChange={(event) => setTessdataDirDraft(event.target.value)} placeholder="输入本机已有的绝对目录路径" /></label>}
-    <button className="button" type="submit" disabled={importBusy || Boolean(importPreview) || (ocrLanguageDraft === 'chi_sim' && !tessdataDirDraft.trim())}>保存并核对</button>
-    <small>{importLibrary?.ocrLanguageSource === 'environment' && '当前使用旧启动环境配置；保存后将改用Owner本机设置。'}</small>
-  </form>}
   <div className="archive-import-actions"><label>PDF识别方式 <select aria-label="PDF识别方式" value={pdfOcrMode} disabled={importBusy} onChange={(event) => setPdfOcrMode(event.target.value)}><option value="auto">自动：含图片或无文字页整页 OCR</option><option value="page-ocr">全部页面 OCR</option></select></label><label className="button archive-import-file">选择一个文件<input type="file" accept=".docx,.pdf,.txt,.png,.jpg,.jpeg" disabled={importBusy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void previewImportFile(file); }} /></label>{importBusy && <span role="status">{importCancelling ? '正在等待本机处理停止…' : '正在本机处理…'}</span>}{importPreviewRunning && importOperationId && <button className="button" type="button" disabled={importCancelling || typeof adapter.cancelImportedDocumentPreview !== 'function'} onClick={() => void cancelImportPreview()}>取消预览</button>}</div>
+  <p className="archive-import-boundary">支持 DOCX、PDF、TXT 和扫描图片。核对预览后才保存到本机资料库；原件保留，不写入协作档案，也不会自动开放给 Agent。</p>
+  {importLibrary?.ocrSettingsInvalid && <p className="archive-import-error" role="alert">本机 OCR 配置文件无效，当前沿用旧环境设置或英文默认值；重新选择并保存可修复配置。</p>}
   {importPreview && <div className="archive-import-review">
-    <div><b>待确认：{importPreview.name}</b><small>原文件修改时间：{new Date(importPreview.sourceModifiedAt).toLocaleString()} · {importPreview.size.toLocaleString()} 字节</small><small>来源内容 SHA-256：{importPreview.sha256}</small><small>提取：{importExtractionLabel(importPreview.extraction)}{importPreview.language ? ` · OCR ${importPreview.language === 'chi_sim' ? '简体中文' : 'English'}` : ''}</small></div>
-    <ImportedDocumentText key={importPreview.token} document={importPreview} />
+    <div className="archive-import-review-heading"><b>待确认：{importPreview.name}</b><small>请核对下方提取的文字，再确认保存。</small></div>
+    <div className="archive-import-review-main">
+      <div className="archive-import-review-content"><ImportedDocumentText key={importPreview.token} document={importPreview} /></div>
     <div className="archive-import-actions"><button className="button button-primary" type="button" disabled={importBusy || !importPreview.text.trim()} onClick={() => void confirmImport()}>确认保存到本机资料库</button><button className="button" type="button" disabled={importBusy} onClick={() => setImportPreview(null)}>取消</button></div>
+    </div>
+    <details className="archive-import-technical"><summary>查看文件来源与识别详情</summary><small>原文件修改时间：{new Date(importPreview.sourceModifiedAt).toLocaleString()} · {importPreview.size.toLocaleString()} 字节</small><small>来源内容 SHA-256：{importPreview.sha256}</small><small>提取：{importExtractionLabel(importPreview.extraction)}{importPreview.language ? ` · OCR ${importPreview.language === 'chi_sim' ? '简体中文' : 'English'}` : ''}</small></details>
   </div>}
   {importMessage && <p className="archive-import-status" role="status">{importMessage}</p>}
   {importError && <p className="archive-import-error" role="alert">{importError}</p>}
@@ -257,5 +251,16 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
   </div></div><ImportedDocumentText key={JSON.stringify([importedDocument.id, importedDocument.documentSha256,
     importedDocument.searchMatches.map(({ start, end, documentSha256 }) => [start, end, documentSha256])])}
     document={importedDocument} matches={importedDocument.searchMatches} matchesTruncated={importedDocument.searchMatchesTruncated} /></div>}
+  <details className="archive-import-technical">
+    <summary>资料位置与识别设置</summary>
+  {importLibrary?.path && <p className="archive-import-location">资料位置：<code>{importLibrary.path}</code></p>}
+  <p className="archive-import-boundary">图片 OCR：{importLibrary?.imageOcr === 'chi_sim-configured-fingerprint-checked-on-use' ? '已配置简体中文模型，首次使用会核对模型指纹' : '当前为英文模型'}。PDF 含图或无文字页面会整页识别；遮罩或隐藏文字请改选“全部页面 OCR”。</p>
+  {typeof adapter.configureImportedDocumentOcr === 'function' && <form className="archive-import-actions" onSubmit={(event) => void saveOcrConfiguration(event)}>
+    <label>本机 OCR 语言 <select aria-label="本机 OCR 语言" value={ocrLanguageDraft} disabled={importBusy || Boolean(importPreview)} onChange={(event) => setOcrLanguageDraft(event.target.value)}><option value="eng">English（默认）</option><option value="chi_sim">简体中文</option></select></label>
+    {ocrLanguageDraft === 'chi_sim' && <label>简体中文 tessdata 目录 <input aria-label="简体中文 tessdata 目录" type="text" value={tessdataDirDraft} maxLength={1024} disabled={importBusy || Boolean(importPreview)} onChange={(event) => setTessdataDirDraft(event.target.value)} placeholder="输入本机已有的绝对目录路径" /></label>}
+    <button className="button" type="submit" disabled={importBusy || Boolean(importPreview) || (ocrLanguageDraft === 'chi_sim' && !tessdataDirDraft.trim())}>保存并核对</button>
+    <small>{importLibrary?.ocrLanguageSource === 'environment' && '当前使用旧启动环境配置；保存后将改用Owner本机设置。'}</small>
+  </form>}
+  </details>
   </div>;
 }

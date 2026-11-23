@@ -360,3 +360,18 @@ describe('host review request queue', () => {
     expect(await owner.decideReviewRequest({ id: receipt.id, decision: 'accept', reason: '用户确认后接受' })).toMatchObject({ status: 'accepted', decidedBy: 'owner' });
   });
 });
+
+it('keeps the CEO daily report action and date ahead of optional scheduling', () => {
+  const markup = renderToStaticMarkup(React.createElement(DailyReport, {
+    handoffs: [], cards: [], onRunManualPatrol() {}, onCreateSchedule() {}, onCreateCEOReview() {},
+    onViewHandoff() {}, executionStatus: status => status,
+    ceoManualPatrol: { analysisHandoffId: 'review-1', generatedAt: '2026-11-23T08:00:00Z', items: [] },
+    ceoManualReviewHandoff: { id: 'review-1', execution: { status: 'pending' } },
+  }));
+  expect(markup).toMatch(/<details class="daily-report-current"><summary>定时巡查设置/);
+  expect(markup.indexOf('立即巡查')).toBeLessThan(markup.indexOf('日报日期'));
+  expect(markup.indexOf('日报日期')).toBeLessThan(markup.indexOf('定时巡查设置'));
+  expect(markup).toContain('当前工作台不会自动创建 schedule');
+  expect(markup).toContain('打开 CEO 分析任务');
+  expect(markup).not.toContain('创建 CEO 分析任务');
+});

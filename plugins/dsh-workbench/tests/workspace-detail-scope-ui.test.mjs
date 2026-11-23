@@ -402,8 +402,12 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await page.getByLabel('1 项待处理').waitFor();
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
     await page.getByRole('button', { name: '新建交办', exact: true }).click();
-    const composer = page.locator('details.todo-handoff-fold').filter({ has: page.getByText('新建交办', { exact: true }) });
+    const composer = page.locator('details.todo-handoff-fold').filter({ has: page.getByText('交办表单', { exact: true }) });
     await expect.poll(() => composer.evaluate(element => element.open)).toBe(true);
+    expect(await composer.evaluate(element => {
+      const queue = document.getElementById('todo-task-results');
+      return Boolean(queue && (element.compareDocumentPosition(queue) & Node.DOCUMENT_POSITION_FOLLOWING));
+    })).toBe(true);
     expect(await page.evaluate(() => window.calls)).toEqual({ detail: [], full: 0, byId: [] });
     await composer.locator('summary').click();
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();

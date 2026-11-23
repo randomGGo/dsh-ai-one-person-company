@@ -252,7 +252,7 @@ function WorkflowReworkComparison({ step, statusText, onPreviewFile, onPreviewHi
   </details>;
 }
 
-function WorkflowDeliveryAcceptance({ step, attempt, fileObservations, busy, onAccept, onRefresh, note, onNoteChange }) {
+function WorkflowDeliveryAcceptance({ step, attempt, fileObservations, busy, onAccept, onRefresh, note, onNoteChange, disclosureRef }) {
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const receipt = attempt.deliveryAcceptance?.resultDigest === attempt.resultDigest ? attempt.deliveryAcceptance : null;
@@ -284,7 +284,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, fileObservations, busy, onA
   </div>;
   return <div>
     <p><b>用户接受</b> · {onAccept ? '待确认' : '未登记（当前只读）'}</p>
-    {onAccept && <details id={deliveryAcceptanceId(step.id)}>
+    {onAccept && <details ref={disclosureRef} id={deliveryAcceptanceId(step.id)}>
       <summary>确认接受本轮交付</summary>
       <p>第 {attempt.attempt} 轮 · <code>{attempt.resultDigest}</code></p>
       {files.length > 0 && <p>已预览 {files.filter(Boolean).length} / {files.length} 个必交文件。{filesReady
@@ -304,6 +304,13 @@ function WorkflowDeliveryAcceptance({ step, attempt, fileObservations, busy, onA
 export function WorkflowDeliveryDetail({ step, review, source, agents, statusText, onViewDeliverables, onAccept, onPreviewFile,
   onPreviewHistoricalFile, onRefresh, acceptanceNote = '', onAcceptanceNoteChange, busy = false }) {
   const [fileObservations, setFileObservations] = useState(() => new Map());
+  const acceptanceDisclosure = useRef(null);
+  const openAcceptance = () => {
+    const disclosure = acceptanceDisclosure.current;
+    if (!disclosure) return;
+    disclosure.open = true;
+    disclosure.querySelector('summary')?.focus();
+  };
   const observeFile = (file, observation) => setFileObservations(old => new Map(old).set(file, observation));
   const attempt = step.attempts?.at(-1);
   const reviewed = Boolean(reviewedDeliveryAttempt(step, review));
@@ -340,6 +347,8 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   return <section aria-label="交付详情" className="task-deliverables workflow-delivery">
     <h5>交付详情</h5>
     <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>
+    {reviewed && !accepted && onAccept && <button className="button" type="button"
+      aria-controls={deliveryAcceptanceId(step.id)} onClick={openAcceptance}>前往终验确认</button>}
     {step.result ? <>
       <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>
       {attempt?.resultDigest && <details><summary>第 {step.attempt} 轮 · 交付结果指纹</summary><code>{attempt.resultDigest}</code></details>}
@@ -371,7 +380,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
         && '，另有项目待核验'}</p>}
     {reviewed && <WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
       fileObservations={fileObservations} busy={busy} onAccept={onAccept} onRefresh={onRefresh}
-      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} />}
+      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} disclosureRef={acceptanceDisclosure} />}
     <WorkflowReworkComparison step={step} statusText={statusText} onPreviewFile={onPreviewFile} onPreviewHistoricalFile={onPreviewHistoricalFile} />
   </section>;
 }
