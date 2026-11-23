@@ -203,7 +203,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
         <label>当前业务状态<select disabled={busy} value={projectDraft.businessStatus} onChange={(event) => updateProjectDraft({ businessStatus: event.target.value, ...(event.target.value === 'normal' ? { statusReason: '' } : {}) })}><option value="normal">正常</option><option value="paused">暂停</option><option value="blocked">阻塞</option><option value="waiting_input">等待输入</option></select></label>
         {projectDraft.businessStatus !== 'normal' && <label className="project-progress-note">状态原因（可选）<input maxLength={400} disabled={busy} value={projectDraft.statusReason} onChange={(event) => updateProjectDraft('statusReason', event.target.value)} placeholder="说明暂停、阻塞或等待输入的原因" /></label>}
       </div>
-      <p className="project-progress-hint">日期按本地日历保存。清除操作会随“保存记录”一并写入。</p>
+      <p className="project-progress-hint">{projectDraftDirty ? '有未保存的进展。先保存记录或取消编辑，再切换视图。' : '日期按本地日历保存。清除操作会随“保存记录”一并写入。'}</p>
     </section>}
     {visible.length ? <div className="overview-project-scroll">{visible.map((project) => <section className="overview-project" key={project.key ?? 'unassigned'}>
         <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{project.cards.length} 张卡片</small></div>
@@ -1667,9 +1667,12 @@ function reviewActorLabel(actor, preview = false) {
 
 const EMPTY_TODO_RECORDS = [];
 
-export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose }) {
-  const [filter, setFilter] = useState('followUp');
-  const [query, setQuery] = useState('');
+export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
+  const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
+  const { filter, query } = searchState ?? localSearchState;
+  const updateSearch = onSearchStateChange ?? setLocalSearchState;
+  const setFilter = (next) => updateSearch((old) => ({ ...old, filter: next }));
+  const setQuery = (next) => updateSearch((old) => ({ ...old, query: next }));
   const searchControl = useRef(null);
   const { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
     activeCount, failedCount, activityById, waitingCount } = useMemo(() => {

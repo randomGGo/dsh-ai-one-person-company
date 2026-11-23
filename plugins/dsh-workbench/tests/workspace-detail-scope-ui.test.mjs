@@ -491,9 +491,6 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await history.getByText('冻结说明 b-one').waitFor();
     expect(await history.getByText('卡片 A 同卡历史').count()).toBe(0);
     const navigation = page.getByRole('navigation', { name: '工作台主导航' });
-    await navigation.getByRole('button', { name: 'Agent 设置' }).click();
-    await page.getByRole('heading', { name: 'Agent 设置', exact: true }).waitFor();
-    await history.getByText('冻结说明 b-one').waitFor();
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
     const active = rows.filter({ has: page.getByText('卡片 B 活动任务', { exact: true }) });
     await active.locator(':scope > summary').press('Enter');
@@ -510,8 +507,12 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
     if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([id, ids, rev]) =>
       id === 'B' && ids.length === 2 && ids.includes('b-one') && ids.includes('b-active') && rev === null))).toBe(true);
+    // The task stays scoped to Todo; changing the main page must not transplant the task pane.
+    await navigation.getByRole('button', { name: 'Agent 设置' }).click();
+    await page.getByRole('heading', { name: 'Agent 设置', exact: true }).waitFor();
+    expect(await history.count()).toBe(0);
     await navigation.getByRole('button', { name: /待办/ }).click();
-    await page.getByRole('button', { name: '关闭详情' }).click();
+    expect(await history.count()).toBe(0);
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await list.locator('.workspace-task-row').filter({ hasText: '合成追问第 2 轮' }).getByRole('button', { name: '查看结果' }).click();
     const thread = history.getByRole('region', { name: '同一问答线程' });

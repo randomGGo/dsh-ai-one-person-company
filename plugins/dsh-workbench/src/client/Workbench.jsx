@@ -229,6 +229,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const archivedHandoffRef = useRef(null);
   const archivedHandoffOriginRef = useRef(null);
   const todoResultsRef = useRef(null);
+  const [todoSearchState, setTodoSearchState] = useState({ filter: 'followUp', query: '' });
   const [selectedArchiveSources, setSelectedArchiveSources] = useState({ status: 'idle', sources: [] });
   const [archiveSourcesRefreshNonce, setArchiveSourcesRefreshNonce] = useState(0);
   const [archivePassageRevision, setArchivePassageRevision] = useState(0);
@@ -343,7 +344,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [activeTab, teamProposalRequest]);
   const [overviewView, setOverviewView] = useState(readOverviewView);
   const [projectOverviewVisited, setProjectOverviewVisited] = useState(overviewView === 'projects');
-  const chooseOverviewView = (next) => { setOverviewView(next); saveOverviewView(next); };
+  const chooseOverviewView = (next) => {
+    if (next === overviewView) return true;
+    if (projectProgressDraftDirty && overviewView === 'projects') return false;
+    setOverviewView(next);
+    saveOverviewView(next);
+    return true;
+  };
   const [overviewCardSearch, setOverviewCardSearch] = useState('');
   const [overviewCardAgentId, setOverviewCardAgentId] = useState(null);
   const [overviewScopedSearch, setOverviewScopedSearch] = useState('');
@@ -809,7 +816,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const closeDetails = () => {
+  const closeDetails = ({ restoreFocus = true } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再关闭详情'); return; }
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
@@ -818,6 +825,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setMetricOpen(false); setEditingCard(false); setError(''); setMessage('');
     const origin = detailOrigin.current;
     detailOrigin.current = null;
+    if (!restoreFocus) return;
     if (origin || activeTab === 'todo') restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
     else overviewRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
   };
@@ -2178,6 +2186,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (busyRef.current) { setError('操作处理中，完成后再切换视图'); return false; }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
+    if (selectedCard || editingCard || selectedHandoffId || archivedHandoff) closeDetails({ restoreFocus: false });
     if (tabId !== 'todo') {
       setArchivedHandoff(null);
       if (activeTab === 'todo') setComposerOpen(false);
@@ -2280,8 +2289,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <header className="overview-command-header">
           <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
         <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
-          <button ref={overviewGraphControl} className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'} onClick={() => chooseOverviewView('graph')}>关系画布</button>
-          <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'} onClick={() => chooseOverviewView('list')}>卡片列表</button>
+          <button ref={overviewGraphControl} className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'}
+            aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('graph')}>关系画布</button>
+          <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'}
+            aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('list')}>卡片列表</button>
           <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
         </div>
         </header>
@@ -2390,7 +2401,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerFixedCard(false); setComposerOpen(true); requestAnimationFrame(() => {
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerFixedCard(false); setComposerOpen(true); requestAnimationFrame(() => {
           const goalControl = composerRef.current?.querySelector('textarea');
           goalControl?.focus({ preventScroll: true });
           goalControl?.scrollIntoView({ block: 'nearest' });

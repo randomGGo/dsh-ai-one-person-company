@@ -49,9 +49,6 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 
 .workbench .agent-management .agent-management-editor { inline-size: min(100%, 900px); box-sizing: border-box; }
 .workbench .agent-management .agent-management-form .agent-desktop-draft-actions {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -63,7 +60,7 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-management .agent-management-form :is(input:not([type="checkbox"], [type="radio"], [type="color"]), textarea, select) {
   box-sizing: border-box;
   min-inline-size: 0;
-  scroll-margin-block-start: 60px;
+  scroll-margin-block-start: 12px;
 }
 .workbench .agent-management .agent-management-form :is(input:not([type="checkbox"], [type="radio"], [type="color"]), select) {
   inline-size: min(100%, 360px);

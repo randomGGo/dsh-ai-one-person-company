@@ -134,6 +134,19 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const end = await rect(origin);
         expect(end.visible).toBe(true);
         expect(Math.abs(end.y - start.y)).toBeLessThan(24);
+        const query = page.getByRole('searchbox', { name: '搜索任务' });
+        await query.fill('长标题');
+        // Explicit main-page navigation dismisses the previous read-only task, not the new page's focus.
+        await origin.press('Enter');
+        await page.locator('.task-current-summary').first().waitFor();
+        const agents = nav.getByRole('button', { name: 'Agent 设置' });
+        await agents.press('Enter');
+        expect(await agents.evaluate(el => document.activeElement === el)).toBe(true);
+        expect(await page.getByRole('complementary', { name: '业务卡片详情' }).count()).toBe(0);
+        await todo.press('Enter');
+        expect(await page.getByRole('complementary', { name: '业务卡片详情' }).count()).toBe(0);
+        expect(await filter.inputValue()).toBe('failed');
+        expect(await query.inputValue()).toBe('长标题');
       } finally {
         await page.close();
       }

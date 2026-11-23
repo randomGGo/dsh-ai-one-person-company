@@ -136,5 +136,33 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       expect(await currentZoom()).toBe(zoomAfterSwitch);
     }
     expect(await page.locator('.overview-command-support details.daily-report').getAttribute('open')).toBeNull();
+    await tabs.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+    await page.getByRole('button', { name: /^编辑项目记录/ }).first().press('Enter');
+    const editor = page.getByRole('region', { name: '编辑项目进展' });
+    const state = editor.getByLabel('当前业务状态');
+    await state.selectOption('waiting_input');
+    const toList = tabs.getByRole('button', { name: '卡片列表', exact: true });
+    await expect.poll(() => toList.getAttribute('aria-disabled')).toBe('true');
+    await toList.press('Enter');
+    expect(await editor.isVisible()).toBe(true);
+    expect(await state.inputValue()).toBe('waiting_input');
+    await editor.getByRole('button', { name: '取消编辑' }).press('Enter');
+    await toList.press('Enter');
+    expect(await toList.getAttribute('aria-pressed')).toBe('true');
+    await page.setViewportSize({ width: 900, height: 600 });
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).press('Enter');
+    const editAgent = page.getByRole('button', { name: '编辑成员：资料整理员' });
+    await editAgent.press('Enter');
+    const formActions = page.locator('.agent-desktop-draft-actions');
+    const editorPage = page.locator('.agent-settings-page');
+    await formActions.waitFor();
+    await editorPage.evaluate(el => { el.scrollTop = 0; });
+    const top = await formActions.evaluate(el => el.getBoundingClientRect().top);
+    const offset = await editorPage.evaluate(el => { el.scrollTop = 300; return el.scrollTop; });
+    expect(offset).toBeGreaterThan(0);
+    expect(await formActions.evaluate(el => getComputedStyle(el).position)).toBe('static');
+    expect(Math.abs(top - await formActions.evaluate(el => el.getBoundingClientRect().top) - offset)).toBeLessThan(2);
+    await formActions.getByRole('button', { name: '取消', exact: true }).press('Enter');
+    await expect.poll(() => editAgent.evaluate(el => document.activeElement === el)).toBe(true);
   } finally { await browser.close(); }
 }, 30000);
