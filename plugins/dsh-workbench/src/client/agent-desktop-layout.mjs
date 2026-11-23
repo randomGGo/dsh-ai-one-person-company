@@ -47,7 +47,12 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-management-editor .agent-management-form > .agent-management-duty textarea { min-block-size: 4lh; resize: vertical; }
 
 
-.workbench .agent-management .agent-management-editor { inline-size: min(100%, 900px); box-sizing: border-box; }
+.workbench .agent-management .agent-management-editor {
+  /* Use the paired field measure for the editor frame; keep prose and controls bounded. */
+  inline-size: min(100%, calc(720px + var(--wb-space-component, 12px) + 34px));
+  margin-inline: auto;
+  box-sizing: border-box;
+}
 .workbench .agent-management .agent-management-editor .agent-management-form {
   grid-template-columns: repeat(2, minmax(0, 360px));
   gap: var(--wb-space-component, 12px);

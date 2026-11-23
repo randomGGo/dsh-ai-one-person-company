@@ -495,6 +495,19 @@
   background: var(--wb-command-surface, #191e24);
 }
 
+/* Keep scrolled history from showing through the inset above the pinned task header. */
+.workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + 1px);
+  block-size: var(--wb-space-panel);
+  background: var(--wb-command-surface);
+  box-shadow: calc(-1 * var(--wb-space-panel)) 0 var(--wb-command-surface),
+    var(--wb-space-panel) 0 var(--wb-command-surface);
+  pointer-events: none;
+}
+
 /* Command desk: page-specific actions, quiet framing, and an in-place work queue. */
 .workbench.command-workbench {
   --wb-command-surface: #151e2a;
