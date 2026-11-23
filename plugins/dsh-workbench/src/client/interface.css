@@ -791,6 +791,11 @@
   margin: 0; color: var(--wb-command-text, #ecf2fa); font-size: 19px; line-height: 1.4; overflow-wrap: anywhere;
 }
 .workbench .overview-card-list .overview-card-clear-owner { display: block; margin-block-start: 5px; }
+.workbench .overview-card-filters { display: flex; flex: 1 1 26rem; flex-wrap: wrap; align-items: end; gap: 8px 12px; min-width: 0; max-width: 100%; }
+.workbench .overview-card-filters > label { flex: 0 1 9rem; min-width: 0; }
+.workbench .overview-card-filters > label select { width: 100%; }
+.workbench .overview-card-filters > .overview-search-row { flex: 1 1 14rem; width: auto; min-width: min(100%, 14rem); max-width: 25rem; }
+@media (max-width: 820px) { .workbench .overview-card-filters { flex-basis: 100%; } }
 .workbench .overview-project-list .overview-card-heading { flex-wrap: wrap; }
 .workbench .overview-heading-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .workbench .overview-heading-summary > small { font-size: 13px; color: var(--wb-command-muted, #a8b8cc); }
@@ -991,6 +996,10 @@
 .workbench.command-workbench .overview-view .overview-project > header small {
   color: var(--wb-command-muted); font-size: 13px;
 }
+.workbench .overview-project-progress-copy .project-progress-latest { color: var(--wb-command-text, #ecf2fa); font-weight: 600; }
+.workbench .overview-project-progress-copy .project-progress-check.is-overdue { color: #edcb8c; }
+.workbench .overview-project-counts { align-items: center; justify-content: flex-start; margin-block: 8px 12px; }
+.workbench .overview-project-counts small { font-size: 12px; white-space: nowrap; }
 .workbench.command-workbench .overview-view .workspace-business-card::after,
 .workbench.command-workbench .overview-view .workspace-business-card.is-idle::before { display: none; }
 .workbench.command-workbench .overview-view .workspace-business-card:hover { transform: none; }

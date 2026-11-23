@@ -84,17 +84,28 @@ function OverviewSearch({ label, placeholder, query, onQueryChange, inputRef }) 
   </div>;
 }
 
-export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, statusForTask, query, onQueryChange, ownerId, onClearOwner, onBackToGraph }) {
+export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, statusForTask, query, onQueryChange, scope = '', onScopeChange, ownerId, onClearOwner, onBackToGraph }) {
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
   const heading = useRef(null);
   const searchInput = useRef(null);
   const owner = ownerId ? agents.find((agent) => agent.id === ownerId) : null;
-  const scopedCards = ownerId ? cards.filter((card) => card.responsibleAgentId === ownerId) : cards;
+  const activeScope = ownerId ? '' : scope;
+  let scopedCards = cards;
+  if (ownerId) scopedCards = cards.filter((card) => card.responsibleAgentId === ownerId);
+  else if (activeScope === 'unassigned') scopedCards = cards.filter((card) => !card.responsibleAgentId);
+  else if (activeScope === 'unlinked') scopedCards = cards.filter((card) => !card.projectName);
   useEffect(() => {
     if (ownerId) heading.current?.focus({ preventScroll: true });
   }, [ownerId]);
   const matches = cardsForSearch(scopedCards, agents, query);
   const count = query.trim() ? `匹配 ${matches.length} 张，共 ${scopedCards.length} 张` : `${scopedCards.length} 张`;
+  const emptyTitle = scopedCards.length ? '没有匹配的卡片'
+    : ownerId ? '此 Agent 暂无负责的业务卡片'
+    : activeScope === 'unassigned' ? '暂无待分配卡片'
+    : activeScope === 'unlinked' ? '暂无未归属项目的卡片' : '暂无业务卡片';
+  const emptyHint = scopedCards.length ? '可调整关键词，或清除搜索查看当前范围的卡片。'
+    : ownerId ? '清除负责人筛选后可以查看全部卡片。'
+    : activeScope ? '切换为「全部卡片」可查看其他卡片。' : '可使用页面上方的“新建业务卡片”添加卡片。';
   const grouped = matches.some((card) => card.groupName?.trim());
   const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} />)}</div>;
   return <section className="graph-overview overview-card-list">
@@ -103,12 +114,17 @@ export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, 
       <span>关系画布 <span aria-hidden="true">/</span> 卡片列表</span>
     </div>}
     <header className="graph-heading overview-card-heading"><div className="overview-card-title-block">
-      <div className="overview-heading-summary"><h2 ref={heading} tabIndex={-1}>{ownerId ? `${owner?.name ?? '所选 Agent'}负责的业务卡` : '全部业务卡'}</h2><small role="status">{count}</small></div>
+      <div className="overview-heading-summary"><h2 ref={heading} tabIndex={-1}>{ownerId ? `${owner?.name ?? '所选 Agent'}负责的业务卡` : activeScope ? '业务卡片' : '全部业务卡'}</h2><small role="status">{count}</small></div>
       {ownerId && <button className="text-link overview-card-clear-owner" type="button" onClick={() => { onClearOwner(); searchInput.current?.focus(); }}>清除负责人筛选</button>}</div>
-      <OverviewSearch label="查找卡片" placeholder="标题、项目、分组或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
+      <div className="overview-card-filters">
+        {!!cards.length && !ownerId && <label>卡片范围<select value={activeScope} onChange={(event) => onScopeChange(event.target.value)}>
+          <option value="">全部卡片</option><option value="unassigned">待分配 Agent</option><option value="unlinked">未归属项目</option>
+        </select></label>}
+        <OverviewSearch label="查找卡片" placeholder="标题、项目、分组或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
+      </div>
     </header>
     {matches.length ? grouped ? <div className="overview-card-groups">{groupCardsByLabel(matches).map((group) => <section key={group.name === null ? 'ungrouped' : `group:${group.name}`} className="overview-card-group"><h3>{group.name ?? '未分组'} <small>{group.cards.length} 张</small></h3>{renderCards(group.cards)}</section>)}</div> : renderCards(matches)
-      : <div className="workspace-empty"><b>{scopedCards.length ? '没有匹配的卡片' : ownerId ? '此 Agent 暂无负责的业务卡片' : '暂无业务卡片'}</b><span>{scopedCards.length ? '可调整关键词，或清除搜索查看当前范围的卡片。' : ownerId ? '清除负责人筛选后可以查看全部卡片。' : '可使用页面上方的“新建业务卡片”添加卡片。'}</span></div>}
+      : <div className="workspace-empty"><b>{emptyTitle}</b><span>{emptyHint}</span></div>}
   </section>;
 }
 
@@ -222,20 +238,20 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
     </section>}
     {visible.length ? <div className="overview-project-scroll">{visible.map((project) => <section className="overview-project" key={project.key ?? 'unassigned'}>
         <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{project.cards.length} 张卡片</small></div>
-        <div className="overview-project-counts" aria-label="项目任务状态">
-          <small>任务状态</small>
-          {project.counts.executing > 0 && <span className="is-executing">执行中 {project.counts.executing}</span>}
-          {project.counts.queued > 0 && <span className="is-neutral">系统排队 {project.counts.queued}</span>}
-          {project.counts.followUp > 0 && <span className="is-follow-up">待跟进 {project.counts.followUp}</span>}
-          {project.counts.awaitingAcceptance > 0 && <span className="is-follow-up">待终验 {project.counts.awaitingAcceptance}</span>}
-          {project.counts.failed > 0 && <span className="is-failed">失败 {project.counts.failed}</span>}
-          {project.counts.completed > 0 && <span className="is-completed">已完成 {project.counts.completed}</span>}
-          {project.counts.other > 0 && <span className="is-neutral">已撤回 {project.counts.other}</span>}
-          {project.counts.unknown > 0 && <span className="is-neutral">未知 {project.counts.unknown}</span>}
-          {Object.values(project.counts).every((count) => count === 0) && <small>暂无交办</small>}
-        </div>
       </header>
       {project.name !== null && <ProjectProgressSummary projectName={project.name} today={today} progress={progressByName.get(project.name)} editing={editingProjectName === project.name} editBlocked={Boolean(editingProjectName && projectDraftDirty && editingProjectName !== project.name)} busy={busy} onEdit={() => startProjectEdit(project.name)} />}
+      <div className="overview-project-counts" role="group" aria-label="项目任务状态">
+        <small>任务状态</small>
+        {project.counts.executing > 0 && <span className="is-executing">执行中 {project.counts.executing}</span>}
+        {project.counts.queued > 0 && <span className="is-neutral">系统排队 {project.counts.queued}</span>}
+        {project.counts.followUp > 0 && <span className="is-follow-up">待跟进 {project.counts.followUp}</span>}
+        {project.counts.awaitingAcceptance > 0 && <span className="is-follow-up">待终验 {project.counts.awaitingAcceptance}</span>}
+        {project.counts.failed > 0 && <span className="is-failed">失败 {project.counts.failed}</span>}
+        {project.counts.completed > 0 && <span className="is-completed">已完成 {project.counts.completed}</span>}
+        {project.counts.other > 0 && <span className="is-neutral">已撤回 {project.counts.other}</span>}
+        {project.counts.unknown > 0 && <span className="is-neutral">未知 {project.counts.unknown}</span>}
+        {Object.values(project.counts).every((count) => count === 0) && <small>暂无交办</small>}
+      </div>
       {project.name !== null && <ProjectCycleView project={project} today={today} progress={progressByName.get(project.name)}
         view={cycleViews[project.key]} onViewChange={changes => onCycleViewChange(project.key, changes)}
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
@@ -281,10 +297,10 @@ function ProjectProgressSummary({ projectName, today, progress, editing, editBlo
   const status = progress?.businessStatus;
   return <div className="overview-project-progress">
     <div className="overview-project-progress-copy">
+      {progress?.lastProgressDate && <span className="project-progress-latest">最近进展 · {progress.lastProgressDate}{progress.lastProgressNote ? ` · ${progress.lastProgressNote}` : ''}</span>}
+      {progress?.checkDate && <span className={progress.checkDate <= today ? 'project-progress-check is-overdue' : 'project-progress-check'}>{progress.checkDate <= today ? `到期需核对 · ${progress.checkDate}` : `检查日 · ${progress.checkDate}`}</span>}
       <span className={`project-state${status ? ` is-${status}` : ' is-unrecorded'}`}>业务状态：{status ? statusLabels[status] : '未记录'}</span>
       {status && status !== 'normal' && progress?.statusReason && <small>{progress.statusReason}</small>}
-      {progress?.checkDate && <span>{progress.checkDate <= today ? `到期需核对 · ${progress.checkDate}` : `检查日 · ${progress.checkDate}`}</span>}
-      {progress?.lastProgressDate && <span>最近进展 · {progress.lastProgressDate}{progress.lastProgressNote ? ` · ${progress.lastProgressNote}` : ''}</span>}
     </div>
     <button className="button" aria-label={`编辑项目记录：${projectName}`} disabled={busy || editing || editBlocked} type="button" onClick={onEdit}>{editing ? '正在编辑' : '记录进展'}</button>
   </div>;
@@ -1923,7 +1939,7 @@ function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, 
     <button className="workspace-card-main" type="button" disabled={busy} aria-label={card.title} aria-describedby={context}
       onClick={(event) => onSelect(card, event.currentTarget)}>
       <span className="workspace-card-title">{card.title}</span>
-      <span id={`${contextId}-owner`} className="workspace-card-project">{!inProject && card.projectName ? `${card.projectName} · ` : ''}{agentState === 'missing' ? '负责 Agent 不存在' : agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? '待分配 Agent'}</span>
+      <span id={`${contextId}-owner`} className="workspace-card-project">{!inProject && `${card.projectName || '未归属项目'} · `}{agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? (card.responsibleAgentId ? '负责 Agent 不存在' : '待分配 Agent')}</span>
       {metric?.value != null && <span id={`${contextId}-metric`} className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
       {handoff && <span id={`${contextId}-status`} className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(handoff.execution?.status, handoff)}</span>}
       {summary && <span className="workspace-card-summary">{summary}</span>}

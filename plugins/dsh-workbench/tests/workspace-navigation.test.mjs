@@ -302,6 +302,8 @@ describe('workspace navigation data views', () => {
     expect(cardsForSearch(cards, agents, '').map((card) => card.id)).toEqual(['unclassified', 'unassigned']);
     expect(cardsForSearch(cards, agents, '每周')).toEqual([cards[0]]);
     expect(cardsForSearch(cards, agents, '未归属范围')).toEqual([cards[1]]);
+    expect(cardsForSearch(cards, agents, '未归属项目')).toEqual([cards[0]]);
+    expect(cardsForSearch([...cards, { id: 'missing', responsibleAgentId: 'missing-agent' }], agents, '待分配')).toEqual([cards[1]]);
     expect(cardsForSearch(cards, agents, '内容Agent')).toEqual([cards[0]]);
     expect(cardsForSearch(cards, agents, '无匹配')).toEqual([]);
   });

@@ -419,6 +419,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
   const [overviewCardSearch, setOverviewCardSearch] = useState('');
+  const [overviewCardScope, setOverviewCardScope] = useState('');
   const [overviewCardAgentId, setOverviewCardAgentId] = useState(null);
   const [overviewScopedSearch, setOverviewScopedSearch] = useState('');
   const [overviewCardJourney, setOverviewCardJourney] = useState(null);
@@ -2603,6 +2604,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             restoreDetailOrigin(overviewCardJourney.origin, () => overviewGraphControl.current?.focus({ preventScroll: true }), overviewCardJourney.restoreInspector);
           })}
           query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
+          scope={overviewCardScope} onScopeChange={setOverviewCardScope}
         /></div>}
         {projectOverviewVisited && <div className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
           cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard} onViewHandoff={viewOverviewHandoff}

@@ -58,8 +58,9 @@ export function cardsForSearch(cards, agents, query = '') {
   if (!needle) return [...cards];
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));
   return cards.filter((card) => {
-    const agent = agentById.get(card.responsibleAgentId);
-    return `${card.title ?? ''} ${card.projectName ?? ''} ${card.groupName ?? ''} ${agent?.name ?? ''}`.toLocaleLowerCase().includes(needle);
+    const owner = agentById.get(card.responsibleAgentId)?.name
+      ?? (card.responsibleAgentId ? '负责 Agent 不存在' : '待分配 Agent');
+    return `${card.title ?? ''} ${card.projectName || '未归属项目'} ${card.groupName ?? ''} ${owner}`.toLocaleLowerCase().includes(needle);
   });
 }
 
