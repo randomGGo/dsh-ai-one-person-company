@@ -1,0 +1,94 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+const client = new URL('../src/client/', import.meta.url);
+const css = ['workbench.css', 'interface.css', 'release-center.css', 'desktop-settings.css']
+  .map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
+
+it('opens the update page through one stable affordance and only discovers metadata on entry', async () => {
+  const bundle = (await build({ stdin: { contents: `
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { Workbench } from './Workbench.jsx';
+    import { createFixtureAdapter } from '../preview/fixture.mjs';
+    const adapter = createFixtureAdapter();
+    let current = { operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1', updateAvailable: false };
+    window.updates = { metadata: 0, downloads: 0 };
+    adapter.getUpdateState = async () => current;
+    adapter.setUpdateChannel = async ({channel}) => (current = { ...current, channel, updateAvailable: false, latest: null });
+    adapter.checkForUpdates = async () => { window.updates.downloads += 1; return current; };
+    if (window.fixtureMetadata) adapter.checkForUpdateMetadata = () => {
+      window.updates.metadata += 1;
+      return new Promise((resolve, reject) => {
+        window.finishMetadata = (result) => {
+          if (result === 'failure') { reject(new Error('offline')); return; }
+          current = { ...current, updateAvailable: result === 'new', latest: {version: result === 'new' ? '0.1.2' : '0.1.1'} };
+          resolve(current);
+        };
+      });
+    };
+    createRoot(document.getElementById('root')).render(<React.StrictMode><Workbench adapter={adapter} preview /></React.StrictMode>);
+  `, resolveDir: fileURLToPath(client), loader: 'jsx' }, bundle: true, platform: 'browser', format: 'iife',
+    loader: { '.css': 'empty' }, write: false, define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
+  try {
+    for (const [width, outcome] of [[900, 'new'], [1366, 'current'], [2048, 'failure'], [900, 'unsupported']]) {
+      const page = await browser.newPage({ viewport: { width, height: 620 }, serviceWorkers: 'block' });
+      page.setDefaultTimeout(4500);
+      await page.route('**/*', route => route.abort());
+      await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
+      await page.evaluate(enabled => { window.fixtureMetadata = enabled; }, outcome !== 'unsupported');
+      await page.addStyleTag({ content: css });
+      await page.addScriptTag({ content: bundle });
+      const entry = page.locator('.workbench-update-entry');
+      const reads = () => page.evaluate(() => window.updates);
+      await entry.waitFor();
+      expect(await entry.count()).toBe(1);
+      expect(await entry.textContent()).toBe('检查更新');
+      const heading = page.getByRole('heading', { name: '版本与更新', exact: true });
+      expect(await heading.isVisible()).toBe(false);
+      await entry.focus();
+      if (outcome !== 'unsupported') {
+        await expect.poll(reads).toEqual({ metadata: 1, downloads: 0 });
+        await page.evaluate(value => window.finishMetadata(value), outcome);
+      }
+      await expect.poll(() => entry.textContent()).toBe(outcome === 'new' ? '有新版本' : '检查更新');
+      expect(await entry.evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await heading.isVisible()).toBe(false);
+      await entry.press('Enter');
+      await heading.waitFor();
+      expect(await heading.evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await page.getByRole('navigation', { name: '工作台设置页面' }).getByRole('button', { name: /版本与更新/ }).getAttribute('aria-pressed')).toBe('true');
+      expect(await page.locator('.release-center').evaluate(el => [...el.children].map(item => item.className)))
+        .toEqual(['release-center-heading', 'release-update', 'release-notice', 'release-diagnostic']);
+      if (outcome === 'new') {
+        await page.getByLabel('更新渠道', {exact: true}).selectOption('test');
+        await expect.poll(() => entry.textContent()).toBe('检查更新');
+      }
+      const settingsNav = page.getByRole('navigation', { name: '工作台设置页面' });
+      await settingsNav.getByRole('button', {name: /任务调度/}).click();
+      await entry.press('Enter');
+      await heading.waitFor();
+      expect(await heading.evaluate(el => el === document.activeElement)).toBe(true);
+      const nav = page.getByRole('navigation', { name: '工作台主导航' });
+      await nav.getByRole('button', { name: /Agent 设置/ }).click();
+      await page.locator('.agent-desktop-member-actions .button').first().click();
+      const name = page.locator('.agent-management-form').getByLabel('名称', { exact: true });
+      await name.fill('未保存合成成员名称');
+      await entry.press('Enter');
+      await page.getByText('当前有未保存草稿；保存或放弃后再切换视图', { exact: true }).waitFor();
+      expect(await name.inputValue()).toBe('未保存合成成员名称');
+      expect(await heading.isVisible()).toBe(false);
+      expect(await reads()).toEqual({ metadata: outcome === 'unsupported' ? 0 : 1, downloads: 0 });
+      expect(await page.locator('.workbench').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}, 40_000);

@@ -601,6 +601,12 @@
   color: #ffe4b7;
 }
 .workbench.command-workbench .workbench-command-header .workbench-head-actions { gap: 8px; flex-wrap: wrap; }
+.workbench.command-workbench .workbench-head-actions .workbench-update-entry {
+  flex: 0 0 auto; width: auto; white-space: nowrap; min-height: 34px; padding-inline: 10px;
+}
+.workbench.command-workbench .workbench-head-actions .workbench-update-entry.has-update {
+  border-color: #52786f; color: #bde8d8; background: var(--wb-active-surface, #283a34);
+}
 .workbench.command-workbench .workbench-command-header .workbench-build-meta > summary {
   min-height: 32px;
   padding-inline: 7px;

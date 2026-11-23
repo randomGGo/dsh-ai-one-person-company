@@ -488,7 +488,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       });
       await expectText(page.getByLabel('插件更新'), runningBuildTime);
       const notesAction = page.getByRole('button', { name: '查看完整更新说明' });
-      expect(await notesAction.evaluate(el => Boolean(el.closest('.release-notice').compareDocumentPosition(document.querySelector('.release-update')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+      expect(await notesAction.evaluate(el => Boolean(el.closest('.release-notice').compareDocumentPosition(document.querySelector('.release-update')) & Node.DOCUMENT_POSITION_PRECEDING))).toBe(true);
       expect(await notesAction.getAttribute('aria-expanded')).toBe('false');
       const diagnostic = page.getByLabel('本机诊断信息');
       const preview = diagnostic.getByLabel('脱敏诊断预览');

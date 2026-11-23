@@ -41,7 +41,7 @@ function diagnosticHost(updateState) {
   return version || buildTime ? { version, buildTime } : null;
 }
 
-export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability }) {
+export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState }) {
   const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
   const [readReleaseId, setReadReleaseId] = useState(savedReadRelease);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -65,6 +65,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   activeRef.current = active;
   const updateAvailable = typeof adapter?.getUpdateState === 'function';
   const visibleUpdateState = updateStateAdapter === adapter ? updateState : null;
+  useEffect(() => {
+    if (active && visibleUpdateState) onUpdateState?.(visibleUpdateState);
+  }, [active, onUpdateState, visibleUpdateState]);
   const observedOperation = visibleUpdateState?.operationStatus;
   const staged = visibleUpdateState?.staged;
   const stagedDsh = staged?.receipt?.dshCompatibility;
@@ -383,7 +386,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
 
   return <section className="release-center wb-ui-surface" aria-label="版本与更新">
     <header className="release-center-heading">
-      <div><span className="release-channel">本机内部构建</span><h2>版本与更新</h2><p>当前包信息、更新说明与本机诊断工具。</p></div>
+      <div><span className="release-channel">本机内部构建</span><h2 id="workbench-release-heading" tabIndex={-1}>版本与更新</h2><p>当前包信息、更新说明与本机诊断工具。</p></div>
       <div className="release-version-actions">
         <div className="release-version" aria-label="当前客户端版本"><b>客户端版本 {pluginPackage.version}</b><span>构建时间：{builtAt ?? '当前构建未提供时间'}</span><span>要求 DSH {releaseNotes.dshCompatibility}</span></div>
         {updateAvailable && <div className="release-check-primary">
@@ -392,22 +395,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         </div>}
       </div>
     </header>
-
-    <section className="release-notice" aria-label="当前更新说明">
-      <div className="release-notice-top"><div><h3>此版本的更新说明</h3><span className={`release-read-state${isRead ? ' is-read' : ''}`}>{isRead ? '已读' : '未读'}</span></div>
-        <button className="button" type="button" aria-expanded={noticeOpen} aria-controls="release-notice-body" onClick={noticeOpen ? markRead : () => setNoticeOpen(true)}>{noticeOpen ? '标记已读并收起' : '查看完整更新说明'}</button>
-      </div>
-      <div id="release-notice-body" className="release-notice-body" hidden={!noticeOpen}>
-        <p className="release-internal-note">此为随包提供的版本说明。版本取自实际插件包，构建时间取自本次客户端构建；更新检查仅连接固定 GitHub Releases 仓库，并且不会自动替换运行中的插件。</p>
-        <h4>{releaseNotes.title}</h4>
-        <h4>本次变更</h4><ul>{releaseNotes.changes.map((item) => <li key={item}>{item}</li>)}</ul>
-        <h4>已知限制</h4><ul>{releaseNotes.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
-        <div className="release-guides">
-          <details><summary>安装指引</summary><ol>{releaseNotes.installSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
-          <details><summary>回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
-        </div>
-      </div>
-    </section>
 
     <section className="release-update" aria-label="插件更新">
       <div className="release-update-heading"><div><h3>插件更新</h3><p>固定检查 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases；启动时每天最多检查一次。</p></div>
@@ -453,6 +440,22 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       </> : <p>当前运行模式没有更新 Host 接口，无法进行检查或导入。</p>}
       {shownUpdateMessage && <p className="release-update-status" role="status">{shownUpdateMessage}</p>}
       {updateReadMessage && <p className="release-update-status" role="status">{updateReadMessage}</p>}
+    </section>
+
+    <section className="release-notice" aria-label="当前更新说明">
+      <div className="release-notice-top"><div><h3>此版本的更新说明</h3><span className={`release-read-state${isRead ? ' is-read' : ''}`}>{isRead ? '已读' : '未读'}</span></div>
+        <button className="button" type="button" aria-expanded={noticeOpen} aria-controls="release-notice-body" onClick={noticeOpen ? markRead : () => setNoticeOpen(true)}>{noticeOpen ? '标记已读并收起' : '查看完整更新说明'}</button>
+      </div>
+      <div id="release-notice-body" className="release-notice-body" hidden={!noticeOpen}>
+        <p className="release-internal-note">此为随包提供的版本说明。版本取自实际插件包，构建时间取自本次客户端构建；更新检查仅连接固定 GitHub Releases 仓库，并且不会自动替换运行中的插件。</p>
+        <h4>{releaseNotes.title}</h4>
+        <h4>本次变更</h4><ul>{releaseNotes.changes.map((item) => <li key={item}>{item}</li>)}</ul>
+        <h4>已知限制</h4><ul>{releaseNotes.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
+        <div className="release-guides">
+          <details><summary>安装指引</summary><ol>{releaseNotes.installSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
+          <details><summary>回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
+        </div>
+      </div>
     </section>
 
     <section className="release-diagnostic" aria-label="本机诊断信息">

@@ -165,6 +165,42 @@ export function openAgentSettings(agent, startDraft, setActiveTab) {
   return true;
 }
 
+function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observation }) {
+  const attempt = useRef(null);
+  const [discovery, setDiscovery] = useState(null);
+  useEffect(() => {
+    if (!pageVisible || typeof adapter?.checkForUpdateMetadata !== 'function') return;
+    let active = true;
+    if (attempt.current?.adapter !== adapter) {
+      attempt.current = {
+        adapter,
+        result: Promise.resolve().then(() => adapter.checkForUpdateMetadata()).catch(() => null),
+      };
+    }
+    const request = attempt.current;
+    request.result.then((state) => {
+      if (!active || request.applied || attempt.current !== request) return;
+      request.applied = true;
+      const version = state?.updateAvailable === true && typeof state?.latest?.version === 'string'
+        ? state.latest.version : null;
+      setDiscovery({ adapter, version });
+    });
+    return () => { active = false; };
+  }, [adapter, pageVisible]);
+  useEffect(() => {
+    if (observation?.adapter !== adapter) return;
+    const state = observation.state;
+    const version = state?.updateAvailable === true && typeof state?.latest?.version === 'string'
+      ? state.latest.version : null;
+    setDiscovery({ adapter, version });
+  }, [adapter, observation]);
+  const newer = discovery?.adapter === adapter ? discovery.version : null;
+  return <button className={'button workbench-update-entry' + (newer ? ' has-update' : '')}
+    type="button" disabled={disabled} onClick={onOpen} aria-description={newer ? '新版本 ' + newer + '；打开版本与更新' : '打开版本与更新'}>
+    {newer ? '有新版本' : '检查更新'}
+  </button>;
+}
+
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
@@ -292,6 +328,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const developmentAcceptanceEnabled = preview && Boolean(DevelopmentAcceptancePage);
   const [activeTab, setActiveTab] = useState(developmentAcceptanceEnabled ? DEV_ACCEPTANCE_TAB.id : 'overview');
   const rememberedSettingsSection = useRef('archive');
+  const [settingsReleaseOpenRequest, setSettingsReleaseOpenRequest] = useState(false);
+  const [releaseObservation, setReleaseObservation] = useState(null);
+  const observeReleaseState = useCallback((state) => {
+    if (typeof state?.updateAvailable === 'boolean') setReleaseObservation({ adapter, state });
+  }, [adapter]);
   useEffect(() => {
     if (activeTab !== 'todo') setModelTrialOpen(false);
   }, [activeTab]);
@@ -2226,6 +2267,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
+  const openReleaseCenter = () => {
+    if (busyRef.current) return;
+    if (archivePathDirty) {
+      setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。');
+      return;
+    }
+    if (!changeTab('aiWork')) return;
+    setArchiveOpenRequest(null);
+    setSettingsReleaseOpenRequest(true);
+  };
   const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再查看档案来源'); return; }
     setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), relativePath, passage, expectedBindingId });
@@ -2301,9 +2352,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </nav>
       <div className="workbench-head-actions">
         {preview && !adapter.persistentPreview && <span className="command-preview-label" title="刷新后重置，不读取正式资料。">合成预览</span>}
-        <WorkbenchBuildMeta pageVisible={pageVisible} />
         {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
         {activeTab === 'overview' && <button className="button button-primary" disabled={busy || workspaceBootPending} onClick={addCard} type="button">新建业务卡片</button>}
+        <WorkbenchBuildMeta pageVisible={pageVisible} />
+        <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
       </div>
     </header>
     {workspaceBootPending && <p className="notice" role="status">正在读取工作台…</p>}
@@ -2433,7 +2485,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onListAgentProfileVersions={typeof adapter.listAgentProfileVersions === 'function' && (preview || workspace.companyRolesCapability === true) ? listAgentProfileVersions : undefined}
         onGetAgentProfileVersion={typeof adapter.getAgentProfileVersion === 'function' && (preview || workspace.companyRolesCapability === true) ? getAgentProfileVersion : undefined}
       />}
-      {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection}
+      {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection} releaseOpenRequest={settingsReleaseOpenRequest}
+        onReleaseOpenRequestHandled={() => setSettingsReleaseOpenRequest(false)} onReleaseUpdateState={observeReleaseState}
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}
         onExecutionLimitDraftChange={value => setScheduleDraft(value === null ? null : { adapter, value })} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId) => {
