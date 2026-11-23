@@ -28,7 +28,8 @@ const fixture = `
     const tasks = Array.from({length: window.fixtureCount}, (_, i) => ({
       ...source, id: 'fake-task-' + i, requestId: 'fake-request-' + i,
       execution: {...source.execution, status: i === 68 ? 'starting' : i === 69 ? 'running' : 'failed'},
-      goal: '合成任务 ' + i + '：' + ('长标题：记录及界面换行测试。'.repeat(24)),
+      goal: i === 12 ? '合成任务 12：放大文字时仍可读取故障任务的完整标题和下一步' :
+        '合成任务 ' + i + '：' + ('长标题：记录及界面换行测试。'.repeat(24)),
     }));
     return {...w, handoffs: tasks, reviewRequests: window.fixtureCount === 70 ? [{
       id: 'fake-owner-review', handoffId: tasks[0].id, status: 'pending_user', risk: 'important',
@@ -264,6 +265,41 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
           cardId: newCardId, goal: '新卡片已配置，保存合成交办',
         });
         expect(await page.evaluate(() => window.startedFixtureHandoffs)).toBe(0);
+
+        await back.press('Enter');
+        await query.fill('放大文字');
+        await page.setViewportSize({ width: 720, height: 680 });
+        const largeTextStyles = await page.addStyleTag({ content: `
+          .todo-page .todo-toolbar :is(input,select), .todo-task-route .detail-head .button { font-size: 28px !important; }
+          .todo-task-route .detail-head { font-size: 28px !important; }
+          .todo-task-route .detail-head h2 { font-size: 44px !important; }
+        ` });
+        try {
+          const statusSelect = page.getByRole('combobox', { name: '其他状态' });
+          const controlHeight = el => {
+            const style = getComputedStyle(el);
+            return el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+          };
+          expect(await statusSelect.evaluate(controlHeight)).toBeGreaterThanOrEqual(28);
+          expect(await query.evaluate(controlHeight)).toBeGreaterThanOrEqual(28);
+          const largeTextResult = results.getByRole('button', { name: /查看任务：合成任务 12：放大文字/ });
+          await largeTextResult.press('Enter');
+          const title = detail.getByRole('heading', { name: /放大文字时仍可读取故障任务的完整标题/ });
+          await expect.poll(() => title.evaluate(el => document.activeElement === el)).toBe(true);
+          expect(await title.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+          const [headingBox, backBox] = await Promise.all([title.boundingBox(), back.boundingBox()]);
+          expect(backBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height);
+          const recovery = detail.getByRole('button', { name: '查看故障记录', exact: true });
+          await recovery.press('Enter');
+          const focusedFailure = detail.getByRole('region', { name: '执行问题摘要' });
+          await expect.poll(() => focusedFailure.evaluate(el => document.activeElement === el)).toBe(true);
+          await back.press('Enter');
+          await expect.poll(() => largeTextResult.evaluate(el => document.activeElement === el)).toBe(true);
+          expect(await query.inputValue()).toBe('放大文字');
+          expect(await filter.getAttribute('aria-pressed')).toBe('true');
+        } finally {
+          await largeTextStyles.evaluate(el => el.remove());
+        }
       } finally {
         await page.close();
       }
