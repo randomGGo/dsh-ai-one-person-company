@@ -59,24 +59,49 @@ function safeJson(bytes) {
 }
 
 function validVersion(value) {
-  return typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(value);
+  return typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(value)
+    && !value.slice(value.indexOf('-') + 1).split('.').some((id) => /^0\d+$/.test(id));
 }
 
 function compareVersions(left, right) {
   const parse = (value) => {
-    const [core, suffix] = value.split('-', 2);
-    return { numbers: core.split('.').map(Number), suffix: suffix ?? null };
+    const dash = value.indexOf('-');
+    return { core: (dash < 0 ? value : value.slice(0, dash)).split('.').map(BigInt),
+      prerelease: dash < 0 ? null : value.slice(dash + 1).split('.') };
   };
   const a = parse(left); const b = parse(right);
-  for (let i = 0; i < 3; i += 1) if (a.numbers[i] !== b.numbers[i]) return a.numbers[i] - b.numbers[i];
-  if (a.suffix === b.suffix) return 0;
-  if (a.suffix === null) return 1;
-  if (b.suffix === null) return -1;
-  return a.suffix.localeCompare(b.suffix, 'en', { numeric: true });
+  const cmp = (x, y) => x === y ? 0 : x > y ? 1 : -1;
+  for (let i = 0; i < 3; i += 1) if (a.core[i] !== b.core[i]) return cmp(a.core[i], b.core[i]);
+  if (!a.prerelease || !b.prerelease) return a.prerelease === b.prerelease ? 0 : a.prerelease ? -1 : 1;
+  for (let i = 0; i < Math.min(a.prerelease.length, b.prerelease.length); i += 1) {
+    const x = a.prerelease[i]; const y = b.prerelease[i];
+    if (x === y) continue;
+    const xn = /^\d+$/.test(x); const yn = /^\d+$/.test(y);
+    return xn && yn ? cmp(BigInt(x), BigInt(y)) : xn !== yn ? (xn ? -1 : 1) : cmp(x, y);
+  }
+  return cmp(a.prerelease.length, b.prerelease.length);
+}
+
+function freshCheck() {
+  return { lastCheckAt: null, lastCheckAtBasis: null, lastCheckOutcome: null, latest: null };
 }
 
 function freshState() {
-  return { schemaVersion: 1, channel: 'stable', lastCheckAt: null, lastCheckAtBasis: null, lastCheckOutcome: null, latest: null, staged: null, lastRejection: null, knownReleaseAssets: [], message: '尚未检查发行源。' };
+  return { schemaVersion: 1, channel: 'stable', ...freshCheck(), channelChecks: {}, staged: null, lastRejection: null, knownReleaseAssets: [], message: '尚未检查发行源。' };
+}
+
+function readCheck(value, channel, now) {
+  const lastCheckAt = typeof value?.lastCheckAt === 'string' && Number.isFinite(Date.parse(value.lastCheckAt))
+    && Date.parse(value.lastCheckAt) <= now ? value.lastCheckAt : null;
+  const outcome = value?.lastCheckOutcome;
+  const lastCheckOutcome = outcome === 'checking' ? 'interrupted'
+    : ['checked', 'failed', 'cancelled', 'interrupted'].includes(outcome) ? outcome : null;
+  const latest = value?.latest;
+  const knownLatest = latest?.channel === channel && validVersion(latest.version)
+    && typeof latest.tag === 'string' && latest.tag.replace(/^v/, '') === latest.version
+    && ['up-to-date', 'available', 'downloaded-and-verified'].includes(latest.status);
+  return { lastCheckAt, lastCheckAtBasis: lastCheckAt ? value.lastCheckAtBasis === 'attempt-start' ? 'attempt-start' : 'legacy-recorded-time' : null,
+    lastCheckOutcome, latest: knownLatest ? latest : null };
 }
 
 function validateReleaseMetadata(release, channel) {
@@ -364,8 +389,10 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
   try {
     const loaded = JSON.parse(fs.readFileSync(statePath, 'utf8'));
     if (loaded?.schemaVersion === 1 && ['stable', 'test'].includes(loaded.channel)) {
-      const checkedAt = typeof loaded.lastCheckAt === 'string' && Number.isFinite(Date.parse(loaded.lastCheckAt))
-        && Date.parse(loaded.lastCheckAt) <= now() ? loaded.lastCheckAt : null;
+      const loadedAt = now();
+      const check = readCheck(loaded, loaded.channel, loadedAt);
+      const otherChannel = loaded.channel === 'stable' ? 'test' : 'stable';
+      const channelChecks = { [otherChannel]: readCheck(loaded.channelChecks?.[otherChannel], otherChannel, loadedAt) };
       const knownReleaseAssets = Array.isArray(loaded.knownReleaseAssets) ? loaded.knownReleaseAssets.filter((item) =>
         ['stable', 'test'].includes(item?.channel) && validVersion(item?.version)
         && typeof item?.tag === 'string' && item.tag.replace(/^v/, '') === item.version
@@ -378,12 +405,9 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         ? '离线包摘要与本地缓存的 Release 摘要匹配，包内完整性和兼容性检查通过；缓存记录未重新认证，来源仍未经认证，禁止自动安装。'
         : loaded.message ?? freshState().message;
       const interrupted = loaded.lastCheckOutcome === 'checking';
-      const lastCheckOutcome = interrupted ? 'interrupted'
-        : ['checked', 'failed', 'cancelled', 'interrupted'].includes(loaded.lastCheckOutcome) ? loaded.lastCheckOutcome : null;
-      state = { ...freshState(), ...loaded, staged,
+      state = { ...freshState(), ...loaded, ...check, staged, channelChecks,
         message: interrupted ? `上次检查未完成；自动检查仍按上次尝试开始时间计算。${message === CHECKING_MESSAGE ? '' : ` 先前记录：${message}`}` : message,
-        lastCheckAt: checkedAt, lastCheckAtBasis: checkedAt ? loaded.lastCheckAtBasis === 'attempt-start' ? 'attempt-start' : 'legacy-recorded-time' : null,
-        lastCheckOutcome, knownReleaseAssets: knownReleaseAssets.slice(-10) };
+        knownReleaseAssets: knownReleaseAssets.slice(-10) };
     }
   } catch {}
 
@@ -402,8 +426,12 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
   function getState() {
     const versionOrder = validVersion(state.staged?.version) ? compareVersions(state.staged.version, currentVersion) : NaN;
     const stagedVersionRelation = versionOrder < 0 ? 'older' : versionOrder > 0 ? 'newer' : versionOrder === 0 ? 'same' : null;
-    return { ...state, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
-      stagedVersionRelation,
+    const { channelChecks: _, ...publicState } = state;
+    const updateAvailable = state.lastCheckOutcome === 'checked' && state.latest?.channel === state.channel
+      && ['available', 'downloaded-and-verified'].includes(state.latest.status)
+      && compareVersions(state.latest.version, currentVersion) > 0;
+    return { ...publicState, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
+      updateAvailable, stagedVersionRelation,
       operationStatus: closed ? 'closed' : closing ? 'closing' : activeOperation?.kind ?? 'idle',
       lastCheckDue: !state.lastCheckAt || now() - Date.parse(state.lastCheckAt) >= CHECK_INTERVAL_MS };
   }
@@ -420,11 +448,11 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     if (closing || closed) throw new Error('update-updater-closed');
   }
 
-  function runOperation(kind, operation) {
+  function runOperation(kind, operation, { metadataOnly = false } = {}) {
     assertOpen();
     if (activeOperation) throw new Error('update-operation-in-progress');
-    state.lastRejection = null;
-    const entry = { kind, controller: new AbortController(), promise: null, responses: new Set() };
+    if (!metadataOnly) state.lastRejection = null;
+    const entry = { kind, metadataOnly, controller: new AbortController(), promise: null, responses: new Set() };
     activeOperation = entry;
     entry.promise = (async () => {
       try {
@@ -436,7 +464,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
           : /^[a-z0-9-]+(?::[a-z0-9._]+)?$/i.test(error?.message ?? '') && error.message.startsWith('update-') ? error
             : new Error('update-operation-failed', { cause: error });
         state.message = failure.message;
-        state.lastRejection = failure?.rejection ?? null;
+        if (!metadataOnly) state.lastRejection = failure?.rejection ?? null;
         if (kind === 'checking') state.lastCheckOutcome = entry.controller.signal.aborted ? 'cancelled' : 'failed';
         await saveState().catch(() => {});
         throw failure;
@@ -563,7 +591,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     return response;
   }
 
-  async function checkAndDownload(signal, responses) {
+  async function findNewRelease(signal, responses) {
       state.lastCheckAt = new Date(now()).toISOString();
       state.lastCheckAtBasis = 'attempt-start';
       state.lastCheckOutcome = 'checking';
@@ -604,6 +632,21 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         state.message = '当前已是该渠道最新版本。';
         return;
       }
+      return found;
+  }
+
+  async function checkMetadata(signal, responses) {
+    const found = await findNewRelease(signal, responses);
+    if (!found) return;
+    signal.throwIfAborted();
+    // This is discovery only: no staging, cached source proof, package download, or install.
+    state.latest = { version: found.version, tag: found.tag, channel: state.channel, status: 'available' };
+    state.message = '发现新版本。可在「版本与更新」中手动下载。';
+  }
+
+  async function checkAndDownload(signal, responses) {
+      const found = await findNewRelease(signal, responses);
+      if (!found) return;
       const stageDir = path.join(root, stageFolderName(found.version, state.channel, found.asset.digest));
       const cached = await inspectStageArchive(stateDir, stageDir);
       let bytes = await readMatchingStageArchive(cached, found.asset.digest, found.asset.size);
@@ -654,17 +697,20 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       if (!['stable', 'test'].includes(channel)) throw new Error('update-channel-invalid');
       return runOperation('changing-channel', async (signal) => {
         signal.throwIfAborted();
-        state.channel = channel;
-        state.latest = null;
+        if (state.channel !== channel) {
+          state.channelChecks[state.channel] = readCheck(state, state.channel, now());
+          Object.assign(state, readCheck(state.channelChecks[channel], channel, now()), { channel });
+        }
         state.message = channel === 'stable' ? '已切换到稳定版渠道。' : '已主动切换到测试版渠道。';
       });
     },
     async checkNow() { return runOperation('checking', checkAndDownload); },
     async checkIfDue() {
       assertOpen();
+      if (activeOperation?.metadataOnly) return activeOperation.promise;
       if (activeOperation) throw new Error('update-operation-in-progress');
       if (!getState().lastCheckDue) return getState();
-      return runOperation('checking', checkAndDownload);
+      return runOperation('checking', checkMetadata, { metadataOnly: true });
     },
     async importOfflinePackage(input) {
       return runOperation('importing', async (signal) => {

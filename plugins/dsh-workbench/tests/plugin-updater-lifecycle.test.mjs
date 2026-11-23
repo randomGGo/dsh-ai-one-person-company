@@ -182,6 +182,84 @@ afterEach(async () => {
 });
 
 describe('plugin updater operation lifecycle', () => {
+  it('joins duplicate automatic checks, persists the 24-hour cooldown and never downloads or stages', async () => {
+    const stateDir = await makeStateDir();
+    const archive = encodeUpdateZip(releaseFiles('0.1.0'));
+    let resolveResponse;
+    let onFetch;
+    const started = new Promise((resolve) => { onFetch = resolve; });
+    const pending = new Promise((resolve) => { resolveResponse = resolve; });
+    const calls = [];
+    const updater = makeUpdater(stateDir, { fetchImpl: async (url, options) => {
+      calls.push(url);
+      expect(url.endsWith('/releases/latest')).toBe(true);
+      expect(new Headers(options.headers).get('accept')).toBe('application/vnd.github+json');
+      onFetch();
+      return pending;
+    } });
+    const startup = updater.checkIfDue();
+    await started;
+    const opening = updater.checkIfDue();
+    await expect(updater.checkNow()).rejects.toThrow('update-operation-in-progress');
+    resolveResponse(jsonResponse(releaseMetadata(archive)));
+    for (const check of [startup, opening, updater.checkIfDue()]) {
+      await expect(check).resolves.toMatchObject({
+        updateAvailable: true, latest: { version: '0.1.0', channel: 'stable', status: 'available' },
+        lastCheckOutcome: 'checked', staged: null, knownReleaseAssets: [],
+      });
+    }
+    expect(calls).toHaveLength(1);
+    expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
+    await updater.close();
+    const reopened = makeUpdater(stateDir, { fetchImpl: async () => { throw new Error('fixture: must not call release again'); } });
+    await expect(reopened.checkIfDue()).resolves.toMatchObject({ updateAvailable: true, lastCheckDue: false });
+    await reopened.close();
+  });
+
+  it('compares the selected channel against the running version and keeps independent channel cooldowns', async () => {
+    const stateDir = await makeStateDir();
+    const archive = Buffer.from('metadata-only synthetic attachment');
+    const calls = [];
+    const fixtureFetch = async (url) => {
+      calls.push(new URL(url).search);
+      if (url.endsWith('/latest')) return jsonResponse(releaseMetadata(archive, '0.1.0'));
+      if (url.endsWith('?per_page=10')) return jsonResponse([releaseMetadata(archive, '0.1.0-rc.10')]);
+      throw new Error('fixture: unexpected package request');
+    };
+    let updater = makeUpdater(stateDir, { currentVersion: '0.1.0-rc.2', fetchImpl: fixtureFetch });
+    await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: true, latest: { version: '0.1.0' } });
+    await expect(updater.setChannel('test')).resolves.toMatchObject({ updateAvailable: false, latest: null, lastCheckDue: true });
+    await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: true, latest: { version: '0.1.0-rc.10' } });
+    await updater.close();
+    updater = makeUpdater(stateDir, { currentVersion: '0.1.0', fetchImpl: fixtureFetch });
+    await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false, lastCheckDue: false });
+    await expect(updater.setChannel('stable')).resolves.toMatchObject({ updateAvailable: false, lastCheckDue: false });
+    await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false });
+    expect(calls).toEqual(['', '?per_page=10']);
+    await updater.close();
+  });
+
+  it('never exposes a badge after a failed automatic check or changes a staged package', async () => {
+    const stateDir = await makeStateDir();
+    const currentAt = Date.parse('2026-11-15T00:00:00.000Z');
+    const staged = { version: '0.1.0', channel: 'stable', status: 'pending-safe-install', sourceVerification: 'github-release-metadata-and-asset-digest' };
+    const lastRejection = { code: 'preserve-existing-update-rejection' };
+    await fs.writeFile(path.join(stateDir, 'update-state.json'), JSON.stringify({
+      schemaVersion: 1, channel: 'stable', latest: { version: '0.1.0', tag: 'v0.1.0', status: 'available', channel: 'stable' },
+      lastCheckAt: new Date(currentAt).toISOString(), lastCheckAtBasis: 'attempt-start', lastCheckOutcome: 'checked', staged, lastRejection,
+    }));
+    const calls = [];
+    const updater = makeUpdater(stateDir, { fetchImpl: async (url) => {
+      calls.push(new URL(url).pathname);
+      throw new TypeError('fixture connection failure');
+    } });
+    await expect(updater.checkIfDue()).rejects.toThrow('update-network-unavailable');
+    await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false, staged, lastRejection, lastCheckOutcome: 'failed' });
+    expect(calls).toHaveLength(1);
+    expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
+    await updater.close();
+  });
+
   it.each([
     [() => { throw new TypeError('fixture connection failure'); }, 'update-network-unavailable'],
     [() => { throw new DOMException('fixture timeout', 'TimeoutError'); }, 'update-network-timeout'],
