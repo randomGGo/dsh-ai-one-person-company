@@ -502,7 +502,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const todo = page.getByRole('region', { name: '任务筛选结果' });
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await todo.locator('.todo-completed .workspace-task-row.is-completed').getByText('工作流已完成', { exact: true }).waitFor();
-    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /待跟进/ }).click();
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /需要你处理/ }).click();
     expect(await todo.getByText('合成交付任务', { exact: true }).count()).toBe(0);
     expect(await page.evaluate(() => window.fixture)).toEqual({ reads: 1, accepted: {
       handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64), note: '保留本轮回执',
@@ -518,7 +518,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor();
 
     const unboundWorkflow = await openTodo('workflow-unbound');
-    await unboundWorkflow.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: '查看待终验任务', exact: true }).click();
+    await unboundWorkflow.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }).click();
     await unboundWorkflow.getByText(/^工作流读取失败：/).waitFor({ timeout: 3500 });
     const unboundDiagnostics = unboundWorkflow.getByLabel('任务排查');
     await unboundDiagnostics.locator('summary').first().click();
@@ -668,7 +668,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await multiple.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
     await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).waitFor();
     const firstDecision = multiple.getByRole('region', { name: '需要你决定' }).locator('article').filter({ hasText: '核对交付' });
-    await firstDecision.getByRole('button', { name: '查看待终验任务', exact: true }).click();
+    await firstDecision.getByRole('button', { name: /^查看待终验任务：/ }).click();
     await multiple.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
     expect(await multiple.locator('#workflow-delivery-acceptance-other-step[open]').count()).toBe(0);
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step').getByLabel('交付小结（可选）').inputValue()).toBe('');
@@ -682,7 +682,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
 
     for (const scenario of ['changed', 'already-accepted']) {
       const current = await openTodo(scenario);
-      await current.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: '查看待终验任务', exact: true }).click();
+      await current.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }).click();
       if (scenario === 'changed') {
         await current.getByRole('region', { name: '目标工作流' }).getByText('该待终验步骤或轮次已变化，请核对当前工作流。', { exact: true }).waitFor();
         expect(await current.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
@@ -702,7 +702,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       const current = await openTodo(scenario);
       await current.getByLabel('其他状态').selectOption('recent');
       await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
-        .getByRole('button', { name: '查看任务', exact: true }).click();
+        .getByRole('button', { name: /^查看任务：/ }).click();
       const panel = current.getByRole('region', { name: '目标工作流' });
       await panel.getByLabel('独立复核 Agent').selectOption('fixture-reviewer');
       await panel.getByRole('button', { name: '创建独立复核任务' }).click();
@@ -737,7 +737,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       const current = await openTodo(scenario);
       await current.getByLabel('其他状态').selectOption('recent');
       await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
-        .getByRole('button', { name: '查看任务', exact: true }).click();
+        .getByRole('button', { name: /^查看任务：/ }).click();
       const panel = current.getByRole('region', { name: '目标工作流' });
       const dispatch = panel.getByRole('button', { name: '派发子任务' });
       await dispatch.click();
