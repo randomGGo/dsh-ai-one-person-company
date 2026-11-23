@@ -62,9 +62,9 @@ describe('GraphCanvas async workspace rendering', () => {
     expect(initialMarkup).toContain('CEO Agent');
     expect(initialMarkup).toContain('协作档案');
     expect(initialMarkup).toContain('AI一人公司');
-    expect(initialMarkup).toContain('aria-label="编辑 CEO Agent 的名称、职责和直属上级"');
+    expect(initialMarkup).toContain('aria-label="查看 CEO Agent 概况"');
     expect(initialMarkup).toContain('class="graph-agent-select"');
-    expect(initialMarkup).toContain('title="设置 Agent 名称、职责与直属上级"');
+    expect(initialMarkup).toContain('title="查看 Agent 概况"');
     expect(initialMarkup).not.toContain('graph-agent-edit"');
     expect(initialMarkup).toMatch(/<button[^>]*class="graph-agent-select"[^>]*>.*?<\/button><button[^>]*class="graph-drag-handle"/);
     expect(initialMarkup).toContain('data-graph-node-id="agent:dsh-workbench-default-org-v1-archive"');

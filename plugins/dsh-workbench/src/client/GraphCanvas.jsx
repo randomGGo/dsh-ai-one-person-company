@@ -28,6 +28,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
   const dragRef = useRef(null);
   const hoverTimerRef = useRef(null);
   const popoverRef = useRef(null);
+  const pinnedTargetRef = useRef(null);
   const [viewport, setViewport] = useState({ width: 960, height: 640, measured: false });
   // Only ordered node identities, hierarchy and color affect geometry. Workspace refreshes replace display records.
   const geometryKey = useMemo(() => JSON.stringify(groups.map(({ agent, cards }) => [
@@ -106,7 +107,9 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
 
   useEffect(() => {
     if (!hoverTarget && !relationAgentId) return undefined;
-    return attachPopoverEscape(window, () => {
+    return attachPopoverEscape(window, (event) => {
+      if (event.defaultPrevented || event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      pinnedTargetRef.current = null;
       setRelationAgentId(null);
       if (hoverTarget?.type === 'agent' && popoverRef.current?.contains(document.activeElement)) {
         const origin = [...(stageRef.current?.querySelectorAll('[data-graph-node-id]') ?? [])]
@@ -154,13 +157,16 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
   };
 
   const clearHover = () => {
+    pinnedTargetRef.current = null;
     clearPopoverTimer(window, hoverTimerRef);
     setHoverTarget(null);
   };
   const scheduleHover = (target, delay = 100) => {
-    schedulePopoverTimer(window, hoverTimerRef, () => setHoverTarget(target), delay);
+    if (!pinnedTargetRef.current) schedulePopoverTimer(window, hoverTimerRef, () => setHoverTarget(target), delay);
   };
-  const scheduleHide = () => schedulePopoverTimer(window, hoverTimerRef, () => setHoverTarget(null), 170);
+  const scheduleHide = () => {
+    if (!pinnedTargetRef.current) schedulePopoverTimer(window, hoverTimerRef, () => setHoverTarget(null), 170);
+  };
   const keepHover = () => clearPopoverTimer(window, hoverTimerRef);
 
   useEffect(() => {
@@ -373,6 +379,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     },
     onPointerLeave: (event) => { setOrbitPlaybackRate(event, target, false); scheduleHide(); },
     onFocus: (event) => {
+      if (pinnedTargetRef.current) return;
       if (target.type === 'root' && (event.target !== event.currentTarget || window.matchMedia?.('(max-width: 620px)').matches)) return;
       if (target.type === 'agent' && event.target.matches('.graph-agent-select') && !event.target.matches(':focus-visible')) return;
       keepHover();
@@ -463,12 +470,22 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
           return <React.Fragment key={groupNodeId}>
             {group.agent && <article className={`graph-node graph-agent-node ${isCoordinator ? 'is-coordinator' : group.agent.managerId ? 'is-branch' : 'is-top-level'} ${hoverTarget?.nodeId === groupNodeId ? 'is-inspected' : ''} ${nodeRelationClass(groupNodeId)} ${draggingNodeId === groupNodeId ? 'is-dragging' : ''}`} data-graph-node data-graph-node-id={groupNodeId} data-graph-node-type="agent" data-graph-motion-outside={nodeMotionOutside(position, nodeSize)} {...hoverProps({ type: 'agent', id: group.agent.id, nodeId: groupNodeId })} style={{ ...nodeStyle(position, nodeSize), '--node-accent': accent }}>
               <NodeGlow size={nodeSize} isCoordinator={isCoordinator} />
-              <button type="button" className="graph-agent-select" title="设置 Agent 名称、职责与直属上级" disabled={busy} aria-label={`编辑 ${name} 的名称、职责和直属上级`} onPointerDown={(event) => { if (event.button === 0) clearHover(); }} aria-keyshortcuts={onOpenAgentCards && group.cards.length > 0 ? 'ArrowRight' : undefined}
+              <button type="button" className="graph-agent-select" title="查看 Agent 概况" disabled={busy}
+                aria-label={`查看 ${name} 概况`} aria-haspopup="dialog" aria-expanded={hoverTarget?.nodeId === groupNodeId}
+                aria-keyshortcuts="ArrowRight"
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowRight' || hoverTarget?.id !== group.agent.id) return;
-                  const action = popoverRef.current?.querySelector('.graph-open-agent-cards');
-                  if (action && !action.disabled) { event.preventDefault(); action.focus({ preventScroll: true }); }
-                }} onClick={(event) => onEditAgent?.(group.agent, event.currentTarget)}>
+                  const action = popoverRef.current?.querySelector('.graph-open-agent-cards:not(:disabled), .graph-edit-agent:not(:disabled)');
+                  if (action) { event.preventDefault(); action.focus({ preventScroll: true }); }
+                }} onClick={() => {
+                  keepHover();
+                  const target = { type: 'agent', id: group.agent.id, nodeId: groupNodeId };
+                  pinnedTargetRef.current = target;
+                  setHoverTarget(target);
+                  requestAnimationFrame(() => {
+                    if (pinnedTargetRef.current === target) popoverRef.current?.focus({ preventScroll: true });
+                  });
+                }}>
                 <span className="graph-agent-mark" aria-hidden="true">{isCoordinator ? '◉' : group.agent.managerId ? '↳' : '⌘'}</span>
                 <span className="graph-agent-copy"><strong>{name}</strong><small>{group.agent.roleLabel || group.agent.description || '暂未填写职责说明'}</small></span>
                 <span className="graph-agent-count">{isCoordinator ? `${directReports} 个直属 Agent · 分支${branchCardCount} 张业务卡` : `${group.cards.length} 张业务卡`}</span>
@@ -501,26 +518,41 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
         dismissGraphPopover(window, hoverTimerRef, () => setHoverTarget(null));
         onSelectCard(card);
       }}
+      onEditAgent={onEditAgent && ((agent) => {
+        const origin = [...(stageRef.current?.querySelectorAll('[data-graph-node-id]') ?? [])]
+          .find((node) => node.dataset.graphNodeId === hoverTarget?.nodeId)?.querySelector('.graph-agent-select');
+        if (origin) {
+          keepHover();
+          const previousPin = pinnedTargetRef.current;
+          pinnedTargetRef.current = hoverTarget;
+          if (onEditAgent(agent, origin) === false) pinnedTargetRef.current = previousPin;
+        }
+      })}
       onOpenAgentCards={onOpenAgentCards && ((agent) => {
         const target = hoverTarget;
+        const pinned = pinnedTargetRef.current;
         const node = [...(stageRef.current?.querySelectorAll('[data-graph-node-id]') ?? [])]
           .find((item) => item.dataset.graphNodeId === target?.nodeId);
         const origin = node?.querySelector('.graph-agent-select');
         const opened = onOpenAgentCards(agent, origin, () => {
-          if (origin?.isConnected) { keepHover(); setHoverTarget(target); }
+          if (origin?.isConnected) { keepHover(); pinnedTargetRef.current = pinned; setHoverTarget(target); }
         });
         if (opened !== false) clearHover();
       })}
       onPointerEnter={keepHover}
       onPointerLeave={scheduleHide}
       onFocus={keepHover}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) scheduleHide(); }}
+      onBlur={(event) => {
+        if (!event.relatedTarget || event.currentTarget.contains(event.relatedTarget)) return;
+        pinnedTargetRef.current = null;
+        scheduleHide();
+      }}
       style={{ left: popoverPosition.left, top: popoverPosition.top }}
     />}
   </section>;
 }
 
-export const GraphPopover = React.forwardRef(function GraphPopover({ target, groups, agents, handoffs, busy, executionStatus, formatDate, onSelectCard, onOpenAgentCards, rootName = DEFAULT_GRAPH_ROOT_NAME, style, onPointerEnter, onPointerLeave, onFocus, onBlur }, ref) {
+export const GraphPopover = React.forwardRef(function GraphPopover({ target, groups, agents, handoffs, busy, executionStatus, formatDate, onSelectCard, onOpenAgentCards, onEditAgent, rootName = DEFAULT_GRAPH_ROOT_NAME, style, onPointerEnter, onPointerLeave, onFocus, onBlur }, ref) {
   const cardEntry = target.type === 'card'
     ? groups.flatMap((group) => group.cards).find(({ card }) => card.id === target.id)
     : null;
@@ -542,7 +574,7 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
   const project = cardEntry?.card.projectName?.trim();
   const cardOwner = cardEntry && (agents.find((item) => item.id === cardEntry.card.responsibleAgentId)?.name ?? '未分配 Agent');
 
-  return <aside ref={ref} className={`graph-popover graph-quick-inspect placement-${style?.placement ?? 'right'}`} style={{ left: style?.left, top: style?.top }} role="dialog" aria-label={`${title}详情`} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} onFocus={onFocus} onBlur={onBlur}>
+  return <aside ref={ref} className={`graph-popover graph-quick-inspect placement-${style?.placement ?? 'right'}`} style={{ left: style?.left, top: style?.top }} role="dialog" tabIndex={-1} aria-label={`${title}详情`} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} onFocus={onFocus} onBlur={onBlur}>
     <div className="graph-popover-head"><div><small>{heading}</small><h3>{title}</h3></div>{activeCount > 0 && <span>{activeCount} 项执行中</span>}</div>
     {cardEntry ? <>
       <p className="graph-popover-meta">{project && project !== title && <>项目：{project} · </>}负责人：{cardOwner}</p>
@@ -558,6 +590,8 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
       {agent && onOpenAgentCards && groups.some((group) => group.agent?.id === agent.id && group.cards.length > 0)
         && <button type="button" className="button graph-popover-action graph-open-agent-cards" disabled={busy}
           title="打开卡片列表；键盘可从 Agent 节点按右方向键到此" onClick={() => onOpenAgentCards(agent)}>查看负责卡片</button>}
+      {agent && onEditAgent && <button type="button" className="button graph-popover-action graph-edit-agent" disabled={busy}
+        aria-label={`编辑 ${title}`} onClick={() => onEditAgent(agent)}>编辑 Agent</button>}
     </>}
     <PopoverTasks records={records} executionStatus={executionStatus} formatDate={formatDate} />
   </aside>;

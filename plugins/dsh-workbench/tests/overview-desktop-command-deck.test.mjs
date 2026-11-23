@@ -86,7 +86,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     for (const count of [0, 1, 12]) {
       await page.setViewportSize({ width: count === 1 ? 900 : 2560, height: 768 });
       const zoomAfterSwitch = await currentZoom();
-      const agent = page.getByRole('button', { name: '编辑 合成关系 ' + count + ' 的名称、职责和直属上级', exact: true });
+      const agent = page.getByRole('button', { name: '查看 合成关系 ' + count + ' 概况', exact: true });
       await page.keyboard.press('Tab');
       await agent.focus();
       const popup = page.getByRole('dialog', { name: '合成关系 ' + count + '详情', exact: true });
@@ -171,12 +171,26 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     for (const width of [900, 1366, 2560]) {
       await page.setViewportSize({ width, height: 600 });
       await camera.getByRole('button', { name: /适配/ }).press('Enter');
-      const node = page.getByRole('button', { name: '编辑 项目管理 Agent 的名称、职责和直属上级', exact: true });
+      const node = page.getByRole('button', { name: '查看 项目管理 Agent 概况', exact: true });
       const world = page.locator('.graph-world');
       const selected = page.getByRole('button', { name: '高亮 项目管理 Agent 的关系' });
       await selected.press('Enter');
       const transform = await world.evaluate(el => el.style.transform);
       await node.press('Enter');
+      const inspector = page.getByRole('dialog', { name: '项目管理 Agent详情', exact: true });
+      await inspector.waitFor();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '项目管理 Agent详情');
+      expect(await world.isVisible()).toBe(true);
+      expect(await world.evaluate(el => el.style.transform)).toBe(transform);
+      await page.keyboard.press('Escape');
+      expect(await inspector.count()).toBe(0);
+      expect(await node.evaluate(el => document.activeElement === el)).toBe(true);
+      // Reapply the explicitly selected relation; Escape intentionally clears it.
+      await selected.press('Enter');
+      await node.press('Enter');
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '项目管理 Agent详情');
+      const edit = inspector.getByRole('button', { name: '编辑 项目管理 Agent', exact: true });
+      await edit.press('Enter');
       const form = page.locator('.agent-management-editor');
       const back = form.getByRole('button', { name: '返回关系画布', exact: true });
       await back.waitFor();

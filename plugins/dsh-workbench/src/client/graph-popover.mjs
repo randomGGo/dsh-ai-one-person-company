@@ -36,7 +36,7 @@ export function schedulePopoverTimer(windowObject, timerRef, callback, delay) {
 }
 
 export function attachPopoverEscape(windowObject, onDismiss) {
-  const handler = (event) => { if (event.key === 'Escape') onDismiss(); };
+  const handler = (event) => { if (event.key === 'Escape') onDismiss(event); };
   windowObject.addEventListener('keydown', handler);
   return () => windowObject.removeEventListener('keydown', handler);
 }
