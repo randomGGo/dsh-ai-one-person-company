@@ -166,7 +166,21 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       const text = el.getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id).textContent).join(' ');
       return text.includes('合成关系 1') && !text.includes('合成资料说明');
     })).toBe(true);
-    await page.getByRole('searchbox', { name: '查找卡片' }).fill('合成卡片');
+    const cardList = page.locator('.overview-card-list');
+    const cardSearch = cardList.getByRole('searchbox', { name: '查找卡片' });
+    const cardCount = await cardList.getByRole('status').elementHandle();
+    const clearCardSearch = cardList.getByRole('button', { name: '清除搜索', exact: true });
+    await cardSearch.fill(cardTitle);
+    expect(await cardCount.textContent()).toMatch(/^匹配 1 张，共 \d+ 张$/);
+    await clearCardSearch.press('Enter');
+    expect(await cardSearch.evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await cardCount.textContent()).toMatch(/^\d+ 张$/);
+    await cardSearch.fill('合成不存在的卡片');
+    expect(await cardCount.textContent()).toMatch(/^匹配 0 张/);
+    await cardList.getByText('没有匹配的卡片', { exact: true }).waitFor();
+    await clearCardSearch.press('Enter');
+    expect(await cardSearch.inputValue()).toBe('');
+    await cardSearch.fill('合成卡片');
     await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
     for (const count of [0, 1, 12]) {
       await page.setViewportSize({ width: count === 1 ? 900 : 2560, height: 768 });
@@ -193,9 +207,10 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       await popup.waitFor();
       await agent.press('ArrowRight');
       await action.press('Enter');
-      const heading = page.getByRole('heading', { name: '合成关系 ' + count + '负责的业务卡 ' + count + ' 张' });
+      const heading = page.getByRole('heading', { name: '合成关系 ' + count + '负责的业务卡' });
       await heading.waitFor();
       expect(await heading.evaluate(el => document.activeElement === el)).toBe(true);
+      expect(await page.locator('.overview-card-list').getByRole('status').textContent()).toBe(count + ' 张');
       expect(await page.locator('.overview-card-list .workspace-business-card').count()).toBe(count);
       const card = page.locator('.overview-card-list .workspace-business-card button').first();
       await card.press('Enter');
@@ -222,6 +237,21 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     }
     expect(await page.locator('.overview-command-support details.daily-report').getAttribute('open')).toBeNull();
     await tabs.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+    const projects = page.locator('.overview-project-list');
+    const projectSearch = projects.getByRole('searchbox', { name: '查找项目' });
+    const projectCount = await projects.getByRole('status').elementHandle();
+    const clearProjectSearch = projects.getByRole('button', { name: '清除搜索', exact: true });
+    await projectSearch.fill('内存项目 0');
+    expect(await projectCount.textContent()).toBe('匹配 1 个项目');
+    await clearProjectSearch.press('Enter');
+    expect(await projectSearch.evaluate(el => document.activeElement === el)).toBe(true);
+    await page.getByRole('button', { name: /^编辑项目记录/ }).first().press('Enter');
+    await projectSearch.fill('合成不存在的项目');
+    expect(await projectCount.textContent()).toBe('匹配 0 个项目');
+    await projects.getByText('没有匹配的项目', { exact: true }).waitFor();
+    await projects.getByRole('button', { name: '取消编辑', exact: true }).press('Enter');
+    await expect.poll(() => projectSearch.evaluate(el => document.activeElement === el)).toBe(true);
+    await clearProjectSearch.press('Enter');
     await page.getByRole('button', { name: /^编辑项目记录/ }).first().press('Enter');
     const editor = page.getByRole('region', { name: '编辑项目进展' });
     const state = editor.getByLabel('当前业务状态');

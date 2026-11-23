@@ -76,6 +76,14 @@ function readableTaskReadError(message = '') {
   return '读取校验失败，请确认任务仍有效且档案或指标属于当前任务范围。';
 }
 
+function OverviewSearch({ label, placeholder, query, onQueryChange, inputRef }) {
+  return <div className="overview-search-row">
+    <label className="overview-card-search">{label}<input ref={inputRef} type="search" value={query}
+      onChange={(event) => onQueryChange(event.target.value)} placeholder={placeholder} /></label>
+    {query && <button className="button" type="button" onClick={() => { onQueryChange(''); inputRef.current?.focus(); }}>清除搜索</button>}
+  </div>;
+}
+
 export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, statusForTask, query, onQueryChange, ownerId, onClearOwner, onBackToGraph }) {
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
   const heading = useRef(null);
@@ -86,6 +94,7 @@ export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, 
     if (ownerId) heading.current?.focus({ preventScroll: true });
   }, [ownerId]);
   const matches = cardsForSearch(scopedCards, agents, query);
+  const count = query.trim() ? `匹配 ${matches.length} 张，共 ${scopedCards.length} 张` : `${scopedCards.length} 张`;
   const grouped = matches.some((card) => card.groupName?.trim());
   const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} />)}</div>;
   return <section className="graph-overview overview-card-list">
@@ -93,12 +102,13 @@ export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, 
       <button className="button" type="button" onClick={onBackToGraph}><span aria-hidden="true">←</span>返回关系画布</button>
       <span>关系画布 <span aria-hidden="true">/</span> 卡片列表</span>
     </div>}
-    <header className="graph-heading overview-card-heading"><div className="overview-card-title-block"><h2 ref={heading} tabIndex={-1}>{ownerId ? `${owner?.name ?? '所选 Agent'}负责的业务卡` : '全部业务卡'} <small>{scopedCards.length} 张</small></h2>
+    <header className="graph-heading overview-card-heading"><div className="overview-card-title-block">
+      <div className="overview-heading-summary"><h2 ref={heading} tabIndex={-1}>{ownerId ? `${owner?.name ?? '所选 Agent'}负责的业务卡` : '全部业务卡'}</h2><small role="status">{count}</small></div>
       {ownerId && <button className="text-link overview-card-clear-owner" type="button" onClick={() => { onClearOwner(); searchInput.current?.focus(); }}>清除负责人筛选</button>}</div>
-      <label className="overview-card-search">查找卡片<input ref={searchInput} type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="标题、项目、分组或负责人 Agent" /></label>
+      <OverviewSearch label="查找卡片" placeholder="标题、项目、分组或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
     </header>
     {matches.length ? grouped ? <div className="overview-card-groups">{groupCardsByLabel(matches).map((group) => <section key={group.name === null ? 'ungrouped' : `group:${group.name}`} className="overview-card-group"><h3>{group.name ?? '未分组'} <small>{group.cards.length} 张</small></h3>{renderCards(group.cards)}</section>)}</div> : renderCards(matches)
-      : <div className="workspace-empty"><b>{scopedCards.length ? '没有匹配的卡片' : ownerId ? '此 Agent 暂无负责的业务卡片' : '暂无业务卡片'}</b><span>{scopedCards.length ? '可调整关键词，或清除搜索查看当前范围的卡片。' : ownerId ? '清除负责人筛选后可以查看全部卡片。' : '可使用页面上方的“新建业务卡片”添加卡片。'}</span>{query && <button className="text-link" type="button" onClick={() => onQueryChange('')}>清除搜索</button>}</div>}
+      : <div className="workspace-empty"><b>{scopedCards.length ? '没有匹配的卡片' : ownerId ? '此 Agent 暂无负责的业务卡片' : '暂无业务卡片'}</b><span>{scopedCards.length ? '可调整关键词，或清除搜索查看当前范围的卡片。' : ownerId ? '清除负责人筛选后可以查看全部卡片。' : '可使用页面上方的“新建业务卡片”添加卡片。'}</span></div>}
   </section>;
 }
 
@@ -137,6 +147,7 @@ function useLocalToday() {
 
 export function ProjectOverview({ cards, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask, formatDate, query, onQueryChange }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
+  const searchInput = useRef(null);
   const projectEditorFirst = useRef(null);
   const projectEditorOrigin = useRef(null);
   useEffect(() => { if (editingProjectName) projectEditorFirst.current?.focus(); }, [editingProjectName]);
@@ -147,9 +158,12 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
   const projects = groupCardsByProject(cards, agents, handoffs, statusForTask);
   const progressByName = new Map(projectProgress.map((item) => [item.projectName, item]));
   const needle = query.trim().toLocaleLowerCase();
-  const visible = projects.filter((project) => !needle || `${project.name ?? ''} ${project.cards.map(({ card, agent }) => `${card.title ?? ''} ${agent?.name ?? ''}`).join(' ')}`.toLocaleLowerCase().includes(needle));
-  const projectCount = projects.filter((project) => project.name !== null).length;
-  const unassignedCount = projects.find((project) => project.key === null)?.cards.length ?? 0;
+  const visible = projects.filter((project) => !needle || `${project.name ?? '未归属项目'} ${project.cards.map(({ card, agent }) => `${card.title ?? ''} ${agent?.name ?? ''}`).join(' ')}`.toLocaleLowerCase().includes(needle));
+  const unassignedCount = visible.find((project) => project.key === null)?.cards.length ?? 0;
+  const projectCount = visible.length - Number(unassignedCount > 0);
+  const count = needle
+    ? `匹配 ${projectCount} 个项目${unassignedCount ? ` · 显示 ${unassignedCount} 张未归属卡片` : ''}`
+    : `${projectCount} 个项目${unassignedCount ? ` · ${unassignedCount} 张未归属卡片` : ''}`;
   const projectDraftDirty = !sameProjectProgress(projectDraft, projectBaseline);
   const startProjectEdit = (projectName) => {
     if (editingProjectName && projectDraftDirty) return;
@@ -173,7 +187,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
     onProjectProgressDraftDirtyChange(false);
     const origin = projectEditorOrigin.current;
     projectEditorOrigin.current = null;
-    requestAnimationFrame(() => { if (origin?.isConnected) origin.focus(); });
+    requestAnimationFrame(() => (origin?.isConnected ? origin : searchInput.current)?.focus());
   };
   const saveProjectEdit = async () => {
     const input = {
@@ -189,8 +203,9 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
     cancelProjectEdit();
   };
   return <section className="graph-overview overview-project-list">
-      <header className="graph-heading overview-card-heading"><div><h2>项目总览 <small>{projectCount} 个项目{unassignedCount ? ` · ${unassignedCount} 张未归属卡片` : ''}</small></h2></div>
-      <label className="overview-card-search">查找项目<input type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="项目、卡片或负责人 Agent" /></label>
+      <header className="graph-heading overview-card-heading">
+      <div className="overview-heading-summary"><h2>项目总览</h2><small role="status">{count}</small></div>
+      <OverviewSearch label="查找项目" placeholder="项目、卡片或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
     </header>
     {editingProjectName && <section className="project-progress-editor" aria-label="编辑项目进展">
       <header><div><p className="eyebrow">项目记录</p><h3>{editingProjectName}</h3></div><div className="project-progress-actions"><button className="button button-primary" disabled={busy || sameProjectProgress(projectDraft, projectBaseline)} type="button" onClick={() => { void saveProjectEdit(); }}>保存记录</button><button className="button" disabled={busy} type="button" onClick={cancelProjectEdit}>取消编辑</button></div></header>
@@ -225,7 +240,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
         view={cycleViews[project.key]} onViewChange={changes => onCycleViewChange(project.key, changes)}
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
       <div className="business-card-grid">{project.cards.map(({ card, agentState }) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} agentState={agentState} inProject />)}</div>
-    </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span>{query && <button className="text-link" type="button" onClick={() => onQueryChange('')}>清除搜索</button>}</div>}
+    </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
   </section>;
 }
 

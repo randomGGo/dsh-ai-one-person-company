@@ -791,10 +791,18 @@
   margin: 0; color: var(--wb-command-text, #ecf2fa); font-size: 19px; line-height: 1.4; overflow-wrap: anywhere;
 }
 .workbench .overview-card-list .overview-card-clear-owner { display: block; margin-block-start: 5px; }
-.workbench .overview-card-list .overview-card-search {
-  display: grid; flex: 0 1 22rem; max-width: 100%; gap: 5px; color: var(--wb-command-muted, #a8b8cc);
+.workbench .overview-project-list .overview-card-heading { flex-wrap: wrap; }
+.workbench .overview-heading-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.workbench .overview-heading-summary > small { font-size: 13px; color: var(--wb-command-muted, #a8b8cc); }
+.workbench .overview-search-row {
+  display: flex; flex: 0 1 25rem; align-items: flex-end; gap: 8px; min-width: min(100%, 18rem); max-width: 100%;
 }
-.workbench .overview-card-list .overview-card-search input { box-sizing: border-box; width: 100%; min-width: 0; }
+.workbench .overview-search-row .overview-card-search {
+  display: grid; flex: 1 1 0; min-width: 0; gap: 5px; color: var(--wb-command-muted, #a8b8cc);
+}
+.workbench .overview-search-row input { box-sizing: border-box; width: 100%; min-width: 0; }
+.workbench .overview-search-row input::-webkit-search-cancel-button { display: none; }
+.workbench .overview-search-row > .button { flex: 0 0 auto; min-height: 34px; }
 
 /* Canvas-origin Agent editing keeps a local return in normal document flow. */
 .workbench .agent-management .agent-canvas-return {
