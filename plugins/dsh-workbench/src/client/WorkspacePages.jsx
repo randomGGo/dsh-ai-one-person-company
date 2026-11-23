@@ -1838,7 +1838,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
         <option value="recent">最近交办（{recentCount}）</option>
         {allGroups.map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
       </select></label>
-      {handoffs.length > 0 && <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="按任务、卡片、项目或 AI 成员搜索" /></label>}
+      {handoffs.length > 0 && <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目或成员" /></label>}
     </div>
     {handoffs.length > 0 && <p className="todo-task-result-count" role="status">匹配 {matchedCount} 条任务</p>}
     <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>

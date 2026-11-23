@@ -2357,7 +2357,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTaskDeliveries = (workspace.pendingDeliveryAcceptances ?? []).filter((item) => item.handoffId === selectedTask?.id);
   const selectedTaskActivity = selectedTask ? describeTodoActivity(selectedTask, { decision: selectedTaskDecision, review: selectedTaskReview,
     deliveries: selectedTaskDeliveries, completedWorkflowIds }) : null;
-  const selectedTaskHandler = selectedTaskActivity?.responsible ?? '你';
+  const selectedTaskHandler = selectedTaskActivity?.responsible;
+  const currentTaskHistory = todoTaskHeading
+    ? [...visibleHistory].sort((left, right) => Number(right.id === selectedHandoffId) - Number(left.id === selectedHandoffId))
+    : visibleHistory;
+  const CardContext = todoTaskHeading ? 'details' : 'div';
+  const selectedTaskPaused = selectedTask?.execution?.status === 'queued_paused';
+  const selectedTaskPauseReason = selectedTask?.execution?.queue?.pauseReason;
+  const selectedTaskPauseText = selectedTaskPauseReason === 'RATE_LIMIT' ? '模型请求频率超限。'
+    : selectedTaskPauseReason ?? '暂停原因尚未读回。';
   const focusTaskWorkflow = () => {
     const region = document.getElementById(`task-diagnostic-workflow-${selectedTask?.id}`);
     region?.scrollIntoView({ block: 'start', behavior: 'auto' });
@@ -2541,7 +2549,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { detailOrigin.current = captureDetailOrigin(); setSelectedId(null); selectedIdRef.current = null; setSelectedHandoffId(null); setArchivedHandoff(null); setDraft(emptyCard()); setComposerCardId(''); setComposerFixedCard(false); setComposerOpen(true); requestAnimationFrame(() => {
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
+        if (!composerOpen) {
+          if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
+          if (!goal.trim() && !temporaryAssignmentDirty) {
+            detailOrigin.current = captureDetailOrigin();
+            selectedIdRef.current = null;
+            setSelectedId(null);
+            setSelectedHandoffId(null);
+            setArchivedHandoff(null);
+            setDraft(emptyCard());
+            setComposerCardId('');
+            setComposerFixedCard(false);
+          }
+          setComposerOpen(true);
+        }
+        requestAnimationFrame(() => {
           const goalControl = composerRef.current?.querySelector('textarea');
           goalControl?.focus({ preventScroll: true });
           goalControl?.scrollIntoView({ block: 'nearest' });
@@ -2616,10 +2639,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </TodoPage>}
       {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
         <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 className={todoTaskHeading ? 'todo-task-heading' : undefined} title={todoTaskHeading || undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>}</div>
-        {todoTaskHeading && selectedTask && <div className="detail-actions task-first-actions"><span>状态：{executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask)} · 下一步由 {selectedTaskHandler} 处理</span>{selectedTaskWorkflowAvailable && <button className="button button-primary" type="button" onClick={focusTaskWorkflow}>设置交付与验收</button>}</div>}
-        {selectedCard && !editingCard && <details className="task-card-context" open={!todoTaskHeading}>
+        {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
+          <p role="status"><b>{executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask)}</b>
+            {selectedTaskActivity?.label && selectedTaskActivity.label !== executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask) && <> · {selectedTaskActivity.label}</>}
+            {selectedTaskHandler && <> · 下一步由 {selectedTaskHandler === 'Host' ? '系统' : selectedTaskHandler} 处理</>}
+          </p>
+          {selectedTaskPaused && <p>{selectedTaskPauseText} {selectedTaskActivity?.next}</p>}
+          {!selectedTaskPaused && selectedTaskActivity?.next && <p>{selectedTaskActivity.next}</p>}
+          {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={focusTaskWorkflow}>{selectedTaskDeliveries.length ? '核对交付与终验' : selectedTask.execution?.status === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
+        </section>}
+        {selectedCard && !editingCard && <CardContext className="task-card-context">
           {todoTaskHeading && <summary>业务卡片上下文：{selectedCard.title} · 负责人与资料</summary>}
-          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button>{typeof adapter.deleteCard === 'function' && <button className="button card-delete-action" type="button" disabled={busy} onClick={() => deleteCard(selectedCard)}>删除卡片</button>}</div>
+          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button>{typeof adapter.deleteCard === 'function' && <details className="card-danger-fold"><summary>更多操作</summary><button className="button button-danger card-delete-action" type="button" disabled={busy} onClick={() => deleteCard(selectedCard)}>删除卡片</button></details>}</div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)?.name ?? '未分配'}</b></p></div>
           {activeTab === 'overview' && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
@@ -2645,7 +2676,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="section-title detail-section-title"><div><p className="eyebrow">现有记录</p><h3>关键指标</h3></div><span className="muted">{selectedCard.metrics.length} 项</span></div>
           <div className="metric-list">{selectedCard.metrics.slice(0, 2).map(renderCardMetric)}{selectedCard.metrics.length === 0 && <p className="empty">这张卡片还没有指标记录。</p>}</div>
           {selectedCard.metrics.length > 2 && <details className="card-detail-fold card-more-metrics"><summary>更多指标 <span className="muted">{selectedCard.metrics.length - 2} 项</span></summary><div className="metric-list">{selectedCard.metrics.slice(2).map(renderCardMetric)}</div></details>}
-        </details>}
+        </CardContext>}
 
         {editingCard && <section className="editor" aria-label="卡片编辑">
         {cardAssignmentOnly ? <>
@@ -2714,10 +2745,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改"><p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p><div className="card-edit-actions"><button className="button" type="button" onClick={() => { setCardCancelConfirm(false); detailRef.current?.querySelector('[data-card-editor-focus]')?.focus(); }}>继续编辑</button><button className="button" type="button" onClick={discardEdits}>放弃未保存修改</button></div></div>}
       </section>}
       {!needsFullWorkspace && (selectedCard || selectedHandoffs.length > 0) && activeTab !== 'overview' && <section className="handoff-box detail-handoff-box" aria-label="交办执行历史">
-          <div className="section-title"><div><p className="eyebrow">交办记录</p><h3>{selectedCard ? '交办与执行历史' : '普通问题回答历史'}</h3></div><span className="status-pill">按执行路径校验</span></div>
-          <p className="execution-isolation-note">每条执行路径按实际工具能力分别校验：已签发的受控文本授权可在执行环境就绪后启动；额外权限请求仍待审批，需要系统隔离时再核验，范围记录不会增加工具能力。</p>
-          <details className="handoff-help"><summary>执行与数据说明</summary><p>没有有效文本授权或执行环境未就绪时，不会新建 Session 或发送任务提示；已签发任务启动时会复核当前授权。未启动队列可撤回，额外权限请求不能借文本授权执行。任务使用交办时的冻结快照。</p></details>
-          <div className="handoff-list">{visibleHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : visibleHistory.map((item) => <details className="handoff-row" key={item.id}
+          {!todoTaskHeading && <div className="section-title"><h3>{selectedCard ? '交办与执行历史' : '普通问题回答历史'}</h3></div>}
+          <div className="handoff-list">{currentTaskHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : currentTaskHistory.map((item) => <details className="handoff-row" key={item.id}
             onFocus={() => setFocusedHistoryId(item.id)}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryId(old => old === item.id ? null : old); }}
             onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) openHistoryBody(item); }}
@@ -2762,8 +2791,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               <div className="task-current-summary" aria-label="当前任务状态">
                 <p><b>执行状态：</b>{executionStatus(executionPhase, item)}</p>
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
-                {executionPhase === 'queued_paused' && <p><b>暂停原因：</b>{item.execution?.queue?.pauseReason ?? '具体原因尚未读回'}</p>}
-                <p><b>下一步：</b>{taskNext} · 由 {item.id === selectedTask?.id ? selectedTaskHandler : describeTodoActivity(item, { completedWorkflowIds }).responsible ?? '你'} 处理</p>
+                <p><b>下一步：</b>{taskNext}</p>
               </div>
               <TaskFailureSummary handoff={item} />
               <p><b>{item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>
@@ -2884,7 +2912,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   || workspace.nativeTextExecutionReadiness?.ready !== true || !['new','reuse'].includes(managedSessionMode)} onClick={() => startNativeHandoff(item)} type="button">启动受控 DSH 任务</button>}
               {['pending', 'queued'].includes(item.execution?.status) && <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>}
               {item.execution?.status === 'queued_paused' && <div className="queue-actions">
-                <p className="execution-isolation-note">{item.execution.queue?.pauseReason ?? '排队已暂停'}。可撤回未启动任务。</p>
+                <p className="execution-isolation-note">队列已暂停。可撤回未启动任务。</p>
                 <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>
               </div>}
               {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && typeof adapter.refreshHandoff === 'function'
@@ -2898,6 +2926,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               加载更多交办记录（剩余 {selectedHandoffs.length - visibleHistory.length} 条）
             </button>}
           </div>
+          <details className="handoff-help"><summary>执行与数据说明</summary>
+            <p>启动时会核对本次任务授权。额外权限需要单独批准。任务保留交办时的资料和授权范围记录。</p>
+            {todoTaskHeading && selectedTask && <p>任务编号 <code>{selectedTask.id}</code>。在待办切到「全部任务」后，可用此编号搜索。</p>}
+          </details>
       </section>}
       </aside>}
     {archivedTodoDetail

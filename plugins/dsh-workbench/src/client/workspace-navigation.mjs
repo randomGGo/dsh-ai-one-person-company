@@ -79,7 +79,7 @@ export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '
       const card = cardById.get(item.cardId);
       const frozenCard = item.snapshot?.card;
       const frozenAgent = item.snapshot?.agent;
-      return `${item.goal ?? ''} ${card?.title ?? ''} ${card?.projectName ?? ''} ${frozenCard?.title ?? ''} ${frozenCard?.projectName ?? ''} ${frozenAgent?.name ?? ''}`
+      return `${item.id ?? ''} ${item.goal ?? ''} ${card?.title ?? ''} ${card?.projectName ?? ''} ${frozenCard?.title ?? ''} ${frozenCard?.projectName ?? ''} ${frozenAgent?.name ?? ''}`
         .toLocaleLowerCase().includes(needle);
     }),
   })).filter((group) => group.items.length > 0);

@@ -1019,6 +1019,16 @@
   overflow-wrap: anywhere;
 }
 .workbench.command-workbench .detail-panel :is(pre, .task-deliverables code) { overflow-wrap: anywhere; }
+.workbench.command-workbench .task-first-actions {
+  padding: var(--wb-space-component, 12px);
+  border-radius: 8px;
+  background: var(--wb-command-raised);
+}
+.workbench.command-workbench .task-first-actions > p { margin-block: 0 6px; }
+.workbench.command-workbench .task-first-actions > p:last-child { margin-block-end: 0; }
+.workbench.command-workbench .task-card-context > summary,
+.workbench.command-workbench .card-danger-fold > summary { cursor: pointer; padding-block: 8px; }
+.workbench.command-workbench .card-danger-fold > .button-danger { color: #ffd9d2; border-color: #a8756a; }
 @media (max-width: 900px) {
   .workbench.command-workbench .workbench-grid:has(> .detail-panel > .editor) > .overview-content {
     display: none;

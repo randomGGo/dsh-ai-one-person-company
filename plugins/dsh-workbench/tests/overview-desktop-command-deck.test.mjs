@@ -290,7 +290,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
   } finally { await browser.close(); }
 }, 30000);
 
-it('exposes the one card delete action without a menu and keeps cancellation non-mutating', async () => {
+it('keeps card deletion in a secondary menu and keeps cancellation non-mutating', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
@@ -325,22 +325,11 @@ it('exposes the one card delete action without a menu and keeps cancellation non
       const detail = page.getByRole('complementary', { name: '业务卡片详情' });
       const deleteButton = detail.getByRole('button', { name: '删除卡片', exact: true });
       await detail.waitFor();
-      expect(await detail.getByText('更多操作', { exact: true }).count()).toBe(0);
       if (allowed) {
-        expect(await deleteButton.count()).toBe(1);
-        expect(await detail.locator('.detail-actions').evaluate(el => {
-          const before = el.previousElementSibling.getBoundingClientRect();
-          const here = el.getBoundingClientRect();
-          return here.top - before.bottom;
-        })).toBeLessThanOrEqual(16);
-        expect(await deleteButton.evaluate(el => {
-          const action = el.getBoundingClientRect();
-          const panel = el.closest('aside').getBoundingClientRect();
-          const edit = el.previousElementSibling.getBoundingClientRect();
-          return !el.closest('details') && action.x >= panel.x && action.right <= panel.right
-            && action.y >= 0 && action.bottom <= innerHeight
-            && (action.x >= edit.right || action.y >= edit.bottom);
-        })).toBe(true);
+        expect(await deleteButton.count()).toBe(0);
+        await detail.getByText('更多操作', { exact: true }).press('Enter');
+        await deleteButton.waitFor();
+        expect(await deleteButton.evaluate(el => Boolean(el.closest('details.card-danger-fold')))).toBe(true);
         const prompt = page.waitForEvent('dialog').then(async dialog => {
           expect(dialog.type()).toBe('confirm');
           expect(dialog.message()).toContain('已保存任务快照与列表保留');
@@ -349,7 +338,10 @@ it('exposes the one card delete action without a menu and keeps cancellation non
         await deleteButton.press('Enter');
         await prompt;
         expect(await detail.isVisible()).toBe(true);
-      } else expect(await deleteButton.count()).toBe(0);
+      } else {
+        expect(await deleteButton.count()).toBe(0);
+        expect(await detail.getByText('更多操作', { exact: true }).count()).toBe(0);
+      }
       expect(await page.evaluate(() => window.deleteWrites)).toEqual([]);
       await detail.getByRole('button', { name: '关闭详情', exact: true }).click();
       const nav = page.getByRole('navigation', { name: '工作台主导航' });
