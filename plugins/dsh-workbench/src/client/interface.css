@@ -404,3 +404,82 @@
 .workbench .wb-ui-surface .agent-model-trigger { max-width: min(100%, 30rem); }
 .workbench .wb-ui-surface .agent-model-popup input.agent-model-search { max-width: 100%; }
 .workbench .wb-ui-surface .button:disabled { cursor: not-allowed; }
+
+/* Todo: give pending owner work the first useful row, not three viewport-wide tiles. */
+.workbench .todo-page.wb-ui-surface {
+  align-items: start;
+  padding: clamp(12px, 1.5vw, 20px);
+}
+.workbench .todo-page.wb-ui-surface > * { box-sizing: border-box; width: 100%; max-width: 74rem; }
+.workbench .todo-page.wb-ui-surface > .workspace-page-heading {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.workbench .todo-page.wb-ui-surface > .workspace-page-heading > .workspace-page-actions { grid-column: 2; }
+.workbench .todo-page.wb-ui-surface .daily-review-queues {
+  flex: 0 0 auto;
+  max-height: clamp(104px, 28vh, 250px);
+  overflow: auto;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+}
+.workbench .todo-page.wb-ui-surface .daily-review-queues[hidden] { display: none; }
+.workbench .todo-page.wb-ui-surface .daily-review-queues > h4 { margin-bottom: 4px; }
+.workbench .todo-page.wb-ui-surface .daily-review-queues > section > h5 { margin: 0 0 3px; }
+.workbench .todo-page.wb-ui-surface .daily-review-queues .review-queue-row {
+  flex-flow: row wrap;
+  align-items: flex-start;
+  gap: 5px 12px;
+  overflow-wrap: anywhere;
+}
+.workbench .todo-page.wb-ui-surface .daily-review-queues .review-queue-row > div { flex: 1 1 14rem; }
+.workbench .todo-page.wb-ui-surface .daily-review-queues .review-queue-row > .button {
+  align-self: flex-start;
+  max-width: 100%;
+}
+.workbench .todo-page.wb-ui-surface .todo-status-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.workbench .todo-page.wb-ui-surface .todo-status-summary-item {
+  flex: 0 1 auto;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 10px;
+}
+.workbench .todo-page.wb-ui-surface .todo-status-summary-item strong { font-size: 15px; }
+.workbench .todo-page.wb-ui-surface .todo-quick-filters { display: flex; margin-bottom: 8px; }
+.workbench .todo-page.wb-ui-surface .todo-toolbar { margin-bottom: 10px; }
+.workbench .todo-page.wb-ui-surface .workspace-task-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+  max-width: 64rem;
+}
+.workbench .todo-page.wb-ui-surface .workspace-task-row { padding: 10px 12px; gap: 10px; align-items: flex-start; }
+.workbench .todo-page.wb-ui-surface .workspace-task-title { flex-wrap: wrap; justify-content: flex-start; gap: 4px 10px; }
+.workbench .todo-page.wb-ui-surface .workspace-task-title > b { flex: 1 1 10rem; }
+.workbench .todo-page.wb-ui-surface .todo-tools { margin-top: 16px; padding-top: 12px; }
+.workbench .todo-sticky-detail-head {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  margin: -8px -8px 0;
+  padding: 8px;
+  background: #142633;
+  border: 1px solid #304b60;
+  border-radius: 8px;
+}
+.workbench .todo-sticky-detail-head > .button { flex: 0 0 auto; }
+.workbench .todo-sticky-detail-head h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.workbench .detail-panel:has(.todo-sticky-detail-head) { scroll-padding-top: 78px; }
+.workbench .detail-panel:has(.todo-sticky-detail-head) :is(.handoff-row, .handoff-row > summary) { scroll-margin-top: 78px; }

@@ -46,4 +46,28 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-desktop-organization-fields > label { display: grid; gap: 4px; }
 .workbench .agent-management-editor .agent-management-form > .agent-management-duty textarea { min-block-size: 4lh; resize: vertical; }
 
+
+.workbench .agent-management .agent-management-editor { inline-size: min(100%, 900px); box-sizing: border-box; }
+.workbench .agent-management .agent-management-form .agent-desktop-draft-actions {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  background: #102733;
+  border-block-end: 1px solid #2d5264;
+  margin: 0;
+  padding-block: 6px;
+}
+.workbench .agent-management .agent-management-form :is(input:not([type="checkbox"], [type="radio"], [type="color"]), textarea, select) {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  scroll-margin-block-start: 60px;
+}
+.workbench .agent-management .agent-management-form :is(input:not([type="checkbox"], [type="radio"], [type="color"]), select) {
+  inline-size: min(100%, 360px);
+}
+.workbench .agent-management .agent-management-form textarea { inline-size: min(100%, 640px); }
+.workbench .agent-management .agent-desktop-draft-actions .button { inline-size: auto; }
 `

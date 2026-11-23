@@ -110,6 +110,8 @@
 .workbench .project-state.is-unrecorded { border-color: #405262; color: #a9bdc8; background: #1a252e; }
 .workbench .project-progress-editor { margin: 10px 0 14px; padding: 13px; border: 1px solid #355160; border-radius: 8px; background: #13212a; }
 .workbench .project-progress-editor > header, .workbench .project-progress-editor > footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.workbench .project-progress-editor > header, .workbench .project-progress-actions { flex-wrap: wrap; }
+.workbench .project-progress-actions { display: flex; align-items: center; gap: 8px; }
 .workbench .project-progress-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-top: 12px; }
 .workbench .project-progress-note { grid-column: 1 / -1; }
 .workbench .project-progress-hint { margin: 8px 0; color: #91a7b4; font-size: 11px; }
@@ -120,7 +122,11 @@
 .workbench .daily-report > summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; color: #d7e5ec; cursor: pointer; list-style-position: inside; }
 .workbench .daily-report > summary span { display: inline-grid; gap: 3px; }
 .workbench .daily-report > summary small, .workbench .daily-report-source, .workbench .daily-report-current > p, .workbench .daily-report-note { color: #91a7b4; font-size: 11px; line-height: 1.5; }
-.workbench .daily-report-body { display: grid; gap: 12px; padding: 0 14px 14px; }
+.workbench .daily-report-body { display: grid; align-content: start; gap: 8px; max-height: min(510px, 57vh); overflow: auto; scrollbar-gutter: stable; padding: 0 14px 12px; }
+.workbench .daily-report-body:focus-visible { outline: 2px solid #69d2d3; outline-offset: -2px; }
+.workbench .daily-report-body details > summary { cursor: pointer; padding-block: 5px; }
+.workbench .daily-report-body details > summary:focus-visible { outline: 2px solid #69d2d3; outline-offset: -2px; }
+.workbench .daily-report-body details:not([open]) { display: block; }
 .workbench .daily-report-body > label { display: flex; align-items: center; gap: 9px; color: #b2c5d0; font-size: 12px; }
 .workbench .daily-report-body select { border: 1px solid #3b5968; border-radius: 6px; padding: 5px 8px; color: #d7e5ec; background: #101922; }
 .workbench .daily-report-source, .workbench .daily-report-current > p, .workbench .daily-report-note { margin: 0; }
@@ -913,7 +919,7 @@
 
 /* Business card details keep frequent actions visible and fold secondary information. */
 .workbench .detail-panel > .detail-actions { display: flex; flex-wrap: wrap; gap: 9px; }
-.workbench .detail-panel > .detail-actions .button { flex: 1 1 150px; min-height: 42px; margin: 0; }
+.workbench .detail-panel > .detail-actions .button { flex: 0 1 auto; width: fit-content; max-width: 100%; min-height: 42px; margin: 0; }
 .workbench .card-detail-fold { min-width: 0; border: 1px solid #2c414f; border-radius: 9px; padding: 0 12px; background: #101a23; }
 .workbench .card-detail-fold > summary { display: flex; min-height: 42px; align-items: center; justify-content: space-between; gap: 12px; color: #cbdbe3; font-size: 12px; font-weight: 650; cursor: pointer; list-style-position: inside; }
 .workbench .card-detail-fold > summary:focus-visible { outline: 2px solid #69d2d3; outline-offset: 2px; border-radius: 5px; }
@@ -928,8 +934,6 @@
 .workbench .card-danger-fold > .button { margin: 0 0 10px; border-color: #80504c; color: #f0c3ba; background: #382321; }
 .workbench .card-detail-fold .button, .workbench .card-link-add select { min-height: 40px; }
 @media (max-width: 560px) {
-  .workbench .detail-panel > .detail-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .workbench .detail-panel > .detail-actions .button { width: 100%; }
   .workbench .card-archive-sources li { align-items: flex-start; }
   .workbench .card-archive-sources li .button { flex: 0 0 auto; }
   .workbench .card-link-add { align-items: stretch; flex-direction: column; }

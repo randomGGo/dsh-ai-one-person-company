@@ -133,6 +133,28 @@ function hasWorkspaceHistory(workspace, cardId) {
     && workspace.handoffs.every((handoff) => handoff?.cardId === cardId && typeof handoff.requestId === 'string');
 }
 
+function captureDetailOrigin() {
+  const element = globalThis.document?.activeElement;
+  if (!element || element === globalThis.document.body) return null;
+  const scroll = [];
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY)) {
+      scroll.push([parent, parent.scrollTop]);
+    }
+  }
+  return { element, scroll };
+}
+
+function restoreDetailOrigin(origin, fallback) {
+  return requestAnimationFrame(() => {
+    const element = origin?.element;
+    if (!element?.isConnected || element.disabled) { fallback?.(); return; }
+    for (const [parent, top] of origin.scroll) if (parent.isConnected) parent.scrollTop = top;
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+}
+
 export function openAgentSettings(agent, startDraft, setActiveTab) {
   if (!startDraft(agent)) return false;
   setActiveTab('agentSettings');
@@ -789,7 +811,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setMetricOpen(false); setEditingCard(false); setError(''); setMessage('');
     const origin = detailOrigin.current;
     detailOrigin.current = null;
-    if (origin?.isConnected) origin.focus({ preventScroll: true });
+    if (origin || activeTab === 'todo') restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
     else overviewRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
   };
 
@@ -1307,13 +1329,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }));
   }, '已创建 CEO 目标归属判断任务；尚未启动。');
 
-  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, deliveryAcceptance = null } = {},
+  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, deliveryAcceptance = null, returnOrigin = captureDetailOrigin() } = {},
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
     if (handoff.id !== selectedHandoffId && hasUnsavedDraft && !(preserveSameCardDraft && card?.id === selectedId)) { setError('当前有未保存草稿；保存或放弃后再查看其他交办'); return; }
-    if (!selectedCard && !archivedHandoff) detailOrigin.current = globalThis.document?.activeElement;
+    if (!selectedCard && !archivedHandoff) detailOrigin.current = returnOrigin;
     if (!card) {
-      if (!archivedHandoff) archivedHandoffOriginRef.current = globalThis.document?.activeElement;
+      if (!archivedHandoff) archivedHandoffOriginRef.current = returnOrigin;
       setArchivedHandoff(handoff);
       setSelectedId(null);
       selectedIdRef.current = null;
@@ -1339,7 +1361,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
   const viewOverviewHandoff = async (summary, options) => {
-    const expectedAgentId = options?.expectedAgentId;
+    options = { ...options, returnOrigin: captureDetailOrigin() };
+    const expectedAgentId = options.expectedAgentId;
     const matchesBinding = (task) => !expectedAgentId || (task.cardId === summary.cardId && task.agentId === expectedAgentId);
     if (!hasPartialWorkspace && !expectedAgentId) return viewHandoff(summary, options);
     if (!hasPartialWorkspace || (detailCardId !== undefined && workspace.detailCardId === detailCardId)) {
@@ -1424,8 +1447,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const origin = archivedHandoffOriginRef.current;
     archivedHandoffOriginRef.current = null;
     setArchivedHandoff(null);
-    if (origin?.isConnected && origin !== globalThis.document?.body) origin.focus();
-    else todoResultsRef.current?.focus();
+    restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
   };
 
   const syncWorkflowTodo = useCallback((workflow) => {
@@ -2150,7 +2172,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (busyRef.current) { setError('操作处理中，完成后再切换视图'); return false; }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
-    if (tabId !== 'todo') setArchivedHandoff(null);
+    if (tabId !== 'todo') {
+      setArchivedHandoff(null);
+      if (activeTab === 'todo') setComposerOpen(false);
+    }
     setActiveTab(tabId);
     setError(''); setMessage('');
     return true;
@@ -2315,7 +2340,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerFixedCard(false); setComposerOpen(true); if (composerOpen) composerRef.current?.querySelector('textarea')?.focus(); }}
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerFixedCard(false); setComposerOpen(true); requestAnimationFrame(() => {
+          const goalControl = composerRef.current?.querySelector('textarea');
+          goalControl?.focus({ preventScroll: true });
+          goalControl?.scrollIntoView({ block: 'nearest' });
+        }); }}
         composerOpen={composerOpen}
         primaryComposer={<>
         <details className="todo-handoff-fold todo-primary-composer" id="todo-primary-composer" hidden={!composerOpen} ref={composerRef} open={composerOpen} onToggle={(event) => setComposerOpen(event.currentTarget.open)}>
@@ -2386,7 +2415,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </TodoPage>}
 
       {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
-        <div className="detail-head"><div><p className="eyebrow">{selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2>{cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片'}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">关闭详情</button>}</div>
+        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2>{cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片'}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">关闭详情</button>}</div>
         {selectedCard && !editingCard && <>
           <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button></div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
@@ -2675,7 +2704,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </div>
     {!needsFullWorkspace && archivedHandoff && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === archivedHandoff.id)
       && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情">
-      <div className="section-title"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{archivedHandoff.goal}</h2></div><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
+      <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{archivedHandoff.goal}</h2></div><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
       <p className="status-pill">{executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
       <div className="handoff-snapshot">
         <p><b>原卡片：</b>{archivedHandoff.snapshot?.card?.title ?? '卡片已删除'} · {archivedHandoff.snapshot?.card?.projectName || '未归属项目'}</p>

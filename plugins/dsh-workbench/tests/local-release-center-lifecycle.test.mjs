@@ -401,7 +401,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(openInstructions.filter({ hasText: '更新已应用' }), '若仍有「刷新 DSH 页面」按钮');
       await notice.getByText('回退指引', { exact: true }).click();
       await expectText(openInstructions.filter({ hasText: '工作库结构变化或检查失败时暂停自动回退' }), '保留当前工作库与恢复记录');
-      await expectText(page.getByRole('region', { name: '反馈与支持指引' }), '可从下方「本机诊断」复制或下载脱敏信息');
+      const diagnostics = page.getByRole('region', { name: '本机诊断信息' });
+      await diagnostics.getByText('反馈与本机诊断', { exact: true }).click();
+      await expectText(diagnostics, '反馈时可说明复现步骤、预期和实际结果。');
       expect(evidenceReads).toBe(0);
       await page.getByRole('button', { name: '核对构建清单' }).click();
       await expectText(page.getByLabel('制品来源与校验').getByRole('status'), '工作库结构已变化，自动回退已停止');
@@ -485,8 +487,13 @@ describe('LocalReleaseCenter update lifecycle', () => {
         window.mountReleaseCenter(window.makeReleaseAdapter('with-host'));
       });
       await expectText(page.getByLabel('插件更新'), runningBuildTime);
+      const notesAction = page.getByRole('button', { name: '查看完整更新说明' });
+      expect(await notesAction.evaluate(el => Boolean(el.closest('.release-notice').compareDocumentPosition(document.querySelector('.release-update')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+      expect(await notesAction.getAttribute('aria-expanded')).toBe('false');
       const diagnostic = page.getByLabel('本机诊断信息');
       const preview = diagnostic.getByLabel('脱敏诊断预览');
+      expect(await diagnostic.getByRole('button', { name: '复制诊断' }).isVisible()).toBe(false);
+      await diagnostic.getByText('反馈与本机诊断', { exact: true }).click();
       expect(await preview.isVisible()).toBe(false);
       await diagnostic.getByRole('button', { name: '复制诊断' }).click();
       await expect.poll(() => preview.isVisible()).toBe(true);

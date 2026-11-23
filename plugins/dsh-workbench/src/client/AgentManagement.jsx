@@ -233,6 +233,16 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   return <section className="agent-management" aria-label="Agent 管理">
     <style>{AGENT_DESKTOP_LAYOUT_CSS}</style>
     <div className="section-title agent-desktop-heading"><div><h3>Agent 列表</h3></div>{!draft && <button ref={createControl} className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} aria-controls={previewHierarchy ? 'agent-desktop-create' : undefined} onClick={() => { rememberCreate(); if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); if (creationOpen) setPresetSelection(null); } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
+    {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
+      <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{agentManagementDraftDirty(draft, agents) && <span className="agent-management-dirty">未保存</span>}</div>
+      {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
+      {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
+        导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
+      </small>}
+      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
+      {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} archiveLocation={archiveLocation} archiveIdentityValid={archiveIdentityValid} onOpenArchiveSettings={onOpenArchiveSettings} />}
+      {draft.id && renderExistingAgentSettings?.(draft)}
+    </section>}
     {agents.length ? <div className="agent-management-grid agent-desktop-roster">{agents.map((agent) => {
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
       const manager = agents.find((item) => item.id === agent.managerId);
@@ -349,16 +359,6 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       onStartEdit: (agent) => { setAssistantOpen(false); onStartEdit(agent); },
       onCancel: () => { setAssistantOpen(false); onCancel(); },
     })}
-    {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
-      <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{agentManagementDraftDirty(draft, agents) && <span className="agent-management-dirty">未保存</span>}</div>
-      {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
-      {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
-        导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
-      </small>}
-      {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} archiveLocation={archiveLocation} archiveIdentityValid={archiveIdentityValid} onOpenArchiveSettings={onOpenArchiveSettings} />}
-      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
-      {draft.id && renderExistingAgentSettings?.(draft)}
-    </section>}
     {canEditCatalog && <details className="agent-organization-catalog" ref={organizationCatalogRef}>
       <summary>岗位与技能配置</summary>
       <p>岗位和技能仅是任务说明，不授予模型、工具、档案或其他资料权限。样例只进入草稿，保存后才加入可选项。</p>
@@ -574,6 +574,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
     }
   };
   return <div className="agent-management-form">
+    <div className="agent-management-actions agent-desktop-draft-actions"><button className="button button-primary" type="button" disabled={busy || !draft.name.trim()} onClick={() => onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' })}>保存</button><button className="button" type="button" disabled={busy} onClick={onCancel}>取消</button></div>
     <label>名称<input data-member-name disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
     <label>项目<select disabled={busy} value={draft.projectName ?? ''} onChange={(event) => onDraftChange({ ...draft, projectName: event.target.value || null })}>
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
@@ -660,7 +661,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
       {profileHistoryError && <p className="notice notice-error" role="alert">{profileHistoryError}</p>}
     </details>}
     {previewHierarchy && isCeo && <p className="note">CEO 是固定组织根节点，不能停用或设置上级。</p>}
-    <div className="agent-management-actions"><button className="button button-primary" type="button" disabled={busy || !draft.name.trim()} onClick={() => onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' })}>保存</button><button className="button" type="button" disabled={busy} onClick={onCancel}>取消</button><span className="agent-management-action-gap" aria-hidden="true" />{onPreviewAgentRetirement && onRetireAgent && !isCeo && draft.id && <button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty} onClick={() => { void previewRetirement(); }}>预览停用与交接</button>}</div>
+    <div className="agent-management-actions agent-desktop-retirement">{onPreviewAgentRetirement && onRetireAgent && !isCeo && draft.id && <button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty} onClick={() => { void previewRetirement(); }}>预览停用与交接</button>}</div>
     {retirementPreview && <section className="agent-retirement-preview" aria-label="Agent 停用与交接预览">
       <h4>停用与交接预览</h4>
       {draftDirty && <p role="status">Agent 草稿有未保存修改；请先保存或放弃，再重新预览。</p>}

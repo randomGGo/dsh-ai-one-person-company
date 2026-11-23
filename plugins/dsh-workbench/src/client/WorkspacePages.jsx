@@ -180,7 +180,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
       <label className="overview-card-search">查找项目<input type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="项目、卡片或负责人 Agent" /></label>
     </header>
     {editingProjectName && <section className="project-progress-editor" aria-label="编辑项目进展">
-      <header><div><p className="eyebrow">项目记录</p><h3>{editingProjectName}</h3></div><button className="button" disabled={busy} type="button" onClick={cancelProjectEdit}>取消编辑</button></header>
+      <header><div><p className="eyebrow">项目记录</p><h3>{editingProjectName}</h3></div><div className="project-progress-actions"><button className="button button-primary" disabled={busy || sameProjectProgress(projectDraft, projectBaseline)} type="button" onClick={() => { void saveProjectEdit(); }}>保存记录</button><button className="button" disabled={busy} type="button" onClick={cancelProjectEdit}>取消编辑</button></div></header>
       <div className="project-progress-fields">
         <label>检查日<input ref={projectEditorFirst} type="date" disabled={busy} value={projectDraft.checkDate ?? ''} onChange={(event) => updateProjectDraft('checkDate', event.target.value || null)} /></label>
         <button className="button" disabled={busy || !projectDraft.checkDate} type="button" onClick={() => updateProjectDraft('checkDate', null)}>清除检查日</button>
@@ -191,7 +191,6 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
         {projectDraft.businessStatus !== 'normal' && <label className="project-progress-note">状态原因（可选）<input maxLength={400} disabled={busy} value={projectDraft.statusReason} onChange={(event) => updateProjectDraft('statusReason', event.target.value)} placeholder="说明暂停、阻塞或等待输入的原因" /></label>}
       </div>
       <p className="project-progress-hint">日期按本地日历保存。清除操作会随“保存记录”一并写入。</p>
-      <footer><button className="button button-primary" disabled={busy || sameProjectProgress(projectDraft, projectBaseline)} type="button" onClick={() => { void saveProjectEdit(); }}>保存记录</button></footer>
     </section>}
     {visible.length ? <div className="overview-project-scroll">{visible.map((project) => <section className="overview-project" key={project.key ?? 'unassigned'}>
         <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{project.cards.length} 张卡片</small></div>
@@ -309,7 +308,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   const pendingUserReviews = reviewRequests.filter((item) => item.status === 'pending_user' && item.resultBinding !== 'stale').length;
   return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
       <summary><span><b>CEO 日报</b><small>按任务实际记录时间汇总</small></span><small>{countEvents(reportDate)} 条当日记录 · {followUp.length} 条待跟进 · {pendingUserReviews} 条待用户决策</small></summary>
-      <div className="daily-report-body">
+      <div className="daily-report-body" role="region" aria-label="CEO 日报内容" tabIndex={0}>
         <section className="daily-report-current" aria-label="手动状态巡查">
           <h4>CEO 手动巡查</h4>
           {typeof onRunManualPatrol === 'function' && <button className="button" type="button" disabled={busy} onClick={onRunManualPatrol}>立即巡查</button>}
@@ -319,30 +318,30 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
             : ceoManualPatrol?.analysisHandoffId
               ? <p>已关联的 CEO 分析任务记录无法读取。</p>
               : ceoManualPatrol && typeof onCreateCEOReview === 'function' && <button className="button button-primary" type="button" disabled={busy} onClick={onCreateCEOReview}>创建 CEO 分析任务</button>}
-          {ceoManualPatrol && <><p>最近快照：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `扫描到 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项，可能更多）' : ''}` : '不可用'}。</p>
+          {ceoManualPatrol && <details className="daily-report-current"><summary>最近巡查快照 · {ceoManualPatrol.items?.length ?? 0} 项待关注</summary><p>最近快照：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `扫描到 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项，可能更多）' : ''}` : '不可用'}。</p>
             {(ceoManualPatrol.items ?? []).map((item) => <p key={`${item.type}:${item.handoffId ?? item.targetId ?? item.taskId}`}>
               {item.type === 'failed_handoff' ? '失败任务' : item.type === 'queued_paused' ? `暂停队列（${item.pauseReason ?? '原因未记录'}）` : item.type === 'parked_waiting_governance' ? '已安全让出执行槽，等待会话治理' : item.type === 'unknown_interruption' ? '中断状态待核实（仍占执行槽）' : item.type === 'pending_execution_permission' ? '待处理执行权限请求' : item.type === 'unassigned_target' ? '未归属目标' : item.type === 'active_session' ? '活动会话' : '工作项'}：{item.goal ?? item.taskId ?? item.handoffId ?? item.employeeId}
               {item.handoffId && <button className="button" type="button" disabled={busy} onClick={() => { const handoff = handoffs.find((value) => value.id === item.handoffId); if (handoff) onViewHandoff(handoff); }}>查看任务</button>}
             </p>)}
-          </>}
+          </details>}
         </section>
         <label>日报日期<select value={reportDate} onChange={(event) => setSelectedReportDate(event.target.value === today ? null : event.target.value)}>
           <option value={today}>{today}（当前本地日期）</option>
           {dates.filter((date) => date !== today).map((date) => <option key={date} value={date}>{date}</option>)}
         </select></label>
         <p className="daily-report-source">任务创建、开始与结束记录按浏览器本地时区归日；验收队列来自 Host 持久请求且不随日期切换。验收记录不代表业务指标变化或正式业务审批。</p>
-        {reportExpanded && <ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={onViewHandoff} />}
+        {reportExpanded && <details className="daily-report-current"><summary>验收队列 · {pendingUserReviews} 条待你决定</summary><ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={onViewHandoff} /></details>}
         {reportExpanded && (events.length ? <div className="daily-report-events">{events.map(({ handoff, kind, time }, index) => {
           const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
           const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
           return <article key={`${handoff.id}-${kind}-${index}`}><span>{label} · {formatDate(time)}</span><div><b>{handoff.goal}</b><small>{handoff.snapshot?.card?.title ?? cards.find((card) => card.id === handoff.cardId)?.title ?? '卡片已不存在'} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>{result?.summary && <small>已有结果：{result.summary}</small>}</div><button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看任务</button></article>;
         })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b><span>可切换到有记录的日期查看创建、开始或结束事件。</span></div>)}
-        <section className="daily-report-current"><h4>当前待跟进 <small>{followUp.length} 条</small></h4><p>以下为工作台当前状态，表示等待人工开始、确认继续或处理中断；不构成产品决策队列或正式审批。</p>
+        <details className="daily-report-current"><summary>当前待跟进 · {followUp.length} 条</summary><p>以下为工作台当前状态，表示等待人工开始、确认继续或处理中断；不构成产品决策队列或正式审批。</p>
           {reportExpanded && (followUp.length ? <TaskList items={followUp} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有待跟进任务。" /> : <p className="empty">当前没有待跟进任务。</p>)}
-        </section>
-        <section className="daily-report-current"><h4>失败诊断 <small>{failed.length} 条</small></h4>
+        </details>
+        <details className="daily-report-current"><summary>失败诊断 · {failed.length} 条</summary>
           {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
-        </section>
+        </details>
         <details className="daily-report-current">
           <summary>运行与效率状态</summary>
           {runtimeDiagnostics?.modelRequests
@@ -1699,14 +1698,8 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   return <section className="workspace-page todo-page wb-ui-surface">
     <PageHeading title="待办" description={`共 ${handoffs.length} 条任务`} actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : "新建交办"}</button>} />
-    {primaryComposer}
-    <section className="todo-status-summary" aria-label="任务状态概览">
-      <div className="todo-status-summary-item is-follow-up"><strong>{followUpCount}</strong><span>待跟进</span></div>
-      <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
-      <div className="todo-status-summary-item is-failed"><strong>{failedCount}</strong><span>执行失败</span></div>
-    </section>
-    <section className={`daily-review-queues ${decisionCount === 0 ? 'is-clear' : ''}`} aria-label="需要你决定">
-      {decisionCount === 0 ? <p className="empty">暂无待处理决定。</p> : <>
+    <section className="daily-review-queues" hidden={decisionCount === 0} aria-label="需要你决定">
+      {decisionCount === 0 ? null : <>
       <h4>需要你决定 <small>{decisionCount} 项</small></h4>
       {pendingDeliveryAcceptances.length > 0 && <section>
         <h5>待用户终验</h5>
@@ -1721,7 +1714,7 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
           </article>;
         })}
       </section>}
-      <section><h5>待用户决策</h5>{pendingUserDecisions.length ? pendingUserDecisions.map((request) => {
+      {pendingUserDecisions.length > 0 && <section><h5>待用户决策</h5>{pendingUserDecisions.map((request) => {
         const handoff = handoffById.get(request.handoffId);
         const card = handoff ? cardById.get(handoff.cardId) : null;
         return <article className="review-queue-row" key={request.id}>
@@ -1732,8 +1725,8 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
           {handoff && card ? <button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看任务并决定</button>
             : <small>关联任务或卡片不可用，当前无法打开并处理此决定。</small>}
         </article>;
-      }) : <p className="empty">当前没有待你决定的验收请求。</p>}</section>
-      <section><h5>工作流决策</h5>{pendingGoalWorkflowDecisions.length ? pendingGoalWorkflowDecisions.map((decision) => {
+      })}</section>}
+      {pendingGoalWorkflowDecisions.length > 0 && <section><h5>工作流决策</h5>{pendingGoalWorkflowDecisions.map((decision) => {
         const handoff = rootHandoffForWorkflowDecision(decision, handoffs);
         const card = handoff ? cardById.get(handoff.cardId) : null;
         const action = describeTodoActivity(handoff ?? { id: decision.rootHandoffId }, { decision }).nextAction;
@@ -1766,8 +1759,14 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
           {handoff && target?.id !== handoff.id && <button className="button" disabled={busy} type="button"
             onClick={() => onViewHandoff(handoff, { preserveSameCardDraft: true })}>查看根任务</button>}
         </article>;
-      }) : <p className="empty">当前没有待答复的工作流决策。</p>}</section>
+      })}</section>}
       </>}
+    </section>
+    {primaryComposer}
+    <section className="todo-status-summary" aria-label="任务状态概览">
+      <div className="todo-status-summary-item is-follow-up"><strong>{followUpCount}</strong><span>待跟进</span></div>
+      <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
+      <div className="todo-status-summary-item is-failed"><strong>{failedCount}</strong><span>执行失败</span></div>
     </section>
     <section className="todo-task-queue" aria-label="任务跟进">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">

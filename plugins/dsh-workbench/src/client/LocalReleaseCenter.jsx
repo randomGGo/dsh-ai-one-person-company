@@ -393,6 +393,22 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       </div>
     </header>
 
+    <section className="release-notice" aria-label="当前更新说明">
+      <div className="release-notice-top"><div><h3>此版本的更新说明</h3><span className={`release-read-state${isRead ? ' is-read' : ''}`}>{isRead ? '已读' : '未读'}</span></div>
+        <button className="button" type="button" aria-expanded={noticeOpen} aria-controls="release-notice-body" onClick={noticeOpen ? markRead : () => setNoticeOpen(true)}>{noticeOpen ? '标记已读并收起' : '查看完整更新说明'}</button>
+      </div>
+      <div id="release-notice-body" className="release-notice-body" hidden={!noticeOpen}>
+        <p className="release-internal-note">此为随包提供的版本说明。版本取自实际插件包，构建时间取自本次客户端构建；更新检查仅连接固定 GitHub Releases 仓库，并且不会自动替换运行中的插件。</p>
+        <h4>{releaseNotes.title}</h4>
+        <h4>本次变更</h4><ul>{releaseNotes.changes.map((item) => <li key={item}>{item}</li>)}</ul>
+        <h4>已知限制</h4><ul>{releaseNotes.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
+        <div className="release-guides">
+          <details><summary>安装指引</summary><ol>{releaseNotes.installSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
+          <details><summary>回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
+        </div>
+      </div>
+    </section>
+
     <section className="release-update" aria-label="插件更新">
       <div className="release-update-heading"><div><h3>插件更新</h3><p>固定检查 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases；启动时每天最多检查一次。</p></div>
         {updateAvailable && <label className="release-channel-select">更新渠道
@@ -439,36 +455,18 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       {updateReadMessage && <p className="release-update-status" role="status">{updateReadMessage}</p>}
     </section>
 
-    <section className="release-notice" aria-label="当前更新说明">
-      <div className="release-notice-top"><div><h3>此版本的更新说明</h3><span className={`release-read-state${isRead ? ' is-read' : ''}`}>{isRead ? '已读' : '未读'}</span></div>
-        {noticeOpen ? <button className="button" type="button" aria-expanded={true} onClick={markRead}>标记已读并收起</button> : <button className="button" type="button" aria-expanded={false} onClick={() => setNoticeOpen(true)}>查看完整更新说明</button>}
-      </div>
-      {!noticeOpen && <p className="release-notice-summary">{releaseNotes.title}</p>}
-      {noticeOpen && <div className="release-notice-body">
-        <p className="release-internal-note">此为随包提供的版本说明。版本取自实际插件包，构建时间取自本次客户端构建；更新检查仅连接固定 GitHub Releases 仓库，并且不会自动替换运行中的插件。</p>
-        <h4>{releaseNotes.title}</h4>
-        <h4>本次变更</h4><ul>{releaseNotes.changes.map((item) => <li key={item}>{item}</li>)}</ul>
-        <h4>已知限制</h4><ul>{releaseNotes.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
-        <div className="release-guides">
-          <details><summary>安装指引</summary><ol>{releaseNotes.installSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
-          <details><summary>回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
-        </div>
-      </div>}
-    </section>
-
-    <section className="release-support" aria-label="反馈与支持指引">
-      <h3>反馈与支持</h3><p>向维护者说明问题类别、复现步骤、预期及实际结果。可从下方「本机诊断」复制或下载脱敏信息，核对后自行提供。</p>
-    </section>
-
     <section className="release-diagnostic" aria-label="本机诊断信息">
-      <div className="release-diagnostic-heading"><div><h3>本机诊断</h3><p>包括客户端、最近读回的 Host 版本与构建时间，以及运行模式和档案功能开关。</p></div></div>
-      <div className="release-diagnostic-actions"><button className="button" type="button" onClick={copyDiagnostic}>复制诊断</button><button className="button" type="button" onClick={downloadDiagnostic}>下载 JSON</button></div>
-      <details className="release-diagnostic-details" ref={diagnosticDetails}>
-        <summary>查看脱敏诊断预览</summary>
-        <pre className="release-diagnostic-preview" aria-label="脱敏诊断预览">{diagnosticText}</pre>
+      <details className="release-diagnostic-tools">
+        <summary>反馈与本机诊断</summary>
+        <p>反馈时可说明复现步骤、预期和实际结果。脱敏诊断包括客户端及最近读回的 Host 版本、构建时间、运行模式和档案功能开关。</p>
+        <div className="release-diagnostic-actions"><button className="button" type="button" onClick={copyDiagnostic}>复制诊断</button><button className="button" type="button" onClick={downloadDiagnostic}>下载 JSON</button></div>
+        <details className="release-diagnostic-details" ref={diagnosticDetails}>
+          <summary>查看脱敏诊断预览</summary>
+          <pre className="release-diagnostic-preview" aria-label="脱敏诊断预览">{diagnosticText}</pre>
+        </details>
+        <p className="release-diagnostic-privacy">不会包含文件路径、账号、凭据、模型、目标内容、卡片或任务文本；不会自动上传或发送。</p>
+        {diagnosticMessage && <p className="release-diagnostic-status" role="status">{diagnosticMessage}</p>}
       </details>
-      <p className="release-diagnostic-privacy">不会包含文件路径、账号、凭据、模型、目标内容、卡片或任务文本；不会自动上传或发送。</p>
-      {diagnosticMessage && <p className="release-diagnostic-status" role="status">{diagnosticMessage}</p>}
     </section>
   </section>;
 }

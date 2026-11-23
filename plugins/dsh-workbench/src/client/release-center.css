@@ -72,3 +72,10 @@
 .workbench .release-package-evidence dd { margin: 0; }
 .workbench .release-package-evidence details p { margin: 3px 0 8px; }
 @media (max-width: 620px) { .workbench .release-update-heading, .workbench .release-update-actions { align-items: stretch; flex-direction: column; } }
+
+/* Short desktop panes: keep disclosure entries compact without hiding updater state. */
+.workbench .release-center { gap: 8px; }
+.workbench .release-center .release-notice, .workbench .release-center .release-diagnostic { padding: 8px 12px; }
+.workbench .release-center .release-notice-top { align-items: center; flex-direction: row; flex-wrap: wrap; column-gap: 12px; row-gap: 4px; }
+.workbench .release-diagnostic-tools > summary { cursor: pointer; min-height: 32px; line-height: 32px; color: #d3e4ec; font-size: 13px; font-weight: 650; }
+.workbench .release-diagnostic-tools > summary:focus-visible { outline: 2px solid #74d4d2; outline-offset: 2px; }

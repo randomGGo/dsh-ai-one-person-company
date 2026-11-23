@@ -214,6 +214,8 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('>保存</button>');
     expect(markup).toContain('>取消</button>');
     expect(markup).toContain('>编辑成员</button>');
+    expect(markup.indexOf('agent-management-actions agent-desktop-draft-actions')).toBeLessThan(markup.indexOf('>名称<input'));
+    expect(markup.indexOf('>取消</button>')).toBeLessThan(markup.indexOf('>编辑成员</button>'));
     expect(markup).toContain('查看负责的 2 张卡');
     expect(markup).not.toContain(' · 2 张业务卡');
     expect(markup).toContain('真实职责优先');
