@@ -41,7 +41,7 @@ function diagnosticHost(updateState) {
   return version || buildTime ? { version, buildTime } : null;
 }
 
-export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState }) {
+export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState, metadataRequest = 0 }) {
   const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
   const [readReleaseId, setReadReleaseId] = useState(savedReadRelease);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -50,6 +50,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const [updateState, setUpdateState] = useState(null);
   const [updateStateAdapter, setUpdateStateAdapter] = useState(adapter);
   const [updateMessage, setUpdateMessage] = useState('');
+  const [metadataNotice, setMetadataNotice] = useState('');
+  const consumedMetadataRequest = useRef(0);
+  const metadataInFlight = useRef(null);
   const [updateReadMessage, setUpdateReadMessage] = useState('');
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateStateRefreshing, setUpdateStateRefreshing] = useState(false);
@@ -122,6 +125,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     updateStateRefreshRef.current = null;
     setUpdateStateRefreshing(false);
     if (!active) {
+      setMetadataNotice('');
       setUpdateStateLoading(false);
       return () => {
         current = false;
@@ -226,7 +230,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     }
   };
 
-  const runUpdateAction = async (action, operationStatus) => {
+  const runUpdateAction = async (action, operationStatus, metadataOnly = false) => {
     const requestAdapter = adapter;
     const generation = updateGeneration.current;
     const isCurrent = () => activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
@@ -234,34 +238,62 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     setUpdateBusy(true);
     setPendingUpdateOperation(operationStatus);
     setUpdateMessage('');
+    setMetadataNotice(metadataOnly ? '正在检查版本信息，不下载更新包…' : '');
     try {
       const value = await action();
       if (!isCurrent()) return;
       updateReadSequence.current += 1;
       acceptUpdateState(requestAdapter, value);
       setUpdateReadMessage('');
-      setUpdateMessage(value?.message ?? '更新状态已刷新。');
+      if (metadataOnly) {
+        setMetadataNotice(value?.updateAvailable === true && value?.latest?.version
+          ? '发现新版本 ' + value.latest.version + '。尚未下载。'
+          : value?.latest?.status === 'up-to-date' ? '当前已是此渠道的最新版本。'
+            : '此次检查未确认可用的新版本。未下载更新包。');
+      } else setUpdateMessage(value?.message ?? '更新状态已刷新。');
       if (WORKING_UPDATE_STATUSES.has(value?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } catch (error) {
       if (!isCurrent()) return;
-      setUpdateMessage(error?.message ?? '更新操作失败。');
+      if (metadataOnly) setMetadataNotice('无法检查版本。请稍后重试；此次未下载更新包。');
+      else setUpdateMessage(error?.message ?? '更新操作失败。');
       if (typeof requestAdapter?.getUpdateState === 'function') {
         try {
           const requestSequence = ++updateReadSequence.current;
           const current = await requestAdapter.getUpdateState();
           if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
           acceptUpdateState(requestAdapter, current);
-          if (current?.message) setUpdateMessage(current.message);
+          if (!metadataOnly && current?.message) setUpdateMessage(current.message);
           if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
         } catch { /* Keep the original action failure visible. */ }
       }
     } finally {
       if (isCurrent()) {
+        if (metadataOnly) setUpdateStateLoading(false);
         setUpdateBusy(false);
         setPendingUpdateOperation(null);
       }
     }
   };
+
+  useEffect(() => {
+    if (!active || !metadataRequest || consumedMetadataRequest.current === metadataRequest) return;
+    consumedMetadataRequest.current = metadataRequest;
+    if (metadataInFlight.current?.adapter === adapter && metadataInFlight.current.generation === updateGeneration.current) return;
+    if (typeof adapter?.refreshUpdateMetadata !== 'function') {
+      setMetadataNotice(preview ? '合成预览不连接发行源，无法确认是否有新版本。' : '当前运行版本不支持此处检查版本。');
+      return;
+    }
+    if (updateBusy || observedOperation === 'importing' || observedOperation === 'changing-channel'
+      || observedOperation === 'closing' || observedOperation === 'closed') {
+      setMetadataNotice('更新器当前不可接受新检查。请待当前操作结束后重试。');
+      return;
+    }
+    const request = { adapter, generation: updateGeneration.current };
+    metadataInFlight.current = request;
+    void runUpdateAction(() => adapter.refreshUpdateMetadata(), 'checking', true).finally(() => {
+      if (metadataInFlight.current === request) metadataInFlight.current = null;
+    });
+  }, [active, adapter, metadataRequest, observedOperation, preview, runUpdateAction, updateBusy]);
 
   const selectUpdateFile = async (event) => {
     const requestAdapter = adapter;
@@ -394,6 +426,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <small>如有更新，下载到本机，需另行确认安装。</small>
         </div>}
       </div>
+      {metadataNotice && <p className="release-metadata-feedback" role="status">{metadataNotice}</p>}
     </header>
 
     <section className="release-update" aria-label="插件更新">

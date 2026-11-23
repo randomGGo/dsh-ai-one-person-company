@@ -196,7 +196,7 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
   }, [adapter, observation]);
   const newer = discovery?.adapter === adapter ? discovery.version : null;
   return <button className={'button workbench-update-entry' + (newer ? ' has-update' : '')}
-    type="button" disabled={disabled} onClick={onOpen} aria-description={newer ? '新版本 ' + newer + '；打开版本与更新' : '打开版本与更新'}>
+    type="button" disabled={disabled} onClick={() => onOpen(!newer)} aria-description={newer ? '新版本 ' + newer + '；打开版本与更新' : '打开版本与更新并检查版本'}>
     {newer ? '有新版本' : '检查更新'}
   </button>;
 }
@@ -2267,7 +2267,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const openReleaseCenter = () => {
+  const openReleaseCenter = (checkMetadata) => {
     if (busyRef.current) return;
     if (archivePathDirty) {
       setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。');
@@ -2275,7 +2275,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (!changeTab('aiWork')) return;
     setArchiveOpenRequest(null);
-    setSettingsReleaseOpenRequest(true);
+    setSettingsReleaseOpenRequest(checkMetadata ? 'check' : 'open');
   };
   const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再查看档案来源'); return; }
