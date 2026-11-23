@@ -17,7 +17,7 @@ const GRAPH_MOTION_IDLE_MS = 12_000;
 const CARDS_PER_BATCH = 20;
 const CARD_BATCH_PAINT_MARGIN = 96;
 
-export function GraphCanvas({ groups, agents = groups.map((group) => group.agent).filter(Boolean), handoffs = [], selectedId, busy, visible = true, overviewRef, onSelectCard, onEditAgent, executionStatus, formatDate }) {
+export function GraphCanvas({ groups, agents = groups.map((group) => group.agent).filter(Boolean), handoffs = [], selectedId, busy, visible = true, overviewRef, onSelectCard, onEditAgent, onOpenAgentCards, executionStatus, formatDate }) {
   const stageRef = useRef(null);
   const viewRef = useRef(null);
   const loadedRef = useRef(null);
@@ -108,6 +108,11 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     if (!hoverTarget && !relationAgentId) return undefined;
     return attachPopoverEscape(window, () => {
       setRelationAgentId(null);
+      if (hoverTarget?.type === 'agent' && popoverRef.current?.contains(document.activeElement)) {
+        const origin = [...(stageRef.current?.querySelectorAll('[data-graph-node-id]') ?? [])]
+          .find((node) => node.dataset.graphNodeId === hoverTarget.nodeId);
+        origin?.querySelector('.graph-agent-select')?.focus({ preventScroll: true });
+      }
       dismissGraphPopover(window, hoverTimerRef, () => setHoverTarget(null));
     });
   }, [hoverTarget, relationAgentId]);
@@ -458,7 +463,12 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
           return <React.Fragment key={groupNodeId}>
             {group.agent && <article className={`graph-node graph-agent-node ${isCoordinator ? 'is-coordinator' : group.agent.managerId ? 'is-branch' : 'is-top-level'} ${hoverTarget?.nodeId === groupNodeId ? 'is-inspected' : ''} ${nodeRelationClass(groupNodeId)} ${draggingNodeId === groupNodeId ? 'is-dragging' : ''}`} data-graph-node data-graph-node-id={groupNodeId} data-graph-node-type="agent" data-graph-motion-outside={nodeMotionOutside(position, nodeSize)} {...hoverProps({ type: 'agent', id: group.agent.id, nodeId: groupNodeId })} style={{ ...nodeStyle(position, nodeSize), '--node-accent': accent }}>
               <NodeGlow size={nodeSize} isCoordinator={isCoordinator} />
-              <button type="button" className="graph-agent-select" title="设置 Agent 名称、职责与直属上级" disabled={busy} aria-label={`编辑 ${name} 的名称、职责和直属上级`} onPointerDown={(event) => { if (event.button === 0) clearHover(); }} onClick={() => onEditAgent?.(group.agent)}>
+              <button type="button" className="graph-agent-select" title="设置 Agent 名称、职责与直属上级" disabled={busy} aria-label={`编辑 ${name} 的名称、职责和直属上级`} onPointerDown={(event) => { if (event.button === 0) clearHover(); }} aria-keyshortcuts={onOpenAgentCards && group.cards.length > 0 ? 'ArrowRight' : undefined}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowRight' || hoverTarget?.id !== group.agent.id) return;
+                  const action = popoverRef.current?.querySelector('.graph-open-agent-cards');
+                  if (action && !action.disabled) { event.preventDefault(); action.focus({ preventScroll: true }); }
+                }} onClick={() => onEditAgent?.(group.agent)}>
                 <span className="graph-agent-mark" aria-hidden="true">{isCoordinator ? '◉' : group.agent.managerId ? '↳' : '⌘'}</span>
                 <span className="graph-agent-copy"><strong>{name}</strong><small>{group.agent.roleLabel || group.agent.description || '暂未填写职责说明'}</small></span>
                 <span className="graph-agent-count">{isCoordinator ? `${directReports} 个直属 Agent · 分支${branchCardCount} 张业务卡` : `${group.cards.length} 张业务卡`}</span>
@@ -491,6 +501,10 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
         dismissGraphPopover(window, hoverTimerRef, () => setHoverTarget(null));
         onSelectCard(card);
       }}
+      onOpenAgentCards={onOpenAgentCards && ((agent) => {
+        const opened = onOpenAgentCards(agent);
+        if (opened !== false) clearHover();
+      })}
       onPointerEnter={keepHover}
       onPointerLeave={scheduleHide}
       onFocus={keepHover}
@@ -500,7 +514,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
   </section>;
 }
 
-export const GraphPopover = React.forwardRef(function GraphPopover({ target, groups, agents, handoffs, busy, executionStatus, formatDate, onSelectCard, rootName = DEFAULT_GRAPH_ROOT_NAME, style, onPointerEnter, onPointerLeave, onFocus, onBlur }, ref) {
+export const GraphPopover = React.forwardRef(function GraphPopover({ target, groups, agents, handoffs, busy, executionStatus, formatDate, onSelectCard, onOpenAgentCards, rootName = DEFAULT_GRAPH_ROOT_NAME, style, onPointerEnter, onPointerLeave, onFocus, onBlur }, ref) {
   const cardEntry = target.type === 'card'
     ? groups.flatMap((group) => group.cards).find(({ card }) => card.id === target.id)
     : null;
@@ -535,6 +549,9 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
       {agent && <p className="graph-popover-meta">{agent.roleLabel && <>{agent.roleLabel} · </>}上级：{manager?.name ?? '组织根节点'} · {agent.status === 'enabled' ? '已启用配置' : '未启用配置'}</p>}
       {description && <p className="graph-popover-description">{description}</p>}
       <p className="graph-popover-meta graph-popover-scope">{target.type === 'root' && `${agents.length} 个已配置 Agent · `}{branchCards.length} 张{agent && branchIds.size > 1 ? '分支' : ''}业务卡</p>
+      {agent && onOpenAgentCards && groups.some((group) => group.agent?.id === agent.id && group.cards.length > 0)
+        && <button type="button" className="button graph-popover-action graph-open-agent-cards" disabled={busy}
+          title="打开卡片列表；键盘可从 Agent 节点按右方向键到此" onClick={() => onOpenAgentCards(agent)}>查看负责卡片</button>}
     </>}
     <PopoverTasks records={records} executionStatus={executionStatus} formatDate={formatDate} />
   </aside>;

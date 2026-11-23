@@ -76,17 +76,25 @@ function readableTaskReadError(message = '') {
   return '读取校验失败，请确认任务仍有效且档案或指标属于当前任务范围。';
 }
 
-export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, query, onQueryChange }) {
+export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, query, onQueryChange, ownerId, onClearOwner }) {
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
-  const matches = cardsForSearch(cards, agents, query);
+  const heading = useRef(null);
+  const searchInput = useRef(null);
+  const owner = ownerId ? agents.find((agent) => agent.id === ownerId) : null;
+  const scopedCards = ownerId ? cards.filter((card) => card.responsibleAgentId === ownerId) : cards;
+  useEffect(() => {
+    if (ownerId) heading.current?.focus({ preventScroll: true });
+  }, [ownerId]);
+  const matches = cardsForSearch(scopedCards, agents, query);
   const grouped = matches.some((card) => card.groupName?.trim());
   const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} />)}</div>;
   return <section className="graph-overview overview-card-list">
-    <header className="graph-heading overview-card-heading"><div><p className="eyebrow">总览</p><h2>全部业务卡 <small>{cards.length} 张</small></h2></div>
-      <label className="overview-card-search">查找卡片<input type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="标题、项目、分组或负责人 Agent" /></label>
+    <header className="graph-heading overview-card-heading"><div><p className="eyebrow">总览</p><h2 ref={heading} tabIndex={-1}>{ownerId ? `${owner?.name ?? '所选 Agent'}负责的业务卡` : '全部业务卡'} <small>{scopedCards.length} 张</small></h2>
+      {ownerId && <button className="text-link" type="button" onClick={() => { onClearOwner(); searchInput.current?.focus(); }}>清除负责人筛选</button>}</div>
+      <label className="overview-card-search">查找卡片<input ref={searchInput} type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="标题、项目、分组或负责人 Agent" /></label>
     </header>
     {matches.length ? grouped ? <div className="overview-card-groups">{groupCardsByLabel(matches).map((group) => <section key={group.name === null ? 'ungrouped' : `group:${group.name}`} className="overview-card-group"><h3>{group.name ?? '未分组'} <small>{group.cards.length} 张</small></h3>{renderCards(group.cards)}</section>)}</div> : renderCards(matches)
-      : <div className="workspace-empty"><b>{cards.length ? '没有匹配的卡片' : '暂无业务卡片'}</b><span>{cards.length ? '可调整关键词，或清除搜索查看全部业务卡。' : '可使用页面上方的“新建业务卡片”添加卡片。'}</span>{query && <button className="text-link" type="button" onClick={() => onQueryChange('')}>清除搜索</button>}</div>}
+      : <div className="workspace-empty"><b>{scopedCards.length ? '没有匹配的卡片' : ownerId ? '此 Agent 暂无负责的业务卡片' : '暂无业务卡片'}</b><span>{scopedCards.length ? '可调整关键词，或清除搜索查看当前范围的卡片。' : ownerId ? '清除负责人筛选后可以查看全部卡片。' : '可使用页面上方的“新建业务卡片”添加卡片。'}</span>{query && <button className="text-link" type="button" onClick={() => onQueryChange('')}>清除搜索</button>}</div>}
   </section>;
 }
 

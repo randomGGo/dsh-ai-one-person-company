@@ -79,6 +79,42 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       expect(await target.evaluate(el => document.activeElement === el)).toBe(true);
       expect(await camera.isVisible()).toBe(label === '关系画布');
     }
+    const zoomAfterSwitch = await currentZoom();
+    await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    await page.getByRole('searchbox', { name: '查找卡片' }).fill('合成卡片');
+    await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    for (const count of [0, 1, 12]) {
+      const agent = page.getByRole('button', { name: '编辑 合成关系 ' + count + ' 的名称、职责和直属上级', exact: true });
+      await page.keyboard.press('Tab');
+      await agent.focus();
+      const popup = page.getByRole('dialog', { name: '合成关系 ' + count + '详情', exact: true });
+      await popup.waitFor();
+      const action = popup.getByRole('button', { name: '查看负责卡片' });
+      if (count === 0) {
+        expect(await action.count()).toBe(0);
+        await page.keyboard.press('Escape');
+        continue;
+      }
+      expect(await action.count()).toBe(1);
+      await agent.press('ArrowRight');
+      expect(await action.evaluate(el => document.activeElement === el)).toBe(true);
+      await page.keyboard.press('Escape');
+      expect(await agent.evaluate(el => document.activeElement === el)).toBe(true);
+      // After Escape the original refocus preserves tab position; refocus from another element to reopen.
+      await tabs.getByRole('button', { name: '关系画布', exact: true }).focus();
+      await agent.focus();
+      await popup.waitFor();
+      await agent.press('ArrowRight');
+      await action.press('Enter');
+      const heading = page.getByRole('heading', { name: '合成关系 ' + count + '负责的业务卡 ' + count + ' 张' });
+      await heading.waitFor();
+      expect(await heading.evaluate(el => document.activeElement === el)).toBe(true);
+      expect(await page.locator('.overview-card-list .workspace-business-card').count()).toBe(count);
+      await page.getByRole('button', { name: '清除负责人筛选' }).press('Enter');
+      expect(await page.getByRole('searchbox', { name: '查找卡片' }).inputValue()).toBe('合成卡片');
+      await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+      expect(await currentZoom()).toBe(zoomAfterSwitch);
+    }
     expect(await page.locator('.overview-command-support details.daily-report').getAttribute('open')).toBeNull();
   } finally { await browser.close(); }
 }, 30000);

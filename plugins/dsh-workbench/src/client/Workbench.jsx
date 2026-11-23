@@ -344,6 +344,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [projectOverviewVisited, setProjectOverviewVisited] = useState(overviewView === 'projects');
   const chooseOverviewView = (next) => { setOverviewView(next); saveOverviewView(next); };
   const [overviewCardSearch, setOverviewCardSearch] = useState('');
+  const [overviewCardAgentId, setOverviewCardAgentId] = useState(null);
+  const [overviewScopedSearch, setOverviewScopedSearch] = useState('');
   const [overviewProjectSearch, setOverviewProjectSearch] = useState('');
   const [projectCycleViews, setProjectCycleViews] = useState({});
   const isProjectPilotHandoff = (handoff) => workspace.projectPilotCapability
@@ -2289,13 +2291,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           busy={busy}
           overviewRef={overviewRef}
           onSelectCard={selectCard}
+          onOpenAgentCards={(agent) => {
+            if (hasUnsavedDraft || busyRef.current) { setError('请先保存或放弃当前草稿，再查看负责卡片'); return false; }
+            setOverviewScopedSearch('');
+            setOverviewCardAgentId(agent.id);
+            chooseOverviewView('list');
+            return true;
+          }}
           onEditAgent={(agent) => openAgentSettings(agent, startAgentManagementDraft, setActiveTab)}
           executionStatus={executionStatus}
           formatDate={formatDate}
         /></div>
         {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
           cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectCard}
-          executionStatus={executionStatus} query={overviewCardSearch} onQueryChange={setOverviewCardSearch}
+          executionStatus={executionStatus}
+          ownerId={overviewCardAgentId} onClearOwner={() => setOverviewCardAgentId(null)}
+          query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
         /></div>}
         {projectOverviewVisited && <div className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
           cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectCard} onViewHandoff={viewOverviewHandoff}
