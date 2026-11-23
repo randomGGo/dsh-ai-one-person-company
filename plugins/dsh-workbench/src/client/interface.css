@@ -795,7 +795,8 @@
 .workbench .overview-heading-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .workbench .overview-heading-summary > small { font-size: 13px; color: var(--wb-command-muted, #a8b8cc); }
 .workbench .overview-search-row {
-  display: flex; flex: 0 1 25rem; align-items: flex-end; gap: 8px; min-width: min(100%, 18rem); max-width: 100%;
+  display: flex; flex: 0 1 auto; align-items: flex-end; gap: 8px;
+  width: min(100%, 25rem); min-width: min(100%, 18rem);
 }
 .workbench .overview-search-row .overview-card-search {
   display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 0; min-width: 0; gap: 5px;
