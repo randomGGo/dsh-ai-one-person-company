@@ -19,9 +19,6 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-management .agent-desktop-member::before { display: none; }
 .workbench .agent-desktop-member .agent-management-name-row { flex-direction: row; align-items: start; }
 .workbench .agent-desktop-member .agent-management-name-row > b {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -227,17 +224,21 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-management .agent-roster-search {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-block: 12px;
+  align-items: end;
+  gap: 8px 12px;
+  max-inline-size: 1120px;
 }
 .workbench .agent-management .agent-roster-search label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  flex: 0 1 14rem;
+  color: var(--agent-desk-muted);
 }
-.workbench .agent-management .agent-roster-search input { width: min(20rem, 100%); }
+.workbench .agent-management .agent-roster-search :is(input, select) { inline-size: 100%; min-block-size: 40px; }
+.workbench .agent-management .agent-roster-search .button { align-self: end; min-block-size: 40px; }
+.workbench .agent-management .agent-roster-search [role="status"] { padding-block-end: 8px; color: var(--agent-desk-muted); }
+.workbench .agent-management .agent-roster-search [role="status"]:empty { position: absolute; }
 .workbench .agent-management :is(button, summary, h4[tabindex]):focus-visible {
   outline: 2px solid var(--agent-desk-accent);
   outline-offset: 2px;

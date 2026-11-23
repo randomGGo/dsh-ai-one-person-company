@@ -271,6 +271,14 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     expect(await toList.getAttribute('aria-pressed')).toBe('true');
     await page.setViewportSize({ width: 900, height: 600 });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).press('Enter');
+    const memberFilters = page.getByRole('group', { name: '成员筛选' });
+    const memberSearch = memberFilters.getByRole('searchbox', { name: '查找成员' });
+    await memberSearch.fill('不存在的合成成员');
+    await expect.poll(() => memberFilters.getByRole('status').textContent()).toBe('匹配 0 位成员');
+    await page.getByText('没有匹配的成员。可调整关键词或清除筛选。', { exact: true }).waitFor();
+    await memberFilters.getByRole('button', { name: '清除筛选' }).press('Enter');
+    await expect.poll(() => memberSearch.evaluate(el => document.activeElement === el)).toBe(true);
+    await memberSearch.fill('资料整理员');
     const editAgent = page.getByRole('button', { name: '编辑成员：资料整理员' });
     await editAgent.press('Enter');
     const formActions = page.locator('.agent-desktop-draft-actions');
@@ -284,6 +292,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     expect(Math.abs(top - await formActions.evaluate(el => el.getBoundingClientRect().top) - offset)).toBeLessThan(2);
     await formActions.getByRole('button', { name: '取消', exact: true }).press('Enter');
     await expect.poll(() => editAgent.evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await memberSearch.inputValue()).toBe('资料整理员');
     await editAgent.press('Enter');
     const name = page.getByRole('textbox', { name: '名称', exact: true });
     await name.fill('仅用于合成测试的成员草稿');

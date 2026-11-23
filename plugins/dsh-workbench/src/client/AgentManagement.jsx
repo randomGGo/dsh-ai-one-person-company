@@ -97,6 +97,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [rosterQuery, setRosterQuery] = useState('');
+  const [rosterScope, setRosterScope] = useState('');
   const createControl = useRef(null);
   const creationHeading = useRef(null);
   const returnControl = useRef(null);
@@ -107,9 +108,25 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const editControls = useRef(new Map());
   const rosterSearch = useRef(null);
   const memberSearch = rosterQuery.trim().toLocaleLowerCase();
-  const shownAgents = memberSearch ? agents.filter((agent) => [
-    agent.name, agent.projectName, memberRosterSummary(agent, organizationCatalog?.positions).role,
-  ].some((value) => value?.toLocaleLowerCase().includes(memberSearch))) : agents;
+  const rosterProjects = [...new Set(agents.map((agent) => agent.projectName).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right, 'zh-CN'));
+  const hasGlobalMembers = agents.some((agent) => !agent.projectName);
+  const scopeAvailable = rosterScope === 'global' ? hasGlobalMembers : rosterProjects.some((project) => `project:${project}` === rosterScope);
+  const activeScope = scopeAvailable ? rosterScope : '';
+  const rosterFiltered = Boolean(memberSearch || activeScope);
+  const nameCounts = new Map();
+  for (const agent of agents) nameCounts.set(agent.name, (nameCounts.get(agent.name) ?? 0) + 1);
+  const shownAgents = agents.filter((agent) => {
+    if (activeScope && activeScope !== (agent.projectName ? `project:${agent.projectName}` : 'global')) return false;
+    if (!memberSearch) return true;
+    const { role, scope } = memberRosterSummary(agent, organizationCatalog?.positions);
+    return [agent.name, role, scope].some((value) => value.toLocaleLowerCase().includes(memberSearch));
+  });
+  const clearRoster = () => {
+    setRosterQuery('');
+    setRosterScope('');
+    rosterSearch.current?.focus();
+  };
   const rememberCreate = () => { returnControl.current = createControl.current; };
   const cancelPreview = () => {
     setPresetSelection(null);
@@ -162,8 +179,10 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     if (editorOpen && !editorWasOpen.current) {
       editorRegion.current?.querySelector('[data-member-name]')?.focus();
     } else if (!editorOpen && editorWasOpen.current) {
-      const source = typeof returnControl.current === 'string' ? editControls.current.get(returnControl.current) : returnControl.current;
-      (source?.isConnected ? source : createControl.current)?.focus();
+      const editingMember = typeof returnControl.current === 'string';
+      const source = editingMember ? editControls.current.get(returnControl.current) : returnControl.current;
+      const fallback = editingMember ? rosterSearch.current : null;
+      (source?.isConnected ? source : fallback ?? createControl.current)?.focus();
       returnControl.current = null;
     }
     editorWasOpen.current = editorOpen;
@@ -357,33 +376,40 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       onStartEdit: (agent) => { setAssistantOpen(false); onStartEdit(agent); },
       onCancel: () => { setAssistantOpen(false); onCancel(); },
     })}
-    {(agents.length >= 9 || rosterQuery) && <div className="agent-roster-search">
+    {agents.length > 0 && <div className="agent-roster-search" role="group" aria-label="成员筛选">
       <label>查找成员 <input ref={rosterSearch} type="search" value={rosterQuery}
-        placeholder="姓名、岗位或项目" onChange={(event) => setRosterQuery(event.target.value)} /></label>
-      {memberSearch && <small role="status">找到 {shownAgents.length} 位成员</small>}
+        placeholder="姓名、岗位或工作范围" onChange={(event) => setRosterQuery(event.target.value)} /></label>
+      {rosterProjects.length + Number(hasGlobalMembers) > 1 && <label>工作范围 <select value={activeScope} onChange={(event) => setRosterScope(event.target.value)}>
+        <option value="">全部范围</option>
+        {hasGlobalMembers && <option value="global">全局（未绑定项目）</option>}
+        {rosterProjects.map((project) => <option value={`project:${project}`} key={project}>{project}</option>)}
+      </select></label>}
+      {(rosterQuery || activeScope) && <button className="button" type="button" onClick={clearRoster}>清除筛选</button>}
+      <small role="status">{rosterFiltered ? `匹配 ${shownAgents.length} 位成员` : ''}</small>
     </div>}
     {shownAgents.length ? <div className="agent-management-grid agent-desktop-roster">{shownAgents.map((agent) => {
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
       const manager = agents.find((item) => item.id === agent.managerId);
       const roster = memberRosterSummary(agent, organizationCatalog?.positions);
+      const managerName = manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级');
+      const editLabel = `编辑成员：${agent.name}${nameCounts.get(agent.name) > 1 ? `，${roster.scope}，${roster.role}，上级 ${managerName}` : ''}`;
       return <article className={`agent-management-card agent-desktop-member${agent.status === 'enabled' ? ' is-enabled' : ' is-disabled'}`} key={agent.id}>
         <div className="agent-management-summary">
           <div className="agent-management-name-row"><b title={agent.name}>{agent.name}</b><span className={`agent-management-status${agent.status === 'enabled' ? ' is-enabled' : ''}`}>{agent.status === 'enabled' ? '已启用' : '已停用'}</span></div>
           <dl className="agent-desk-member-meta">
             <div><dt>岗位</dt><dd>{roster.role}</dd></div>
             <div><dt>范围</dt><dd>{roster.scope}</dd></div>
-            <div><dt>上级</dt><dd>{manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级')}</dd></div>
+            <div><dt>上级</dt><dd>{managerName}</dd></div>
           </dl>
           <span className="agent-desktop-duty">{displayAgentDescription(agent) || '暂无职责说明'}</span>
         </div>
         <footer className="agent-desktop-member-actions">
           {directCards.length > 0 ? <details className="agent-management-cards"><summary>查看负责的 {directCards.length} 张卡</summary>{directCards.map((card) => <button className="agent-management-card-link" key={card.id} type="button" disabled={busy} onClick={() => onSelectCard(card)}>{card.title}</button>)}</details> : <span className="agent-desk-card-empty">暂无负责卡片</span>}
-          <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`编辑成员：${agent.name}`} disabled={busy || importingSkill || templateBusy} onClick={() => { returnControl.current = agent.id; onStartEdit(agent); }}>编辑成员</button>
+          <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={editLabel} disabled={busy || importingSkill || templateBusy} onClick={() => { returnControl.current = agent.id; onStartEdit(agent); }}>编辑成员</button>
         </footer>
       </article>;
-    })}</div> : agents.length && memberSearch
-      ? <div className="empty">没有匹配的成员。 <button className="text-link" type="button"
-          onClick={() => { setRosterQuery(''); rosterSearch.current?.focus(); }}>清除搜索</button></div>
+    })}</div> : agents.length > 0
+      ? <p className="empty">没有匹配的成员。可调整关键词或清除筛选。</p>
       : <p className="empty">还没有成员。可先用「新增 Agent」设置负责第一项工作的成员。</p>}
     <section className="agent-desk-tools" aria-label="团队与权限工具">
       <h4>团队与权限工具</h4>
