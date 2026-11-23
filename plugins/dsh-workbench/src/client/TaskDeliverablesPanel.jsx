@@ -39,10 +39,23 @@ const artifactReasonLabel = {
   'inspection-failed': '文件与差异检查失败',
 };
 
+function ReadOnlyArtifactText({ artifact, file, inline = false }) {
+  if (artifact.status !== 'verified') return null;
+  if (typeof artifact.preview !== 'string') return <p role="status">没有可展示的受限文本预览。</p>;
+  const content = <>
+    <pre tabIndex={0} aria-label={`文件内容：${file}`}>{artifact.preview}</pre>
+    {artifact.previewTruncated && <p>这里只显示文件开头，指纹对应完整文件。</p>}
+  </>;
+  return inline ? <div><p>只读文本预览</p>{content}</div> : <details>
+    <summary>查看文件内容（限量，只读文本）</summary>{content}
+  </details>;
+}
+
 function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acceptedDigest, reproduction, onObservation, disabled }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const preview = async () => {
+    if (disabled || loading) return;
     setLoading(true);
     setResult(null);
     onObservation?.(file, null);
@@ -60,7 +73,7 @@ function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acce
   const digestMismatch = registeredLogDigest && observed?.status === 'verified' && observed.digest !== registeredLogDigest;
   const reason = digestMismatch ? 'registered-test-evidence-digest-mismatch' : observed?.reason ?? result?.reason;
   return <div className="workflow-file-preview" aria-busy={loading}>
-    <button type="button" className="button" aria-label={`${label}：${file}`} disabled={disabled || loading} onClick={preview}>{loading ? '正在读取工作区文件…' : label}</button>
+    <button type="button" className="button" aria-label={`${label}：${file}`} disabled={disabled} aria-disabled={loading || undefined} onClick={preview}>{loading ? '正在读取工作区文件…' : label}</button>
     {!digestMismatch && ['verified', 'deleted'].includes(observed?.status) ? <>
       {result.version && <p>绑定版本 {result.version.revision} · {result.version.branch} · 基线 <code>{result.version.baseCommit}</code> · 登记提交 <code>{result.version.currentCommit}</code></p>}
       <ArtifactChangeSummary artifact={observed} />
@@ -71,8 +84,7 @@ function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acce
         : <>本次预览与终验时的文件指纹不同。终验指纹 <code>{acceptedDigest}</code></>}</p>}
       {Object.hasOwn(observed, 'localTestEvidence') && registeredLogDigest === observed.digest &&
         <WorkflowLocalTestEvidence report={observed.localTestEvidence} reproduction={reproduction} />}
-      {observed.preview != null && <pre tabIndex={0} aria-label={`文件内容：${file}`}>{observed.preview}</pre>}
-      {observed.previewTruncated && <p>这里只显示文件开头，指纹对应完整文件。</p>}
+      <ReadOnlyArtifactText artifact={observed} file={file} inline />
       {observed.status === 'deleted' && <p role="status">文件当前不存在。</p>}
       <ArtifactDiff artifact={observed} />
     </> : result && <p role="status">{artifactReasonLabel[reason] ?? '当前无法预览该文件。'}</p>}
@@ -315,6 +327,10 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   };
   const observeFile = (file, observation) => setFileObservations(old => new Map(old).set(file, observation));
   const attempt = step.attempts?.at(-1);
+  const artifactAttempt = step.result && Number.isInteger(step.attempt) && step.attempt > 0 &&
+    attempt?.attempt === step.attempt && /^[a-f0-9]{64}$/.test(attempt.resultDigest ?? '') ? attempt : null;
+  const artifactTaskId = artifactAttempt?.childHandoffId && artifactAttempt.childHandoffId === step.childHandoffId
+    ? artifactAttempt.childHandoffId : null;
   const reviewed = Boolean(reviewedDeliveryAttempt(step, review));
   const accepted = reviewed && attempt.deliveryAcceptance?.resultDigest === attempt.resultDigest;
   const acceptedFiles = accepted ? attempt.deliveryAcceptance.fileEvidence?.files ?? [] : [];
@@ -363,7 +379,13 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       <h6>证据与审核</h6>
       {!step.result && !step.requiredFiles?.length && <p>提交成果后可在这里核对。</p>}
     {step.requiredFiles?.length > 0 && <section aria-label="必交文件">
-      <p><b>已声明必交文件</b></p>
+      <p><b>已声明必交文件</b> · 来源为交付登记，不代表文件已核验或由本轮创建。</p>
+      <dl aria-label="文件来源">
+        <div><dt>工作流步骤</dt><dd>{step.title || step.id || '未知'}</dd></div>
+        <div><dt>登记的交付轮次</dt><dd>{artifactAttempt ? `第 ${artifactAttempt.attempt} 轮` : '未登记可核对的本轮成果'}</dd></div>
+        <div><dt>关联执行任务</dt><dd>{artifactTaskId ? <code>{artifactTaskId}</code> : '未知或未绑定'}</dd></div>
+      </dl>
+      {!onPreviewFile && <p>当前没有已绑定的只读预览入口。</p>}
       <ul className="workflow-delivery-files">{step.requiredFiles.map(file => <li key={file}>
         <code>{file}</code>
         {onPreviewFile && <WorkflowFilePreview file={file} onPreview={onPreviewFile} label="预览此文件"
@@ -405,9 +427,7 @@ function TaskArtifactEvidence({ artifact }) {
     {artifact.reason && <p>{artifactReasonLabel[artifact.reason] ?? artifact.reason}</p>}
     <ArtifactChangeSummary artifact={artifact} />
     <ArtifactDiff artifact={artifact} />
-    {artifact.preview !== null && artifact.preview !== undefined && <details>
-      <summary>查看文件内容（限量）</summary><pre tabIndex={0} aria-label={`文件内容：${artifact.path}`}>{artifact.preview}</pre>
-    </details>}
+    <ReadOnlyArtifactText artifact={artifact} file={artifact.path} />
   </>;
 }
 
@@ -474,7 +494,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
 
     <section aria-label="工作区成果文件与差异">
       <h4>成果文件与实际改动</h4>
-      <p>以下仅为绑定范围内观测到的文件状态和差异，可能包含预存 WIP，不能据此认定全部由本任务产生。</p>
+      <p>检查范围：{handoff?.id ? <>任务 <code>{handoff.id}</code> 的绑定工作区</> : '未登记执行任务'}。
+        文件由哪次运行或步骤产生尚未核实；以下观测可能包含预存 WIP。</p>
       {typeof onInspectArtifacts === 'function' && <>
         <button className="button" type="button" disabled={loading} onClick={() => inspectArtifacts()}>
           {list ? '刷新变更列表' : '查看变更文件'}

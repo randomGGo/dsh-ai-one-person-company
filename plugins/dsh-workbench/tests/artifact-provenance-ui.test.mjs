@@ -1,0 +1,69 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+it('attributes declared files only to the bound receipt and previews only requested, verified text', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { WorkflowDeliveryDetail } from './TaskDeliverablesPanel.jsx';
+        const root = createRoot(document.getElementById('root'));
+        window.reads = [];
+        const digest = 'a'.repeat(64);
+        window.show = (mode) => {
+          const step = { id: 'step', title: '整理步骤', attempt: 2, status: 'submitted', childHandoffId: 'child-2',
+            result: { summary: '已登记' }, requiredFiles: ['report.html', 'bundle.zip', 'no-text.txt'],
+            attempts: [{ attempt: mode === 'bound' ? 2 : 1, childHandoffId: 'child-2', resultDigest: digest }] };
+          root.render(<WorkflowDeliveryDetail key={mode} step={step} agents={[]} statusText={String}
+            onPreviewFile={mode === 'bound' ? async file => {
+              window.reads.push(file);
+              if (file === 'no-text.txt') return { status: 'verified', file: { status: 'verified', digest } };
+              return file.endsWith('.zip') ? { status: 'unavailable', reason: 'binary-file' } :
+                { status: 'verified', file: { status: 'verified', digest, preview: '<img id="must-not-render">', previewTruncated: true } };
+            } : undefined} />);
+        };
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife',
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.evaluate(() => window.show('unknown'));
+    await page.getByText('未知或未绑定').waitFor();
+    expect(await page.getByText('当前没有已绑定的只读预览入口。').count()).toBe(1);
+    expect(await page.getByRole('button', { name: /预览此文件/ }).count()).toBe(0);
+    await page.evaluate(() => window.show('bound'));
+    await page.getByText('child-2', { exact: true }).waitFor();
+    expect(await page.getByText('第 2 轮', { exact: true }).count()).toBe(1);
+    expect(await page.evaluate(() => window.reads)).toEqual([]);
+    const showText = page.getByRole('button', { name: '预览此文件：report.html' });
+    await showText.press('Enter');
+    const content = page.getByLabel('文件内容：report.html');
+    await content.waitFor();
+    expect(await content.textContent()).toBe('<img id="must-not-render">');
+    expect(await page.locator('#must-not-render').count()).toBe(0);
+    expect(await showText.evaluate(node => node === document.activeElement)).toBe(true);
+    await content.focus();
+    expect(await content.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.getByText('这里只显示文件开头，指纹对应完整文件。').waitFor();
+    await page.getByRole('button', { name: '预览此文件：bundle.zip' }).press('Space');
+    await page.getByText('二进制文件，未读取').waitFor();
+    expect(await page.getByLabel('文件内容：bundle.zip').count()).toBe(0);
+    await page.getByRole('button', { name: '预览此文件：no-text.txt' }).press('Enter');
+    await page.getByText('没有可展示的受限文本预览。').waitFor();
+    expect(await page.evaluate(() => window.reads)).toEqual(['report.html', 'bundle.zip', 'no-text.txt']);
+  } finally {
+    await browser.close();
+  }
+}, 15000);
