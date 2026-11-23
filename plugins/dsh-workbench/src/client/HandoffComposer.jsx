@@ -32,6 +32,7 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
   const ready = Boolean(card && goal.trim() && (temporaryAgentId ? temporaryAgent && temporaryReason.trim() : responsibleAgent));
   return <section className={`handoff-composer${compact ? ' is-compact' : ''}`} aria-label="新建交办">
     <label>交办目标<textarea disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
+    {(goal.length > 0 || temporaryAgentId || temporaryReason) && <p className="note">交办草稿未提交，仅保留在当前工作台；刷新或退出会丢失。</p>}
     <div className="handoff-composer-controls">
       {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{fixedCard && !compact && <button className="text-link" type="button" disabled={busy} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={busy || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
         <option value="">选择已有卡片</option>

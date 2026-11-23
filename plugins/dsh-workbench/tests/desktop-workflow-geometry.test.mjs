@@ -106,6 +106,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const goal = page.getByRole('textbox', { name: '交办目标' });
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
         await goal.fill('合成目标，返回后仍在');
+        await page.getByText(/交办草稿未提交，仅保留在当前工作台/).waitFor();
         const createOwnerCard = page.getByRole('button', { name: '新建归属卡片', exact: true });
         await createOwnerCard.press('Enter');
         const title = page.getByRole('textbox', { name: '卡片标题' });

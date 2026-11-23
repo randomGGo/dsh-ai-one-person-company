@@ -167,6 +167,8 @@ export function openAgentSettings(agent, startDraft, setActiveTab) {
 
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
+  // UI-only notes; never written to disk or shared across workspace adapters/bindings.
+  const acceptanceDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
   const hasOverviewHandoffs = Array.isArray(workspace.overviewHandoffs);
   const hasPartialWorkspace = hasOverviewHandoffs || workspace.detailCardId !== undefined;
   const overviewHandoffs = workspace.overviewHandoffs ?? workspace.handoffs;
@@ -2556,7 +2558,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !availableAgents.some((agent) => agent.id === draft.responsibleAgentId)} onClick={saveCard} type="button">保存负责人并返回交办</button><button className="button" disabled={busy} onClick={() => cardDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
         </> : <>
 
-          {activeTab === 'todo' && goal.trim() && !selectedCard && <p className="note">交办目标草稿已保留；保存卡片后可继续选择负责人并保存交办。</p>}
+          {activeTab === 'todo' && goal.trim() && !selectedCard && <p className="note">交办目标草稿仅保留在当前工作台，尚未提交；保存卡片后可继续选择负责人并保存交办。</p>}
         <div className="form-grid">
           <label className="card-title-field">卡片标题<input data-card-editor-focus disabled={busy} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：整理下一版发布说明" /></label>
           <label>归属项目<input disabled={busy} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
@@ -2686,7 +2688,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   onOpenStaffingProposal={activeTab !== 'agentSettings' && item.snapshot.card.projectName && (preview || workspace.companyRolesCapability === true)
                     ? () => openTeamProposal(teamWorkflow, item.goal) : undefined} />;
               })()}
-              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
+              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
                 decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}
                 onRefreshWorkspace={refreshGoalWorkflowWorkspace} onDeliveryRead={syncWorkflowTodo} refreshToken={goalWorkflowRefreshNonce}
                 deliveryFocus={selectedHandoffId === item.id ? deliveryFocusByTask[item.id]?.target : null}

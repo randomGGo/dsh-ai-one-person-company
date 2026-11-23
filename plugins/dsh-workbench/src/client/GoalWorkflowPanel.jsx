@@ -50,7 +50,7 @@ function matchesTaskWorkflow(workflow, handoffId) {
   return workflow?.handoffId === handoffId && Array.isArray(workflow.steps);
 }
 
-export function GoalWorkflowPanel({ adapter, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff,
   onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
   const [workflowRead, setWorkflowRead] = useState(null);
   const [retryRevision, setRetryRevision] = useState(0);
@@ -58,6 +58,14 @@ export function GoalWorkflowPanel({ adapter, handoff, agents, handoffs, workspac
   const [suggestion, setSuggestion] = useState(null);
   const [suggestionUnavailable, setSuggestionUnavailable] = useState(false);
   const [drafts, setDrafts] = useState({});
+  const [, refreshAcceptanceDraft] = useState(0);
+  const localAcceptanceDrafts = useRef(new Map());
+  const acceptanceNotes = acceptanceDrafts ?? localAcceptanceDrafts.current;
+  const changeAcceptanceNote = (key, note) => {
+    if (note) acceptanceNotes.set(key, note);
+    else acceptanceNotes.delete(key);
+    refreshAcceptanceDraft((n) => n + 1);
+  };
   // undefined is pending, null is unavailable, and an array is a verified read.
   const [assignedControls, setAssignedControls] = useState(undefined);
   const [assignedControlDrafts, setAssignedControlDrafts] = useState({});
@@ -151,6 +159,13 @@ export function GoalWorkflowPanel({ adapter, handoff, agents, handoffs, workspac
     setError('');
     try {
       const saved = await onAction({ handoffId: handoff.id, ...input });
+      if (input.action === 'accept-delivery' && matchesTaskWorkflow(saved, handoff.id)) {
+        const attempt = saved.steps.find(item => item.id === input.stepId)?.attempts
+          ?.find(item => item.attempt === input.attempt && item.resultDigest === input.resultDigest);
+        if (attempt?.deliveryAcceptance?.resultDigest === input.resultDigest) {
+          acceptanceNotes.delete(JSON.stringify([handoff.id, input.stepId, input.attempt, input.resultDigest]));
+        }
+      }
       if (archiving && !saved) throw new Error('goal-workflow-archive-unconfirmed');
       if (request === sequence.current && (input.action === 'dispatch' || input.action === 'read-dispatch')) {
         const step = saved?.steps.find(item => item.id === input.stepId);
@@ -332,8 +347,8 @@ export function GoalWorkflowPanel({ adapter, handoff, agents, handoffs, workspac
             onPreviewHistoricalFile={inspectAttemptFile}
             onAccept={canAcceptDelivery
               ? input => act({ ...input, action: 'accept-delivery' }) : undefined}
-            acceptanceNote={drafts[deliveryDraftKey]?.acceptanceNote ?? ''}
-            onAcceptanceNoteChange={note => changeDraft(deliveryDraftKey, 'acceptanceNote', note)}
+            acceptanceNote={acceptanceNotes.get(deliveryDraftKey) ?? ''}
+            onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
             onRefresh={() => refreshDelivery(step.id)}
             onViewDeliverables={source => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true })} />
           {step.attempts?.length > 0 && <details><summary>派发与返工历史（{step.attempts.length} 次）</summary><ol>{step.attempts.map((attempt, index) => {

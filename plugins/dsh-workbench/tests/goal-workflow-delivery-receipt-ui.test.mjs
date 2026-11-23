@@ -490,6 +490,8 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement && element.parentElement.open)).toBe(true);
     expect(await page.evaluate(() => window.fixture.accepted)).toBeNull();
     await delivery.getByLabel('交付小结（可选）').fill('保留本轮回执');
+    await delivery.getByText(/终验小结未提交，仅保留在当前工作台/).waitFor();
+    expect(await page.evaluate(() => window.fixture.accepted)).toBeNull();
     await delivery.getByRole('button', { name: '接受此版本' }).click();
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
     await page.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
@@ -653,6 +655,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).click();
     await multiple.locator('#workflow-delivery-acceptance-other-step[open] summary:focus').waitFor();
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
+    const otherAcceptance = multiple.locator('#workflow-delivery-acceptance-other-step');
+    await otherAcceptance.getByLabel('交付小结（可选）').fill('仅另一份成果的本页草稿');
+    await otherAcceptance.getByText(/终验小结未提交/).waitFor();
     // A narrow desktop pane keeps only the selected detail visible. Use the
     // real return path before selecting a different task from the queue.
     expect(await waiting.isVisible()).toBe(false);
@@ -662,7 +667,13 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await firstDecision.getByRole('button', { name: '查看待终验任务', exact: true }).click();
     await multiple.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
     expect(await multiple.locator('#workflow-delivery-acceptance-other-step[open]').count()).toBe(0);
+    expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step').getByLabel('交付小结（可选）').inputValue()).toBe('');
     expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 2, writes: 0 });
+    await multiple.getByRole('button', { name: '关闭详情', exact: true }).press('Enter');
+    await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).click();
+    await otherAcceptance.locator('summary:focus').waitFor();
+    expect(await otherAcceptance.getByLabel('交付小结（可选）').inputValue()).toBe('仅另一份成果的本页草稿');
+    expect(await multiple.evaluate(() => window.deliveryWrites())).toBe(0);
     await multiple.close();
 
     for (const scenario of ['changed', 'already-accepted']) {
