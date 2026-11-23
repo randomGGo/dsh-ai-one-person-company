@@ -79,11 +79,13 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       expect(await target.evaluate(el => document.activeElement === el)).toBe(true);
       expect(await camera.isVisible()).toBe(label === '关系画布');
     }
-    const zoomAfterSwitch = await currentZoom();
+
     await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
     await page.getByRole('searchbox', { name: '查找卡片' }).fill('合成卡片');
     await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
     for (const count of [0, 1, 12]) {
+      await page.setViewportSize({ width: count === 1 ? 900 : 2560, height: 768 });
+      const zoomAfterSwitch = await currentZoom();
       const agent = page.getByRole('button', { name: '编辑 合成关系 ' + count + ' 的名称、职责和直属上级', exact: true });
       await page.keyboard.press('Tab');
       await agent.focus();
@@ -110,9 +112,27 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       await heading.waitFor();
       expect(await heading.evaluate(el => document.activeElement === el)).toBe(true);
       expect(await page.locator('.overview-card-list .workspace-business-card').count()).toBe(count);
+      const card = page.locator('.overview-card-list .workspace-business-card button').first();
+      await card.press('Enter');
+      const closeCard = page.getByRole('button', { name: '关闭详情', exact: true });
+      if (count === 1) {
+        await closeCard.press('Enter');
+        await expect.poll(() => card.evaluate(el => document.activeElement === el)).toBe(true);
+      } else {
+        await closeCard.waitFor();
+      }
       await page.getByRole('button', { name: '清除负责人筛选' }).press('Enter');
       expect(await page.getByRole('searchbox', { name: '查找卡片' }).inputValue()).toBe('合成卡片');
-      await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+      // Clearing the filter must not erase the actual Inspector origin.
+      const goBack = page.getByRole('button', { name: '返回关系画布', exact: true });
+      expect(await goBack.isVisible()).toBe(true);
+      const inset = await page.locator('.overview-card-list').evaluate(el =>
+        el.querySelector('.overview-card-origin').getBoundingClientRect().x - el.getBoundingClientRect().x);
+      expect(inset).toBeGreaterThanOrEqual(16);
+      await goBack.press('Enter');
+      await popup.waitFor();
+      expect(await closeCard.count()).toBe(0);
+      expect(await agent.evaluate(el => document.activeElement === el)).toBe(true);
       expect(await currentZoom()).toBe(zoomAfterSwitch);
     }
     expect(await page.locator('.overview-command-support details.daily-report').getAttribute('open')).toBeNull();

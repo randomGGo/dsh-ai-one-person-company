@@ -76,7 +76,7 @@ function readableTaskReadError(message = '') {
   return '读取校验失败，请确认任务仍有效且档案或指标属于当前任务范围。';
 }
 
-export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, query, onQueryChange, ownerId, onClearOwner }) {
+export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, query, onQueryChange, ownerId, onClearOwner, onBackToGraph }) {
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
   const heading = useRef(null);
   const searchInput = useRef(null);
@@ -89,8 +89,12 @@ export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, 
   const grouped = matches.some((card) => card.groupName?.trim());
   const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} />)}</div>;
   return <section className="graph-overview overview-card-list">
-    <header className="graph-heading overview-card-heading"><div><p className="eyebrow">总览</p><h2 ref={heading} tabIndex={-1}>{ownerId ? `${owner?.name ?? '所选 Agent'}负责的业务卡` : '全部业务卡'} <small>{scopedCards.length} 张</small></h2>
-      {ownerId && <button className="text-link" type="button" onClick={() => { onClearOwner(); searchInput.current?.focus(); }}>清除负责人筛选</button>}</div>
+    {onBackToGraph && <div className="overview-card-origin">
+      <button className="button" type="button" onClick={onBackToGraph}><span aria-hidden="true">←</span>返回关系画布</button>
+      <span>关系画布 <span aria-hidden="true">/</span> 卡片列表</span>
+    </div>}
+    <header className="graph-heading overview-card-heading"><div className="overview-card-title-block"><h2 ref={heading} tabIndex={-1}>{ownerId ? `${owner?.name ?? '所选 Agent'}负责的业务卡` : '全部业务卡'} <small>{scopedCards.length} 张</small></h2>
+      {ownerId && <button className="text-link overview-card-clear-owner" type="button" onClick={() => { onClearOwner(); searchInput.current?.focus(); }}>清除负责人筛选</button>}</div>
       <label className="overview-card-search">查找卡片<input ref={searchInput} type="search" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="标题、项目、分组或负责人 Agent" /></label>
     </header>
     {matches.length ? grouped ? <div className="overview-card-groups">{groupCardsByLabel(matches).map((group) => <section key={group.name === null ? 'ungrouped' : `group:${group.name}`} className="overview-card-group"><h3>{group.name ?? '未分组'} <small>{group.cards.length} 张</small></h3>{renderCards(group.cards)}</section>)}</div> : renderCards(matches)

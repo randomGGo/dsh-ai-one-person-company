@@ -502,7 +502,13 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
         onSelectCard(card);
       }}
       onOpenAgentCards={onOpenAgentCards && ((agent) => {
-        const opened = onOpenAgentCards(agent);
+        const target = hoverTarget;
+        const node = [...(stageRef.current?.querySelectorAll('[data-graph-node-id]') ?? [])]
+          .find((item) => item.dataset.graphNodeId === target?.nodeId);
+        const origin = node?.querySelector('.graph-agent-select');
+        const opened = onOpenAgentCards(agent, origin, () => {
+          if (origin?.isConnected) { keepHover(); setHoverTarget(target); }
+        });
         if (opened !== false) clearHover();
       })}
       onPointerEnter={keepHover}

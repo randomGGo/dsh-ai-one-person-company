@@ -725,3 +725,34 @@
 .workbench .graph-world .graph-edge-group.is-relation-linked .graph-edge-base { stroke: #86d4c9; stroke-opacity: .95; stroke-width: 2.5; }
 .workbench .graph-agent-node:not(:hover):not(:focus-within):not(.is-relation-selected) .graph-relation-toggle { opacity: 0; pointer-events: none; }
 .workbench .graph-relation-toggle:focus-visible { outline: 2px solid #a3e8e0; outline-offset: 2px; }
+
+/* List and graph share an overview shell, but the list needs its own inset and path context. */
+.workbench .overview-command-deck > .overview-view > .overview-card-list.graph-overview {
+  box-sizing: border-box;
+  padding: clamp(16px, 2vw, 26px);
+  gap: 16px;
+}
+.workbench .overview-card-list > :is(.overview-card-origin, .overview-card-heading, .business-card-grid, .overview-card-groups, .workspace-empty) {
+  width: 100%;
+  max-width: 72rem;
+  min-width: 0;
+}
+.workbench .overview-card-list .overview-card-origin {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  color: var(--wb-command-muted, #a8b8cc); font-size: 12px;
+}
+.workbench .overview-card-list .overview-card-origin .button { min-height: 34px; width: max-content; padding: 4px 10px; }
+.workbench .overview-card-list .overview-card-origin > span > span { padding-inline: 3px; }
+.workbench .overview-command-deck .overview-card-list .overview-card-heading {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-start; gap: 10px 24px;
+  padding-bottom: 12px; border-bottom: 1px solid #354458;
+}
+.workbench .overview-card-list .overview-card-title-block { min-width: 0; }
+.workbench .overview-command-deck .overview-card-list .overview-card-title-block h2 {
+  margin: 0; color: var(--wb-command-text, #ecf2fa); font-size: 19px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.workbench .overview-card-list .overview-card-clear-owner { display: block; margin-block-start: 5px; }
+.workbench .overview-card-list .overview-card-search {
+  display: grid; flex: 0 1 22rem; max-width: 100%; gap: 5px; color: var(--wb-command-muted, #a8b8cc);
+}
+.workbench .overview-card-list .overview-card-search input { box-sizing: border-box; width: 100%; min-width: 0; }

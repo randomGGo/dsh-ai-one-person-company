@@ -135,8 +135,7 @@ function hasWorkspaceHistory(workspace, cardId) {
     && workspace.handoffs.every((handoff) => handoff?.cardId === cardId && typeof handoff.requestId === 'string');
 }
 
-function captureDetailOrigin() {
-  const element = globalThis.document?.activeElement;
+function captureDetailOrigin(element = globalThis.document?.activeElement) {
   if (!element || element === globalThis.document.body) return null;
   const scroll = [];
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
@@ -147,13 +146,14 @@ function captureDetailOrigin() {
   return { element, scroll };
 }
 
-function restoreDetailOrigin(origin, fallback) {
+function restoreDetailOrigin(origin, fallback, afterRestore) {
   return requestAnimationFrame(() => {
     const element = origin?.element;
     if (!element?.isConnected || element.disabled) { fallback?.(); return; }
     for (const [parent, top] of origin.scroll) if (parent.isConnected) parent.scrollTop = top;
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    afterRestore?.();
   });
 }
 
@@ -347,6 +347,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [overviewCardSearch, setOverviewCardSearch] = useState('');
   const [overviewCardAgentId, setOverviewCardAgentId] = useState(null);
   const [overviewScopedSearch, setOverviewScopedSearch] = useState('');
+  const [overviewCardJourney, setOverviewCardJourney] = useState(null);
+  const overviewGraphControl = useRef(null);
   const [overviewProjectSearch, setOverviewProjectSearch] = useState('');
   const [projectCycleViews, setProjectCycleViews] = useState({});
   const isProjectPilotHandoff = (handoff) => workspace.projectPilotCapability
@@ -2278,7 +2280,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <header className="overview-command-header">
           <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
         <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
-          <button className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'} onClick={() => chooseOverviewView('graph')}>关系画布</button>
+          <button ref={overviewGraphControl} className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'} onClick={() => chooseOverviewView('graph')}>关系画布</button>
           <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'} onClick={() => chooseOverviewView('list')}>卡片列表</button>
           <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
         </div>
@@ -2292,8 +2294,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           busy={busy}
           overviewRef={overviewRef}
           onSelectCard={selectCard}
-          onOpenAgentCards={(agent) => {
+          onOpenAgentCards={(agent, origin, restoreInspector) => {
             if (hasUnsavedDraft || busyRef.current) { setError('请先保存或放弃当前草稿，再查看负责卡片'); return false; }
+            setOverviewCardJourney({ origin: captureDetailOrigin(origin), restoreInspector,
+              previousOwnerId: overviewCardAgentId, previousQuery: overviewScopedSearch,
+              selectedCardId: selectedId });
             setOverviewScopedSearch('');
             setOverviewCardAgentId(agent.id);
             chooseOverviewView('list');
@@ -2304,9 +2309,26 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           formatDate={formatDate}
         /></div>
         {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
-          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectCard}
+          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={(card) => {
+            const origin = captureDetailOrigin();
+            if (selectCard(card)) detailOrigin.current = origin;
+          }}
           executionStatus={executionStatus}
           ownerId={overviewCardAgentId} onClearOwner={() => setOverviewCardAgentId(null)}
+          onBackToGraph={overviewCardJourney && (() => {
+            if (hasUnsavedDraft || busyRef.current) { setError('请先保存或放弃当前草稿，再返回关系画布'); return; }
+            setOverviewCardAgentId(overviewCardJourney.previousOwnerId);
+            setOverviewScopedSearch(overviewCardJourney.previousQuery);
+            if (selectedId !== overviewCardJourney.selectedCardId) {
+              const priorCard = workspace.cards.find((card) => card.id === overviewCardJourney.selectedCardId);
+              detailOrigin.current = null;
+              if (priorCard) selectCard(priorCard);
+              else closeDetails();
+            }
+            setOverviewCardJourney(null);
+            chooseOverviewView('graph');
+            restoreDetailOrigin(overviewCardJourney.origin, () => overviewGraphControl.current?.focus({ preventScroll: true }), overviewCardJourney.restoreInspector);
+          })}
           query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
         /></div>}
         {projectOverviewVisited && <div className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
