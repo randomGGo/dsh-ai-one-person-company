@@ -1789,7 +1789,14 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const recentCount = Math.min(8, handoffs.length);
   const allTasksControl = useRef(null);
-  const isQuickFilter = ['followUp', 'failed', 'queued', 'all'].includes(filter);
+  const quickFilters = [
+    { id: 'followUp', label: '需要你处理', count: followUpCount },
+    { id: 'failed', label: '失败', count: failedCount },
+    { id: 'active', label: '正在执行', count: activeCount },
+    { id: 'queued', label: '系统排队', count: queuedCount },
+    { id: 'all', label: '全部任务', count: handoffs.length },
+  ];
+  const isQuickFilter = quickFilters.some(({ id }) => id === filter);
   const taskNumber = taskNumberFromQuery(query);
   const exactTask = taskNumber !== undefined;
   const unreadable = exactTask && unreadableHandoffs.some((item) => item.handoffId === taskNumber);
@@ -1871,11 +1878,8 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     {handoffs.length > 0 &&
     <div className="todo-status-summary" role="group" aria-label="任务状态与常用筛选">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
-      {[{ id: 'followUp', label: '需要你处理', count: followUpCount }, { id: 'failed', label: '失败', count: failedCount }, { id: 'queued', label: '系统排队', count: queuedCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-label={`${item.label}，${item.count} 条任务`} aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
+      {quickFilters.map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-label={`${item.label}，${item.count} 条任务`} aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
     </nav>
-
-      <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
-      <div className="todo-status-summary-item is-failed"><strong>{failedCount}</strong><span>执行失败</span></div>
     </div>
     }
     <div className="todo-toolbar">
@@ -1883,7 +1887,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         <option value="" disabled>选择其他状态</option>
         <option value="waiting">等待处理（{waitingCount}）</option>
         <option value="recent">最近交办（{recentCount}）</option>
-        {allGroups.filter((group) => group.id !== 'failed' && group.id !== 'queued')
+        {allGroups.filter((group) => !quickFilters.some(({ id }) => id === group.id))
           .map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
       </select></label>}
       <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目或成员" /></label>

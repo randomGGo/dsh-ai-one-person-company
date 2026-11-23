@@ -29,10 +29,6 @@ export const todoSplitLayout = `
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
-.workbench.command-workbench .todo-task-deck .workspace-task-row[aria-current="true"] {
-  box-shadow: inset 0 0 0 1px #78b9bf;
-  background: #182d38;
-}
 .workbench.command-workbench .todo-task-deck .todo-task-queue { min-width: 0; }
 .workbench.command-workbench .todo-task-route > .detail-panel:not(:has(.editor)) .detail-head h2 { max-width: none; }
 .workbench.command-workbench .todo-task-route > .detail-panel .task-first-actions {

@@ -197,22 +197,23 @@ describe('workspace navigation data views', () => {
     }));
 
     expect(markup).toContain('任务状态与常用筛选');
-    expect(markup).not.toContain('todo-status-summary-item is-follow-up');
+    expect(markup).not.toContain('todo-status-summary-item');
     expect(markup).toContain('全部任务<span>3</span>');
     expect(markup).not.toContain('条待跟进 · 共');
-    expect(markup).toContain('正在执行');
+    expect(markup).toContain('aria-label="正在执行，1 条任务"');
     expect(markup).toContain('需要你决定');
     expect(markup).toContain('常用任务筛选');
     expect(markup).toContain('aria-pressed="true"');
     expect(markup).toContain('新建交办');
     expect(markup).toContain('其他状态');
-    expect((markup.match(/class="todo-quick-filter(?: is-current)?"/g) ?? []).length).toBe(4);
+    expect((markup.match(/class="todo-quick-filter(?: is-current)?"/g) ?? []).length).toBe(5);
     expect(markup).toContain('需要你处理');
     expect(markup).toContain('失败');
     expect(markup).toContain('系统排队');
     expect(markup).toContain('value="waiting"');
     expect(markup).not.toContain('value="failed"');
     expect(markup).not.toContain('value="queued"');
+    expect(markup).not.toContain('value="active"');
     expect(markup).not.toContain('value="followUp"');
     expect(markup).not.toContain('value="all"');
   });

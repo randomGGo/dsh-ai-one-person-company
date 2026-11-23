@@ -27,7 +27,7 @@ const fixture = `
     const source = w.handoffs.find(h => h.execution?.status === 'failed') ?? w.handoffs[0];
     const tasks = Array.from({length: window.fixtureCount}, (_, i) => ({
       ...source, id: 'fake-task-' + i, requestId: 'fake-request-' + i,
-      execution: {...source.execution, status: 'failed'},
+      execution: {...source.execution, status: i === 68 ? 'starting' : i === 69 ? 'running' : 'failed'},
       goal: '合成任务 ' + i + '：' + ('长标题：记录及界面换行测试。'.repeat(24)),
     }));
     return {...w, handoffs: tasks, reviewRequests: window.fixtureCount === 70 ? [{
@@ -96,10 +96,9 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(await page.locator('.todo-task-deck > .detail-panel, .todo-task-deck > .todo-task-empty-pane').count()).toBe(0);
         for (const width of [2048, 2560, 3840]) {
           await page.setViewportSize({ width, height: 768 });
-          const stats = page.locator('.todo-status-summary-item');
-          expect(await stats.count()).toBe(2);
-          expect(await page.locator('.todo-quick-filters button').count()).toBe(4);
-          for (const stat of await stats.all()) expect((await rect(stat)).width).toBeLessThan(170);
+          const filters = page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button');
+          expect(await filters.count()).toBe(5);
+          for (const filter of await filters.all()) expect((await rect(filter)).width).toBeLessThan(170);
           const [r, act] = await Promise.all([rect(row), rect(row.getByRole('button').first())]);
           expect((await rect(page.locator('.todo-page'))).width).toBeLessThanOrEqual(1216);
           expect(r.width).toBeLessThanOrEqual(600);
@@ -107,6 +106,15 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
           expect(act.x - r.x).toBeLessThan(500);
         }
         if (count !== 70) continue;
+        const active = page.getByRole('button', { name: '正在执行，2 条任务', exact: true });
+        await active.press('Enter');
+        expect(await active.getAttribute('aria-pressed')).toBe('true');
+        expect(await active.evaluate(el => document.activeElement === el)).toBe(true);
+        const results = page.getByRole('region', { name: '任务筛选结果' });
+        expect(await results.getByRole('article').count()).toBe(2);
+        expect(await results.locator('.workspace-task-status').allTextContents()).toEqual(
+          expect.arrayContaining(['正在启动', '正在执行']),
+        );
         const decision = page.getByRole('button', { name: /^查看任务并决定：/ });
         for (const [width, height, zoom] of [[900, 500, 1], [1100, 550, 1.25]]) {
           await page.setViewportSize({ width, height });

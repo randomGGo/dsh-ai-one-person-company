@@ -89,14 +89,7 @@
   line-height: 1.55;
 }
 .workbench .todo-page.wb-ui-surface { padding: 24px; border-color: #2d4557; background: linear-gradient(120deg, #142432, #101b26 70%); }
-.workbench .todo-page.wb-ui-surface .todo-status-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px; }
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; min-height: 64px; border: 1px solid #355165; border-left-width: 3px; border-radius: 10px; padding: 10px 12px; color: #b5c8d4; background: #142430; }
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item strong { color: #e7f0f6; font-size: 22px; line-height: 1; font-variant-numeric: tabular-nums; }
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item span { color: #a4bac9; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item.is-follow-up { border-left-color: #77cda4; }
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item.is-active { border-left-color: #7eddd3; }
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item.is-decision { border-left-color: #d5b76b; }
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item.is-failed { border-left-color: #c97878; }
+.workbench .todo-page.wb-ui-surface .todo-status-summary { margin-block-end: 10px; }
 .workbench .todo-page.wb-ui-surface .daily-review-queues { margin: 0 0 20px; padding: 14px 16px; border: 1px solid var(--ui-border); border-radius: 10px; background: #142834; }
 .workbench .todo-page.wb-ui-surface .daily-review-queues h4 { margin: 0 0 6px; color: #d7e6ef; font-size: 14px; }
 .workbench .todo-page.wb-ui-surface .daily-review-queues h4 small { margin-left: 6px; color: var(--ui-accent); font-size: 12px; }
@@ -104,7 +97,7 @@
 .workbench .todo-page.wb-ui-surface .daily-review-queues.is-clear { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 10px 14px; background: #11232e; }
 .workbench .todo-page.wb-ui-surface .daily-review-queues.is-clear h4 { margin: 0; font-size: 13px; }
 .workbench .todo-page.wb-ui-surface .todo-task-queue { min-width: 0; }
-.workbench .todo-page.wb-ui-surface .todo-quick-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.workbench .todo-page.wb-ui-surface .todo-quick-filters { display: flex; flex-wrap: wrap; gap: 6px 8px; }
 .workbench .todo-page.wb-ui-surface .todo-quick-filter { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; border: 1px solid #304b60; border-radius: 8px; padding: 7px 11px; color: #b8cbd7; background: #13232f; font-size: 12px; line-height: 20px; cursor: pointer; }
 .workbench .todo-page.wb-ui-surface .todo-quick-filter > span { min-width: 2ch; color: #8fa9bb; font-variant-numeric: tabular-nums; text-align: right; }
 .workbench .todo-page.wb-ui-surface .todo-quick-filter:hover:not(:disabled) { border-color: #5a818f; color: #e7f0f6; }
@@ -209,13 +202,9 @@
 .workbench .wb-ui-surface .context-help summary { cursor: pointer; }
 .workbench .wb-ui-surface input:is([type="checkbox"], [type="radio"]) { width: 16px; height: 16px; min-height: 0; accent-color: #7eddd3; }
 .workbench .wb-ui-surface label:has(> input:is([type="checkbox"], [type="radio"])) { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 36px; }
-@media (max-width: 820px) {
-  .workbench .todo-page.wb-ui-surface .todo-status-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 650px) {
   .workbench .todo-page.wb-ui-surface { padding: 16px; }
   .workbench .todo-page.wb-ui-surface .todo-toolbar { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .workbench .todo-page.wb-ui-surface .todo-quick-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workbench .todo-page.wb-ui-surface .todo-quick-filter { min-width: 0; }
   .workbench .wb-ui-surface .workspace-task-row { align-items: stretch; flex-direction: column; gap: 12px; }
   .workbench .wb-ui-surface .workspace-task-title { align-items: flex-start; flex-direction: column; gap: 6px; }
@@ -239,11 +228,6 @@
   .workbench .overview-view-switch.wb-ui-surface > span { display: none; }
   .workbench .overview-view-switch.wb-ui-surface > button { min-height: 44px; }
   .workbench .wb-ui-surface .ai-workspace-section { min-width: 0; flex: 1 1 145px; }
-}
-@media (max-width: 390px) {
-  .workbench .todo-page.wb-ui-surface .todo-status-summary { gap: 6px; }
-  .workbench .todo-page.wb-ui-surface .todo-status-summary-item { align-items: flex-start; flex-direction: column; justify-content: center; gap: 5px; min-height: 72px; padding: 9px; }
-  .workbench .todo-page.wb-ui-surface .todo-status-summary-item strong { font-size: 20px; }
 }
 @media (pointer: coarse) { .workbench .wb-ui-surface :is(.button, summary) { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .workbench .wb-ui-surface .button { transition: none; } }
@@ -314,7 +298,6 @@
   line-height: 1.5;
 }
 .workbench .task-current-summary p { margin: 2px 0; }
-.workbench .todo-status-summary { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
 .workbench .execution-concurrency-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .workbench .execution-concurrency-actions input[type="number"] { width: min(120px, 100%); }
 .workbench .editor .card-extra-fields > label { display: grid; gap: 6px; margin-block: 8px; }
@@ -448,23 +431,6 @@
   align-self: flex-start;
   max-width: 100%;
 }
-.workbench .todo-page.wb-ui-surface .todo-status-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
-}
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item {
-  flex: 0 1 auto;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  min-height: 30px;
-  padding: 4px 10px;
-}
-.workbench .todo-page.wb-ui-surface .todo-status-summary-item strong { font-size: 15px; }
-.workbench .todo-page.wb-ui-surface .todo-quick-filters { display: flex; margin-bottom: 8px; }
 .workbench .todo-page.wb-ui-surface .todo-toolbar { margin-bottom: 10px; }
 .workbench .todo-page.wb-ui-surface .workspace-task-list {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
@@ -671,17 +637,6 @@
   border-radius: 0;
 }
 .workbench.command-workbench .todo-page .daily-review-queues .review-queue-row small { color: #beb6a8; font-size: 11px; }
-.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary { align-items: center; gap: 8px 12px; }
-.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filters { gap: 6px 8px; margin: 0; }
-.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary-item {
-  gap: 5px;
-  min-height: 30px;
-  padding: 2px 0;
-  background: none;
-  border: 0;
-  border-radius: 0;
-}
-.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary-item strong { font-size: 13px; }
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter {
   gap: 6px;
   min-height: 34px;
@@ -854,6 +809,7 @@
   --wb-inset-surface: #14191e;
   --wb-quiet-line: #2b333c;
   color-scheme: dark;
+  scrollbar-color: #748489 #20262d;
   font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   font-size: 14px;
   background: #14181c;
@@ -905,13 +861,41 @@
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter.is-current {
   background: var(--wb-active-surface); border-color: #4f7567; color: #d9f1e5;
 }
-.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary-item { color: var(--wb-command-muted); font-size: 13px; }
 .workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row {
-  border-color: transparent; background: var(--wb-command-raised);
+  border-color: transparent;
+  background: var(--wb-command-raised);
 }
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row::before { content: none; }
 .workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row[aria-current="true"] {
-  box-shadow: inset 3px 0 0 var(--wb-command-accent);
+  border-color: #7da897;
   background: var(--wb-active-surface);
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-group > h3 > span {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wb-command-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row .workspace-task-status {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wb-command-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: start;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row:is(.is-starting, .is-running) .workspace-task-status {
+  color: #9bd4cd;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row:is(.is-waiting, .is-awaiting_acceptance) .workspace-task-status {
+  color: #edcb94;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row:is(.is-failed, .is-interrupted) .workspace-task-status {
+  color: #f4b4b1;
 }
 .workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-title > b { font-size: 15px; }
 .workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-title small { font-size: 13px; color: var(--wb-command-muted); }
