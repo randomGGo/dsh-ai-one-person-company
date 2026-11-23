@@ -520,8 +520,24 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await thread.getByText('结果 query-two', { exact: false }).waitFor();
     if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([cardId, ids]) =>
       cardId === 'C' && ids.length === 1 && ids[0] === 'query-two'))).toBe(true);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+      value: { writeText: async (text) => { window.copiedTaskNumber = text; } } }));
+    await page.getByRole('button', { name: '复制任务编号' }).press('Enter');
+    await expect.poll(() => page.evaluate(() => window.copiedTaskNumber)).toBe('任务编号：query-two');
     await page.getByRole('button', { name: '返回待办' }).click();
     const search = page.getByRole('searchbox', { name: '搜索任务' });
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /系统排队/ }).click();
+    await search.fill('任务编号：query-two');
+    const matched = list.getByRole('button', { name: '打开任务：合成追问第 2 轮', exact: true });
+    await matched.press('Enter');
+    await page.getByRole('heading', { name: '合成追问第 2 轮', exact: true }).waitFor();
+    await page.getByRole('button', { name: '返回待办' }).click();
+    await expect.poll(() => matched.evaluate(el => document.activeElement === el)).toBe(true);
+    await search.fill('任务编号：缺少完整编号');
+    await page.getByText('任务编号格式无效', { exact: true }).waitFor();
+    await search.fill('任务编号：nonexistent-fixture');
+    await page.getByText('此工作台找不到该任务编号', { exact: true }).waitFor();
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await search.fill('长列表历史 0');
     await list.locator('.workspace-task-row').filter({ hasText: '长列表历史 0' }).getByRole('button', { name: '查看结果' }).click();
     await history.getByText('冻结说明 history-0', { exact: false }).waitFor();

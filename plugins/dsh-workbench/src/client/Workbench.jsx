@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import pluginPackage from '../../package.json';
 
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
+import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { diagnosticEnvironment } from './SupportDiagnostic.jsx';
 import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHandoff, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
@@ -2671,7 +2672,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
         if (!composerOpen) {
           if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
           if (!goal.trim() && !temporaryAssignmentDirty) {
@@ -2764,6 +2765,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {todoTaskHeading && returnLink && <button className="button" disabled={busy} type="button"
             aria-label={`返回上一个任务：${taskGoalPreview(returnLink.task.goal)}`}
             onClick={() => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink })}>返回上一个任务</button>}
+          {todoTaskHeading && selectedTask && <TaskNumberControl key={selectedTask.id} id={selectedTask.id} />}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>
         </div>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
@@ -3079,13 +3081,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </div>
           <details className="handoff-help"><summary>执行与数据说明</summary>
             <p>启动时会核对本次任务授权。额外权限需要单独批准。任务保留交办时的资料和授权范围记录。</p>
-            {todoTaskHeading && selectedTask && <p>任务编号 <code>{selectedTask.id}</code>。在待办切到「全部任务」后，可用此编号搜索。</p>}
           </details>
       </section>}
       </aside>}
     {archivedTodoDetail
       && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情">
-      <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedHandoff.goal)}</h2></div><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
+      <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedHandoff.goal)}</h2></div>
+        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
+      </div>
       <p className="status-pill">{archivedWorkflow?.activity?.label ?? executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
       {taskGoalPreview(archivedHandoff.goal) !== archivedHandoff.goal && <FullTaskGoal key={archivedHandoff.id} goal={archivedHandoff.goal} />}
       <div className="handoff-snapshot">
@@ -3097,11 +3100,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <small>冻结于 {formatDate(archivedHandoff.snapshot?.capturedAt)}；此处只读保留原始任务快照。</small>
         {preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={archivedHandoff} archived busy={busy} />}
       </div>
-      {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={archivedHandoff.id} adapter={adapter} handoffId={archivedHandoff.id}
+      {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`archived-memory-${archivedHandoff.id}`} adapter={adapter} handoffId={archivedHandoff.id}
         requestId={archivedHandoff.execution?.requestId} sessionId={archivedHandoff.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
         onOpenArchive={openArchiveSource} onTaskRead={setArchivedHandoff} />}
       {archivedHandoff.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function'
-        && <DouyinHandoffEvidence key={archivedHandoff.id} adapter={adapter} handoffId={archivedHandoff.id} />}
+        && <DouyinHandoffEvidence key={`archived-douyin-${archivedHandoff.id}`} adapter={adapter} handoffId={archivedHandoff.id} />}
       {completedResultForHandoff(archivedHandoff)?.summary && <p><b>执行结果：</b>{completedResultForHandoff(archivedHandoff).summary}</p>}
       <TaskFailureSummary handoff={archivedHandoff} supportEnvironment={supportEnvironment} archived />
     </section>}

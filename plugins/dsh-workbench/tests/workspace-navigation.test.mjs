@@ -308,6 +308,17 @@ describe('workspace navigation data views', () => {
     expect(cardsForSearch(cards, agents, '无匹配')).toEqual([]);
   });
 
+  it('resolves a task number exactly across filters without substituting a related record', () => {
+    const id = '154115f4-9a81-4130-abc9-553828011234';
+    const target = { id, goal: '同名任务', execution: { status: 'completed' } };
+    const tasks = [target, { id: 'older', goal: `同名任务 ${id}`, execution: { status: 'failed' } }];
+    expect(filterTodoGroups(tasks, [], 'failed', `任务编号：${id.toUpperCase()}`)[0].items).toEqual([target]);
+    expect(filterTodoGroups(tasks, [], 'recent', id)[0].items).toEqual([target]);
+    expect(filterTodoGroups(tasks, [], 'queued', '任务编号: older')[0].items).toEqual([tasks[1]]);
+    expect(filterTodoGroups(tasks, [], 'all', '任务编号：unknown')).toEqual([]);
+    expect(filterTodoGroups(tasks, [], 'all', '任务编号：older\nunwanted')).toEqual([]);
+  });
+
   it('collects real manager descendants and blocks tab changes when drafts exist', () => {
     const agents = [{ id: 'ceo' }, { id: 'archive', managerId: 'ceo' }, { id: 'child', managerId: 'archive' }, { id: 'other' }];
     expect([...agentBranchIds('ceo', agents)]).toEqual(['ceo', 'archive', 'child']);

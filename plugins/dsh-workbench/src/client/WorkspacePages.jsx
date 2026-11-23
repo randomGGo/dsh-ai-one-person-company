@@ -8,7 +8,7 @@ import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
 import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
 import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
-import { cardsForSearch, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { cardsForSearch, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
@@ -1735,7 +1735,7 @@ function reviewActorLabel(actor, preview = false) {
 
 const EMPTY_TODO_RECORDS = [];
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const updateSearch = onSearchStateChange ?? setLocalSearchState;
@@ -1790,8 +1790,14 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
   const recentCount = Math.min(8, handoffs.length);
   const allTasksControl = useRef(null);
   const isQuickFilter = ['followUp', 'failed', 'queued', 'all'].includes(filter);
+  const taskNumber = taskNumberFromQuery(query);
+  const exactTask = taskNumber !== undefined;
+  const unreadable = exactTask && unreadableHandoffs.some((item) => item.handoffId === taskNumber);
   const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
+  const emptyTaskTitle = exactTask
+    ? taskNumber === null ? '任务编号格式无效' : unreadable ? '此任务记录暂时无法读取' : '此工作台找不到该任务编号'
+    : query.trim() ? '没有匹配的任务' : '此状态暂无任务';
   return <section className="workspace-page todo-page wb-ui-surface">
     <PageHeading title="待办" actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : "新建交办"}</button>} />
     <section className="daily-review-queues" hidden={decisionCount === 0} aria-label="需要你决定">
@@ -1862,7 +1868,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
     </section>
     {primaryComposer}
     <section className="todo-task-queue" aria-label="任务跟进">
-    {handoffs.length > 0 && <>
+    {handoffs.length > 0 &&
     <div className="todo-status-summary" role="group" aria-label="任务状态与常用筛选">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
       {[{ id: 'followUp', label: '需要你处理', count: followUpCount }, { id: 'failed', label: '失败', count: failedCount }, { id: 'queued', label: '系统排队', count: queuedCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-label={`${item.label}，${item.count} 条任务`} aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
@@ -1871,27 +1877,29 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
       <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
       <div className="todo-status-summary-item is-failed"><strong>{failedCount}</strong><span>执行失败</span></div>
     </div>
+    }
     <div className="todo-toolbar">
-      <label className="todo-filter">其他状态<select value={isQuickFilter ? '' : filter} aria-controls="todo-task-results" onChange={(event) => setFilter(event.target.value)}>
+      {handoffs.length > 0 && <label className="todo-filter">其他状态<select value={isQuickFilter ? '' : filter} aria-controls="todo-task-results" onChange={(event) => setFilter(event.target.value)}>
         <option value="" disabled>选择其他状态</option>
         <option value="waiting">等待处理（{waitingCount}）</option>
         <option value="recent">最近交办（{recentCount}）</option>
         {allGroups.filter((group) => group.id !== 'failed' && group.id !== 'queued')
           .map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
-      </select></label>
+      </select></label>}
       <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目或成员" /></label>
     </div>
-    <p className="todo-task-result-count" role="status">匹配 {matchedCount} 条任务</p>
-    </>}
+    {(handoffs.length > 0 || query.trim()) && <p className="todo-task-result-count" role="status">{exactTask && '按编号查找 · '}匹配 {matchedCount} 条任务</p>}
     <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
-        onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} />
+        onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} exactTask={exactTask} />
     )}</div>
-    {!handoffs.length && !composerOpen && <p className="workspace-empty"><b>还没有交办记录</b><span>点「新建交办」写下目标。{cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}</span></p>}
-    {handoffs.length > 0 && !matchedCount && <div className="workspace-empty"><b>{query.trim() ? '没有匹配的任务' : '此状态暂无任务'}</b>
+    {!handoffs.length && !query.trim() && !composerOpen && <p className="workspace-empty"><b>还没有交办记录</b><span>点「新建交办」写下目标。{cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}</span></p>}
+    {(handoffs.length > 0 || query.trim()) && !matchedCount && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
+      {exactTask && <span>{taskNumber === null ? '请粘贴从任务详情复制的完整编号。'
+        : unreadable ? '可刷新工作台后再查找。' : '请检查编号，并确认正在使用原工作台。'}</span>}
       <div className="todo-empty-actions">
         {query.trim() && <button className="text-link" type="button" onClick={() => { setQuery(''); searchControl.current?.focus(); }}>清除搜索</button>}
-        {filter !== 'all' && <button className="text-link" type="button" onClick={() => { setFilter('all'); allTasksControl.current?.focus(); }}>查看全部任务</button>}
+        {!exactTask && handoffs.length > 0 && filter !== 'all' && <button className="text-link" type="button" onClick={() => { setFilter('all'); allTasksControl.current?.focus(); }}>查看全部任务</button>}
       </div>
     </div>}
     </section>
@@ -1952,7 +1960,7 @@ function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, 
 
 const TODO_TASK_BATCH_SIZE = 50;
 
-function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId }) {
+function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, exactTask }) {
   const [limit, setLimit] = useState(TODO_TASK_BATCH_SIZE);
   const section = useRef(null);
   const focusTaskIndex = useRef(null);
@@ -1967,7 +1975,7 @@ function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate
   return <section className={`todo-group todo-${group.id}`} ref={section}>
     <h3>{group.label}<span>{total}</span></h3>
     <TaskList items={remaining > 0 ? group.items.slice(0, limit) : group.items} cards={cards} busy={busy} onView={onView}
-      executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} emptyText="暂无记录。" />
+      executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} emptyText="暂无记录。" exactTask={exactTask} />
     {remaining > 0 && <button className="button" type="button" aria-label={`加载更多${group.label}任务，剩余 ${remaining} 条`} onClick={() => {
       focusTaskIndex.current = limit;
       setLimit(limit + TODO_TASK_BATCH_SIZE);
@@ -1975,7 +1983,7 @@ function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate
   </section>;
 }
 
-function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId }) {
+function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId, exactTask }) {
   const listId = useId();
   const cardById = new Map(cards.map((card) => [card.id, card]));
   if (!items.length) return <p className="empty">{emptyText}</p>;
@@ -1984,7 +1992,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const result = item.execution?.status === 'completed' ? item.execution.result || null : null;
     const failure = failedExecutionDetails(item);
     const activity = activityById?.get(item.id);
-    const nextAction = activity?.nextAction;
+    const nextAction = exactTask ? null : activity?.nextAction;
     const target = nextAction && handoffById?.get(nextAction.handoffId);
     const canOpenAction = todoActionMatchesTask(nextAction, target) && (!nextAction.deliveries || Boolean(card));
     const goal = activityById ? taskGoalPreview(item.goal) : item.goal;
@@ -1992,10 +2000,11 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const statusId = `${listId}-${index}-status`;
     const nextId = `${listId}-${index}-next`;
     const descriptionId = activity?.next ? `${statusId} ${nextId}` : statusId;
+    const viewLabel = exactTask ? '打开任务' : result ? '查看结果' : '查看任务';
     const viewTask = <button className="button" disabled={busy} type="button" onClick={() => {
-      if (result && activityById) onView(item, { openDeliverables: true });
+      if (!exactTask && result && activityById) onView(item, { openDeliverables: true });
       else onView(item);
-    }} aria-label={`${result ? '查看结果' : '查看任务'}：${goal}`} aria-describedby={descriptionId}>{result ? '查看结果' : '查看任务'}</button>;
+    }} aria-label={`${viewLabel}：${goal}`} aria-describedby={descriptionId}>{viewLabel}</button>;
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined}
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{card?.title ?? item.snapshot?.card?.title ?? '卡片已不存在'}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>

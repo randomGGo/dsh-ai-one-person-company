@@ -85,7 +85,23 @@ export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflow
     items: handoffs.filter((item) => group.statuses.includes(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds))) }));
 }
 
+const TASK_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export function taskNumberFromQuery(query) {
+  const text = query.trim();
+  const label = text.match(/^任务编号\s*[:：]\s*/u);
+  if (!label) return TASK_UUID.test(text) ? text.toLowerCase() : undefined;
+  const id = text.slice(label[0].length);
+  if (!/^[0-9A-Za-z_-]{1,80}$/.test(id)) return null;
+  return TASK_UUID.test(id) ? id.toLowerCase() : id;
+}
+
 export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks) {
+  const taskNumber = taskNumberFromQuery(query);
+  if (taskNumber !== undefined) {
+    const task = taskNumber && handoffs.find((item) => item.id === taskNumber);
+    return task ? [{ id: 'task-number', label: '按任务编号匹配', items: [task] }] : [];
+  }
   const customGroup = filter === 'recent'
     ? [{ id: 'recent', label: '最近交办', statuses: [], items: [...handoffs].sort((a, b) => taskTime(b) - taskTime(a)).slice(0, 8) }]
     : filter === 'waiting' ? [{ id: 'waiting', label: '等待处理', items: handoffs.filter((item) => activityById.get(item.id)?.waiting) }] : null;
