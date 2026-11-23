@@ -88,6 +88,10 @@ describe('task review evidence draft', () => {
       agents: [{ id: 'reviewer', name: '审核员' }], statusText: String, onViewDeliverables: () => {} };
     const html = renderToStaticMarkup(React.createElement(WorkflowDeliveryDetail, props));
     expect(html).toContain('审核员处理独立审核');
+    expect(html).toContain('证据与审核');
+    expect(html).toContain('尚未通过本轮审核');
+    expect(html).not.toContain('前往终验确认');
+    expect(html).not.toContain('接受此版本');
     expect(html).toContain('新版内容');
     expect(html).toContain('result.md');
     expect(html).toContain(resultDigest);

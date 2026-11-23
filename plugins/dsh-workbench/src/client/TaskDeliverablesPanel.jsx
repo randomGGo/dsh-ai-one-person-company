@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { deliveryReviewLayout } from './delivery-review-layout.mjs';
 import { buildTaskReviewEvidenceDraft, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
 import { WorkflowLocalTestEvidence, WorkflowRunReproduction } from './WorkflowRunReproduction.jsx';
@@ -344,15 +345,23 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     return count ? [`${label} ${count} 项`] : [];
   });
 
-  return <section aria-label="交付详情" className="task-deliverables workflow-delivery">
-    <h5>交付详情</h5>
-    <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>
-    {reviewed && !accepted && onAccept && <button className="button" type="button"
-      aria-controls={deliveryAcceptanceId(step.id)} onClick={openAcceptance}>前往终验确认</button>}
-    {step.result ? <>
+  const reviewState = accepted ? '已确认交付' : reviewed ? (onAccept ? '待你终验' : '审核完成 · 当前只读')
+    : step.status === 'rework' ? '待返工' : step.result ? '尚未通过本轮审核' : '尚无交付';
+  return <section aria-label="交付详情" className="task-deliverables workflow-delivery delivery-review">
+    <style>{deliveryReviewLayout}</style>
+    <header className="delivery-review-summary">
+      <div><h5>交付详情</h5><p className="workflow-delivery-next"><b>下一步</b> · {next}</p></div>
+      <span className="delivery-review-state">{reviewState}</span>
+      {step.result ? <>
       <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>
       {attempt?.resultDigest && <details><summary>第 {step.attempt} 轮 · 交付结果指纹</summary><code>{attempt.resultDigest}</code></details>}
-    </> : <p>本轮尚未提交成果。</p>}
+      </> : <p>本轮尚未提交成果。</p>}
+      {reviewed && !accepted && onAccept && <button className="button" type="button"
+        aria-controls={deliveryAcceptanceId(step.id)} onClick={openAcceptance}>前往终验确认</button>}
+    </header>
+    <section className="delivery-review-evidence" aria-label="核对本轮证据">
+      <h6>证据与审核</h6>
+      {!step.result && !step.requiredFiles?.length && <p>提交成果后可在这里核对。</p>}
     {step.requiredFiles?.length > 0 && <section aria-label="必交文件">
       <p><b>已声明必交文件</b></p>
       <ul className="workflow-delivery-files">{step.requiredFiles.map(file => <li key={file}>
@@ -378,9 +387,10 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     {step.result && <p><b>运行记录</b> · {runCounts.join('，') || '未登记'}
       {runCounts.length > 0 && checks.some(check => check.status === 'pending_verification' && !runItemIds.has(check.itemId))
         && '，另有项目待核验'}</p>}
-    {reviewed && <WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
+    </section>
+    {reviewed && <section className="delivery-review-decision" aria-label="终验决定"><h6>{accepted ? '终验回执' : '终验决定'}</h6><WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
       fileObservations={fileObservations} busy={busy} onAccept={onAccept} onRefresh={onRefresh}
-      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} disclosureRef={acceptanceDisclosure} />}
+      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} disclosureRef={acceptanceDisclosure} /></section>}
     <WorkflowReworkComparison step={step} statusText={statusText} onPreviewFile={onPreviewFile} onPreviewHistoricalFile={onPreviewHistoricalFile} />
   </section>;
 }

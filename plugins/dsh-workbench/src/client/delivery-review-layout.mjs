@@ -1,0 +1,36 @@
+export const deliveryReviewLayout = `
+.workbench .delivery-review {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.workbench .delivery-review :is(.delivery-review-summary,.delivery-review-evidence,.delivery-review-decision) {
+  min-inline-size: 0;
+  padding: 10px 12px;
+  background: #101d2a;
+  border: 1px solid #2a3e51;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.workbench .delivery-review .delivery-review-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
+}
+.workbench .delivery-review .delivery-review-state {
+  align-self: start;
+  justify-self: start;
+  max-inline-size: 10rem;
+  border: 1px solid #43576a;
+  border-radius: 8px;
+  color: #d5e4ef;
+  font-size: 12px;
+  padding: 3px 6px;
+}
+.workbench .delivery-review .delivery-review-summary > :not(:first-child):not(.delivery-review-state) { grid-column: 1/-1; justify-self: start; }
+.workbench .delivery-review :is(h5,h6) { margin: 0; color: #e7f0f6; font-size: 13px; }
+.workbench .delivery-review :is(.delivery-review-evidence,.delivery-review-decision) > h6 { margin-block-end: 6px; }
+.workbench .delivery-review :is(.delivery-review-evidence,.delivery-review-decision) summary { cursor: pointer; padding-block: 4px; }
+.workbench .delivery-review :is(button,summary,textarea):focus-visible { outline: 2px solid #73cdcc; outline-offset: 1px; }
+`;

@@ -477,13 +477,22 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await page.evaluate(() => window.fixture.archives)).toEqual([]);
     await page.getByRole('button', { name: '查看终验：核对交付', exact: true }).click();
     expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement)).toBe(true);
-    await delivery.getByRole('button', { name: '前往终验确认' }).click();
+    expect(await delivery.locator(':scope > :is(.delivery-review-summary,.delivery-review-evidence,.delivery-review-decision)').evaluateAll(nodes => nodes.map(node => node.className))).toEqual(['delivery-review-summary', 'delivery-review-evidence', 'delivery-review-decision']);
+    const fullViewport = page.viewportSize();
+    await page.setViewportSize({ width: 980, height: 530 });
+    await delivery.getByRole('button', { name: '前往终验确认' }).press('Enter');
+    expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return element.contains(hit);
+    })).toBe(true);
+    await page.setViewportSize(fullViewport);
     expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement && element.parentElement.open)).toBe(true);
     expect(await page.evaluate(() => window.fixture.accepted)).toBeNull();
     await delivery.getByLabel('交付小结（可选）').fill('保留本轮回执');
     await delivery.getByRole('button', { name: '接受此版本' }).click();
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
-    await page.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+    await page.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
     const todo = page.getByRole('region', { name: '任务筛选结果' });
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await todo.locator('.todo-completed .workspace-task-row.is-completed').getByText('工作流已完成', { exact: true }).waitFor();
@@ -521,7 +530,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await skip.getByText('归档工作流', { exact: true }).click();
     await skip.getByRole('button', { name: '仍要归档', exact: true }).click();
     await skip.getByText(/^状态：已归档/u).waitFor({ timeout: 4000 });
-    await skip.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+    await skip.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
     expect(await skip.evaluate(() => ({ accepted: window.fixture.accepted, archives: window.fixture.archives }))).toEqual({
       accepted: null,
       archives: [{ handoffId: 'fixture-task', action: 'archive' }],
@@ -549,7 +558,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         await flow.getByRole('button', { name: '仍要归档', exact: true }).click();
       }
       await flow.getByText(/^状态：已归档/u).waitFor();
-      await recovery.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+      await recovery.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
       expect(await recovery.evaluate(() => window.fixture.archives.length)).toBe(scenario === 'archive-unsent' ? 2 : 1);
       await recovery.close();
     }
@@ -567,7 +576,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       expect(await result.getByRole('button', { name: '接受此版本' }).isDisabled()).toBe(true);
       await recheck.click();
       await result.getByText('交付小结 · 回查已保存的终验', { exact: true }).waitFor();
-      await recovery.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+      await recovery.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
       expect(await recovery.evaluate(() => ({ writes: window.deliveryWrites(), reads: window.fixture.reads }))).toEqual({ writes: 1, reads: 3 });
       await recovery.close();
     }
@@ -659,7 +668,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         expect(await current.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
       } else {
         await current.locator('#workflow-delivery-acceptance-fixture-step:focus').getByText('交付小结 · 其他窗口已接受', { exact: true }).waitFor();
-        await current.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
+        await current.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
       }
       expect(await current.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 1, writes: 0 });
       await current.close();
