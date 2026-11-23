@@ -756,3 +756,11 @@
   display: grid; flex: 0 1 22rem; max-width: 100%; gap: 5px; color: var(--wb-command-muted, #a8b8cc);
 }
 .workbench .overview-card-list .overview-card-search input { box-sizing: border-box; width: 100%; min-width: 0; }
+
+/* Canvas-origin Agent editing keeps a local return in normal document flow. */
+.workbench .agent-management .agent-canvas-return {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  margin-block: 0 6px; color: var(--wb-command-muted, #a8b8cc); font-size: 12px;
+}
+.workbench .agent-management .agent-canvas-return .button { width: max-content; min-height: 34px; padding: 4px 10px; }
+.workbench .agent-management .agent-canvas-return .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }

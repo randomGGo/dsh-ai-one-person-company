@@ -1,6 +1,7 @@
 export const overviewDesktopLayout = `
 /* Desktop command deck: a wide working canvas with compact, secondary launchers. */
-.workbench .overview-content.overview-command-deck {
+.workbench .overview-content.overview-command-deck[hidden] { display: none; }
+.workbench .overview-content.overview-command-deck:not([hidden]) {
   --overview-pane: #121e2a;
   --overview-edge: #2a3c4e;
   --overview-copy: #dce7ee;

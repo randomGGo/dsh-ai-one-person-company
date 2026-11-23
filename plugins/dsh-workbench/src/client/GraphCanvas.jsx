@@ -468,7 +468,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
                   if (event.key !== 'ArrowRight' || hoverTarget?.id !== group.agent.id) return;
                   const action = popoverRef.current?.querySelector('.graph-open-agent-cards');
                   if (action && !action.disabled) { event.preventDefault(); action.focus({ preventScroll: true }); }
-                }} onClick={() => onEditAgent?.(group.agent)}>
+                }} onClick={(event) => onEditAgent?.(group.agent, event.currentTarget)}>
                 <span className="graph-agent-mark" aria-hidden="true">{isCoordinator ? '◉' : group.agent.managerId ? '↳' : '⌘'}</span>
                 <span className="graph-agent-copy"><strong>{name}</strong><small>{group.agent.roleLabel || group.agent.description || '暂未填写职责说明'}</small></span>
                 <span className="graph-agent-count">{isCoordinator ? `${directReports} 个直属 Agent · 分支${branchCardCount} 张业务卡` : `${group.cards.length} 张业务卡`}</span>

@@ -84,7 +84,16 @@ function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate 
   </section>;
 }
 
-export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, busy, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi }) {
+function AgentCanvasReturn({ context, busy }) {
+  return <div className="agent-canvas-return">
+    <button className="button" type="button" disabled={busy} aria-disabled={context.blocked || undefined} onClick={context.onReturn}>
+      <span aria-hidden="true">←</span> 返回关系画布
+    </button>
+    <span>{context.blocked ? '先保存或取消当前编辑，再返回画布。' : `来自关系画布 · ${context.name}`}</span>
+  </div>;
+}
+
+export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, busy, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const createControl = useRef(null);
@@ -244,7 +253,9 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   return <section className="agent-management" aria-label="Agent 管理">
     <style>{AGENT_DESKTOP_LAYOUT_CSS}</style>
     <div className="section-title agent-desktop-heading"><div><h3>Agent 列表</h3><p className="agent-desk-context">查看成员的岗位、工作范围和卡片分工。岗位和归属不等于任务权限。</p></div><span className="agent-desk-count">{agents.length} 位成员</span>{!draft && <button ref={createControl} className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} aria-controls={previewHierarchy ? 'agent-desktop-create' : undefined} onClick={() => { rememberCreate(); if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); if (creationOpen) setPresetSelection(null); } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
+    {!draft && canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
     {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
+      {canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
       <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{agentManagementDraftDirty(draft, agents) && <span className="agent-management-dirty">未保存</span>}</div>
       {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
       {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>

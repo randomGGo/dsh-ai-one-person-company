@@ -357,6 +357,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [overviewScopedSearch, setOverviewScopedSearch] = useState('');
   const [overviewCardJourney, setOverviewCardJourney] = useState(null);
   const overviewGraphControl = useRef(null);
+  const [graphAgentJourney, setGraphAgentJourney] = useState(null);
+  useEffect(() => {
+    if (activeTab !== 'agentSettings' && graphAgentJourney) setGraphAgentJourney(null);
+  }, [activeTab, graphAgentJourney]);
   const [overviewProjectSearch, setOverviewProjectSearch] = useState('');
   const [projectCycleViews, setProjectCycleViews] = useState({});
   const isProjectPilotHandoff = (handoff) => workspace.projectPilotCapability
@@ -2181,12 +2185,26 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const staffingRoster = [...workspace.agents, ...(workspace.teamProposalAgents ?? []).filter(agent => !workspace.agents.some(active => active.id === agent.id))];
   const pendingCount = todoBadgeCount(todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds);
-  const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab);
+  const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab) && !(graphAgentJourney && activeTab === 'agentSettings');
+  const returnFromGraphAgent = () => {
+    if (!graphAgentJourney || activeTab !== 'agentSettings' || busyRef.current || archivePathDirty || hasUnsavedDraft) return false;
+    const { origin } = graphAgentJourney;
+    setAgentManagementDraft(null);
+    setGraphAgentJourney(null);
+    setActiveTab('overview');
+    setError(''); setMessage('');
+    restoreDetailOrigin(origin, () => overviewGraphControl.current?.focus({ preventScroll: true }));
+    return true;
+  };
   const changeTab = (tabId) => {
     if (tabId === activeTab) return true;
     if (busyRef.current) { setError('操作处理中，完成后再切换视图'); return false; }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
+    if (activeTab === 'agentSettings' && graphAgentJourney) {
+      if (tabId === 'overview') return returnFromGraphAgent();
+      setGraphAgentJourney(null);
+    }
     if (selectedCard || editingCard || selectedHandoffId || archivedHandoff) closeDetails({ restoreFocus: false });
     if (tabId !== 'todo') {
       setArchivedHandoff(null);
@@ -2285,7 +2303,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {needsFullWorkspace && <p className="notice" role="status">{workspaceReadError ? <>
         读取工作区失败：{workspaceReadError} <button className="button" type="button" onClick={() => setWorkspaceReadRetry((old) => old + 1)}>重新读取</button>
       </> : needsAgentCatalog ? '正在读取岗位与技能目录…' : '正在读取完整任务记录…'}</p>}
-      {activeTab === 'overview' && showOverview && <div className="overview-content overview-command-deck">
+      {(activeTab === 'overview' || activeTab === 'agentSettings' && graphAgentJourney) && showOverview && <div className="overview-content overview-command-deck" hidden={activeTab !== 'overview'}>
         <style>{overviewDesktopLayout}</style>
         <header className="overview-command-header">
           <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
@@ -2298,7 +2316,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </div>
         </header>
         <div className="overview-view overview-command-canvas" hidden={overviewView !== 'graph'}><GraphCanvas
-          visible={overviewView === 'graph'}
+          visible={activeTab === 'overview' && overviewView === 'graph'}
           groups={overviewGroups}
           agents={workspace.agents}
           handoffs={overviewHandoffs}
@@ -2316,7 +2334,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             chooseOverviewView('list');
             return true;
           }}
-          onEditAgent={(agent) => openAgentSettings(agent, startAgentManagementDraft, setActiveTab)}
+          onEditAgent={(agent, trigger) => {
+            if (archivePathDirty || projectProgressDraftDirty) { setError('先保存或放弃当前草稿，再编辑 Agent'); return false; }
+            return openAgentSettings(agent, startAgentManagementDraft, (tabId) => {
+              setGraphAgentJourney({ origin: captureDetailOrigin(trigger), agentName: agent.name });
+              setActiveTab(tabId);
+            });
+          }}
           executionStatus={executionStatus}
           formatDate={formatDate}
         /></div>
@@ -2372,6 +2396,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </div>}
       {!needsFullWorkspace && activeTab === 'agentSettings' && <AgentSettingsPage
         initialTeamProposal={teamProposalRequest}
+        canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
         adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId} onOpenArchiveSettings={openAgentArchiveSettings} retirementBlocked={hasUnsavedDraft}
         agents={workspace.agents} teamProposalAgents={workspace.teamProposalAgents} cards={workspace.cards} organizationCatalog={workspace.organizationCatalog} busy={busy} onSelectCard={selectCard}
         onSavePosition={(input) => saveOrganizationRecord('position', input)} onSaveSkill={(input) => saveOrganizationRecord('skill', input)}

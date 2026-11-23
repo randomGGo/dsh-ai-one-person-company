@@ -164,5 +164,46 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     expect(Math.abs(top - await formActions.evaluate(el => el.getBoundingClientRect().top) - offset)).toBeLessThan(2);
     await formActions.getByRole('button', { name: '取消', exact: true }).press('Enter');
     await expect.poll(() => editAgent.evaluate(el => document.activeElement === el)).toBe(true);
+    const overviewNav = page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '总览', exact: true });
+    expect(await page.getByRole('button', { name: '返回关系画布', exact: true }).count()).toBe(0);
+    await overviewNav.press('Enter');
+    await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    for (const width of [900, 1366, 2560]) {
+      await page.setViewportSize({ width, height: 600 });
+      await camera.getByRole('button', { name: /适配/ }).press('Enter');
+      const node = page.getByRole('button', { name: '编辑 项目管理 Agent 的名称、职责和直属上级', exact: true });
+      const world = page.locator('.graph-world');
+      const selected = page.getByRole('button', { name: '高亮 项目管理 Agent 的关系' });
+      await selected.press('Enter');
+      const transform = await world.evaluate(el => el.style.transform);
+      await node.press('Enter');
+      const form = page.locator('.agent-management-editor');
+      const back = form.getByRole('button', { name: '返回关系画布', exact: true });
+      await back.waitFor();
+      expect(await world.isVisible()).toBe(false);
+      const visible = await back.evaluate(e => {
+        const r = e.getBoundingClientRect(), pane = e.closest('.agent-settings-page').getBoundingClientRect();
+        return r.top >= Math.max(0, pane.top) && r.bottom <= Math.min(innerHeight, pane.bottom);
+      });
+      expect(visible).toBe(true);
+      expect(await back.evaluate(el => getComputedStyle(el.closest('.agent-canvas-return')).position)).toBe('static');
+      if (width === 900) {
+        const name = form.getByRole('textbox', { name: '名称' });
+        await name.fill('合成未保存名');
+        await expect.poll(() => back.getAttribute('aria-disabled')).toBe('true');
+        await back.press('Enter');
+        expect(await name.inputValue()).toBe('合成未保存名');
+        await form.getByRole('button', { name: '取消', exact: true }).press('Enter');
+        await page.getByRole('button', { name: '返回关系画布', exact: true }).press('Enter');
+      } else if (width === 1366) {
+        await back.click();
+      } else {
+        await back.press('Enter');
+      }
+      await expect.poll(() => node.evaluate(el => document.activeElement === el)).toBe(true);
+      expect(await world.evaluate(el => el.style.transform)).toBe(transform);
+      expect(await selected.getAttribute('aria-pressed')).toBe('true');
+      await selected.press('Escape');
+    }
   } finally { await browser.close(); }
 }, 30000);
