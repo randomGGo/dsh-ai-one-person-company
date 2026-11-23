@@ -15,9 +15,10 @@ const fixture = `
   const read = adapter.getWorkspace;
   adapter.getWorkspace = async () => {
     const w = await read();
-    const source = w.handoffs.find(h => h.execution?.status === 'failed');
+    const source = w.handoffs.find(h => h.execution?.status === 'failed') ?? w.handoffs[0];
     const tasks = Array.from({length: window.fixtureCount}, (_, i) => ({
       ...source, id: 'fake-task-' + i, requestId: 'fake-request-' + i,
+      execution: {...source.execution, status: 'failed'},
       goal: '合成任务 ' + i + '：' + ('长标题：记录及界面换行测试。'.repeat(24)),
     }));
     return {...w, handoffs: tasks, reviewRequests: window.fixtureCount === 70 ? [{
@@ -62,6 +63,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
     for (const count of [1, 2, 70]) {
       const page = await browser.newPage({ viewport: { width: 2048, height: 768 }, serviceWorkers: 'block' });
       try {
+        page.setDefaultTimeout(4500);
         page.on('pageerror', e => faults.push(e.message));
         await page.route('**/*', route => { faults.push(route.request().url()); return route.abort(); });
         await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
@@ -73,7 +75,9 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const overview = nav.getByRole('button', { name: /^总览/ });
         const row = page.locator('#todo-task-results .workspace-task-row').first();
         const primary = page.getByRole('button', { name: '新建交办', exact: true });
+        await expect.poll(() => todo.isEnabled()).toBe(true);
         await todo.press('Enter');
+        await page.locator('.todo-filter select').selectOption('failed');
         await row.waitFor();
         for (const width of [2048, 2560, 3840]) {
           await page.setViewportSize({ width, height: 768 });

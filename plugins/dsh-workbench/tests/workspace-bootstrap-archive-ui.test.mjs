@@ -167,6 +167,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await report.locator('.workspace-task-row').count()).toBe(0);
     expect(await report.locator('.review-queue-row').count()).toBe(0);
     await report.locator(':scope > summary').press('Enter');
+    await report.getByText(/^当前待跟进 ·/).press('Enter');
+    await report.getByText(/^验收队列 ·/).press('Enter');
     await report.locator('.workspace-task-row').getByText('合成交办', { exact: true }).waitFor();
     await report.locator('.review-queue-row').getByText('合成独立复核', { exact: true }).waitFor();
     await report.getByRole('heading', { name: /1 条待独立复核/ }).waitFor();
@@ -179,6 +181,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await report.locator('.workspace-task-row').waitFor({ state: 'detached' });
     expect(await report.locator('.review-queue-row').count()).toBe(0);
     await report.locator(':scope > summary').press('Enter');
+    await report.getByText(/^验收队列 ·/).press('Enter');
     await report.locator('.review-queue-row').getByText('合成独立复核', { exact: true }).waitFor();
     await report.locator(':scope > summary').press('Enter');
     const initialOverviewReads = await todo.evaluate(() => window.todoReads.overview.length);

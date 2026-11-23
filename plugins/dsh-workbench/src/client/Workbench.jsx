@@ -684,7 +684,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (section) section.open = true;
       const focus = section?.querySelector('summary') ?? task.querySelector(archived ? 'h2' : 'summary');
       focus?.focus({ preventScroll: true });
-      focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      const returnControl = !archived && !section && task.querySelector('.todo-detail-return > button');
+      (returnControl || focus)?.scrollIntoView({ block: returnControl ? 'center' : 'nearest', inline: 'nearest', behavior: 'instant' });
     }
     setHandoffFocusRequest(null);
   }, [archivedHandoff, handoffFocusRequest, needsFullWorkspace]);
