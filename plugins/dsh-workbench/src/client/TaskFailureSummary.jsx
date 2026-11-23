@@ -39,6 +39,7 @@ export function TaskFailureSummary({ handoff }) {
     <h4>{summary.status === 'failed' ? '执行失败' : '执行中断'}</h4>
     <p><b>{summary.status === 'failed' ? '失败环节：' : '中断环节：'}</b>{summary.step ?? '记录未明确指出'}</p>
     <p><b>最后确认： </b>{summary.lastConfirmed ?? '没有可确认的步骤记录'}</p>
+    <p><b>下一步： </b>{summary.nextAction}</p>
     <FailureEventContext execution={handoff.execution} />
     {failure && (failure.error || failure.reason || failure.code || failure.retries) && <details>
       <summary>查看故障技术记录</summary>

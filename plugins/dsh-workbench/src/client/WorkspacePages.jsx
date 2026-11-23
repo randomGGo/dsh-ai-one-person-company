@@ -1707,7 +1707,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
   const setQuery = (next) => updateSearch((old) => ({ ...old, query: next }));
   const searchControl = useRef(null);
   const { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
-    activeCount, failedCount, activityById, waitingCount } = useMemo(() => {
+    activeCount, failedCount, queuedCount, activityById, waitingCount } = useMemo(() => {
     const allGroups = tasksForGroups(handoffs, TASK_GROUPS, completedWorkflowIds);
     const followUpCount = todoCount(handoffs, completedWorkflowIds);
     const pendingUserDecisions = pendingUserDecisionRequests(reviewRequests);
@@ -1716,6 +1716,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
     const handoffById = new Map(handoffs.map((handoff) => [handoff.id, handoff]));
     const activeCount = allGroups.find((group) => group.id === 'active')?.items.length ?? 0;
     const failedCount = allGroups.find((group) => group.id === 'failed')?.items.length ?? 0;
+    const queuedCount = allGroups.find((group) => group.id === 'queued')?.items.length ?? 0;
     const decisionByTask = new Map();
     for (const decision of pendingGoalWorkflowDecisions) {
       for (const id of [decision.rootHandoffId, decision.handoffId].filter(Boolean)) {
@@ -1746,12 +1747,12 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
     })]));
     const waitingCount = [...activityById.values()].filter(activity => activity.waiting).length;
     return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
-      activeCount, failedCount, activityById, waitingCount };
+      activeCount, failedCount, queuedCount, activityById, waitingCount };
   }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, completedWorkflowIds]);
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const recentCount = Math.min(8, handoffs.length);
   const allTasksControl = useRef(null);
-  const isQuickFilter = filter === 'followUp' || filter === 'all';
+  const isQuickFilter = ['followUp', 'failed', 'queued', 'all'].includes(filter);
   const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   return <section className="workspace-page todo-page wb-ui-surface">
@@ -1767,7 +1768,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
           return <article className="review-queue-row" key={`${handoffId}:${stepId}`}>
             <div><b>{stepTitle}</b><small>{handoff?.goal ?? '任务尚未读回'} · 第 {attempt} 轮审核通过，等你确认</small></div>
             {handoff && card ? <button type="button" className="button" disabled={busy}
-              onClick={() => onViewHandoff(handoff, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt } })}>查看待终验任务</button>
+              aria-label={`查看待终验任务：${handoff.goal} · ${stepTitle}`} onClick={() => onViewHandoff(handoff, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt } })}>查看待终验任务</button>
               : <small>关联任务或卡片不可用。</small>}
           </article>;
         })}
@@ -1780,7 +1781,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
             <small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联任务不可用'} · 风险：{reviewRiskLabel(request.risk)} · 提交时间：{formatDate(request.escalatedAt ?? request.createdAt)}</small>
             <small>理由：{request.escalationReason || request.rationale || request.reason || '未提供'}</small>
           </div>
-          {handoff && card ? <button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看任务并决定</button>
+          {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看任务并决定：${handoff.goal}`} onClick={() => onViewHandoff(handoff)}>查看任务并决定</button>
             : <small>关联任务或卡片不可用，当前无法打开并处理此决定。</small>}
         </article>;
       })}</section>}
@@ -1812,9 +1813,9 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
             <details><summary>绑定记录</summary><small>根任务 {decision.rootHandoffId} · 决策 {decision.decisionId} · 来源子任务 {decision.handoffId ?? '—'} · 工作流请求 {decision.taskRequestId ?? '—'} · 执行请求 {decision.requestId ?? '—'} · Session {decision.sessionId ?? '—'}</small></details>
             {!goalWorkflowDecisionCapability && <small role="note">当前 Host 未提供工作流决策处理能力；可打开根任务查看绑定状态。</small>}
           </div>
-          {todoActionMatchesTask(action, target) ? <button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(target, { preserveSameCardDraft: true })}>{action.label}</button>
+          {todoActionMatchesTask(action, target) ? <button className="button" disabled={busy} type="button" aria-label={`${action.label}：${target.goal}`} onClick={() => onViewHandoff(target, { preserveSameCardDraft: true })}>{action.label}</button>
             : <small>关联任务或来源记录待核对，当前无法打开处理入口。</small>}
-          {handoff && target?.id !== handoff.id && <button className="button" disabled={busy} type="button"
+          {handoff && target?.id !== handoff.id && <button className="button" disabled={busy} type="button" aria-label={`查看根任务：${handoff.goal}`}
             onClick={() => onViewHandoff(handoff, { preserveSameCardDraft: true })}>查看根任务</button>}
         </article>;
       })}</section>}
@@ -1824,7 +1825,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
     <section className="todo-task-queue" aria-label="任务跟进">
     <div className="todo-status-summary" role="group" aria-label="任务状态与常用筛选">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
-      {[{ id: 'followUp', label: '待跟进', count: followUpCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
+      {[{ id: 'followUp', label: '需要你处理', count: followUpCount }, { id: 'failed', label: '失败', count: failedCount }, { id: 'queued', label: '系统排队', count: queuedCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
     </nav>
 
       <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
@@ -1939,7 +1940,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const viewTask = <button className="button" disabled={busy} type="button" onClick={() => {
       if (result && activityById) onView(item, { openDeliverables: true });
       else onView(item);
-    }}>{result ? '查看结果' : '查看任务'}</button>;
+    }} aria-label={`${result ? '查看结果' : '查看任务'}：${item.goal}`}>{result ? '查看结果' : '查看任务'}</button>;
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined} aria-current={item.id === activeTaskId ? "true" : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b>{item.goal}</b><span className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{card?.title ?? item.snapshot?.card?.title ?? '卡片已不存在'}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
         {result?.summary && <small>结果：{result.summary}</small>}

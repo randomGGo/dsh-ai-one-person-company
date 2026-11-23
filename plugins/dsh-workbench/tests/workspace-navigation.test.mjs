@@ -51,7 +51,7 @@ describe('workspace navigation data views', () => {
     expect(markup).toContain('aria-labelledby="ai-workspace-tab-release"');
   });
 
-  it('counts only real pending states and keeps failed records separate', () => {
+  it('counts person-action states and keeps system queue out of the follow-up count', () => {
     const handoffs = ['pending', 'queued', 'queued_paused', 'interrupted', 'failed', 'completed']
       .map((status, index) => ({ id: String(index), execution: { status } }));
     const groups = tasksForGroups(handoffs);
@@ -194,11 +194,23 @@ describe('workspace navigation data views', () => {
     expect(markup).toContain('aria-pressed="true"');
     expect(markup).toContain('新建交办');
     expect(markup).toContain('其他状态');
-    expect((markup.match(/class="todo-quick-filter(?: is-current)?"/g) ?? []).length).toBe(2);
+    expect((markup.match(/class="todo-quick-filter(?: is-current)?"/g) ?? []).length).toBe(4);
+    expect(markup).toContain('需要你处理');
+    expect(markup).toContain('失败');
+    expect(markup).toContain('系统排队');
     expect(markup).toContain('value="waiting"');
     expect(markup).toContain('value="failed"');
     expect(markup).not.toContain('value="followUp"');
     expect(markup).not.toContain('value="all"');
+  });
+
+  it('gives task result buttons a task-specific accessible name', () => {
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs: [{ id: 'done', goal: '核对发布说明', execution: { status: 'completed', result: { summary: '已生成结果' } } }], cards: [],
+      searchState: { filter: 'all', query: '' }, busy: false, onViewHandoff() {}, executionStatus: String, formatDate: String,
+    }));
+    expect(markup).toContain('aria-label="查看结果：核对发布说明"');
+    expect(markup).toContain('>查看结果</button>');
   });
 
   it('lists completed workflows waiting for user acceptance without counting their root twice', () => {
@@ -234,6 +246,11 @@ describe('workspace navigation data views', () => {
     expect(describeTodoActivity({ id: 'empty', createdAt: 'unknown' }).recentAt).toBeNull();
   });
 
+  it('names the assigned Agent as the next handler while a task is running', () => {
+    expect(describeTodoActivity({ id: 'running', snapshot: { agent: { name: '执行Agent' } }, execution: { status: 'running' } }))
+      .toMatchObject({ label: '正在执行', responsible: '执行Agent' });
+  });
+
   it('shows a searchable recent handoff slice without duplicating the other task groups', () => {
     const handoffs = Array.from({ length: 10 }, (_, index) => ({ id: String(index), goal: index === 9 ? 'latest match' : `task ${index}`, createdAt: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00.000Z`, execution: { status: 'completed' } }));
     expect(filterTodoGroups(handoffs, [], 'recent').flatMap((group) => group.items.map((item) => item.id))).toEqual(['9', '8', '7', '6', '5', '4', '3', '2']);
@@ -254,8 +271,9 @@ describe('workspace navigation data views', () => {
     const ids = (filter, query = '') => filterTodoGroups(handoffs, [], filter, query).flatMap((group) => group.items.map((item) => item.id));
 
     expect(ids('pending')).toEqual(['pending']);
-    expect(ids('followUp').sort()).toEqual(['interrupted', 'paused', 'pending', 'queued']);
-    expect(ids('followUp', '内容Agent')).toEqual(['pending', 'queued', 'paused', 'interrupted']);
+    expect(ids('followUp').sort()).toEqual(['failed', 'interrupted', 'paused', 'pending']);
+    expect(ids('followUp', '内容Agent')).toEqual(['pending', 'paused', 'interrupted', 'failed']);
+    expect(ids('queued')).toEqual(['queued']);
     expect(ids('all').sort()).toEqual(['failed', 'interrupted', 'paused', 'pending', 'queued', 'running', 'starting']);
     expect(ids('followUp', '今天')).toEqual(['pending']);
     expect(ids('failed', '今天')).toEqual([]);

@@ -21,6 +21,10 @@ export function summarizeTaskFailure(execution) {
     status: execution.status,
     step: terminal && !rateLimit ? '结果校验或写回' : rateLimit && !terminal ? '模型请求（触发频率限制）' : null,
     lastConfirmed,
+    nextAction: execution.status === 'interrupted'
+      ? '只读核对原会话及已保存结果后，再决定是否续作'
+      : terminal ? '检查结果校验或写回记录；不会自动重试'
+        : '查看失败原因和已保存结果；不会自动重试',
   };
 }
 

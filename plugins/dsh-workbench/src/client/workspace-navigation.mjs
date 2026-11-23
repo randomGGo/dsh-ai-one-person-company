@@ -30,16 +30,16 @@ export const DEV_ACCEPTANCE_TAB = { id: 'devAcceptance', label: '开发验收' }
 
 export const TASK_GROUPS = [
   { id: 'pending', label: '待启动', statuses: ['pending'] },
-  { id: 'queued', label: '排队中', statuses: ['queued'] },
   { id: 'paused', label: '排队已暂停', statuses: ['queued_paused'] },
   { id: 'interrupted', label: '中断待跟进', statuses: ['interrupted'] },
   { id: 'failed', label: '执行失败', statuses: ['failed'] },
+  { id: 'queued', label: '排队中', statuses: ['queued'] },
   { id: 'active', label: '正在执行', statuses: ['starting', 'running'] },
   { id: 'completed', label: '已完成', statuses: ['completed'] },
   { id: 'cancelled', label: '已撤回', statuses: ['cancelled'] },
 ];
 
-export const TODO_STATUSES = new Set(['pending', 'queued', 'queued_paused', 'interrupted']);
+export const TODO_STATUSES = new Set(['pending', 'queued_paused', 'interrupted', 'failed']);
 
 export function cardsForSearch(cards, agents, query = '') {
   const needle = query.trim().toLocaleLowerCase();
@@ -96,13 +96,13 @@ const workflowWaitActions = {
 };
 
 const executionActions = {
-  pending: ['待启动', '打开任务查看启动条件和授权'],
-  queued: ['等待执行名额', '等候队列分配'],
+  pending: ['待启动', '查看启动条件和授权', '你'],
+  queued: ['等待执行名额', '等候队列分配', 'Host'],
   queued_paused: ['排队已暂停', '查看暂停原因，核对继续或撤回的条件', '你'],
   starting: ['正在启动', '等待 Host 确认启动结果'],
   running: ['正在执行', '查看任务进度'],
   interrupted: ['中断，结果待核对', '核对原会话和已保存结果后再决定是否续作', '你'],
-  failed: ['执行失败', '打开任务排查失败原因'],
+  failed: ['执行失败', '打开任务排查失败原因', '你'],
 };
 
 export function todoActionMatchesTask(action, handoff) {
@@ -133,7 +133,7 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
     : execution.sessionKind === 'archive-summary' ? '本机档案摘要会话'
       : (execution.modelSelection || execution.hasModelSelection === true) && execution.sessionId ? '本机 DSH 会话' : '执行位置未记录';
   const context = { recentAt, location };
-  const describe = ([label, next, responsible], { reason = null, waiting = true, nextAction } = {}) =>
+  const describe = ([label, next, defaultResponsible], { reason = null, waiting = true, nextAction, responsible = defaultResponsible } = {}) =>
     ({ ...context, label, reason, next, responsible, waiting, nextAction });
   const taskAction = (label) => ({ handoffId: handoff.id, label });
 
@@ -170,7 +170,9 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   if (!action) return context;
   const paused = execution.status === 'queued_paused';
   const interrupted = execution.status === 'interrupted';
-  return describe(action, { reason: paused ? execution.queue?.pauseReason : null, waiting: paused || interrupted,
+  const responsible = action[2] ?? (['starting', 'running'].includes(execution.status)
+    ? handoff.snapshot?.agent?.name ?? '执行者' : undefined);
+  return describe(action, { reason: paused ? execution.queue?.pauseReason : null, waiting: paused || interrupted, responsible,
     nextAction: paused ? taskAction('查看暂停队列') : interrupted ? taskAction('核对原会话') : undefined });
 }
 

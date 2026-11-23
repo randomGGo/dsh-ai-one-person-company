@@ -35,6 +35,19 @@ export const todoSplitLayout = `
 }
 .workbench.command-workbench .todo-task-deck .todo-task-queue { min-width: 0; }
 .workbench.command-workbench .todo-task-route > .detail-panel:not(:has(.editor)) .detail-head h2 { max-width: none; }
+.workbench.command-workbench .todo-task-route > .detail-panel .task-first-actions {
+  align-items: center;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 12px;
+}
+.workbench.command-workbench .todo-task-route > .detail-panel .task-card-context > summary {
+  cursor: pointer;
+  scroll-margin-block: 12px;
+}
+.workbench.command-workbench .todo-task-route > .detail-panel .team-workflow-details {
+  scroll-margin-block-start: 12px;
+}
 /* Keep prose local on ultrawide displays without narrowing either pane or controls. */
 .workbench.command-workbench .todo-task-route > .detail-panel :is(.task-current-summary, .execution-error) > p {
   max-inline-size: 72ch;
