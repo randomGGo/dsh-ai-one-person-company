@@ -369,6 +369,10 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     <header className="delivery-review-summary">
       <div><h5>交付详情</h5><p className="workflow-delivery-next"><b>下一步</b> · {next}</p></div>
       <span className="delivery-review-state">{reviewState}</span>
+      <p><b>当前轮次</b> · {!step.result ? `第 ${step.attempt} 轮 · 尚无已提交结果`
+        : artifactAttempt ? `第 ${artifactAttempt.attempt} 轮 · 结果指纹已登记` : `第 ${step.attempt} 轮 · 当前结果指纹待核对`}</p>
+      {reviewed && <p><b>{review?.reviewTask ? '独立审核结论' : '审核结论'}</b> · {statusText(review.decision)}{review.note ? ` · ${review.note}` : ''}</p>}
+      <p className="note">本页只显示当前轮的审核与终验。此前轮次在“派发与返工历史”中只读查看，不会改变当前轮的验收状态。</p>
       {step.result ? <>
       <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>
       </> : <p>本轮尚未提交成果。</p>}
@@ -376,7 +380,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
         aria-controls={deliveryAcceptanceId(step.id)} onClick={openAcceptance}>前往终验确认</button>}
     </header>
     <section className="delivery-review-evidence" aria-label="核对本轮证据">
-      <h6>证据与审核</h6>
+      <h6>第 {step.attempt} 轮 · 证据与审核</h6>
       {!step.result && !step.requiredFiles?.length && <p>提交成果后可在这里核对。</p>}
     {step.requiredFiles?.length > 0 && <section aria-label="必交文件">
       <p><b>已声明必交文件</b> · 来源为交付登记，不代表文件已核验或由本轮创建。</p>

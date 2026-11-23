@@ -75,3 +75,21 @@ export function goalWorkflowDraftRequiredFilesValid(steps) {
     return requiredFiles.length <= MAX_REQUIRED_FILES && requiredFiles.every((item) => item.length <= MAX_REQUIRED_FILE_PATH);
   });
 }
+
+export function goalWorkflowStepValidation(step) {
+  const title = step.title.trim();
+  const acceptance = step.acceptance.trim();
+  const requiredFiles = goalWorkflowDraftRequiredFiles(step);
+  const childGoalLength = `分步：${title}。验收：${acceptance}`.length;
+  const overlongFile = requiredFiles.find((item) => item.length > MAX_REQUIRED_FILE_PATH);
+  return {
+    title: title ? '' : '请填写任务标题。',
+    acceptance: acceptance ? '' : '请填写验收标准。',
+    acceptanceCount: goalWorkflowAcceptanceLines(acceptance).length > 20 ? '验收标准最多 20 项，请合并或删除多余条目。' : '',
+    childGoalLength: childGoalLength > 500 ? `标题与验收标准合计 ${childGoalLength} 字，超过子任务目标 500 字上限；请缩短验收标准或标题。` : '',
+    requiredFiles: requiredFiles.length > MAX_REQUIRED_FILES
+      ? `当前有 ${requiredFiles.length} 个文件路径，最多 20 个；请删除多余行。`
+      : overlongFile ? `路径“${overlongFile}”有 ${overlongFile.length} 字，最多 240 字；请缩短此行。` : '',
+    scenarios: goalWorkflowDraftScenariosValid(step) ? '' : '逐项验收场景未填齐或有重复验收标准，请补全本步骤的场景字段。',
+  };
+}
