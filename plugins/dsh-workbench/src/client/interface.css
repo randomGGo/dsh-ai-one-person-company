@@ -282,6 +282,33 @@
   min-width: 0;
 }
 .workbench .wb-ui-surface .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.workbench .editor .card-title-field { grid-column: 1 / -1; }
+.workbench .editor :is(.form-grid, .card-edit-actions) { margin-block: 12px; }
+.workbench .editor .card-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.workbench .detail-panel .detail-head { position: sticky; top: 0; z-index: 3; background: var(--ui-surface, #14232d); }
+.workbench .todo-handoff-fold > .handoff-composer {
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 860px;
+}
+.workbench .handoff-composer :is(textarea, select) { box-sizing: border-box; max-width: 100%; }
+.workbench .handoff-composer > label > textarea { min-height: 7em; }
+.workbench .handoff-composer .handoff-composer-controls select { max-width: min(100%, 24rem); }
+.workbench .handoff-composer-card > button { margin-inline-start: 10px; }
+.workbench .task-current-summary {
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border, #365567);
+  border-radius: 8px;
+  line-height: 1.5;
+}
+.workbench .task-current-summary p { margin: 2px 0; }
+.workbench .todo-status-summary { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+.workbench .execution-concurrency-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.workbench .execution-concurrency-actions input[type="number"] { width: min(120px, 100%); }
+.workbench .editor .card-extra-fields > label { display: grid; gap: 6px; margin-block: 8px; }
+.workbench .detail-panel .detail-head { scroll-margin-block: 8px; }
+
+
 .workbench .wb-ui-surface :is(.form-grid, .agent-management-form) > label { min-width: 0; align-content: start; }
 .workbench .wb-ui-surface .agent-creation-options > .button { align-self: end; }
 .workbench .wb-ui-surface input[type="file"] { padding: 5px 8px; }

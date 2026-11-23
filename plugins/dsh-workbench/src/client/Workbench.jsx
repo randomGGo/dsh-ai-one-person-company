@@ -191,6 +191,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [directQuestionAgentId, setDirectQuestionAgentId] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
   const composerRef = useRef(null);
+  const [composerFixedCard, setComposerFixedCard] = useState(false);
+  const cardEditorOrigin = useRef(null);
+  const [cardAssignmentOnly, setCardAssignmentOnly] = useState(false);
+  const [cardCancelConfirm, setCardCancelConfirm] = useState(false);
+  const detailOrigin = useRef(null);
   const pendingDouyinDraftRef = useRef(null);
   const [douyinRefreshNonce, setDouyinRefreshNonce] = useState(0);
   const [goalWorkflowRefreshNonce, setGoalWorkflowRefreshNonce] = useState(0);
@@ -355,7 +360,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!panel) return;
     const bounds = panel.getBoundingClientRect();
     if (bounds.top > window.innerHeight || bounds.bottom < 0) panel.scrollIntoView({ block: 'start', behavior: 'auto' });
-  }, [selectedId, editingCard]);
+    if (editingCard) panel.querySelector('[data-card-editor-focus]')?.focus();
+  }, [selectedId, editingCard, needsFullWorkspace, cardAssignmentOnly]);
 
   useEffect(() => {
     if (archivedHandoff) archivedHandoffRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
@@ -683,6 +689,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setComposerCardId(saved.id);
     setDraft(saved);
     setEditingCard(false);
+    setCardCancelConfirm(false);
+    if (cardAssignmentOnly) {
+      setCardAssignmentOnly(false);
+      setSelectedId(null); selectedIdRef.current = null;
+      requestAnimationFrame(() => composerRef.current?.querySelector('textarea')?.focus());
+    }
   }, '卡片已保存');
 
   const saveProjectProgress = (input) => run(async () => {
@@ -736,6 +748,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const addCard = () => {
     if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建卡片'); return; }
+    cardEditorOrigin.current = globalThis.document?.activeElement;
+    setCardCancelConfirm(false); setCardAssignmentOnly(false);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
     if (activeTab !== 'todo') setActiveTab('overview');
@@ -772,7 +786,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setMetricHistory({ key: null, open: false, status: 'idle', items: [] }); setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null);
     metricCreateRequest.current = null;
     setMetricOpen(false); setEditingCard(false); setError(''); setMessage('');
-    overviewRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
+    const origin = detailOrigin.current;
+    detailOrigin.current = null;
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+    else overviewRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
   };
 
   const startCardHandoff = (card) => {
@@ -780,11 +797,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
     closeDetails();
     setComposerCardId(card.id);
+    setComposerFixedCard(true);
     setComposerOpen(true);
     setActiveTab('todo');
   };
 
   const discardEdits = () => {
+    setCardCancelConfirm(false);
+    if (cardAssignmentOnly) {
+      setCardAssignmentOnly(false);
+      setSelectedId(null); selectedIdRef.current = null;
+    }
     setDraft(selectedCard ?? emptyCard());
     setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' });
     setMetricConflict(null);
@@ -793,11 +816,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setEditingAgentId(null);
     setEditingAgentDraft({ name: '', description: '' });
     setAgentManagementDraft(null);
-    setGoal('');
-    setComposerOpen(false);
-    setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' });
-    requestId.current = null;
     setMetricOpen(false); setAgentOpen(false); setEditingCard(false); setError('');
+    const origin = cardEditorOrigin.current;
+    cardEditorOrigin.current = null;
+    requestAnimationFrame(() => {
+      const fallback = activeTab === 'todo' && composerOpen ? composerRef.current?.querySelector('textarea') : detailRef.current?.querySelector('.detail-actions .button');
+      if (origin?.isConnected) origin.focus();
+      else fallback?.focus();
+    });
   };
 
   const saveMetric = () => {
@@ -1284,6 +1310,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
     if (handoff.id !== selectedHandoffId && hasUnsavedDraft && !(preserveSameCardDraft && card?.id === selectedId)) { setError('当前有未保存草稿；保存或放弃后再查看其他交办'); return; }
+    if (!selectedCard && !archivedHandoff) detailOrigin.current = globalThis.document?.activeElement;
     if (!card) {
       if (!archivedHandoff) archivedHandoffOriginRef.current = globalThis.document?.activeElement;
       setArchivedHandoff(handoff);
@@ -1609,6 +1636,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setError('当前有未保存草稿；保存或放弃后再更换卡片');
       return;
     }
+    setComposerFixedCard(false);
     setComposerCardId(cardId);
     setSelectedHandoffId(null);
     setError(''); setMessage('');
@@ -1625,13 +1653,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       : { cardId: null, agentId: '', reason: '' },
   );
 
-  const openCardSettings = (card) => {
+  const openCardSettings = (card, { assignmentOnly = false } = {}) => {
     if (cardReferenceDirty) { setError('请先保存或清空资料引用草稿'); return false; }
+    cardEditorOrigin.current = globalThis.document?.activeElement;
     if (card.id !== selectedId) {
       if (activeTab === 'todo' && goal.trim() && card.id === composerCardId && !hasNonGoalDraft) {
         setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false);
       } else if (!selectCard(card)) return false;
     }
+    setCardAssignmentOnly(assignmentOnly); setCardCancelConfirm(false);
     setEditingCard(true);
     return true;
   };
@@ -2284,7 +2314,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerOpen(true); if (composerOpen) composerRef.current?.querySelector('textarea')?.focus(); }}
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerFixedCard(false); setComposerOpen(true); if (composerOpen) composerRef.current?.querySelector('textarea')?.focus(); }}
         previewArchiveSummary={workspace.previewArchiveSummary} previewArchiveSummaryCapability={workspace.previewArchiveSummaryCapability}
         onRunArchiveSummary={adapter.persistentPreview === true ? runArchiveSummarySample : undefined} onRefreshArchiveSummary={adapter.persistentPreview === true ? refreshArchiveSummarySample : undefined}
         modelTrialDisclosure={useScopedModelTrial ? { ...modelTrialRead, loaded: modelTrialWorkspace !== null, onToggle: toggleModelTrial } : undefined}
@@ -2314,7 +2344,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </section>}
         <details className="todo-handoff-fold" ref={composerRef} open={composerOpen} onToggle={(event) => setComposerOpen(event.currentTarget.open)}>
           <summary>新建交办</summary>
-          <HandoffComposer cards={workspace.cards} agents={workspace.agents} selectedCardId={composerCardId} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
+          <HandoffComposer cards={workspace.cards} agents={workspace.agents} selectedCardId={composerCardId} fixedCard={composerFixedCard} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
             directQuestionAgentId={directQuestionAgentId} onDirectQuestionAgentChange={setDirectQuestionAgentId}
             temporaryAgentId={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.agentId : ''}
             temporaryReason={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.reason : ''}
@@ -2328,7 +2358,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               ? () => createDirectQuery(composerCardId) : undefined}
             onDirectQuestion={!preview && !composerCardId && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorizationPreview === 'function' && typeof adapter.issueNativeTextAuthorization === 'function'
               ? createDirectQuestion : undefined}
-            onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={openCardSettings} onCancelDraft={cancelHandoffDraft} />
+            onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={(card) => openCardSettings(card, { assignmentOnly: true })} onCancelDraft={cancelHandoffDraft} />
         </details>
         {workspace.douyinObservationCapability === true && (preview ? adapter.persistentPreview === true : true) && <details className="todo-handoff-fold douyin-observation-fold"><summary>抖音数据观察</summary><DouyinObservationPanel adapter={adapter} cards={workspace.cards} refreshToken={douyinRefreshNonce}
           onViewLinkedHandoff={viewDouyinHandoff} onCreateHandoffDraft={(draft) => {
@@ -2352,9 +2382,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </TodoPage>}
 
       {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
-        <div className="detail-head"><div><p className="eyebrow">{selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2>{draft.title || '新卡片'}</h2></div><button className="button" disabled={busy} onClick={closeDetails} type="button">关闭详情</button></div>
+        <div className="detail-head"><div><p className="eyebrow">{selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2>{cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片'}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">关闭详情</button>}</div>
         {selectedCard && !editingCard && <>
-          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>交办此卡片</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button></div>
+          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button></div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)?.name ?? '未分配'}</b></p></div>
           {selectedCard.description?.trim() && <details className="card-detail-fold card-description"><summary>资料说明 / 指标口径</summary><p className="detail-description">{selectedCard.description}</p></details>}
@@ -2382,15 +2412,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </>}
 
         {editingCard && <section className="editor" aria-label="卡片编辑">
-        <div className="section-title"><div><p className="eyebrow">业务对象</p><h2>{draft.title || '新卡片'}</h2></div><div className="edit-actions"><button className="button" disabled={busy} onClick={discardEdits} type="button">放弃未保存修改</button><button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">保存卡片</button></div></div>
+        {cardAssignmentOnly ? <>
+          <p className="note">为「{draft.title}」设置默认负责人。仅保存卡片，不会启动任务或授予权限。</p>
+          <label>负责 Agent<select data-card-editor-focus disabled={busy} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">选择已启用的负责人</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select></label>
+          {!availableAgents.length && <p className="note">没有可用的负责人。请先在 Agent 设置中配置项目成员或全局成员。</p>}
+          <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !availableAgents.some((agent) => agent.id === draft.responsibleAgentId)} onClick={saveCard} type="button">保存负责人并返回交办</button><button className="button" disabled={busy} onClick={() => cardDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
+        </> : <>
+
           {activeTab === 'todo' && goal.trim() && !selectedCard && <p className="note">交办目标草稿已保留；保存卡片后可继续选择负责人并保存交办。</p>}
         <div className="form-grid">
-          <label>卡片标题<input disabled={busy} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：抖音账号内容增长" /></label>
+          <label className="card-title-field">卡片标题<input data-card-editor-focus disabled={busy} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：整理下一版发布说明" /></label>
           <label>归属项目<input disabled={busy} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
-          <label>卡片分组<input disabled={busy} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
           <label>负责 Agent<select disabled={busy} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">暂不指定</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select><small>只列出已启用的本项目 Agent 和全局 Agent。</small></label>
-          <label className="wide-field">资料说明 / 指标口径<textarea disabled={busy} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label>
+          <details className="editor-fold wide-field card-extra-fields"><summary>更多资料（分组与说明）</summary>
+          <label>卡片分组<input disabled={busy} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
+          <label className="wide-field">资料说明 / 指标口径<textarea disabled={busy} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>
         </div>
+        <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">保存卡片</button><button className="button" disabled={busy} onClick={() => cardDirty || metricDirty || agentEditDirty || agentDraftDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
 
         <details className="editor-fold" open={metricOpen} onToggle={(event) => setMetricOpen(event.currentTarget.open)}>
         <summary>指标编辑与记录 <span>{selectedCard?.metrics.length ?? 0} 项</span></summary>
@@ -2436,6 +2474,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {selectedCard && cardDirty && <p className="note">卡片有未保存改动；保存后才能写指标或创建交办快照。</p>}
         </details>
 
+        </>}
+        {cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改"><p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p><div className="card-edit-actions"><button className="button" type="button" onClick={() => { setCardCancelConfirm(false); detailRef.current?.querySelector('[data-card-editor-focus]')?.focus(); }}>继续编辑</button><button className="button" type="button" onClick={discardEdits}>放弃未保存修改</button></div></div>}
       </section>}
       {!needsFullWorkspace && (selectedCard || selectedHandoffs.length > 0) && activeTab !== 'overview' && <section className="handoff-box detail-handoff-box" aria-label="交办执行历史">
           <div className="section-title"><div><p className="eyebrow">交办记录</p><h3>{selectedCard ? '交办与执行历史' : '普通问题回答历史'}</h3></div><span className="status-pill">按执行路径校验</span></div>
@@ -2468,7 +2508,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   proposal={osActionProposalFor(item)} handoffs={relatedHandoffs} onViewHandoff={viewOverviewHandoff}
                   executionLabel={executionStatus(item.execution?.status ?? 'pending', item)} formatDate={formatDate} />
               </>;
+              const executionPhase = item.execution?.status ?? 'pending';
+              const reviewLabels = { pending_review: '待独立复核', pending_user: '待你决定', accepted: '已记录接受', rejected: '已记录驳回' };
+              const reviewHistory = (workspace.reviewRequests ?? []).filter((request) => request.handoffId === item.id);
+              const currentReview = reviewHistory.find((request) => request.resultBinding !== 'stale');
+              const reviewSummary = currentReview ? (reviewLabels[currentReview.status] ?? '验收状态待核对')
+                : reviewHistory.length ? '旧验收不适用于当前成果' : '没有显示验收记录';
+              const taskNext = executionPhase === 'completed' ? '查看成果和验收'
+                : executionPhase === 'failed' || executionPhase === 'interrupted' ? '查看排查详情及可用操作'
+                : isUnstartedHandoffExecution(item) ? '查看启动条件'
+                : '跟踪最近状态';
               return <div className="handoff-snapshot">
+              <div className="task-current-summary" aria-label="当前任务状态">
+                <p><b>执行状态：</b>{executionStatus(executionPhase, item)}</p>
+                {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
+                <p><b>下一步：</b>{taskNext}</p>
+              </div>
               <p><b>{item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>
               {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
               {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}

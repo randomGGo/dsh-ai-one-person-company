@@ -23,6 +23,14 @@ describe('direct query composer entry', () => {
     expect(query).toContain('另建 Native 查询任务');
   });
 
+  it('shows selected-card context and preserves a separate card-change action', () => {
+    const html = renderToStaticMarkup(createElement(HandoffComposer, { ...props, fixedCard: true }));
+    expect(html).toContain('业务卡片：');
+    expect(html).toContain('更换卡片');
+    expect(html).not.toContain('关联业务卡片');
+    expect(html).toContain('保存交办');
+  });
+
   it('offers a question-only query with an explicitly selected enabled global agent and no card', () => {
     const question = renderToStaticMarkup(createElement(HandoffComposer, {
       ...props,
