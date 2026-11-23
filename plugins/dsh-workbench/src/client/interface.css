@@ -192,7 +192,7 @@
 .workbench .detail-panel.wb-ui-surface .detail-facts small { color: #a4bac9; font-size: 12px; }
 .workbench .detail-panel.wb-ui-surface .detail-facts b { color: #e0edf5; font-size: 13px; line-height: 1.5; }
 .workbench .detail-panel.wb-ui-surface .detail-description { color: #b8cddc; font-size: 13px; line-height: 1.6; }
-.workbench .detail-panel.wb-ui-surface .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.workbench.command-workbench .detail-panel.wb-ui-surface .detail-actions { display: flex; flex-wrap: wrap; gap: var(--wb-space-group); margin: 0; }
 .workbench .detail-panel.wb-ui-surface .detail-actions .card-delete-action { color: #f0b4ad; border-color: #664947; background: transparent; }
 .workbench .detail-panel.wb-ui-surface .detail-actions .card-delete-action:hover:not(:disabled) { border-color: #c27d75; background: #342427; }
 .workbench .detail-panel.wb-ui-surface :is(.editor-fold, .card-detail-fold, .handoff-row) { border-color: #304b60; border-radius: 9px; background: #132633; }
@@ -507,7 +507,8 @@
   --wb-space-component: 12px;
   --wb-space-section: 16px;
   --wb-space-panel: clamp(16px, 1.5vw, 20px);
-  padding: 12px clamp(16px, 2vw, 24px) 16px;
+  --wb-space-gutter: clamp(16px, 2vw, 24px);
+  padding: var(--wb-space-component) var(--wb-space-gutter) var(--wb-space-section);
   background: #101721;
   color: var(--wb-command-text);
 }
@@ -529,8 +530,8 @@
   min-height: 48px;
   column-gap: clamp(14px, 2.5vw, 40px);
   row-gap: 6px;
-  margin-bottom: 12px;
-  padding: 2px 2px 9px;
+  margin-block-end: var(--wb-space-component);
+  padding: 2px 2px var(--wb-space-group);
   border-bottom: 1px solid var(--wb-command-line);
 }
 .workbench.command-workbench .workbench-command-header .workbench-brand {
@@ -745,7 +746,7 @@
 .workbench .overview-command-deck > .overview-view > .overview-card-list.graph-overview {
   box-sizing: border-box;
   padding: var(--wb-space-panel, 16px);
-  gap: var(--wb-space-section, 16px);
+  gap: var(--wb-space-component, 12px);
 }
 .workbench .overview-card-list > :is(.overview-card-origin, .overview-card-heading, .business-card-grid, .overview-card-groups, .workspace-empty) {
   width: 100%;
@@ -760,7 +761,7 @@
 .workbench .overview-card-list .overview-card-origin > span > span { padding-inline: 3px; }
 .workbench .overview-command-deck .overview-card-list .overview-card-heading {
   display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-start; gap: 10px 24px;
-  padding-bottom: 12px; border-bottom: 1px solid #354458;
+  padding-bottom: var(--wb-space-group, 8px); border-bottom: 1px solid #354458;
 }
 .workbench .overview-card-list .overview-card-title-block { min-width: 0; }
 .workbench .overview-command-deck .overview-card-list .overview-card-title-block h2 {
@@ -792,7 +793,7 @@
 .workbench.command-workbench :is(.form-grid, .agent-management-form) > label { gap: 6px; }
 .workbench.command-workbench .handoff-composer > :is(.note, .validation) { margin-block: 0; }
 .workbench.command-workbench .todo-page.wb-ui-surface > .workspace-page-heading {
-  margin-block-end: var(--wb-space-component);
+  margin-block-end: var(--wb-space-group);
   padding-block-end: var(--wb-space-group);
 }
 @media (max-height: 620px) {
@@ -873,6 +874,7 @@
 .workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-title small { font-size: 13px; color: var(--wb-command-muted); }
 .workbench.command-workbench .detail-panel.wb-ui-surface { background: var(--wb-command-surface); border-color: var(--wb-quiet-line); }
 .workbench.command-workbench .detail-panel.wb-ui-surface .detail-head { border-color: var(--wb-command-line); }
+.workbench.command-workbench .detail-panel.wb-ui-surface:not(:has(.todo-sticky-detail-head)) .detail-head { margin-block-end: 0; }
 .workbench.command-workbench .detail-panel.wb-ui-surface .detail-head h2 { font-size: 22px; }
 .workbench.command-workbench .detail-panel.wb-ui-surface .handoff-row {
   border-color: var(--wb-quiet-line); background: var(--wb-command-surface);
@@ -968,6 +970,11 @@
   color: var(--wb-command-muted); font-size: 13px;
 }
 .workbench.command-workbench .overview-view .workspace-card-result { font-size: 13px; }
+.workbench.command-workbench .todo-task-route .detail-panel .execution-error {
+  margin-block-start: var(--wb-space-group);
+  padding: var(--wb-space-component);
+}
+.workbench.command-workbench .todo-task-route .detail-panel .execution-error h4 { margin-block: 0 var(--wb-space-group); }
 .workbench.command-workbench .todo-task-route .detail-head > div { min-inline-size: 0; }
 .workbench.command-workbench .todo-task-route .detail-head .todo-task-heading {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;

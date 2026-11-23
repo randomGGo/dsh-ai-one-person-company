@@ -48,6 +48,16 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 
 
 .workbench .agent-management .agent-management-editor { inline-size: min(100%, 900px); box-sizing: border-box; }
+.workbench .agent-management .agent-management-editor .agent-management-form {
+  grid-template-columns: repeat(2, minmax(0, 360px));
+  gap: var(--wb-space-component, 12px);
+}
+@media (max-width: 620px) {
+  .workbench .agent-management .agent-management-editor .agent-management-form {
+    grid-template-columns: minmax(0, 360px);
+  }
+  .workbench .agent-management .agent-management-editor .agent-management-form > * { grid-column: 1; }
+}
 .workbench .agent-management .agent-management-form .agent-desktop-draft-actions {
   display: flex;
   flex-wrap: wrap;
@@ -84,7 +94,7 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   align-items: center;
   justify-content: flex-start;
   gap: 8px 16px;
-  padding-block: 8px 12px;
+  padding-block: 4px var(--wb-space-group, 8px);
   border-block-end: 1px solid var(--agent-desk-line);
 }
 .workbench .agent-management .agent-desktop-heading > div { flex: 1 1 380px; min-inline-size: 0; }

@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 
 const client = new URL('../src/client/', import.meta.url);
-const css = ['workbench.css', 'interface.css'].map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
+const css = ['workbench.css', 'interface.css', 'release-center.css', 'desktop-settings.css'].map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
 
 async function centered(page, selector, limit = 1216) {
   const panel = page.locator(selector);
@@ -286,6 +286,7 @@ it('exposes the one card delete action without a menu and keeps cancellation non
     import { createFixtureAdapter } from '../preview/fixture.mjs';
     const adapter = createFixtureAdapter();
     window.deleteWrites = [];
+    adapter.getUpdateState = async () => ({ operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1' });
     if (window.allowFixtureDelete) adapter.deleteCard = async id => {
       window.deleteWrites.push(id);
       throw new Error('Delete writes forbidden in this test');
@@ -315,6 +316,11 @@ it('exposes the one card delete action without a menu and keeps cancellation non
       expect(await detail.getByText('更多操作', { exact: true }).count()).toBe(0);
       if (allowed) {
         expect(await deleteButton.count()).toBe(1);
+        expect(await detail.locator('.detail-actions').evaluate(el => {
+          const before = el.previousElementSibling.getBoundingClientRect();
+          const here = el.getBoundingClientRect();
+          return here.top - before.bottom;
+        })).toBeLessThanOrEqual(16);
         expect(await deleteButton.evaluate(el => {
           const action = el.getBoundingClientRect();
           const panel = el.closest('aside').getBoundingClientRect();
@@ -339,6 +345,28 @@ it('exposes the one card delete action without a menu and keeps cancellation non
         await nav.getByRole('button', { name: label }).click();
         await centered(page, selector);
       }
+      const settingsNav = page.getByRole('navigation', { name: '工作台设置页面' });
+      for (const label of [/协作档案/, /版本与更新/, /任务调度/, /任务快照/]) {
+        const tab = settingsNav.getByRole('button', { name: label });
+        await tab.click();
+        const axis = await page.locator('.desktop-settings-panel:not([hidden])').evaluate(el => {
+          const r = el.getBoundingClientRect(), n = el.closest('.desktop-settings').querySelector('.ai-workspace-sections');
+          return [r.x - n.getBoundingClientRect().x, r.width - n.clientWidth, el.scrollWidth - el.clientWidth];
+        });
+        expect(axis).toEqual([0, 0, 0]);
+      }
+      await settingsNav.getByRole('button', { name: /版本与更新/ }).click();
+      const releaseAxes = await page.locator('.release-center').evaluate(el => {
+        const model = sel => el.querySelector(sel)?.getBoundingClientRect();
+        const whole = el.getBoundingClientRect(), guide = model('.release-update > .release-guides > details');
+        const check = model('.release-check-primary .button'), notice = model('.release-notice');
+        return { guideDifference: guide && Math.abs(guide.width - whole.width),
+          ordered: check && check.bottom < notice.top,
+          checkWidth: check?.width };
+      });
+      expect(releaseAxes.guideDifference).toBeLessThanOrEqual(2);
+      expect(releaseAxes.ordered).toBe(true);
+      expect(releaseAxes.checkWidth).toBeLessThan(220);
       await page.close();
     }
   } finally {

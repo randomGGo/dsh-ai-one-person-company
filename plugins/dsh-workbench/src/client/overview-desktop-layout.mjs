@@ -87,7 +87,7 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-deck > .overview-view > .overview-project-list.graph-overview {
   box-sizing: border-box;
   padding: var(--wb-space-panel, 16px);
-  gap: var(--wb-space-section, 16px);
+  gap: var(--wb-space-component, 12px);
 }
 .workbench .overview-command-deck .overview-card-heading { flex-wrap: wrap; gap: 8px; }
 .workbench .overview-command-deck .overview-card-heading h2 { font-size: 16px; color: var(--overview-copy); }

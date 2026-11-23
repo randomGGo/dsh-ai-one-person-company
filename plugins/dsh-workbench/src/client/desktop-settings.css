@@ -1,15 +1,14 @@
 /* Desktop Workbench Settings only: keep canvas dimensions and shared tokens untouched. */
 .workbench .desktop-settings.wb-ui-surface { --settings-rule: var(--wb-command-line, #353d46); --settings-muted: var(--wb-command-muted, #b6bdc5); --settings-accent: var(--wb-command-accent, #a2d2bc); }
-.workbench .desktop-settings .desktop-settings-heading { margin: 0 0 12px; }
+.workbench .desktop-settings .desktop-settings-heading { margin: 0 0 var(--wb-space-group, 8px); }
 .workbench .desktop-settings .desktop-settings-heading h2 { margin: 0; line-height: 1.3; }
 .workbench .desktop-settings .desktop-settings-heading p { margin: 4px 0 0; color: var(--settings-muted); font-size: 13px; }
-.workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { gap: 4px 8px; margin: 0 0 var(--wb-space-section, 16px); padding-block: 0; border-bottom: 1px solid var(--settings-rule); }
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { gap: 4px 8px; margin: 0 0 var(--wb-space-component, 12px); padding-block: 0; border-bottom: 0; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section { position: relative; flex: 0 1 auto; min-width: min(100%, 112px); min-height: 45px; padding: 5px 10px 7px; border: 0; border-block-end: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; box-shadow: none; color: #c3d2df; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section:hover:not(.is-current) { color: #e0e9f1; background: var(--wb-command-raised, #20262d); }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section.is-current { border-block-end-color: var(--settings-accent); background: var(--wb-active-surface, #283a34); color: #daf1e5; box-shadow: none; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section > :is(span, small):last-child { color: var(--settings-muted); }
-.workbench .desktop-settings .desktop-settings-panel { max-inline-size: 58rem; min-inline-size: 0; }
-.workbench .desktop-settings .desktop-settings-panel.is-wide { max-inline-size: 82rem; }
+.workbench .desktop-settings .desktop-settings-panel { min-inline-size: 0; }
 .workbench .desktop-settings .desktop-settings-panel[hidden] { display: none; }
 .workbench .desktop-settings .desktop-settings-panel :is(.workspace-page, .mobile-sharing-preview, .release-center) { min-inline-size: 0; }
 .workbench .desktop-settings .desktop-settings-panel .workspace-page-heading { margin: 0 0 var(--wb-space-component, 12px); padding: 0; border-bottom: 0; }
@@ -37,4 +36,21 @@
 .workbench .desktop-settings.workspace-page.wb-ui-surface { min-block-size: 0; overflow: hidden; }
 .workbench .desktop-settings .desktop-settings-heading,
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { flex: 0 0 auto; }
-.workbench .desktop-settings .desktop-settings-content { flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.workbench .desktop-settings .desktop-settings-content { flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; overflow-y: auto; scrollbar-gutter: stable; container: settings-content / inline-size; }
+/* Include the content scrollbar gutter in the fixed rail's alignment axis. */
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { overflow-y: hidden; scrollbar-gutter: stable; padding-block: 3px 0; }
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-sections::after { content: ""; flex: 0 0 100%; border-block-end: 1px solid var(--settings-rule); }
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-section:focus-visible { outline-offset: -3px; }
+.workbench .desktop-settings .release-center { gap: var(--wb-space-component, 12px); }
+.workbench .desktop-settings .release-center-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--wb-space-group, 8px) var(--wb-space-section, 16px); }
+.workbench .desktop-settings .release-version-actions { display: contents; }
+.workbench .desktop-settings .release-version { grid-column: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--wb-space-component, 12px); }
+.workbench .desktop-settings .release-check-primary { grid-column: 2; grid-row: 1 / span 2; max-inline-size: 27ch; }
+.workbench .desktop-settings .release-update-heading { align-items: start; flex-wrap: wrap; }
+.workbench .desktop-settings .release-update > .release-guides { grid-template-columns: minmax(0, 1fr); margin-block-start: var(--wb-space-group, 8px); }
+.workbench .desktop-settings .release-center p { max-inline-size: 72ch; }
+.workbench .desktop-settings .release-update > .release-guides ol { max-inline-size: 76ch; }
+@container settings-content (max-width: 720px) {
+  .workbench .desktop-settings .release-center-heading { grid-template-columns: minmax(0, 1fr); }
+  .workbench .desktop-settings .release-check-primary { grid-area: auto; }
+}
