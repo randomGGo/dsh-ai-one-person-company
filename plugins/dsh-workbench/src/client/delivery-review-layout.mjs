@@ -29,6 +29,8 @@ export const deliveryReviewLayout = `
   padding: 3px 6px;
 }
 .workbench .delivery-review .delivery-review-summary > :not(:first-child):not(.delivery-review-state) { grid-column: 1/-1; justify-self: start; }
+.workbench .delivery-review .delivery-review-summary > p { margin-block: 2px; }
+.workbench .delivery-review .workflow-delivery-next { margin-block: 4px 0; }
 .workbench .delivery-review :is(h5,h6) { margin: 0; color: #e7f0f6; font-size: 13px; }
 .workbench .delivery-review :is(.delivery-review-evidence,.delivery-review-decision) > h6 { margin-block-end: 6px; }
 .workbench .delivery-review :is(.delivery-review-evidence,.delivery-review-decision) summary { cursor: pointer; padding-block: 4px; }

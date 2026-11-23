@@ -372,13 +372,12 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       <span className="delivery-review-state">{reviewState}</span>
       <p><b>当前轮次</b> · {!step.result ? `第 ${step.attempt} 轮 · 尚无已提交结果`
         : artifactAttempt ? `第 ${artifactAttempt.attempt} 轮 · 结果指纹已登记` : `第 ${step.attempt} 轮 · 当前结果指纹待核对`}</p>
-      {reviewed && <p><b>{review?.reviewTask ? '独立审核结论' : '审核结论'}</b> · {statusText(review.decision)}{review.note ? ` · ${review.note}` : ''}</p>}
-      <p className="note">本页只显示当前轮的审核与终验。此前轮次在“派发与返工历史”中只读查看，不会改变当前轮的验收状态。</p>
-      {step.result ? <>
-      <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>
-      </> : <p>本轮尚未提交成果。</p>}
+      {reviewed && <p><b>{review?.reviewTask ? '独立审核结论' : '审核结论'}</b> · {statusText(review.decision)}</p>}
       {reviewed && !accepted && onAccept && <button className="button" type="button"
         aria-controls={deliveryAcceptanceId(step.id)} onClick={openAcceptance}>前往终验确认</button>}
+      {step.result ? <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>
+        : <p>本轮尚未提交成果。</p>}
+      <p className="note">本页只显示当前轮的审核与终验。此前轮次在“派发与返工历史”中只读查看，不会改变当前轮的验收状态。</p>
     </header>
     <section className="delivery-review-evidence" aria-label="核对本轮证据">
       <h6>第 {step.attempt} 轮 · 证据与审核</h6>

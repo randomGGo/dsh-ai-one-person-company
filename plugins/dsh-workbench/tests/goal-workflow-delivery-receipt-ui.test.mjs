@@ -232,8 +232,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         const task = { id: 'fixture-task', requestId: 'fixture-request', goal: '合成交付任务', cardId: card.id, agentId: agent.id,
           createdAt: '2026-11-20T00:00:00.000Z', execution: { status: acceptanceScenario ? 'completed' : 'pending' },
           snapshot: { version: 1, card, agent } };
-        const review = { decision: 'accept', reviewedAt: '2026-11-20T00:00:00.000Z', checks: [] };
-        const result = { summary: '合成交付结果' };
+        const review = { decision: 'accept', reviewedAt: '2026-11-20T00:00:00.000Z', checks: [],
+          note: '本轮合成核对说明。'.repeat(24) };
+        const result = { summary: '合成交付结果。'.repeat(24) };
         const attempt = { attempt: 3, resultDigest: 'a'.repeat(64), result, review };
         const firstResult = '1'.repeat(64);
         const reportDigest = 'b'.repeat(64);
@@ -478,6 +479,17 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
     })).toBe(true);
     const acceptanceJump = narrowDetail.getByRole('button', { name: '前往终验确认', exact: true });
+    const narrowSummary = narrowDelivery.locator('.delivery-review-summary');
+    expect(await narrowSummary.getByText(/本轮合成核对说明/).count()).toBe(0);
+    expect(await narrowSummary.getByText(/审核结论.*验收通过/).count()).toBe(1);
+    expect(await acceptanceJump.evaluate(button => button.getBoundingClientRect().bottom
+      - button.closest('header').getBoundingClientRect().top)).toBeLessThanOrEqual(224);
+    expect(await acceptanceJump.evaluate(button => button.nextElementSibling.textContent.startsWith('交付结果'))).toBe(true);
+    const narrowEvidence = narrowDelivery.getByRole('region', { name: '核对本轮证据' });
+    await narrowEvidence.getByText(/^本轮审核 ·/).press('Enter');
+    const reviewExplanation = narrowEvidence.getByText(/本轮合成核对说明/);
+    await reviewExplanation.waitFor();
+    expect(await reviewExplanation.count()).toBe(1);
     await acceptanceJump.press('Enter');
     await expectFocusInView(narrowDetail.getByText('确认接受本轮交付', { exact: true }));
     const narrowNote = narrowDelivery.getByRole('textbox', { name: '交付小结（可选）' });
