@@ -18,7 +18,7 @@ import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentManagementDraftDirty } from './agent-management.mjs';
-import { canInspectTaskContinuation, describeTodoActivity, DEV_ACCEPTANCE_TAB, pendingWorkflowDecisions, readOverviewView, saveOverviewView, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { canInspectTaskContinuation, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -2398,9 +2398,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTaskReview = (workspace.reviewRequests ?? []).find((request) => request.handoffId === selectedTask?.id && request.resultBinding !== 'stale');
   const selectedTaskDecision = selectedTask && pendingWorkflowDecisions(workspace.workflowDecisions ?? [])
     .find((decision) => workflowDecisionAppliesToTask(decision, selectedTask));
-  const selectedTaskDeliveries = (workspace.pendingDeliveryAcceptances ?? []).filter((item) => item.handoffId === selectedTask?.id);
+  const workflowProgressFor = (handoff) => {
+    const deliveries = (workspace.pendingDeliveryAcceptances ?? []).filter((delivery) => delivery.handoffId === handoff.id);
+    const workflowRoot = deliveries.length > 0 || completedWorkflowIds.has(handoff.id);
+    const activity = isIdleWorkflowRoot(handoff, workflowRoot) ? describeTodoActivity(handoff, { deliveries, completedWorkflowIds }) : null;
+    return { deliveries, activity };
+  };
+  const selectedWorkflow = selectedTask ? workflowProgressFor(selectedTask) : null;
+  const archivedWorkflow = archivedTodoDetail ? workflowProgressFor(archivedHandoff) : null;
+  const selectedTaskStatus = selectedTask && (selectedWorkflow.activity?.label ?? executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask));
   const selectedTaskActivity = selectedTask ? describeTodoActivity(selectedTask, { decision: selectedTaskDecision, review: selectedTaskReview,
-    deliveries: selectedTaskDeliveries, completedWorkflowIds }) : null;
+    deliveries: selectedWorkflow.deliveries, completedWorkflowIds }) : null;
   const selectedTaskHandler = selectedTaskActivity?.responsible;
   const currentTaskHistory = todoTaskHeading
     ? [...visibleHistory].sort((left, right) => Number(right.id === selectedHandoffId) - Number(left.id === selectedHandoffId))
@@ -2699,13 +2707,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>
         </div>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
-          <p role="status"><b>{executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask)}</b>
-            {selectedTaskActivity?.label && selectedTaskActivity.label !== executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask) && <> · {selectedTaskActivity.label}</>}
+          <p role="status"><b>{selectedTaskStatus}</b>
+            {selectedTaskActivity?.label && selectedTaskActivity.label !== selectedTaskStatus && <> · {selectedTaskActivity.label}</>}
             {selectedTaskHandler && <> · 下一步由 {selectedTaskHandler === 'Host' ? '系统' : selectedTaskHandler} 处理</>}
           </p>
           {selectedTaskPaused && <p>{selectedTaskPauseText} {selectedTaskActivity?.next}</p>}
           {!selectedTaskPaused && selectedTaskActivity?.next && <p>{selectedTaskActivity.next}</p>}
-          {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={focusTaskWorkflow}>{selectedTaskDeliveries.length ? '核对交付与终验' : selectedTask.execution?.status === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
+          {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={focusTaskWorkflow}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : !selectedWorkflow.activity && selectedTask.execution?.status === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
         </section>}
         {selectedCard && !editingCard && <CardContext className="task-card-context">
           {todoTaskHeading && <summary>业务卡片上下文：{selectedCard.title} · 负责人与资料</summary>}
@@ -2806,12 +2814,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </section>}
       {!needsFullWorkspace && (selectedCard || selectedHandoffs.length > 0) && activeTab !== 'overview' && <section className="handoff-box detail-handoff-box" aria-label="交办执行历史">
           {!todoTaskHeading && <div className="section-title"><h3>{selectedCard ? '交办与执行历史' : '普通问题回答历史'}</h3></div>}
-          <div className="handoff-list">{currentTaskHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : currentTaskHistory.map((item) => <details className="handoff-row" key={item.id}
+          <div className="handoff-list">{currentTaskHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : currentTaskHistory.map((item) => {
+            const { activity: workflowProgress, deliveries: pendingDeliveries } = workflowProgressFor(item);
+            const executionPhase = item.execution?.status ?? 'pending';
+            const taskStatus = workflowProgress?.label ?? executionStatus(executionPhase, item);
+            return <details className="handoff-row" key={item.id}
             onFocus={() => setFocusedHistoryId(item.id)}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryId(old => old === item.id ? null : old); }}
             onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) openHistoryBody(item); }}
             ref={(node) => { if (node) handoffRefs.current.set(item.id, node); else handoffRefs.current.delete(item.id); }}>
-            <summary><b>{item.goal}</b><span>{item.snapshot?.agent?.name} · {formatDate(item.createdAt)}</span><span className="status-pill">{executionStatus(item.execution?.status ?? 'pending', item)}</span></summary>
+            <summary><b>{item.goal}</b><span>{item.snapshot?.agent?.name} · {formatDate(item.createdAt)}</span><span className="status-pill">{taskStatus}</span></summary>
             {openedHandoffDetailIds.has(item.id) && (Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string'
               ? <button className="button" type="button" disabled={busy} onClick={() => openHistoryBody(item)}>{busy ? '正在读取详情…' : '读取任务详情'}</button>
               : (() => {
@@ -2831,32 +2843,30 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   permissions={isTask ? workspace.executionPermissionRequests : []}
                   reviews={isTask ? workspace.reviewRequests : []} decisions={workspace.workflowDecisions}
                   proposal={osActionProposalFor(item)} handoffs={relatedHandoffs} onViewHandoff={viewOverviewHandoff}
-                  executionLabel={executionStatus(item.execution?.status ?? 'pending', item)} formatDate={formatDate} />
+                  executionLabel={taskStatus} workflowProgress={workflowProgress} formatDate={formatDate} />
               </>;
-              const executionPhase = item.execution?.status ?? 'pending';
               const reviewLabels = { pending_review: '待独立复核', pending_user: '待你决定', accepted: '已记录接受', rejected: '已记录驳回' };
               const reviewHistory = (workspace.reviewRequests ?? []).filter((request) => request.handoffId === item.id);
               const currentReview = reviewHistory.find((request) => request.resultBinding !== 'stale');
-              const pendingDeliveries = (workspace.pendingDeliveryAcceptances ?? []).filter((delivery) => delivery.handoffId === item.id);
               const reviewSummary = pendingDeliveries.length ? `待你终验（${pendingDeliveries.length} 项）`
-                : currentReview ? (reviewLabels[currentReview.status] ?? '验收状态待核对')
+                : workflowProgress ? '见工作流交付详情' : currentReview ? (reviewLabels[currentReview.status] ?? '验收状态待核对')
                 : reviewHistory.length ? '旧验收不适用于当前成果' : '没有显示验收记录';
-              const taskNext = executionPhase === 'completed' ? '查看成果和验收'
+              const taskNext = workflowProgress?.next ?? (executionPhase === 'completed' ? '查看成果和验收'
                 : executionPhase === 'failed' ? '查看失败原因和已保存结果'
                   : executionPhase === 'interrupted' ? '只读核对原会话和已保存结果'
                     : executionPhase === 'queued_paused' ? '核对暂停原因及撤回条件'
                       : isUnstartedHandoffExecution(item) ? '查看启动条件和授权'
-                        : '跟踪最近状态';
+                        : '跟踪最近状态');
               return <div className="handoff-snapshot">
               <div className="task-current-summary" aria-label="当前任务状态">
-                <p><b>执行状态：</b>{executionStatus(executionPhase, item)}</p>
+                <p><b>{workflowProgress ? '工作流状态：' : '执行状态：'}</b>{taskStatus}</p>
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
                 <p><b>下一步：</b>{taskNext}</p>
               </div>
               <TaskFailureSummary handoff={item} />
               <p><b>{item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>
               {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
-              {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
+              {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{!workflowProgress && isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
               {item.snapshot.card ? <><p><b>卡片：</b>{item.snapshot.card.title} · {item.snapshot.card.projectName || '未归属项目'}</p>
                 <p><b>资料说明：</b>{item.snapshot.card.description || '无'}</p></>
                 : <p><b>范围：</b>无卡普通问题；仅问题文本与冻结岗位配置，不读取业务卡片、指标或档案。</p>}
@@ -2928,7 +2938,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   busy={busy || preview} onSubmit={(question) => createQueryFollowup(item, question)} />;
               })()}
               {item.snapshot?.purpose === 'query' ? <p className="execution-isolation-note">{item.snapshot.card ? '直接回答只使用这张卡片的冻结说明与指标，以及下方另行明确授权的档案片段；' : '无卡查询只使用本问题及冻结岗位配置，不读卡片、指标或档案；'}不会写入指标、派发子任务或调用业务工具。撤回授权只阻止后续请求，不会撤销已发生的动作。</p>
-                : <ExecutionPermissionPanel handoff={item} requests={workspace.executionPermissionRequests ?? []} preflight={executionPreflights[item.id] ?? null} busy={busy} formatDate={formatDate}
+                : <ExecutionPermissionPanel handoff={item} allowNewPermissions={!workflowProgress} requests={workspace.executionPermissionRequests ?? []} preflight={executionPreflights[item.id] ?? null} busy={busy} formatDate={formatDate}
                   onSubmit={createExecutionPermissionRequest} onChooseRoot={chooseExecutionProjectRoot} onPreviewApproval={previewExecutionPermissionApproval} onApprove={approveExecutionPermissionRequest}
                   onRevoke={revokeExecutionPermissionGrant} onRefreshRequest={refreshExecutionPermissionRequest} onDraftDirtyChange={(dirty) => updateExecutionPermissionDraftDirty(item.id, dirty)} />}
               {<OsActionProposalPanel adapter={adapter} handoff={item} proposals={workspace.osActionProposals ?? []}
@@ -2937,13 +2947,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onStart={(handoffId) => executeHandoff(handoffId, '已启动Owner批准的独立本机动作')}
                 onRevoke={revokeOsActionProposal} />}
               {!osActionProposalFor(item) && typeof adapter.getNativeTextAuthorization === 'function' && <NativeTextAuthorizationPanel
-                adapter={adapter} handoff={item} authorization={nativeAuthorization}
+                adapter={adapter} handoff={item} authorization={nativeAuthorization} allowNewAuthorization={!workflowProgress}
                 busy={busy} formatDate={formatDate} onUpdated={(authorization) => setWorkspace((old) => ({ ...old,
                   nativeTextAuthorizations: (old.nativeTextAuthorizations ?? []).filter((value) => value.handoffId !== item.id).concat(authorization ? [authorization] : []) }))}
                 onIssuedAndAnswer={item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'
                   ? () => executeHandoff(item.id, '直接回答请求已启动') : undefined}
                 canIssueAndAnswer={workspace.nativeTextExecutionReadiness?.ready === true} />}
-              {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item}
+              {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item} allowConfiguration={!workflowProgress}
                 authorization={nativeAuthorization} refreshVersion={choiceRefreshVersion}
                 busy={busy} formatDate={formatDate} onChoiceUpdated={(handoffId, mode) => setManagedSessionChoices((old) => {
                   const previous = old[handoffId];
@@ -2957,20 +2967,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
                 busy={busy} onRefresh={() => refreshHandoff(item.id)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
-              {item.snapshot?.purpose !== 'query' && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onDecide={decideReviewRequest} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)} />}
+              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onDecide={decideReviewRequest} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)} />}
               {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
                 adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
-              {item.snapshot?.purpose !== 'query' && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
-              {isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id && authorization.status === 'active') ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id) ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
-              {startUnconfirmed && item.execution?.status === 'pending' && <div>
+              {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
+              {!workflowProgress && isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id && authorization.status === 'active') ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id) ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
+              {!workflowProgress && startUnconfirmed && item.execution?.status === 'pending' && <div>
                 <p role="status">启动结果待核对。请先读取当前任务状态。</p>
                 <button className="button" disabled={busy} type="button" onClick={() => checkNativeHandoffStart(item)}>核对启动状态</button>
               </div>}
-              {item.snapshot?.purpose !== 'query' && item.execution?.status === 'pending' && !preview && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item) && !osActionProposalFor(item)
+              {!workflowProgress && isTask && item.execution?.status === 'pending' && !preview && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item) && !osActionProposalFor(item)
                 && (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id && authorization.status === 'active')
                 && <button className="button button-primary" disabled={busy || startUnconfirmed || !nativeAuthorization?.provider || !nativeAuthorization?.model
                   || workspace.nativeTextExecutionReadiness?.ready !== true || !['new','reuse'].includes(managedSessionMode)} onClick={() => startNativeHandoff(item)} type="button">启动受控 DSH 任务</button>}
-              {['pending', 'queued'].includes(item.execution?.status) && <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>}
+              {!workflowProgress && ['pending', 'queued'].includes(item.execution?.status) && <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>}
               {item.execution?.status === 'queued_paused' && <div className="queue-actions">
                 <p className="execution-isolation-note">队列已暂停。可撤回未启动任务。</p>
                 <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>
@@ -2978,10 +2988,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && typeof adapter.refreshHandoff === 'function'
                 && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">只读刷新查询状态</button>}
               {['starting', 'running', 'interrupted'].includes(item.execution?.status) && adapter.sharedBridge !== true && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">{preview ? '预览不连接 DSH，不能刷新执行状态' : '只读追读既有 Session'}</button>}
-              <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>
+              {!workflowProgress && <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>}
             </div>;
             })())}
-          </details>)}
+          </details>;
+          })}
             {firstHiddenHistoryIndex >= 0 && <button className="button" type="button" onClick={loadMoreHandoffHistory}>
               加载更多交办记录（剩余 {selectedHandoffs.length - visibleHistory.length} 条）
             </button>}
@@ -2995,7 +3006,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     {archivedTodoDetail
       && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情">
       <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{archivedHandoff.goal}</h2></div><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
-      <p className="status-pill">{executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
+      <p className="status-pill">{archivedWorkflow?.activity?.label ?? executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
       <div className="handoff-snapshot">
         <p><b>原卡片：</b>{archivedHandoff.snapshot?.card?.title ?? '卡片已删除'} · {archivedHandoff.snapshot?.card?.projectName || '未归属项目'}</p>
         <p><b>冻结 Agent：</b>{archivedHandoff.snapshot?.agent?.name ?? '未知'}</p>

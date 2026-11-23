@@ -455,8 +455,14 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       return page;
     };
     const page = await openTask();
+    const progress = page.getByRole('region', { name: '当前任务进展' });
+    const taskSummary = page.locator('.task-current-summary:visible');
+    expect(await progress.getByRole('status').innerText()).toBe('待用户终验 · 下一步由 你 处理');
+    expect(await taskSummary.innerText()).toContain('打开交付详情核对并确认');
+    expect(await page.getByRole('button', { name: '取消未启动任务', exact: true }).count()).toBe(0);
     const diagnostics = page.getByLabel('任务排查');
     await diagnostics.locator('summary').first().click();
+    expect(await diagnostics.getByText('待启动', { exact: true }).count()).toBe(0);
     await diagnostics.getByText('各步骤的验收与返工轮次', { exact: true }).click();
     await diagnostics.getByText('核对交付 · 已验收 · 第 3 次执行', { exact: true }).waitFor();
     expect(await page.evaluate(() => window.fixture.reads)).toBe(1);
@@ -498,6 +504,12 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await page.evaluate(() => window.fixture.accepted)).toBeNull();
     await delivery.getByRole('button', { name: '接受此版本' }).click();
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
+    expect(await progress.getByRole('status').innerText()).toBe('工作流已完成');
+    expect(await taskSummary.innerText()).toContain('查看交付与终验回执');
+    expect(await page.locator('.handoff-row[open] > summary .status-pill').innerText()).toBe('工作流已完成');
+    expect(await page.getByText('查看启动条件和授权', { exact: true }).count()).toBe(0);
+    await progress.getByRole('button', { name: '查看交付与验收', exact: true }).click();
+    await page.locator('[aria-label="目标工作流"]:focus').getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor();
     await page.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
     const todo = page.getByRole('region', { name: '任务筛选结果' });
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();

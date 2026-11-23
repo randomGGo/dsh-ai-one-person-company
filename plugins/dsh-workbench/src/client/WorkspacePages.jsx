@@ -1374,9 +1374,9 @@ export function HandoffReviewPanel({
 </section>;
 }
 
-export function ExecutionPermissionPanel({ handoff, requests = [], busy, formatDate, preflight = null, onSubmit, onChooseRoot, onPreviewApproval, onApprove, onRevoke, onRefreshRequest, onDraftDirtyChange = () => {} }) {
-  const canRecord = isUnstartedHandoffExecution(handoff);
-  const canApprove = handoff.execution?.status === 'pending' && !handoff.execution.queue;
+export function ExecutionPermissionPanel({ handoff, allowNewPermissions = true, requests = [], busy, formatDate, preflight = null, onSubmit, onChooseRoot, onPreviewApproval, onApprove, onRevoke, onRefreshRequest, onDraftDirtyChange = () => {} }) {
+  const canRecord = allowNewPermissions && isUnstartedHandoffExecution(handoff);
+  const canApprove = allowNewPermissions && handoff.execution?.status === 'pending' && !handoff.execution.queue;
   const [tools, setTools] = useState([]);
   const [directories, setDirectories] = useState('');
   const [domains, setDomains] = useState('');

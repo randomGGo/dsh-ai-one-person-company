@@ -51,10 +51,14 @@ export function cardsForSearch(cards, agents, query = '') {
   });
 }
 
-function todoTaskStatus(handoff, completedWorkflowIds) {
+export function isIdleWorkflowRoot(handoff, isWorkflowRoot) {
   const execution = handoff.execution;
-  return execution?.status === 'pending' && completedWorkflowIds?.has(handoff.id)
-    && !execution.sessionId && !execution.requestId && !execution.promptIntentAt && !execution.queue ? 'completed' : execution?.status;
+  return isWorkflowRoot && execution?.status === 'pending'
+    && !execution.sessionId && !execution.requestId && !execution.promptIntentAt && !execution.queue;
+}
+
+function todoTaskStatus(handoff, completedWorkflowIds) {
+  return isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id)) ? 'completed' : handoff.execution?.status;
 }
 
 export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds) {
@@ -158,8 +162,8 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   if (deliveries.length) return describe(['待用户终验', '打开交付详情核对并确认', '你'],
     { reason: deliveries.length === 1 ? deliveries[0].stepTitle : `${deliveries.length} 个步骤待终验`,
       nextAction: { ...taskAction('查看待终验任务'), section: 'workflow', deliveries } });
-  if (execution.status === 'pending' && todoTaskStatus(handoff, completedWorkflowIds) === 'completed') {
-    return { ...context, label: '工作流已完成', displayStatus: 'completed' };
+  if (isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id))) {
+    return { ...context, label: '工作流已完成', next: '查看交付与终验回执', displayStatus: 'completed' };
   }
   if (!proposal && permission?.status === 'recorded_unverified' && !permission.grant && execution.status === 'pending' && !execution.queue) {
     return describe(['待核对执行权限', '查看已记录的范围，再决定是否批准', '你'], { nextAction: taskAction('查看权限范围') });

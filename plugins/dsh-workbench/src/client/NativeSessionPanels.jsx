@@ -43,7 +43,7 @@ function sameNativeSelection(settings, workspaceId, permissionPreset) {
   return (settings?.workspaceId ?? '') === workspaceId && (settings?.permissionPreset ?? '') === permissionPreset;
 }
 
-function ManagedSessionChoice({ adapter, handoff, authorization, busy = false, refreshVersion = 0, formatDate = (value) => new Date(value).toLocaleString(), onChoiceUpdated = () => {} }) {
+function ManagedSessionChoice({ adapter, handoff, authorization, allowConfiguration = true, busy = false, refreshVersion = 0, formatDate = (value) => new Date(value).toLocaleString(), onChoiceUpdated = () => {} }) {
   const [candidates, setCandidates] = useState(null);
   const [candidateReadFailed, setCandidateReadFailed] = useState(false);
   const [choice, setChoice] = useState(null);
@@ -107,7 +107,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, busy = false, r
       const confirmedDraft = !expectedSettings || sameNativeSelection(expectedSettings, workspaceId, permissionPreset);
       choiceUpdated.current(handoff.id, confirmedDraft ? current?.mode ?? 'unselected' : 'unselected');
       if (current?.selection?.status === 'reserved') setSessionId(current.selection.sourceSessionId);
-      if (!expectedSettings && !current?.manualFileSession && handoff?.execution?.status === 'pending' && authorization?.status === 'active') {
+      if (allowConfiguration && !expectedSettings && !current?.manualFileSession && handoff?.execution?.status === 'pending' && authorization?.status === 'active') {
         void readCandidates();
       }
       return true;
@@ -128,7 +128,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, busy = false, r
     refreshScope.current = { adapter, read: 0, candidateRead: 0 };
     void refresh();
     return () => { refreshScope.current = null; };
-  }, [adapter, refreshVersion]);
+  }, [adapter, refreshVersion, allowConfiguration]);
   if (!supported || handoff?.snapshot?.purpose === 'query') return null;
   const grant = choice?.historyGrant;
   const selected = choice?.selection;
@@ -228,6 +228,16 @@ function ManagedSessionChoice({ adapter, handoff, authorization, busy = false, r
     catch (error) { setMessage(error?.message ?? '撤回失败。'); }
     finally { setLoading(false); }
   };
+  if (!allowConfiguration) {
+    if (!grant && !selected && !message) return null;
+    return <details className="team-workflow-details managed-session-choice">
+      <summary>受管会话记录</summary>
+      {selected && <p>选择的会话：{selected.sourceSessionId} · {selected.status}</p>}
+      {grant && <p>历史共享授权：{grant.status} · 到期 {formatDate(grant.expiresAt)}</p>}
+      {grant && !grant.revokedAt && <button className="button" type="button" disabled={busy || loading} onClick={revokeGrant}>撤回历史共享授权</button>}
+      {message && <p role="status">{message}</p>}
+    </details>;
+  }
   return <section className="managed-session-choice execution-isolation-note" aria-label="受管会话选择">
     <h3>本任务使用哪个受管 Session</h3>
     {manualFileSession ? <p>{manualFileSession.role === 'reviewer'
@@ -311,7 +321,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, busy = false, r
   </section>;
 }
 
-export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session' }) {
+export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session' }) {
   const query = handoff.snapshot?.purpose === 'query';
   const directQuery = query && !continuation;
   const [authorization, setAuthorization] = useState(initialAuthorization);
@@ -376,10 +386,10 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     setAnswerAttempted(true);
     await onIssuedAndAnswer();
   };
-  const eligible = continuation
+  const eligible = allowNewAuthorization && (continuation
     ? handoff.execution?.status === 'interrupted' && !handoff.execution?.result
     : handoff.execution?.status === 'pending' && !handoff.snapshot?.temporaryAssignment
-      && !(directQuery && handoff.snapshot?.queryThread?.turnNumber > 1 && authorization?.status === 'active');
+      && !(directQuery && handoff.snapshot?.queryThread?.turnNumber > 1 && authorization?.status === 'active'));
   const controlledContinuation = Boolean(continuation && preview?.controlledContinuation);
   const durationValue = Number(controlledContinuation ? minutes : hours);
   const requestedExpiresAt = Date.now() + durationValue * (controlledContinuation ? 60_000 : 60 * 60 * 1000);
@@ -387,6 +397,7 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     && durationValue <= (controlledContinuation ? 43_200 : 720);
   const withinControlledExpiry = !preview?.controlledContinuation || requestedExpiresAt <= preview.controlledContinuation.expiresAt;
   if (!adapter || typeof adapter.getNativeTextAuthorization !== 'function') return null;
+  if (!allowNewAuthorization && !authorization && !error) return null;
   const countedRequests = authorization && Number.isSafeInteger(authorization.modelRequests) && authorization.modelRequests >= 0
     && Number.isSafeInteger(authorization.maxModelRequests) && authorization.maxModelRequests >= authorization.modelRequests;
   const modelRouteKnown = Boolean(authorization?.provider && authorization?.model);

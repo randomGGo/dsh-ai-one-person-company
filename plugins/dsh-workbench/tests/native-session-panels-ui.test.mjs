@@ -299,7 +299,8 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
     const results = page.getByRole('region', { name: '任务筛选结果' });
-    await results.getByRole('button', { name: '查看任务', exact: true }).click();
+    await results.getByRole('button', { name: '查看任务：合成启动绑定任务', exact: true }).click();
+    await page.locator('.task-current-summary:visible').getByText('查看启动条件和授权', { exact: false }).waitFor();
     const start = page.getByRole('button', { name: '启动受控 DSH 任务' });
     const refresh = page.getByRole('button', { name: '刷新工作台' });
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent === '启动受控 DSH 任务'));
@@ -333,9 +334,9 @@ it('keeps the workbench start button disabled until the current authorization ch
 
     await page.evaluate(() => { window.showBothTasks = true; });
     await refresh.click();
-    await results.locator('article').filter({ hasText: '合成直接取消任务' }).getByRole('button', { name: '查看任务', exact: true }).click();
+    await results.getByRole('button', { name: '查看任务：合成直接取消任务', exact: true }).click();
     const taskSummary = page.locator('details.handoff-row > summary').filter({ hasText: '合成启动绑定任务' });
-    await taskSummary.click();
+    if (await taskSummary.evaluate(element => element.parentElement.open)) await taskSummary.click();
     expect(await start.isVisible()).toBe(false);
     await page.evaluate(() => { window.staleNativeSettings = true; window.holdStaleNativeRead = true; });
     await refresh.click();
@@ -474,7 +475,7 @@ it('keeps the workbench start button disabled until the current authorization ch
 
     await page.evaluate(() => { window.useDirectCancelTask = true; window.failWorkspaceReads = false; });
     await refresh.click();
-    await results.getByRole('button', { name: '查看任务', exact: true }).click();
+    await results.getByRole('button', { name: '查看任务：合成直接取消任务', exact: true }).click();
     const directFullReads = await page.evaluate(() => { window.failWorkspaceReads = true; return window.fullWorkspaceReads; });
     await cancel.click();
     await page.getByText('未启动任务已取消', { exact: true }).waitFor();

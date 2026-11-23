@@ -5,10 +5,10 @@ import { describeTodoActivity, pendingWorkflowDecisions, todoActionMatchesTask, 
 const roleLabels = { executor: '执行', reviewer: '独立复核', collector: '结果收集' };
 const stepLabels = { planned: '待派发', dispatched: '已派发', submitted: '待复核', rework: '待返工', accepted: '已验收' };
 
-export function buildTaskDiagnostics({ handoff, workflow, permissions = [], reviews = [], decisions = [], proposal }) {
+export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, permissions = [], reviews = [], decisions = [], proposal }) {
   const execution = handoff.execution ?? {};
   const proposed = proposal ? describeTodoActivity(handoff, { proposal }) : null;
-  const current = proposed?.label ? proposed : describeTodoActivity(handoff);
+  const current = proposed?.label ? proposed : workflowProgress ?? describeTodoActivity(handoff);
   const failure = failedExecutionDetails(handoff);
   const relation = workflow?.handoffId === handoff.id && workflow.status === 'child' ? workflow.taskRelation : null;
   const relatedDecisions = pendingWorkflowDecisions(decisions).filter((decision) => workflowDecisionAppliesToTask(decision, handoff));
@@ -19,9 +19,9 @@ export function buildTaskDiagnostics({ handoff, workflow, permissions = [], revi
   if (current.label && (current.waiting === true || failure || proposal)) {
     blockers.push({ key: 'execution', label: current.label,
       reason: failure?.reason ?? failure?.error ?? current.reason, code: failure?.code, next: current.next, responsible: current.responsible,
-      target: proposal ? 'os-action' : failure || execution.status === 'queued_paused' || execution.slotPark?.status === 'parked' ? 'recovery' : null });
+      target: proposal ? 'os-action' : workflowProgress ? 'workflow' : failure || execution.status === 'queued_paused' || execution.slotPark?.status === 'parked' ? 'recovery' : null });
   }
-  if (pendingPermissions.length) blockers.push({ key: 'permission', label: '待核对执行权限',
+  if (!workflowProgress && pendingPermissions.length) blockers.push({ key: 'permission', label: '待核对执行权限',
     reason: `${pendingPermissions.length} 份请求待核对`, next: '查看此任务的权限请求和实际批准范围', target: 'permissions' });
   if (pendingReview) {
     const activity = describeTodoActivity(handoff, { review: pendingReview });
@@ -36,10 +36,10 @@ export function buildTaskDiagnostics({ handoff, workflow, permissions = [], revi
 }
 
 export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff, permissions, reviews, decisions, proposal,
-  handoffs, onViewHandoff, executionLabel, formatDate }) {
+  handoffs, onViewHandoff, executionLabel, workflowProgress, formatDate }) {
   const [opened, setOpened] = useState(false);
   const workflow = workflowRead?.workflow;
-  const model = buildTaskDiagnostics({ handoff, workflow, permissions, reviews, decisions, proposal });
+  const model = buildTaskDiagnostics({ handoff, workflow, workflowProgress, permissions, reviews, decisions, proposal });
   const related = workflow?.status === 'child';
   const targetId = (kind) => `task-diagnostic-${kind}-${handoff.id}`;
   const handoffAction = (id, label, section = 'workflow', action) => {
@@ -53,7 +53,7 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
   return <details className="handoff-box task-diagnostics" aria-label="任务排查" onToggle={(event) => setOpened(event.currentTarget.open)}>
     <summary>任务排查</summary>
     {opened && <>
-      <p><b>当前执行</b> · {executionLabel}{model.current.recentAt && ` · ${formatDate(model.current.recentAt)}`}</p>
+      <p><b>{workflowProgress ? '当前工作流' : '当前执行'}</b> · {executionLabel}{model.current.recentAt && ` · ${formatDate(model.current.recentAt)}`}</p>
       <p>执行请求 {model.requestId ? <code>{model.requestId}</code> : '未登记'} · 会话 {model.sessionId ? <code>{model.sessionId}</code> : '未登记'}</p>
       <div className="button-row">
         <a className="text-link" href={`#${targetId('telemetry')}`}>前往请求回执与耗时</a>
