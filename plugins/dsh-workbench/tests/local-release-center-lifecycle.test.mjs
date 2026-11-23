@@ -393,6 +393,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(page.locator('.release-update'), '暂存记录 1.1.0（稳定版）');
       await expectText(page.locator('.release-update'), '候选包 1.2.0 要求 DSH 0.3.0');
       const notice = page.getByRole('region', { name: '当前更新说明' });
+      await notice.getByRole('button', { name: '查看完整更新说明' }).click();
       await notice.getByText('安装指引', { exact: true }).click();
       const openInstructions = notice.locator('details[open] li');
       await expectText(openInstructions.filter({ hasText: '适用 DSH 0.2.2-rc.5' }), '核对客户端、运行中的 Host 和候选包');
@@ -435,7 +436,15 @@ describe('LocalReleaseCenter update lifecycle', () => {
       const stage = page.locator('.release-update-stage');
       const refresh = page.locator('.release-update-readback').getByRole('button', { name: '刷新状态', exact: true });
       const downloadActions = page.locator('.release-update-download-actions');
-      expect(await downloadActions.getByRole('button', { name: '立即检查并下载' }).count()).toBe(1);
+      const header = page.locator('.release-center-heading');
+      expect(await header.getByRole('button', { name: '立即检查并下载' }).count()).toBe(1);
+      expect(await downloadActions.getByRole('button', { name: '立即检查并下载' }).count()).toBe(0);
+      const releaseNotes = page.getByRole('region', { name: '当前更新说明' });
+      expect(await releaseNotes.getByRole('heading', { name: '已知限制' }).count()).toBe(0);
+      await releaseNotes.getByRole('button', { name: '查看完整更新说明' }).press('Enter');
+      expect(await releaseNotes.getByRole('heading', { name: '已知限制' }).count()).toBe(1);
+      await releaseNotes.getByRole('button', { name: '标记已读并收起' }).press('Enter');
+      expect(await releaseNotes.getByRole('heading', { name: '已知限制' }).count()).toBe(0);
       expect(await downloadActions.getByRole('button', { name: '刷新状态' }).count()).toBe(0);
       expect(await downloadActions.getByLabel('导入离线 ZIP').count()).toBe(1);
       const eligible = '可在安全启动时重新检查安装条件。';

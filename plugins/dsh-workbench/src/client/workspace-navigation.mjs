@@ -1,3 +1,16 @@
+const OVERVIEW_VIEW_PREFERENCE = 'dsh-workbench-overview-view-v1';
+const OVERVIEW_VIEWS = new Set(['graph', 'list', 'projects']);
+export function readOverviewView(storage) {
+  try {
+    const value = (storage ?? globalThis.localStorage)?.getItem(OVERVIEW_VIEW_PREFERENCE);
+    return OVERVIEW_VIEWS.has(value) ? value : 'graph';
+  } catch { return 'graph'; }
+}
+export function saveOverviewView(view, storage) {
+  if (!OVERVIEW_VIEWS.has(view)) return;
+  try { (storage ?? globalThis.localStorage)?.setItem(OVERVIEW_VIEW_PREFERENCE, view); } catch { /* preference is optional */ }
+}
+
 export const WORKSPACE_TABS = [
   { id: 'overview', label: '总览' },
   { id: 'todo', label: '待办' },

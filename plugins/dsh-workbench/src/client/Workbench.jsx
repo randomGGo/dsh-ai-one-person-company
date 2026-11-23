@@ -14,7 +14,7 @@ import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
 import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentManagementDraftDirty } from './agent-management.mjs';
-import { canInspectTaskContinuation, DEV_ACCEPTANCE_TAB, todoBadgeCount, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { canInspectTaskContinuation, DEV_ACCEPTANCE_TAB, readOverviewView, saveOverviewView, todoBadgeCount, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -317,8 +317,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   useEffect(() => {
     if (activeTab === 'agentSettings' && teamProposalRequest) setTeamProposalRequest(null);
   }, [activeTab, teamProposalRequest]);
-  const [overviewView, setOverviewView] = useState('graph');
-  const [projectOverviewVisited, setProjectOverviewVisited] = useState(false);
+  const [overviewView, setOverviewView] = useState(readOverviewView);
+  const [projectOverviewVisited, setProjectOverviewVisited] = useState(overviewView === 'projects');
+  const chooseOverviewView = (next) => { setOverviewView(next); saveOverviewView(next); };
   const [overviewCardSearch, setOverviewCardSearch] = useState('');
   const [overviewProjectSearch, setOverviewProjectSearch] = useState('');
   const [projectCycleViews, setProjectCycleViews] = useState({});
@@ -687,7 +688,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }));
     setSelectedId(saved.id); selectedIdRef.current = saved.id;
     setComposerCardId(saved.id);
-    setDraft(saved);
+    setDraft(cardAssignmentOnly ? emptyCard() : saved);
     setEditingCard(false);
     setCardCancelConfirm(false);
     if (cardAssignmentOnly) {
@@ -808,7 +809,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setCardAssignmentOnly(false);
       setSelectedId(null); selectedIdRef.current = null;
     }
-    setDraft(selectedCard ?? emptyCard());
+    setDraft(cardAssignmentOnly ? emptyCard() : selectedCard ?? emptyCard());
     setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' });
     setMetricConflict(null);
     metricCreateRequest.current = null;
@@ -2248,9 +2249,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </section>}
         <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
           <span>总览方式</span>
-          <button className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'} onClick={() => setOverviewView('graph')}>关系画布</button>
-          <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'} onClick={() => setOverviewView('list')}>卡片列表</button>
-          <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); setOverviewView('projects'); }}>项目总览</button>
+          <button className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'} onClick={() => chooseOverviewView('graph')}>关系画布</button>
+          <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'} onClick={() => chooseOverviewView('list')}>卡片列表</button>
+          <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
         </div>
         <div className="overview-view" hidden={overviewView !== 'graph'}><GraphCanvas
           visible={overviewView === 'graph'}

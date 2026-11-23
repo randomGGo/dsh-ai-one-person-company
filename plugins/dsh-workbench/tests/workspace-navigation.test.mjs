@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { cardsForSearch, agentBranchIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, rootHandoffForWorkflowDecision, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
+import { cardsForSearch, agentBranchIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, saveOverviewView, rootHandoffForWorkflowDecision, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
 import { AiWorkspacePage, TodoPage } from '../src/client/WorkspacePages.jsx';
 import { ArchiveWorkspace } from '../src/client/ArchiveWorkspace.jsx';
 
@@ -15,6 +15,17 @@ describe('workspace navigation data views', () => {
     expect(markup).toContain('本机资料库');
     expect(markup).not.toContain('archive-import-body');
   });
+  it('remembers only a valid local overview view and keeps the graph fallback', () => {
+    let stored = 'invalid';
+    const storage = { getItem: () => stored, setItem: (_, value) => { stored = value; } };
+    expect(readOverviewView(storage)).toBe('graph');
+    saveOverviewView('projects', storage);
+    expect(readOverviewView(storage)).toBe('projects');
+    saveOverviewView('invalid', storage);
+    expect(readOverviewView(storage)).toBe('projects');
+    expect(readOverviewView({ getItem() { throw new Error('blocked'); } })).toBe('graph');
+  });
+
   it('puts daily work before configuration pages', () => {
     expect(WORKSPACE_TABS).toEqual([
       { id: 'overview', label: '总览' },
