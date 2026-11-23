@@ -906,7 +906,6 @@
 .workbench.command-workbench .detail-panel.wb-ui-surface .handoff-row {
   border-color: var(--wb-quiet-line); background: var(--wb-command-surface);
 }
-.workbench.command-workbench .detail-panel.wb-ui-surface .handoff-row[open] > summary > b { font-size: 17px; color: var(--wb-command-text); }
 .workbench.command-workbench .todo-task-route .detail-handoff-box {
   margin: 0;
   padding: 0;
@@ -914,6 +913,45 @@
   background: transparent;
 }
 .workbench.command-workbench .todo-task-route .detail-handoff-box > .handoff-list { margin-block-start: 0; }
+.workbench.command-workbench .task-history-shortcut { margin-block: 2px; }
+.workbench.command-workbench .task-history-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin: 12px 0 2px;
+}
+.workbench.command-workbench .task-history-header h3 {
+  margin: 0;
+  color: var(--wb-command-text);
+  font-size: 15px;
+}
+.workbench.command-workbench .task-history-header h3:focus-visible {
+  outline: 2px solid #b3e4cc;
+  outline-offset: 2px;
+}
+.workbench.command-workbench .detail-panel.wb-ui-surface .task-history-record > summary > b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--wb-command-text);
+  font-size: 14px;
+}
+.workbench.command-workbench .task-history-record > summary > b::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline: 2px 9px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(-45deg);
+  vertical-align: 2px;
+  content: "";
+}
+.workbench.command-workbench .task-history-record[open] > summary > b::before { transform: rotate(45deg); }
+.workbench.command-workbench .task-history-tools { display: grid; gap: 6px; margin-block-end: 10px; }
 .workbench.command-workbench .detail-panel.wb-ui-surface .current-task-record {
   padding: 0;
   border: 0;

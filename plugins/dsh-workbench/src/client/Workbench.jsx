@@ -341,6 +341,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const keepEditingCardRef = useRef(null);
   const handoffRefs = useRef(new Map());
   const nextHistoryFocus = useRef(null);
+  const taskHistoryHeadingRef = useRef(null);
   const overviewRef = useRef(null);
   const workbenchNav = useRef(null);
   // 自动结果刷新用的最新状态镜像：定时器只创建一次，读回时按当前状态合并，避免闭包拿到旧值。
@@ -799,7 +800,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const focus = nextHistoryFocus.current;
     if (!focus) return;
     nextHistoryFocus.current = null;
-    if (focus.cardId === selectedId) handoffRefs.current.get(focus.id)?.querySelector(':scope > summary')?.focus();
+    if (focus.cardId === selectedId) {
+      const summary = handoffRefs.current.get(focus.id)?.querySelector(':scope > summary');
+      revealTaskControl(summary, detailRef.current, 'nearest');
+    }
   }, [visibleHistory, selectedId]);
 
   useEffect(() => {
@@ -2529,6 +2533,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const currentTaskHistory = todoTaskHeading
     ? [...visibleHistory].sort((left, right) => Number(right.id === selectedHandoffId) - Number(left.id === selectedHandoffId))
     : visibleHistory;
+  const otherHistoryCount = todoTaskHeading ? selectedHandoffs.filter(({ id }) => id !== selectedHandoffId).length : 0;
+  const historyLabel = selectedCard ? '同卡交办记录' : '普通问答记录';
   const CardContext = todoTaskHeading ? 'details' : 'div';
   const focusTaskSection = (section) => {
     const taskRow = handoffRefs.current.get(selectedTask?.id);
@@ -2848,6 +2854,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : !selectedWorkflow.activity && selectedTaskPhase === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
           </>}
         </section>}
+        {otherHistoryCount > 0 && <div className="task-history-shortcut">
+          <button className="button" type="button" onClick={() => revealTaskControl(taskHistoryHeadingRef.current, detailRef.current, 'start')}>
+            查看{historyLabel}（{otherHistoryCount} 条）
+          </button>
+        </div>}
         {todoTaskHeading && todoTaskHeading !== todoTaskGoal && <FullTaskGoal key={selectedHandoffId} goal={todoTaskGoal} />}
         {selectedCard && !editingCard && <CardContext className="task-card-context">
           {todoTaskHeading && <summary>业务卡片上下文：{selectedCard.title} · 负责人与资料</summary>}
@@ -2948,18 +2959,28 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </section>}
       {!needsFullWorkspace && (selectedCard || selectedHandoffs.length > 0) && activeTab !== 'overview' && <section className="handoff-box detail-handoff-box" aria-label="交办执行历史">
           {!todoTaskHeading && <div className="section-title"><h3>{selectedCard ? '交办与执行历史' : '普通问题历史'}</h3></div>}
-          <div className="handoff-list">{currentTaskHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : currentTaskHistory.map((item) => {
+          <div className="handoff-list">{currentTaskHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : currentTaskHistory.map((item, index) => {
             const { activity: workflowProgress, deliveries: pendingDeliveries } = workflowProgressFor(item);
             const executionPhase = item.execution?.status ?? 'pending';
             const taskStatus = workflowProgress?.label ?? executionStatus(executionPhase, item);
             const hasFirstActions = Boolean(todoTaskHeading && selectedTask?.id === item.id);
-            return <details className={`handoff-row${hasFirstActions ? ' current-task-record' : ''}`} key={item.id}
+            const showHistoryHeading = otherHistoryCount > 0 && index === (currentTaskHistory[0]?.id === selectedHandoffId ? 1 : 0);
+            const goalPreview = taskGoalPreview(item.goal);
+            return <React.Fragment key={item.id}>
+            {showHistoryHeading && <div className="task-history-header">
+              <h3 ref={taskHistoryHeadingRef} tabIndex={-1}>{historyLabel}</h3>
+              <button className="button" type="button" onClick={() => {
+                detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+                cardDetailHeadingRef.current?.focus({ preventScroll: true });
+              }}>回到当前任务</button>
+            </div>}
+            <details className={`handoff-row${hasFirstActions ? ' current-task-record' : ' task-history-record'}`}
             onFocus={() => setFocusedHistoryId(item.id)}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryId(old => old === item.id ? null : old); }}
             onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) openHistoryBody(item); }}
             ref={(node) => { if (node) handoffRefs.current.set(item.id, node); else handoffRefs.current.delete(item.id); }}>
             {hasFirstActions ? <summary>任务记录与设置</summary>
-              : <summary><b>{item.goal}</b><span>{item.snapshot?.agent?.name} · {formatDate(item.createdAt)}</span><span className="status-pill">{taskStatus}</span></summary>}
+              : <summary><b>{goalPreview}</b><span>{[item.snapshot?.agent?.name, formatDate(item.createdAt)].filter(Boolean).join(' · ')}</span><span className="status-pill">{taskStatus}</span></summary>}
             {openedHandoffDetailIds.has(item.id) && (Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string'
               ? <button className="button" type="button" disabled={busy} onClick={() => openHistoryBody(item)}>{busy ? '正在读取详情…' : '读取任务详情'}</button>
               : (() => {
@@ -2994,6 +3015,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                       : isUnstartedHandoffExecution(item) ? '查看启动条件和授权'
                         : '跟踪最近状态');
               return <div className="handoff-snapshot">
+              {!hasFirstActions && <div className="task-history-tools">
+                <TaskNumberControl id={item.id} />
+                {item.goal !== goalPreview && <FullTaskGoal goal={item.goal} />}
+              </div>}
               {!hasFirstActions && <div className="task-current-summary" aria-label="当前任务状态">
                 <p><b>{workflowProgress ? '工作流状态：' : '执行状态：'}</b>{taskStatus}</p>
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
@@ -3127,7 +3152,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {isTask && !workflowProgress && <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>}
             </div>;
             })())}
-          </details>;
+          </details>
+          </React.Fragment>;
           })}
             {firstHiddenHistoryIndex >= 0 && <button className="button" type="button" onClick={loadMoreHandoffHistory}>
               加载更多交办记录（剩余 {selectedHandoffs.length - visibleHistory.length} 条）

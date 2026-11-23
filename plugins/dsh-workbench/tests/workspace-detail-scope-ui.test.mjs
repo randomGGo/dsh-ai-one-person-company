@@ -288,7 +288,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
         const item = task(id, '合成追问第 ' + turnNumber + ' 轮', cards[2]);
         return { ...item, snapshot: { ...item.snapshot, purpose: 'query', queryThread: { threadId: 'query-thread', turnNumber } } };
       };
-      const handoffs = [task('a-one', '卡片 A 主任务', cards[0]), task('a-two', '卡片 A 同卡历史', cards[0]),
+      const handoffs = [task('a-one', '卡片 A 主任务', cards[0]), task('a-two', '卡片 A 同卡历史\\n第二行保留完整验收要求', cards[0]),
         task('b-one', '卡片 B 关联任务', cards[1], 'completed', 5), task('b-active', '卡片 B 活动任务', cards[1], 'running'),
         task('old', '已归档的合成任务', null, 'pending'), query('query-one', 1), query('query-two', 2),
         ...Array.from({ length: 65 }, (_, index) => ({
@@ -435,7 +435,16 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       await styles.evaluate(element => element.remove());
       await page.setViewportSize({ width: 1440, height: 1000 });
     }
-    expect(await history.getByText('卡片 A 同卡历史', { exact: true }).count()).toBe(1);
+    const historyHeading = history.getByRole('heading', { name: '同卡交办记录', exact: true });
+    await detail.getByRole('button', { name: '查看同卡交办记录（1 条）' }).press('Enter');
+    await expect.poll(() => historyHeading.evaluate(element => document.activeElement === element)).toBe(true);
+    await page.keyboard.press('Tab');
+    const returnToCurrent = history.getByRole('button', { name: '回到当前任务' });
+    expect(await returnToCurrent.evaluate(element => document.activeElement === element)).toBe(true);
+    await returnToCurrent.press('Enter');
+    const currentHeading = detail.getByRole('heading', { name: '卡片 A 主任务' });
+    expect(await currentHeading.evaluate(element => document.activeElement === element)).toBe(true);
+    expect(await history.getByText('卡片 A 同卡历史…', { exact: true }).count()).toBe(1);
     expect(await history.getByText('卡片 B 关联任务', { exact: true }).count()).toBe(0);
     const rows = history.locator('.handoff-row');
     expect(await rows.count()).toBe(2);
@@ -450,9 +459,17 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await localText.getByText('本机文本模型当前不可用。').waitFor();
     expect(await page.evaluate(() => window.localInfoReads)).toEqual(['a-one']);
     await localText.locator(':scope > summary').press('Enter');
-    const otherRow = rows.filter({ has: page.getByText('卡片 A 同卡历史', { exact: true }) });
+    const otherRow = rows.filter({ has: page.getByText('卡片 A 同卡历史…', { exact: true }) });
     await otherRow.locator(':scope > summary').press('Enter');
     await otherRow.getByText('冻结说明 a-two').waitFor();
+    const fullGoal = otherRow.locator('.task-goal-details > p');
+    expect(await fullGoal.isVisible()).toBe(false);
+    await otherRow.getByText('完整任务目标', { exact: true }).press('Enter');
+    expect(await fullGoal.innerText()).toContain('第二行保留完整验收要求');
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+      value: { writeText: async (text) => { window.copiedTaskNumber = text; } } }));
+    await otherRow.getByRole('button', { name: '复制任务编号' }).press('Enter');
+    await expect.poll(() => page.evaluate(() => window.copiedTaskNumber)).toBe('任务编号：a-two');
     const session = otherRow.getByText('本任务当前会话记录（1）', { exact: true });
     await session.click();
     await otherRow.getByText(/session-a-two.*请求 execution-a-two/).waitFor();
