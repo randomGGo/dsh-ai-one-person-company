@@ -52,7 +52,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             window.failNextWorkspace = false;
             throw new Error('合成完整读取失败');
           }
-          return { ...common, handoffs: [task], workspaceRevision: 'fixture-full' };
+          return { ...common, ...(window.emptyOverview ? { cards: [], handoffs: [] } : { handoffs: [task] }), workspaceRevision: 'fixture-full' };
         },
         getWorkspaceRefresh: async (revision) => {
           window.todoReads.fullRefresh.push(revision);
@@ -73,6 +73,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           return [{ label: '合成档案来源', relativePath: 'fixture.md' }];
         },
       }));
+      if (window.fullOnly) for (const adapter of adapters) delete adapter.getWorkspaceOverview;
       const root = createRoot(document.getElementById('root'));
       window.mount = (index = 0) => root.render(React.createElement(Workbench, { adapter: adapters[index] }));
     ` },
@@ -98,9 +99,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await recovery.evaluate(() => { window.failFirstOverview = true; window.emptyOverview = true; window.mount(); });
       await recovery.getByRole('alert').getByText('读取工作台失败。请确认 DSH 已就绪，再重试。').waitFor();
       expect(await recovery.getByRole('button', { name: '创建第一张业务卡片' }).count()).toBe(0);
-      await recovery.getByRole('button', { name: '重新读取工作台' }).click();
+      await recovery.getByRole('button', { name: '重新读取工作台' }).press('Enter');
       const createCard = recovery.getByRole('button', { name: '创建第一张业务卡片' });
       await createCard.waitFor();
+      await recovery.waitForFunction((button) => button === document.activeElement, await createCard.elementHandle());
       await recovery.getByRole('button', { name: '可选：绑定或新建协作档案' }).waitFor();
       expect(await recovery.getByRole('alert').count()).toBe(0);
 
@@ -138,6 +140,27 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await recovery.keyboard.press('Enter');
       await waitForFocus(await recovery.getByRole('button', { name: '新建业务卡片' }).elementHandle());
     } finally { await recovery.close(); }
+    const firstUse = await browser.newPage({ serviceWorkers: 'block' });
+    try {
+      firstUse.setDefaultTimeout(5000);
+      await firstUse.route('**/*', route => route.abort());
+      await firstUse.setContent('<div id="root"></div>');
+      await firstUse.evaluate(() => { window.fullOnly = true; window.emptyOverview = true; });
+      await firstUse.addScriptTag({ content: bundle });
+      await firstUse.evaluate(() => window.mount());
+      await firstUse.waitForFunction(() => window.reads.full === 1 && window.reads.archive === 1);
+      await firstUse.getByRole('button', { name: '创建第一张业务卡片' }).filter({ visible: true }).waitFor({timeout:2000});
+      expect(await firstUse.getByText('正在读取工作台…', { exact: true }).count()).toBe(0);
+      await firstUse.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '待办', exact: true }).press('Enter');
+      await firstUse.getByText('还没有交办记录', { exact: true }).waitFor();
+      expect(await firstUse.getByRole('navigation', { name: '常用任务筛选' }).count()).toBe(0);
+      expect(await firstUse.getByRole('combobox', { name: '其他状态' }).count()).toBe(0);
+      await firstUse.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+      const input = firstUse.getByRole('textbox', { name: '交办目标' });
+      await firstUse.waitForFunction((element) => element === document.activeElement, await input.elementHandle());
+      await firstUse.getByRole('button', { name: '新建业务卡片' }).waitFor();
+      await firstUse.evaluate(() => window['finish-first'](null));
+    } finally { await firstUse.close(); }
     await page.evaluate(() => { window.holdInitialOverview = true; window.mount(); });
 
     await page.getByText('正在读取工作台…', { exact: true }).waitFor();

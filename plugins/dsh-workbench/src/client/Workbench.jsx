@@ -220,6 +220,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [workspaceBootError, setWorkspaceBootError] = useState('');
   const [workspaceBootSlow, setWorkspaceBootSlow] = useState(false);
   const [workspaceBootAttempt, setWorkspaceBootAttempt] = useState(0);
+  const workspaceRetryOrigin = useRef(null);
+  const workspaceRetryButton = useRef(null);
+  const overviewCreateButton = useRef(null);
+  const retryWorkspaceBoot = (event) => {
+    workspaceRetryOrigin.current = event.currentTarget;
+    setWorkspaceBootAttempt((value) => value + 1);
+  };
   const showOverview = !workspaceBootError && (!workspaceBootPending || workspace.workspaceRevision != null);
   const firstWorkspace = showOverview && !overviewHandoffs.length
     && workspace.cards.every(card => DEFAULT_CARDS.some(example => example.id === card.id && example.title === card.title));
@@ -542,11 +549,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setWorkspaceBootSlow(false);
     const slow = setTimeout(() => { if (isCurrent()) setWorkspaceBootSlow(true); }, 5000);
     const read = () => useOverviewRead ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current) : adapter.getWorkspace();
-    reload(true, read, isCurrent, useOverviewRead ? () => active : null)
+    reload(true, read, isCurrent, () => active)
       .catch((reason) => { if (isCurrent()) setWorkspaceBootError(messageOf(reason) || '暂时无法连接工作台'); })
       .finally(() => { clearTimeout(slow); if (active) setWorkspaceBootPending(false); });
     return () => { active = false; clearTimeout(slow); };
   }, [adapter, useOverviewRead, workspaceBootAttempt]);
+
+  useEffect(() => {
+    const origin = workspaceRetryOrigin.current;
+    if (!origin || workspaceBootPending) return;
+    workspaceRetryOrigin.current = null;
+    if (document.activeElement !== origin && document.activeElement !== document.body) return;
+    (workspaceBootError ? workspaceRetryButton.current : overviewCreateButton.current)?.focus();
+  }, [workspaceBootPending, workspaceBootError]);
 
   useEffect(() => {
     if (!needsFullWorkspace) return;
@@ -2460,18 +2475,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <div className="workbench-head-actions">
         {preview && !adapter.persistentPreview && <span className="command-preview-label" title="刷新后重置，不读取正式资料。">合成预览</span>}
         {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
-        {activeTab === 'overview' && <button className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace && !workspace.cards.length ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
+        {activeTab === 'overview' && <button ref={overviewCreateButton} className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace && !workspace.cards.length ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
         <WorkbenchBuildMeta pageVisible={pageVisible} />
         <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
       </div>
     </header>
     {workspaceBootPending && <div className="notice">
       <span role="status">{workspaceBootSlow ? '工作台仍在从本机读取数据。' : '正在读取工作台…'}</span>
-      {workspaceBootSlow && <button type="button" className="button" onClick={() => setWorkspaceBootAttempt(value => value + 1)}>重新读取工作台</button>}
+      {workspaceBootSlow && <button type="button" className="button" onClick={retryWorkspaceBoot}>重新读取工作台</button>}
     </div>}
     {workspaceBootError && <div className="notice notice-error">
       <p role="alert">读取工作台失败。请确认 DSH 已就绪，再重试。</p>
-      <button type="button" className="button" onClick={() => setWorkspaceBootAttempt(value => value + 1)}>重新读取工作台</button>
+      <button ref={workspaceRetryButton} type="button" className="button" onClick={retryWorkspaceBoot}>重新读取工作台</button>
       <details><summary>查看读取错误</summary><p>{workspaceBootError}</p></details>
     </div>}
     {activeTab === 'overview' && firstWorkspace && !editingCard && !selectedCard && <p className="notice workbench-first-use">

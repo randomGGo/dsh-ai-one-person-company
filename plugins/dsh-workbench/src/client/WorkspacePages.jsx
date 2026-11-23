@@ -1828,6 +1828,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
     </section>
     {primaryComposer}
     <section className="todo-task-queue" aria-label="任务跟进">
+    {handoffs.length > 0 && <>
     <div className="todo-status-summary" role="group" aria-label="任务状态与常用筛选">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
       {[{ id: 'followUp', label: '需要你处理', count: followUpCount }, { id: 'failed', label: '失败', count: failedCount }, { id: 'queued', label: '系统排队', count: queuedCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
@@ -1844,14 +1845,15 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
         {allGroups.filter((group) => group.id !== 'failed' && group.id !== 'queued')
           .map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
       </select></label>
-      {handoffs.length > 0 && <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目或成员" /></label>}
+      <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目或成员" /></label>
     </div>
-    {handoffs.length > 0 && <p className="todo-task-result-count" role="status">匹配 {matchedCount} 条任务</p>}
+    <p className="todo-task-result-count" role="status">匹配 {matchedCount} 条任务</p>
+    </>}
     <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
         onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} />
     )}</div>
-    {!handoffs.length && <p className="workspace-empty"><b>还没有交办记录</b><span>点“新建交办”，选择已有卡片，也可以暂不选卡片。</span></p>}
+    {!handoffs.length && !composerOpen && <p className="workspace-empty"><b>还没有交办记录</b><span>点「新建交办」写下目标。{cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}</span></p>}
     {handoffs.length > 0 && !matchedCount && <div className="workspace-empty"><b>{query.trim() ? '没有匹配的任务' : '此状态暂无任务'}</b>
       <div className="todo-empty-actions">
         {query.trim() && <button className="text-link" type="button" onClick={() => { setQuery(''); searchControl.current?.focus(); }}>清除搜索</button>}
