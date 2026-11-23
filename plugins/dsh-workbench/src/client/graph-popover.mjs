@@ -41,6 +41,13 @@ export function attachPopoverEscape(windowObject, onDismiss) {
   return () => windowObject.removeEventListener('keydown', handler);
 }
 
+export function focusGraphPopoverAction(popover, selector = '.graph-open-agent-cards:not(:disabled), .graph-edit-agent:not(:disabled)') {
+  const action = popover?.querySelector(selector);
+  if (!action) return false;
+  action.focus({ preventScroll: true });
+  return true;
+}
+
 export function dismissGraphPopover(windowObject, timerRef, onDismiss) {
   clearPopoverTimer(windowObject, timerRef);
   onDismiss();

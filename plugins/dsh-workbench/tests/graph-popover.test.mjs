@@ -30,9 +30,17 @@ vi.mock('react', () => {
 import { GraphCanvas } from '../src/client/GraphCanvas.jsx';
 import { LEGACY_GRAPH_VIEW_KEY, OLDEST_GRAPH_VIEW_KEY, GRAPH_VIEW_KEY, createGraphLayout } from '../src/client/graph-view.mjs';
 
-import { attachPopoverEscape, clearPopoverTimer, dismissGraphPopover, observePopoverResize, positionGraphPopover, schedulePopoverTimer } from '../src/client/graph-popover.mjs';
+import { attachPopoverEscape, clearPopoverTimer, dismissGraphPopover, focusGraphPopoverAction, observePopoverResize, positionGraphPopover, schedulePopoverTimer } from '../src/client/graph-popover.mjs';
 
 describe('graph hover detail placement and cleanup', () => {
+  it('moves keyboard focus from an Agent node to its first available action', () => {
+    const action = { focus: vi.fn() };
+    const popover = { querySelector: vi.fn(() => action) };
+    expect(focusGraphPopoverAction(popover)).toBe(true);
+    expect(popover.querySelector).toHaveBeenCalledWith('.graph-open-agent-cards:not(:disabled), .graph-edit-agent:not(:disabled)');
+    expect(action.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(focusGraphPopoverAction(null)).toBe(false);
+  });
   it('does not read or migrate a saved graph view until the canvas has a measured size', () => {
     hooks.effects = [];
     hooks.refs = [];
@@ -66,19 +74,19 @@ describe('graph hover detail placement and cleanup', () => {
     try {
       render();
       hooks.refs[0].current = {};
-      resizeCleanup = hooks.effects[0]();
-      hooks.effects[5]();
+      resizeCleanup = hooks.effects[1]();
+      hooks.effects[6]();
       expect([reads, writes]).toEqual([0, 0]);
 
       observeSize([{ contentRect: { width: 1800, height: 900 } }]);
       render();
-      hooks.effects[5]();
+      hooks.effects[6]();
       expect(reads).toBeGreaterThan(0);
       expect(writes).toBe(1);
       expect(values.get(OLDEST_GRAPH_VIEW_KEY)).toBe(legacyText);
       expect(JSON.parse(values.get(GRAPH_VIEW_KEY)).version).toBe(7);
       render();
-      hooks.effects[5]();
+      hooks.effects[6]();
       expect(writes).toBe(1);
     } finally {
       resizeCleanup?.();
@@ -130,7 +138,7 @@ describe('graph hover detail placement and cleanup', () => {
 
     let cleanup;
     try {
-      cleanup = hooks.effects[3]();
+      cleanup = hooks.effects[4]();
       expect(observed).toEqual([overview, popup]);
       expect([...listeners.keys()]).toEqual(['resize', 'scroll']);
       cleanup();

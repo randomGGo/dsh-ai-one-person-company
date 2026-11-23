@@ -108,6 +108,23 @@ describe('GraphCanvas async workspace rendering', () => {
     expect(markup).not.toContain('agent:unassigned');
   });
 
+  it('keeps real Agent names, relationships, and card actions readable outside the zoomed map', () => {
+    const manager = { id: 'manager', name: '合成总负责人', managerId: null };
+    const agent = { id: 'report', name: '合成执行 Agent', managerId: manager.id, roleLabel: '合成执行职责' };
+    const card = { id: 'report-card', title: '合成负责卡片', responsibleAgentId: agent.id, metrics: [] };
+    const markup = renderCanvas(groupCardsByAgent([card], [manager, agent], []));
+    expect(markup).toContain('aria-label="关系与卡片速览"');
+    expect(markup).toContain('合成执行 Agent');
+    expect(markup).toContain('上级：合成总负责人');
+    expect(markup).toContain('定位卡片：合成负责卡片');
+    expect(markup).toContain('放大并定位');
+    expect(markup).toContain('高亮关系');
+    expect(markup).toContain('概况与操作');
+    const css = fs.readFileSync(new URL('../src/client/graph-canvas.css', import.meta.url), 'utf8');
+    expect(css).toContain('grid-template-columns: minmax(0, 1fr) minmax(240px, 280px)');
+    expect(css).toContain('min-height: 28px');
+  });
+
   it('preserves dragged node offsets while adding new workspace nodes', () => {
     const initialCards = DEFAULT_CARDS.map((card) => ({ ...card, metrics: [] }));
     const initialGroups = groupCardsByAgent(initialCards, DEFAULT_AGENTS, []);

@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import { overviewMetric, overviewTaskTime } from './overview.mjs';
-import { attachPopoverEscape, clearPopoverTimer, dismissGraphPopover, observePopoverResize, positionGraphPopover, schedulePopoverTimer } from './graph-popover.mjs';
+import { attachPopoverEscape, clearPopoverTimer, dismissGraphPopover, focusGraphPopoverAction, observePopoverResize, positionGraphPopover, schedulePopoverTimer } from './graph-popover.mjs';
 import {
   GRAPH_VIEW_VERSION, GRAPH_EDGE_FLOW_DASH_LENGTH, GRAPH_NODE_SIZES, MAX_GRAPH_ZOOM, MIN_GRAPH_ZOOM, agentNodeId, attachGraphWheel, buildGraphEdgeGeometry, cardNodeId, createGraphLayout, createGraphView, graphEdgeStateReader, graphNodeSize,
-  dragThresholdPassed, fitGraphView, graphAgentAccent, hasSavedGraphView, moveGraphNodes, panGraphView, readGraphView, reconcileGraphView, shouldFitMeasuredGraphView,
+  dragThresholdPassed, fitGraphView, focusGraphNode, graphAgentAccent, hasSavedGraphView, moveGraphNodes, panGraphView, readGraphView, reconcileGraphView, shouldFitMeasuredGraphView,
   graphMotionIntersects, graphMotionViewport, reconcileGraphGeometry,
   DEFAULT_GRAPH_ROOT_NAME, MAX_GRAPH_ROOT_NAME_LENGTH, readGraphRootName, resetGraphView, resetGraphZoom, shouldInitializeGraphView, writeGraphRootName, writeGraphView, zoomGraphView,
 } from './graph-view.mjs';
 import { agentBranchIds } from './workspace-navigation.mjs';
 import { displayAgentDescription } from '../shared/default-organization.mjs';
+import * as graphCanvasStyles from './graph-canvas.css';
 
 const LARGE_GRAPH_NODE_THRESHOLD = 64;
 const WHEEL_ZOOM_IDLE_MS = 200;
@@ -55,6 +56,14 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
   const [rootNameDraft, setRootNameDraft] = useState(rootName);
   const [editingRootName, setEditingRootName] = useState(false);
   const [rootNameError, setRootNameError] = useState('');
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof graphCanvasStyles.default !== 'string' || document.querySelector('style[data-graph-canvas]')) return;
+    const style = document.createElement('style');
+    style.dataset.graphCanvas = '';
+    style.textContent = graphCanvasStyles.default;
+    document.head.appendChild(style);
+  }, []);
 
   viewRef.current = renderView;
 
@@ -277,6 +286,20 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
       ? { width: stage.clientWidth, height: stage.clientHeight } : viewport;
     commitView(fitGraphView(viewRef.current, layout, fitViewport));
   };
+  const locateNode = (nodeId) => {
+    clearHover();
+    const stage = stageRef.current;
+    const fitViewport = stage?.clientWidth > 0 && stage.clientHeight > 0
+      ? { width: stage.clientWidth, height: stage.clientHeight } : viewport;
+    commitView(focusGraphNode(viewRef.current, nodeId, fitViewport, 1));
+  };
+  const inspectAgent = (agent) => {
+    const nodeId = agentNodeId(agent);
+    pinnedTargetRef.current = { type: 'agent', id: agent.id, nodeId };
+    setRelationAgentId(null);
+    setHoverTarget({ type: 'agent', id: agent.id, nodeId });
+    requestAnimationFrame(() => popoverRef.current?.focus({ preventScroll: true }));
+  };
   const resetLayout = () => { clearHover(); commitView(resetGraphView(layout, viewport)); };
 
   const beginPan = (event) => {
@@ -404,11 +427,12 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
           <button type="button" aria-label="放大画布" disabled={renderView.scale >= MAX_GRAPH_ZOOM} onClick={() => zoom(1.15)}>＋</button>
           <span className="graph-zoom-value" aria-label="当前缩放">{Math.round(renderView.scale * 100)}%</span>
         </div>
-        <button type="button" title="完整显示画布；要阅读细节可继续放大" onClick={fit}>适配画布</button>
+        <button type="button" title="完整显示所有关系；节点细节请在右侧速览中阅读" onClick={fit}>全图定位</button>
         <button className="graph-reset-layout" title="恢复节点的默认位置，不改变业务记录" type="button" onClick={resetLayout}>复位布局</button>
       </div>
       <span className="graph-hint">按上级与卡片负责人连线。动画不代表任务在执行。</span>
     </div>
+    <div className="graph-readable-layout">
     <div
       ref={stageRef}
       className={`graph-stage ${isPanning ? 'is-panning' : ''}`}
@@ -482,8 +506,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
                 aria-keyshortcuts="ArrowRight"
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowRight' || hoverTarget?.id !== group.agent.id) return;
-                  const action = popoverRef.current?.querySelector('.graph-open-agent-cards:not(:disabled), .graph-edit-agent:not(:disabled)');
-                  if (action) { event.preventDefault(); action.focus({ preventScroll: true }); }
+                  if (focusGraphPopoverAction(popoverRef.current)) event.preventDefault();
                 }} onClick={() => {
                   keepHover();
                   const target = { type: 'agent', id: group.agent.id, nodeId: groupNodeId };
@@ -510,6 +533,31 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
           </React.Fragment>;
         })}
       </div>
+    </div>
+    <aside className="graph-readable-index" aria-label="关系与卡片速览">
+      <h2>关系速览</h2>
+      <p>全图定位会缩小画布；在此按名称阅读，并放大定位节点。</p>
+      {groups.map((group) => {
+        const agent = group.agent;
+        const name = agent?.name ?? '未分配卡片';
+        const parent = agent?.managerId ? agents.find((item) => item.id === agent.managerId)?.name ?? '组织根节点' : '组织根节点';
+        return <section className="graph-readable-group" key={agent?.id ?? 'unassigned'}>
+          <div className="graph-readable-heading">
+            <strong>{name}</strong>
+            {agent && <small>上级：{parent}</small>}
+          </div>
+          {agent && <div className="graph-readable-actions">
+            <button type="button" disabled={busy} onClick={() => locateNode(agentNodeId(agent))}>放大并定位</button>
+            <button type="button" disabled={busy} aria-pressed={relationAgentId === agent.id}
+              onClick={() => setRelationAgentId((current) => current === agent.id ? null : agent.id)}>高亮关系</button>
+            <button type="button" disabled={busy} onClick={() => inspectAgent(agent)}>概况与操作</button>
+          </div>}
+          <ul>{group.cards.map(({ card }) => <li key={card.id}>
+            <button type="button" disabled={busy} onClick={() => locateNode(cardNodeId(card))}>定位卡片：{card.title}</button>
+          </li>)}</ul>
+        </section>;
+      })}
+    </aside>
     </div>
     {hoverTarget && <GraphPopover
       ref={popoverRef}

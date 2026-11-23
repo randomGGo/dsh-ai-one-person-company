@@ -532,6 +532,20 @@ export function zoomGraphView(view, factor, anchor) {
   };
 }
 
+export function focusGraphNode(view, nodeId, viewport, scale = 1) {
+  const position = view.positions[nodeId];
+  if (!position || viewport.width <= 0 || viewport.height <= 0) return view;
+  const nextScale = Math.min(MAX_GRAPH_ZOOM, Math.max(1, scale));
+  return {
+    ...view,
+    scale: nextScale,
+    offset: {
+      x: viewport.width / 2 - position.x * nextScale,
+      y: viewport.height / 2 - position.y * nextScale,
+    },
+  };
+}
+
 export function panGraphView(view, delta) {
   return { ...view, offset: { x: view.offset.x + delta.x, y: view.offset.y + delta.y } };
 }

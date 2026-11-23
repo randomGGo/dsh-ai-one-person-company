@@ -4,7 +4,7 @@ import { groupCardsByAgent } from '../src/client/overview.mjs';
 import { DEFAULT_AGENTS, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 import {
   DEFAULT_GRAPH_ROOT_NAME, GRAPH_EDGE_FLOW_DASH_LENGTH, GRAPH_NODE_SIZES, GRAPH_ROOT_NAME_KEY, GRAPH_VIEW_KEY, LEGACY_GRAPH_VIEW_KEY, PREVIOUS_GRAPH_VIEW_KEY, OLDER_GRAPH_VIEW_KEY, OLDEST_V3_GRAPH_VIEW_KEY, OLDEST_V2_GRAPH_VIEW_KEY, OLDEST_GRAPH_VIEW_KEY, MAX_GRAPH_ZOOM, MAX_INITIAL_GRAPH_ZOOM, MIN_GRAPH_ZOOM, attachGraphWheel, buildGraphEdges, cardNodeId,
-  createGraphLayout, createGraphView, dragThresholdPassed, fitGraphView, graphAgentAccent, graphNodeSize, graphStatusKind, hasSavedGraphView,
+  createGraphLayout, createGraphView, dragThresholdPassed, fitGraphView, focusGraphNode, graphAgentAccent, graphNodeSize, graphStatusKind, hasSavedGraphView,
   moveGraphNodes, panGraphView, readGraphRootName, readGraphView, reconcileGraphGeometry, resetGraphView, resetGraphZoom, screenToGraph, writeGraphRootName,
   shouldFitMeasuredGraphView, shouldInitializeGraphView, writeGraphView, zoomGraphView,
 } from '../src/client/graph-view.mjs';
@@ -25,6 +25,15 @@ const org = () => {
 };
 
 describe('Graph view math and local layout', () => {
+  it('centers a requested node at a readable scale without changing node positions', () => {
+    const view = { scale: 0.28, offset: { x: 2, y: 3 }, positions: { 'agent:ceo': { x: 700, y: 240 } }, manualOffsets: {} };
+    const focused = focusGraphNode(view, 'agent:ceo', { width: 520, height: 260 });
+    expect(focused.scale).toBe(1);
+    expect(focused.offset).toEqual({ x: -440, y: -110 });
+    expect(focused.positions).toBe(view.positions);
+    expect(focused.manualOffsets).toBe(view.manualOffsets);
+    expect(focusGraphNode(view, 'missing', { width: 520, height: 260 })).toBe(view);
+  });
   it('keeps the pointer anchor fixed while zooming and clamps zoom limits', () => {
     const view = { version: 1, scale: 1, offset: { x: 10, y: -20 }, positions: {} };
     const anchor = { x: 350, y: 210 };
