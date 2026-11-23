@@ -132,6 +132,10 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await expect.poll(async () => (await rect(back)).visible).toBe(true);
         const queue = page.locator('.todo-task-deck > .todo-page');
         const detail = page.locator('.todo-task-deck > .detail-panel');
+        expect(await back.count()).toBe(1);
+        const deepScroll = await detail.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
+        expect(deepScroll).toBeGreaterThan(200);
+        expect((await rect(back)).visible).toBe(true);
         const panes = await page.locator('.todo-task-deck').evaluate(el => {
           const queue = el.querySelector('.todo-page');
           const detail = el.querySelector('.detail-panel');
@@ -166,6 +170,8 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await origin.press('Enter');
         expect(await queue.isVisible()).toBe(false);
         expect(await detail.isVisible()).toBe(true);
+        await detail.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        expect((await rect(back)).visible).toBe(true);
         await back.press('Enter');
         await expect.poll(() => queue.isVisible()).toBe(true);
         await expect.poll(() => origin.evaluate(e => document.activeElement === e)).toBe(true);

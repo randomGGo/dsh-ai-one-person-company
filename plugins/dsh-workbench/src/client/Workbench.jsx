@@ -711,8 +711,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (section) section.open = true;
       const focus = section?.querySelector('summary') ?? task.querySelector(archived ? 'h2' : 'summary');
       focus?.focus({ preventScroll: true });
-      const returnControl = !archived && !section && task.querySelector('.todo-detail-return > button');
-      (returnControl || focus)?.scrollIntoView({ block: returnControl ? 'center' : 'nearest', inline: 'nearest', behavior: 'instant' });
+      focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     }
     setHandoffFocusRequest(null);
   }, [activeTab, archivedHandoff, handoffFocusRequest, hasUnsavedDraft, needsFullWorkspace]);
@@ -2517,7 +2516,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         })}</ul></section>}
       </TodoPage>}
       {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
-        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 className={todoTaskHeading ? 'todo-task-heading' : undefined} title={todoTaskHeading || undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">关闭详情</button>}</div>
+        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 className={todoTaskHeading ? 'todo-task-heading' : undefined} title={todoTaskHeading || undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>}</div>
         {selectedCard && !editingCard && <>
           <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button></div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
@@ -2657,9 +2656,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 : '跟踪最近状态';
               return <div className="handoff-snapshot">
               <div className="task-current-summary" aria-label="当前任务状态">
-                {activeTab === 'todo' && selectedHandoffId === item.id && <div className="todo-detail-return">
-                  <button className="button" type="button" disabled={busy} onClick={closeDetails}>返回待办</button>
-                </div>}
                 <p><b>执行状态：</b>{executionStatus(executionPhase, item)}</p>
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
                 <p><b>下一步：</b>{taskNext}</p>

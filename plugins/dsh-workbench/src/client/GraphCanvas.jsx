@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { overviewMetric, overviewTaskTime } from './overview.mjs';
 import { attachPopoverEscape, clearPopoverTimer, dismissGraphPopover, observePopoverResize, positionGraphPopover, schedulePopoverTimer } from './graph-popover.mjs';
 import {
-  GRAPH_VIEW_VERSION, GRAPH_EDGE_FLOW_DASH_LENGTH, GRAPH_NODE_SIZES, agentNodeId, attachGraphWheel, buildGraphEdgeGeometry, cardNodeId, createGraphLayout, createGraphView, graphEdgeStateReader, graphNodeSize,
+  GRAPH_VIEW_VERSION, GRAPH_EDGE_FLOW_DASH_LENGTH, GRAPH_NODE_SIZES, MAX_GRAPH_ZOOM, MIN_GRAPH_ZOOM, agentNodeId, attachGraphWheel, buildGraphEdgeGeometry, cardNodeId, createGraphLayout, createGraphView, graphEdgeStateReader, graphNodeSize,
   dragThresholdPassed, fitGraphView, graphAgentAccent, hasSavedGraphView, moveGraphNodes, panGraphView, readGraphView, reconcileGraphView, shouldFitMeasuredGraphView,
   graphMotionIntersects, graphMotionViewport, reconcileGraphGeometry,
   DEFAULT_GRAPH_ROOT_NAME, MAX_GRAPH_ROOT_NAME_LENGTH, readGraphRootName, resetGraphView, resetGraphZoom, shouldInitializeGraphView, writeGraphRootName, writeGraphView, zoomGraphView,
@@ -392,12 +392,12 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     <div className="graph-toolbar" data-graph-tool>
       <div className="graph-tool-buttons" role="group" aria-label="视图与布局">
         <div className="graph-camera-zoom" role="group" aria-label="画布缩放">
-          <button type="button" aria-label="缩小画布" onClick={() => zoom(1 / 1.15)}>−</button>
+          <button type="button" aria-label="缩小画布" disabled={renderView.scale <= MIN_GRAPH_ZOOM} onClick={() => zoom(1 / 1.15)}>−</button>
           <button type="button" aria-label="恢复 100% 缩放" onClick={resetZoom}>100%</button>
-          <button type="button" aria-label="放大画布" onClick={() => zoom(1.15)}>＋</button>
+          <button type="button" aria-label="放大画布" disabled={renderView.scale >= MAX_GRAPH_ZOOM} onClick={() => zoom(1.15)}>＋</button>
           <span className="graph-zoom-value" aria-label="当前缩放">{Math.round(renderView.scale * 100)}%</span>
         </div>
-        <button type="button" onClick={fit}>适配画布</button>
+        <button type="button" title="完整显示画布；要阅读细节可继续放大" onClick={fit}>适配画布</button>
         <button className="graph-reset-layout" title="恢复节点的默认位置，不改变业务记录" type="button" onClick={resetLayout}>复位布局</button>
       </div>
       <span className="graph-hint">按上级与卡片负责人连线。动画不代表任务在执行。</span>

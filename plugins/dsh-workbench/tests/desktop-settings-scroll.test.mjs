@@ -16,10 +16,14 @@ it('keeps Settings navigation visible and restores the active panel scroll witho
       function Harness() {
         const rememberedSection = useRef('archive');
         const [show, setShow] = useState(true);
+        const [maxConcurrent, setMaxConcurrent] = useState(1);
+        window.fixtureSaves ??= [];
         const [archiveRequest, setArchiveRequest] = useState(null);
         return <><button onClick={() => { setArchiveRequest(null); setShow(old => !old); }}>切换主页面</button>
           <button onClick={() => { setArchiveRequest({ key: 1, openSettings: true }); setShow(true); }}>从其他页面打开档案</button>
-          {show && <AiWorkspacePage adapter={{}} rememberedSection={rememberedSection} archiveOpenRequest={archiveRequest} preview />}</>;
+          {show && <AiWorkspacePage adapter={{setExecutionConcurrency: () => {}}} executionSettings={{maxConcurrent}}
+            onSetExecutionConcurrency={next => { window.fixtureSaves.push(next); setMaxConcurrent(next); }}
+            rememberedSection={rememberedSection} archiveOpenRequest={archiveRequest} preview />}</>;
       }
       createRoot(document.getElementById('root')).render(<Harness />);
     ` },
@@ -49,6 +53,18 @@ it('keeps Settings navigation visible and restores the active panel scroll witho
     expect(await schedule.getAttribute('aria-pressed')).toBe('true');
     expect(await schedule.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await scroller.evaluate(el => el.scrollTop)).toBe(0);
+    const limit = page.getByRole('spinbutton', { name: '最多同时跑几个任务' });
+    const save = page.getByRole('button', { name: '保存调度设置' });
+    expect(await save.isEnabled()).toBe(false);
+    await limit.press('Enter');
+    expect(await page.evaluate(() => window.fixtureSaves)).toEqual([]);
+    await limit.fill('0');
+    expect(await save.isEnabled()).toBe(false);
+    await limit.fill('2');
+    expect(await save.isEnabled()).toBe(true);
+    await limit.press('Enter');
+    expect(await page.evaluate(() => window.fixtureSaves)).toEqual([2]);
+    expect(await save.isEnabled()).toBe(false);
     await release.press('Enter');
     expect(await release.getAttribute('aria-pressed')).toBe('true');
     expect(await nav.boundingBox()).toEqual(bounds);

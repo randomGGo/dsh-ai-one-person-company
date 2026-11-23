@@ -520,7 +520,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await thread.getByText('结果 query-two', { exact: false }).waitFor();
     if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([cardId, ids]) =>
       cardId === 'C' && ids.length === 1 && ids[0] === 'query-two'))).toBe(true);
-    await page.getByRole('button', { name: '关闭详情' }).click();
+    await page.getByRole('button', { name: '返回待办' }).click();
     const search = page.getByRole('searchbox', { name: '搜索任务' });
     await search.fill('长列表历史 0');
     await list.locator('.workspace-task-row').filter({ hasText: '长列表历史 0' }).getByRole('button', { name: '查看结果' }).click();
@@ -540,7 +540,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await rows.count()).toBe(65);
     await expect.poll(() => page.evaluate(() => document.activeElement?.querySelector('b')?.textContent)).toBe('长列表历史 14');
     expect(await history.getByText('冻结说明 history-0', { exact: false }).isVisible()).toBe(true);
-    await page.getByRole('button', { name: '关闭详情' }).click();
+    await page.getByRole('button', { name: '返回待办' }).click();
     await search.fill('');
     await list.locator('.workspace-task-row').filter({ hasText: '已归档的合成任务' }).getByRole('button', { name: '查看任务' }).click();
     await page.getByRole('region', { name: '已删除卡片的历史交办详情' }).getByRole('heading', { name: '已归档的合成任务' }).waitFor();

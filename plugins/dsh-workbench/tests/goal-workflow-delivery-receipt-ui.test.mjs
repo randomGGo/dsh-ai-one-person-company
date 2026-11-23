@@ -665,7 +665,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     // A narrow desktop pane keeps only the selected detail visible. Use the
     // real return path before selecting a different task from the queue.
     expect(await waiting.isVisible()).toBe(false);
-    await multiple.getByRole('button', { name: '关闭详情', exact: true }).press('Enter');
+    await multiple.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
     await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).waitFor();
     const firstDecision = multiple.getByRole('region', { name: '需要你决定' }).locator('article').filter({ hasText: '核对交付' });
     await firstDecision.getByRole('button', { name: '查看待终验任务', exact: true }).click();
@@ -673,7 +673,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await multiple.locator('#workflow-delivery-acceptance-other-step[open]').count()).toBe(0);
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step').getByLabel('交付小结（可选）').inputValue()).toBe('');
     expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 2, writes: 0 });
-    await multiple.getByRole('button', { name: '关闭详情', exact: true }).press('Enter');
+    await multiple.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
     await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).click();
     await otherAcceptance.locator('summary:focus').waitFor();
     expect(await otherAcceptance.getByLabel('交付小结（可选）').inputValue()).toBe('仅另一份成果的本页草稿');

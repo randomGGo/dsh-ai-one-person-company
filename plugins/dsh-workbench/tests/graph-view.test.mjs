@@ -430,10 +430,26 @@ describe('Graph view math and local layout', () => {
     const before = structuredClone(cards);
     const layout = createGraphLayout(groups, 1200);
     const view = createGraphView(layout, { width: 800 });
-    expect(fitGraphView(view, layout, { width: 800, height: 520 }).scale).toBeGreaterThanOrEqual(MIN_GRAPH_ZOOM);
+    expect(fitGraphView(view, layout, { width: 800, height: 520 }).scale).toBeGreaterThan(0);
     expect(resetGraphZoom({ ...view, scale: 1.3 }, layout, { width: 800 }).scale).toBe(1);
     expect(resetGraphView(layout, { width: 800 }).positions).toEqual(layout.positions);
     expect(cards).toEqual(before);
+  });
+
+  it('explicitly fits a short viewport below the normal zoom floor and persists that view', () => {
+    const { groups } = org();
+    const viewport = { width: 620, height: 260 };
+    const layout = createGraphLayout(groups, 1200);
+    const original = createGraphView(layout, viewport);
+    const fitted = fitGraphView(original, layout, viewport);
+    expect(fitted.scale).toBeLessThan(MIN_GRAPH_ZOOM);
+    expect(fitted.positions).toBe(original.positions);
+    const anchor = { x: 200, y: 100 };
+    expect(zoomGraphView(fitted, 1 / 1.15, anchor).scale).toBe(fitted.scale);
+    expect(zoomGraphView(fitted, 1.15, anchor).scale).toBeCloseTo(fitted.scale * 1.15);
+    const values = new Map(), storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+    writeGraphView(storage, fitted);
+    expect(readGraphView(storage, layout, viewport)).toEqual(fitted);
   });
 
   it('fits the current node bounds after a node was dragged far from its default layout', () => {

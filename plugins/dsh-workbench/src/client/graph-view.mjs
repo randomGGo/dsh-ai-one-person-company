@@ -310,7 +310,7 @@ export function reconcileGraphGeometry(offsets, layout) {
 export function reconcileGraphView(view, layout) {
   return {
     version: GRAPH_VIEW_VERSION,
-    scale: clampZoom(view?.scale),
+    scale: normalizeGraphScale(view?.scale),
     offset: isPoint(view?.offset) ? { x: view.offset.x, y: view.offset.y } : { x: 0, y: 24 },
     ...reconcileGraphGeometry(view?.manualOffsets, layout),
   };
@@ -385,6 +385,11 @@ export function writeGraphRootName(storage, value) {
 }
 
 function keepGraphRootVisible(view, layout, viewport) {
+  const bounds = graphBounds(view.positions, layout);
+  if (bounds.left * view.scale + view.offset.x >= 0
+    && bounds.right * view.scale + view.offset.x <= viewport.width
+    && bounds.top * view.scale + view.offset.y >= 0
+    && bounds.bottom * view.scale + view.offset.y <= viewport.height) return view;
   const root = view.positions.root ?? layout.positions.root;
   const size = GRAPH_NODE_SIZES.root;
   const padding = 24;
@@ -505,14 +510,17 @@ function migrateV6GraphView(previous, layout) {
   }
   return reconcileGraphView({
     version: GRAPH_VIEW_VERSION,
-    scale: clampZoom(previous.scale),
+    scale: normalizeGraphScale(previous.scale),
     offset: { ...previous.offset },
     manualOffsets,
   }, layout);
 }
 
 export function zoomGraphView(view, factor, anchor) {
-  const scale = clampZoom(view.scale * factor);
+  // Below the usual floor (explicit Fit), zoom-in stays incremental and
+  // zoom-out never paradoxically zooms in.
+  const manualFloor = Math.min(MIN_GRAPH_ZOOM, view.scale);
+  const scale = Math.min(MAX_GRAPH_ZOOM, Math.max(manualFloor, view.scale * factor));
   const ratio = scale / view.scale;
   return {
     ...view,
@@ -547,7 +555,9 @@ export function fitGraphView(view, layout, viewport) {
   const bounds = graphBounds(view.positions, layout);
   const width = Math.max(1, bounds.right - bounds.left);
   const height = Math.max(1, bounds.bottom - bounds.top);
-  const scale = clampZoom(Math.min(viewport.width / width, viewport.height / height) * 0.92);
+  // Fit is an overview command, not a manual zoom step. It must be able to
+  // show all bounds even in a short pane or with a dense graph.
+  const scale = normalizeGraphScale(Math.min(Math.max(1, viewport.width) / width, Math.max(1, viewport.height) / height) * 0.92);
   return {
     ...view,
     scale,
@@ -661,12 +671,17 @@ export function attachGraphWheel(element, onWheel) {
   return () => element.removeEventListener('wheel', handler, { passive: false });
 }
 
+function normalizeGraphScale(value) {
+  if (!Number.isFinite(value) || value <= 0) return MIN_GRAPH_ZOOM;
+  return Math.min(MAX_GRAPH_ZOOM, Math.max(0.001, value));
+}
+
 function clampZoom(value) {
   return Math.min(MAX_GRAPH_ZOOM, Math.max(MIN_GRAPH_ZOOM, value));
 }
 
 function isValidStoredView(value, version = GRAPH_VIEW_VERSION) {
-  if (value?.version !== version || !Number.isFinite(value.scale) || !isPoint(value.offset)
+  if (value?.version !== version || !Number.isFinite(value.scale) || value.scale <= 0 || !isPoint(value.offset)
     || (version !== GRAPH_VIEW_VERSION && (!value.positions || typeof value.positions !== 'object' || Array.isArray(value.positions)))
     || (value.positions !== undefined && (!value.positions || typeof value.positions !== 'object' || Array.isArray(value.positions)))) return false;
   return Object.values(value.positions ?? {}).every(isPoint)

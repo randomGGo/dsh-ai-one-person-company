@@ -483,7 +483,15 @@
 }
 .workbench .detail-panel:has(.todo-sticky-detail-head) { scroll-padding-top: 78px; }
 .workbench .detail-panel:has(.todo-sticky-detail-head) :is(.handoff-row, .handoff-row > summary) { scroll-margin-top: 78px; }
-.workbench .todo-detail-return { display: flex; justify-content: flex-start; margin: 0 0 6px; }
+/* Keep the single return action visible within the independently scrolling
+   selected-task pane, including when moving through long task history. */
+.workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 6;
+  align-self: start;
+  background: var(--wb-command-surface, #191e24);
+}
 
 /* Command desk: page-specific actions, quiet framing, and an in-place work queue. */
 .workbench.command-workbench {
@@ -952,7 +960,7 @@
   padding-inline-end: 23px; font-size: 16px; letter-spacing: 0; line-height: 1.45;
 }
 .workbench.command-workbench .overview-view .workspace-card-open-label {
-  position: absolute; inset: 0 0 auto auto; color: var(--wb-command-muted); font-size: 15px;
+  position: absolute; grid-area: auto; inset: 0 0 auto auto; color: var(--wb-command-muted); font-size: 15px;
 }
 .workbench.command-workbench .overview-view :is(.workspace-card-project, .workspace-card-summary) {
   color: var(--wb-command-muted); font-size: 13px;
