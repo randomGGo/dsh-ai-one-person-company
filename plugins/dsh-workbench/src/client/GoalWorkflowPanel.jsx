@@ -80,12 +80,13 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   </details>;
 }
 
-export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
   onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
   const [retryRevision, setRetryRevision] = useState(0);
   const [steps, setSteps] = useState([emptyGoalWorkflowStepDraft()]);
+  const [planValidationRequested, setPlanValidationRequested] = useState(false);
   const [suggestion, setSuggestion] = useState(null);
   const [suggestionUnavailable, setSuggestionUnavailable] = useState(false);
   const [drafts, setDrafts] = useState({});
@@ -109,6 +110,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const assignedControlReadbackVersion = useRef(0);
   const sequence = useRef(0);
   const workflowRegion = useRef(null);
+  const firstPlanInput = useRef(null);
   const planSubmitting = useRef(false);
   const scope = useMemo(() => ({ adapter, handoffId: handoff.id }),
     [adapter, handoff.id, handoff.execution?.sessionId, handoff.execution?.requestId, refreshToken, deliveryFocusRevision, retryRevision]);
@@ -118,6 +120,11 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const initialReworkRead = useMemo(() => createInitialReworkReader(scope.adapter, scope.handoffId, JSON.parse(reworkStepKey)), [scope, reworkStepKey]);
   const readError = currentRead?.error;
   const loading = currentRead === null;
+  useEffect(() => {
+    if (firstPlanInput.current && document.activeElement === workflowRegion.current) {
+      onFocusPlanInput?.(firstPlanInput.current);
+    }
+  }, [loading, onFocusPlanInput]);
   const setWorkflow = (value) => {
     if (value === null || matchesTaskWorkflow(value, handoff.id)) {
       setWorkflowRead((old) => old?.scope === scope ? { scope, workflow: value } : old);
@@ -296,9 +303,15 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const savePlan = async () => {
     if (busy || planSubmitting.current) return;
     if (stepIssues.some((issues) => Object.values(issues).some(Boolean))) {
-      const invalidField = workflowRegion.current?.querySelector('fieldset [aria-invalid="true"]');
-      invalidField?.focus({ preventScroll: true });
-      invalidField?.scrollIntoView({ block: 'center', inline: 'nearest' });
+      setPlanValidationRequested(true);
+      requestAnimationFrame(() => {
+        const invalidField = workflowRegion.current?.querySelector('fieldset [aria-invalid="true"]');
+        if (onFocusPlanInput) onFocusPlanInput(invalidField);
+        else {
+          invalidField?.focus({ preventScroll: true });
+          invalidField?.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+      });
       return;
     }
     planSubmitting.current = true;
@@ -313,7 +326,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const archiveUnconfirmed = archiveRecovery?.handoffId === handoff.id && workflow?.status === 'complete';
   const canAcceptDelivery = !archiveUnconfirmed && workflow?.status !== 'archived' && typeof adapter.recordGoalWorkflowDeliveryAcceptance === 'function';
   const unconfirmedDeliveries = workflow?.status === 'complete' ? pendingWorkflowDeliveryAcceptances(workflow) : [];
-  return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流">
+  return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流"
+    onFocus={(event) => {
+      if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
+    }}>
     <h4>目标工作流</h4>
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
     {loading ? <p role="status">正在读取工作流…</p> : readError ? <div>
@@ -326,11 +342,15 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
       {steps.map((step, index) => <fieldset key={index}>
         <legend>步骤 {index + 1}</legend>
         {(() => {
-          const issues = stepIssues[index];
+          const issues = { ...stepIssues[index] };
+          if (!planValidationRequested) {
+            issues.title = null;
+            issues.acceptance = null;
+          }
           const fieldId = (field) => `${planId}-step-${index}-${field}`;
           const remaining = GOAL_WORKFLOW_CHILD_GOAL_LIMIT - goalWorkflowStepGoalLength(step);
           return <>
-        <label>任务标题<input id={fieldId('title')} disabled={busy} maxLength={200} value={step.title}
+        <label>任务标题<input ref={index === 0 ? firstPlanInput : null} id={fieldId('title')} disabled={busy} maxLength={200} value={step.title}
           aria-required="true" aria-invalid={Boolean(issues.title)} aria-describedby={issues.title ? `${fieldId('title-help')} ${fieldId('title-error')}` : fieldId('title-help')}
           onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, title: event.target.value } : item))}
           placeholder="例如：核对发布说明并交付两份文件" /></label>

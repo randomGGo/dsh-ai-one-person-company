@@ -959,6 +959,12 @@
 .workbench.command-workbench .todo-task-route .current-task-record [id^="task-diagnostic-"] {
   scroll-margin-block-start: var(--wb-space-component);
 }
+.workbench .goal-workflow > fieldset { min-inline-size: 0; }
+.workbench .goal-workflow > fieldset textarea {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
 .workbench.command-workbench .detail-panel .task-current-summary {
   border: 0; border-inline-start: 2px solid #6d8179; background: var(--wb-command-raised);
 }

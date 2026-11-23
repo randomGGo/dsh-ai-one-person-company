@@ -11,11 +11,13 @@ export function suggestHandoffIntent(goal) {
   return detected.length === 1 ? ['记想法', '做调研', '安排执行'][detected[0]] : '待判断';
 }
 
-export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalChange, onIntentChange = () => {}, busy, canSubmit = true, onCardChange, onSubmit, onDirectQuery, directQuestionAgentId = '', onDirectQuestionAgentChange = () => {}, onDirectQuestion, queryReceipt = null, onSaveUnassigned, onCreateCard, onOpenCard, onCancelDraft, temporaryAgentId = '', temporaryReason = '', onTemporaryChange = () => {}, compact = false, fixedCard = false, preview = false, persistentPreview = false, goalIntakeEnabled = persistentPreview }) {
+export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalChange, onIntentChange = () => {}, busy, canSubmit = true, deliveryPlanningAvailable = false, onCardChange, onSubmit, onDirectQuery, directQuestionAgentId = '', onDirectQuestionAgentChange = () => {}, onDirectQuestion, queryReceipt = null, onSaveUnassigned, onCreateCard, onOpenCard, onCancelDraft, temporaryAgentId = '', temporaryReason = '', onTemporaryChange = () => {}, compact = false, fixedCard = false, preview = false, persistentPreview = false, goalIntakeEnabled = persistentPreview }) {
   const [intentOverride, setIntentOverride] = useState(null);
+  const [saveError, setSaveError] = useState('');
   const saveHintId = useId();
+  const saveErrorId = useId();
   useEffect(() => {
-    if (!goal.trim()) { setIntentOverride(null); onIntentChange(null); }
+    if (!goal.trim()) { setIntentOverride(null); setSaveError(''); onIntentChange(null); }
   }, [goal, onIntentChange]);
   const card = cards.find((item) => item.id === selectedCardId);
   const globalAgents = agents.filter((item) => item.status === 'enabled' && item.projectName == null);
@@ -35,7 +37,9 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
   let saveHint;
   if (card) saveHint = temporaryAgent
     ? '保存临时指派记录。此类任务暂不能启动。'
-    : '保存交办仅创建待启动任务，可在待办查看并按需启动。';
+    : deliveryPlanningAvailable
+      ? '保存为待启动任务。保存后可在详情选择「设置交付与验收」，填写步骤、验收标准和必交文件。'
+      : '保存交办仅创建待启动任务，可在待办查看并按需启动。';
   else if (goalIntakeEnabled) saveHint = '保存目标不会启动任务。可在待办查看目标及归属建议。';
   else if (preview) saveHint = '可在待办查看已保存目标，之后手动选择归属。';
   else saveHint = '标题完全相同且唯一时自动关联已有卡片，否则请明确选择归属。保存后仍需交办。';
@@ -85,13 +89,19 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
         : null}
     <div className="handoff-composer-actions">
       <div className="button-row">
-        <button className="button button-primary" type="button" aria-describedby={saveHintId}
-          disabled={busy || !canSubmit || (card ? !ready : !goal.trim())} onClick={card ? onSubmit : onSaveUnassigned}>
+        <button className="button button-primary" type="button" aria-describedby={card && saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
+          disabled={busy || !canSubmit || (card ? !ready : !goal.trim())} onClick={card ? () => {
+            setSaveError('');
+            onSubmit(setSaveError);
+          } : onSaveUnassigned}>
           {card ? '保存交办' : goalIntakeEnabled ? '保存目标' : '保存为待归属'}
         </button>
         {(goal.trim() || temporaryAgentId || temporaryReason) && <button className="button" type="button" disabled={busy} onClick={onCancelDraft}>取消交办草稿</button>}
       </div>
       <span id={saveHintId}>{saveHint}</span>
+      {card && saveError && <p className="notice notice-error" role="alert" id={saveErrorId}>
+        保存未确认，草稿已保留。可保留原内容重试。{saveError}
+      </p>}
     </div>
     {queryReceipt && <p className="handoff-query-receipt" role="status">当前问答记录：{queryReceipt.goal} · {queryReceipt.status}{queryReceipt.summary ? ` · ${queryReceipt.summary}` : ''}</p>}
     {canAskDirectly && <details className="handoff-composer-query handoff-help">

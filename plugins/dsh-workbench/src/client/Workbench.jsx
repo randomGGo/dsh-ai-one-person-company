@@ -847,14 +847,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setHandoffFocusRequest(null);
   }, [activeTab, archivedHandoff, handoffFocusRequest, hasUnsavedDraft, needsFullWorkspace]);
 
-  const run = async (action, success) => {
+  const run = async (action, success, reportError = setError) => {
     if (busyRef.current || workspaceBootPending) return false;
     busyRef.current = true;
     setBusy(true); setError(''); setMessage('');
     // 写操作代号：轮询过程中发生任何写操作，迟到的读结果都会被丢弃。
     writeEpochRef.current += 1;
     try { await action(); if (success) setMessage(success); return true; }
-    catch (reason) { setError(messageOf(reason)); }
+    catch (reason) { reportError(messageOf(reason)); }
     finally { busyRef.current = false; setBusy(false); }
   };
 
@@ -1329,7 +1329,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return deleted;
   };
 
-  const createHandoff = (cardId) => run(async () => {
+  const createHandoff = (cardId, reportError) => run(async () => {
     const card = workspace.cards.find((item) => item.id === cardId);
     const temporary = temporaryAssignmentDraft.cardId === cardId && temporaryAssignmentDraft.agentId
       ? { agentId: temporaryAssignmentDraft.agentId, reason: temporaryAssignmentDraft.reason.trim() }
@@ -1373,7 +1373,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     detailOrigin.current ??= captureDetailOrigin();
     setHandoffFocusRequest({ handoffId: handoff.id });
     setMessage(`${temporary ? '交办已保存；临时指派仅记录本次任务，不能据此授权启动' : '交办已保存为待启动任务；保存不会启动任务'}。已保留原筛选；若列表中未显示，可用“全部任务”或搜索定位。`);
-  });
+  }, undefined, reportError);
 
   const persistUnassignedTarget = async (text, targetRequestId, intent = null) => {
     const signature = JSON.stringify(intent ? ['unassigned-target', text, { intent }] : ['unassigned-target', text]);
@@ -2489,8 +2489,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const todoTaskHeading = todoTaskGoal ? taskGoalPreview(todoTaskGoal) : null;
   const lastLinkedTask = linkedTaskTrail.at(-1);
   const returnLink = lastLinkedTask?.destinationId === selectedHandoffId ? lastLinkedTask : null;
-  const selectedTaskWorkflowAvailable = Boolean(selectedTask && selectedTask.snapshot?.purpose !== 'query'
-    && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function');
+  const deliveryPlanningAvailable = workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
+  const selectedTaskWorkflowAvailable = Boolean(selectedTask && selectedTask.snapshot?.purpose !== 'query' && deliveryPlanningAvailable);
   const selectedTaskReview = (workspace.reviewRequests ?? []).find((request) => request.handoffId === selectedTask?.id && request.resultBinding !== 'stale');
   const selectedTaskDecision = selectedTask && pendingWorkflowDecisions(workspace.workflowDecisions ?? [])
     .find((decision) => workflowDecisionAppliesToTask(decision, selectedTask));
@@ -2508,6 +2508,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTaskActivity = selectedTask ? describeTodoActivity(selectedTask, { decision: selectedTaskDecision, review: selectedTaskReview,
     proposal: osActionProposalFor(selectedTask), authorization: selectedAuthorization, deliveries: selectedWorkflow.deliveries, completedWorkflowIds }) : null;
   const selectedTaskPhase = selectedTask?.execution?.status;
+  const canSetDeliveryPlan = selectedTaskWorkflowAvailable && selectedTaskPhase === 'pending' && !selectedWorkflow?.activity;
   const selectedTaskStartUnconfirmed = selectedTaskPhase === 'pending' && unconfirmedNativeStarts.has(selectedTask.id);
   const selectedTaskPaused = selectedTaskPhase === 'queued_paused';
   const selectedTaskInterrupted = selectedTaskPhase === 'interrupted';
@@ -2536,6 +2537,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const otherHistoryCount = todoTaskHeading ? selectedHandoffs.filter(({ id }) => id !== selectedHandoffId).length : 0;
   const historyLabel = selectedCard ? '同卡交办记录' : '普通问答记录';
   const CardContext = todoTaskHeading ? 'details' : 'div';
+  const focusPlanControl = useCallback((field) => revealTaskControl(field, detailRef.current, 'nearest'), []);
   const focusTaskSection = (section) => {
     const taskRow = handoffRefs.current.get(selectedTask?.id);
     if (taskRow) taskRow.open = true;
@@ -2754,14 +2756,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         primaryComposer={<>
         <details className="todo-handoff-fold todo-primary-composer" id="todo-primary-composer" hidden={!composerOpen} ref={composerRef} open={composerOpen} onToggle={(event) => setComposerOpen(event.currentTarget.open)}>
           <summary>交办表单</summary>
-          <HandoffComposer cards={workspace.cards} agents={workspace.agents} selectedCardId={composerCardId} fixedCard={composerFixedCard} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
+          <HandoffComposer cards={workspace.cards} agents={workspace.agents} selectedCardId={composerCardId} fixedCard={composerFixedCard} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} deliveryPlanningAvailable={deliveryPlanningAvailable} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
             directQuestionAgentId={directQuestionAgentId} onDirectQuestionAgentChange={setDirectQuestionAgentId}
             temporaryAgentId={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.agentId : ''}
             temporaryReason={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.reason : ''}
             queryReceipt={composerQuestion ? { goal: composerQuestion.goal,
               status: executionStatusText(composerQuestion.execution?.status ?? 'pending', composerQuestion),
               summary: completedResultForHandoff(composerQuestion)?.summary ?? null } : null}
-            onTemporaryChange={(value) => changeTemporaryAssignment(composerCardId, value)} onSubmit={() => createHandoff(composerCardId)}
+            onTemporaryChange={(value) => changeTemporaryAssignment(composerCardId, value)} onSubmit={(reportError) => createHandoff(composerCardId, reportError)}
             onDirectQuery={canSaveQuestion ? () => createDirectQuery(composerCardId) : undefined}
             onDirectQuestion={canSaveQuestion && !composerCardId ? createDirectQuestion : undefined}
             onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={(card) => openCardSettings(card, { assignmentOnly: true })} onCancelDraft={cancelHandoffDraft} />
@@ -2851,7 +2853,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : '查看执行授权'}</button>}
             {selectedTaskReviewPending && !selectedQuestion && <button className="button" type="button" onClick={() => focusTaskSection('review')}>查看验收请求</button>}
             {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>查看成果</button>}
-            {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : !selectedWorkflow.activity && selectedTaskPhase === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
+            {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : canSetDeliveryPlan ? '设置交付与验收' : '查看交付与验收'}</button>}
           </>}
         </section>}
         {otherHistoryCount > 0 && <div className="task-history-shortcut">
@@ -3048,6 +3050,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               })()}
               {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
                 decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}
+                onFocusPlanInput={hasFirstActions && canSetDeliveryPlan ? focusPlanControl : undefined}
                 onRefreshWorkspace={refreshGoalWorkflowWorkspace} onDeliveryRead={syncWorkflowTodo} refreshToken={goalWorkflowRefreshNonce}
                 deliveryFocus={selectedHandoffId === item.id ? deliveryFocusByTask[item.id]?.target : null}
                 deliveryFocusRevision={deliveryFocusByTask[item.id]?.revision ?? 0} onDeliveryFocused={finishDeliveryFocus}

@@ -33,6 +33,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           calls.push(['workflow', id]);
           if (storedPlan?.handoffId === id) return storedPlan;
           if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
+          if (id.startsWith('slow-plan')) return new Promise(resolve => { window.finishSlowPlan = () => resolve(null); });
           if (id === 'child') return { handoffId: id, status: 'child', parentHandoffId: 'parent', steps: [] };
           if (id === 'parent') return { handoffId: id, status: 'active', steps: [] };
           if (id === 'rework-batch' || id === 'rework-fallback') return { handoffId: id, status: 'active',
@@ -84,8 +85,9 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           'previewRecoveredReviewReworkActivation', 'activateRecoveredReviewRework', 'revokeRecoveredReviewRework'].map(name =>
           [name, async () => { throw new Error('unexpected rework mutation'); }])),
       };
+      const focusPlan = field => field.focus();
       window.openWorkflow = id => root.render(<GoalWorkflowPanel adapter={adapter} handoff={{ id, snapshot: { card } }} agents={[]} onAction={savePlan}
-        handoffs={[child]} workspaceBindingVersions={{}} />);
+        handoffs={[child]} workspaceBindingVersions={{}} onFocusPlanInput={focusPlan} />);
     `, resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'), loader: 'jsx' },
     bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
     define: { 'process.env.NODE_ENV': '"test"' },
@@ -119,23 +121,25 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     ]);
     await page.evaluate(() => window.openWorkflow('template-unavailable'));
     await page.getByText('模板建议暂不可用，可以手动填写计划。').waitFor();
+    expect(await title.getAttribute('aria-invalid')).toBe('false');
     await page.setViewportSize({ width: 720, height: 540 });
     const savePlan = page.getByRole('button', { name: '保存工作流计划' });
     const acceptance = page.getByLabel('验收标准', { exact: true });
     const files = page.getByLabel('必交文件（可选）', { exact: true });
     const addStep = page.getByRole('button', { name: '添加步骤' });
     await savePlan.press('Enter');
-    expect(await title.evaluate(el => el === document.activeElement)).toBe(true);
+    await expect.poll(() => title.evaluate(el => el === document.activeElement)).toBe(true);
+    await page.getByText('请填写任务标题。', { exact: true }).waitFor();
     await title.fill('手工计划');
     await acceptance.fill('验'.repeat(490));
     await savePlan.press('Enter');
-    expect(await acceptance.evaluate(el => el === document.activeElement)).toBe(true);
+    await expect.poll(() => acceptance.evaluate(el => el === document.activeElement)).toBe(true);
     await page.getByText('子任务目标超出 1 字，请缩短标题或验收标准。', { exact: true }).waitFor();
     await acceptance.fill('验'.repeat(489));
     expect(await acceptance.getAttribute('aria-invalid')).toBe('false');
     await files.fill(Array.from({ length: 21 }, (_, index) => `out/${index}.md`).join('\n'));
     await savePlan.press('Enter');
-    expect(await files.evaluate(el => el === document.activeElement)).toBe(true);
+    await expect.poll(() => files.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await page.evaluate(() => window.planWrites.length)).toBe(0);
     await files.fill('out/readme.md\nout/changes.md');
     for (let index = 1; index < 12; index += 1) await addStep.press('Enter');
@@ -160,6 +164,25 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     expect(writes).toHaveLength(2);
     expect(writes.map(input => input.action)).toEqual(['plan', 'plan']);
     expect(writes[1].steps[0].requiredFiles).toEqual(['out/readme.md', 'out/changes.md']);
+
+    const workflowRegion = page.getByRole('region', { name: '目标工作流', exact: true });
+    await page.evaluate(() => window.openWorkflow('slow-plan-1'));
+    await page.getByText('正在读取工作流…', { exact: true }).waitFor();
+    await workflowRegion.focus();
+    await page.evaluate(() => window.finishSlowPlan());
+    await expect.poll(() => title.evaluate(el => el === document.activeElement)).toBe(true);
+    await page.evaluate(() => window.openWorkflow('slow-plan-2'));
+    await page.getByText('正在读取工作流…', { exact: true }).waitFor();
+    await workflowRegion.focus();
+    const elsewhere = await page.evaluateHandle(() => {
+      const button = document.createElement('button');
+      document.body.append(button);
+      button.focus();
+      return button;
+    });
+    await page.evaluate(() => window.finishSlowPlan());
+    await title.waitFor();
+    expect(await elsewhere.evaluate(el => el === document.activeElement)).toBe(true);
 
     await page.evaluate(() => window.openWorkflow('control-stale'));
     await page.waitForFunction(() => typeof window.finishStaleControlRead === 'function');

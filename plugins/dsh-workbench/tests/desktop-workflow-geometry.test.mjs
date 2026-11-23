@@ -15,13 +15,20 @@ const fixture = `
   const create = adapter.createHandoff;
   window.savedFixtureHandoffs = [];
   window.startedFixtureHandoffs = 0;
+  window.handoffRequestIds = [];
   adapter.executeHandoff = async () => { window.startedFixtureHandoffs++; throw new Error('Unexpected execution'); };
   adapter.createHandoff = async (input) => {
+    window.handoffRequestIds.push(input.requestId);
     const result = await create(input);
+    if (window.loseHandoffReceipt) {
+      window.loseHandoffReceipt = false;
+      throw new Error('合成保存回执丢失');
+    }
     window.savedFixtureHandoffs.push({ cardId: input.cardId, goal: input.goal });
     return result;
   };
   const read = adapter.getWorkspace;
+  window.countSavedGoal = async (goal) => (await read()).handoffs.filter(handoff => handoff.goal === goal).length;
   adapter.getWorkspace = async () => {
     const w = await read();
     const source = w.handoffs.find(h => h.execution?.status === 'failed') ?? w.handoffs[0];
@@ -259,8 +266,17 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
         await goal.fill('新卡片已配置，保存合成交办');
         const newCardId = await cardSelect.inputValue();
+        await page.evaluate(() => { window.loseHandoffReceipt = true; });
+        await save.press('Enter');
+        const composer = page.getByRole('region', { name: '新建交办' });
+        await composer.getByRole('alert').filter({ hasText: '保存未确认，草稿已保留' }).waitFor();
+        expect(await goal.inputValue()).toBe('新卡片已配置，保存合成交办');
+        expect(await cardSelect.inputValue()).toBe(newCardId);
         await save.press('Enter');
         await page.getByRole('heading', { name: '新卡片已配置，保存合成交办' }).waitFor();
+        expect(await page.evaluate(() => window.countSavedGoal('新卡片已配置，保存合成交办'))).toBe(1);
+        const [failedRequest, retryRequest] = await page.evaluate(() => window.handoffRequestIds.slice(-2));
+        expect(retryRequest).toBe(failedRequest);
         expect(await page.evaluate(() => window.savedFixtureHandoffs.at(-1))).toEqual({
           cardId: newCardId, goal: '新卡片已配置，保存合成交办',
         });
