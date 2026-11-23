@@ -10,11 +10,16 @@ const builtAt = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBEN
 const readStateKey = 'ai-workbench.release.read.v1';
 const UPDATE_POLL_INTERVAL = 750;
 const UPDATE_POLL_LIMIT = 40;
+const DOWNLOAD_POLL_INTERVAL = 1500;
+const DOWNLOAD_POLL_LIMIT = 80;
 const WORKING_UPDATE_STATUSES = new Set(['checking', 'importing', 'changing-channel']);
 const BLOCKING_UPDATE_STATUSES = new Set([...WORKING_UPDATE_STATUSES, 'closing', 'closed']);
 const UPDATE_OPERATION_MESSAGES = {
   idle: '更新器空闲。',
   checking: '后台更新检查进行中。',
+  'preparing-download': '正在核对发行信息，准备更新包。',
+  downloading: '正在下载更新包。',
+  verifying: '正在校验更新包。',
   importing: '正在导入并校验离线更新包。',
   'changing-channel': '正在切换更新渠道。',
   closing: '更新器正在停止；更新操作已禁用。',
@@ -53,6 +58,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const [metadataNotice, setMetadataNotice] = useState('');
   const consumedMetadataRequest = useRef(0);
   const metadataInFlight = useRef(null);
+  const requestedDownloadVersion = useRef(null);
   const [updateReadMessage, setUpdateReadMessage] = useState('');
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateStateRefreshing, setUpdateStateRefreshing] = useState(false);
@@ -84,8 +90,13 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     && staged.sourceVerification === 'github-release-metadata-and-asset-digest' && staged.receipt?.reviewedRecovery === true
     && /^sha256:[a-f0-9]{64}$/.test(staged.archiveDigest ?? '') ? staged : null;
   const hostBuildMismatch = builtAt && visibleUpdateState?.runningBuildTime && builtAt !== visibleUpdateState.runningBuildTime;
+  const preparingDownload = updateBusy && pendingUpdateOperation === 'preparing-download';
   const updateOperation = observedOperation === 'closing' || observedOperation === 'closed'
-    ? observedOperation : updateBusy && pendingUpdateOperation ? pendingUpdateOperation : observedOperation;
+    ? observedOperation : observedOperation === 'checking' && ['downloading', 'verifying'].includes(visibleUpdateState.operationPhase)
+      ? visibleUpdateState.operationPhase : updateBusy && pendingUpdateOperation ? pendingUpdateOperation : observedOperation;
+  const offeredDownloadVersion = preparingDownload ? requestedDownloadVersion.current
+    : checkedRelease?.status === 'available' ? availableVersion : null;
+  const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation] : metadataNotice;
   const updateOperationBlocksActions = BLOCKING_UPDATE_STATUSES.has(observedOperation)
     || updateStateLoading || updateStateAdapter !== adapter;
   const updateControlsDisabled = updateBusy || updateOperationBlocksActions;
@@ -173,10 +184,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   useEffect(() => {
     const requestAdapter = adapter;
     const operationStatus = visibleUpdateState?.operationStatus;
-    if (!active || !updateAvailable || !WORKING_UPDATE_STATUSES.has(operationStatus)) return undefined;
+    if (!active || !updateAvailable || (!preparingDownload && !WORKING_UPDATE_STATUSES.has(operationStatus))) return undefined;
     let live = true;
     let timer;
     let refreshCount = 0;
+    const pollInterval = preparingDownload ? DOWNLOAD_POLL_INTERVAL : UPDATE_POLL_INTERVAL;
+    const pollLimit = preparingDownload ? DOWNLOAD_POLL_LIMIT : UPDATE_POLL_LIMIT;
     const generation = updateGeneration.current;
     const isCurrent = () => live && activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
     const refresh = async () => {
@@ -186,11 +199,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
         acceptUpdateState(requestAdapter, current);
         setUpdateReadMessage('');
-        if (current?.message) setUpdateMessage(current.message);
+        setUpdateMessage(current?.message ?? '');
         refreshCount += 1;
-        if (WORKING_UPDATE_STATUSES.has(current?.operationStatus) && refreshCount < UPDATE_POLL_LIMIT) {
-          timer = window.setTimeout(refresh, UPDATE_POLL_INTERVAL);
-        } else if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) {
+        const stillWorking = WORKING_UPDATE_STATUSES.has(current?.operationStatus) || preparingDownload;
+        if (stillWorking && refreshCount < pollLimit) {
+          timer = window.setTimeout(refresh, pollInterval);
+        } else if (stillWorking) {
           setUpdateReadMessage('自动状态刷新已暂停；保留了最后读取状态。可手动刷新状态。');
         }
       } catch (error) {
@@ -199,12 +213,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         setUpdateReadMessage(`${error?.message ?? '无法读取更新状态。'} 已保留上次读取状态；可手动刷新状态。`);
       }
     };
-    timer = window.setTimeout(refresh, UPDATE_POLL_INTERVAL);
+    timer = window.setTimeout(refresh, pollInterval);
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [adapter, active, updateAvailable, updatePollRevision, visibleUpdateState?.operationStatus]);
+  }, [adapter, active, updateAvailable, updatePollRevision, visibleUpdateState?.operationStatus, preparingDownload]);
 
   const refreshUpdateState = async () => {
     const requestAdapter = adapter;
@@ -221,7 +235,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
       acceptUpdateState(requestAdapter, current);
       setUpdateReadMessage('');
-      if (current?.message) setUpdateMessage(current.message);
+      setUpdateMessage(current?.message ?? '');
+      if (!updateBusy) setMetadataNotice('');
       if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } catch (error) {
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
@@ -317,6 +332,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    setMetadataNotice('');
     if (!file.name.toLowerCase().endsWith('.zip') || file.size < 1 || file.size > 32 * 1024 * 1024) {
       setUpdateMessage('离线包必须是 ZIP 文件，且不超过 32 MiB。');
       return;
@@ -402,7 +418,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     'update-updater-closed': '更新器已关闭，本次无法检查或导入。',
   })[message] ?? (message?.startsWith('update-http-') ? `GitHub 请求失败（${message.slice('update-http-'.length)}）。` : message);
   const rawUpdateMessage = updateMessage || visibleUpdateState?.message || '';
-  const shownUpdateMessage = rawUpdateMessage.startsWith('update-asset-integrity-failed:')
+  const shownUpdateMessage = rawUpdateMessage === '正在检查所选渠道的更新。' ? '' : rawUpdateMessage.startsWith('update-asset-integrity-failed:')
     ? '包内文件的大小或指纹与清单不符，原暂存包未更改。'
     : updateErrorText(rawUpdateMessage);
   const rejection = rawUpdateMessage === 'update-manifest-invalid' ? visibleUpdateState?.lastRejection : null;
@@ -439,7 +455,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
             <button className="button button-primary" type="button" disabled={updateControlsDisabled} onClick={checkVersion}>检查版本</button>
-            {availableVersion && checkedRelease.status === 'available' && <button className="button" type="button" disabled={updateControlsDisabled} onClick={() => runUpdateAction(() => adapter.checkForUpdates(), 'checking')}>下载更新包 {availableVersion}</button>}
+            {offeredDownloadVersion && <button className="button" type="button" disabled={updateControlsDisabled} onClick={() => {
+              requestedDownloadVersion.current = offeredDownloadVersion;
+              void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
+            }}>下载更新包 {offeredDownloadVersion}</button>}
             <small>检查只查询版本。下载后的更新由你确认安装。</small>
           </> : <>
             <button className="button button-primary" type="button" disabled={updateControlsDisabled} onClick={() => runUpdateAction(() => adapter.checkForUpdates(), 'checking')}>立即检查并下载</button>
@@ -447,7 +466,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           </>}
         </div>}
       </div>
-      {metadataNotice && <p className="release-metadata-feedback" role="status">{metadataNotice}</p>}
+      {primaryUpdateNotice && <p className="release-metadata-feedback" role="status">{primaryUpdateNotice}</p>}
     </header>
 
     <section className="release-update" aria-label="插件更新">
@@ -468,7 +487,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <p>宿主更新包要求 DSH {visibleUpdateState?.dshCompatibility ?? '未记录'}</p>
         </details>}
         <div className="release-update-readback">
-          {(!metadataNotice || updateOperation !== 'idle') && <p className="release-update-status" role="status">{UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。')}</p>}
+          {(!primaryUpdateNotice || (!preparingDownload && !['idle', 'checking'].includes(updateOperation))) && <p className="release-update-status" role="status">{UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。')}</p>}
           <small>{checkStartLabel}</small>
           <button className="button" type="button" disabled={updateStateRefreshing} onClick={refreshUpdateState}>{updateStateRefreshing ? '正在刷新本机状态…' : '刷新本机状态'}</button>
         </div>
@@ -497,7 +516,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <summary>更新受阻与回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol>
         </details></div>
       </> : <p>当前运行模式没有更新 Host 接口，无法进行检查或导入。</p>}
-      {shownUpdateMessage && <p className="release-update-status" role="status">{shownUpdateMessage}</p>}
+      {shownUpdateMessage && !metadataNotice && !preparingDownload && <p className="release-update-status" role="status">{shownUpdateMessage}</p>}
       {updateReadMessage && <p className="release-update-status" role="status">{updateReadMessage}</p>}
     </section>
 

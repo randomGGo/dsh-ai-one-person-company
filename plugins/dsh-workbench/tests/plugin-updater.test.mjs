@@ -217,14 +217,27 @@ try {
     html_url: 'https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.2.0-rc.1',
     assets: [{ id: 42, name: 'ai-workbench-update.zip', state: 'uploaded', size: testArchive.length, digest: `sha256:${sha256(testArchive)}` }] };
   let downloadArchive = testArchive;
+  let releaseFirstAsset;
+  let firstAssetRequested;
+  const firstAsset = new Promise((resolve) => { releaseFirstAsset = resolve; });
+  const firstAssetRequest = new Promise((resolve) => { firstAssetRequested = resolve; });
+  let assetHeld = true;
   const online = makeUpdater(path.join(root, 'online-state'), {
     now: () => now,
+    zipReader: { ...yauzl, fromBuffer(...args) {
+      const state = online.getState();
+      if (state.operationStatus === 'checking') assert.equal(state.operationPhase, 'verifying');
+      yauzl.fromBuffer(...args);
+    } },
     fetchImpl: async (url) => {
       requestedUrls.push(url);
       if (url.endsWith('/releases/latest')) return response(404, {});
       if (url.endsWith('/releases?per_page=1')) return response(200, [release]);
       if (url.endsWith('/releases?per_page=10')) return response(200, [release]);
-      if (url.endsWith('/releases/assets/42')) return response(200, downloadArchive);
+      if (url.endsWith('/releases/assets/42')) {
+        if (assetHeld) { assetHeld = false; firstAssetRequested(); await firstAsset; }
+        return response(200, downloadArchive);
+      }
       throw new Error(`unexpected-url:${url}`);
     },
   });
@@ -234,7 +247,14 @@ try {
   assert.equal(requestedUrls[0], 'https://api.github.com/repos/randomGGo/dsh-ai-one-person-company/releases/latest');
   assert.equal((await online.checkIfDue()).lastCheckDue, false, 'daily startup check should not repeat within 24 hours');
   await online.setChannel('test');
-  const staged = await online.checkNow();
+  const onlineCheck = online.checkNow();
+  await Promise.race([firstAssetRequest, onlineCheck]);
+  try {
+    assert.equal(online.getState().operationStatus, 'checking');
+    assert.equal(online.getState().operationPhase, 'downloading');
+  } finally { releaseFirstAsset(); }
+  const staged = await onlineCheck;
+  assert.equal(staged.operationPhase, null);
   assert.equal(requestedUrls.includes('https://api.github.com/repos/randomGGo/dsh-ai-one-person-company/releases?per_page=10'), true);
   assert.equal(staged.staged.version, '0.2.0-rc.1');
   assert.equal(staged.staged.sourceVerification, 'github-release-metadata-and-asset-digest');

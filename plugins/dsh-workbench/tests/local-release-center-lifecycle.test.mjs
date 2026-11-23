@@ -138,12 +138,14 @@ describe('LocalReleaseCenter update lifecycle', () => {
     const initial = { operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1',
       latest: { channel: 'stable', status: 'up-to-date', version: '0.1.1' }, lastCheckOutcome: 'failed' };
     const states = new Map([[name, initial]]);
-    const { context, page, actionCalls } = await createHarness(states);
+    const actionHeld = new Map();
+    const { context, page, actionCalls } = await createHarness(states, new Map(), new Set(), actionHeld);
     let checks = 0;
     try {
+      await page.clock.install();
       await page.exposeFunction('refreshVersion', () => {
         checks++;
-        if (checks === 1) throw new Error('update-http-404');
+        if (checks <= 3) throw new Error(['update-http-404', 'update-http-403', 'update-network-unavailable'][checks - 1]);
         const latest = { ...initial, lastCheckOutcome: 'checked', updateAvailable: true,
           latest: { channel: 'stable', status: 'available', version: '0.1.2' } };
         states.set(name, latest);
@@ -160,14 +162,42 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await page.locator('.release-center').textContent()).not.toContain('已是此渠道的最新版本');
       expect(actionCalls.get(name) ?? 0).toBe(0);
       await check.click();
+      await expectText(page.locator('.release-metadata-feedback'), '发行源拒绝访问');
+      await check.click();
+      await expectText(page.locator('.release-metadata-feedback'), '无法连接 GitHub');
+      await check.click();
       await expectText(page.locator('.release-metadata-feedback'), '发现新版本 0.1.2');
       expect(actionCalls.get(name) ?? 0).toBe(0);
-      await page.getByRole('button', { name: '下载更新包 0.1.2' }).click();
+      let finishDownload;
+      actionHeld.set(name, { promise: new Promise((resolve) => { finishDownload = resolve; }) });
+      const download = page.getByRole('button', { name: '下载更新包 0.1.2' });
+      await download.press('Enter');
       await expect.poll(() => actionCalls.get(name)).toBe(1);
+      expect(await download.isEnabled()).toBe(false);
+      const releaseStatus = page.locator('.release-metadata-feedback');
+      await expectText(releaseStatus, '正在核对发行信息，准备更新包。');
+      const working = { ...states.get(name), operationStatus: 'checking', message: '正在检查所选渠道的更新。' };
+      states.set(name, { ...working, operationPhase: 'downloading' });
+      await page.clock.runFor(1500);
+      await expectText(releaseStatus, '正在下载更新包。');
+      expect(await download.isEnabled()).toBe(false);
+      expect(await page.locator('.release-update').textContent()).not.toContain(working.message);
+      states.set(name, { ...working, operationPhase: 'verifying' });
+      await page.clock.runFor(1500);
+      await expectText(releaseStatus, '正在校验更新包。');
+      const staged = { ...states.get(name), operationStatus: 'idle', operationPhase: null,
+        staged: { version: '0.1.2', channel: 'stable' }, latest: { channel: 'stable', version: '0.1.2', status: 'downloaded-and-verified' },
+        message: '更新包已暂存，通过 Release 来源、包内完整性和兼容性检查。' };
+      states.set(name, staged);
+      finishDownload(staged);
+      await expectText(page.locator('.release-update'), '本机待安装包 0.1.2');
+      expect(await download.count()).toBe(0);
+      expect(await page.locator('.release-version').textContent()).toContain('已安装客户端 0.1.1');
+      expect(actionCalls.get(name)).toBe(1);
     } finally {
       await context.close();
     }
-  });
+  }, 10000);
 
   it('applies the displayed archive digest once and offers a page refresh after acceptance', async () => {
     const name = 'live-release';

@@ -15,6 +15,7 @@
 .workbench .release-center h4 { margin-top: 14px; color: #9cc4d0; font-size: 12px; }
 .workbench .release-center p { margin: 6px 0 0; color: #a4bac9; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .workbench .release-center-heading p { margin-top: 4px; }
+.workbench .release-center-heading .release-metadata-feedback { flex-basis: 100%; margin: 0; color: #a7e3d8; }
 .workbench .release-version { display: grid; gap: 2px; min-width: 0; color: #abc0cc; font-size: 12px; text-align: left; overflow-wrap: anywhere; }
 .workbench .release-version b { color: #b9efea; font-size: 14px; }
 .workbench .release-notice, .workbench .release-support, .workbench .release-diagnostic { padding: 16px 18px; }

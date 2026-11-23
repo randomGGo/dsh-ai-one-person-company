@@ -433,6 +433,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     return { ...publicState, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
       updateAvailable, stagedVersionRelation,
       operationStatus: closed ? 'closed' : closing ? 'closing' : activeOperation?.kind ?? 'idle',
+      operationPhase: !closing && !closed ? activeOperation?.phase ?? null : null,
       lastCheckDue: !state.lastCheckAt || now() - Date.parse(state.lastCheckAt) >= CHECK_INTERVAL_MS };
   }
 
@@ -456,7 +457,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     activeOperation = entry;
     entry.promise = (async () => {
       try {
-        await operation(entry.controller.signal, entry.responses);
+        await operation(entry.controller.signal, entry.responses, (phase) => { entry.phase = phase; });
         if (kind === 'checking') state.lastCheckOutcome = 'checked';
         await saveState();
       } catch (error) {
@@ -644,7 +645,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     state.message = '发现新版本。可在「版本与更新」中手动下载。';
   }
 
-  async function checkAndDownload(signal, responses) {
+  async function checkAndDownload(signal, responses, setPhase) {
       const found = await findNewRelease(signal, responses);
       if (!found) return;
       const stageDir = path.join(root, stageFolderName(found.version, state.channel, found.asset.digest));
@@ -659,6 +660,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       }
       if (!bytes) {
         signal.throwIfAborted();
+        setPhase('downloading');
         const downloadUrl = releaseApi(`/assets/${found.asset.id}`);
         const assetSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
         const assetOptions = { headers: { accept: 'application/octet-stream', 'user-agent': 'ai-workbench-update-checker', 'x-github-api-version': '2022-11-28' }, signal: assetSignal };
@@ -678,6 +680,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         bytes = await readResponseBytes(assetResponse, MAX_ARCHIVE_BYTES, assetSignal);
         if (bytes.byteLength !== found.asset.size || sha256(bytes) !== found.asset.digest.slice('sha256:'.length)) throw new Error('update-release-digest-mismatch');
       }
+      setPhase('verifying');
       signal.throwIfAborted();
       state.knownReleaseAssets = [...(state.knownReleaseAssets ?? []).filter((item) => item.tag !== found.tag), {
         channel: state.channel, tag: found.tag, version: found.version, digest: found.asset.digest, releaseUrl: found.releaseUrl,
