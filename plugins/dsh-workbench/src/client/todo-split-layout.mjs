@@ -65,6 +65,39 @@ export const todoSplitLayout = `
   .workbench.command-workbench .workbench-grid.todo-task-route > .todo-page { display: none; }
 }
 
+@container todo-workbench (max-width: 540px) {
+  .workbench.command-workbench .todo-task-route > .detail-panel { padding-inline: 10px; }
+  .workbench.command-workbench .todo-task-route > .detail-panel :is(.detail-handoff-box, .goal-workflow) {
+    padding-inline: 0;
+    border-inline: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .workbench.command-workbench .todo-task-route > .detail-panel .handoff-row { padding-inline: 6px; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .handoff-snapshot { padding-inline: 0; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .handoff-row > summary > b { grid-column: 1 / -1; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .handoff-row > summary > span:first-of-type { grid-column: 1; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .handoff-row > summary > span:last-of-type {
+    grid-row: 2;
+    max-inline-size: 12ch;
+    white-space: normal;
+  }
+  .workbench.command-workbench .todo-task-route > .detail-panel .goal-workflow { font-size: 13px; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .goal-workflow > ol { padding-inline-start: 16px; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .delivery-review :is(.delivery-review-summary, .delivery-review-evidence, .delivery-review-decision) {
+    padding-inline: 8px;
+  }
+  .workbench.command-workbench .todo-task-route > .detail-panel .delivery-review .delivery-review-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .workbench.command-workbench .todo-task-route > .detail-panel .delivery-review :is(h5, h6) { font-size: 14px; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .delivery-review textarea { scroll-margin-block: 6px; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .workflow-delivery-next { padding-inline: 8px; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .delivery-review-evidence dd { margin-inline-start: 0; }
+  .workbench.command-workbench .todo-task-route > .detail-panel :is(.workflow-delivery-files, .workflow-review-results) > li { padding-inline: 6px; }
+}
+
 @media (max-height: 400px) {
   @container todo-workbench (max-width: 1000px) {
     /* In a short single-pane view, let the toolbar scroll with the task. */

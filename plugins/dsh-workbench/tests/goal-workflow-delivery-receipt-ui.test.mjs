@@ -461,6 +461,17 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await compactPage.addStyleTag({ content: 'html, body, #root { width: 100%; height: 100%; margin: 0; }' });
     await compactPage.setViewportSize({ width: 320, height: 256 });
     const narrowDetail = compactPage.locator('.todo-task-route > .detail-panel');
+    const narrowDelivery = narrowDetail.getByRole('region', { name: '交付详情', exact: true });
+    const narrowWidths = await narrowDelivery.evaluate(delivery => {
+      const evidence = delivery.querySelector('.delivery-review-evidence');
+      const next = delivery.querySelector('.workflow-delivery-next');
+      const decision = delivery.querySelector('.delivery-review-decision');
+      return { evidenceWidth: evidence.querySelector('h6').clientWidth, decisionWidth: decision.querySelector('h6').clientWidth,
+        nextWidth: next.getBoundingClientRect().width };
+    });
+    expect(narrowWidths.evidenceWidth).toBeGreaterThanOrEqual(224);
+    expect(narrowWidths.decisionWidth).toBeGreaterThanOrEqual(224);
+    expect(narrowWidths.nextWidth).toBeGreaterThanOrEqual(narrowWidths.evidenceWidth);
     const expectFocusInView = target => expect.poll(() => target.evaluate(element => {
       const rect = element.getBoundingClientRect();
       return element === document.activeElement
@@ -469,6 +480,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const acceptanceJump = narrowDetail.getByRole('button', { name: '前往终验确认', exact: true });
     await acceptanceJump.press('Enter');
     await expectFocusInView(narrowDetail.getByText('确认接受本轮交付', { exact: true }));
+    const narrowNote = narrowDelivery.getByRole('textbox', { name: '交付小结（可选）' });
+    await compactPage.keyboard.press('Tab');
+    await expectFocusInView(narrowNote);
+    expect(await narrowNote.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(224);
     const paneSizes = await narrowDetail.evaluate(element => {
       const workspace = element.closest('.workbench');
       return { height: element.clientHeight, viewportHeight: workspace.clientHeight,

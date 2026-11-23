@@ -303,6 +303,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, fileObservations, busy, onA
       {files.length > 0 && <p>已预览 {files.filter(Boolean).length} / {files.length} 个必交文件。{filesReady
         ? '保存时会重新核对文件版本。' : '请预览同一工作区版本的全部必交文件。'}</p>}
       <label>交付小结（可选）<textarea disabled={busy} rows={2} maxLength={1000} value={note}
+        onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
         onChange={event => onNoteChange(event.target.value)} placeholder="留下采用结果或后续注意事项" /></label>
       {note.length > 0 && <p className="note">终验小结未提交，仅保留在当前工作台；刷新或退出会丢失。明确接受此版本并核对回执后，才算完成终验。</p>}
       {error && <p role="alert">{stale ? '成果或验收记录已更新，请打开当前成果重新核对。'

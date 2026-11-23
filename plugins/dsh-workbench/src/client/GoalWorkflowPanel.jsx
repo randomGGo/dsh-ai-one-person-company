@@ -291,7 +291,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const archiveUnconfirmed = archiveRecovery?.handoffId === handoff.id && workflow?.status === 'complete';
   const canAcceptDelivery = !archiveUnconfirmed && workflow?.status !== 'archived' && typeof adapter.recordGoalWorkflowDeliveryAcceptance === 'function';
   const unconfirmedDeliveries = workflow?.status === 'complete' ? pendingWorkflowDeliveryAcceptances(workflow) : [];
-  return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details" aria-label="目标工作流">
+  return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流">
     <h4>目标工作流</h4>
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
     {loading ? <p role="status">正在读取工作流…</p> : readError || (error && !workflow) ? <p role="alert">工作流读取失败：{readError || error}</p> : !workflow ? <>
