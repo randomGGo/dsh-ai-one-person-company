@@ -64,4 +64,24 @@ export const todoSplitLayout = `
   }
   .workbench.command-workbench .workbench-grid.todo-task-route > .todo-page { display: none; }
 }
+
+@media (max-height: 400px) {
+  @container todo-workbench (max-width: 1000px) {
+    /* In a short single-pane view, let the toolbar scroll with the task. */
+    .workbench.command-workbench > .workbench-grid.todo-task-deck {
+      flex: 0 0 auto;
+      grid-template-rows: auto;
+    }
+    .workbench.command-workbench .workbench-grid.todo-task-deck > :is(.todo-page, .detail-panel, .archived-handoff-detail) {
+      max-height: none;
+      overflow: visible;
+      scrollbar-gutter: auto;
+    }
+    .workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head,
+    .workbench.command-workbench .todo-task-route > .archived-handoff-detail > .todo-sticky-detail-head {
+      position: static;
+    }
+    .workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head::before { display: none; }
+  }
+}
 `;

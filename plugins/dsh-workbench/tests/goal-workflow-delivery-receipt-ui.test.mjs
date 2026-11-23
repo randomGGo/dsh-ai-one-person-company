@@ -454,6 +454,41 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         details: compact ? ['fixture-card'] : [], handoffs: [] });
       return page;
     };
+    const compactPage = await openTask();
+    for (const file of ['workbench.css', 'interface.css']) {
+      await compactPage.addStyleTag({ content: readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8') });
+    }
+    await compactPage.addStyleTag({ content: 'html, body, #root { width: 100%; height: 100%; margin: 0; }' });
+    await compactPage.setViewportSize({ width: 320, height: 256 });
+    const narrowDetail = compactPage.locator('.todo-task-route > .detail-panel');
+    const expectFocusInView = target => expect.poll(() => target.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return element === document.activeElement
+        && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })).toBe(true);
+    const acceptanceJump = narrowDetail.getByRole('button', { name: '前往终验确认', exact: true });
+    await acceptanceJump.press('Enter');
+    await expectFocusInView(narrowDetail.getByText('确认接受本轮交付', { exact: true }));
+    const paneSizes = await narrowDetail.evaluate(element => {
+      const workspace = element.closest('.workbench');
+      return { height: element.clientHeight, viewportHeight: workspace.clientHeight,
+        horizontalOverflow: workspace.scrollWidth - workspace.clientWidth,
+        nestedVerticalScroll: getComputedStyle(element).overflowY === 'auto' };
+    });
+    expect(paneSizes.horizontalOverflow).toBeLessThanOrEqual(1);
+    expect(paneSizes.nestedVerticalScroll).toBe(false);
+    expect(paneSizes.height).toBeGreaterThan(paneSizes.viewportHeight);
+    await narrowDetail.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    await expectFocusInView(compactPage.getByRole('button', { name: /^查看待终验任务：/ }));
+    await compactPage.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+    const narrowGoal = compactPage.getByRole('textbox', { name: '交办目标' });
+    await expectFocusInView(narrowGoal);
+    await compactPage.keyboard.type('synthetic draft');
+    await compactPage.getByRole('button', { name: '取消交办草稿' }).press('Enter');
+    await expectFocusInView(narrowGoal);
+    expect(await narrowGoal.inputValue()).toBe('');
+    await compactPage.close();
+
     const page = await openTask();
     const progress = page.getByRole('region', { name: '当前任务进展' });
     const taskSummary = page.locator('.task-current-summary:visible');
