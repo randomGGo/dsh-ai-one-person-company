@@ -25,7 +25,7 @@
 .workbench .release-guides summary, .workbench .release-diagnostic-details > summary { display: flex; align-items: center; min-height: 36px; color: #c5dae2; cursor: pointer; font-size: 12px; font-weight: 700; }
 .workbench .release-guides ol { margin-top: 8px; }
 .workbench .release-diagnostic-heading { align-items: flex-start; }
-.workbench .release-diagnostic-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.workbench .release-diagnostic-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px; margin-top: 12px; }
 .workbench .release-diagnostic-details { margin-top: 12px; }
 .workbench .release-diagnostic-preview { max-height: 260px; max-width: 100%; overflow: auto; margin: 12px 0 0; border: 1px solid #253b49; border-radius: 8px; padding: 12px; color: #a6d9d5; background: #08111a; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workbench .release-center :is(.release-diagnostic-privacy, .release-diagnostic-status) { font-size: 12px; }
@@ -48,12 +48,16 @@
 .workbench .release-update h3 { margin: 0; color: #e0edf2; font-size: 14px; }
 .workbench .release-update p, .workbench .release-update-stage span { margin: 0; color: #9aafbd; font-size: 12px; line-height: 1.65; }
 .workbench .release-channel-select { display: grid; gap: 4px; color: #b2c7d2; font-size: 11px; }
-.workbench .release-channel-select select { min-width: 150px; border: 1px solid #375362; border-radius: 6px; padding: 7px; color: #d9e8ed; background: #101b25; }
+.workbench .release-channel-select select { width: min(100%, 13rem); min-width: 0; border: 1px solid #375362; border-radius: 6px; padding: 7px; color: #d9e8ed; background: #101b25; }
 .workbench .release-update-stage { display: grid; gap: 3px; border-left: 3px solid #59bba5; padding: 8px 10px; background: #0c211f; }
 .workbench .release-update-stage b { color: #b8e9dc; font-size: 12px; }
 .workbench .release-update-import { position: relative; overflow: hidden; cursor: pointer; }
 .workbench .release-update-import input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.workbench .release-update-import:focus-within { outline: 2px solid #74d4d2; outline-offset: 2px; }
 .workbench .release-update-import.is-disabled { opacity: .55; pointer-events: none; }
+.workbench .release-update-download-actions, .workbench .release-update-readback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.workbench .release-update-readback { min-width: 0; }
+.workbench .release-update-download-actions > .button, .workbench .release-update-readback > .button { flex: 0 1 auto; }
 .workbench .release-update-status { color: #a7e3d8 !important; }
 .workbench .release-package-evidence { min-width: 0; border-top: 1px solid #2d4756; padding-top: 10px; }
 .workbench .release-package-evidence > div h4 { margin-top: 0; }

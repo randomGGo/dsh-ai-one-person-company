@@ -35,7 +35,9 @@ describe('local task status snapshot UI', () => {
     }));
 
     expect(calls).toBe(0);
+    expect(markup.match(/<button\b/g)).toHaveLength(1);
     expect(markup).toContain('读取本机快照');
+    expect(markup).toContain('role="status"');
     expect(markup).toContain('不自动刷新');
     expect(markup).not.toContain('设备授权');
     expect(markup).not.toContain('二维码');

@@ -441,7 +441,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       await page.addScriptTag({ content: outputFiles[0].text });
       await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
       if (/^(review|dispatch)-/.test(acceptanceScenario ?? '')) return page;
-      await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^等待处理/u }).click();
+      await page.getByLabel('其他状态').selectOption('waiting');
       await page.getByRole('region', { name: '任务筛选结果' }).getByText('待用户终验', { exact: true }).waitFor();
       expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1, details: [], handoffs: [] });
       return page;
@@ -482,9 +482,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
     await page.getByRole('region', { name: '需要你决定' }).getByText('暂无待处理决定。', { exact: true }).waitFor();
     const todo = page.getByRole('region', { name: '任务筛选结果' });
-    await page.getByLabel('全部状态').selectOption('all');
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await todo.locator('.todo-completed .workspace-task-row.is-completed').getByText('工作流已完成', { exact: true }).waitFor();
-    await page.getByLabel('全部状态').selectOption('followUp');
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /待跟进/ }).click();
     expect(await todo.getByText('合成交付任务', { exact: true }).count()).toBe(0);
     expect(await page.evaluate(() => window.fixture)).toEqual({ reads: 1, accepted: {
       handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64), note: '保留本轮回执',
@@ -668,7 +668,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       ['review-detail', '复核分配已确认，任务详情暂不可用。请使用「读取复核任务详情」。'],
     ]) {
       const current = await openTodo(scenario);
-      await current.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^最近交办/ }).click();
+      await current.getByLabel('其他状态').selectOption('recent');
       await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
         .getByRole('button', { name: '查看任务', exact: true }).click();
       const panel = current.getByRole('region', { name: '目标工作流' });
@@ -703,7 +703,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     }
     for (const scenario of ['dispatch-lost', 'dispatch-unavailable', 'dispatch-not-saved', 'dispatch-detail']) {
       const current = await openTodo(scenario);
-      await current.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^最近交办/ }).click();
+      await current.getByLabel('其他状态').selectOption('recent');
       await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
         .getByRole('button', { name: '查看任务', exact: true }).click();
       const panel = current.getByRole('region', { name: '目标工作流' });

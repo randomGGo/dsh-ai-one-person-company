@@ -189,6 +189,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
     {visible.length ? <div className="overview-project-scroll">{visible.map((project) => <section className="overview-project" key={project.key ?? 'unassigned'}>
         <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{project.cards.length} 张卡片</small></div>
         <div className="overview-project-counts" aria-label="项目任务状态">
+          <small>任务状态</small>
           {project.counts.executing > 0 && <span className="is-executing">执行中 {project.counts.executing}</span>}
           {project.counts.followUp > 0 && <span className="is-follow-up">待跟进 {project.counts.followUp}</span>}
           {project.counts.failed > 0 && <span className="is-failed">失败 {project.counts.failed}</span>}
@@ -392,7 +393,7 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
     <div id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
       {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
         ? <ArchiveWorkspace adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} />
-        : <p className="note">当前环境未启用协作档案管理。</p>}
+        : <p className="note">{preview ? '此预览不连接协作档案。请到桌面 DSH 的工作台设置绑定或查看档案。' : '当前 DSH 没有提供协作档案接口，无法在此设置档案位置。请检查工作台插件是否已启用。'}</p>}
     </div>
     <div id="ai-workspace-release" hidden={section !== 'release'} aria-labelledby="ai-workspace-tab-release">
       <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} />
@@ -412,17 +413,20 @@ export function ExecutionConcurrencySettings({ adapter, busy = false, settings, 
   useEffect(() => setDraft(String(maxConcurrent)), [maxConcurrent]);
   const parsed = draft.trim() ? Number(draft) : NaN;
   const valid = Number.isSafeInteger(parsed) && parsed > 0;
-  const available = typeof adapter?.setExecutionConcurrency === 'function' && typeof onSave === 'function'
-    && Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0;
+  const supportsControl = typeof adapter?.setExecutionConcurrency === 'function' && typeof onSave === 'function';
+  const available = supportsControl && Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0;
   return <section className="workspace-page" aria-label="工作台任务并发">
     <PageHeading title="任务调度" description="设置同时能运行几个任务。" />
     <p>占用运行名额：{Number.isSafeInteger(settings?.activeCount) ? settings.activeCount : '未知'} · 已让出名额、待处理：{Number.isSafeInteger(settings?.parkedCount) ? settings.parkedCount : '未知'}。中断后，未确认已停止且空闲的任务仍占名额。</p>
     {available ? <form onSubmit={(event) => { event.preventDefault(); if (valid) onSave(parsed); }}>
-      <label htmlFor="workbench-execution-concurrency">最多同时运行的任务数</label>
-      <input id="workbench-execution-concurrency" type="number" min="1" step="1" inputMode="numeric" value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
-      <button className="button button-primary" type="submit" disabled={busy || !valid}>保存调度设置</button>
+      <label htmlFor="workbench-execution-concurrency">最多同时跑几个任务</label>
+      <div className="execution-concurrency-actions">
+        <input id="workbench-execution-concurrency" type="number" min="1" step="1" inputMode="numeric" value={draft} disabled={busy} aria-invalid={!valid} onChange={(event) => setDraft(event.target.value)} />
+        <button className="button button-primary" type="submit" disabled={busy || !valid}>保存调度设置</button>
+      </div>
+      {!valid && <p className="note" role="status">请输入大于 0 的整数。已保存的设置未改变。</p>}
       <p className="note">默认同时运行 1 个任务。改动只影响后续任务，已启动的任务不会中断。AI 每次仍只处理 1 个请求；这不是用量或费用上限。</p>
-    </form> : <p className="note">当前环境暂不支持调整任务并发。</p>}
+    </form> : <p className="note">{supportsControl ? '当前没有可编辑的调度设置。尚未读取到已保存的任务数，请重新打开工作台再试。' : '当前环境不支持更改任务调度。若在预览中，请到桌面 DSH 的工作台设置调整。'}</p>}
   </section>;
 }
 
@@ -1633,7 +1637,6 @@ const EMPTY_TODO_RECORDS = [];
 export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose }) {
   const [filter, setFilter] = useState('followUp');
   const [query, setQuery] = useState('');
-  const filterControl = useRef(null);
   const searchControl = useRef(null);
   const { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
     activeCount, failedCount, activityById, waitingCount } = useMemo(() => {
@@ -1679,6 +1682,8 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
   }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, completedWorkflowIds]);
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const recentCount = Math.min(8, handoffs.length);
+  const allTasksControl = useRef(null);
+  const isQuickFilter = filter === 'followUp' || filter === 'all';
   const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   return <section className="workspace-page todo-page wb-ui-surface">
@@ -1686,12 +1691,11 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
     <section className="todo-status-summary" aria-label="任务状态概览">
       <div className="todo-status-summary-item is-follow-up"><strong>{followUpCount}</strong><span>待跟进</span></div>
       <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
-      <div className="todo-status-summary-item is-decision"><strong>{decisionCount}</strong><span>需要你决定</span></div>
       <div className="todo-status-summary-item is-failed"><strong>{failedCount}</strong><span>执行失败</span></div>
     </section>
     <section className={`daily-review-queues ${decisionCount === 0 ? 'is-clear' : ''}`} aria-label="需要你决定">
-      <h4>需要你决定 <small>{decisionCount} 项</small></h4>
       {decisionCount === 0 ? <p className="empty">暂无待处理决定。</p> : <>
+      <h4>需要你决定 <small>{decisionCount} 项</small></h4>
       {pendingDeliveryAcceptances.length > 0 && <section>
         <h5>待用户终验</h5>
         {pendingDeliveryAcceptances.map(({ handoffId, stepId, stepTitle, attempt }) => {
@@ -1755,14 +1759,13 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
     </section>
     <section className="todo-task-queue" aria-label="任务跟进">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
-      {[{ id: 'followUp', label: '待跟进', count: followUpCount }, { id: 'waiting', label: '等待处理', count: waitingCount }, { id: 'active', label: '正在执行', count: activeCount }, { id: 'failed', label: '执行失败', count: failedCount }, { id: 'recent', label: '最近交办', count: recentCount }].map((item) => <button key={item.id} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
+      {[{ id: 'followUp', label: '待跟进', count: followUpCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
     </nav>
     <div className="todo-toolbar">
-      <label className="todo-filter">全部状态<select ref={filterControl} value={filter} aria-controls="todo-task-results" onChange={(event) => setFilter(event.target.value)}>
-        <option value="followUp">待跟进（{followUpCount}）</option>
+      <label className="todo-filter">其他状态<select value={isQuickFilter ? '' : filter} aria-controls="todo-task-results" onChange={(event) => setFilter(event.target.value)}>
+        <option value="" disabled>选择其他状态</option>
         <option value="waiting">等待处理（{waitingCount}）</option>
         <option value="recent">最近交办（{recentCount}）</option>
-        <option value="all">全部任务（{handoffs.length}）</option>
         {allGroups.map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
       </select></label>
       {handoffs.length > 0 && <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="按任务、卡片、项目或 AI 成员搜索" /></label>}
@@ -1776,7 +1779,7 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
     {handoffs.length > 0 && !matchedCount && <div className="workspace-empty"><b>{query.trim() ? '没有匹配的任务' : '此状态暂无任务'}</b>
       <div className="todo-empty-actions">
         {query.trim() && <button className="text-link" type="button" onClick={() => { setQuery(''); searchControl.current?.focus(); }}>清除搜索</button>}
-        {filter !== 'all' && <button className="text-link" type="button" onClick={() => { setFilter('all'); filterControl.current?.focus(); }}>查看全部任务</button>}
+        {filter !== 'all' && <button className="text-link" type="button" onClick={() => { setFilter('all'); allTasksControl.current?.focus(); }}>查看全部任务</button>}
       </div>
     </div>}
     </section>
@@ -1819,11 +1822,11 @@ function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, 
       <span className="workspace-card-title">{card.title}</span>
       <span className="workspace-card-project">{!inProject && card.projectName ? `${card.projectName} · ` : ''}{agentState === 'missing' ? '负责 Agent 不存在' : agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? '待分配 Agent'}</span>
       {metric?.value != null && <span className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
-      {handoff && <span className={`workspace-card-status is-${status}`} title="显示最近一条任务状态"><i aria-hidden="true" />{executionStatus(status, handoff)}</span>}
+      {handoff && <span className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(status, handoff)}</span>}
       {summary && <span className="workspace-card-summary">{summary}</span>}
       {result?.summary && <span className="workspace-card-result" title={result.summary}>{result.summary}</span>}
       {failure && <span className="workspace-card-result is-warning" title={failure.error || failure.reason}>{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '任务中断，可打开详情查看')}</span>}
-      <span className="workspace-card-open-label">打开详情 <span aria-hidden="true">→</span></span>
+      <span className="workspace-card-open-label" aria-hidden="true">→</span>
     </button>
   </article>;
 }
@@ -1871,8 +1874,8 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b>{item.goal}</b><span className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{card?.title ?? item.snapshot?.card?.title ?? '卡片已不存在'}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
         {result?.summary && <small>结果：{result.summary}</small>}
-        {failure && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '执行失败或中断')}{failure.code ? ` · ${failure.code}` : ''}</small>}
-        {activity?.reason && <small>{activity.reason}</small>}
+        {failure && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
+        {activity?.reason && <small>{item.execution?.status === 'queued_paused' && activity.reason === 'RATE_LIMIT' ? '请求频率超限，队列暂停。打开任务核对后续操作。' : activity.reason}</small>}
         {activity?.responsible && <small>接下来由 {activity.responsible} 处理</small>}
         {activity?.next && <small>下一步 · {activity.next}</small>}
         {nextAction && !canOpenAction && <small>关联任务或来源记录待核对。</small>}

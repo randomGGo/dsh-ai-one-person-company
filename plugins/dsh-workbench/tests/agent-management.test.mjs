@@ -90,17 +90,17 @@ describe('Agent management draft helpers', () => {
     expect(markup).toContain('当前卡片责任、上下级关系、配置声明、任务和授权保持原样');
   });
 
-  it('shows the public skill preview flow only when Host preview is available and keeps permissions separate', () => {
+  it('keeps technical skill import and preview out of the default member list', () => {
     const markup = renderToStaticMarkup(React.createElement(AgentManagement, {
       agents: [], cards: [], draft: null, busy: false, previewHierarchy: true,
       organizationCatalog: { positions: [], skills: [], samplePositions: [], sampleSkills: [] },
       onListPublicSkillSources: async () => [], onPreviewPublicSkillSource: async () => ({}),
       onStartCreate() {}, onSavePosition() {}, onSaveSkill() {},
     }));
-    expect(markup).toContain('查看公开技能（来自 GitHub）');
-    expect(markup).toContain('不可信数据');
-    expect(markup).toContain('公开 GitHub SKILL.md Blob URL');
-    expect(markup).toContain('读取并预览');
+    expect(markup).toContain('新增 Agent');
+    expect(markup).not.toContain('查看公开技能（来自 GitHub）');
+    expect(markup).not.toContain('公开 GitHub SKILL.md Blob URL');
+    expect(markup).not.toContain('type="file"');
   });
 
   it('keeps a newly chosen team project visible in the ordinary Agent form', () => {
@@ -207,12 +207,13 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('class="agent-management-duty"');
     expect(markup).toContain('>职责<textarea');
     expect(markup.indexOf('>名称<input')).toBeLessThan(markup.indexOf('>上级<select'));
-    expect(markup.indexOf('>上级<select')).toBeLessThan(markup.indexOf('>职责<textarea'));
+    expect(markup.indexOf('>职责<textarea')).toBeLessThan(markup.indexOf('岗位与组织'));
+    expect(markup.indexOf('岗位与组织')).toBeLessThan(markup.indexOf('>上级<select'));
     expect(markup).toContain('无上级');
     expect(markup).toContain('当前上级配置不可用');
     expect(markup).toContain('>保存</button>');
     expect(markup).toContain('>取消</button>');
-    expect(markup).toContain('>设置</button>');
+    expect(markup).toContain('>编辑成员</button>');
     expect(markup).toContain('查看负责的 2 张卡');
     expect(markup).not.toContain(' · 2 张业务卡');
     expect(markup).toContain('真实职责优先');

@@ -21,7 +21,8 @@ describe('workbench execution display helpers', () => {
     }));
     expect(html).toContain('class="workspace-card-summary">整理本周目标与交付进展</span>');
     expect(html).not.toContain('class="workspace-card-summary"></span>');
-    expect(html).toContain('打开详情');
+    expect(html).toContain('class="workspace-card-open-label" aria-hidden="true">→</span>');
+    expect(html).not.toContain('打开详情');
   });
 
   it('renders the card page through the client component', () => {
@@ -81,8 +82,9 @@ describe('workbench execution display helpers', () => {
       cards: [], draft: null, busy: false, onDraftChange() {}, onStartCreate() {}, onStartEdit() {}, onCancel() {}, onSave() {},
     }));
     expect(markup).toContain('CEO Agent');
-    expect(markup).toContain('0 张业务卡');
-    expect(markup).toContain('>设置</button>');
+    expect(markup).not.toContain('0 张业务卡');
+    expect(markup).not.toContain('查看负责的');
+    expect(markup).toContain('>编辑成员</button>');
     expect(markup).not.toContain('直接负责 0 张卡');
   });
 

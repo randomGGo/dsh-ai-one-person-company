@@ -415,7 +415,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         {visibleUpdateState?.currentVersion && <p>运行中的 Host · 当前版本 {visibleUpdateState.currentVersion} · 要求 DSH {visibleUpdateState.dshCompatibility ?? '未记录'}
           {visibleUpdateState.runningBuildTime ? ` · 构建于 ${visibleUpdateState.runningBuildTime}` : ''}</p>}
         {hostBuildMismatch && <p role="alert">客户端与 Host 的构建时间不同。更新应用完成后，可刷新页面再核对版本。</p>}
-        <p className="release-update-status" role="status">{UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。')} {checkStartLabel}</p>
+        <div className="release-update-readback">
+          <p className="release-update-status" role="status">{UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。')} {checkStartLabel}</p>
+          <button className="button" type="button" disabled={updateStateRefreshing} onClick={refreshUpdateState}>{updateStateRefreshing ? '正在刷新状态…' : '刷新状态'}</button>
+        </div>
         {visibleUpdateState?.latest && <p>最近读取的发行版本 {visibleUpdateState.latest.version}（{channelLabel(visibleUpdateState.latest.channel)}）</p>}
         {staged && <div className="release-update-stage" role="status">
           <b>暂存记录 {staged.version}（{channelLabel(staged.channel)}）</b>
@@ -427,9 +430,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
               : staged.sourceVerification === 'unsigned-source-claim-only' ? '离线 ZIP 通过包内校验，发行来源待核对。' : '旧记录未提供可确认的发行来源。'}</span>
           <span>{stagedUsage(staged, visibleUpdateState)}</span>
         </div>}
-        <div className="release-update-actions">
-          <button className="button" type="button" disabled={updateControlsDisabled} onClick={() => runUpdateAction(() => adapter.checkForUpdates(), 'checking')}>立即检查并下载</button>
-          <button className="button" type="button" disabled={updateStateRefreshing} onClick={refreshUpdateState}>{updateStateRefreshing ? '正在刷新状态…' : '刷新状态'}</button>
+        <div className="release-update-download-actions">
+          <button className="button button-primary" type="button" disabled={updateControlsDisabled} onClick={() => runUpdateAction(() => adapter.checkForUpdates(), 'checking')}>立即检查并下载</button>
           <label className={`button release-update-import${updateControlsDisabled ? ' is-disabled' : ''}`}>导入离线 ZIP
             <input type="file" accept=".zip,application/zip" disabled={updateControlsDisabled} onChange={selectUpdateFile} />
           </label>
@@ -452,7 +454,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     </section>
 
     <section className="release-diagnostic" aria-label="本机诊断信息">
-      <div className="release-diagnostic-heading"><div><h3>本机诊断</h3><p>包括客户端、最近读回的 Host 版本与构建时间，以及运行模式和档案功能开关。</p></div><div className="release-diagnostic-actions"><button className="button" type="button" onClick={copyDiagnostic}>复制诊断</button><button className="button" type="button" onClick={downloadDiagnostic}>下载 JSON</button></div></div>
+      <div className="release-diagnostic-heading"><div><h3>本机诊断</h3><p>包括客户端、最近读回的 Host 版本与构建时间，以及运行模式和档案功能开关。</p></div></div>
+      <div className="release-diagnostic-actions"><button className="button" type="button" onClick={copyDiagnostic}>复制诊断</button><button className="button" type="button" onClick={downloadDiagnostic}>下载 JSON</button></div>
       <details className="release-diagnostic-details" ref={diagnosticDetails}>
         <summary>查看脱敏诊断预览</summary>
         <pre className="release-diagnostic-preview" aria-label="脱敏诊断预览">{diagnosticText}</pre>

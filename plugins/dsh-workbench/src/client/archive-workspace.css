@@ -35,7 +35,9 @@
 .workbench .archive-settings > summary.has-bound-path { flex-wrap: wrap; gap: 4px 12px; }
 .workbench .archive-settings-value { min-width: 0; color: var(--ui-muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
 .workbench .archive-settings-body { display: grid; gap: 12px; padding: 4px 14px 14px; }
-.workbench .archive-settings-body > label:first-child { display: grid; grid-template-columns: minmax(100px, 130px) minmax(0, 1fr); align-items: center; gap: 8px; color: #b2c5d0; font-size: 12px; }
+.workbench .archive-location-path { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.workbench .archive-location-path > label { display: grid; flex: 0 1 40rem; min-width: min(100%, 20rem); grid-template-columns: minmax(0, 1fr); gap: 5px; color: #b2c5d0; font-size: 12px; }
+.workbench .archive-settings-body .archive-location-path input { --wb-control-width: 40rem; box-sizing: border-box; max-width: min(100%, 40rem); }
 .workbench .archive-settings-body input:not([type="checkbox"]) { min-width: 0; width: 100%; }
 .workbench .archive-setting-actions { flex-wrap: wrap; }
 .workbench .archive-suggestion { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid #3d6659; border-radius: 8px; padding: 9px 11px; color: #b6ddca; background: #172a25; font-size: 12px; }

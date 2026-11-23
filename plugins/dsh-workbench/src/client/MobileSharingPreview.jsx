@@ -160,13 +160,14 @@ export function MobileSharingPreview({ adapter }) {
       <p>查看任务状态、耗时和已记录用量。</p>
     </div>
     {!available
-      ? <p className="note">当前 Host 未提供本机预览能力，此卡片不可用；其他设置仍可使用。</p>
+      ? <p className="note">当前 Host 未提供本机预览能力，无法读取任务快照；其他设置仍可使用。请在支持此功能的 DSH 宿主中查看。</p>
       : <>
         <button className="button button-primary" type="button" disabled={loading} onClick={preview}>
           {loading ? '正在读取本机快照…' : '读取本机快照'}
         </button>
         <p className="note">只在点击后读取一次，不自动刷新。</p>
-        {currentFailure && <p className="note" role="alert">本次预览未能读取或返回格式不受支持，未展示数据。</p>}
+        <p className="note" role="status">{loading ? '正在读取本机任务记录。' : currentResult ? '本机任务快照已读取。' : ''}</p>
+        {currentFailure && <p className="note" role="alert">本次读取失败或返回格式不受支持，未展示数据。可再次点击“读取本机快照”重试。</p>}
         {currentResult && <MobileSharingPreviewSummary snapshot={currentResult.snapshot} coverage={currentResult.coverage} />}
       </>}
   </section>;

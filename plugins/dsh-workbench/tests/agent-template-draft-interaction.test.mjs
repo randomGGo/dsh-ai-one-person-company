@@ -49,6 +49,10 @@ const profile = { name: '合成模板', description: '仅测试', instructions: 
 function fixture() {
   const props = { agents: [], cards: [], draft: null, busy: false, previewHierarchy: true, onStartCreate: vi.fn(),
     onSave: vi.fn(), onCancel: vi.fn(), agentTemplateApi: {} };
+  const initialView = render(props);
+  expect(nodes(initialView).some(node => node.type === AgentTemplateCatalog)).toBe(false);
+  expect(nodes(initialView).some(node => node.type === 'input' && node.props.type === 'file')).toBe(false);
+  button(initialView, '新增 Agent').props.onClick();
   const catalog = nodes(render(props)).find(node => node.type === AgentTemplateCatalog);
   expect(catalog).toBeDefined();
   catalog.props.onPreview(profile);
@@ -58,6 +62,16 @@ function fixture() {
 const preview = view => nodes(view).find(node => node.props?.['aria-label'] === 'Agent 配置包预览');
 
 describe('Agent template preview to editable draft', () => {
+  it('exposes host-enabled public skill preview only inside the creation tools, with safety copy', () => {
+    const props = { agents: [], cards: [], draft: null, busy: false, previewHierarchy: true, onStartCreate: vi.fn() };
+    button(render(props), '新增 Agent').props.onClick();
+    expect(text(render(props))).not.toContain('查看公开技能（来自 GitHub）');
+    props.onPreviewPublicSkillSource = async () => ({});
+    const view = render(props);
+    expect(text(view)).toContain('查看公开技能（来自 GitHub）');
+    expect(text(view)).toContain('不可信数据');
+    expect(text(view)).toContain('预览不会执行脚本或授予工具、资料权限');
+  });
   it('retains the preview after a declined draft and clears it only when a draft opens', () => {
     const props = fixture();
     props.onStartCreate.mockReturnValueOnce(false).mockReturnValueOnce(true);

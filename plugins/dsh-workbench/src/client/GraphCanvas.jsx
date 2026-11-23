@@ -364,10 +364,10 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
         <button type="button" aria-label="放大画布" onClick={() => zoom(1.15)}>＋</button>
         <button type="button" onClick={resetZoom}>100%</button>
         <button type="button" onClick={fit}>适配画布</button>
-        <button type="button" onClick={resetLayout}>复位布局</button>
+        <button className="graph-reset-layout" title="恢复节点的默认位置，不改变业务记录" type="button" onClick={resetLayout}>复位布局</button>
         <span className="graph-zoom-value">{Math.round(renderView.scale * 100)}%</span>
       </div>
-      <span className="graph-hint">关系来自上级配置与业务卡负责 Agent · 连线动效仅为视觉提示</span>
+      <span className="graph-hint">关系来自上级和卡片负责人；连线动效不代表正在执行。也可以用卡片列表查看业务。</span>
     </div>
     <div
       ref={stageRef}

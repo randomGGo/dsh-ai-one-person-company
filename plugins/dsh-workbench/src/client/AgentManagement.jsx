@@ -1,5 +1,6 @@
 import { PresetSkillReferences, StaffingProposalPanel } from './StaffingProposalPanel.jsx';
 import React, { useEffect, useRef, useState } from 'react';
+import { AGENT_DESKTOP_LAYOUT_CSS } from './agent-desktop-layout.mjs';
 
 import { AGENT_TEMPLATES, agentCreationDraft, agentManagementDraftDirty, applyAgentProfileVersionToDraft, eligibleAgentManagers } from './agent-management.mjs';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
@@ -79,6 +80,19 @@ function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate 
 export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, busy, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const createControl = useRef(null);
+  const returnControl = useRef(null);
+  const previewControl = useRef(null);
+  const previewHeading = useRef(null);
+  const editorRegion = useRef(null);
+  const editorWasOpen = useRef(false);
+  const editControls = useRef(new Map());
+  const rememberCreate = () => { returnControl.current = createControl.current; };
+  const cancelPreview = () => {
+    setPresetSelection(null);
+    const source = previewControl.current;
+    (source?.isConnected ? source : createControl.current)?.focus();
+  };
   const teamCardProjectNames = [...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort();
   const proposalRoster = [...teamProposalAgents.filter((agent) => agent.status !== 'enabled' && !agents.some((live) => live.id === agent.id)), ...agents];
   const suggestionAgents = [...new Map([...agents, ...(organizationCatalog?.inactiveAgents ?? [])].map((agent) => [agent.id, agent])).values()];
@@ -114,6 +128,20 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const canEditCatalog = organizationCatalog && typeof onSavePosition === 'function' && typeof onSaveSkill === 'function';
   const catalogSkills = organizationCatalog?.skills ?? [];
   const visibleCatalogSkills = catalogSkills.filter((skill) => matchesSkillCatalog(skill, skillSearch, skillStatus));
+  useEffect(() => {
+    if (presetSelection) previewHeading.current?.focus();
+  }, [presetSelection]);
+  const editorOpen = Boolean(draft);
+  useEffect(() => {
+    if (editorOpen && !editorWasOpen.current) {
+      editorRegion.current?.querySelector('[data-member-name]')?.focus();
+    } else if (!editorOpen && editorWasOpen.current) {
+      const source = typeof returnControl.current === 'string' ? editControls.current.get(returnControl.current) : returnControl.current;
+      (source?.isConnected ? source : createControl.current)?.focus();
+      returnControl.current = null;
+    }
+    editorWasOpen.current = editorOpen;
+  }, [editorOpen]);
   useEffect(() => {
     if (!draft || draft.id) setDraftPresetOrigin(null);
   }, [draft?.id]);
@@ -178,6 +206,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   };
   const importPreset = async (event) => {
     const file = event.currentTarget.files?.[0];
+    previewControl.current = event.currentTarget;
     event.currentTarget.value = '';
     if (!file) return;
     setSkillError(''); setPresetSelection(null);
@@ -202,7 +231,23 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     catch (error) { presetDraftError = error.message; }
   }
   return <section className="agent-management" aria-label="Agent 管理">
-    <div className="section-title"><div><h3>Agent 列表</h3></div>{!draft && <button className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} onClick={() => { if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
+    <style>{AGENT_DESKTOP_LAYOUT_CSS}</style>
+    <div className="section-title agent-desktop-heading"><div><h3>Agent 列表</h3></div>{!draft && <button ref={createControl} className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} aria-controls={previewHierarchy ? 'agent-desktop-create' : undefined} onClick={() => { rememberCreate(); if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); if (creationOpen) setPresetSelection(null); } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
+    {agents.length ? <div className="agent-management-grid agent-desktop-roster">{agents.map((agent) => {
+      const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
+      const manager = agents.find((item) => item.id === agent.managerId);
+      return <article className={`agent-management-card agent-desktop-member${agent.status === 'enabled' ? ' is-enabled' : ' is-disabled'}`} key={agent.id}>
+        <div className="agent-management-summary">
+          <div className="agent-management-name-row"><b title={agent.name}>{agent.name}</b><span className={`agent-management-status${agent.status === 'enabled' ? ' is-enabled' : ''}`}>{agent.status === 'enabled' ? '已启用' : '已停用'}</span></div>
+          <span className="agent-desktop-duty">{displayAgentDescription(agent) || agent.roleLabel || '暂无职责说明'}</span>
+          <small>{agent.projectName ? `项目：${agent.projectName} · ` : ''}上级：{manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级')}</small>
+        </div>
+        <footer className="agent-desktop-member-actions">
+          {directCards.length > 0 && <details className="agent-management-cards"><summary>查看负责的 {directCards.length} 张卡</summary>{directCards.map((card) => <button className="agent-management-card-link" key={card.id} type="button" disabled={busy} onClick={() => onSelectCard(card)}>{card.title}</button>)}</details>}
+          <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`编辑成员：${agent.name}`} disabled={busy || importingSkill || templateBusy} onClick={() => { returnControl.current = agent.id; onStartEdit(agent); }}>编辑成员</button>
+        </footer>
+      </article>;
+    })}</div> : <p className="empty">暂无已配置 Agent。</p>}
     <details className="agent-management-info"><summary>档案与权限状态</summary><p aria-label="工作台档案绑定状态">档案目录：{hasArchiveBinding ? <code>{archiveLocation.root}</code> : '未绑定'} · {!hasArchiveBinding ? '无可用绑定' : archiveIdentityValid ? '身份有效' : '身份无效，读取已锁定'}</p><p aria-label="Agent 执行权限状态">下方目录是此 Agent 的读取声明；声明匹配有效绑定也不等于已授权，运行时仍由宿主按当前任务校验。新建、修改、删除声明待启用或审批，保存配置本身不会授予 Agent 权限。直属上级只表示组织关系；保存所选业务卡后，此 Agent 会成为这些卡片的负责人。</p></details>
     {previewHierarchy && organizationCatalog && <OrganizationSuggestionsPanel agents={suggestionAgents} cards={cards} organizationCatalog={organizationCatalog} busy={busy}
       onEditAgentDraft={onOrganizationSuggestionEdit} onCreateAgentDraft={onOrganizationSuggestionCreate} onPrepareTemporaryTask={onOrganizationSuggestionTemporaryTask} />}
@@ -219,10 +264,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       <p>重新启用只恢复成员状态；当前卡片责任、上下级关系、配置声明、任务和授权保持原样。</p>
       {(organizationCatalog.inactiveAgents ?? []).map((agent) => <AgentReactivationPanel key={agent.id} agent={agent} busy={busy} blocked={retirementBlocked} onPreview={onPreviewAgentReactivation} onReactivate={onReactivateAgent} />)}
     </details>}
-    {!draft && previewHierarchy && <div className="agent-creation-options" aria-label="选择 Agent 创建方式">
-      <button className="button" type="button" aria-expanded={assistantOpen} disabled={busy || importingSkill || templateBusy || !renderCreationAssistant} onClick={() => { setCreationOpen(false); setAssistantOpen(!assistantOpen); }}>Agent 创建助手</button>
-      <label className="agent-skill-import">导入技能文件<input type="file" accept=".md,text/markdown" disabled={busy || importingSkill || templateBusy} onChange={importSkill} /></label>
-      <label className="agent-skill-import">导入 Agent 配置包<input type="file" accept=".json,application/json" disabled={busy || importingSkill || templateBusy} onChange={importPreset} /></label>
+    {!draft && previewHierarchy && creationOpen && <div id="agent-desktop-create" className="agent-creation-options agent-desktop-create" aria-label="选择 Agent 创建方式" onClickCapture={(event) => { if (event.target.closest('button')?.getAttribute('aria-label')?.startsWith('预览模板：') || event.target.closest('button')?.textContent?.trim().startsWith('预览 v')) previewControl.current = event.target.closest('button'); }}>
+      <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => { rememberCreate(); onStartCreate(); }}>空白创建</button>
       <StaffingProposalPanel api={agentTemplateApi} skills={organizationCatalog?.skills} busy={busy || importingSkill || templateBusy} onDraft={(proposal) => {
         const imported = agentDraftPreviewFromPresetFile(JSON.stringify({schemaVersion:1,type:'agent-preset',profile:proposal.profile}),suggestionAgents,organizationCatalog?.skills);
         const opened = onStartCreate({...imported.draft,projectName:proposal.projectName});
@@ -237,27 +280,32 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         setPresetSelection((previous) => ({ profile: previewProfile, origin,
           comparedWith: origin?.templateId && previous?.origin?.templateId === origin.templateId && previous.origin.version !== origin.version
             ? { version: previous.origin.version, profile: previous.profile } : null }));
-        setCreationOpen(false); setAssistantOpen(false);
+        setAssistantOpen(false);
       }} />
+      <details className="agent-desktop-skill-import"><summary>导入已有配置</summary><label className="agent-skill-import">选择 Agent 配置包<input type="file" accept=".json,application/json" disabled={busy || importingSkill || templateBusy} onChange={importPreset} /></label></details>
       {skillError && <p className="notice notice-error" role="alert">{skillError}</p>}
       {presetPreview && <section className="agent-recommendation" aria-label="Agent 配置包预览">
-        <h4>{presetPreview.name}</h4><p>{presetPreview.description}</p>
+        <h4 ref={previewHeading} tabIndex={-1}>{presetPreview.name}</h4><p>{presetPreview.description}</p>
         <PresetOrigin origin={presetSelection.origin} />
         {presetSelection.comparedWith && <PresetVersionChanges profile={presetPreview} previous={presetSelection.comparedWith} />}
-        {presetDraftPreview && <p>草稿名称 · <b>{presetDraftPreview.draft.name}</b>{presetDraftPreview.draft.name !== presetPreview.name && '（与现有成员同名，已加上新建标记，可在草稿中改名）'}</p>}
+        {presetDraftPreview && presetDraftPreview.draft.name !== presetPreview.name && <p>草稿名称 · <b>{presetDraftPreview.draft.name}</b>（与现有成员同名，已加上新建标记，可在草稿中改名）</p>}
         <p>交付内容：{presetPreview.deliverables || '未填写'}</p>
         <PresetSkillReferences names={presetPreview.skills} skills={organizationCatalog?.skills} />
         <details><summary>查看完整指令</summary><pre className="agent-skill-public-preview">{presetPreview.instructions}</pre></details>
         <p>模板会填好名称、职责、成果要求、指令和已匹配的技能。项目、上级、模型、工作区和权限仍由你在本机确认。</p>
         {presetDraftError && <p className="notice notice-error" role="alert">{presetDraftError}</p>}
         <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy || !presetDraftPreview} onClick={() => {
+          rememberCreate();
           if (onStartCreate(presetDraftPreview.draft)) {
             setDraftPresetOrigin({ ...presetSelection.origin, pendingSkills: presetDraftPreview.unresolvedSkills });
             setPresetSelection(null); setCreationOpen(false); setAssistantOpen(false);
           }
         }}>填入可编辑的 Agent 草稿</button>
-        <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => setPresetSelection(null)}>取消预览</button>
+        <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={cancelPreview}>取消预览</button>
       </section>}
+      <details className="agent-desktop-skill-import"><summary>更多创建与技能工具</summary>
+      {renderCreationAssistant && <button className="button" type="button" aria-expanded={assistantOpen} disabled={busy || importingSkill || templateBusy} onClick={() => setAssistantOpen(!assistantOpen)}>Agent 创建助手</button>}
+      <details className="agent-desktop-skill-import"><summary>导入技能文件</summary><label className="agent-skill-import">选择 Markdown 技能文件<input type="file" accept=".md,text/markdown" disabled={busy || importingSkill || templateBusy} onChange={importSkill} /></label></details>
       {typeof onPreviewPublicSkillSource === 'function' && <details className="agent-skill-public-catalog">
         <summary>查看公开技能（来自 GitHub）</summary>
         <p>来源文本是不可信数据，只作内容预览；预览不会执行脚本或授予工具、资料权限。填入 Agent 草稿后还需你检查并手动保存。</p>
@@ -292,7 +340,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           }}>登记为技能目录草稿</button>}
         </section>}
       </details>}
-      {creationOpen && <div className="agent-template-options" aria-label="手动创建模板"><button className="button" type="button" disabled={busy} onClick={() => { setCreationOpen(false); onStartCreate(); }}>空白创建</button>{AGENT_TEMPLATES.map((template) => <button className="button" key={template.key} type="button" disabled={busy} onClick={() => { setCreationOpen(false); onStartCreate(agentCreationDraft(template, agents)); }}>{template.key === 'project-management' ? '项目管理' : '协作档案'}</button>)}</div>}
+      <details className="agent-desktop-skill-import"><summary>快捷模板</summary><div className="agent-template-options" aria-label="手动创建模板">{AGENT_TEMPLATES.map((template) => <button className="button" key={template.key} type="button" disabled={busy} onClick={() => { rememberCreate(); if (onStartCreate(agentCreationDraft(template, agents))) setCreationOpen(false); }}>{template.key === 'project-management' ? '项目管理' : '协作档案'}</button>)}</div></details>
+      </details>
     </div>}
     {!draft && previewHierarchy && assistantOpen && renderCreationAssistant?.({
       agents, cards,
@@ -300,7 +349,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       onStartEdit: (agent) => { setAssistantOpen(false); onStartEdit(agent); },
       onCancel: () => { setAssistantOpen(false); onCancel(); },
     })}
-    {draft && <section className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
+    {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
       <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{agentManagementDraftDirty(draft, agents) && <span className="agent-management-dirty">未保存</span>}</div>
       {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
       {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
@@ -347,15 +396,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         <div className="agent-management-actions"><button className="button button-primary" type="button" disabled={busy || !catalogDraft.name.trim()} onClick={() => { void saveCatalogDraft(); }}>保存配置</button><button className="button" type="button" disabled={busy} onClick={() => setCatalogDraft(null)}>放弃草稿</button></div>
       </fieldset>}
     </details>}
-    {agents.length ? <div className="agent-management-grid">{agents.map((agent) => {
-      const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
-      const manager = agents.find((item) => item.id === agent.managerId);
-      return <article className={`agent-management-card${agent.status === 'enabled' ? ' is-enabled' : ' is-disabled'}`} key={agent.id}>
-        <div className="agent-management-summary"><div className="agent-management-name-row"><b>{agent.name}</b><span className={`agent-management-status${agent.status === 'enabled' ? ' is-enabled' : ''}`}>{agent.status === 'enabled' ? '已启用' : '已停用'}</span></div><span>{displayAgentDescription(agent) || agent.roleLabel || '暂无职责说明'}</span><small>{agent.projectName ? `项目：${agent.projectName} · ` : ''}上级：{manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级')}{directCards.length === 0 && ' · 暂无负责的业务卡'}</small></div>
-        <button className="button agent-management-edit" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => onStartEdit(agent)}>设置</button>
-        {directCards.length > 0 && <details className="agent-management-cards"><summary>查看负责的 {directCards.length} 张卡</summary>{directCards.map((card) => <button className="agent-management-card-link" key={card.id} type="button" disabled={busy} onClick={() => onSelectCard(card)}>{card.title}</button>)}</details>}
-      </article>;
-    })}</div> : <p className="empty">暂无已配置 Agent。</p>}
+
   </section>;
 }
 
@@ -533,11 +574,15 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
     }
   };
   return <div className="agent-management-form">
-    <label>名称<input disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
+    <label>名称<input data-member-name disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
     <label>项目<select disabled={busy} value={draft.projectName ?? ''} onChange={(event) => onDraftChange({ ...draft, projectName: event.target.value || null })}>
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
+    <label className="agent-management-duty">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
+    <label className="agent-management-duty">交付内容<textarea disabled={busy} maxLength={2000} rows={2} value={draft.deliverables ?? ''} onChange={(event) => onDraftChange({ ...draft, deliverables: event.target.value })} /></label>
+    <details className="agent-profile-advanced agent-desktop-organization"><summary>岗位与组织{(draft.positionId || draft.managerId || selectedSkills.length > 0) && <small> · 已配置{selectedSkills.length ? ` ${selectedSkills.length} 项技能` : ''}</small>}</summary>
+      <div className="agent-desktop-organization-fields">
     <label>岗位<select disabled={busy} value={draft.positionId ?? ''} onChange={(event) => onDraftChange({ ...draft, positionId: event.target.value || null })}>
       <option value="">未配置岗位</option>{(organizationCatalog?.positions ?? []).map((position) => <option key={position.id} value={position.id}>{position.name}</option>)}
       {draft.positionId && !organizationCatalog?.positions?.some((item) => item.id === draft.positionId) && <option value={draft.positionId}>当前岗位不可用</option>}
@@ -565,8 +610,8 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
       {managers.map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}
       {draft.managerId && !managers.some((manager) => manager.id === draft.managerId) && <option value={draft.managerId}>{agents.find((item) => item.id === draft.managerId)?.name ?? '当前上级配置不可用'}</option>}
     </select></label>
-    <label className="agent-management-duty">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
-    <label className="agent-management-duty">交付内容<textarea disabled={busy} maxLength={2000} rows={2} value={draft.deliverables ?? ''} onChange={(event) => onDraftChange({ ...draft, deliverables: event.target.value })} /></label>
+      </div>
+    </details>
     <details className="agent-profile-advanced"><summary>业务卡、权限与指令</summary>
       <label>画布颜色<input disabled={busy} type="color" value={draft.color ?? '#6cb6b3'} onChange={(event) => onDraftChange({ ...draft, color: event.target.value })} /><small>未选颜色时沿用画布默认配色。</small></label>
       <fieldset className="agent-profile-cards"><legend>负责的业务卡</legend><p>保存后会把所选卡片负责人设为此 Agent，替换卡片当前列出的负责人；其他 Agent 的下级关系不会变化。</p>

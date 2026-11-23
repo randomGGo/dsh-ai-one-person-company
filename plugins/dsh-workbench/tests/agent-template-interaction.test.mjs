@@ -59,7 +59,7 @@ const item = { templateId: 'local:synthetic', version: 1, digest: 'a'.repeat(64)
   name: '合成模板', description: '仅测试', source: { kind: 'local' } };
 async function loadOne(props) {
   props.api.listAgentTemplates.mockResolvedValue({ items: [item], nextAfterId: null });
-  button(render(props), '刷新本机模板目录').props.onClick();
+  button(render(props), '刷新模板列表').props.onClick();
   await vi.waitFor(() => expect(props.onBusyChange).toHaveBeenLastCalledWith(false));
   return render(props);
 }
@@ -117,13 +117,13 @@ describe('Agent template controlled interaction regression', () => {
     button(setKey(props), '保存到模板库').props.onClick();
     await vi.waitFor(() => expect(text(render(props))).toContain('已保存 local:synthetic v1'));
     props.api.listAgentTemplates.mockRejectedValueOnce(new Error('synthetic-read-failure'));
-    button(render(props), '刷新本机模板目录').props.onClick();
+    button(render(props), '刷新模板列表').props.onClick();
     await vi.waitFor(() => expect(nodes(render(props)).filter(node => node.props?.role === 'alert').map(text).join('')).toContain('读取模板失败，未改变已有预览或查询结果。'));
     expect(props.api.registerAgentTemplate).toHaveBeenCalledTimes(1);
     expect(props.api.listAgentTemplates).toHaveBeenCalledTimes(1);
     expect(props.onPreview).not.toHaveBeenCalled();
     expect(props.profile.name).toBe('合成模板');
     expect(text(render(props))).not.toContain('保存失败');
-    expect(button(render(props), '刷新本机模板目录').props.disabled).toBe(false);
+    expect(button(render(props), '刷新模板列表').props.disabled).toBe(false);
   });
 });

@@ -307,6 +307,7 @@
 .workbench .execution-concurrency-actions input[type="number"] { width: min(120px, 100%); }
 .workbench .editor .card-extra-fields > label { display: grid; gap: 6px; margin-block: 8px; }
 .workbench .detail-panel .detail-head { scroll-margin-block: 8px; }
+.workbench .graph-tool-buttons .graph-reset-layout { margin-inline-start: 8px; }
 
 
 .workbench .wb-ui-surface :is(.form-grid, .agent-management-form) > label { min-width: 0; align-content: start; }

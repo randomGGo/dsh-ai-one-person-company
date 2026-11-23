@@ -95,12 +95,13 @@ describe('managed task concurrency', () => {
     }));
     expect(markup).toContain('id="workbench-execution-concurrency"');
     expect(markup).toContain('value="3"');
-    expect(markup).toContain('模型请求仍由独立闸门限制为同时一个流');
+    expect(markup).toContain('AI 每次仍只处理 1 个请求');
+    expect(markup).toContain('这不是用量或费用上限');
     const unsupported = renderToStaticMarkup(React.createElement(ExecutionConcurrencySettings, {
       adapter: { setExecutionConcurrency() {} }, onSave() {},
     }));
     expect(unsupported).not.toContain('<form');
-    expect(unsupported).toContain('当前环境暂不支持调整任务并发');
+    expect(unsupported).toContain('当前没有可编辑的调度设置');
     await executor.dispose();
     store.close();
     stores.splice(stores.indexOf(store), 1);

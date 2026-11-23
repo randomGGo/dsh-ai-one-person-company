@@ -406,7 +406,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await expect.poll(() => composer.evaluate(element => element.open)).toBe(true);
     expect(await page.evaluate(() => window.calls)).toEqual({ detail: [], full: 0, byId: [] });
     await composer.locator('summary').click();
-    await page.getByLabel('全部状态').selectOption('all');
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     const list = page.getByRole('region', { name: '任务筛选结果' });
     await list.locator('.workspace-task-row').filter({ hasText: '卡片 A 主任务' }).getByRole('button', { name: '查看结果' }).click();
     const history = page.getByRole('region', { name: '交办执行历史' });
@@ -508,7 +508,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       id === 'B' && ids.length === 2 && ids.includes('b-one') && ids.includes('b-active') && rev === null))).toBe(true);
     await navigation.getByRole('button', { name: /待办/ }).click();
     await page.getByRole('button', { name: '关闭详情' }).click();
-    await page.getByLabel('全部状态').selectOption('all');
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await list.locator('.workspace-task-row').filter({ hasText: '合成追问第 2 轮' }).getByRole('button', { name: '查看结果' }).click();
     const thread = history.getByRole('region', { name: '同一问答线程' });
     await thread.getByText('结果 query-one', { exact: false }).waitFor();

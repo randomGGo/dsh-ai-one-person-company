@@ -181,7 +181,12 @@ describe('workspace navigation data views', () => {
     expect(markup).toContain('常用任务筛选');
     expect(markup).toContain('aria-pressed="true"');
     expect(markup).toContain('新建交办');
-    expect(markup).toContain('全部状态');
+    expect(markup).toContain('其他状态');
+    expect((markup.match(/class="todo-quick-filter(?: is-current)?"/g) ?? []).length).toBe(2);
+    expect(markup).toContain('value="waiting"');
+    expect(markup).toContain('value="failed"');
+    expect(markup).not.toContain('value="followUp"');
+    expect(markup).not.toContain('value="all"');
   });
 
   it('lists completed workflows waiting for user acceptance without counting their root twice', () => {

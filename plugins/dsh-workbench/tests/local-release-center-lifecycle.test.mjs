@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const clientDir = path.join(repoRoot, 'plugins/dsh-workbench/src/client');
 const EDGE_PATH = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const clientPackage = JSON.parse(await fs.readFile(path.join(clientDir, '../../package.json'), 'utf8'));
 const CLIENT_BUILD_TIME = '2026-11-20T00:00:00.000Z';
 const UPDATE_POLL_INTERVAL = 750;
 const UPDATE_POLL_LIMIT = 40;
@@ -432,7 +433,11 @@ describe('LocalReleaseCenter update lifecycle', () => {
     try {
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('retained-stage')));
       const stage = page.locator('.release-update-stage');
-      const refresh = page.getByRole('button', { name: '刷新状态', exact: true });
+      const refresh = page.locator('.release-update-readback').getByRole('button', { name: '刷新状态', exact: true });
+      const downloadActions = page.locator('.release-update-download-actions');
+      expect(await downloadActions.getByRole('button', { name: '立即检查并下载' }).count()).toBe(1);
+      expect(await downloadActions.getByRole('button', { name: '刷新状态' }).count()).toBe(0);
+      expect(await downloadActions.getByLabel('导入离线 ZIP').count()).toBe(1);
       const eligible = '可在安全启动时重新检查安装条件。';
       await expectText(stage, eligible);
       states.set('retained-stage', { ...initial, lastCheckOutcome: 'failed', message: 'update-release-source-unavailable', dshCompatibility: '0.3.0' });
@@ -480,7 +485,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       const report = JSON.parse(text);
       expect(report).toMatchObject({
         schemaVersion: 1,
-        app: { version: '0.1.0', buildTime: CLIENT_BUILD_TIME },
+        app: { version: clientPackage.version, buildTime: CLIENT_BUILD_TIME },
         host: { version: '0.1.0', buildTime: runningBuildTime },
       });
       expect(text).not.toContain(privateFixture);
