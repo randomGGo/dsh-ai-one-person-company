@@ -248,7 +248,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         <p>交付内容：{presetPreview.deliverables || '未填写'}</p>
         <PresetSkillReferences names={presetPreview.skills} skills={organizationCatalog?.skills} />
         <details><summary>查看完整指令</summary><pre className="agent-skill-public-preview">{presetPreview.instructions}</pre></details>
-        <p>填入会打开新成员草稿，带入名称、职责、交付、指令和已匹配技能。归属项目、上级、模型、工作区和权限在本机确认。</p>
+        <p>模板会填好名称、职责、成果要求、指令和已匹配的技能。项目、上级、模型、工作区和权限仍由你在本机确认。</p>
         {presetDraftError && <p className="notice notice-error" role="alert">{presetDraftError}</p>}
         <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy || !presetDraftPreview} onClick={() => {
           if (onStartCreate(presetDraftPreview.draft)) {
@@ -259,7 +259,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => setPresetSelection(null)}>取消预览</button>
       </section>}
       {typeof onPreviewPublicSkillSource === 'function' && <details className="agent-skill-public-catalog">
-        <summary>精选公开技能目录与 GitHub 来源</summary>
+        <summary>查看公开技能（来自 GitHub）</summary>
         <p>来源文本是不可信数据，只作内容预览；预览不会执行脚本或授予工具、资料权限。填入 Agent 草稿后还需你检查并手动保存。</p>
         {publicSkillSources.map((source) => <div className="agent-organization-catalog-row" key={source.url}><span><b>{source.name}</b><small>{source.description}</small></span><button className="button" type="button" disabled={busy || publicSkillBusy} onClick={() => { setPublicSkillUrl(source.url); void previewPublicSkill(source.url); }}>预览草稿</button></div>)}
         <label>公开 GitHub SKILL.md Blob URL<input type="url" value={publicSkillUrl} maxLength={2048} disabled={busy || publicSkillBusy} placeholder="https://github.com/owner/repo/blob/main/path/SKILL.md" onChange={(event) => { setPublicSkillUrl(event.target.value); setPublicSkillPreview(null); }} /></label>
@@ -351,7 +351,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
       const manager = agents.find((item) => item.id === agent.managerId);
       return <article className={`agent-management-card${agent.status === 'enabled' ? ' is-enabled' : ' is-disabled'}`} key={agent.id}>
-        <div className="agent-management-summary"><div className="agent-management-name-row"><b>{agent.name}</b><span className={`agent-management-status${agent.status === 'enabled' ? ' is-enabled' : ''}`}>{agent.status === 'enabled' ? '已启用' : '已停用'}</span></div><span>{displayAgentDescription(agent) || agent.roleLabel || '暂无职责说明'}</span><small>{agent.projectName ? `项目：${agent.projectName} · ` : ''}上级：{manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级')} · {directCards.length} 张业务卡</small></div>
+        <div className="agent-management-summary"><div className="agent-management-name-row"><b>{agent.name}</b><span className={`agent-management-status${agent.status === 'enabled' ? ' is-enabled' : ''}`}>{agent.status === 'enabled' ? '已启用' : '已停用'}</span></div><span>{displayAgentDescription(agent) || agent.roleLabel || '暂无职责说明'}</span><small>{agent.projectName ? `项目：${agent.projectName} · ` : ''}上级：{manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级')}{directCards.length === 0 && ' · 暂无负责的业务卡'}</small></div>
         <button className="button agent-management-edit" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => onStartEdit(agent)}>设置</button>
         {directCards.length > 0 && <details className="agent-management-cards"><summary>查看负责的 {directCards.length} 张卡</summary>{directCards.map((card) => <button className="agent-management-card-link" key={card.id} type="button" disabled={busy} onClick={() => onSelectCard(card)}>{card.title}</button>)}</details>}
       </article>;

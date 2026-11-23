@@ -83,10 +83,10 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
     }
   }}>
     <summary>从模板创建 Agent</summary>
-    <p className="agent-template-intro">先选模板，再预览、调整并保存为成员。</p>
-    <p className="agent-template-boundary">模板只提供配置，不自动授予权限或启动任务。</p>
-    {available ? <button className="button" type="button" disabled={busy || pending} onClick={() => { void load(); }}>刷新本机模板目录</button>
-      : <p>当前显示内置模板；本机模板保存接口未连接，仍可导入 v1 配置包预览。</p>}
+    <p className="agent-template-intro">选一个模板，预览后可修改，再保存为 AI 成员。</p>
+    <p className="agent-template-boundary">查看模板不会新增成员、授予权限或启动任务。</p>
+    {available ? <button className="button" type="button" disabled={busy || pending} onClick={() => { void load(); }}>刷新模板列表</button>
+      : <p>这里只显示内置模板。你可以导入 v1 配置包查看，但不能保存自定义模板。</p>}
     {available && <form className="agent-organization-catalog-editor agent-template-search" aria-label="查找 Agent 模板" onSubmit={(event) => { event.preventDefault(); void load(); }}>
       <label className="agent-template-query">模板名称或用途<input value={query} maxLength={120} disabled={busy || pending} placeholder="例如：审核、视觉测试" onChange={(event) => setQuery(event.target.value)} /></label>
       <label className="agent-template-source">模板来源<select value={source} disabled={busy || pending} onChange={(event) => setSource(event.target.value)}>
@@ -100,7 +100,7 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
     {available && loaded && items.length === 0 && <p>没有找到匹配的模板。可以换个关键词或清空筛选；已选预览不会被清除。</p>}
     {available && !loaded && !pending && !failed && <p>展开时读取本机模板，也可点击刷新；不会联网或调用模型。</p>}
     {items.map((item) => <div className="agent-organization-catalog-row agent-template-result" key={item.templateId}>
-      <span><b>{item.name}</b><small>{item.description}</small><small>{item.source.kind === 'builtin' ? '内置' : '本机自定义'} · v{item.version} · {item.templateId}</small></span>
+      <span><b>{item.name}</b><small>{item.description}</small><small>{item.source.kind === 'builtin' ? '内置' : '本机自定义'} · v{item.version}</small></span>
       <button className="button" type="button" aria-label={`预览模板：${item.name}`} disabled={busy || pending} onClick={() => { void select(item); }}>预览模板</button>
       {typeof api?.listAgentTemplateVersions === 'function' && <button className="button" type="button"
         aria-expanded={history?.templateId === item.templateId} disabled={busy || pending} onClick={() => {
@@ -121,13 +121,13 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
       <summary>保存为我的模板（可选）</summary>
       <fieldset className="agent-organization-catalog-editor">
       <legend>保存当前预览</legend>
-      <p>保存“{profile.name}”的配置包，不保存成员身份、模型、工作区或权限。同编号同版本不可覆盖；修改后请增加版本号。新版本不影响已有成员或旧模板。</p>
+      <p>只保存“{profile.name}”的模板，不保存成员身份、模型、工作区或权限。同编号、同版本不能覆盖。修改后请增加版本号，旧版和已有成员不变。</p>
       <label>模板编号（英文/数字）<input value={templateKey} maxLength={74} disabled={busy || pending} placeholder="例如 software-review" onChange={(event) => setTemplateKey(event.target.value)} /></label>
       <label>模板版本<input type="number" min="1" max="1000000" step="1" value={version} disabled={busy || pending} onChange={(event) => setVersion(event.target.value)} /></label>
       <button className="button" type="button" disabled={busy || pending || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(templateKey.trim()) || !Number.isSafeInteger(Number(version)) || Number(version) < 1 || Number(version) > 1000000} onClick={() => { void register(); }}>保存到模板库</button>
     </fieldset>
     </details>}
     {notice && <p role={failed ? 'alert' : 'status'}>{notice}</p>}
-    <p>想添加自己的模板？先导入 Agent 配置包并预览，再展开“保存为我的模板”。查询和预览不会创建成员。</p>
+    {typeof api?.registerAgentTemplate === 'function' && <p>想添加自己的模板？导入 Agent 配置包并预览，再点“保存为我的模板”。</p>}
   </details>;
 }

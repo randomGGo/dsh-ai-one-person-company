@@ -97,7 +97,7 @@ describe('Agent management draft helpers', () => {
       onListPublicSkillSources: async () => [], onPreviewPublicSkillSource: async () => ({}),
       onStartCreate() {}, onSavePosition() {}, onSaveSkill() {},
     }));
-    expect(markup).toContain('精选公开技能目录与 GitHub 来源');
+    expect(markup).toContain('查看公开技能（来自 GitHub）');
     expect(markup).toContain('不可信数据');
     expect(markup).toContain('公开 GitHub SKILL.md Blob URL');
     expect(markup).toContain('读取并预览');
@@ -200,8 +200,8 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('>上级<select');
     expect(markup).toContain('>岗位<select');
     expect(markup).toContain('技能（可多选）');
-    expect(markup).toContain('岗位说明只提供工作上下文，不改变权限。');
-    expect(markup).toContain('技能说明只提供工作上下文，不加载文件或脚本，也不授予权限。');
+    expect(markup).toContain('岗位说明用于介绍工作，不改变权限。');
+    expect(markup).toContain('技能说明只介绍能力，不加载文件或脚本，也不授予权限。');
     expect(markup).toContain('checked=""');
     expect(markup).toContain('技能乙说明');
     expect(markup).toContain('class="agent-management-duty"');
@@ -214,6 +214,7 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('>取消</button>');
     expect(markup).toContain('>设置</button>');
     expect(markup).toContain('查看负责的 2 张卡');
+    expect(markup).not.toContain(' · 2 张业务卡');
     expect(markup).toContain('真实职责优先');
     expect(markup).not.toContain('旧标签');
     const busyMarkup = renderToStaticMarkup(React.createElement(AgentManagement, {

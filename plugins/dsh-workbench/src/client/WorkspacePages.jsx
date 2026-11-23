@@ -272,7 +272,7 @@ export function AgentSettingsPage({ adapter, initialTeamProposal, preview = fals
     return () => { active = false; };
   }, [adapter]);
   return <section className="workspace-page agent-settings-page wb-ui-surface">
-    <PageHeading title="Agent 设置" description="成员职责、组织关系与模型。" />
+    <PageHeading title="Agent 设置" description="设置 AI 成员的职责、上级和所用模型。" />
     <AgentManagement agents={agents} teamProposalAgents={teamProposalAgents} initialTeamProposal={initialTeamProposal} cards={cards} organizationCatalog={organizationCatalog} draft={agentManagementDraft} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={preview || companyHierarchyCapability} archiveBindingId={currentArchiveBindingId} archiveLocation={archiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onSelectCard={onSelectCard} onDraftChange={onAgentDraftChange} onStartCreate={onStartAgentCreate} onStartEdit={onStartAgentEdit} onCancel={onCancelAgentDraft} onSave={onSaveAgentDraft} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onPreviewAgentReactivation={onPreviewAgentReactivation} onReactivateAgent={onReactivateAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} onOrganizationSuggestionEdit={onOrganizationSuggestionEdit} onOrganizationSuggestionCreate={onOrganizationSuggestionCreate} onOrganizationSuggestionTemporaryTask={onOrganizationSuggestionTemporaryTask} onSavePosition={onSavePosition} onSaveSkill={onSaveSkill} onCatalogDraftDirtyChange={onCatalogDraftDirtyChange} agentTemplateApi={adapter} onListPublicSkillSources={adapter?.listPublicSkillSources} onPreviewPublicSkillSource={(url) => adapter?.previewPublicSkillSource?.(url)}
       renderCreationAssistant={agentAssistantCapability || preview && adapter?.persistentPreview === true ? ({ onStartCreate, onStartEdit }) => <AgentCreationAssistant adapter={adapter} agents={agents} cards={cards} busy={busy} onUseDraft={onStartCreate} onStartEdit={(agent) => onStartEdit(agent)} /> : undefined}
       renderExistingAgentSettings={dshAgentModelsCapability || localTextExecutionCapability && (!preview || adapter?.persistentPreview === true) ? (draft) => <>
@@ -382,12 +382,12 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
     if (archiveOpenRequest) setSection('archive');
   }, [archiveOpenRequest]);
   return <section className="workspace-page ai-page wb-ui-surface">
-    <PageHeading title="工作台设置" description="档案、任务调度与版本。" />
+    <PageHeading title="工作台设置" />
     <nav className="ai-workspace-sections" aria-label="工作台设置页面">
-      <button id="ai-workspace-tab-archive" className={`ai-workspace-section is-archive${section === 'archive' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'archive'} aria-controls="ai-workspace-archive" onClick={() => setSection('archive')}><span>协作档案</span><small>位置绑定与查阅</small></button>
-      <button id="ai-workspace-tab-execution" className={`ai-workspace-section is-execution${section === 'execution' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'execution'} aria-controls="ai-workspace-execution" onClick={() => setSection('execution')}><span>任务调度</span><small>并发任务数量</small></button>
-      <button id="ai-workspace-tab-mobile-sharing" className={`ai-workspace-section is-mobile-sharing${section === 'mobile-sharing' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'mobile-sharing'} aria-controls="ai-workspace-mobile-sharing" onClick={() => setSection('mobile-sharing')}><span>任务快照</span><small>本机状态与用量</small></button>
-      <button id="ai-workspace-tab-release" className={`ai-workspace-section is-release${section === 'release' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'release'} aria-controls="ai-workspace-release" onClick={() => setSection('release')}><span>版本与更新</span><small>本地版本管理</small></button>
+      <button id="ai-workspace-tab-archive" className={`ai-workspace-section is-archive${section === 'archive' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'archive'} aria-controls="ai-workspace-archive" onClick={() => setSection('archive')}><span>协作档案</span><small>选择文件夹、查看档案</small></button>
+      <button id="ai-workspace-tab-execution" className={`ai-workspace-section is-execution${section === 'execution' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'execution'} aria-controls="ai-workspace-execution" onClick={() => setSection('execution')}><span>任务调度</span><small>同时能跑几个任务</small></button>
+      <button id="ai-workspace-tab-mobile-sharing" className={`ai-workspace-section is-mobile-sharing${section === 'mobile-sharing' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'mobile-sharing'} aria-controls="ai-workspace-mobile-sharing" onClick={() => setSection('mobile-sharing')}><span>任务快照</span><small>查看本机任务和用量</small></button>
+      <button id="ai-workspace-tab-release" className={`ai-workspace-section is-release${section === 'release' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'release'} aria-controls="ai-workspace-release" onClick={() => setSection('release')}><span>版本与更新</span><small>查看版本、检查更新</small></button>
     </nav>
     <div id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
       {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
@@ -415,13 +415,13 @@ export function ExecutionConcurrencySettings({ adapter, busy = false, settings, 
   const available = typeof adapter?.setExecutionConcurrency === 'function' && typeof onSave === 'function'
     && Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0;
   return <section className="workspace-page" aria-label="工作台任务并发">
-    <PageHeading title="任务调度" description="调整工作台同时启动或运行的任务数量。" />
-    <p>当前活动任务：{Number.isSafeInteger(settings?.activeCount) ? settings.activeCount : '未知'} · 已安全让出执行槽、等待治理：{Number.isSafeInteger(settings?.parkedCount) ? settings.parkedCount : '未知'}。中断且缺少终止与空闲证据的任务仍占用执行槽。</p>
+    <PageHeading title="任务调度" description="设置同时能运行几个任务。" />
+    <p>占用运行名额：{Number.isSafeInteger(settings?.activeCount) ? settings.activeCount : '未知'} · 已让出名额、待处理：{Number.isSafeInteger(settings?.parkedCount) ? settings.parkedCount : '未知'}。中断后，未确认已停止且空闲的任务仍占名额。</p>
     {available ? <form onSubmit={(event) => { event.preventDefault(); if (valid) onSave(parsed); }}>
-      <label htmlFor="workbench-execution-concurrency">最大并发任务数</label>
+      <label htmlFor="workbench-execution-concurrency">最多同时运行的任务数</label>
       <input id="workbench-execution-concurrency" type="number" min="1" step="1" inputMode="numeric" value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
       <button className="button button-primary" type="submit" disabled={busy || !valid}>保存调度设置</button>
-      <p className="note">默认值为 1。修改只影响后续调度，不会中断已启动的任务；模型请求仍由独立闸门限制为同时一个流，不代表 token 或费用上限。</p>
+      <p className="note">默认同时运行 1 个任务。改动只影响后续任务，已启动的任务不会中断。AI 每次仍只处理 1 个请求；这不是用量或费用上限。</p>
     </form> : <p className="note">当前环境暂不支持调整任务并发。</p>}
   </section>;
 }
@@ -1682,7 +1682,7 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
   const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   return <section className="workspace-page todo-page wb-ui-surface">
-    <PageHeading title="待办" description={`${followUpCount} 条待跟进 · 共 ${handoffs.length} 条任务`} actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose}>新建交办</button>} />
+    <PageHeading title="待办" description={`共 ${handoffs.length} 条任务`} actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose}>新建交办</button>} />
     <section className="todo-status-summary" aria-label="任务状态概览">
       <div className="todo-status-summary-item is-follow-up"><strong>{followUpCount}</strong><span>待跟进</span></div>
       <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
@@ -1765,18 +1765,18 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
         <option value="all">全部任务（{handoffs.length}）</option>
         {allGroups.map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
       </select></label>
-      {handoffs.length > 0 && <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务目标、卡片、项目或 Agent" /></label>}
+      {handoffs.length > 0 && <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="按任务、卡片、项目或 AI 成员搜索" /></label>}
     </div>
     {handoffs.length > 0 && <p className="todo-task-result-count" role="status">匹配 {matchedCount} 条任务</p>}
     <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
         onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} />
     )}</div>
-    {!handoffs.length && <p className="workspace-empty"><b>还没有交办记录</b><span>可展开“新建交办”选择已有卡片，或保存为待归属。</span></p>}
+    {!handoffs.length && <p className="workspace-empty"><b>还没有交办记录</b><span>点“新建交办”，选择已有卡片，也可以暂不选卡片。</span></p>}
     {handoffs.length > 0 && !matchedCount && <div className="workspace-empty"><b>{query.trim() ? '没有匹配的任务' : '此状态暂无任务'}</b>
       <div className="todo-empty-actions">
         {query.trim() && <button className="text-link" type="button" onClick={() => { setQuery(''); searchControl.current?.focus(); }}>清除搜索</button>}
-        {filter !== 'all' && <button className="text-link" type="button" onClick={() => { setFilter('all'); filterControl.current?.focus(); }}>查看全部状态</button>}
+        {filter !== 'all' && <button className="text-link" type="button" onClick={() => { setFilter('all'); filterControl.current?.focus(); }}>查看全部任务</button>}
       </div>
     </div>}
     </section>
@@ -1892,5 +1892,5 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
 }
 
 export function PageHeading({ title, description, actions }) {
-  return <header className="workspace-page-heading"><div><h2>{title}</h2></div><p>{description}</p>{actions && <div className="workspace-page-actions">{actions}</div>}</header>;
+  return <header className="workspace-page-heading"><div><h2>{title}</h2></div>{description && <p>{description}</p>}{actions && <div className="workspace-page-actions">{actions}</div>}</header>;
 }

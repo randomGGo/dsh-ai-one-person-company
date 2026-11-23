@@ -2177,7 +2177,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   return <main className={`workbench ${preview ? 'workbench-preview' : ''}`}>
-    {preview && <div className="preview-banner">{adapter.persistentPreview ? '合成预览 · 独立数据；仅确认本机文本执行后调用所选模型' : '合成预览 · 刷新后重置，不连接正式资料'}</div>}
+    {preview && <div className="preview-banner">{adapter.persistentPreview ? '模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。' : '模拟预览 · 刷新后重置，不读取正式资料。'}</div>}
     <header className="workbench-head wb-ui-surface">
       <div className="workbench-brand"><h1>{ACTIVE_PROJECT_NAME}</h1><WorkbenchBuildMeta pageVisible={pageVisible} /></div>
       <div className="workbench-head-actions">

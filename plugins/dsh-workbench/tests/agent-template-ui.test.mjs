@@ -29,8 +29,8 @@ function assertTemplateBrowsingContract(css) {
 describe('template browsing presentation (not browser geometry)', () => {
   it('keeps a short primary workflow and visible permission boundary with accessible per-template actions', () => {
     const html = render();
-    expect(html).toContain('先选模板，再预览、调整并保存为成员。');
-    expect(html).toContain('不自动授予权限或启动任务');
+    expect(html).toContain('选一个模板，预览后可修改，再保存为 AI 成员。');
+    expect(html).toContain('不会新增成员、授予权限或启动任务');
     for (const { preset } of BUILTIN_AGENT_PRESETS) {
       expect(html).toContain(`aria-label="预览模板：${preset.profile.name}"`);
       expect(html).toContain(preset.profile.description);
@@ -43,8 +43,8 @@ describe('template browsing presentation (not browser geometry)', () => {
     expect(html).toContain('<details class="agent-template-save"><summary>保存为我的模板（可选）</summary>');
     expect(html).toContain('我的修改 &lt;保留&gt;');
     expect(html).toContain('不保存成员身份、模型、工作区或权限');
-    expect(html).toContain('同编号同版本不可覆盖');
-    expect(html).toContain('新版本不影响已有成员或旧模板');
+    expect(html).toContain('同编号、同版本不能覆盖');
+    expect(html).toContain('旧版和已有成员不变');
     expect(render({ api: { registerAgentTemplate() {} } })).not.toContain('class="agent-template-save"');
   });
 
