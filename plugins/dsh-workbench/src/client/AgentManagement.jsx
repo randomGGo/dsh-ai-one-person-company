@@ -10,6 +10,13 @@ import { agentDraftPreviewFromPresetFile, agentPresetProfileFromFile, presetFile
 import { AgentTemplateCatalog } from './AgentTemplateCatalog.jsx';
 import { matchesSkillCatalog, skillCatalogDraft, SkillCatalogDetails, SkillCatalogEditor, SkillCatalogSummary } from './SkillCatalogFields.jsx';
 
+function memberRosterSummary(agent, positions = []) {
+  const role = positions.find((position) => position.id === agent.positionId)?.name
+    || agent.roleLabel
+    || (agent.positionId ? '当前岗位不可用' : '未配置岗位');
+  return { role, scope: agent.projectName || '全局（未绑定项目）' };
+}
+
 const DEFAULT_PROJECT_MANAGER_AGENT_ID = 'dsh-workbench-default-org-v1-project-manager';
 const DEFAULT_HR_AGENT_ID = 'dsh-workbench-preview-hr-v1';
 const DEFAULT_TASK_WORKFLOW_AGENT_ID = 'dsh-workbench-preview-task-workflow-v1';
@@ -236,7 +243,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   }
   return <section className="agent-management" aria-label="Agent 管理">
     <style>{AGENT_DESKTOP_LAYOUT_CSS}</style>
-    <div className="section-title agent-desktop-heading"><div><h3>Agent 列表</h3><p className="agent-desk-context">查看成员分工与负责的业务卡。保存成员配置不会启动任务。</p></div><span className="agent-desk-count">{agents.length} 位成员</span>{!draft && <button ref={createControl} className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} aria-controls={previewHierarchy ? 'agent-desktop-create' : undefined} onClick={() => { rememberCreate(); if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); if (creationOpen) setPresetSelection(null); } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
+    <div className="section-title agent-desktop-heading"><div><h3>Agent 列表</h3><p className="agent-desk-context">查看成员的岗位、工作范围和卡片分工。岗位和归属不等于任务权限。</p></div><span className="agent-desk-count">{agents.length} 位成员</span>{!draft && <button ref={createControl} className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} aria-controls={previewHierarchy ? 'agent-desktop-create' : undefined} onClick={() => { rememberCreate(); if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); if (creationOpen) setPresetSelection(null); } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
     {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
       <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{agentManagementDraftDirty(draft, agents) && <span className="agent-management-dirty">未保存</span>}</div>
       {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
@@ -336,14 +343,19 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     {agents.length ? <div className="agent-management-grid agent-desktop-roster">{agents.map((agent) => {
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
       const manager = agents.find((item) => item.id === agent.managerId);
+      const roster = memberRosterSummary(agent, organizationCatalog?.positions);
       return <article className={`agent-management-card agent-desktop-member${agent.status === 'enabled' ? ' is-enabled' : ' is-disabled'}`} key={agent.id}>
         <div className="agent-management-summary">
           <div className="agent-management-name-row"><b title={agent.name}>{agent.name}</b><span className={`agent-management-status${agent.status === 'enabled' ? ' is-enabled' : ''}`}>{agent.status === 'enabled' ? '已启用' : '已停用'}</span></div>
-          <span className="agent-desktop-duty">{displayAgentDescription(agent) || agent.roleLabel || '暂无职责说明'}</span>
-          <small className="agent-desk-member-meta">{agent.projectName && <span>项目：{agent.projectName}</span>}<span>上级：{manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级')}</span></small>
+          <dl className="agent-desk-member-meta">
+            <div><dt>岗位</dt><dd>{roster.role}</dd></div>
+            <div><dt>范围</dt><dd>{roster.scope}</dd></div>
+            <div><dt>上级</dt><dd>{manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级')}</dd></div>
+          </dl>
+          <span className="agent-desktop-duty">{displayAgentDescription(agent) || '暂无职责说明'}</span>
         </div>
         <footer className="agent-desktop-member-actions">
-          {directCards.length > 0 && <details className="agent-management-cards"><summary>查看负责的 {directCards.length} 张卡</summary>{directCards.map((card) => <button className="agent-management-card-link" key={card.id} type="button" disabled={busy} onClick={() => onSelectCard(card)}>{card.title}</button>)}</details>}
+          {directCards.length > 0 ? <details className="agent-management-cards"><summary>查看负责的 {directCards.length} 张卡</summary>{directCards.map((card) => <button className="agent-management-card-link" key={card.id} type="button" disabled={busy} onClick={() => onSelectCard(card)}>{card.title}</button>)}</details> : <span className="agent-desk-card-empty">暂无负责卡片</span>}
           <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`编辑成员：${agent.name}`} disabled={busy || importingSkill || templateBusy} onClick={() => { returnControl.current = agent.id; onStartEdit(agent); }}>编辑成员</button>
         </footer>
       </article>;
@@ -622,6 +634,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
       </div>
     </details>
     <details className="agent-profile-advanced"><summary>业务卡、权限与指令</summary>
+      <p className="note">下列权限仅是此成员配置的档案目录声明。实际运行权限由宿主按任务检查，不由岗位、所属范围或负责卡片决定。</p>
       <label>画布颜色<input disabled={busy} type="color" value={draft.color ?? '#6cb6b3'} onChange={(event) => onDraftChange({ ...draft, color: event.target.value })} /><small>未选颜色时沿用画布默认配色。</small></label>
       <fieldset className="agent-profile-cards"><legend>负责的业务卡</legend><p>保存后会把所选卡片负责人设为此 Agent，替换卡片当前列出的负责人；其他 Agent 的下级关系不会变化。</p>
         {cards.length ? cards.map((card) => <label className="agent-profile-check" key={card.id}><input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)} onChange={(event) => {

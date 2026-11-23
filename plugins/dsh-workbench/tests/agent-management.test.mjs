@@ -102,6 +102,29 @@ describe('Agent management draft helpers', () => {
     expect(markup.match(/>新增 Agent<\/button>/g)).toHaveLength(1);
   });
 
+  it('shows saved role, scope, assigned card ownership and status without implying runtime access', () => {
+    const longRole = '跨项目角色'.repeat(12);
+    const markup = renderToStaticMarkup(React.createElement(AgentManagement, {
+      agents: [
+        { id: 'active', name: '执行成员', projectName: '甲项目', status: 'enabled', positionId: 'role-a', roleLabel: '旧岗位' },
+        { id: 'disabled', name: '停用备用成员', status: 'disabled', positionId: 'unknown' },
+      ],
+      cards: [{ id: 'mine', title: '负责事项', responsibleAgentId: 'active' }, { id: 'unassigned', title: '未归属事项' }],
+      organizationCatalog: { positions: [{ id: 'role-a', name: longRole }], skills: [] },
+      busy: false, previewHierarchy: true,
+    }));
+    expect(markup).toContain(`<dt>岗位</dt><dd>${longRole}</dd>`);
+    expect(markup).toContain('<dt>范围</dt><dd>甲项目</dd>');
+    expect(markup).toContain('<dt>范围</dt><dd>全局（未绑定项目）</dd>');
+    expect(markup).toContain('当前岗位不可用');
+    expect(markup).toContain('已启用');
+    expect(markup).toContain('已停用');
+    expect(markup).toContain('查看负责的 1 张卡');
+    expect(markup).toContain('暂无负责卡片');
+    expect(markup).not.toContain('未归属事项</button>');
+    expect(markup).toContain('岗位和归属不等于任务权限');
+  });
+
   it('keeps technical skill import and preview out of the default member list', () => {
     const markup = renderToStaticMarkup(React.createElement(AgentManagement, {
       agents: [], cards: [], draft: null, busy: false, previewHierarchy: true,
@@ -231,7 +254,8 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('查看负责的 2 张卡');
     expect(markup).not.toContain(' · 2 张业务卡');
     expect(markup).toContain('真实职责优先');
-    expect(markup).not.toContain('旧标签');
+    expect(markup).toContain('<dt>岗位</dt><dd>旧标签</dd>');
+    expect(markup).not.toContain('agent-desktop-duty">旧标签');
     const busyMarkup = renderToStaticMarkup(React.createElement(AgentManagement, {
       agents, cards: [], draft: { id: 'a', name: 'A', description: '', managerId: null }, busy: true,
       onSelectCard() {}, onDraftChange() {}, onStartCreate() {}, onStartEdit() {}, onCancel() {}, onSave() {},

@@ -125,10 +125,31 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-desktop-member .agent-management-status.is-enabled { background: #243c3b; color: #bce9dd; }
 .workbench .agent-desktop-member .agent-desktop-duty { color: var(--agent-desk-muted); line-height: 1.5; }
 .workbench .agent-desktop-member .agent-desk-member-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1px 9px;
+  display: grid;
+  gap: 4px;
+  margin-block: 6px 4px;
+  min-inline-size: 0;
   color: var(--agent-desk-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.workbench .agent-desktop-member .agent-desk-member-meta > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 7px;
+}
+.workbench .agent-desktop-member .agent-desk-member-meta dt { color: var(--agent-desk-muted); }
+.workbench .agent-desktop-member .agent-desk-member-meta dd {
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--agent-desk-text);
+  overflow-wrap: anywhere;
+}
+.workbench .agent-desktop-member-actions .agent-desk-card-empty {
+  align-self: center;
+  color: var(--agent-desk-muted);
+  font-size: 12px;
 }
 .workbench .agent-desktop-member-actions {
   min-inline-size: 0;
