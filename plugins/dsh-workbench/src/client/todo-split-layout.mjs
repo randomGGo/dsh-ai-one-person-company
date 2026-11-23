@@ -4,7 +4,7 @@ export const todoSplitLayout = `
   display: grid;
   grid-template-columns: minmax(360px, min(42%, 640px)) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--wb-space-component, 12px);
   min-height: 0;
 }
 .workbench.command-workbench .workbench-grid.todo-task-deck > .todo-page {
@@ -24,23 +24,28 @@ export const todoSplitLayout = `
   max-height: 100%;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-
 }
 .workbench.command-workbench .todo-task-empty-pane {
   align-content: start;
-  padding: 16px 20px;
+  padding: var(--wb-space-panel, 16px);
   background: #101b27;
   border: 1px solid #273849;
   border-radius: 10px;
   color: #aabac8;
 }
-.workbench.command-workbench .todo-task-empty-pane h2 { margin: 0; color: #dae7ef; font-size: 16px; }
+.workbench.command-workbench .todo-task-empty-pane h2 { margin: 0 0 6px; color: #dae7ef; font-size: 16px; }
+.workbench.command-workbench .todo-task-empty-pane p { margin: 0; max-inline-size: 60ch; }
 .workbench.command-workbench .todo-task-deck .workspace-task-row[aria-current="true"] {
   box-shadow: inset 0 0 0 1px #78b9bf;
   background: #182d38;
 }
 .workbench.command-workbench .todo-task-deck .todo-task-queue { min-width: 0; }
 .workbench.command-workbench .todo-task-route > .detail-panel:not(:has(.editor)) .detail-head h2 { max-width: none; }
+/* Keep prose local on ultrawide displays without narrowing either pane or controls. */
+.workbench.command-workbench .todo-task-route > .detail-panel :is(.task-current-summary, .execution-error) > p {
+  max-inline-size: 72ch;
+  overflow-wrap: anywhere;
+}
 @container todo-workbench (max-width: 1000px) {
   .workbench.command-workbench > .workbench-grid.todo-task-deck {
     grid-template-columns: minmax(0, 1fr);

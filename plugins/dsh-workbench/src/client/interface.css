@@ -493,7 +493,11 @@
   --wb-command-text: #ecf2fa;
   --wb-command-muted: #a8b8cc;
   --wb-command-accent: #86d4c9;
-  padding: 12px clamp(12px, 2vw, 28px) 16px;
+  --wb-space-group: 8px;
+  --wb-space-component: 12px;
+  --wb-space-section: 16px;
+  --wb-space-panel: clamp(16px, 1.5vw, 20px);
+  padding: 12px clamp(16px, 2vw, 24px) 16px;
   background: #101721;
   color: var(--wb-command-text);
 }
@@ -630,7 +634,7 @@
 }
 .workbench.command-workbench .todo-page .daily-review-queues .review-queue-row small { color: #beb6a8; font-size: 11px; }
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary { align-items: center; gap: 8px 12px; }
-.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filters { gap: 4px; margin: 0; }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filters { gap: 6px 8px; margin: 0; }
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary-item {
   gap: 5px;
   min-height: 30px;
@@ -704,7 +708,8 @@
 .workbench .graph-quick-inspect .graph-popover-head { gap: 8px; }
 .workbench .graph-quick-inspect .graph-popover-description { margin-block: 6px; }
 .workbench .graph-quick-inspect .graph-popover-scope { margin-block: 6px 0; color: #b4c7d9; }
-.workbench .graph-quick-inspect .graph-popover-action { margin: 2px 0 4px; }
+.workbench .graph-quick-inspect .graph-popover-action { margin: 0; }
+.workbench .graph-quick-inspect .graph-popover-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px 4px; }
 .workbench .graph-quick-inspect .graph-popover-section { margin-top: 8px; padding-top: 7px; }
 
 /* Explicit relationship focus leaves all graph content operable. */
@@ -729,8 +734,8 @@
 /* List and graph share an overview shell, but the list needs its own inset and path context. */
 .workbench .overview-command-deck > .overview-view > .overview-card-list.graph-overview {
   box-sizing: border-box;
-  padding: clamp(16px, 2vw, 26px);
-  gap: 16px;
+  padding: var(--wb-space-panel, 16px);
+  gap: var(--wb-space-section, 16px);
 }
 .workbench .overview-card-list > :is(.overview-card-origin, .overview-card-heading, .business-card-grid, .overview-card-groups, .workspace-empty) {
   width: 100%;
@@ -764,3 +769,22 @@
 }
 .workbench .agent-management .agent-canvas-return .button { width: max-content; min-height: 34px; padding: 4px 10px; }
 .workbench .agent-management .agent-canvas-return .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
+
+
+/* Desktop spacing: a common panel inset; compact rhythm within one group. */
+.workbench.command-workbench :is(.todo-page, .agent-settings-page, .desktop-settings).workspace-page.wb-ui-surface {
+  padding: var(--wb-space-panel);
+}
+.workbench.command-workbench .detail-panel.wb-ui-surface {
+  gap: var(--wb-space-component);
+  padding: var(--wb-space-panel);
+}
+.workbench.command-workbench :is(.form-grid, .agent-management-form) > label { gap: 6px; }
+.workbench.command-workbench .handoff-composer > :is(.note, .validation) { margin-block: 0; }
+.workbench.command-workbench .todo-page.wb-ui-surface > .workspace-page-heading {
+  margin-block-end: var(--wb-space-component);
+  padding-block-end: var(--wb-space-group);
+}
+@media (max-height: 620px) {
+  .workbench.command-workbench .todo-page.workspace-page.wb-ui-surface { padding-block: 12px; }
+}

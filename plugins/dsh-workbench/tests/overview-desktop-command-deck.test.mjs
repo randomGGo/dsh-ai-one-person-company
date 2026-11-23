@@ -48,6 +48,22 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       const stage = await page.locator('.graph-stage').boundingBox();
       expect(stage.width).toBeGreaterThan(width * 0.88);
       expect(stage.height).toBeGreaterThan(280);
+      const graphSpacing = await page.locator('.overview-command-deck').evaluate(el => {
+        const box = selector => el.querySelector(selector).getBoundingClientRect();
+        return [box('.overview-view:not([hidden])').top - box('.overview-command-header').bottom,
+          box('.overview-command-support').top - box('.overview-view:not([hidden])').bottom];
+      });
+      expect(graphSpacing[0]).toBeGreaterThanOrEqual(8);
+      expect(graphSpacing[1]).toBeGreaterThanOrEqual(8);
+      const projectTab = tabs.getByRole('button', { name: '项目总览', exact: true });
+      await projectTab.press('Enter');
+      const aligned = await page.locator('.overview-project-list').evaluate(el => {
+        const x = el.getBoundingClientRect().left;
+        return ['.overview-card-heading', '.overview-project-scroll'].map(sel => el.querySelector(sel).getBoundingClientRect().left - x);
+      });
+      expect(aligned[0]).toBeGreaterThanOrEqual(16);
+      expect(aligned[0]).toBe(aligned[1]);
+      await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     }
     const world = page.locator('.graph-world');

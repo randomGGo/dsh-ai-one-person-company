@@ -9,7 +9,7 @@ export const overviewDesktopLayout = `
   display: grid;
   grid-template-rows: auto minmax(350px, 1fr) auto;
   align-content: stretch;
-  gap: 0;
+  gap: var(--wb-space-group, 8px);
   min-inline-size: 0;
 }
 .workbench .overview-command-header {
@@ -18,11 +18,10 @@ export const overviewDesktopLayout = `
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 10px 20px;
-  padding: 9px 14px 13px;
+  padding: 10px var(--wb-space-panel, 16px);
   background: var(--overview-pane);
   border: 1px solid var(--overview-edge);
-  border-radius: 12px 12px 0 0;
-  border-block-end: 0;
+  border-radius: 12px;
 }
 .workbench .overview-command-kicker { color: var(--overview-muted); font-size: 12px; }
 .workbench .overview-command-header h2 {
@@ -31,7 +30,7 @@ export const overviewDesktopLayout = `
   line-height: 1.3;
   margin: 3px 0 0;
 }
-.workbench .overview-command-header .overview-view-switch.wb-ui-surface { flex-wrap: wrap; gap: 4px; }
+.workbench .overview-command-header .overview-view-switch.wb-ui-surface { flex-wrap: wrap; gap: 6px; }
 .workbench .overview-command-header .overview-view-switch.wb-ui-surface button {
   min-height: 36px;
   padding: 6px 11px;
@@ -49,7 +48,7 @@ export const overviewDesktopLayout = `
   min-block-size: 0;
   background: #0f1a26;
   border: 1px solid var(--overview-edge);
-  border-radius: 0 0 12px 12px;
+  border-radius: 12px;
   overflow: hidden;
 }
 .workbench .overview-command-deck > .overview-view > .graph-overview { min-block-size: 0; height: 100%; padding: 0; }
@@ -57,7 +56,7 @@ export const overviewDesktopLayout = `
   gap: 6px 16px;
   justify-content: space-between;
   margin: 0;
-  padding: 7px 11px;
+  padding: 8px var(--wb-space-panel, 16px);
   min-inline-size: 0;
   background: #162433;
   border-block-end: 1px solid var(--overview-edge);
@@ -80,8 +79,11 @@ export const overviewDesktopLayout = `
   border: 0;
   border-radius: 0 0 10px 10px;
 }
-.workbench .overview-command-deck .overview-card-list,
-.workbench .overview-command-deck .overview-project-list { padding: 12px; }
+.workbench .overview-command-deck > .overview-view > .overview-project-list.graph-overview {
+  box-sizing: border-box;
+  padding: var(--wb-space-panel, 16px);
+  gap: var(--wb-space-section, 16px);
+}
 .workbench .overview-command-deck .overview-card-heading { flex-wrap: wrap; gap: 8px; }
 .workbench .overview-command-deck .overview-card-heading h2 { font-size: 16px; color: var(--overview-copy); }
 .workbench .overview-command-deck .overview-card-search input { min-height: 34px; width: min(330px, 42vw); }
@@ -89,8 +91,8 @@ export const overviewDesktopLayout = `
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
-  gap: 7px;
-  padding-block-start: 8px;
+  gap: var(--wb-space-group, 8px);
+  padding-block-start: 4px;
   min-inline-size: 0;
 }
 .workbench .overview-command-support > details {

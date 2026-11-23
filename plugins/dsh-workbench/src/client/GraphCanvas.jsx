@@ -574,6 +574,8 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
   const project = cardEntry?.card.projectName?.trim();
   const cardOwner = cardEntry && (agents.find((item) => item.id === cardEntry.card.responsibleAgentId)?.name ?? '未分配 Agent');
 
+  const showAgentCards = Boolean(agent && onOpenAgentCards
+    && groups.some(group => group.agent?.id === agent.id && group.cards.length > 0));
   return <aside ref={ref} className={`graph-popover graph-quick-inspect placement-${style?.placement ?? 'right'}`} style={{ left: style?.left, top: style?.top }} role="dialog" tabIndex={-1} aria-label={`${title}详情`} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} onFocus={onFocus} onBlur={onBlur}>
     <div className="graph-popover-head"><div><small>{heading}</small><h3>{title}</h3></div>{activeCount > 0 && <span>{activeCount} 项执行中</span>}</div>
     {cardEntry ? <>
@@ -587,11 +589,12 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
       {agent && <p className="graph-popover-meta">{agent.roleLabel && <>{agent.roleLabel} · </>}上级：{manager?.name ?? '组织根节点'} · {agent.status === 'enabled' ? '已启用配置' : '未启用配置'}</p>}
       {description && <p className="graph-popover-description">{description}</p>}
       <p className="graph-popover-meta graph-popover-scope">{target.type === 'root' && `${agents.length} 个已配置 Agent · `}{branchCards.length} 张{agent && branchIds.size > 1 ? '分支' : ''}业务卡</p>
-      {agent && onOpenAgentCards && groups.some((group) => group.agent?.id === agent.id && group.cards.length > 0)
-        && <button type="button" className="button graph-popover-action graph-open-agent-cards" disabled={busy}
-          title="打开卡片列表；键盘可从 Agent 节点按右方向键到此" onClick={() => onOpenAgentCards(agent)}>查看负责卡片</button>}
-      {agent && onEditAgent && <button type="button" className="button graph-popover-action graph-edit-agent" disabled={busy}
-        aria-label={`编辑 ${title}`} onClick={() => onEditAgent(agent)}>编辑 Agent</button>}
+      {agent && (onEditAgent || showAgentCards) && <div className="graph-popover-actions">
+        {showAgentCards && <button type="button" className="button graph-popover-action graph-open-agent-cards" disabled={busy}
+            title="打开卡片列表；键盘可从 Agent 节点按右方向键到此" onClick={() => onOpenAgentCards(agent)}>查看负责卡片</button>}
+        {onEditAgent && <button type="button" className="button graph-popover-action graph-edit-agent" disabled={busy}
+          aria-label={`编辑 ${title}`} onClick={() => onEditAgent(agent)}>编辑 Agent</button>}
+      </div>}
     </>}
     <PopoverTasks records={records} executionStatus={executionStatus} formatDate={formatDate} />
   </aside>;

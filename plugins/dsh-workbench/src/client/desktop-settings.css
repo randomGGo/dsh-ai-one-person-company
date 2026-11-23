@@ -3,7 +3,7 @@
 .workbench .desktop-settings .desktop-settings-heading { margin: 0 0 12px; }
 .workbench .desktop-settings .desktop-settings-heading h2 { margin: 0; line-height: 1.3; }
 .workbench .desktop-settings .desktop-settings-heading p { margin: 4px 0 0; color: var(--settings-muted); font-size: 13px; }
-.workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { gap: 0 8px; margin: 0 0 18px; padding-block: 0; border-bottom: 1px solid var(--settings-rule); }
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { gap: 4px 8px; margin: 0 0 var(--wb-space-section, 16px); padding-block: 0; border-bottom: 1px solid var(--settings-rule); }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section { position: relative; flex: 0 1 auto; min-width: min(100%, 112px); min-height: 45px; padding: 5px 10px 7px; border: 0; border-block-end: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; box-shadow: none; color: #c3d2df; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section:hover:not(.is-current) { color: #e0e9f1; background: #1a2b38; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section.is-current { border-block-end-color: var(--settings-accent); background: #1a2d35; color: #e2f1ef; box-shadow: none; }
@@ -12,11 +12,11 @@
 .workbench .desktop-settings .desktop-settings-panel.is-wide { max-inline-size: 82rem; }
 .workbench .desktop-settings .desktop-settings-panel[hidden] { display: none; }
 .workbench .desktop-settings .desktop-settings-panel :is(.workspace-page, .mobile-sharing-preview, .release-center) { min-inline-size: 0; }
-.workbench .desktop-settings .desktop-settings-panel .workspace-page-heading { margin: 0 0 10px; padding: 0; border-bottom: 0; }
+.workbench .desktop-settings .desktop-settings-panel .workspace-page-heading { margin: 0 0 var(--wb-space-component, 12px); padding: 0; border-bottom: 0; }
 .workbench .desktop-settings .desktop-settings-unavailable h3 { margin-block: 0 5px; }
 .workbench .desktop-settings .desktop-settings-unavailable p { margin: 0; max-inline-size: 62ch; }
 .workbench .desktop-settings .desktop-settings-schedule form { max-inline-size: 50rem; }
-.workbench .desktop-settings .desktop-settings-schedule-state { border-block-start: 1px solid var(--settings-rule); margin-block-start: 14px; padding-block-start: 10px; }
+.workbench .desktop-settings .desktop-settings-schedule-state { border-block-start: 1px solid var(--settings-rule); margin-block-start: 16px; padding-block-start: 12px; }
 .workbench .desktop-settings .desktop-settings-schedule-state dl { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-block: 0; }
 .workbench .desktop-settings .desktop-settings-schedule-state dl > div { display: flex; align-items: baseline; gap: 8px; }
 .workbench .desktop-settings .desktop-settings-schedule-state dt { color: var(--settings-muted); }
