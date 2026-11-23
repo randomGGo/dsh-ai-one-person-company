@@ -35,10 +35,15 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         getModelTrialState: () => new Promise(resolve => window.modelTrialReads.push(resolve)),
         getWorkspaceOverview: async (revision) => {
           window.todoReads.overview.push(revision ?? null);
+          if (window.failFirstOverview) {
+            window.failFirstOverview = false;
+            throw new Error('合成启动读取失败');
+          }
           if (window.holdInitialOverview) {
             window.holdInitialOverview = false;
             await new Promise(resolve => { window.finishInitialOverview = resolve; });
           }
+          if (window.emptyOverview) return { ...common, cards: [], handoffs: [], overviewHandoffs: [], workspaceRevision: 'fixture-overview' };
           return { ...common, handoffs: [], overviewHandoffs, workspaceRevision: 'fixture-overview' };
         },
         getWorkspace: async () => {
@@ -83,6 +88,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await page.route('**/*', route => route.abort());
     await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
     await page.addScriptTag({ content: bundle });
+    const recovery = await browser.newPage({ serviceWorkers: 'block' });
+    try {
+      await recovery.route('**/*', route => route.abort());
+      await recovery.setContent('<div id="root"></div>');
+      await recovery.addScriptTag({ content: bundle });
+      await recovery.evaluate(() => { window.failFirstOverview = true; window.emptyOverview = true; window.mount(); });
+      await recovery.getByRole('alert').getByText('读取工作台失败。请确认 DSH 已就绪，再重试。').waitFor();
+      expect(await recovery.getByRole('button', { name: '创建第一张业务卡片' }).count()).toBe(0);
+      await recovery.getByRole('button', { name: '重新读取工作台' }).click();
+      await recovery.getByRole('button', { name: '创建第一张业务卡片' }).waitFor();
+      await recovery.getByRole('button', { name: '可选：绑定或新建协作档案' }).waitFor();
+      expect(await recovery.getByRole('alert').count()).toBe(0);
+    } finally { await recovery.close(); }
     await page.evaluate(() => { window.holdInitialOverview = true; window.mount(); });
 
     await page.getByText('正在读取工作台…', { exact: true }).waitFor();
@@ -217,7 +235,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await search.inputValue()).toBe('合成 Agent');
     expect(await todo.evaluate(() => window.todoReads.detail)).toEqual(['task', 'task']);
     expect(await todo.evaluate(() => window.reads.full)).toBe(2);
-    await todo.getByRole('button', { name: '关闭详情', exact: true }).click();
+    await todo.getByRole('button', { name: '返回待办', exact: true }).click();
     const count = await todo.evaluate(() => window.todoReads.overview.length);
     await todo.waitForFunction(previous => window.todoReads.overview.length > previous, count);
     expect(await todo.evaluate(() => window.todoReads.overview.at(-1))).toBeNull();

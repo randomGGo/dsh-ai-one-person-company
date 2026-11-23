@@ -67,7 +67,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       }));
       expect(nameFont.css).toBeGreaterThanOrEqual(20);
       expect(nameFont.zoom).toBeGreaterThan(0);
-      await camera.getByRole('button', { name: '适配画布' }).press('Enter');
+      await camera.getByRole('button', { name: '全图定位' }).press('Enter');
       await expect.poll(() => page.locator('.graph-stage').evaluate(el => {
         const stage = el.getBoundingClientRect();
         return [...el.querySelectorAll('article[data-graph-node-type]')].filter(node => {
@@ -238,7 +238,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
     for (const width of [900, 1366, 2560]) {
       await page.setViewportSize({ width, height: 600 });
-      await camera.getByRole('button', { name: /适配/ }).press('Enter');
+      await camera.getByRole('button', { name: '全图定位' }).press('Enter');
       const node = page.getByRole('button', { name: '查看 项目管理 Agent 概况', exact: true });
       const world = page.locator('.graph-world');
       const selected = page.getByRole('button', { name: '高亮 项目管理 Agent 的关系' });

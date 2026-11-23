@@ -33,7 +33,7 @@ import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
 import { ContextGovernancePanel } from './ContextGovernancePanel.jsx';
 import { updateHandoffNativeTextAuthorization } from './task-continuation.mjs';
-import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
+import { ACTIVE_PROJECT_NAME, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
 import { teamWorkflowForGoal } from '../shared/team-workflows.mjs';
 import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
 import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
@@ -214,8 +214,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const completedWorkflowIds = useMemo(() => new Set(workspace.completedWorkflowHandoffIds), [workspace.completedWorkflowHandoffIds]);
   const relatedHandoffs = workspace.detailCardId !== undefined ? todoHandoffs : workspace.handoffs;
   const useOverviewRead = !preview && typeof adapter.getWorkspaceOverview === 'function';
-  const [workspaceBootPending, setWorkspaceBootPending] = useState(useOverviewRead);
-  const showOverview = !workspaceBootPending || workspace.workspaceRevision != null;
+  const [workspaceBootPending, setWorkspaceBootPending] = useState(true);
+  const [workspaceBootError, setWorkspaceBootError] = useState('');
+  const [workspaceBootSlow, setWorkspaceBootSlow] = useState(false);
+  const [workspaceBootAttempt, setWorkspaceBootAttempt] = useState(0);
+  const showOverview = !workspaceBootError && (!workspaceBootPending || workspace.workspaceRevision != null);
+  const firstWorkspace = showOverview && !overviewHandoffs.length
+    && workspace.cards.every(card => DEFAULT_CARDS.some(example => example.id === card.id && example.title === card.title));
   const [workspaceReadRetry, setWorkspaceReadRetry] = useState(0);
   const [workspaceReadError, setWorkspaceReadError] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -503,12 +508,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     let active = true;
     const epoch = writeEpochRef.current;
     const isCurrent = () => active && writeEpochRef.current === epoch;
-    setWorkspaceBootPending(useOverviewRead);
+    setWorkspaceBootPending(true);
+    setWorkspaceBootError('');
+    setWorkspaceBootSlow(false);
+    const slow = setTimeout(() => { if (isCurrent()) setWorkspaceBootSlow(true); }, 5000);
     const read = () => useOverviewRead ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current) : adapter.getWorkspace();
-    reload(true, read, isCurrent, useOverviewRead ? () => active : null).catch((reason) => { if (isCurrent()) setError(messageOf(reason)); })
-      .finally(() => { if (active) setWorkspaceBootPending(false); });
-    return () => { active = false; };
-  }, [adapter, useOverviewRead]);
+    reload(true, read, isCurrent, useOverviewRead ? () => active : null)
+      .catch((reason) => { if (isCurrent()) setWorkspaceBootError(messageOf(reason) || '暂时无法连接工作台'); })
+      .finally(() => { clearTimeout(slow); if (active) setWorkspaceBootPending(false); });
+    return () => { active = false; clearTimeout(slow); };
+  }, [adapter, useOverviewRead, workspaceBootAttempt]);
 
   useEffect(() => {
     if (!needsFullWorkspace) return;
@@ -2345,7 +2354,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <h1>{ACTIVE_PROJECT_NAME}</h1>
       </div>
       <nav className="workbench-nav wb-ui-surface" aria-label="工作台主导航">
-        <div className="workbench-tabs">{[...WORKSPACE_TABS, ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map((tab) => <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={busy || workspaceBootPending} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>
+        <div className="workbench-tabs">{[...WORKSPACE_TABS, ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map((tab) => <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={busy || workspaceBootPending || Boolean(workspaceBootError)} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>
           <span className="workbench-tab-label">{tab.label}</span>
           {tab.id === 'todo' && pendingCount > 0 && <span className="tab-badge" aria-label={`${pendingCount} 项待处理`}>{pendingCount}</span>}
         </button>)}</div>
@@ -2353,12 +2362,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <div className="workbench-head-actions">
         {preview && !adapter.persistentPreview && <span className="command-preview-label" title="刷新后重置，不读取正式资料。">合成预览</span>}
         {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
-        {activeTab === 'overview' && <button className="button button-primary" disabled={busy || workspaceBootPending} onClick={addCard} type="button">新建业务卡片</button>}
+        {activeTab === 'overview' && <button className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace && !workspace.cards.length ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
         <WorkbenchBuildMeta pageVisible={pageVisible} />
         <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
       </div>
     </header>
-    {workspaceBootPending && <p className="notice" role="status">正在读取工作台…</p>}
+    {workspaceBootPending && <div className="notice">
+      <span role="status">{workspaceBootSlow ? '工作台仍在从本机读取数据。' : '正在读取工作台…'}</span>
+      {workspaceBootSlow && <button type="button" className="button" onClick={() => setWorkspaceBootAttempt(value => value + 1)}>重新读取工作台</button>}
+    </div>}
+    {workspaceBootError && <div className="notice notice-error">
+      <p role="alert">读取工作台失败。请确认 DSH 已就绪，再重试。</p>
+      <button type="button" className="button" onClick={() => setWorkspaceBootAttempt(value => value + 1)}>重新读取工作台</button>
+      <details><summary>查看读取错误</summary><p>{workspaceBootError}</p></details>
+    </div>}
+    {activeTab === 'overview' && firstWorkspace && !editingCard && !selectedCard && <p className="notice workbench-first-use">
+      从{workspace.cards.length ? '「新建业务卡片」' : '「创建第一张业务卡片」'}记录要做的事，再交给 Agent。
+      {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>可选：绑定或新建协作档案</button>}
+    </p>}
     {(error || message) && <div className={`notice ${error ? 'notice-error' : 'notice-success'}`} role="status">{error || message}</div>}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
