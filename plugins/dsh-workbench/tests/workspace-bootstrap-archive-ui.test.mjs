@@ -115,6 +115,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await editor.getByRole('button', { name: '取消编辑' }).press('Enter');
       const keepEditing = editor.getByRole('button', { name: '继续编辑' });
       await waitForFocus(await keepEditing.elementHandle());
+      const discardPrompt = editor.getByRole('group', { name: '放弃卡片修改' });
+      expect(await discardPrompt.locator('xpath=preceding-sibling::*[1]').getByRole('button', { name: '取消编辑' }).count()).toBe(1);
       await recovery.keyboard.press('Enter');
       await waitForFocus(await title.elementHandle());
       expect(await title.inputValue()).toBe('我的首张合成卡片');

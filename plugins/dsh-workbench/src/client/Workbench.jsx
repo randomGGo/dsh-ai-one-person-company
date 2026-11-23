@@ -2380,6 +2380,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     region?.scrollIntoView({ block: 'start', behavior: 'auto' });
     region?.focus({ preventScroll: true });
   };
+  const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
+    <p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p>
+    <div className="card-edit-actions">
+      <button ref={keepEditingCardRef} className="button" type="button" onClick={() => {
+        setCardCancelConfirm(false);
+        detailRef.current?.querySelector('[data-card-editor-focus]')?.focus();
+      }}>继续编辑</button>
+      <button className="button" type="button" onClick={discardEdits}>放弃未保存修改</button>
+    </div>
+  </div>;
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -2693,6 +2703,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <label>负责 Agent<select data-card-editor-focus disabled={busy} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">选择已启用的负责人</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select></label>
           {!availableAgents.length && <p className="note">没有可用的负责人。请先在 Agent 设置中配置项目成员或全局成员。</p>}
           <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !availableAgents.some((agent) => agent.id === draft.responsibleAgentId)} onClick={saveCard} type="button">保存负责人并返回交办</button><button className="button" disabled={busy} onClick={() => cardDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
+          {cardDiscardPrompt}
         </> : <>
 
           {activeTab === 'todo' && goal.trim() && !selectedCard && <p className="note">交办目标草稿仅保留在当前工作台，尚未提交；保存卡片后可继续选择负责人并保存交办。</p>}
@@ -2705,6 +2716,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <label className="wide-field">资料说明 / 指标口径<textarea disabled={busy} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>
         </div>
         <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">保存卡片</button><button className="button" disabled={busy} onClick={() => cardDirty || metricDirty || agentEditDirty || agentDraftDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
+        {cardDiscardPrompt}
 
         <details className="editor-fold" open={metricOpen} onToggle={(event) => setMetricOpen(event.currentTarget.open)}>
         <summary>指标编辑与记录 <span>{selectedCard?.metrics.length ?? 0} 项</span></summary>
@@ -2751,7 +2763,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </details>
 
         </>}
-        {cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改"><p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p><div className="card-edit-actions"><button ref={keepEditingCardRef} className="button" type="button" onClick={() => { setCardCancelConfirm(false); detailRef.current?.querySelector('[data-card-editor-focus]')?.focus(); }}>继续编辑</button><button className="button" type="button" onClick={discardEdits}>放弃未保存修改</button></div></div>}
       </section>}
       {!needsFullWorkspace && (selectedCard || selectedHandoffs.length > 0) && activeTab !== 'overview' && <section className="handoff-box detail-handoff-box" aria-label="交办执行历史">
           {!todoTaskHeading && <div className="section-title"><h3>{selectedCard ? '交办与执行历史' : '普通问题回答历史'}</h3></div>}
