@@ -433,7 +433,7 @@ describe('task deliverables workspace inspection', () => {
       reviewRequests: [{ id: 'review-1', handoffId: task.id, status: 'accepted', risk: 'ordinary', reviewerId: 'trusted-reviewer', reviewEvidence: '合成验收凭证' }],
       onInspectArtifacts() { inspected += 1; },
     }));
-    expect(markup).toContain('<details class="task-deliverables">');
+    expect(markup).toMatch(/<details class="task-deliverables" id="task-diagnostic-deliverables-task-synthetic-1">/);
     expect(markup).toContain('已接受');
     expect(markup).toContain('trusted-reviewer');
     expect(markup).toContain('合成验收凭证');

@@ -206,6 +206,20 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
   </button>;
 }
 
+const taskReviewLabels = { pending_review: '待独立复核', pending_user: '待你决定', accepted: '已记录接受', rejected: '已记录驳回' };
+
+function revealTaskControl(target, panel, block) {
+  if (!target) return;
+  target.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
+  const header = panel?.querySelector(':scope > .todo-sticky-detail-head');
+  if (header && getComputedStyle(header).position === 'sticky') {
+    const availableTop = header.getBoundingClientRect().bottom + 8;
+    const offset = target.getBoundingClientRect().top - availableTop;
+    if (offset < 0) panel.scrollBy({ top: offset, behavior: 'instant' });
+  }
+  target.focus({ preventScroll: true });
+}
+
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
@@ -817,9 +831,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         const atTaskHeading = activeTab === 'todo' && !archived && !openDouyinEvidence && !openDeliverables;
         const focus = section?.querySelector('summary') ?? (atTaskHeading ? cardDetailHeadingRef.current : null)
           ?? task.querySelector(archived ? 'h2' : 'summary');
-        focus?.focus({ preventScroll: true });
-        if (atTaskHeading) detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-        else focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        if (atTaskHeading) {
+          focus?.focus({ preventScroll: true });
+          detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+        } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current, 'nearest');
       };
       if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
         restoreDetailOrigin(linkedOrigin, focusTask);
@@ -2475,6 +2490,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTaskReview = (workspace.reviewRequests ?? []).find((request) => request.handoffId === selectedTask?.id && request.resultBinding !== 'stale');
   const selectedTaskDecision = selectedTask && pendingWorkflowDecisions(workspace.workflowDecisions ?? [])
     .find((decision) => workflowDecisionAppliesToTask(decision, selectedTask));
+  const selectedTaskResult = completedResultForHandoff(selectedTask);
   const workflowProgressFor = (handoff) => {
     const deliveries = (workspace.pendingDeliveryAcceptances ?? []).filter((delivery) => delivery.handoffId === handoff.id);
     const workflowRoot = deliveries.length > 0 || completedWorkflowIds.has(handoff.id);
@@ -2500,17 +2516,27 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && !selectedTask?.snapshot?.temporaryAssignment && typeof adapter.getNativeTextAuthorization === 'function'
     && (selectedQuestion || ['expired', 'revoked', 'exhausted'].includes(nativeTextAuthorizationStatus(selectedAuthorization)));
   const selectedTaskHandler = selectedTaskActivity?.responsible;
+  const selectedTaskReviewPending = Boolean(selectedTaskReview && ['pending_review', 'pending_user'].includes(selectedTaskReview.status));
+  const selectedTaskReviewSummary = selectedTaskReview && !selectedTaskReviewPending
+    ? (taskReviewLabels[selectedTaskReview.status] ?? '验收状态待核对')
+    : selectedTaskPhase === 'completed' && !selectedQuestion && !selectedTaskReview && !selectedWorkflow?.activity
+      ? (workspace.reviewRequests ?? []).some(request => request.handoffId === selectedTask.id)
+        ? '旧验收不适用于当前成果' : '尚未记录验收'
+      : null;
+  const selectedTaskNext = selectedQuestion && checkAuthorization ? '先查看本次问答范围，再决定是否授权并回答。'
+    : selectedTaskFailure && ['执行失败', '中断，结果待核对'].includes(selectedTaskActivity?.label) ? selectedTaskFailure.nextAction
+      : selectedTaskActivity?.next ?? (selectedTaskResult ? '查看本次保存的成果' : null);
   const currentTaskHistory = todoTaskHeading
     ? [...visibleHistory].sort((left, right) => Number(right.id === selectedHandoffId) - Number(left.id === selectedHandoffId))
     : visibleHistory;
   const CardContext = todoTaskHeading ? 'details' : 'div';
   const focusTaskSection = (section) => {
+    const taskRow = handoffRefs.current.get(selectedTask?.id);
+    if (taskRow) taskRow.open = true;
     const region = document.getElementById(`task-diagnostic-${section}-${selectedTask?.id}`);
     const summary = region?.querySelector(':scope > summary');
     if (summary) region.open = true;
-    const target = summary ?? region;
-    target?.scrollIntoView({ block: 'start', behavior: 'auto' });
-    target?.focus({ preventScroll: true });
+    revealTaskControl(summary ?? region, detailRef.current, 'start');
   };
   const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
     <p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p>
@@ -2799,10 +2825,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {selectedTaskHandler && <> · 下一步由 {selectedTaskHandler === 'Host' ? '系统' : selectedTaskHandler} 处理</>}
             </p>
             {selectedTaskPaused ? <p>{taskQueuePauseReason(selectedTask.execution)}</p>
-              : (selectedTaskFailure || checkAuthorization) && selectedTaskActivity?.reason && <p>{selectedTaskActivity.reason}</p>}
+              : selectedTaskActivity?.reason && <p>{selectedTaskActivity.reason}</p>}
             {selectedTaskFailure?.lastConfirmed && <p>最后确认 · {selectedTaskFailure.lastConfirmed}</p>}
-            {selectedQuestion && <p>回答人 · {selectedTask.snapshot.agent.name}</p>}
-            {!selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskActivity?.next && <p>{selectedTaskFailure && ['执行失败', '中断，结果待核对'].includes(selectedTaskActivity.label) ? selectedTaskFailure.nextAction : selectedQuestion && checkAuthorization ? '先查看本次问答范围，再决定是否授权并回答。' : selectedTaskActivity.next}</p>}
+            {selectedTaskReviewSummary && <p>验收 · {selectedTaskReviewSummary}</p>}
+            {selectedTask.snapshot?.agent?.name && <p>{selectedQuestion ? '回答人' : selectedTask.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}
+              {' · '}{selectedTask.snapshot.agent.name}{!selectedQuestion && selectedTask.snapshot.agent.projectName ? ` · ${selectedTask.snapshot.agent.projectName}` : ''}
+            </p>}
+            {!selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskNext && <p>{selectedTaskNext}</p>}
             {selectedTaskPaused && <p>{cancelPausedTask ? '当前可查看暂停记录，或取消未启动任务。' : '当前只能查看暂停记录。'}</p>}
             {selectedTaskPaused && <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看暂停记录</button>}
             {cancelPausedTask && <button className="button" type="button" disabled={busy} onClick={() => cancelQueuedHandoff(selectedTask)}>取消未启动任务</button>}
@@ -2814,6 +2843,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </>)}
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={() => focusTaskSection('failure')}>查看故障记录</button>}
             {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : '查看执行授权'}</button>}
+            {selectedTaskReviewPending && !selectedQuestion && <button className="button" type="button" onClick={() => focusTaskSection('review')}>查看验收请求</button>}
+            {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>查看成果</button>}
             {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : !selectedWorkflow.activity && selectedTaskPhase === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
           </>}
         </section>}
@@ -2921,12 +2952,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const { activity: workflowProgress, deliveries: pendingDeliveries } = workflowProgressFor(item);
             const executionPhase = item.execution?.status ?? 'pending';
             const taskStatus = workflowProgress?.label ?? executionStatus(executionPhase, item);
-            return <details className="handoff-row" key={item.id}
+            const hasFirstActions = Boolean(todoTaskHeading && selectedTask?.id === item.id);
+            return <details className={`handoff-row${hasFirstActions ? ' current-task-record' : ''}`} key={item.id}
             onFocus={() => setFocusedHistoryId(item.id)}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryId(old => old === item.id ? null : old); }}
             onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) openHistoryBody(item); }}
             ref={(node) => { if (node) handoffRefs.current.set(item.id, node); else handoffRefs.current.delete(item.id); }}>
-            <summary><b>{item.id === selectedHandoffId && todoTaskHeading ? todoTaskHeading : item.goal}</b><span>{item.snapshot?.agent?.name} · {formatDate(item.createdAt)}</span><span className="status-pill">{taskStatus}</span></summary>
+            {hasFirstActions ? <summary>任务记录与设置</summary>
+              : <summary><b>{item.goal}</b><span>{item.snapshot?.agent?.name} · {formatDate(item.createdAt)}</span><span className="status-pill">{taskStatus}</span></summary>}
             {openedHandoffDetailIds.has(item.id) && (Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string'
               ? <button className="button" type="button" disabled={busy} onClick={() => openHistoryBody(item)}>{busy ? '正在读取详情…' : '读取任务详情'}</button>
               : (() => {
@@ -2937,7 +2970,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const choiceRefreshVersion = selectedChoice?.refreshVersion ?? 0;
               const managedSessionMode = selectedChoice?.binding === binding ? selectedChoice.mode : 'unselected';
               const startUnconfirmed = unconfirmedNativeStarts.has(item.id);
-              const hasFirstActions = Boolean(todoTaskHeading && selectedTask?.id === item.id);
               const isTask = item.snapshot?.purpose !== 'query';
               const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
               const renderRelatedSections = (workflowRead) => <>
@@ -2950,11 +2982,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   proposal={osActionProposalFor(item)} handoffs={relatedHandoffs} onViewHandoff={viewOverviewHandoff}
                   executionLabel={taskStatus} workflowProgress={workflowProgress} formatDate={formatDate} />
               </>;
-              const reviewLabels = { pending_review: '待独立复核', pending_user: '待你决定', accepted: '已记录接受', rejected: '已记录驳回' };
               const reviewHistory = (workspace.reviewRequests ?? []).filter((request) => request.handoffId === item.id);
               const currentReview = reviewHistory.find((request) => request.resultBinding !== 'stale');
               const reviewSummary = pendingDeliveries.length ? `待你终验（${pendingDeliveries.length} 项）`
-                : workflowProgress ? '见工作流交付详情' : currentReview ? (reviewLabels[currentReview.status] ?? '验收状态待核对')
+                : workflowProgress ? '见工作流交付详情' : currentReview ? (taskReviewLabels[currentReview.status] ?? '验收状态待核对')
                 : reviewHistory.length ? '旧验收不适用于当前成果' : '没有显示验收记录';
               const taskNext = workflowProgress?.next ?? (executionPhase === 'completed' ? '查看成果和验收'
                 : executionPhase === 'failed' ? '查看失败原因和已保存结果'
@@ -2963,20 +2994,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                       : isUnstartedHandoffExecution(item) ? '查看启动条件和授权'
                         : '跟踪最近状态');
               return <div className="handoff-snapshot">
-              <div className="task-current-summary" aria-label="当前任务状态">
+              {!hasFirstActions && <div className="task-current-summary" aria-label="当前任务状态">
                 <p><b>{workflowProgress ? '工作流状态：' : '执行状态：'}</b>{taskStatus}</p>
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
-                {(!hasFirstActions || (!startUnconfirmed && !['queued_paused', 'interrupted', 'failed'].includes(executionPhase))) && <p><b>下一步：</b>{taskNext}</p>}
-              </div>
+                <p><b>下一步：</b>{taskNext}</p>
+              </div>}
               <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment} />
-              <p><b>{!isTask ? '回答人' : item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>
+              {!hasFirstActions && <p><b>{!isTask ? '回答人' : item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>}
               {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
               {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{!workflowProgress && isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
               {item.snapshot.card ? <><p><b>卡片：</b>{item.snapshot.card.title} · {item.snapshot.card.projectName || '未归属项目'}</p>
                 <p><b>资料说明：</b>{item.snapshot.card.description || '无'}</p></>
                 : <p><b>范围：</b>无卡普通问题；仅问题文本与冻结岗位配置，不读取业务卡片、指标或档案。</p>}
               {<TaskDeliverablesPanel key={`deliverables-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`}
-                handoff={item} reviewRequests={workspace.reviewRequests ?? []}
+                handoff={item} reviewRequests={workspace.reviewRequests ?? []} includeReturnedMetrics={hasFirstActions}
                 onInspectArtifacts={workspace.taskWorkspaceBindingCapability === true && typeof adapter.inspectTaskDeliverables === 'function'
                   ? (...args) => adapter.inspectTaskDeliverables(...args) : undefined} />}
               {(item.snapshot.agent?.position || (item.snapshot.agent?.skills ?? []).length > 0) && <details className="snapshot-role-skills"><summary>任务冻结的岗位与技能说明</summary>
@@ -3026,7 +3057,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {item.snapshot.card.metrics.length ? item.snapshot.card.metrics.map((metric) => <p key={metric.id} className="snapshot-metric">{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</p>) : <p>无指标记录</p>}</>}
               <small>冻结于 {formatDate(item.snapshot.capturedAt)}；之后编辑卡片不会改此交办。</small>
               {item.execution?.sessionId && <p><b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成会话' : item.execution.sessionKind === 'local-text' ? '本机文本会话' : item.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话'}：</b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成试点，不连接 DSH' : <code>{item.execution.sessionId}</code>}</p>}
-              {(() => {
+              {!hasFirstActions && (() => {
                 const result = completedResultForHandoff(item);
                 if (!result) return null;
                 return <div className="execution-result"><p><b>执行结果：</b>{result.summary || '已完成'}</p>

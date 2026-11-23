@@ -566,9 +566,8 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
 
     const page = await openTask();
     const progress = page.getByRole('region', { name: '当前任务进展' });
-    const taskSummary = page.locator('.task-current-summary:visible');
     expect(await progress.getByRole('status').innerText()).toBe('待用户终验 · 下一步由 你 处理');
-    expect(await taskSummary.innerText()).toContain('打开交付详情核对并确认');
+    expect(await progress.innerText()).toContain('打开交付详情核对并确认');
     expect(await page.getByRole('button', { name: '取消未启动任务', exact: true }).count()).toBe(0);
     const taskResults = page.getByRole('region', { name: '任务筛选结果' });
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
@@ -620,8 +619,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await delivery.getByRole('button', { name: '接受此版本' }).click();
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
     expect(await progress.getByRole('status').innerText()).toBe('工作流已完成');
-    expect(await taskSummary.innerText()).toContain('查看交付与终验回执');
-    expect(await page.locator('.handoff-row[open] > summary .status-pill').innerText()).toBe('工作流已完成');
+    expect(await progress.innerText()).toContain('查看交付与终验回执');
+    expect(await page.locator('.current-task-record > summary').innerText()).toBe('任务记录与设置');
+    expect(await page.locator('.current-task-record .task-current-summary').count()).toBe(0);
     expect(await page.getByText('查看启动条件和授权', { exact: true }).count()).toBe(0);
     await progress.getByRole('button', { name: '查看交付与验收', exact: true }).click();
     await page.locator('[aria-label="目标工作流"]:focus').getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor();
@@ -848,7 +848,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       if (confirmed) {
         expect(await panel.getByRole('button', { name: '创建独立复核任务' }).isDisabled()).toBe(true);
         await reviewDetails.click();
-        await current.locator('.handoff-row[open]').getByText('本轮合成复核任务', { exact: true }).waitFor({ timeout: 3500 });
+        await current.getByRole('heading', { name: '本轮合成复核任务', exact: true }).waitFor({ timeout: 3500 });
       }
       if (scenario === 'review-unavailable' || detailOnly) {
         expect(await panel.getByRole('button', { name: '创建独立复核任务' }).isDisabled()).toBe(true);
@@ -882,12 +882,12 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         await current.getByText('子任务派发已确认，任务详情暂不可用。', { exact: true }).waitFor();
         await current.evaluate(() => { window.allowDispatchReadback = true; });
         await panel.getByRole('button', { name: '读取子任务详情' }).click();
-        await current.locator('.handoff-row[open]').getByText('合成交付文件', { exact: true }).waitFor();
+        await current.getByRole('heading', { name: '合成交付文件', exact: true }).waitFor();
       } else {
         await current.getByText('已确认本轮子任务派发', { exact: true }).waitFor({ timeout: 3500 });
         await panel.getByText('派发与返工历史（3 次）', { exact: true }).click();
         await panel.getByRole('button', { name: '查看子任务详情' }).click();
-        await current.locator('.handoff-row[open]').getByText('合成交付文件', { exact: true }).waitFor();
+        await current.getByRole('heading', { name: '合成交付文件', exact: true }).waitFor();
       }
       expect(await current.evaluate(() => window.dispatchWrites)).toEqual([{
         handoffId: 'fixture-task', action: 'dispatch', stepId: 'fixture-step', attempt: 2, agentId: 'fixture-agent',
@@ -900,7 +900,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       const panel = current.getByRole('region', { name: '返工与复核：核对交付' });
       const source = panel.getByRole('button', { name: '查看任务', exact: true });
       await source.press('Enter');
-      const linked = current.locator('.handoff-row[open]').getByText('回执绑定的合成返工复核', { exact: true });
+      const linked = current.getByRole('heading', { name: '回执绑定的合成返工复核', exact: true });
       if (scenario === 'rework-link-mismatch') {
         await current.getByText('任务归属与返工回执不一致。', { exact: true }).waitFor({ timeout: 3000 });
         expect(await linked.count()).toBe(0);

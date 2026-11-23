@@ -302,7 +302,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
     const results = page.getByRole('region', { name: '任务筛选结果' });
     await results.getByRole('button', { name: '查看任务：合成启动绑定任务', exact: true }).click();
-    await page.locator('.task-current-summary:visible').getByText('查看启动条件和授权', { exact: false }).waitFor();
+    await page.getByRole('region', { name: '当前任务进展' }).getByText('查看启动条件和授权', { exact: false }).waitFor();
     const start = page.getByRole('button', { name: '启动受控 DSH 任务' });
     const refresh = page.getByRole('button', { name: '刷新工作台' });
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent === '启动受控 DSH 任务'));
@@ -465,7 +465,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.evaluate(() => { window.allowStartReadback = true; });
     await check.click();
     await page.getByText('已核对任务状态：排队中。', { exact: true }).waitFor();
-    await page.locator('summary .status-pill').getByText('排队中', { exact: true }).waitFor();
+    await progress.getByRole('status').getByText('等待执行名额', { exact: true }).waitFor();
     expect(await start.count()).toBe(0);
     expect(await page.evaluate(() => ({ starts: window.nativeStarts, readbacks: window.startReadbacks }))).toEqual({
       starts: ['fixture-task', 'fixture-task', 'fixture-task'], readbacks: Array(5).fill('fixture-task'),
@@ -479,11 +479,11 @@ it('keeps the workbench start button disabled until the current authorization ch
     const cancel = page.getByRole('button', { name: '取消未启动任务' });
     await cancel.click();
     await page.getByText('本次未取消，请核对最新任务状态', { exact: true }).waitFor();
-    await page.locator('summary .status-pill').getByText('排队中', { exact: true }).waitFor();
+    await progress.getByRole('status').getByText('等待执行名额', { exact: true }).waitFor();
     await page.evaluate(() => { window.cancelBehavior = 'lost'; });
     await cancel.click();
     await page.getByText('未启动任务已取消', { exact: true }).waitFor();
-    await page.locator('summary .status-pill').getByText('已撤回', { exact: true }).waitFor();
+    await progress.getByRole('status').getByText('已撤回', { exact: true }).waitFor();
     expect(await cancel.count()).toBe(0);
     expect(await page.evaluate(() => ({ cancels: window.nativeCancels, fullReads: window.fullWorkspaceReads, readbacks: window.startReadbacks.length }))).toEqual({
       cancels: ['fixture-task', 'fixture-task'], fullReads, readbacks: 7,

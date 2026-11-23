@@ -1287,7 +1287,7 @@ export function HandoffReviewPanel({
     updateDraftDirty("panel", Boolean(rationale.trim() || authorizationRef.trim() || risk !== "ordinary"));
   };
   useEffect(() => () => onDraftDirtyChange(false), [handoff.id]);
-  return <section id={`task-diagnostic-review-${handoff.id}`} className="review-request-panel" aria-label="结果复核与用户决策">
+  return <section id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="结果复核与用户决策">
   {<h4>结果复核与用户决策</h4>}
   {resultChanged && <p className="review-request-warning">该任务已有验收请求，但关联执行会话或成果已变化/不可用。旧请求仅保留作历史凭证，不能决定或复核当前成果。</p>}
   {handoffRequests.length ? <div className="review-request-list">{handoffRequests.map(request => {

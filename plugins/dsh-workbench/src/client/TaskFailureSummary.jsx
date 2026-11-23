@@ -37,7 +37,7 @@ export function TaskFailureSummary({ handoff, showGuidance = true, supportEnviro
   if (!summary) return null;
   const failure = failedExecutionDetails(handoff);
   return <section id={`task-diagnostic-failure-${handoff.id}`} tabIndex={-1} className="execution-error" aria-label="执行问题摘要">
-    <h4>{summary.status === 'failed' ? '执行失败' : '执行中断'}</h4>
+    <h4>{showGuidance ? (summary.status === 'failed' ? '执行失败' : '执行中断') : '故障记录'}</h4>
     <p><b>{summary.status === 'failed' ? '失败环节：' : '中断环节：'}</b>{summary.step ?? '记录未明确指出'}</p>
     {showGuidance && <>
       <p><b>最后确认： </b>{summary.lastConfirmed ?? '没有可确认的步骤记录'}</p>

@@ -470,7 +470,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await page.waitForFunction(() => window.calls.detail.some(([id, revision]) => id === 'A' && revision === 'detail-A'));
     if (bodyScope) await page.waitForFunction(() => window.bodyScopes.some(([cardId, ids, revision]) =>
       cardId === 'A' && ids.includes('a-one') && ids.includes('a-two') && revision === 'detail-A'));
-    await rows.filter({ has: page.getByText('卡片 A 主任务', { exact: true }) }).getByText('代码工作区与修改范围', { exact: true }).click();
+    await history.locator('.current-task-record').getByText('代码工作区与修改范围', { exact: true }).click();
     await history.getByRole('button', { name: '核对当前工作区' }).click();
     const conflict = history.getByLabel('修改范围需要协调');
     await conflict.getByText('卡片 B 关联任务').waitFor();
@@ -543,7 +543,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await history.getByText('冻结说明 history-0', { exact: false }).waitFor();
     expect(await rows.count()).toBe(51);
     expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(1);
-    const oldest = rows.filter({ has: page.getByText('长列表历史 0', { exact: true }) });
+    const oldest = history.locator('.current-task-record');
     await oldest.getByText('代码工作区与修改范围', { exact: true }).click();
     const oldestCompare = oldest.getByText('对照两项任务的请求时间', { exact: true });
     await oldestCompare.waitFor();

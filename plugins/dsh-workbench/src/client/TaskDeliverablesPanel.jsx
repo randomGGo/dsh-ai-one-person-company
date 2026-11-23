@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { completedResultForHandoff } from './actions.mjs';
 import { deliveryReviewLayout } from './delivery-review-layout.mjs';
 import { buildTaskReviewEvidenceDraft, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
@@ -435,7 +436,7 @@ function TaskArtifactEvidence({ artifact }) {
   </>;
 }
 
-export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceRevision = null, onInspectArtifacts }) {
+export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceRevision = null, onInspectArtifacts, includeReturnedMetrics = false }) {
   const [loading, setLoading] = useState(false);
   const [listResult, setListResult] = useState(null);
   const [fileResult, setFileResult] = useState(null);
@@ -487,11 +488,15 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
     }
   };
 
-  return <details className="task-deliverables">
+  const completedResult = includeReturnedMetrics ? completedResultForHandoff(handoff) : null;
+  return <details className="task-deliverables" id={handoff?.id ? `task-diagnostic-deliverables-${handoff.id}` : undefined}>
     <summary>成果、审阅与履历{requests.length ? ` · ${requests.length} 条验收记录` : ''}</summary>
     <section className="task-output-summary" aria-label="任务成果摘要">
       <h4>任务成果</h4>
       <p>{execution.result?.summary ? <>结果摘要：{execution.result.summary}</> : '尚无已回读的结果摘要。'}</p>
+      {completedResult?.metrics.map((metric) => <p key={metric.id}>
+        {metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未返回统计期间'}
+      </p>)}
       {(execution.error || execution.status === 'failed' || execution.status === 'interrupted') &&
         <p className="note">执行遇到问题。请先查看任务状态提示，详细记录在本页的「运行记录与诊断」。</p>}
     </section>

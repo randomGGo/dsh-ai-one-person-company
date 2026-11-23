@@ -907,6 +907,26 @@
   border-color: var(--wb-quiet-line); background: var(--wb-command-surface);
 }
 .workbench.command-workbench .detail-panel.wb-ui-surface .handoff-row[open] > summary > b { font-size: 17px; color: var(--wb-command-text); }
+.workbench.command-workbench .todo-task-route .detail-handoff-box {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.workbench.command-workbench .todo-task-route .detail-handoff-box > .handoff-list { margin-block-start: 0; }
+.workbench.command-workbench .detail-panel.wb-ui-surface .current-task-record {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.workbench.command-workbench .detail-panel .current-task-record > summary {
+  display: list-item;
+  padding: 8px 4px;
+  color: var(--wb-command-muted);
+}
+.workbench.command-workbench .todo-task-route .current-task-record [id^="task-diagnostic-"] {
+  scroll-margin-block-start: var(--wb-space-component);
+}
 .workbench.command-workbench .detail-panel .task-current-summary {
   border: 0; border-inline-start: 2px solid #6d8179; background: var(--wb-command-raised);
 }

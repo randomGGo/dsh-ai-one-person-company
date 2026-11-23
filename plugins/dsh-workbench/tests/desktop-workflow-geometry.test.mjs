@@ -146,7 +146,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await origin.focus();
         const start = await rect(origin);
         await origin.press('Enter');
-        await page.locator('.task-current-summary:visible').first().waitFor();
+        await page.getByRole('region', { name: '当前任务进展' }).waitFor();
         const back = page.getByRole('button', { name: '返回待办', exact: true });
         await expect.poll(async () => (await rect(back)).visible).toBe(true);
         const queue = page.locator('.todo-task-deck > .todo-page');
@@ -201,7 +201,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await query.fill('长标题');
         // Explicit main-page navigation dismisses the previous read-only task, not the new page's focus.
         await origin.press('Enter');
-        await page.locator('.task-current-summary:visible').first().waitFor();
+        await page.getByRole('region', { name: '当前任务进展' }).waitFor();
         const agents = nav.getByRole('button', { name: 'Agent 设置' });
         await agents.press('Enter');
         expect(await agents.evaluate(el => document.activeElement === el)).toBe(true);
