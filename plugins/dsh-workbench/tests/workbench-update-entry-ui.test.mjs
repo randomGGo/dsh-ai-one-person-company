@@ -22,9 +22,9 @@ it('opens the update page through one stable affordance and only discovers metad
       window.checkRouteVisible = Boolean(document.querySelector('#ai-workspace-release:not([hidden]) .release-center')?.getBoundingClientRect().width);
       return new Promise((resolve, reject) => {
         window.finishForced = (result) => {
-          if (result === 'failure') { current = { ...current, updateAvailable: false }; reject(new Error('offline')); return; }
-          current = { ...current, updateAvailable: result === 'new',
-            latest: {version: result === 'new' ? '0.1.2' : '0.1.1', status: result === 'new' ? 'available' : 'up-to-date'} };
+          if (result === 'failure') { current = { ...current, updateAvailable: false, lastCheckOutcome: 'failed' }; reject(new Error('offline')); return; }
+          current = { ...current, updateAvailable: result === 'new', lastCheckOutcome: 'checked',
+            latest: {version: result === 'new' ? '0.1.2' : '0.1.1', status: result === 'new' ? 'available' : 'up-to-date', channel: current.channel} };
           resolve(current);
         };
       });

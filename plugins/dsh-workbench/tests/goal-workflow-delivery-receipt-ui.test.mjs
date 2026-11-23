@@ -448,7 +448,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     };
     const openTask = async (acceptanceScenario = null, compact = true) => {
       const page = await openTodo(acceptanceScenario, 1200, compact);
-      await page.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: '查看待终验任务', exact: true }).click();
+      await page.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }).click();
       await page.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
       expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1,
         details: compact ? ['fixture-card'] : [], handoffs: [] });

@@ -264,8 +264,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       if (WORKING_UPDATE_STATUSES.has(value?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } catch (error) {
       if (!isCurrent()) return;
-      if (metadataOnly) setMetadataNotice(`${updateErrorText(error?.message) || '无法检查版本。'} 可重试或导入离线 ZIP。此次未下载更新包。`);
-      else setUpdateMessage(error?.message ?? '更新操作失败。');
+      if (metadataOnly) {
+        const detail = error?.message?.startsWith('update-') ? updateErrorText(error.message) : '无法检查版本。';
+        setMetadataNotice(`${detail} 可重试或导入离线 ZIP。此次未下载更新包。`);
+      } else setUpdateMessage(error?.message ?? '更新操作失败。');
       if (typeof requestAdapter?.getUpdateState === 'function') {
         try {
           const requestSequence = ++updateReadSequence.current;
