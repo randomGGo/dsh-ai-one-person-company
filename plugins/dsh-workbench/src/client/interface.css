@@ -840,7 +840,7 @@
 .workbench.command-workbench .wb-ui-surface .button:disabled { cursor: not-allowed; }
 .workbench.command-workbench .wb-ui-surface :is(label, .note, .muted, .empty) { font-size: 13px; }
 .workbench.command-workbench .wb-ui-surface :is(input:not([type="checkbox"],[type="radio"],[type="color"]), textarea, select) {
-  border-color: #4d5962; background: var(--wb-inset-surface); color: var(--wb-command-text);
+  border-color: #64717a; background: var(--wb-inset-surface); color: var(--wb-command-text);
 }
 .workbench.command-workbench :is(button, a, summary, input, textarea, select):focus-visible {
   outline-color: #b3e4cc; outline-offset: 2px;
