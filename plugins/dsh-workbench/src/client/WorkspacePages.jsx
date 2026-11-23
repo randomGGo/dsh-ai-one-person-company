@@ -8,7 +8,7 @@ import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
 import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
 import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
-import { cardsForSearch, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, rootHandoffForWorkflowDecision, TASK_GROUPS, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { cardsForSearch, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
@@ -76,7 +76,7 @@ function readableTaskReadError(message = '') {
   return '读取校验失败，请确认任务仍有效且档案或指标属于当前任务范围。';
 }
 
-export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, query, onQueryChange, ownerId, onClearOwner, onBackToGraph }) {
+export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, statusForTask, query, onQueryChange, ownerId, onClearOwner, onBackToGraph }) {
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
   const heading = useRef(null);
   const searchInput = useRef(null);
@@ -87,7 +87,7 @@ export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, 
   }, [ownerId]);
   const matches = cardsForSearch(scopedCards, agents, query);
   const grouped = matches.some((card) => card.groupName?.trim());
-  const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} />)}</div>;
+  const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} />)}</div>;
   return <section className="graph-overview overview-card-list">
     {onBackToGraph && <div className="overview-card-origin">
       <button className="button" type="button" onClick={onBackToGraph}><span aria-hidden="true">←</span>返回关系画布</button>
@@ -135,7 +135,7 @@ function useLocalToday() {
   return today;
 }
 
-export function ProjectOverview({ cards, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, formatDate, query, onQueryChange }) {
+export function ProjectOverview({ cards, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask, formatDate, query, onQueryChange }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
   const projectEditorFirst = useRef(null);
   const projectEditorOrigin = useRef(null);
@@ -144,7 +144,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
   const [projectBaseline, setProjectBaseline] = useState(null);
   const today = useLocalToday();
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
-  const projects = groupCardsByProject(cards, agents, handoffs);
+  const projects = groupCardsByProject(cards, agents, handoffs, statusForTask);
   const progressByName = new Map(projectProgress.map((item) => [item.projectName, item]));
   const needle = query.trim().toLocaleLowerCase();
   const visible = projects.filter((project) => !needle || `${project.name ?? ''} ${project.cards.map(({ card, agent }) => `${card.title ?? ''} ${agent?.name ?? ''}`).join(' ')}`.toLocaleLowerCase().includes(needle));
@@ -210,7 +210,9 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
         <div className="overview-project-counts" aria-label="项目任务状态">
           <small>任务状态</small>
           {project.counts.executing > 0 && <span className="is-executing">执行中 {project.counts.executing}</span>}
+          {project.counts.queued > 0 && <span className="is-neutral">系统排队 {project.counts.queued}</span>}
           {project.counts.followUp > 0 && <span className="is-follow-up">待跟进 {project.counts.followUp}</span>}
+          {project.counts.awaitingAcceptance > 0 && <span className="is-follow-up">待终验 {project.counts.awaitingAcceptance}</span>}
           {project.counts.failed > 0 && <span className="is-failed">失败 {project.counts.failed}</span>}
           {project.counts.completed > 0 && <span className="is-completed">已完成 {project.counts.completed}</span>}
           {project.counts.other > 0 && <span className="is-neutral">已撤回 {project.counts.other}</span>}
@@ -222,7 +224,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
       {project.name !== null && <ProjectCycleView project={project} today={today} progress={progressByName.get(project.name)}
         view={cycleViews[project.key]} onViewChange={changes => onCycleViewChange(project.key, changes)}
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
-      <div className="business-card-grid">{project.cards.map(({ card, agentState }) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} agentState={agentState} inProject />)}</div>
+      <div className="business-card-grid">{project.cards.map(({ card, agentState }) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} agentState={agentState} inProject />)}</div>
     </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span>{query && <button className="text-link" type="button" onClick={() => onQueryChange('')}>清除搜索</button>}</div>}
   </section>;
 }
@@ -302,7 +304,7 @@ export function AgentSettingsPage({ adapter, initialTeamProposal, preview = fals
   </section>;
 }
 
-export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onViewHandoff, executionStatus, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, onRunManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule }) {
+export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onViewHandoff, executionStatus, statusForTask, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, onRunManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule }) {
   const [reportExpanded, setReportExpanded] = useState(false);
   const [selectedReportDate, setSelectedReportDate] = useState(null);
   const [scheduleCadence, setScheduleCadence] = useState('daily');
@@ -317,10 +319,10 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
     if (selectedReportDate && selectedReportDate !== reportDate) setSelectedReportDate(null);
   }, [selectedReportDate, reportDate]);
   const events = reportExpanded ? dailyReportEvents(handoffs, reportDate) : [];
-  const { followUp, failed } = currentDailyFollowUp(handoffs);
-  const pendingUserReviews = reviewRequests.filter((item) => item.status === 'pending_user' && item.resultBinding !== 'stale').length;
+  const { followUp, awaitingAcceptance, failed } = currentDailyFollowUp(handoffs, statusForTask);
+  const pendingUserReviews = pendingUserDecisionRequests(reviewRequests).length;
   return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
-      <summary><span><b>CEO 日报</b><small>按任务实际记录时间汇总</small></span><small>{countEvents(reportDate)} 条当日记录 · {followUp.length} 条待跟进 · {pendingUserReviews} 条待用户决策</small></summary>
+      <summary><span><b>CEO 日报</b><small>按任务实际记录时间汇总</small></span><small>{countEvents(reportDate)} 条当日记录 · {followUp.length} 条待跟进{awaitingAcceptance.length > 0 && ` · ${awaitingAcceptance.length} 项待终验`} · {pendingUserReviews} 条待用户决策</small></summary>
       <div className="daily-report-body" role="region" aria-label="CEO 日报内容" tabIndex={0}>
         <section className="daily-report-current" aria-label="手动状态巡查">
           <h4>CEO 手动巡查</h4>
@@ -349,9 +351,12 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
           const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
           return <article key={`${handoff.id}-${kind}-${index}`}><span>{label} · {formatDate(time)}</span><div><b>{handoff.goal}</b><small>{handoff.snapshot?.card?.title ?? cards.find((card) => card.id === handoff.cardId)?.title ?? '卡片已不存在'} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>{result?.summary && <small>已有结果：{result.summary}</small>}</div><button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看任务</button></article>;
         })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b><span>可切换到有记录的日期查看创建、开始或结束事件。</span></div>)}
-        <details className="daily-report-current"><summary>当前待跟进 · {followUp.length} 条</summary><p>以下为工作台当前状态，表示等待人工开始、确认继续或处理中断；不构成产品决策队列或正式审批。</p>
+        <details className="daily-report-current"><summary>当前待跟进 · {followUp.length} 条</summary><p>包括待手动启动、排队已暂停和执行中断的任务。</p>
           {reportExpanded && (followUp.length ? <TaskList items={followUp} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有待跟进任务。" /> : <p className="empty">当前没有待跟进任务。</p>)}
         </details>
+        {awaitingAcceptance.length > 0 && <details className="daily-report-current"><summary>待用户终验 · {awaitingAcceptance.length} 项任务</summary>
+          {reportExpanded && <TaskList items={awaitingAcceptance} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} />}
+        </details>}
         <details className="daily-report-current"><summary>失败诊断 · {failed.length} 条</summary>
           {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
         </details>
@@ -1708,15 +1713,10 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
   const searchControl = useRef(null);
   const { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
     activeCount, failedCount, queuedCount, activityById, waitingCount } = useMemo(() => {
-    const allGroups = tasksForGroups(handoffs, TASK_GROUPS, completedWorkflowIds);
-    const followUpCount = todoCount(handoffs, completedWorkflowIds);
     const pendingUserDecisions = pendingUserDecisionRequests(reviewRequests);
     const pendingGoalWorkflowDecisions = pendingWorkflowDecisions(workflowDecisions);
     const decisionCount = pendingUserDecisions.length + pendingGoalWorkflowDecisions.length + pendingDeliveryAcceptances.length;
     const handoffById = new Map(handoffs.map((handoff) => [handoff.id, handoff]));
-    const activeCount = allGroups.find((group) => group.id === 'active')?.items.length ?? 0;
-    const failedCount = allGroups.find((group) => group.id === 'failed')?.items.length ?? 0;
-    const queuedCount = allGroups.find((group) => group.id === 'queued')?.items.length ?? 0;
     const decisionByTask = new Map();
     for (const decision of pendingGoalWorkflowDecisions) {
       for (const id of [decision.rootHandoffId, decision.handoffId].filter(Boolean)) {
@@ -1741,6 +1741,11 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
       if (!deliveryByTask.has(item.handoffId)) deliveryByTask.set(item.handoffId, []);
       deliveryByTask.get(item.handoffId).push(item);
     }
+    const allGroups = tasksForGroups(handoffs, TASK_GROUPS, completedWorkflowIds, deliveryByTask);
+    const followUpCount = todoCount(handoffs, completedWorkflowIds, deliveryByTask);
+    const activeCount = allGroups.find((group) => group.id === 'active')?.items.length ?? 0;
+    const failedCount = allGroups.find((group) => group.id === 'failed')?.items.length ?? 0;
+    const queuedCount = allGroups.find((group) => group.id === 'queued')?.items.length ?? 0;
     const activityById = new Map(handoffs.map(item => [item.id, describeTodoActivity(item, {
       decision: decisionByTask.get(item.id), review: reviewByTask.get(item.id), proposal: proposalByTask.get(item.id),
       permission: permissionByTask.get(item.id), deliveries: deliveryByTask.get(item.id), completedWorkflowIds,
@@ -1881,19 +1886,19 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
   </section>;
 }
 
-function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, agentState, inProject = false }) {
+function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, statusForTask = taskDisplayStatus, agentState, inProject = false }) {
   const agent = agents.find((item) => item.id === card.responsibleAgentId);
   const summary = card.description?.trim();
   const metric = overviewMetric(card);
   const result = completedResultForHandoff(handoff);
   const failure = failedExecutionDetails(handoff);
-  const status = handoff?.execution?.status ?? 'idle';
+  const status = (handoff && statusForTask(handoff)) ?? 'idle';
   return <article className={`workspace-business-card is-${status}`}>
     <button className="workspace-card-main" type="button" disabled={busy} onClick={() => onSelect(card)}>
       <span className="workspace-card-title">{card.title}</span>
       <span className="workspace-card-project">{!inProject && card.projectName ? `${card.projectName} · ` : ''}{agentState === 'missing' ? '负责 Agent 不存在' : agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? '待分配 Agent'}</span>
       {metric?.value != null && <span className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
-      {handoff && <span className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(status, handoff)}</span>}
+      {handoff && <span className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(handoff.execution?.status, handoff)}</span>}
       {summary && <span className="workspace-card-summary">{summary}</span>}
       {result?.summary && <span className="workspace-card-result" title={result.summary}>{result.summary}</span>}
       {failure && <span className="workspace-card-result is-warning" title={failure.error || failure.reason}>{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '任务中断，可打开详情查看')}</span>}

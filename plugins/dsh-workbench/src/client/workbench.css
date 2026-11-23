@@ -841,7 +841,7 @@
 .workbench .workspace-business-card::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: #456274; opacity: .8; }
 .workbench .workspace-business-card::after { content: ''; position: absolute; top: -45px; right: -50px; width: 140px; height: 100px; border-radius: 50%; background: #4bb9ca0b; filter: blur(18px); pointer-events: none; }
 .workbench .workspace-business-card.is-running::before, .workbench .workspace-business-card.is-starting::before { background: var(--ui-cyan); box-shadow: 0 0 12px #67d9df80; }
-.workbench .workspace-business-card.is-pending::before, .workbench .workspace-business-card.is-queued::before, .workbench .workspace-business-card.is-queued_paused::before, .workbench .workspace-business-card.is-paused::before { background: var(--ui-amber); }
+.workbench .workspace-business-card:is(.is-pending, .is-queued, .is-queued_paused, .is-paused, .is-awaiting_acceptance)::before { background: var(--ui-amber); }
 .workbench .workspace-business-card.is-failed::before, .workbench .workspace-business-card.is-interrupted::before { background: var(--ui-red); }
 .workbench .workspace-business-card.is-completed::before { background: var(--ui-green); }
 .workbench .workspace-business-card:hover { border-color: #5a96aa; box-shadow: 0 14px 32px #02081077, 0 0 26px #42a9bc16, inset 0 1px 0 #d5f2ff14; transform: translateY(-3px); }
@@ -855,8 +855,8 @@
 .workbench .workspace-card-status i { width: 6px; height: 6px; border-radius: 50%; background: #728a9b; }
 .workbench .workspace-card-status.is-running, .workbench .workspace-card-status.is-starting { border-color: #357d88; color: #8ae5e2; background: #102c34; }
 .workbench .workspace-card-status.is-running i, .workbench .workspace-card-status.is-starting i { background: var(--ui-cyan); box-shadow: 0 0 8px #67d9df; animation: workbench-pulse 1.8s ease-in-out infinite; }
-.workbench .workspace-card-status.is-pending, .workbench .workspace-card-status.is-queued, .workbench .workspace-card-status.is-queued_paused, .workbench .workspace-card-status.is-paused { border-color: #705f3e; color: #e8c98e; background: #29251c; }
-.workbench .workspace-card-status.is-pending i, .workbench .workspace-card-status.is-queued i, .workbench .workspace-card-status.is-queued_paused i, .workbench .workspace-card-status.is-paused i { background: var(--ui-amber); }
+.workbench .workspace-card-status:is(.is-pending, .is-queued, .is-queued_paused, .is-paused, .is-awaiting_acceptance) { border-color: #705f3e; color: #e8c98e; background: #29251c; }
+.workbench .workspace-card-status:is(.is-pending, .is-queued, .is-queued_paused, .is-paused, .is-awaiting_acceptance) i { background: var(--ui-amber); }
 .workbench .workspace-card-status.is-failed, .workbench .workspace-card-status.is-interrupted { border-color: #794947; color: #f0aaa0; background: #2e2022; }
 .workbench .workspace-card-status.is-failed i, .workbench .workspace-card-status.is-interrupted i { background: var(--ui-red); }
 .workbench .workspace-card-status.is-completed { border-color: #386653; color: #9bdabb; background: #162a25; }
@@ -992,7 +992,7 @@
 .workbench .workspace-task-list { gap: 9px; }
 .workbench .workspace-task-row { position: relative; border-color: #344c5e; border-radius: 9px; padding: 12px 12px 12px 15px; background: #101b26; }
 .workbench .workspace-task-row::before { content: ''; position: absolute; top: 10px; bottom: 10px; left: 0; width: 2px; border-radius: 2px; background: #5c7488; }
-.workbench .workspace-task-row.is-pending::before, .workbench .workspace-task-row.is-queued::before, .workbench .workspace-task-row.is-queued_paused::before, .workbench .workspace-task-row.is-paused::before { background: var(--ui-amber); }
+.workbench .workspace-task-row:is(.is-pending, .is-queued, .is-queued_paused, .is-paused, .is-awaiting_acceptance)::before { background: var(--ui-amber); }
 .workbench .workspace-task-row.is-starting::before, .workbench .workspace-task-row.is-running::before { background: var(--ui-cyan); box-shadow: 0 0 9px #67d9df66; }
 .workbench .workspace-task-row.is-failed::before, .workbench .workspace-task-row.is-interrupted::before { background: var(--ui-red); }
 .workbench .workspace-task-row.is-completed::before { background: var(--ui-green); }

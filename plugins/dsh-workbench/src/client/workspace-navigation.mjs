@@ -35,6 +35,7 @@ export const TASK_GROUPS = [
   { id: 'failed', label: '执行失败', statuses: ['failed'] },
   { id: 'queued', label: '排队中', statuses: ['queued'] },
   { id: 'active', label: '正在执行', statuses: ['starting', 'running'] },
+  { id: 'awaiting-acceptance', label: '待用户终验', statuses: ['awaiting_acceptance'] },
   { id: 'completed', label: '已完成', statuses: ['completed'] },
   { id: 'cancelled', label: '已撤回', statuses: ['cancelled'] },
 ];
@@ -57,13 +58,19 @@ export function isIdleWorkflowRoot(handoff, isWorkflowRoot) {
     && !execution.sessionId && !execution.requestId && !execution.promptIntentAt && !execution.queue;
 }
 
-function todoTaskStatus(handoff, completedWorkflowIds) {
+function canShowWorkflowAcceptance(handoff) {
+  return handoff.execution?.status === 'completed' || isIdleWorkflowRoot(handoff, true);
+}
+
+export function taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds) {
+  if (!handoff) return undefined;
+  if (pendingDeliveryIds?.has(handoff.id) && canShowWorkflowAcceptance(handoff)) return 'awaiting_acceptance';
   return isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id)) ? 'completed' : handoff.execution?.status;
 }
 
-export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds) {
+export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds, pendingDeliveryIds) {
   return groups.map((group) => ({ ...group,
-    items: handoffs.filter((item) => group.statuses.includes(todoTaskStatus(item, completedWorkflowIds))) }));
+    items: handoffs.filter((item) => group.statuses.includes(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds))) }));
 }
 
 export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks) {
@@ -159,9 +166,12 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
     { reason: review.rationale ?? review.reason, nextAction: taskAction('查看复核要求') });
   if (review?.status === 'pending_user') return describe(['待用户决定', '打开验收请求处理决定', '你'],
     { reason: review.escalationReason ?? review.rationale ?? review.reason, nextAction: taskAction('查看验收请求') });
-  if (deliveries.length) return describe(['待用户终验', '打开交付详情核对并确认', '你'],
-    { reason: deliveries.length === 1 ? deliveries[0].stepTitle : `${deliveries.length} 个步骤待终验`,
-      nextAction: { ...taskAction('查看待终验任务'), section: 'workflow', deliveries } });
+  if (deliveries.length) {
+    const activity = describe(['待用户终验', '打开交付详情核对并确认', '你'],
+      { reason: deliveries.length === 1 ? deliveries[0].stepTitle : `${deliveries.length} 个步骤待终验`,
+        nextAction: { ...taskAction('查看待终验任务'), section: 'workflow', deliveries } });
+    return canShowWorkflowAcceptance(handoff) ? { ...activity, displayStatus: 'awaiting_acceptance' } : activity;
+  }
   if (isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id))) {
     return { ...context, label: '工作流已完成', next: '查看交付与终验回执', displayStatus: 'completed' };
   }
@@ -186,8 +196,8 @@ function taskTime(item) {
   return Number.isFinite(time) ? time : 0;
 }
 
-export function todoCount(handoffs, completedWorkflowIds) {
-  return handoffs.filter((item) => TODO_STATUSES.has(todoTaskStatus(item, completedWorkflowIds))).length;
+export function todoCount(handoffs, completedWorkflowIds, pendingDeliveryIds) {
+  return handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds))).length;
 }
 
 export function pendingUserDecisionRequests(reviewRequests = []) {
@@ -227,7 +237,7 @@ export function rootHandoffForWorkflowDecision(decision, handoffs = []) {
 }
 
 export function todoBadgeCount(handoffs, reviewRequests = [], workflowDecisions = [], pendingDeliveries = [], completedWorkflowIds) {
-  const ids = new Set(handoffs.filter((item) => TODO_STATUSES.has(todoTaskStatus(item, completedWorkflowIds))).map((item) => item.id).filter(Boolean));
+  const ids = new Set(handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds))).map((item) => item.id).filter(Boolean));
   for (const request of pendingUserDecisionRequests(reviewRequests)) {
     if (request.handoffId) ids.add(request.handoffId);
   }

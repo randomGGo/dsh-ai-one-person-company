@@ -460,6 +460,11 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await progress.getByRole('status').innerText()).toBe('待用户终验 · 下一步由 你 处理');
     expect(await taskSummary.innerText()).toContain('打开交付详情核对并确认');
     expect(await page.getByRole('button', { name: '取消未启动任务', exact: true }).count()).toBe(0);
+    const taskResults = page.getByRole('region', { name: '任务筛选结果' });
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
+    await taskResults.locator('.todo-awaiting-acceptance .workspace-task-row.is-awaiting_acceptance')
+      .getByText('待用户终验', { exact: true }).waitFor({ timeout: 3500 });
+    expect(await taskResults.locator('.todo-completed .workspace-task-row').count()).toBe(0);
     const diagnostics = page.getByLabel('任务排查');
     await diagnostics.locator('summary').first().click();
     expect(await diagnostics.getByText('待启动', { exact: true }).count()).toBe(0);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents, localDateKey } from '../src/client/daily-report.mjs';
+import { taskDisplayStatus } from '../src/client/workspace-navigation.mjs';
 
 describe('CEO daily report derivation', () => {
   it('assigns ISO timestamps to the browser local calendar date across midnight', () => {
@@ -34,6 +35,15 @@ describe('CEO daily report derivation', () => {
     expect(result.undated).toBe(1);
     expect(result.countEvents('2026-11-05')).toBe(0);
     expect(result.countEvents('invalid')).toBe(0);
+  });
+
+  it('keeps completed workflow parents out of follow-up and counts awaiting acceptance separately', () => {
+    const handoffs = ['done', 'acceptance', 'ordinary'].map(id => ({ id, execution: { status: 'pending' } }));
+    const completed = new Set(['done', 'acceptance']);
+    const pendingDelivery = new Set(['acceptance']);
+    const report = currentDailyFollowUp(handoffs, item => taskDisplayStatus(item, completed, pendingDelivery));
+    expect(report.followUp.map(({ id }) => id)).toEqual(['ordinary']);
+    expect(report.awaitingAcceptance.map(({ id }) => id)).toEqual(['acceptance']);
   });
 
   it('returns no events for an invalid selected date', () => {

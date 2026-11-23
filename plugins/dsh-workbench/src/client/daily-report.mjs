@@ -1,4 +1,4 @@
-import { TODO_STATUSES } from './workspace-navigation.mjs';
+import { taskDisplayStatus, TODO_STATUSES } from './workspace-navigation.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
 
 export { localDateKey } from '../shared/local-dates.mjs';
@@ -40,9 +40,15 @@ export function dailyReportEvents(handoffs, dateKey) {
   return events.sort((left, right) => left.time - right.time);
 }
 
-export function currentDailyFollowUp(handoffs) {
-  return {
-    followUp: handoffs.filter((item) => TODO_STATUSES.has(item.execution?.status)),
-    failed: handoffs.filter((item) => item.execution?.status === 'failed'),
-  };
+export function currentDailyFollowUp(handoffs, statusForTask = taskDisplayStatus) {
+  const followUp = [];
+  const awaitingAcceptance = [];
+  const failed = [];
+  for (const handoff of handoffs) {
+    const status = statusForTask(handoff);
+    if (status === 'awaiting_acceptance') awaitingAcceptance.push(handoff);
+    else if (status === 'failed') failed.push(handoff);
+    else if (TODO_STATUSES.has(status)) followUp.push(handoff);
+  }
+  return { followUp, awaitingAcceptance, failed };
 }

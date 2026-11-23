@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { groupCardsByAgent, groupCardsByProject, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from '../src/client/overview.mjs';
+import { taskDisplayStatus } from '../src/client/workspace-navigation.mjs';
 
 describe('Agent card overview', () => {
   it('groups business cards by responsible Agent and leaves unassigned cards separate', () => {
@@ -94,17 +95,22 @@ describe('Project overview aggregation', () => {
       { id: 'h3', cardId: 'c1', execution: { status: 'failed' } },
       { id: 'h4', cardId: 'c2', execution: { status: 'completed' } },
       { id: 'h5', cardId: 'c2', execution: { status: 'new-status' } },
+      { id: 'waiting-launch', cardId: 'c2', execution: { status: 'queued' } },
+      { id: 'completed-flow', cardId: 'c2', execution: { status: 'pending' } },
+      { id: 'acceptance', cardId: 'c2', execution: { status: 'pending' } },
       { id: 'orphan', cardId: 'removed-card', execution: { status: 'completed' } },
     ];
     const before = structuredClone({ cards, agents, handoffs });
-    const groups = groupCardsByProject(cards, agents, handoffs);
+    const completed = new Set(['completed-flow', 'acceptance']);
+    const pendingDelivery = new Set(['acceptance']);
+    const groups = groupCardsByProject(cards, agents, handoffs, item => taskDisplayStatus(item, completed, pendingDelivery));
     expect(groups.map((project) => [project.key, project.name, project.cards.map(({ card }) => card.id)])).toEqual([
       ['project:Alpha', 'Alpha', ['c1', 'c2']], ['project:Alpha ', 'Alpha ', ['c3']],
       ['project:未归属项目', '未归属项目', ['c4']], [null, null, ['c5']],
     ]);
-    expect(groups[0].counts).toEqual({ executing: 1, followUp: 1, failed: 1, completed: 1, other: 0, unknown: 1 });
+    expect(groups[0].counts).toEqual({ executing: 1, queued: 1, followUp: 1, awaitingAcceptance: 1, failed: 1, completed: 2, other: 0, unknown: 1 });
     expect(groups[0].cards.map(({ agent }) => agent?.name ?? null)).toEqual(['Agent A', null]);
-    expect(groups[0].handoffs.map(({ id }) => id)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+    expect(groups[0].handoffs.map(({ id }) => id)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5', 'waiting-launch', 'completed-flow', 'acceptance']);
     expect(groupCardsByProject([], [], [])).toEqual([]);
     expect({ cards, agents, handoffs }).toEqual(before);
   });

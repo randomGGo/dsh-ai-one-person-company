@@ -1,5 +1,5 @@
 import { handoffsForCard } from './actions.mjs';
-import { describeTodoActivity, TODO_STATUSES } from './workspace-navigation.mjs';
+import { describeTodoActivity, taskDisplayStatus, TODO_STATUSES } from './workspace-navigation.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
 
 const activeStatuses = new Set(['starting', 'running']);
@@ -15,12 +15,13 @@ export function groupCardsByLabel(cards) {
   return [...groups.values()];
 }
 
-export function groupCardsByProject(cards, agents, handoffs) {
+export function groupCardsByProject(cards, agents, handoffs, statusForTask = taskDisplayStatus) {
   const projects = new Map();
   for (const card of cards) {
     const name = typeof card.projectName === 'string' && card.projectName.trim() ? card.projectName : null;
     const key = name === null ? null : `project:${name}`;
-    if (!projects.has(key)) projects.set(key, { key, name, cards: [], handoffs: [], counts: { executing: 0, followUp: 0, failed: 0, completed: 0, other: 0, unknown: 0 } });
+    if (!projects.has(key)) projects.set(key, { key, name, cards: [], handoffs: [],
+      counts: { executing: 0, queued: 0, followUp: 0, awaitingAcceptance: 0, failed: 0, completed: 0, other: 0, unknown: 0 } });
     projects.get(key).cards.push(card);
   }
   const cardProjects = new Map();
@@ -31,10 +32,12 @@ export function groupCardsByProject(cards, agents, handoffs) {
     const project = cardProjects.get(handoff.cardId);
     if (!project) continue;
     project.handoffs.push(handoff);
-    const status = handoff.execution?.status;
+    const status = statusForTask(handoff);
     if (activeStatuses.has(status)) project.counts.executing += 1;
-    else if (TODO_STATUSES.has(status)) project.counts.followUp += 1;
+    else if (status === 'queued') project.counts.queued += 1;
+    else if (status === 'awaiting_acceptance') project.counts.awaitingAcceptance += 1;
     else if (status === 'failed') project.counts.failed += 1;
+    else if (TODO_STATUSES.has(status)) project.counts.followUp += 1;
     else if (status === 'completed') project.counts.completed += 1;
     else if (status === 'cancelled') project.counts.other += 1;
     else project.counts.unknown += 1;

@@ -18,7 +18,7 @@ import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentManagementDraftDirty } from './agent-management.mjs';
-import { canInspectTaskContinuation, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { canInspectTaskContinuation, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -212,6 +212,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const todoHandoffs = useMemo(() => hasOverviewHandoffs && workspace.handoffs.length
     ? mergeHandoffLists(overviewHandoffs, workspace.handoffs) : overviewHandoffs, [hasOverviewHandoffs, overviewHandoffs, workspace.handoffs]);
   const completedWorkflowIds = useMemo(() => new Set(workspace.completedWorkflowHandoffIds), [workspace.completedWorkflowHandoffIds]);
+  const pendingDeliveryIds = useMemo(() => new Set(workspace.pendingDeliveryAcceptances?.map(item => item.handoffId)), [workspace.pendingDeliveryAcceptances]);
+  const statusForTask = useCallback(handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds), [completedWorkflowIds, pendingDeliveryIds]);
   const relatedHandoffs = workspace.detailCardId !== undefined ? todoHandoffs : workspace.handoffs;
   const useOverviewRead = !preview && typeof adapter.getWorkspaceOverview === 'function';
   const [workspaceBootPending, setWorkspaceBootPending] = useState(true);
@@ -435,6 +437,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         : '文本任务已授权；执行环境尚未就绪';
       return pendingActions ? '待文本授权 / 其他动作待审批' : '待文本授权';
     })() : formatExecutionStatus(status, handoff));
+  const overviewExecutionStatus = (status, handoff) => {
+    const displayStatus = statusForTask(handoff);
+    if (displayStatus === 'awaiting_acceptance') return '待用户终验';
+    if (displayStatus === 'completed' && handoff.execution?.status === 'pending') return '工作流已完成';
+    return executionStatus(status, handoff);
+  };
 
   const updateReviewDraftDirty = (handoffId, dirty) => setReviewDraftHandoffIds((old) => {
     const next = new Set(old);
@@ -2522,7 +2530,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               setActiveTab(tabId);
             });
           }}
-          executionStatus={executionStatus}
+          executionStatus={overviewExecutionStatus}
           formatDate={formatDate}
         /></div>
         {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
@@ -2530,7 +2538,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const origin = captureDetailOrigin();
             if (selectCard(card)) detailOrigin.current = origin;
           }}
-          executionStatus={executionStatus}
+          executionStatus={overviewExecutionStatus} statusForTask={statusForTask}
           ownerId={overviewCardAgentId} onClearOwner={() => setOverviewCardAgentId(null)}
           onBackToGraph={overviewCardJourney && (() => {
             if (hasUnsavedDraft || busyRef.current) { setError('请先保存或放弃当前草稿，再返回关系画布'); return; }
@@ -2554,7 +2562,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
             ...old, [key]: { ...old[key], ...changes },
           }))}
-          executionStatus={executionStatus} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
+          executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
         /></div>}
         <div className="overview-command-support">
         {canSaveUnassignedTarget && <details className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
@@ -2569,7 +2577,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {ceoSavedTargetId && <div role="status"><span>目标已记录。</span><button className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button></div>}
           </div>
         </details>}
-        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics} onRunManualPatrol={runCeoManualPatrol} onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
+        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics} onRunManualPatrol={runCeoManualPatrol} onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
         {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
           adapter={adapter} cards={workspace.cards} handoffs={overviewHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
           onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
@@ -2721,7 +2729,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)?.name ?? '未分配'}</b></p></div>
           {activeTab === 'overview' && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
-            describeExecution={executionStatus} onOpen={(handoff) => viewOverviewHandoff(handoff, { preserveSameCardDraft: true })} busy={busy} />}
+            describeExecution={overviewExecutionStatus} onOpen={(handoff) => viewOverviewHandoff(handoff, { preserveSameCardDraft: true })} busy={busy} />}
           {selectedCard.description?.trim() && <details className="card-detail-fold card-description"><summary>资料说明 / 指标口径</summary><p className="detail-description">{selectedCard.description}</p></details>}
           {(preview || workspace.archiveWorkspaceCapability === true) && typeof adapter.listArchiveCardSources === 'function' && <details className="card-detail-fold card-archive-sources" aria-label="档案来源">
             <summary>档案来源 <span className="muted">{selectedArchiveSources.sources.length} 项</span></summary>
