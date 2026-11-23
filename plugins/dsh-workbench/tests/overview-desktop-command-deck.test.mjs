@@ -48,6 +48,12 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       const stage = await page.locator('.graph-stage').boundingBox();
       expect(stage.width).toBeGreaterThan(width * 0.88);
       expect(stage.height).toBeGreaterThan(280);
+      const nameFont = await page.locator('.graph-agent-copy strong').first().evaluate(el => ({
+        css: parseFloat(getComputedStyle(el).fontSize),
+        zoom: Number(el.closest('.graph-world').style.getPropertyValue('--graph-scale')),
+      }));
+      expect(nameFont.css).toBeGreaterThanOrEqual(20);
+      expect(nameFont.zoom).toBeGreaterThan(0);
       const graphSpacing = await page.locator('.overview-command-deck').evaluate(el => {
         const box = selector => el.querySelector(selector).getBoundingClientRect();
         return [box('.overview-view:not([hidden])').top - box('.overview-command-header').bottom,

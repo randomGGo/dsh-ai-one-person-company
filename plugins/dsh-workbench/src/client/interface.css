@@ -788,3 +788,184 @@
 @media (max-height: 620px) {
   .workbench.command-workbench .todo-page.workspace-page.wb-ui-surface { padding-block: 12px; }
 }
+
+/* Quiet desktop workspace: grammar shared across panes, not a second theme. */
+.workbench.command-workbench {
+  --wb-command-surface: #191e24;
+  --wb-command-raised: #20262d;
+  --wb-command-line: #353d46;
+  --wb-command-text: #f1f3f4;
+  --wb-command-muted: #b6bdc5;
+  --wb-command-accent: #a2d2bc;
+  --wb-active-surface: #283a34;
+  --wb-inset-surface: #14191e;
+  --wb-quiet-line: #2b333c;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 14px;
+  background: #14181c;
+}
+.workbench.command-workbench .workbench-command-header h1 {
+  font-size: 19px; letter-spacing: 0; font-weight: 650;
+}
+.workbench.command-workbench .command-brand-mark {
+  border: 0; color: var(--wb-command-accent); background: var(--wb-active-surface);
+}
+.workbench.command-workbench .workbench-command-header .workbench-tab {
+  font-size: 14px; padding-inline: 11px; border-color: transparent; background: none;
+}
+.workbench.command-workbench .workbench-command-header .workbench-tab.is-active {
+  color: #daf1e5; background: var(--wb-active-surface); border-color: transparent;
+}
+.workbench.command-workbench .command-preview-label { font-size: 12px; letter-spacing: 0; }
+.workbench.command-workbench .workspace-page.wb-ui-surface {
+  border-color: var(--wb-quiet-line); background: var(--wb-command-surface);
+}
+.workbench.command-workbench .workbench-grid .workspace-page-heading h2,
+.workbench.command-workbench .desktop-settings-heading h2 {
+  color: var(--wb-command-text); font-size: 23px; font-weight: 675; letter-spacing: 0;
+}
+.workbench.command-workbench .wb-ui-surface .button {
+  border-color: var(--wb-command-line); background: var(--wb-command-raised); color: var(--wb-command-text);
+  font-size: 14px; font-weight: 600;
+}
+.workbench.command-workbench .wb-ui-surface .button:hover:not(:disabled) {
+  border-color: #646f77; background: #2c333b;
+}
+.workbench.command-workbench .wb-ui-surface .button-primary {
+  color: #172720; border-color: var(--wb-command-accent); background: var(--wb-command-accent);
+}
+.workbench.command-workbench .wb-ui-surface .button-primary:hover:not(:disabled) {
+  color: #132119; border-color: #bae4ce; background: #bae4ce;
+}
+.workbench.command-workbench .wb-ui-surface .button:disabled { cursor: not-allowed; }
+.workbench.command-workbench .wb-ui-surface :is(label, .note, .muted, .empty) { font-size: 13px; }
+.workbench.command-workbench .wb-ui-surface :is(input:not([type="checkbox"],[type="radio"],[type="color"]), textarea, select) {
+  border-color: #4d5962; background: var(--wb-inset-surface); color: var(--wb-command-text);
+}
+.workbench.command-workbench :is(button, a, summary, input, textarea, select):focus-visible {
+  outline-color: #b3e4cc; outline-offset: 2px;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter {
+  color: var(--wb-command-muted); background: var(--wb-command-raised); border-color: transparent; font-size: 13px;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter.is-current {
+  background: var(--wb-active-surface); border-color: #4f7567; color: #d9f1e5;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary-item { color: var(--wb-command-muted); font-size: 13px; }
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row {
+  border-color: transparent; background: var(--wb-command-raised);
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row[aria-current="true"] {
+  box-shadow: inset 3px 0 0 var(--wb-command-accent);
+  background: var(--wb-active-surface);
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-title > b { font-size: 15px; }
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-title small { font-size: 13px; color: var(--wb-command-muted); }
+.workbench.command-workbench .detail-panel.wb-ui-surface { background: var(--wb-command-surface); border-color: var(--wb-quiet-line); }
+.workbench.command-workbench .detail-panel.wb-ui-surface .detail-head { border-color: var(--wb-command-line); }
+.workbench.command-workbench .detail-panel.wb-ui-surface .detail-head h2 { font-size: 22px; }
+.workbench.command-workbench .detail-panel.wb-ui-surface .handoff-row {
+  border-color: var(--wb-quiet-line); background: var(--wb-command-surface);
+}
+.workbench.command-workbench .detail-panel.wb-ui-surface .handoff-row[open] > summary > b { font-size: 17px; color: var(--wb-command-text); }
+.workbench.command-workbench .detail-panel .task-current-summary {
+  border: 0; border-inline-start: 2px solid #6d8179; background: var(--wb-command-raised);
+}
+.workbench.command-workbench .detail-panel .execution-error {
+  border: 0; border-inline-start: 3px solid #df9a84; background: #2b2423; color: #efd7cf;
+}
+.workbench.command-workbench .detail-panel .handoff-snapshot { font-size: 13px; }
+.workbench.command-workbench .overview-view .workspace-business-card {
+  background: var(--wb-command-raised); border-color: var(--wb-quiet-line); box-shadow: none;
+}
+.workbench.command-workbench .overview-view .workspace-business-card:hover,
+.workbench.command-workbench .overview-view .workspace-business-card:focus-within {
+  border-color: #62796e; background: #252e31;
+}
+.workbench.command-workbench .overview-view .overview-project {
+  background: var(--wb-command-surface); border-color: var(--wb-quiet-line);
+}
+
+/* Canvas remains navigable at every real zoom; only label scale and optical depth change. */
+.workbench.command-workbench .graph-stage {
+  background: radial-gradient(circle, #323940 0.65px, transparent 0.8px) 0 0 / 28px 28px, #15191e;
+  box-shadow: none;
+}
+.workbench.command-workbench .graph-stage::after { background: none; }
+.workbench.command-workbench .graph-world :is(.graph-root-node, .graph-agent-node, .graph-business-node) {
+  background: #20262d;
+  border-color: #45515a;
+  box-shadow: 0 4px 12px #0a0c1066;
+}
+.workbench.command-workbench .graph-world .graph-root-node { background: #292e33; border-color: #67736f; }
+.workbench.command-workbench .graph-world :is(.graph-root-node, .graph-agent-node, .graph-business-node):is(:hover, :focus-within, .is-inspected, .is-selected) {
+  background: #28332f; border-color: #9ebead; box-shadow: 0 4px 12px #0a0c1077;
+}
+.workbench.command-workbench .graph-world .graph-business-node.is-active:not(:hover):not(.is-selected) {
+  border-color: #8db69e;
+}
+.workbench.command-workbench .graph-world .graph-business-node.is-warning:not(:hover):not(.is-selected) {
+  border-color: #c38977;
+}
+.workbench.command-workbench .graph-world :is(.graph-agent-mark, .graph-root-orb) {
+  color: #cadecf; background: #303b38; border-color: #5e7267; box-shadow: none;
+}
+.workbench.command-workbench .graph-world .graph-node-glow rect { opacity: .08; filter: none; }
+.workbench.command-workbench .graph-world .graph-node-glow.is-active rect { opacity: .42; }
+.workbench.command-workbench .graph-world .graph-node-glow.is-warning rect { opacity: .40; }
+.workbench.command-workbench .graph-world .graph-node:hover .graph-node-glow rect { opacity: .38; filter: none; }
+.workbench.command-workbench .graph-world .graph-edge-group:not(.is-active, .is-warning, .is-relation-linked) .graph-edge-base {
+  stroke: #77868a; opacity: .55;
+}
+.workbench.command-workbench .graph-world .graph-edge-group.is-relation-linked .graph-edge-base { stroke: #a9d3bb; }
+.workbench.command-workbench .graph-world :is(.graph-root-name, .graph-agent-copy strong, .graph-business-title) {
+  color: var(--wb-command-text); font-size: clamp(20px, calc(13px / var(--graph-scale, 1)), 27px);
+  line-height: 1.18; letter-spacing: 0;
+}
+.workbench.command-workbench .graph-world .graph-root-name { font-weight: 700; }
+.workbench.command-workbench .graph-world .graph-card-select { grid-template-rows: auto auto 18px auto auto; }
+.workbench.command-workbench .graph-world :is(.graph-root-node > div > small, .graph-root-node > div > span, .graph-agent-copy small, .graph-project-name) {
+  color: var(--wb-command-muted);
+}
+.workbench.command-workbench .graph-quick-inspect {
+  background: #22292f; color: var(--wb-command-text); border-color: #56676b;
+  box-shadow: 0 12px 30px #080a11a0;
+}
+.workbench.command-workbench .graph-quick-inspect :is(.graph-popover-description, .graph-popover-meta, .graph-popover-task small) {
+  font-size: 13px; color: var(--wb-command-muted);
+}
+
+.workbench.command-workbench .overview-command-support > details > summary {
+  background: var(--wb-command-surface);
+}
+.workbench.command-workbench .overview-view .overview-project-progress {
+  background: var(--wb-inset-surface); border-color: transparent;
+}
+.workbench.command-workbench .overview-view .overview-project-progress-copy,
+.workbench.command-workbench .overview-view .overview-project > header small {
+  color: var(--wb-command-muted); font-size: 13px;
+}
+.workbench.command-workbench .overview-view .workspace-business-card::after,
+.workbench.command-workbench .overview-view .workspace-business-card.is-idle::before { display: none; }
+.workbench.command-workbench .overview-view .workspace-business-card:hover { transform: none; }
+.workbench.command-workbench .overview-view .workspace-card-title {
+  padding-inline-end: 23px; font-size: 16px; letter-spacing: 0; line-height: 1.45;
+}
+.workbench.command-workbench .overview-view .workspace-card-open-label {
+  position: absolute; inset: 0 0 auto auto; color: var(--wb-command-muted); font-size: 15px;
+}
+.workbench.command-workbench .overview-view :is(.workspace-card-project, .workspace-card-summary) {
+  color: var(--wb-command-muted); font-size: 13px;
+}
+.workbench.command-workbench .overview-view .workspace-card-result { font-size: 13px; }
+.workbench.command-workbench .todo-task-route .detail-head > div { min-inline-size: 0; }
+.workbench.command-workbench .todo-task-route .detail-head .todo-task-heading {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; color: var(--wb-command-text); line-height: 1.25;
+}
+.workbench.command-workbench .todo-task-route .detail-head .eyebrow {
+  color: var(--wb-command-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.workbench.command-workbench .workbench-grid:not(.has-detail) > .desktop-settings { max-inline-size: 76rem; }

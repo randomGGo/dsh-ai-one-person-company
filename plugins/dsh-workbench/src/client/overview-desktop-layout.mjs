@@ -2,15 +2,20 @@ export const overviewDesktopLayout = `
 /* Desktop command deck: a wide working canvas with compact, secondary launchers. */
 .workbench .overview-content.overview-command-deck[hidden] { display: none; }
 .workbench .overview-content.overview-command-deck:not([hidden]) {
-  --overview-pane: #121e2a;
-  --overview-edge: #2a3c4e;
-  --overview-copy: #dce7ee;
-  --overview-muted: #a7b9c7;
+  --overview-pane: var(--wb-command-surface, #191e24);
+  --overview-edge: var(--wb-quiet-line, #2b333c);
+  --overview-copy: var(--wb-command-text, #f1f3f4);
+  --overview-muted: var(--wb-command-muted, #b6bdc5);
   display: grid;
   grid-template-rows: auto minmax(350px, 1fr) auto;
   align-content: stretch;
   gap: var(--wb-space-group, 8px);
   min-inline-size: 0;
+}
+/* Browse layouts share a readable work-area width; the relation canvas stays full width. */
+.workbench .overview-content.overview-command-deck:not([hidden])[data-overview-view]:not([data-overview-view="graph"]) {
+  grid-template-columns: minmax(0, min(100%, 76rem));
+  justify-content: start;
 }
 .workbench .overview-command-header {
   display: flex;
@@ -20,13 +25,13 @@ export const overviewDesktopLayout = `
   gap: 10px 20px;
   padding: 10px var(--wb-space-panel, 16px);
   background: var(--overview-pane);
-  border: 1px solid var(--overview-edge);
+  border: 1px solid transparent;
   border-radius: 12px;
 }
 .workbench .overview-command-kicker { color: var(--overview-muted); font-size: 12px; }
 .workbench .overview-command-header h2 {
   color: var(--overview-copy);
-  font-size: 20px;
+  font-size: 23px;
   line-height: 1.3;
   margin: 3px 0 0;
 }
@@ -40,13 +45,13 @@ export const overviewDesktopLayout = `
 }
 .workbench .overview-command-header .overview-view-switch.wb-ui-surface button.is-active {
   color: var(--overview-copy);
-  background: #25384a;
-  border-color: #52687b;
+  background: var(--wb-active-surface, #283a34);
+  border-color: transparent;
 }
 .workbench .overview-command-header .overview-view-switch.wb-ui-surface button:hover:not(:disabled) { color: var(--overview-copy); }
 .workbench .overview-command-deck > .overview-view:not([hidden]) {
   min-block-size: 0;
-  background: #0f1a26;
+  background: var(--overview-pane);
   border: 1px solid var(--overview-edge);
   border-radius: 12px;
   overflow: hidden;
@@ -58,7 +63,7 @@ export const overviewDesktopLayout = `
   margin: 0;
   padding: 8px var(--wb-space-panel, 16px);
   min-inline-size: 0;
-  background: #162433;
+  background: var(--overview-pane);
   border-block-end: 1px solid var(--overview-edge);
 }
 .workbench .overview-command-deck .graph-camera-zoom {
@@ -70,7 +75,7 @@ export const overviewDesktopLayout = `
   padding-inline-end: 8px;
   border-inline-end: 1px solid var(--overview-edge);
 }
-.workbench .overview-command-deck .graph-toolbar button { background: #1b2a3a; border-color: #3c5165; }
+.workbench .overview-command-deck .graph-toolbar button { background: var(--wb-command-raised, #20262d); border-color: var(--wb-command-line, #353d46); color: var(--overview-copy); font-size: 13px; }
 .workbench .overview-command-deck .graph-hint { color: var(--overview-muted); }
 .workbench .overview-command-deck .graph-stage {
   inline-size: 100%;

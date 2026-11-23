@@ -82,6 +82,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(await nav.getByRole('button').count()).toBe(4);
         await page.locator('.todo-filter select').selectOption('failed');
         await row.waitFor();
+        expect(await page.locator('.todo-task-deck > .detail-panel, .todo-task-deck > .todo-task-empty-pane').count()).toBe(0);
         for (const width of [2048, 2560, 3840]) {
           await page.setViewportSize({ width, height: 768 });
           const stats = page.locator('.todo-status-summary-item');
@@ -141,6 +142,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(panes.left).toBeLessThan(panes.right);
         expect(panes.queueScroll).toBe('auto');
         expect(panes.detailScroll).toBe('auto');
+        expect(await detail.locator('.todo-task-heading').textContent()).toMatch(/长标题/);
         expect(panes.separate).toBe(true);
         expect(await origin.locator('..').getAttribute('aria-current')).toBe('true');
         const previous = page.locator('#todo-task-results .workspace-task-row').nth(-2).getByRole('button').first();

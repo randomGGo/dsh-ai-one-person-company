@@ -7,6 +7,10 @@ export const todoSplitLayout = `
   gap: var(--wb-space-component, 12px);
   min-height: 0;
 }
+.workbench.command-workbench > .workbench-grid.todo-task-deck:not(.todo-task-route) {
+  grid-template-columns: minmax(0, min(100%, 76rem));
+  justify-content: start;
+}
 .workbench.command-workbench .workbench-grid.todo-task-deck > .todo-page {
   grid-area: 1 / 1;
   width: auto;
@@ -16,7 +20,7 @@ export const todoSplitLayout = `
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable;
 }
-.workbench.command-workbench .workbench-grid.todo-task-deck > :is(.detail-panel, .archived-handoff-detail, .todo-task-empty-pane) {
+.workbench.command-workbench .workbench-grid.todo-task-deck > :is(.detail-panel, .archived-handoff-detail) {
   grid-area: 1 / 2;
   box-sizing: border-box;
   min-height: 0;
@@ -25,16 +29,6 @@ export const todoSplitLayout = `
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
-.workbench.command-workbench .todo-task-empty-pane {
-  align-content: start;
-  padding: var(--wb-space-panel, 16px);
-  background: #101b27;
-  border: 1px solid #273849;
-  border-radius: 10px;
-  color: #aabac8;
-}
-.workbench.command-workbench .todo-task-empty-pane h2 { margin: 0 0 6px; color: #dae7ef; font-size: 16px; }
-.workbench.command-workbench .todo-task-empty-pane p { margin: 0; max-inline-size: 60ch; }
 .workbench.command-workbench .todo-task-deck .workspace-task-row[aria-current="true"] {
   box-shadow: inset 0 0 0 1px #78b9bf;
   background: #182d38;
@@ -52,7 +46,6 @@ export const todoSplitLayout = `
     grid-template-rows: minmax(0, 1fr);
     flex: 1 1 auto;
   }
-  .workbench.command-workbench .workbench-grid.todo-task-deck > .todo-task-empty-pane { display: none; }
   .workbench.command-workbench .workbench-grid.todo-task-deck > :is(.detail-panel, .archived-handoff-detail) {
     grid-area: 1 / 1;
   }
