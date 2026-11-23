@@ -14,7 +14,9 @@ function archiveError(cause) {
     'archive-template-initialization-failed': '档案模板未能完整生成，请检查默认文档目录和写入权限后重试。',
     'archive-rebind-requires-moved-archive-intent': '已有卡片引用。请确认这是同一档案移动后的新位置。',
     'archive-switch-requires-explicit-confirmation': '请确认要切换到另一档案目录。',
-    'archive-move-missing-linked-paths': `新位置缺少现有卡片引用：${(cause.missing ?? []).join('、')}`,
+    'archive-move-missing-linked-paths': cause.missing?.length
+      ? `新位置缺少现有卡片引用：${cause.missing.join('、')}` : '新位置缺少现有卡片引用。请核对是否选了完整档案目录。',
+    'archive-folder-unavailable': '此文件夹已移走或暂不可用。请恢复后重试，或返回档案根目录。',
     'archive-document-read-denied': '该目录或文件默认不开放正文读取。',
     'archive-root-identity-changed': '档案目录对象已变化，请重新确认并绑定位置。',
     'archive-root-pin-missing': '此位置尚未完成安全确认，请重新绑定并确认档案身份。',
@@ -61,6 +63,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const [syncRefreshError, setSyncRefreshError] = useState('');
   const lastBindingId = useRef(undefined);
   const bindingRef = useRef(null);
+  const archiveHeadingRef = useRef(null);
   const archiveSettingsRef = useRef(null);
   const listSequence = useRef(0);
   const previewSequence = useRef(0);
@@ -69,6 +72,8 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const openRequestKeyRef = useRef(null);
   openRequestKeyRef.current = openRequest?.key ?? null;
   const savedPath = location?.root ?? location?.defaultLocation ?? '';
+  const archiveUnavailable = location?.identityValid === false;
+  const needsLocationConfirmation = Boolean(location?.root) && (archiveUnavailable || pathDraft.trim() !== location.root);
   const [semanticDraftDirty, setSemanticDraftDirty] = useState(false);
   const locationPathDirty = Boolean(location) && pathDraft.trim() !== savedPath;
   const [importLibraryOpened, setImportLibraryOpened] = useState(false);
@@ -117,7 +122,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     }
   };
 
-  const refresh = async ({ resetPathDraft = false } = {}) => {
+  const refresh = async ({ resetPathDraft = false, nextFolder = '' } = {}) => {
     const sequence = ++listSequence.current;
     ++previewSequence.current;
     ++searchSequence.current;
@@ -152,23 +157,27 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       setSearchTruncated(false);
       setSearchSkippedOversize(false);
       setSearchSkippedUnreadable(false);
-      setFolder('');
+      setFolder(found.identityValid === false ? '' : nextFolder);
       setActiveSection('');
-      if (!found.root || found.identityValid === false) {
+      if (found.identityValid === false) {
+        setOverview({ suggestedLocation: null, sections: [] });
+        return false;
+      }
+      if (!found.root) {
         const nextOverview = await adapter.getArchiveOverview();
         if (sequence === listSequence.current && bindingId === bindingRef.current) setOverview(nextOverview);
         return false;
       }
       const [nextOverview, nextEntries] = await Promise.all([
         adapter.getArchiveOverview(),
-        adapter.listArchiveEntries(''),
+        adapter.listArchiveEntries(nextFolder),
       ]);
       if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
       setOverview(nextOverview);
       setEntries(nextEntries);
       return true;
     } catch (cause) {
-      if (sequence === listSequence.current) setDirectoryError({ message: archiveError(cause), folder: null });
+      if (sequence === listSequence.current) setDirectoryError({ message: archiveError(cause), folder: nextFolder });
       return false;
     } finally {
       if (sequence === listSequence.current) setLoadingEntries(false);
@@ -228,6 +237,15 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     try {
       if (await refresh()) await syncCards(true);
     } finally { setBusy(false); }
+  };
+
+  const recheckArchiveLocation = async (event) => {
+    const trigger = event.currentTarget;
+    setBindingMessage('');
+    if (await refresh()) {
+      setBindingMessage('档案已恢复读取。');
+      if (document.activeElement === trigger || document.activeElement === document.body) archiveHeadingRef.current?.focus();
+    }
   };
 
   const bind = async (moved = false, requestedPath = pathDraft) => {
@@ -465,8 +483,8 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const currentCardLinks = links;
 
   return <section className="archive-workspace wb-ui-surface" aria-label="协作档案">
-    <header className="archive-heading"><div><h2>协作档案</h2><p>从本机档案查找资料、预览内容或关联业务卡片。</p></div>
-      <div className="archive-heading-actions">{location?.root && <span className={`archive-binding-status${location.identityValid === false ? ' is-invalid' : ''}`}>{location.identityValid === false ? '绑定待重新确认' : '已绑定档案'}</span>}{location?.root && <button className="button button-primary" type="button" disabled={busy || pathDirty || (typeof adapter.syncArchiveCards === 'function' && !canSyncArchiveCards)} onClick={() => void refreshArchive()}>{typeof adapter.syncArchiveCards === 'function' ? '刷新档案并匹配总览卡片' : '刷新档案'}</button>}</div>
+    <header className="archive-heading"><div><h2 ref={archiveHeadingRef} tabIndex={-1}>协作档案</h2><p>从本机档案查找资料、预览内容或关联业务卡片。</p></div>
+      <div className="archive-heading-actions">{location?.root && <span className={`archive-binding-status${archiveUnavailable ? ' is-invalid' : ''}`}>{archiveUnavailable ? '档案暂不可用' : '已绑定档案'}</span>}{location?.root && !archiveUnavailable && <button className="button button-primary" type="button" disabled={busy || pathDirty || (typeof adapter.syncArchiveCards === 'function' && !canSyncArchiveCards)} onClick={() => void refreshArchive()}>{typeof adapter.syncArchiveCards === 'function' ? '刷新档案并匹配总览卡片' : '刷新档案'}</button>}</div>
     </header>
     {bindingMessage && <p className="notice notice-success" role="status">{bindingMessage}</p>}
     {syncMessage && <p className="notice notice-success" role="status">{syncMessage}</p>}
@@ -476,16 +494,19 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     {directoryError && <div className="notice notice-error">
       <p role="alert">档案读取失败。{directoryError.message}</p>
       <button className="button" type="button" disabled={busy || loadingEntries}
-        onClick={() => void (directoryError.folder === null ? refresh() : loadFolder(directoryError.folder))}>重新读取档案</button>
+        onClick={() => void refresh({ nextFolder: directoryError.folder ?? '' })}>重新读取档案</button>
     </div>}
-    {location?.identityValid === false && <p className="notice" role="alert">原档案目录已移动或身份发生变化。请选择正确目录并确认重新绑定后继续。</p>}
+    {archiveUnavailable && <div className="notice notice-error">
+      <p role="alert">原档案目录暂时无法访问，或该位置的文件夹已变化。请恢复原目录后重新检查。如果档案已移到新位置，请在下方选择或填写新路径，确认后再绑定。</p>
+      <button className="button" type="button" disabled={busy || loadingEntries} onClick={recheckArchiveLocation}>重新检查档案位置</button>
+    </div>}
     {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
       <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
       <div className="archive-settings-body">
         {!location.root && <p>协作档案可选。可以绑定已有 Markdown 档案，也可以新建档案，稍后继续业务任务。</p>}
         <div className="archive-location-path">
           <label>档案目录<input value={pathDraft} disabled={busy || !location} onChange={(event) => { setPathDraft(event.target.value); setMovedArchive(false); }} placeholder="输入绝对路径，或选择文件夹" /></label>
-          {overview.directoryPickerAvailable === true && typeof adapter.chooseArchiveDirectory === 'function' && <button className="button" type="button" disabled={busy} onClick={async () => {
+          {(location.directoryPickerAvailable ?? overview.directoryPickerAvailable) === true && typeof adapter.chooseArchiveDirectory === 'function' && <button className="button" type="button" disabled={busy} onClick={async () => {
             setBusy(true); setError('');
             try { const selectedPath = await adapter.chooseArchiveDirectory(); if (selectedPath) { setPathDraft(selectedPath); setMovedArchive(false); } }
             catch (cause) { setError(archiveError(cause)); }
@@ -498,10 +519,10 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
         }}>使用此档案</button></div>}
         {location?.root && <p className="archive-current-path">当前绑定：<code>{location.root}</code>{location.identityValid === false && <b>目录对象已变化，读取已锁定</b>}</p>}
         {locationPathDirty && <div className="archive-path-draft-note"><p>新位置尚未保存。</p><button className="button" type="button" disabled={busy} onClick={() => { setPathDraft(savedPath); setMovedArchive(false); setError(''); }}>恢复原位置</button></div>}
-        {location?.root && (pathDraft.trim() !== location.root || location.identityValid === false) && <label className="archive-move-confirm"><input type="checkbox" checked={movedArchive} onChange={(event) => setMovedArchive(event.target.checked)} />{location.linkedPathCount ? '确认这是同一档案移动后的新位置；将检查现有卡片引用' : '确认明确切换档案工作区'}</label>}
+        {needsLocationConfirmation && <label className="archive-move-confirm"><input type="checkbox" checked={movedArchive} onChange={(event) => setMovedArchive(event.target.checked)} />{location.linkedPathCount ? '确认这是同一档案移动后的新位置；将检查现有卡片引用' : '确认明确切换档案工作区'}</label>}
         <div className="archive-setting-actions">
-          <button className="button button-primary" type="button" disabled={busy || !pathDraft.trim()} onClick={() => bind(movedArchive)}>绑定此档案位置</button>
-          {typeof adapter.createArchiveLocation === 'function' && <button className="button" type="button" disabled={busy || !location.defaultLocation} onClick={createDefault}>在默认文档位置新建并绑定</button>}
+          <button className="button button-primary" type="button" disabled={busy || !pathDraft.trim() || (needsLocationConfirmation && !movedArchive)} onClick={() => bind(movedArchive)}>绑定此档案位置</button>
+          {!archiveUnavailable && typeof adapter.createArchiveLocation === 'function' && <button className="button" type="button" disabled={busy || !location.defaultLocation} onClick={createDefault}>在默认文档位置新建并绑定</button>}
         </div>
         {location?.defaultLocation && <small className="archive-default-path">默认文档位置：{location.defaultLocation}</small>}
         {!location.defaultLocation && <small className="archive-default-path">默认文档位置不可用，可手动输入绝对路径。</small>}

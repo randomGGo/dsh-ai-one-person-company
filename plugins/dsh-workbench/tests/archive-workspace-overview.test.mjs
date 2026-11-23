@@ -5,6 +5,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
 
 import { createArchiveWorkspace, nonWindowsDocumentsDir } from '../src/host/archive-workspace.mjs';
 import { ArchiveMarkdownPreview } from '../src/client/ArchiveMarkdownPreview.jsx';
@@ -73,6 +76,103 @@ describe('archive workspace overview and safe preview', () => {
     await expect(fs.stat(path.join(path.dirname(archiveRoot), 'Documents'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('recovers a temporarily unavailable archive and keeps card links when it moves', async () => {
+    const { adapter, archiveRoot } = await fixture();
+    const base = await fs.realpath(path.dirname(archiveRoot));
+    const original = path.join(base, path.basename(archiveRoot));
+    const moved = path.join(base, '合成档案新位置');
+    const incomplete = path.join(base, '缺少关联文件的合成档案');
+    await fs.mkdir(incomplete);
+    const move = async (from, to) => {
+      expect(path.dirname(await fs.realpath(from))).toBe(base);
+      expect(path.dirname(to)).toBe(base);
+      await fs.rename(from, to);
+    };
+    await adapter.bindArchiveLocation(original);
+    await adapter.saveCardArchiveLink('card-synthetic', '00-入口/README.md');
+    const originalBinding = await adapter.getArchiveLocation();
+    const originalLinks = await adapter.listCardArchiveLinks('card-synthetic');
+    expect(originalLinks).toHaveLength(1);
+    const { outputFiles } = await build({
+      stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
+        const adapter = Object.fromEntries(['getArchiveLocation', 'getArchiveOverview', 'listArchiveEntries', 'listCardArchiveLinks',
+          'previewArchiveEntry', 'bindArchiveLocation', 'syncArchiveCards'].map(method => [method, (...args) => window.archiveFixture(method, args)]));
+        createRoot(document.getElementById('root')).render(<ArchiveWorkspace adapter={adapter}
+          cards={[{ id: 'card-synthetic', title: '合成卡片' }]} />);
+      ` },
+      bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+      define: { 'process.env.NODE_ENV': '"test"' },
+    });
+    const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+      headless: true, args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+    let syncs = 0;
+    try {
+      const page = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+      page.setDefaultTimeout(4000);
+      await page.route('**/*', route => route.abort());
+      await page.exposeFunction('archiveFixture', (method, args) => {
+        if (method === 'syncArchiveCards') { syncs++; return {}; }
+        if (!['getArchiveLocation', 'getArchiveOverview', 'listArchiveEntries', 'listCardArchiveLinks',
+          'previewArchiveEntry', 'bindArchiveLocation'].includes(method)) throw Error('Unexpected fixture operation');
+        return adapter[method](...args);
+      });
+      await page.setContent('<html lang="zh"><main id="root"></main></html>');
+      await page.addScriptTag({ content: outputFiles[0].text });
+      const entries = page.getByRole('region', { name: '档案条目' });
+      const entryFolder = entries.getByRole('button', { name: /00-入口/ });
+      const recheck = page.getByRole('button', { name: '重新检查档案位置' });
+      const retry = page.getByRole('button', { name: '重新读取档案' });
+      const sync = page.getByRole('button', { name: '刷新档案并匹配总览卡片' });
+      await entryFolder.waitFor();
+      await move(original, moved);
+      await entryFolder.click();
+      await retry.click();
+      await page.getByText('档案暂不可用', { exact: true }).waitFor();
+      expect(await page.getByRole('alert').count()).toBe(1);
+      expect(await sync.count()).toBe(0);
+      expect(await entries.count()).toBe(0);
+      expect(await adapter.getArchiveLocation()).toMatchObject({
+        root: original, bindingId: originalBinding.bindingId, identityValid: false, linkedPathCount: 1,
+      });
+      await move(moved, original);
+      await recheck.press('Enter');
+      await entryFolder.waitFor();
+      await page.getByText('档案已恢复读取。', { exact: true }).waitFor();
+      expect(syncs).toBe(0);
+      expect(await adapter.getArchiveLocation()).toMatchObject({ bindingId: originalBinding.bindingId, identityValid: true });
+      await entryFolder.click();
+      await entries.getByRole('button', { name: /README\.md/ }).click();
+      await page.getByLabel('Markdown 原文').filter({ hasText: '正文仅供预览测试 body-only-token' }).waitFor();
+
+      await move(original, moved);
+      await sync.click();
+      await recheck.waitFor();
+      const directory = page.getByRole('textbox', { name: '档案目录', exact: true });
+      const consent = page.getByRole('checkbox', { name: /确认这是同一档案移动后的新位置/ });
+      const bind = page.getByRole('button', { name: '绑定此档案位置' });
+      await directory.fill(incomplete);
+      expect(await bind.isDisabled()).toBe(true);
+      await consent.check();
+      await bind.click();
+      await page.getByRole('alert').filter({ hasText: '新位置缺少现有卡片引用' }).waitFor();
+      expect(await directory.inputValue()).toBe(incomplete);
+      expect(await adapter.getArchiveLocation()).toMatchObject({ root: original, bindingId: originalBinding.bindingId });
+
+      await directory.fill(moved);
+      await consent.check();
+      await bind.click();
+      await entryFolder.waitFor();
+      const relocated = await adapter.getArchiveLocation();
+      expect(relocated).toMatchObject({ root: moved, identityValid: true, linkedPathCount: 1 });
+      expect(relocated.bindingId).not.toBe(originalBinding.bindingId);
+      expect(await adapter.listCardArchiveLinks('card-synthetic')).toEqual(originalLinks);
+      expect(syncs).toBe(1);
+    } finally { await browser.close(); }
+  }, 25_000);
+
   it('lists all supported entry kinds and recognizes the bound archive sections', async () => {
     const { adapter, archiveRoot } = await fixture();
     await adapter.bindArchiveLocation(archiveRoot);
@@ -94,6 +194,9 @@ describe('archive workspace overview and safe preview', () => {
     await expect(adapter.listArchiveEntries('.git')).rejects.toThrow();
     await expect(adapter.listArchiveEntries('99-杂项归档')).rejects.toThrow();
     await expect(adapter.listArchiveEntries('../00-入口')).rejects.toThrow();
+    await fs.mkdir(path.join(archiveRoot, '合成空目录'));
+    await expect(adapter.listArchiveEntries('合成空目录')).resolves.toEqual([]);
+    await expect(adapter.listArchiveEntries('合成失联目录')).rejects.toThrow('archive-folder-unavailable');
   });
 
   it('searches names across nested paths without searching file bodies', async () => {

@@ -340,7 +340,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
   const PROJECT_MANAGER_ID = 'dsh-workbench-default-org-v1-project-manager';
   const DEFAULT_ARCHIVE_CARD_ID = 'dsh-workbench-default-card-v1-archive';
   const DEFAULT_WORKBENCH_CARD_ID = 'dsh-workbench-default-card-v1-workbench';
-  const listEntries = async (root, relativePath = '') => {
+  const listEntries = async (root, relativePath = '', { requireDirectory = false } = {}) => {
     const rel = relativePath ? allowedRel(relativePath) : '';
     const dir = rel ? path.join(root, ...rel.split('/')) : root;
     let names;
@@ -348,7 +348,11 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       const before = await statSafeDirectory(root, rel);
       names = await fs.readdir(dir, { withFileTypes: true });
       await assertDirectoryStable(root, rel, before);
-    } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (requireDirectory) throw new Error('archive-folder-unavailable');
+      return [];
+    }
     const out = [];
     for (const item of names) {
       if (item.name.startsWith('.')) continue;
@@ -382,7 +386,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       let defaultLocation = null;
       try { defaultLocation = path.join(await resolveDocumentsDir(documentsDir), ACTIVE_PROJECT_NAME, '协作档案'); }
       catch (error) { if (error.message !== 'archive-documents-folder-unavailable') throw error; }
-      return { root: row?.root ?? null, bindingId: row?.binding_id || null, identityValid, linkedPathCount: db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_links').get().count, defaultLocation };
+      return { root: row?.root ?? null, bindingId: row?.binding_id || null, identityValid, linkedPathCount: db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_links').get().count, defaultLocation, directoryPickerAvailable: directoryPickerAvailable() };
     },
     async getArchiveOverview() {
       const boundRoot = getRoot();
@@ -520,7 +524,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
     }); },
     async listArchiveEntries(relativePath = '') {
       const before = await requireRoot();
-      const out = await listEntries(before.root, relativePath);
+      const out = await listEntries(before.root, relativePath, { requireDirectory: true });
       const current = await requireRoot();
       if (current.bindingId !== before.bindingId || current.identity.dev !== before.identity.dev || current.identity.ino !== before.identity.ino) throw new Error('archive-root-identity-changed');
       return out;
