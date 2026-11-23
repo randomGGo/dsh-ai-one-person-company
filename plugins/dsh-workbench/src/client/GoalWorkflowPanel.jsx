@@ -3,6 +3,7 @@ import { formatLocalDateTime as formatDate } from '../shared/local-dates.mjs';
 import { completedResultForHandoff, executionStatusText, messageOf } from './actions.mjs';
 import { GoalWorkflowContinuationPanel } from './GoalWorkflowContinuationPanel.jsx';
 import { RecoveredReviewReworkPanel } from './RecoveredReviewReworkPanel.jsx';
+import { workflowAttemptHistory } from './workflow-attempt-history.mjs';
 import { createInitialReworkReader } from './rework-ui-model.mjs';
 import { WorkflowCheckScenario, WorkflowDeliveryDetail, WorkflowHistoricalReview, WorkflowRoleGuideSnapshot } from './TaskDeliverablesPanel.jsx';
 import { WorkflowRunReproductionDraft, workflowRunReproductionFromDraft } from './WorkflowRunReproduction.jsx';
@@ -48,6 +49,33 @@ async function readAssignedControls(adapter, handoffId) {
 
 function matchesTaskWorkflow(workflow, handoffId) {
   return workflow?.handoffId === handoffId && Array.isArray(workflow.steps);
+}
+
+export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, statusText, inspectAttemptFile, onViewHandoff }) {
+  const [viewedNumber, setViewedNumber] = useState(null);
+  const history = workflowAttemptHistory(workflow, handoffId, step.id, viewedNumber);
+  const renderAttempt = (attempt, index, Entry = 'li') => {
+    if (!attempt) return <Entry key={index}>此条记录暂不可核对。</Entry>;
+    const priorChild = handoffs.find((item) => item.id === attempt.childHandoffId);
+    return <Entry key={attempt.attempt ?? index}>
+      {Number.isSafeInteger(attempt.attempt) && attempt.attempt > 0 ? `第 ${attempt.attempt} 次` : '尝试编号待核对'} · {statusText(attempt.status)}
+      {attempt.childHandoffId && <p>子任务：{priorChild ? <><span>{priorChild.goal} · {executionStatusText(priorChild.execution?.status)}</span> <button className="button" type="button" onClick={() => onViewHandoff(priorChild, { preserveSameCardDraft: true })}>查看子任务详情</button></> : attempt.childHandoffId}</p>}
+      {attempt.result?.summary && <p>交付：{attempt.result.summary}</p>}
+      <WorkflowHistoricalReview attempt={attempt} current={attempt.attempt === step.attempt}
+        acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewAttemptFile={inspectAttemptFile} />
+    </Entry>;
+  };
+  return <details>
+    <summary>派发与返工历史（{step.attempts.length} 次）</summary>
+    {history && <label>查看执行尝试（只读）
+      <select value={viewedNumber === null || history.selected === history.current ? '' : history.selected.attempt}
+        onChange={event => setViewedNumber(event.target.value ? Number(event.target.value) : null)}>
+        <option value="">最新 · 第 {history.current.attempt} 次 · {statusText(history.current.status)}</option>
+        {history.attempts.slice(1).map(attempt => <option key={attempt.attempt} value={attempt.attempt}>第 {attempt.attempt} 次 · {statusText(attempt.status)}</option>)}
+      </select>
+    </label>}
+    {history ? renderAttempt(history.selected, 0, 'div') : <ol>{step.attempts.map((attempt, index) => renderAttempt(attempt, index))}</ol>}
+  </details>;
 }
 
 export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff,
@@ -351,16 +379,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
             onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
             onRefresh={() => refreshDelivery(step.id)}
             onViewDeliverables={source => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true })} />
-          {step.attempts?.length > 0 && <details><summary>派发与返工历史（{step.attempts.length} 次）</summary><ol>{step.attempts.map((attempt, index) => {
-            const priorChild = handoffs.find((item) => item.id === attempt.childHandoffId);
-            return <li key={attempt.attempt ?? index}>
-              第 {attempt.attempt ?? index + 1} 次 · {statusText(attempt.status)}
-              {attempt.childHandoffId && <p>子任务：{priorChild ? <><span>{priorChild.goal} · {executionStatusText(priorChild.execution?.status)}</span> <button className="button" type="button" onClick={() => onViewHandoff(priorChild, { preserveSameCardDraft: true })}>查看子任务详情</button></> : attempt.childHandoffId}</p>}
-              {attempt.result?.summary && <p>交付：{attempt.result.summary}</p>}
-              <WorkflowHistoricalReview attempt={attempt} current={attempt.attempt === step.attempt}
-                acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewAttemptFile={inspectAttemptFile} />
-            </li>;
-          })}</ol></details>}
+          {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
+            workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}
+            inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}
           {assignment && <p className="execution-isolation-note">独立复核任务：{assignment.handoffId} · {executionStatusText(assignment.status)} · 复核人 {agents.find((agent) => agent.id === assignment.reviewerAgentId)?.name ?? assignment.reviewerAgentId}{reviewTask ? <> <button className="button" type="button" onClick={() => onViewHandoff(reviewTask, { preserveSameCardDraft: true })}>查看复核任务</button></> : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <> <button className="button" type="button" disabled={busy}
             onClick={() => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest })}>读取复核任务详情</button></>}</p>}
           {step.collectionAssignment && <p className="execution-isolation-note">CEO 结果收集任务：{step.collectionAssignment.handoffId} · {executionStatusText(step.collectionAssignment.status)}{handoffs.find((item) => item.id === step.collectionAssignment.handoffId) && <> <button className="button" type="button" onClick={() => onViewHandoff(handoffs.find((item) => item.id === step.collectionAssignment.handoffId), { preserveSameCardDraft: true })}>查看收集任务</button></>}</p>}
