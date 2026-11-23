@@ -14,7 +14,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
 
       const compact = window.compactTodo === true;
       const card = { id: 'card', title: '合成业务卡', projectName: '合成项目', metrics: [] };
-      const task = { id: 'task', requestId: 'creation-request', cardId: card.id, agentId: 'agent', goal: '合成交办', createdAt: '2026-11-20T00:00:00Z',
+      const task = { id: 'task', requestId: 'creation-request', cardId: card.id, agentId: 'agent', goal: window.taskGoal ?? '合成交办', createdAt: '2026-11-20T00:00:00Z',
         snapshot: { card: { ...card, description: '合成冻结说明' }, agent: { name: '合成 Agent' } },
         execution: { status: compact ? 'interrupted' : 'pending' } };
       const { requestId, ...summary } = task;
@@ -318,6 +318,32 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await todo.waitForFunction(() => window.reads.full === 3);
     expect(await search.inputValue()).toBe('合成 Agent');
     expect(todoErrors).toEqual([]);
+
+    const longGoalPage = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+    try {
+      longGoalPage.setDefaultTimeout(5000);
+      await longGoalPage.route('**/*', route => route.abort());
+      await longGoalPage.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+      const fullGoal = '合成交办标题\n' + '保留完整要求并核对原始记录。'.repeat(32) + '\n尾段唯一检索词';
+      await longGoalPage.evaluate((goal) => { window.compactTodo = true; window.taskGoal = goal; }, fullGoal);
+      await longGoalPage.addScriptTag({ content: bundle });
+      await longGoalPage.evaluate(() => window.mount());
+      await longGoalPage.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).press('Enter');
+      await longGoalPage.getByRole('searchbox', { name: '搜索任务' }).fill('尾段唯一检索词');
+      const matches = longGoalPage.getByRole('region', { name: '任务筛选结果' });
+      const task = matches.getByRole('article', { name: '合成交办标题…', exact: true });
+      const action = task.getByRole('button', { name: '核对原会话：合成交办标题…', exact: true });
+      await action.press('Enter');
+      const detail = longGoalPage.getByRole('complementary', { name: '业务卡片详情' });
+      await detail.getByRole('heading', { name: '合成交办标题…', exact: true }).waitFor();
+      const goal = detail.locator('.task-goal-details');
+      expect(await goal.locator('p').isVisible()).toBe(false);
+      await goal.getByText('完整任务目标', { exact: true }).press('Enter');
+      expect(await goal.locator('p').isVisible()).toBe(true);
+      expect(await goal.locator('p').textContent()).toBe(fullGoal);
+      await detail.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+      await longGoalPage.waitForFunction(element => element === document.activeElement, await action.elementHandle());
+    } finally { await longGoalPage.close(); }
 
     const large = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
     large.setDefaultTimeout(6000);

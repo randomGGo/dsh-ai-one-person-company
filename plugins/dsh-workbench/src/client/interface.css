@@ -1030,6 +1030,12 @@
 }
 .workbench.command-workbench .task-first-actions > p { margin-block: 0 6px; }
 .workbench.command-workbench .task-first-actions > p:last-child { margin-block-end: 0; }
+.workbench.command-workbench .task-goal-details > summary {
+  display: list-item; align-content: center;
+}
+.workbench.command-workbench .task-goal-details > p {
+  margin: 0 12px 12px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .workbench.command-workbench .task-card-context > summary,
 .workbench.command-workbench .card-danger-fold > summary { cursor: pointer; padding-block: 8px; }
 .workbench.command-workbench .card-danger-fold > .button-danger { color: #ffd9d2; border-color: #a8756a; }

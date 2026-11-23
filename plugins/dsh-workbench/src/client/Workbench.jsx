@@ -18,7 +18,7 @@ import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentManagementDraftDirty } from './agent-management.mjs';
-import { canInspectTaskContinuation, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { canInspectTaskContinuation, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -2411,8 +2411,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === archivedHandoff.id);
   const todoSplit = activeTab === 'todo' && !editingCard && (!selectedCard || Boolean(selectedHandoffId));
   const todoDetailActive = todoSplit && Boolean(archivedTodoDetail || !needsFullWorkspace && selectedHandoffId && selectedCard && showCardDetail);
-  const todoTaskHeading = todoDetailActive && selectedHandoffId && !archivedTodoDetail
+  const todoTaskGoal = todoDetailActive && selectedHandoffId && !archivedTodoDetail
     ? selectedHandoffs.find(item => item.id === selectedHandoffId)?.goal : null;
+  const todoTaskHeading = todoTaskGoal ? taskGoalPreview(todoTaskGoal) : null;
   const lastLinkedTask = linkedTaskTrail.at(-1);
   const returnLink = lastLinkedTask?.destinationId === selectedHandoffId ? lastLinkedTask : null;
   const selectedTask = selectedHandoffId ? workspace.handoffs.find((item) => item.id === selectedHandoffId) : null;
@@ -2723,9 +2724,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         })}</ul></section>}
       </TodoPage>}
       {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
-        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined} title={todoTaskHeading || undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <div className="task-detail-navigation">
+        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <div className="task-detail-navigation">
           {todoTaskHeading && returnLink && <button className="button" disabled={busy} type="button"
-            aria-label={`返回上一个任务：${returnLink.task.goal}`} title={returnLink.task.goal}
+            aria-label={`返回上一个任务：${taskGoalPreview(returnLink.task.goal)}`}
             onClick={() => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink })}>返回上一个任务</button>}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>
         </div>}</div>
@@ -2738,6 +2739,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {!selectedTaskPaused && selectedTaskActivity?.next && <p>{selectedTaskActivity.next}</p>}
           {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={focusTaskWorkflow}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : !selectedWorkflow.activity && selectedTask.execution?.status === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
         </section>}
+        {todoTaskHeading && todoTaskHeading !== todoTaskGoal && <FullTaskGoal key={selectedHandoffId} goal={todoTaskGoal} />}
         {selectedCard && !editingCard && <CardContext className="task-card-context">
           {todoTaskHeading && <summary>业务卡片上下文：{selectedCard.title} · 负责人与资料</summary>}
           <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button>{typeof adapter.deleteCard === 'function' && <details className="card-danger-fold"><summary>更多操作</summary><button className="button button-danger card-delete-action" type="button" disabled={busy} onClick={() => deleteCard(selectedCard)}>删除卡片</button></details>}</div>
@@ -2846,7 +2848,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryId(old => old === item.id ? null : old); }}
             onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) openHistoryBody(item); }}
             ref={(node) => { if (node) handoffRefs.current.set(item.id, node); else handoffRefs.current.delete(item.id); }}>
-            <summary><b>{item.goal}</b><span>{item.snapshot?.agent?.name} · {formatDate(item.createdAt)}</span><span className="status-pill">{taskStatus}</span></summary>
+            <summary><b>{item.id === selectedHandoffId && todoTaskHeading ? todoTaskHeading : item.goal}</b><span>{item.snapshot?.agent?.name} · {formatDate(item.createdAt)}</span><span className="status-pill">{taskStatus}</span></summary>
             {openedHandoffDetailIds.has(item.id) && (Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string'
               ? <button className="button" type="button" disabled={busy} onClick={() => openHistoryBody(item)}>{busy ? '正在读取详情…' : '读取任务详情'}</button>
               : (() => {
@@ -3028,8 +3030,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </aside>}
     {archivedTodoDetail
       && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情">
-      <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{archivedHandoff.goal}</h2></div><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
+      <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedHandoff.goal)}</h2></div><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
       <p className="status-pill">{archivedWorkflow?.activity?.label ?? executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
+      {taskGoalPreview(archivedHandoff.goal) !== archivedHandoff.goal && <FullTaskGoal key={archivedHandoff.id} goal={archivedHandoff.goal} />}
       <div className="handoff-snapshot">
         <p><b>原卡片：</b>{archivedHandoff.snapshot?.card?.title ?? '卡片已删除'} · {archivedHandoff.snapshot?.card?.projectName || '未归属项目'}</p>
         <p><b>冻结 Agent：</b>{archivedHandoff.snapshot?.agent?.name ?? '未知'}</p>
@@ -3049,6 +3052,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </section>}
     </div>
   </main>;
+}
+
+function FullTaskGoal({ goal }) {
+  return <details className="card-detail-fold task-goal-details">
+    <summary>完整任务目标</summary>
+    <p>{goal}</p>
+  </details>;
 }
 
 function goalWorkflowPlanErrorMessage(reason) {

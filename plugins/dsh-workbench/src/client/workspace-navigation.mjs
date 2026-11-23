@@ -42,6 +42,13 @@ export const TASK_GROUPS = [
 
 export const TODO_STATUSES = new Set(['pending', 'queued_paused', 'interrupted', 'failed']);
 
+export function taskGoalPreview(goal) {
+  const firstLine = goal.split(/\r?\n/u, 1)[0].trim();
+  const characters = Array.from(firstLine);
+  const limit = 64;
+  return firstLine === goal && characters.length <= limit ? goal : `${characters.slice(0, limit).join('').trimEnd()}…`;
+}
+
 export function cardsForSearch(cards, agents, query = '') {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return [...cards];

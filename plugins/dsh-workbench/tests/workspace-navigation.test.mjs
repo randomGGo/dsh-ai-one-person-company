@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { cardsForSearch, agentBranchIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, saveOverviewView, rootHandoffForWorkflowDecision, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
+import { cardsForSearch, agentBranchIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, saveOverviewView, rootHandoffForWorkflowDecision, taskGoalPreview, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
 import { AiWorkspacePage, TodoPage } from '../src/client/WorkspacePages.jsx';
 import { ArchiveWorkspace } from '../src/client/ArchiveWorkspace.jsx';
 
 describe('workspace navigation data views', () => {
+  it('keeps short task titles and bounds a single long line without splitting a surrogate pair', () => {
+    const exactLimit = '目'.repeat(63) + '🔍';
+    expect(taskGoalPreview(exactLimit)).toBe(exactLimit);
+    expect(taskGoalPreview(exactLimit + '附加要求')).toBe(exactLimit + '…');
+  });
+
   it('keeps the local import workflow available behind a closed library disclosure', () => {
     const markup = renderToStaticMarkup(React.createElement(ArchiveWorkspace, {
       adapter: { getImportedDocumentLibrary() {}, configureImportedDocumentOcr() {} },
