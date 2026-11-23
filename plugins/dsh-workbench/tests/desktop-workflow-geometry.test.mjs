@@ -76,16 +76,22 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const row = page.locator('#todo-task-results .workspace-task-row').first();
         const primary = page.getByRole('button', { name: '新建交办', exact: true });
         await expect.poll(() => todo.isEnabled()).toBe(true);
+        expect(await page.getByRole('button', { name: '新建业务卡片', exact: true }).count()).toBe(1);
         await todo.press('Enter');
+        expect(await page.getByRole('button', { name: '新建业务卡片', exact: true }).count()).toBe(0);
+        expect(await nav.getByRole('button').count()).toBe(4);
         await page.locator('.todo-filter select').selectOption('failed');
         await row.waitFor();
         for (const width of [2048, 2560, 3840]) {
           await page.setViewportSize({ width, height: 768 });
           const stats = page.locator('.todo-status-summary-item');
-          expect(await stats.count()).toBe(3);
+          expect(await stats.count()).toBe(2);
+          expect(await page.locator('.todo-quick-filters button').count()).toBe(2);
           for (const stat of await stats.all()) expect((await rect(stat)).width).toBeLessThan(170);
           const [r, act] = await Promise.all([rect(row), rect(row.getByRole('button').first())]);
+          expect((await rect(page.locator('.todo-page'))).width).toBeLessThanOrEqual(1216);
           expect(r.width).toBeLessThanOrEqual(600);
+          expect(Math.abs(act.y - r.y)).toBeLessThanOrEqual(14);
           expect(act.x - r.x).toBeLessThan(500);
         }
         if (count !== 70) continue;
@@ -99,6 +105,15 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await primary.press('Enter');
         const goal = page.getByRole('textbox', { name: '交办目标' });
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
+        await goal.fill('合成目标，返回后仍在');
+        const createOwnerCard = page.getByRole('button', { name: '新建归属卡片', exact: true });
+        await createOwnerCard.press('Enter');
+        const title = page.getByRole('textbox', { name: '卡片标题' });
+        await expect.poll(() => title.evaluate(e => document.activeElement === e)).toBe(true);
+        await page.getByRole('button', { name: '取消编辑', exact: true }).press('Enter');
+        await expect.poll(() => createOwnerCard.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await goal.inputValue()).toBe('合成目标，返回后仍在');
+        await goal.fill('');
         await overview.press('Enter');
         await todo.press('Enter');
         expect(await goal.isVisible()).toBe(false);

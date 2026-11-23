@@ -8,13 +8,14 @@ import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHan
 import { DEFAULT_POLL_INTERVAL_MS, PARKED_POLL_INTERVAL_MS, createAutoRefresh, getAutoRefreshInterval, mergeAutoRefresh } from './auto-refresh.mjs';
 import { groupCardsByAgent } from './overview.mjs';
 import { GraphCanvas } from './GraphCanvas.jsx';
+import { overviewDesktopLayout } from './overview-desktop-layout.mjs';
 import { AiWorkspacePage, AgentSettingsPage, DailyReport, ExecutionPermissionPanel, HandoffReviewPanel, OsActionProposalPanel, OverviewCardList, ProjectOverview, TaskReadScopePanel, TodoPage, TopicExplorationPanel } from './WorkspacePages.jsx';
 import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSessionChoiceBinding } from './NativeSessionPanels.jsx';
 import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
 import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentManagementDraftDirty } from './agent-management.mjs';
-import { canInspectTaskContinuation, DEV_ACCEPTANCE_TAB, readOverviewView, saveOverviewView, todoBadgeCount, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { canInspectTaskContinuation, DEV_ACCEPTANCE_TAB, readOverviewView, saveOverviewView, todoBadgeCount, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -2165,7 +2166,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, '未批准的本机动作提案已撤回');
 
   const staffingRoster = [...workspace.agents, ...(workspace.teamProposalAgents ?? []).filter(agent => !workspace.agents.some(active => active.id === agent.id))];
-  const inProgressCount = overviewHandoffs.filter((item) => ['starting', 'running'].includes(item.execution?.status)).length;
   const pendingCount = todoBadgeCount(todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds);
   const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab);
   const changeTab = (tabId) => {
@@ -2233,22 +2233,29 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </div>;
   };
 
-  return <main className={`workbench ${preview ? 'workbench-preview' : ''}`}>
-    {preview && <div className="preview-banner">{adapter.persistentPreview ? '模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。' : '模拟预览 · 刷新后重置，不读取正式资料。'}</div>}
-    <header className="workbench-head wb-ui-surface">
-      <div className="workbench-brand"><h1>{ACTIVE_PROJECT_NAME}</h1><WorkbenchBuildMeta pageVisible={pageVisible} /></div>
+  return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
+    {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
+    <header className="workbench-head workbench-command-header wb-ui-surface">
+      <div className="workbench-brand">
+        <svg className="command-brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6 17V8.5a2 2 0 0 1 2-2h8.5M18 7v8.5a2 2 0 0 1-2 2H7.5M10 14l4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+          <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+        </svg>
+        <h1>{ACTIVE_PROJECT_NAME}</h1>
+      </div>
+      <nav className="workbench-nav wb-ui-surface" aria-label="工作台主导航">
+        <div className="workbench-tabs">{[...WORKSPACE_TABS, ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map((tab) => <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={busy || workspaceBootPending} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>
+          <span className="workbench-tab-label">{tab.label}</span>
+          {tab.id === 'todo' && pendingCount > 0 && <span className="tab-badge" aria-label={`${pendingCount} 项待处理`}>{pendingCount}</span>}
+        </button>)}</div>
+      </nav>
       <div className="workbench-head-actions">
-      {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
-      <button className={`button ${activeTab === 'overview' ? 'button-primary' : ''}`} disabled={busy || workspaceBootPending} onClick={addCard} type="button">新建业务卡片</button>
+        {preview && !adapter.persistentPreview && <span className="command-preview-label" title="刷新后重置，不读取正式资料。">合成预览</span>}
+        <WorkbenchBuildMeta pageVisible={pageVisible} />
+        {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
+        {activeTab === 'overview' && <button className="button button-primary" disabled={busy || workspaceBootPending} onClick={addCard} type="button">新建业务卡片</button>}
       </div>
     </header>
-    <nav className="workbench-nav wb-ui-surface" aria-label="工作台主导航">
-      <div className="workbench-tabs">{[...WORKSPACE_TABS, ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map((tab) => <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={busy || workspaceBootPending} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>
-        <span className="workbench-tab-copy"><span className="workbench-tab-label">{tab.label}</span><small className="workbench-tab-description">{WORKSPACE_TAB_HINTS[tab.id]}</small></span>
-        {tab.id === 'todo' && pendingCount > 0 && <span className="tab-badge" aria-label={`${pendingCount} 项待处理`}>{pendingCount}</span>}
-      </button>)}</div>
-      <div className="workbench-live-counts" aria-label="工作台运行摘要"><span className="workbench-live-count is-agents"><strong>{workspace.agents.length}</strong><span>个已配置 Agent</span></span><span className="workbench-live-count is-running"><strong>{inProgressCount}</strong><span>项执行中</span></span></div>
-    </nav>
     {workspaceBootPending && <p className="notice" role="status">正在读取工作台…</p>}
     {(error || message) && <div className={`notice ${error ? 'notice-error' : 'notice-success'}`} role="status">{error || message}</div>}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
@@ -2263,23 +2270,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {needsFullWorkspace && <p className="notice" role="status">{workspaceReadError ? <>
         读取工作区失败：{workspaceReadError} <button className="button" type="button" onClick={() => setWorkspaceReadRetry((old) => old + 1)}>重新读取</button>
       </> : needsAgentCatalog ? '正在读取岗位与技能目录…' : '正在读取完整任务记录…'}</p>}
-      {activeTab === 'overview' && showOverview && <div className={`overview-content ${canSaveUnassignedTarget ? 'has-ceo-goal-intake' : ''}`}>
-        {canSaveUnassignedTarget && <section className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
-          <form onSubmit={(event) => { event.preventDefault(); saveCeoGoal(); }}>
-            <label htmlFor="ceo-goal-input">给 CEO 交办</label>
-            <textarea id="ceo-goal-input" rows={2} value={ceoGoal} maxLength={500} disabled={busy} placeholder="直接写下你希望推进的目标" onChange={(event) => setCeoGoal(event.target.value)} />
-            <button className="button button-primary" type="submit" disabled={busy || !ceoGoal.trim() || ceoGoal.trim().length > 500}>保存目标</button>
-          </form>
-          <p>保存后在待办查看。</p>
-          {ceoSavedTargetId && <div role="status"><span>目标已记录。</span><button className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button></div>}
-        </section>}
+      {activeTab === 'overview' && showOverview && <div className="overview-content overview-command-deck">
+        <style>{overviewDesktopLayout}</style>
+        <header className="overview-command-header">
+          <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
         <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
-          <span>总览方式</span>
           <button className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'} onClick={() => chooseOverviewView('graph')}>关系画布</button>
           <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'} onClick={() => chooseOverviewView('list')}>卡片列表</button>
           <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
         </div>
-        <div className="overview-view" hidden={overviewView !== 'graph'}><GraphCanvas
+        </header>
+        <div className="overview-view overview-command-canvas" hidden={overviewView !== 'graph'}><GraphCanvas
           visible={overviewView === 'graph'}
           groups={overviewGroups}
           agents={workspace.agents}
@@ -2304,10 +2305,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           }))}
           executionStatus={executionStatus} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
         /></div>}
+        <div className="overview-command-support">
+        {canSaveUnassignedTarget && <details className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
+          <summary><b>给 CEO 交办</b><small>记录待推进的目标</small></summary>
+          <div className="overview-intake-body">
+          <form onSubmit={(event) => { event.preventDefault(); saveCeoGoal(); }}>
+            <label htmlFor="ceo-goal-input">给 CEO 交办</label>
+            <textarea id="ceo-goal-input" rows={2} value={ceoGoal} maxLength={500} disabled={busy} placeholder="直接写下你希望推进的目标" onChange={(event) => setCeoGoal(event.target.value)} />
+            <button className="button button-primary" type="submit" disabled={busy || !ceoGoal.trim() || ceoGoal.trim().length > 500}>保存目标</button>
+          </form>
+          <p>保存后在待办查看。</p>
+          {ceoSavedTargetId && <div role="status"><span>目标已记录。</span><button className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button></div>}
+          </div>
+        </details>}
         <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics} onRunManualPatrol={runCeoManualPatrol} onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
         {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
           adapter={adapter} cards={workspace.cards} handoffs={overviewHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
           onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
+        </div>
       </div>}
       {!needsFullWorkspace && activeTab === 'agentSettings' && <AgentSettingsPage
         initialTeamProposal={teamProposalRequest}

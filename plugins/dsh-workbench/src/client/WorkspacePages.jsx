@@ -16,6 +16,7 @@ import { explainExecutionPermissionDecision } from '../shared/execution-permissi
 import { MODEL_TRIAL_PROMPT, MODEL_TRIAL_PROMPT_ID } from '../shared/model-trial.mjs';
 import { PublicTopicSearchAuthorizationPanel } from './PublicTopicSearchAuthorizationPanel.jsx';
 import { MobileSharingPreview } from './MobileSharingPreview.jsx';
+import './desktop-settings.css';
 export { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, nativeTextAuthorizationErrorMessage } from './NativeSessionPanels.jsx';
 
 export function TaskReadScopePanel({ adapter, handoff, busy, archived = false }) {
@@ -392,26 +393,32 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
   useEffect(() => {
     if (archiveOpenRequest) setSection('archive');
   }, [archiveOpenRequest]);
-  return <section className="workspace-page ai-page wb-ui-surface">
-    <PageHeading title="工作台设置" />
+  return <section className="workspace-page ai-page wb-ui-surface desktop-settings" aria-labelledby="desktop-settings-title">
+    <header className="desktop-settings-heading">
+      <h2 id="desktop-settings-title">工作台设置</h2>
+      <p>管理本机资料、任务运行和工作台版本。</p>
+    </header>
     <nav className="ai-workspace-sections" aria-label="工作台设置页面">
       <button id="ai-workspace-tab-archive" className={`ai-workspace-section is-archive${section === 'archive' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'archive'} aria-controls="ai-workspace-archive" onClick={() => setSection('archive')}><span>协作档案</span><small>选择文件夹、查看档案</small></button>
       <button id="ai-workspace-tab-execution" className={`ai-workspace-section is-execution${section === 'execution' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'execution'} aria-controls="ai-workspace-execution" onClick={() => setSection('execution')}><span>任务调度</span><small>同时能跑几个任务</small></button>
       <button id="ai-workspace-tab-mobile-sharing" className={`ai-workspace-section is-mobile-sharing${section === 'mobile-sharing' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'mobile-sharing'} aria-controls="ai-workspace-mobile-sharing" onClick={() => setSection('mobile-sharing')}><span>任务快照</span><small>查看本机任务和用量</small></button>
       <button id="ai-workspace-tab-release" className={`ai-workspace-section is-release${section === 'release' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'release'} aria-controls="ai-workspace-release" onClick={() => setSection('release')}><span>版本与更新</span><small>查看版本、检查更新</small></button>
     </nav>
-    <div id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
+    <div className="desktop-settings-panel is-wide" id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
       {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
         ? <ArchiveWorkspace adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} />
-        : <p className="note">{preview ? '此预览不连接协作档案。请到桌面 DSH 的工作台设置绑定或查看档案。' : '当前 DSH 没有提供协作档案接口，无法在此设置档案位置。请检查工作台插件是否已启用。'}</p>}
+        : <section className="desktop-settings-unavailable" aria-label="协作档案">
+          <h3>协作档案</h3>
+          <p className="note">{preview ? '此预览不连接协作档案。请到桌面 DSH 的工作台设置绑定或查看档案。' : '当前 DSH 没有提供协作档案接口，无法在此设置档案位置。请检查工作台插件是否已启用。'}</p>
+        </section>}
     </div>
-    <div id="ai-workspace-release" hidden={section !== 'release'} aria-labelledby="ai-workspace-tab-release">
+    <div className="desktop-settings-panel" id="ai-workspace-release" hidden={section !== 'release'} aria-labelledby="ai-workspace-tab-release">
       <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} />
     </div>
-    <div id="ai-workspace-execution" hidden={section !== 'execution'} aria-labelledby="ai-workspace-tab-execution">
+    <div className="desktop-settings-panel" id="ai-workspace-execution" hidden={section !== 'execution'} aria-labelledby="ai-workspace-tab-execution">
       <ExecutionConcurrencySettings adapter={adapter} busy={busy} settings={executionSettings} onSave={onSetExecutionConcurrency} />
     </div>
-    <div id="ai-workspace-mobile-sharing" hidden={section !== 'mobile-sharing'} aria-labelledby="ai-workspace-tab-mobile-sharing">
+    <div className="desktop-settings-panel" id="ai-workspace-mobile-sharing" hidden={section !== 'mobile-sharing'} aria-labelledby="ai-workspace-tab-mobile-sharing">
       <MobileSharingPreview adapter={adapter} />
     </div>
   </section>;
@@ -425,9 +432,8 @@ export function ExecutionConcurrencySettings({ adapter, busy = false, settings, 
   const valid = Number.isSafeInteger(parsed) && parsed > 0;
   const supportsControl = typeof adapter?.setExecutionConcurrency === 'function' && typeof onSave === 'function';
   const available = supportsControl && Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0;
-  return <section className="workspace-page" aria-label="工作台任务并发">
-    <PageHeading title="任务调度" description="设置同时能运行几个任务。" />
-    <p>占用运行名额：{Number.isSafeInteger(settings?.activeCount) ? settings.activeCount : '未知'} · 已让出名额、待处理：{Number.isSafeInteger(settings?.parkedCount) ? settings.parkedCount : '未知'}。中断后，未确认已停止且空闲的任务仍占名额。</p>
+  return <section className="workspace-page desktop-settings-schedule" aria-label="工作台任务并发">
+    <PageHeading title="任务调度" description="调整后续任务可同时使用的运行名额。" />
     {available ? <form onSubmit={(event) => { event.preventDefault(); if (valid) onSave(parsed); }}>
       <label htmlFor="workbench-execution-concurrency">最多同时跑几个任务</label>
       <div className="execution-concurrency-actions">
@@ -437,6 +443,11 @@ export function ExecutionConcurrencySettings({ adapter, busy = false, settings, 
       {!valid && <p className="note" role="status">请输入大于 0 的整数。已保存的设置未改变。</p>}
       <p className="note">默认同时运行 1 个任务。改动只影响后续任务，已启动的任务不会中断。AI 每次仍只处理 1 个请求；这不是用量或费用上限。</p>
     </form> : <p className="note">{supportsControl ? '当前没有可编辑的调度设置。尚未读取到已保存的任务数，请重新打开工作台再试。' : '当前环境不支持更改任务调度。若在预览中，请到桌面 DSH 的工作台设置调整。'}</p>}
+    {settings && <section className="desktop-settings-schedule-state" aria-label="运行名额">
+      <dl><div><dt>已占用名额</dt><dd>{Number.isSafeInteger(settings.activeCount) ? settings.activeCount : '未知'}</dd></div>
+        <div><dt>已让出名额、待处理</dt><dd>{Number.isSafeInteger(settings.parkedCount) ? settings.parkedCount : '未知'}</dd></div></dl>
+      <p className="note">中断后，未确认已停止且空闲的任务仍占名额。</p>
+    </section>}
   </section>;
 }
 
@@ -1697,12 +1708,12 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
   const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   return <section className="workspace-page todo-page wb-ui-surface">
-    <PageHeading title="待办" description={`共 ${handoffs.length} 条任务`} actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : "新建交办"}</button>} />
+    <PageHeading title="待办" actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : "新建交办"}</button>} />
     <section className="daily-review-queues" hidden={decisionCount === 0} aria-label="需要你决定">
       {decisionCount === 0 ? null : <>
-      <h4>需要你决定 <small>{decisionCount} 项</small></h4>
+      <h3>需要你决定 <small>{decisionCount} 项</small></h3>
       {pendingDeliveryAcceptances.length > 0 && <section>
-        <h5>待用户终验</h5>
+        <h4>待用户终验</h4>
         {pendingDeliveryAcceptances.map(({ handoffId, stepId, stepTitle, attempt }) => {
           const handoff = handoffById.get(handoffId);
           const card = handoff && cardById.get(handoff.cardId);
@@ -1714,7 +1725,7 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
           </article>;
         })}
       </section>}
-      {pendingUserDecisions.length > 0 && <section><h5>待用户决策</h5>{pendingUserDecisions.map((request) => {
+      {pendingUserDecisions.length > 0 && <section><h4>待用户决策</h4>{pendingUserDecisions.map((request) => {
         const handoff = handoffById.get(request.handoffId);
         const card = handoff ? cardById.get(handoff.cardId) : null;
         return <article className="review-queue-row" key={request.id}>
@@ -1726,7 +1737,7 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
             : <small>关联任务或卡片不可用，当前无法打开并处理此决定。</small>}
         </article>;
       })}</section>}
-      {pendingGoalWorkflowDecisions.length > 0 && <section><h5>工作流决策</h5>{pendingGoalWorkflowDecisions.map((decision) => {
+      {pendingGoalWorkflowDecisions.length > 0 && <section><h4>工作流决策</h4>{pendingGoalWorkflowDecisions.map((decision) => {
         const handoff = rootHandoffForWorkflowDecision(decision, handoffs);
         const card = handoff ? cardById.get(handoff.cardId) : null;
         const action = describeTodoActivity(handoff ?? { id: decision.rootHandoffId }, { decision }).nextAction;
@@ -1763,15 +1774,15 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
       </>}
     </section>
     {primaryComposer}
-    <section className="todo-status-summary" aria-label="任务状态概览">
-      <div className="todo-status-summary-item is-follow-up"><strong>{followUpCount}</strong><span>待跟进</span></div>
-      <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
-      <div className="todo-status-summary-item is-failed"><strong>{failedCount}</strong><span>执行失败</span></div>
-    </section>
     <section className="todo-task-queue" aria-label="任务跟进">
+    <div className="todo-status-summary" role="group" aria-label="任务状态与常用筛选">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
       {[{ id: 'followUp', label: '待跟进', count: followUpCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
     </nav>
+
+      <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
+      <div className="todo-status-summary-item is-failed"><strong>{failedCount}</strong><span>执行失败</span></div>
+    </div>
     <div className="todo-toolbar">
       <label className="todo-filter">其他状态<select value={isQuickFilter ? '' : filter} aria-controls="todo-task-results" onChange={(event) => setFilter(event.target.value)}>
         <option value="" disabled>选择其他状态</option>
@@ -1795,7 +1806,7 @@ export function TodoPage({ resultsRef, handoffs, cards, reviewRequests = EMPTY_T
     </div>}
     </section>
     <section className="todo-tools" aria-label="交办与工具">
-      <h3>交办与工具</h3>
+      <h3>辅助工具</h3>
     {children}
     {modelTrialProps && longTermContractProps && <details className="todo-handoff-fold todo-model-trial-fold"
       onToggle={(event) => modelTrialDisclosure?.onToggle(event.currentTarget.open)}>

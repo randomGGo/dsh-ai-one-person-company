@@ -184,8 +184,9 @@ describe('workspace navigation data views', () => {
       formatDate: (value) => value,
     }));
 
-    expect(markup).toContain('任务状态概览');
-    expect(markup).toContain('共 3 条任务');
+    expect(markup).toContain('任务状态与常用筛选');
+    expect(markup).not.toContain('todo-status-summary-item is-follow-up');
+    expect(markup).toContain('全部任务<span>3</span>');
     expect(markup).not.toContain('条待跟进 · 共');
     expect(markup).toContain('正在执行');
     expect(markup).toContain('需要你决定');

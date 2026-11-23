@@ -1,6 +1,7 @@
 import React from 'react';
 import workbenchCss from './workbench.css';
 import interfaceCss from './interface.css';
+import desktopSettingsCss from './desktop-settings.css';
 import archiveWorkspaceCss from './archive-workspace.css';
 import releaseCenterCss from './release-center.css';
 import ceoControlledPatrolCss from './CeoControlledPatrolPanel.css';
@@ -20,7 +21,7 @@ export async function apply(ctx) {
   const unmountRemote = await ctx.remote.$mount(TYPERT_REMOTE);
   const style = document.createElement('style');
   style.dataset.dshWorkbench = '';
-  style.textContent = [workbenchCss, archiveWorkspaceCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss].join('\n');
+  style.textContent = [workbenchCss, archiveWorkspaceCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss].join('\n');
   document.head.append(style);
   const panelFiber = ctx.inject(['remote.workbench', 'remote.workbenchUpdate'], (scope) => {
     const readUpdateState = () => callRemote(() => scope.remote.workbench.getUpdateState());

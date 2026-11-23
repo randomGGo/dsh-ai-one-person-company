@@ -90,6 +90,18 @@ describe('Agent management draft helpers', () => {
     expect(markup).toContain('当前卡片责任、上下级关系、配置声明、任务和授权保持原样');
   });
 
+  it('keeps the team roster ahead of secondary controls and reads member status in text', () => {
+    const markup = renderToStaticMarkup(React.createElement(AgentManagement, {
+      agents: [{ id: 'active', name: '测试执行成员', status: 'enabled' }],
+      cards: [], draft: null, busy: false, previewHierarchy: true,
+    }));
+    expect(markup).toContain('<h3>Agent 列表</h3>');
+    expect(markup).toContain('1 位成员');
+    expect(markup).toContain('已启用');
+    expect(markup.indexOf('agent-desktop-roster"><article')).toBeLessThan(markup.indexOf('团队与权限工具'));
+    expect(markup.match(/>新增 Agent<\/button>/g)).toHaveLength(1);
+  });
+
   it('keeps technical skill import and preview out of the default member list', () => {
     const markup = renderToStaticMarkup(React.createElement(AgentManagement, {
       agents: [], cards: [], draft: null, busy: false, previewHierarchy: true,

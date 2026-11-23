@@ -451,7 +451,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const currentCardLinks = links;
 
   return <section className="archive-workspace wb-ui-surface" aria-label="协作档案">
-    <header className="archive-heading"><div><h2>协作档案</h2></div>
+    <header className="archive-heading"><div><h2>协作档案</h2><p>从本机档案查找资料、预览内容或关联业务卡片。</p></div>
       <div className="archive-heading-actions">{location?.root && <span className={`archive-binding-status${location.identityValid === false ? ' is-invalid' : ''}`}>{location.identityValid === false ? '绑定待重新确认' : '已绑定档案'}</span>}{location?.root && <button className="button button-primary" type="button" disabled={busy || pathDirty || (typeof adapter.syncArchiveCards === 'function' && !canSyncArchiveCards)} onClick={() => void refreshArchive()}>{typeof adapter.syncArchiveCards === 'function' ? '刷新档案并匹配总览卡片' : '刷新档案'}</button>}</div>
     </header>
     {bindingMessage && <p className="notice notice-success" role="status">{bindingMessage}</p>}

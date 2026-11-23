@@ -484,3 +484,217 @@
 .workbench .detail-panel:has(.todo-sticky-detail-head) { scroll-padding-top: 78px; }
 .workbench .detail-panel:has(.todo-sticky-detail-head) :is(.handoff-row, .handoff-row > summary) { scroll-margin-top: 78px; }
 .workbench .todo-detail-return { display: flex; justify-content: flex-start; margin: 0 0 6px; }
+
+/* Command desk: page-specific actions, quiet framing, and an in-place work queue. */
+.workbench.command-workbench {
+  --wb-command-surface: #151e2a;
+  --wb-command-raised: #1b2635;
+  --wb-command-line: #354458;
+  --wb-command-text: #ecf2fa;
+  --wb-command-muted: #a8b8cc;
+  --wb-command-accent: #86d4c9;
+  padding: 12px clamp(12px, 2vw, 28px) 16px;
+  background: #101721;
+  color: var(--wb-command-text);
+}
+.workbench.command-workbench .wb-ui-surface {
+  --ui-surface: var(--wb-command-surface);
+  --ui-raised: var(--wb-command-raised);
+  --ui-border: var(--wb-command-line);
+  --ui-text: var(--wb-command-text);
+  --ui-muted: var(--wb-command-muted);
+  --ui-accent: var(--wb-command-accent);
+}
+.workbench.command-workbench :is(button, a, summary, input, textarea, select):focus-visible {
+  outline: 2px solid #a3e8e0;
+  outline-offset: 2px;
+}
+.workbench.command-workbench .workbench-command-header {
+  display: flex;
+  flex-flow: row wrap;
+  min-height: 48px;
+  column-gap: clamp(14px, 2.5vw, 40px);
+  row-gap: 6px;
+  margin-bottom: 12px;
+  padding: 2px 2px 9px;
+  border-bottom: 1px solid var(--wb-command-line);
+}
+.workbench.command-workbench .workbench-command-header .workbench-brand {
+  flex: 0 0 auto;
+  gap: 8px;
+}
+.workbench.command-workbench .workbench-command-header h1 { color: var(--wb-command-text); font-size: 20px; letter-spacing: -.04em; }
+.workbench .command-brand-mark {
+  flex: 0 0 30px;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 2px;
+  border: 1px solid #405363;
+  border-radius: 8px;
+  color: #a8d6d1;
+  background: #1b2835;
+}
+.workbench.command-workbench .workbench-command-header .workbench-nav {
+  flex: 1 1 auto;
+  align-items: flex-start;
+  flex-direction: row;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.workbench.command-workbench .workbench-command-header .workbench-tabs {
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px;
+}
+.workbench.command-workbench .workbench-command-header .workbench-tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+  color: var(--wb-command-muted);
+}
+.workbench.command-workbench .workbench-command-header .workbench-tab.is-active {
+  color: var(--wb-command-text);
+  border-color: #435365;
+  background: #1d2a38;
+  box-shadow: none;
+}
+.workbench.command-workbench .workbench-command-header .tab-badge {
+  min-width: 19px;
+  padding-inline: 4px;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+  background: #513b24;
+  color: #ffe4b7;
+}
+.workbench.command-workbench .workbench-command-header .workbench-head-actions { gap: 8px; flex-wrap: wrap; }
+.workbench.command-workbench .workbench-command-header .workbench-build-meta > summary {
+  min-height: 32px;
+  padding-inline: 7px;
+  border-color: transparent;
+  background: transparent;
+}
+.workbench.command-workbench .workbench-command-header .workbench-build-values { left: auto; right: 0; }
+.workbench .command-preview-label {
+  color: var(--wb-command-muted);
+  font-size: 11px;
+  letter-spacing: .05em;
+  white-space: nowrap;
+}
+.workbench .command-preview-label::before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 6px 2px 0;
+  border-radius: 50%;
+  background: #9cb1c8;
+  content: '';
+}
+.workbench.command-workbench .workspace-page.wb-ui-surface {
+  background: var(--wb-command-surface);
+  border-color: #2e3b4c;
+  border-radius: 12px;
+  box-shadow: none;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface > .workspace-page-heading h2 {
+  margin: 0 0 2px;
+  color: var(--wb-command-text);
+  font-size: 23px;
+  font-weight: 650;
+  letter-spacing: -.035em;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface > .workspace-page-heading {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-color: #303e4f;
+}
+.workbench.command-workbench .todo-page .daily-review-queues {
+  border-color: #5b4a33;
+  border-left: 3px solid #d9ab68;
+  border-radius: 8px;
+  background: #252523;
+}
+.workbench.command-workbench .todo-page .daily-review-queues h3 { margin: 0 0 6px; font-size: 15px; }
+.workbench.command-workbench .todo-page .daily-review-queues h3 > small { color: #ebce9d; font-size: 12px; }
+.workbench.command-workbench .todo-page .daily-review-queues > section > h4 { margin: 0 0 3px; color: #e6d8c4; font-size: 12px; }
+.workbench.command-workbench .todo-page .daily-review-queues .review-queue-row {
+  padding: 6px 0;
+  border: none;
+  border-top: 1px solid #4a4236;
+  border-radius: 0;
+}
+.workbench.command-workbench .todo-page .daily-review-queues .review-queue-row small { color: #beb6a8; font-size: 11px; }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary { align-items: center; gap: 8px 12px; }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filters { gap: 4px; margin: 0; }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary-item {
+  gap: 5px;
+  min-height: 30px;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary-item strong { font-size: 13px; }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter {
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 9px;
+  border-color: #364556;
+  border-radius: 6px;
+  background: #1a2431;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter.is-current {
+  border-color: #638b8a;
+  background: #243a40;
+  color: #e3f7f3;
+  box-shadow: none;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row {
+  border-color: #354458;
+  border-radius: 8px;
+  background: #192432;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-title > b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-tools > h3 { color: var(--wb-command-muted); }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-tools .todo-handoff-fold { background: transparent; }
+.workbench .handoff-new-card-link { align-self: start; width: max-content; }
+.workbench.command-workbench .todo-page.wb-ui-surface > .workspace-page-heading {
+  grid-template-columns: auto auto;
+  justify-content: start;
+  column-gap: 16px;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-tools .todo-handoff-fold {
+  width: min(100%, 48rem);
+  box-sizing: border-box;
+  padding: 0;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-tools .todo-handoff-fold[open] { padding-bottom: 10px; }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-tools .todo-handoff-fold[open] > :not(summary) {
+  margin-inline: 12px;
+}
+.workbench.command-workbench .workbench-grid:not(.has-detail) > .todo-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 76rem;
+}
+.workbench.command-workbench .workbench-grid:not(.has-detail) > :is(.agent-settings-page, .desktop-settings) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 84.5rem;
+}
+.workbench.command-workbench .todo-page .workspace-task-row > :is(.button, .button-row) { align-self: flex-start; }
+.workbench.command-workbench .agent-settings-page .workspace-page-heading { margin-bottom: 12px; padding-bottom: 10px; }
+.workbench.command-workbench .agent-settings-page .agent-desktop-heading h3 { font-size: 16px; line-height: 1.4; letter-spacing: 0; }
+@media (max-width: 620px) {
+  .workbench.command-workbench { padding-inline: 10px; }
+}

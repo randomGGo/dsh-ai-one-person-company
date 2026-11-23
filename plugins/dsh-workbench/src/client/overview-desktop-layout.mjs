@@ -1,0 +1,130 @@
+export const overviewDesktopLayout = `
+/* Desktop command deck: a wide working canvas with compact, secondary launchers. */
+.workbench .overview-content.overview-command-deck {
+  --overview-pane: #121e2a;
+  --overview-edge: #2a3c4e;
+  --overview-copy: #dce7ee;
+  --overview-muted: #a7b9c7;
+  display: grid;
+  grid-template-rows: auto minmax(350px, 1fr) auto;
+  align-content: stretch;
+  gap: 0;
+  min-inline-size: 0;
+}
+.workbench .overview-command-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding: 9px 14px 13px;
+  background: var(--overview-pane);
+  border: 1px solid var(--overview-edge);
+  border-radius: 12px 12px 0 0;
+  border-block-end: 0;
+}
+.workbench .overview-command-kicker { color: var(--overview-muted); font-size: 12px; }
+.workbench .overview-command-header h2 {
+  color: var(--overview-copy);
+  font-size: 20px;
+  line-height: 1.3;
+  margin: 3px 0 0;
+}
+.workbench .overview-command-header .overview-view-switch.wb-ui-surface { flex-wrap: wrap; gap: 4px; }
+.workbench .overview-command-header .overview-view-switch.wb-ui-surface button {
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 1px solid transparent;
+  color: var(--overview-muted);
+  background: transparent;
+}
+.workbench .overview-command-header .overview-view-switch.wb-ui-surface button.is-active {
+  color: var(--overview-copy);
+  background: #25384a;
+  border-color: #52687b;
+}
+.workbench .overview-command-header .overview-view-switch.wb-ui-surface button:hover:not(:disabled) { color: var(--overview-copy); }
+.workbench .overview-command-deck > .overview-view:not([hidden]) {
+  min-block-size: 0;
+  background: #0f1a26;
+  border: 1px solid var(--overview-edge);
+  border-radius: 0 0 12px 12px;
+  overflow: hidden;
+}
+.workbench .overview-command-deck > .overview-view > .graph-overview { min-block-size: 0; height: 100%; padding: 0; }
+.workbench .overview-command-deck .overview-command-canvas .graph-toolbar {
+  gap: 6px 16px;
+  justify-content: space-between;
+  margin: 0;
+  padding: 7px 11px;
+  min-inline-size: 0;
+  background: #162433;
+  border-block-end: 1px solid var(--overview-edge);
+}
+.workbench .overview-command-deck .graph-camera-zoom {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  gap: 5px;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--overview-edge);
+}
+.workbench .overview-command-deck .graph-toolbar button { background: #1b2a3a; border-color: #3c5165; }
+.workbench .overview-command-deck .graph-hint { color: var(--overview-muted); }
+.workbench .overview-command-deck .graph-stage {
+  inline-size: 100%;
+  box-sizing: border-box;
+  min-block-size: 290px;
+  border: 0;
+  border-radius: 0 0 10px 10px;
+}
+.workbench .overview-command-deck .overview-card-list,
+.workbench .overview-command-deck .overview-project-list { padding: 12px; }
+.workbench .overview-command-deck .overview-card-heading { flex-wrap: wrap; gap: 8px; }
+.workbench .overview-command-deck .overview-card-heading h2 { font-size: 16px; color: var(--overview-copy); }
+.workbench .overview-command-deck .overview-card-search input { min-height: 34px; width: min(330px, 42vw); }
+.workbench .overview-command-support {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-block-start: 8px;
+  min-inline-size: 0;
+}
+.workbench .overview-command-support > details {
+  flex: 1 1 min(260px, 100%);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--overview-edge);
+  border-radius: 8px;
+  background: var(--overview-pane);
+}
+.workbench .overview-command-support > details > summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  color: var(--overview-copy);
+  cursor: pointer;
+}
+.workbench .overview-command-support > details > summary > b,
+.workbench .overview-command-support > details > summary > span { white-space: nowrap; }
+.workbench .overview-command-support > details > summary > small { color: var(--overview-muted); }
+.workbench .overview-command-support > details > summary::after { content: '⌄'; opacity: .75; }
+.workbench .overview-command-support > details[open] > summary::after { content: '⌃'; }
+.workbench .overview-command-support > details[open] { flex-basis: 100%; }
+.workbench .overview-command-support .overview-intake-body { display: grid; gap: 8px; padding: 7px 11px 12px; }
+.workbench .overview-command-support .overview-intake-body form { flex-wrap: wrap; }
+.workbench .overview-command-support .overview-intake-body textarea { min-inline-size: min(230px, 100%); max-inline-size: 630px; }
+.workbench .overview-command-support :is(summary,button):focus-visible { outline: 2px solid #78c9ca; outline-offset: -2px; }
+@media (max-width: 800px) {
+  .workbench .overview-command-header { align-items: flex-start; flex-direction: column; }
+  .workbench .overview-command-deck .overview-command-canvas .graph-toolbar { align-items: flex-start; }
+}
+`;

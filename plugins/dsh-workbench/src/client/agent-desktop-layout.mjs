@@ -70,4 +70,124 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 }
 .workbench .agent-management .agent-management-form textarea { inline-size: min(100%, 640px); }
 .workbench .agent-management .agent-desktop-draft-actions .button { inline-size: auto; }
+
+/* Agent command desk; no change to the shared governance or approval states. */
+.workbench .agent-management {
+  --agent-desk-bg: var(--wb-command-surface, #111e2a);
+  --agent-desk-raised: var(--wb-command-raised, #172634);
+  --agent-desk-line: var(--wb-command-line, #344657);
+  --agent-desk-text: var(--wb-command-text, #edf4f8);
+  --agent-desk-muted: var(--wb-command-muted, #b5c5d1);
+  --agent-desk-accent: var(--wb-command-accent, #8bccbf);
+  row-gap: 18px;
+}
+.workbench .agent-management .agent-desktop-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px 14px;
+  padding-block: 8px 14px;
+  border-block-end: 1px solid var(--agent-desk-line);
+}
+.workbench .agent-management .agent-desktop-heading > div { flex: 1 1 380px; min-inline-size: 0; }
+.workbench .agent-management .agent-desktop-heading h3 {
+  color: var(--agent-desk-text);
+  font-size: clamp(22px, 2vw, 30px);
+  line-height: 1.2;
+  margin: 3px 0 0;
+}
+.workbench .agent-management .agent-desk-kicker {
+  color: var(--agent-desk-accent);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .09em;
+  margin: 0;
+}
+.workbench .agent-management .agent-desk-context,
+.workbench .agent-management .agent-desk-create-heading p { color: var(--agent-desk-muted); margin: 5px 0 0; }
+.workbench .agent-management .agent-desk-count {
+  color: var(--agent-desk-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.workbench .agent-management .agent-desktop-heading .button-primary { flex: 0 0 auto; align-self: center; }
+.workbench .agent-management .agent-desktop-member {
+  background: var(--agent-desk-raised);
+  border: 1px solid var(--agent-desk-line);
+  border-radius: 12px;
+  box-shadow: none;
+}
+.workbench .agent-management .agent-desktop-member:focus-within { border-color: var(--agent-desk-accent); }
+.workbench .agent-desktop-member .agent-management-name-row > b { color: var(--agent-desk-text); font-size: 16px; }
+.workbench .agent-desktop-member .agent-management-status { border-color: transparent; }
+.workbench .agent-desktop-member .agent-management-status.is-enabled { background: #243c3b; color: #bce9dd; }
+.workbench .agent-desktop-member .agent-desktop-duty { color: var(--agent-desk-muted); line-height: 1.5; }
+.workbench .agent-desktop-member .agent-desk-member-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 9px;
+  color: var(--agent-desk-muted);
+}
+.workbench .agent-desktop-member-actions {
+  min-inline-size: 0;
+  padding-block-start: 9px;
+  border-block-start: 1px solid var(--agent-desk-line);
+}
+.workbench .agent-desktop-member-actions .button {
+  color: var(--agent-desk-text);
+  background: transparent;
+  border-color: transparent;
+  min-block-size: 32px;
+  padding-inline: 8px;
+}
+.workbench .agent-desktop-member-actions .button:not(:disabled):hover { background: var(--agent-desk-bg); border-color: var(--agent-desk-line); }
+.workbench .agent-desktop-member-actions summary { padding-block: 6px; color: var(--agent-desk-muted); }
+.workbench .agent-management .agent-desk-tools {
+  display: grid;
+  gap: 0;
+  max-inline-size: 900px;
+  border-block-start: 1px solid var(--agent-desk-line);
+  padding-block-start: 9px;
+}
+.workbench .agent-management .agent-desk-tools > h4 {
+  color: var(--agent-desk-muted);
+  font-weight: 650;
+  font-size: 13px;
+  margin: 0;
+  padding-block: 6px 8px;
+}
+.workbench .agent-management .agent-desk-tools > details {
+  margin: 0;
+  padding: 3px 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  border-block-start: 1px solid var(--agent-desk-line);
+}
+.workbench .agent-management .agent-desk-tools > details > summary {
+  color: var(--agent-desk-text);
+  padding: 8px 4px;
+  border-radius: 4px;
+}
+.workbench .agent-management .agent-desk-tools > details[open] > summary { color: var(--agent-desk-accent); }
+.workbench .agent-management .agent-desktop-create,
+.workbench .agent-management .agent-management-editor {
+  background: var(--agent-desk-bg);
+  border-color: var(--agent-desk-line);
+  box-shadow: none;
+}
+.workbench .agent-management .agent-desktop-create { border: 1px solid var(--agent-desk-line); border-radius: 12px; padding: 14px; }
+.workbench .agent-management .agent-desk-create-heading { grid-column: 1 / -1; }
+.workbench .agent-management .agent-desk-create-heading h4 { color: var(--agent-desk-text); margin: 0; font-size: 17px; }
+.workbench .agent-management .agent-management-form .agent-desktop-draft-actions {
+  background: var(--agent-desk-bg);
+  border-block-end-color: var(--agent-desk-line);
+}
+.workbench .agent-management :is(button, summary, h4[tabindex]):focus-visible {
+  outline: 2px solid var(--agent-desk-accent);
+  outline-offset: 2px;
+}
 `

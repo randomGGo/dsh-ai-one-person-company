@@ -37,7 +37,8 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
         <option value="">选择已有卡片</option>
         {cards.map((item) => <option key={item.id} value={item.id}>{item.title}{item.projectName ? ` · ${item.projectName}` : ''}</option>)}
       </select></label>}
-      <p className="handoff-composer-agent">{card ? `卡片默认负责人：${responsibleAgent?.name ?? '尚未设置或不可用'}` : goalIntakeEnabled ? '可直接保存目标；部分明确目标可自动配置岗位。' : '先选择一张已有业务卡片'}</p>
+      <p className="handoff-composer-agent">{card ? `卡片默认负责人：${responsibleAgent?.name ?? '尚未设置或不可用'}` : goalIntakeEnabled ? '可直接保存目标；部分明确目标可自动配置岗位。' : '可先选择已有卡片，或把目标保存为待归属。'}</p>
+      {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={busy} onClick={onCreateCard}>新建归属卡片</button>}
     </div>
     {!card && typeof onDirectQuestion === 'function' && <div className="handoff-composer-controls">
       <label>普通问题回答 Agent<select disabled={busy || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>

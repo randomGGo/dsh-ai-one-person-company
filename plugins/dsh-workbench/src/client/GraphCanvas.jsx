@@ -359,15 +359,17 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
 
   return <section className="overview graph-overview" ref={overviewRef} aria-label="Agent 与业务关系画布">
     <div className="graph-toolbar" data-graph-tool>
-      <div className="graph-tool-buttons">
-        <button type="button" aria-label="缩小画布" onClick={() => zoom(1 / 1.15)}>−</button>
-        <button type="button" aria-label="放大画布" onClick={() => zoom(1.15)}>＋</button>
-        <button type="button" onClick={resetZoom}>100%</button>
+      <div className="graph-tool-buttons" role="group" aria-label="视图与布局">
+        <div className="graph-camera-zoom" role="group" aria-label="画布缩放">
+          <button type="button" aria-label="缩小画布" onClick={() => zoom(1 / 1.15)}>−</button>
+          <button type="button" aria-label="恢复 100% 缩放" onClick={resetZoom}>100%</button>
+          <button type="button" aria-label="放大画布" onClick={() => zoom(1.15)}>＋</button>
+          <span className="graph-zoom-value" aria-label="当前缩放">{Math.round(renderView.scale * 100)}%</span>
+        </div>
         <button type="button" onClick={fit}>适配画布</button>
         <button className="graph-reset-layout" title="恢复节点的默认位置，不改变业务记录" type="button" onClick={resetLayout}>复位布局</button>
-        <span className="graph-zoom-value">{Math.round(renderView.scale * 100)}%</span>
       </div>
-      <span className="graph-hint">关系来自上级和卡片负责人；连线动效不代表正在执行。也可以用卡片列表查看业务。</span>
+      <span className="graph-hint">按上级与卡片负责人连线。动画不代表任务在执行。</span>
     </div>
     <div
       ref={stageRef}
