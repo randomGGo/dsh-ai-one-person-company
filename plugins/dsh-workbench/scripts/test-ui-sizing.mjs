@@ -78,8 +78,10 @@ try {
   assert.equal(assistantWidths[0], assistantWidths[1], 'Action buttons should not stretch with their grid track');
   await page.getByRole('button', { name: '空白创建', exact: true }).click();
   const nameInput = page.getByLabel('名称', { exact: true });
+  await page.getByText('岗位说明用于介绍工作，不改变权限。', {exact:true}).waitFor();
+  await page.getByText('技能说明只介绍能力，不加载文件或脚本，也不授予权限。', {exact:true}).waitFor();
   await nameInput.fill('界面尺寸检查（合成草稿，不保存）');
-  for (const width of [390, 640, 960, 1280, 1920, 2560]) {
+  for (const width of [390, 640, 960, 1280, 1920, 2560, 3840]) {
     await page.setViewportSize({ width, height: 1000 });
     const metrics = await nameInput.evaluate(e => ({ width: e.getBoundingClientRect().width, height: e.getBoundingClientRect().height, fontSize: getComputedStyle(e).fontSize }));
     const overflow = await page.evaluate(() => ({ document: document.documentElement.scrollWidth > innerWidth, panels: [...document.querySelectorAll('.workspace-page, .agent-management-editor')].some(e => e.scrollWidth > e.clientWidth + 1) }));
@@ -119,7 +121,27 @@ try {
     await button.hover();
     assert.equal(await button.evaluate(e => getComputedStyle(e).transform), 'none');
   }
+  // Synthetic sizing contract for controls reused in wide settings/detail panels.
+  // Keep editors fluid and canvas styles outside this opt-in surface.
+  await page.setContent('<div class="workbench"><section class="wb-ui-surface" style="display:grid;gap:12px"><button class="button">保存设置</button><label>名称<input style="width:100%"></label><label>次数<input type="number" style="width:100%"></label><textarea style="width:100%">合成多行编辑器</textarea></section></div>');
+  const controlStyle = await page.addStyleTag({ content: baselineCss ?? candidateCss });
+  let controlBaseline = null;
+  if (baselineCss) {
+    await page.setViewportSize({ width: 3840, height: 900 });
+    controlBaseline = await page.locator('input:not([type])').evaluate(e => e.getBoundingClientRect().width);
+    await controlStyle.evaluate((e, css) => { e.textContent = css; }, candidateCss);
+  }
+  const controlSizing = [];
+  for (const width of [390, 1280, 2560, 3840]) {
+    await page.setViewportSize({ width, height: 900 });
+    const m = await page.locator('.wb-ui-surface').evaluate(e => Object.fromEntries(['button','input:not([type])','input[type="number"]','textarea'].map(selector => [selector, e.querySelector(selector).getBoundingClientRect().width])));
+    assert.ok(m.button < 200);
+    assert.ok(m['input:not([type])'] <= 480);
+    assert.ok(m['input[type="number"]'] <= 224);
+    assert.ok(m.textarea > width - 40, 'Long editors remain fluid');
+    controlSizing.push({viewport:width,...m});
+  }
   assert.deepEqual(errors, []);
-  fs.writeFileSync(path.join(evidence, 'result.json'), JSON.stringify({ passed: true, runtime: 'Isolated Edge + installed React; synthetic in-memory fixture, not DSH Host', measurements, assistantWidths, canvasParity, checks: ['No panel/document overflow 390–2560', 'Stable desktop control height and font size', 'Capped form width', 'Cancel and reopen', 'Permission disclosure retained', '125% CSS zoom (not OS DPI)', 'Reduced motion', ...(canvasParity.status === 'passed' ? ['Canvas geometry/style parity'] : [])], errors }, null, 2));
+  fs.writeFileSync(path.join(evidence, 'result.json'), JSON.stringify({ passed: true, runtime: 'Isolated Edge + installed React; synthetic in-memory fixture, not DSH Host', measurements, assistantWidths, canvasParity, controlBaseline, controlSizing, checks: ['No panel/document overflow 390–3840', 'Stable desktop control height and font size', 'Capped form width', 'Cancel and reopen', 'Permission disclosure retained', '125% CSS zoom (not OS DPI)', 'Reduced motion', ...(canvasParity.status === 'passed' ? ['Canvas geometry/style parity'] : [])], errors }, null, 2));
   console.log('UI sizing and interaction checks passed');
 } finally { await context.close(); }

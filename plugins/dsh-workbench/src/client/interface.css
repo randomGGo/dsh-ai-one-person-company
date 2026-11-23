@@ -354,3 +354,21 @@
 .workbench .wb-ui-surface .staffing-proposal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .workbench .wb-ui-surface .staffing-proposal-error { padding: 10px 12px; border: 1px solid #805354; border-radius: 8px; color: #ffd3d3; background: #321f28; }
 /* End staffing advice. */
+
+/* Desktop controls stay task-sized even when their surrounding panels are wide.
+   Text editors, model popovers and the relation canvas retain their own sizing. */
+.workbench .wb-ui-surface .button:not(.agent-model-trigger) {
+  width: fit-content;
+  flex-shrink: 1;
+  white-space: normal;
+}
+.workbench .wb-ui-surface :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select) {
+  max-width: min(100%, var(--wb-control-width, 30rem));
+  justify-self: start;
+}
+.workbench .wb-ui-surface input:is([type="number"], [type="date"], [type="time"]) {
+  --wb-control-width: 14rem;
+}
+.workbench .wb-ui-surface .agent-model-trigger { max-width: min(100%, 30rem); }
+.workbench .wb-ui-surface .agent-model-popup input.agent-model-search { max-width: 100%; }
+.workbench .wb-ui-surface .button:disabled { cursor: not-allowed; }

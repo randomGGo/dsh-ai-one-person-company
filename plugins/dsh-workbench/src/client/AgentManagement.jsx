@@ -541,7 +541,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
     <label>岗位<select disabled={busy} value={draft.positionId ?? ''} onChange={(event) => onDraftChange({ ...draft, positionId: event.target.value || null })}>
       <option value="">未配置岗位</option>{(organizationCatalog?.positions ?? []).map((position) => <option key={position.id} value={position.id}>{position.name}</option>)}
       {draft.positionId && !organizationCatalog?.positions?.some((item) => item.id === draft.positionId) && <option value={draft.positionId}>当前岗位不可用</option>}
-    </select><small>岗位说明只提供工作上下文，不改变权限。</small></label>
+    </select><small>岗位说明用于介绍工作，不改变权限。</small></label>
     <fieldset className="agent-profile-skills"><legend>技能（可多选）</legend>
       {(organizationCatalog?.skills ?? []).map((skill) => {
         const checked = selectedSkills.includes(skill.id);
@@ -557,7 +557,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
         </label>;
       })}
       {!organizationCatalog?.skills?.length && <p>尚无已保存技能。先在下方岗位与技能配置中保存技能草稿。</p>}
-      <small>技能说明只提供工作上下文，不加载文件或脚本，也不授予权限。</small>
+      <small>技能说明只介绍能力，不加载文件或脚本，也不授予权限。</small>
     </fieldset>
     <label>上级<select disabled={busy || (previewHierarchy && isCeo)} value={draft.managerId ?? (previewHierarchy && !isCeo ? ceo?.id ?? '' : !isCeo ? ceo?.id ?? '' : '')} onChange={(event) => onDraftChange({ ...draft, managerId: event.target.value || null })}>
       {(!previewHierarchy || isCeo) && <option value="">{isCeo && previewHierarchy ? 'CEO 固定组织根节点' : '无上级'}</option>}
