@@ -87,7 +87,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
           await page.setViewportSize({ width, height: 768 });
           const stats = page.locator('.todo-status-summary-item');
           expect(await stats.count()).toBe(2);
-          expect(await page.locator('.todo-quick-filters button').count()).toBe(2);
+          expect(await page.locator('.todo-quick-filters button').count()).toBe(4);
           for (const stat of await stats.all()) expect((await rect(stat)).width).toBeLessThan(170);
           const [r, act] = await Promise.all([rect(row), rect(row.getByRole('button').first())]);
           expect((await rect(page.locator('.todo-page'))).width).toBeLessThanOrEqual(1216);
@@ -96,7 +96,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
           expect(act.x - r.x).toBeLessThan(500);
         }
         if (count !== 70) continue;
-        const decision = page.getByRole('button', { name: '查看任务并决定', exact: true });
+        const decision = page.getByRole('button', { name: /^查看任务并决定：/ });
         for (const [width, height, zoom] of [[900, 500, 1], [1100, 550, 1.25]]) {
           await page.setViewportSize({ width, height });
           await page.evaluate(z => { document.documentElement.style.zoom = z; }, zoom);

@@ -276,6 +276,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
         await back.press('Enter');
         expect(await name.inputValue()).toBe('合成未保存名');
         await form.getByRole('button', { name: '取消', exact: true }).press('Enter');
+        await form.getByRole('button', { name: '放弃未保存修改', exact: true }).press('Enter');
         await page.getByRole('button', { name: '返回关系画布', exact: true }).press('Enter');
       } else if (width === 1366) {
         await back.click();
