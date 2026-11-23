@@ -186,6 +186,10 @@
 .workbench .detail-panel.wb-ui-surface { padding: 20px; border-color: #355165; border-radius: 12px; background: #11212d; }
 .workbench .detail-panel.wb-ui-surface .detail-head { align-items: flex-start; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid #304b60; }
 .workbench .detail-panel.wb-ui-surface .detail-head h2 { color: #e7f0f6; font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
+.workbench .detail-head .task-detail-navigation { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex-shrink: 0; max-width: 100%; }
+@media (max-width: 620px) {
+  .workbench .detail-head:has(.task-detail-navigation > :nth-child(2)) { flex-wrap: wrap; }
+}
 .workbench .detail-panel.wb-ui-surface .detail-head .eyebrow { margin-bottom: 5px; color: #a4bac9; font-size: 12px; letter-spacing: 0; text-transform: none; }
 .workbench .detail-panel.wb-ui-surface .detail-facts { gap: 10px; }
 .workbench .detail-panel.wb-ui-surface .detail-facts p { padding: 12px; border-color: #304b60; border-radius: 8px; background: #142633; }

@@ -299,6 +299,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [handoffHistoryPage, setHandoffHistoryPage] = useState(null);
   const [focusedHistoryId, setFocusedHistoryId] = useState(null);
   const [handoffFocusRequest, setHandoffFocusRequest] = useState(null);
+  const [linkedTaskTrail, setLinkedTaskTrail] = useState([]);
   const [deliveryFocusByTask, setDeliveryFocusByTask] = useState({});
   const [executionPreflights, setExecutionPreflights] = useState({});
   const [managedSessionChoices, setManagedSessionChoices] = useState({});
@@ -767,7 +768,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   useEffect(() => {
     if (!handoffFocusRequest || needsFullWorkspace) return;
-    const { handoffId, openDeliverables, openDouyinEvidence } = handoffFocusRequest;
+    const { handoffId, openDeliverables, openDouyinEvidence, linkedOrigin } = handoffFocusRequest;
     const archived = archivedHandoff?.id === handoffId;
     const task = archived ? archivedHandoffRef.current : handoffRefs.current.get(handoffId);
     if (task) {
@@ -780,9 +781,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const section = openDouyinEvidence ? task.querySelector('details.douyin-handoff-evidence')
         : openDeliverables ? task.querySelector('details.task-deliverables') : null;
       if (section) section.open = true;
-      const focus = section?.querySelector('summary') ?? task.querySelector(archived ? 'h2' : 'summary');
-      focus?.focus({ preventScroll: true });
-      focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      const focusTask = () => {
+        const focus = section?.querySelector('summary') ?? task.querySelector(archived ? 'h2' : 'summary');
+        focus?.focus({ preventScroll: true });
+        focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      };
+      if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
+        restoreDetailOrigin(linkedOrigin, focusTask);
+      } else focusTask();
     }
     setHandoffFocusRequest(null);
   }, [activeTab, archivedHandoff, handoffFocusRequest, hasUnsavedDraft, needsFullWorkspace]);
@@ -909,6 +915,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再关闭详情'); return; }
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
+    setLinkedTaskTrail([]);
     setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setMetricHistory({ key: null, open: false, status: 'idle', items: [] }); setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null);
     metricCreateRequest.current = null;
     setMetricOpen(false); setEditingCard(false); setError(''); setMessage('');
@@ -1438,13 +1445,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }));
   }, '已创建 CEO 目标归属判断任务；尚未启动。');
 
-  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, deliveryAcceptance = null, returnOrigin = captureDetailOrigin() } = {},
+  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, deliveryAcceptance = null,
+    returnOrigin = captureDetailOrigin(), returningFromLink = null } = {},
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
     if (handoff.id !== selectedHandoffId && hasUnsavedDraft && !(preserveSameCardDraft && card?.id === selectedId)) { setError('当前有未保存草稿；保存或放弃后再查看其他交办'); return; }
     if (!selectedCard && !archivedHandoff) detailOrigin.current = returnOrigin;
     if (!card) {
       if (!archivedHandoff) archivedHandoffOriginRef.current = returnOrigin;
+      setLinkedTaskTrail([]);
       setArchivedHandoff(handoff);
       setSelectedId(null);
       selectedIdRef.current = null;
@@ -1457,6 +1466,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     setArchivedHandoff(null);
     if (card.id !== selectedId && !selectCard(card)) return;
+    const sourceTask = activeTab === 'todo' && selectedHandoffId !== handoff.id && returnOrigin?.element
+      && handoffRefs.current.get(selectedHandoffId)?.contains(returnOrigin.element)
+      ? workspace.handoffs.find((item) => item.id === selectedHandoffId) : null;
+    setLinkedTaskTrail((trail) => {
+      if (returningFromLink) return trail.at(-1) === returningFromLink ? trail.slice(0, -1) : trail;
+      if (!sourceTask) return trail.length ? [] : trail;
+      const activeTrail = trail.at(-1)?.destinationId === sourceTask.id ? trail : [];
+      return [...activeTrail, { task: sourceTask, destinationId: handoff.id, origin: returnOrigin }];
+    });
     setSelectedHandoffId(handoff.id);
     setOpenedHandoffDetailIds(old => old.has(handoff.id) ? old : new Set(old).add(handoff.id));
     setDeliveryFocusByTask(old => {
@@ -1465,7 +1483,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const revision = deliveryAcceptance ? (prior?.revision ?? 0) + 1 : prior.revision;
       return { ...old, [handoff.id]: { revision, target: deliveryAcceptance } };
     });
-    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence });
+    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, linkedOrigin: returningFromLink?.origin });
     if (activeTab === 'overview') setActiveTab('todo');
     return true;
   };
@@ -2372,6 +2390,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const todoDetailActive = todoSplit && Boolean(archivedTodoDetail || !needsFullWorkspace && selectedHandoffId && selectedCard && showCardDetail);
   const todoTaskHeading = todoDetailActive && selectedHandoffId && !archivedTodoDetail
     ? selectedHandoffs.find(item => item.id === selectedHandoffId)?.goal : null;
+  const lastLinkedTask = linkedTaskTrail.at(-1);
+  const returnLink = lastLinkedTask?.destinationId === selectedHandoffId ? lastLinkedTask : null;
   const selectedTask = selectedHandoffId ? workspace.handoffs.find((item) => item.id === selectedHandoffId) : null;
   const selectedTaskWorkflowAvailable = Boolean(selectedTask && selectedTask.snapshot?.purpose !== 'query'
     && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function');
@@ -2672,7 +2692,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         })}</ul></section>}
       </TodoPage>}
       {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
-        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined} title={todoTaskHeading || undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>}</div>
+        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined} title={todoTaskHeading || undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <div className="task-detail-navigation">
+          {todoTaskHeading && returnLink && <button className="button" disabled={busy} type="button"
+            aria-label={`返回上一个任务：${returnLink.task.goal}`} title={returnLink.task.goal}
+            onClick={() => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink })}>返回上一个任务</button>}
+          <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>
+        </div>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
           <p role="status"><b>{executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask)}</b>
             {selectedTaskActivity?.label && selectedTaskActivity.label !== executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask) && <> · {selectedTaskActivity.label}</>}

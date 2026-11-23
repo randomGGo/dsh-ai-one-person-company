@@ -771,12 +771,20 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       const compact = scenario !== 'rework-link-legacy';
       const current = await openTask(scenario, compact);
       const panel = current.getByRole('region', { name: '返工与复核：核对交付' });
-      await panel.getByRole('button', { name: '查看任务', exact: true }).click();
+      const source = panel.getByRole('button', { name: '查看任务', exact: true });
+      await source.press('Enter');
       const linked = current.locator('.handoff-row[open]').getByText('回执绑定的合成返工复核', { exact: true });
       if (scenario === 'rework-link-mismatch') {
         await current.getByText('任务归属与返工回执不一致。', { exact: true }).waitFor({ timeout: 3000 });
         expect(await linked.count()).toBe(0);
-      } else await linked.waitFor({ timeout: 3000 });
+      } else {
+        await linked.waitFor({ timeout: 3000 });
+        const back = current.getByRole('button', { name: '返回上一个任务：合成交付任务' });
+        await back.press('Enter', { timeout: 3000 });
+        await current.getByRole('heading', { name: '合成交付任务', exact: true }).waitFor();
+        await expect.poll(() => source.evaluate(el => el === document.activeElement)).toBe(true);
+        expect(await back.count()).toBe(0);
+      }
       expect(await current.evaluate(() => window.reviewDetailReads)).toEqual(compact ? [['fixture-task'], ['fixture-task', 'fixture-rework-task']] : []);
       expect(await current.evaluate(() => ({ full: window.workspaceReads.full, direct: window.workspaceReads.handoffs,
         mutations: window.unexpectedReworkActions ?? [] })))
