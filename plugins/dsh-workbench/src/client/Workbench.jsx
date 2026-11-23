@@ -308,6 +308,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const ceoRequestId = useRef(null);
   const detailRef = useRef(null);
   const cardDetailHeadingRef = useRef(null);
+  const savedCardFocusTarget = useRef(null);
   const keepEditingCardRef = useRef(null);
   const handoffRefs = useRef(new Map());
   const nextHistoryFocus = useRef(null);
@@ -468,6 +469,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   useEffect(() => {
     if (activeTab === 'todo' && composerOpen) composerRef.current?.querySelector('textarea')?.focus();
   }, [activeTab, composerOpen, needsFullWorkspace]);
+
+  useEffect(() => {
+    const target = savedCardFocusTarget.current;
+    if (!target || busy || editingCard || needsFullWorkspace || (target === 'composer' && todoBusy)) return;
+    if (target === 'composer' && (!composerOpen || activeTab !== 'todo')) {
+      savedCardFocusTarget.current = null;
+      return;
+    }
+    const control = target === 'composer' ? composerRef.current?.querySelector('textarea') : cardDetailHeadingRef.current;
+    if (!control || control.disabled) return;
+    savedCardFocusTarget.current = null;
+    control.focus();
+  }, [activeTab, composerOpen, busy, todoBusy, editingCard, needsFullWorkspace, selectedId]);
 
   useEffect(() => {
     if (activeTab !== 'todo' || !ceoSavedTargetId) return;
@@ -802,9 +816,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setCardCancelConfirm(false);
     cardEditorOrigin.current = null;
     setCardAssignmentOnly(false);
-    if (returnToComposer) {
-      requestAnimationFrame(() => composerRef.current?.querySelector('textarea')?.focus());
-    } else requestAnimationFrame(() => cardDetailHeadingRef.current?.focus());
+    savedCardFocusTarget.current = returnToComposer ? 'composer' : 'card';
   }, '卡片已保存');
 
   const saveProjectProgress = (input) => run(async () => {
