@@ -36,12 +36,12 @@ it('limits dense canvas animation while preserving geometry, keyboard activation
             onSelectCard={card => setSelectedId(card.id)} executionStatus={status => status} formatDate={() => ''} /></div></>;
       }
       createRoot(document.getElementById('app')).render(<Fixture />);
-    ` }, define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser', write: false,
+    ` }, define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser', loader: { '.css': 'text' }, write: false,
   })).outputFiles[0].text;
   const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1100, height: 820 }, serviceWorkers: 'block' });
+    const page = await browser.newPage({ viewport: { width: 1400, height: 820 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(6000);
     await page.clock.install();
     const errors = [];

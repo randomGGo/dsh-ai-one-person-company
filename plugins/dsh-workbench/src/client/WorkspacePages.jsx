@@ -1891,18 +1891,25 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
 }
 
 function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, statusForTask = taskDisplayStatus, agentState, inProject = false }) {
+  const contextId = useId();
   const agent = agents.find((item) => item.id === card.responsibleAgentId);
   const summary = card.description?.trim();
   const metric = overviewMetric(card);
   const result = completedResultForHandoff(handoff);
   const failure = failedExecutionDetails(handoff);
   const status = (handoff && statusForTask(handoff)) ?? 'idle';
+  const context = [
+    `${contextId}-owner`,
+    metric?.value != null && `${contextId}-metric`,
+    handoff && `${contextId}-status`,
+  ].filter(Boolean).join(' ');
   return <article className={`workspace-business-card is-${status}`}>
-    <button className="workspace-card-main" type="button" disabled={busy} onClick={() => onSelect(card)}>
+    <button className="workspace-card-main" type="button" disabled={busy} aria-label={card.title} aria-describedby={context}
+      onClick={(event) => onSelect(card, event.currentTarget)}>
       <span className="workspace-card-title">{card.title}</span>
-      <span className="workspace-card-project">{!inProject && card.projectName ? `${card.projectName} · ` : ''}{agentState === 'missing' ? '负责 Agent 不存在' : agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? '待分配 Agent'}</span>
-      {metric?.value != null && <span className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
-      {handoff && <span className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(handoff.execution?.status, handoff)}</span>}
+      <span id={`${contextId}-owner`} className="workspace-card-project">{!inProject && card.projectName ? `${card.projectName} · ` : ''}{agentState === 'missing' ? '负责 Agent 不存在' : agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? '待分配 Agent'}</span>
+      {metric?.value != null && <span id={`${contextId}-metric`} className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
+      {handoff && <span id={`${contextId}-status`} className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(handoff.execution?.status, handoff)}</span>}
       {summary && <span className="workspace-card-summary">{summary}</span>}
       {result?.summary && <span className="workspace-card-result" title={result.summary}>{result.summary}</span>}
       {failure && <span className="workspace-card-result is-warning" title={failure.error || failure.reason}>{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '任务中断，可打开详情查看')}</span>}

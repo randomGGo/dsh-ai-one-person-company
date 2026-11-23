@@ -14,6 +14,7 @@ vi.mock('react', () => {
   return {
     default: React,
     useEffect: (effect) => hooks.effects.push(effect),
+    useId: () => 'test-graph',
     useMemo: (callback) => callback(),
     useRef: (value) => {
       const index = hooks.refIndex++;

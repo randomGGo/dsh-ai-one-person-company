@@ -33,6 +33,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       const extra = [0, 1, 12].map(n => ({ ...workspace.agents[0], id: 'related-' + n, name: '合成关系 ' + n, managerId: n === 1 ? 'missing-manager' : workspace.agents[0].id }));
       const related = extra.flatMap((agent, j) => Array.from({length: [0, 1, 12][j]}, (_, i) => ({
         ...workspace.cards[0], id: agent.id + '-card-' + i, title: agent.name + ' 卡片 ' + i, responsibleAgentId: agent.id,
+        description: '合成资料说明无需放入按钮名称。'.repeat(90),
       })));
       return { ...workspace, agents: [...workspace.agents, ...extra], cards: [...workspace.cards, ...related, ...Array.from({length: 36}, (_, i) => ({
         ...workspace.cards[0], id: 'dense-card-' + i, title: '合成卡片 ' + i, projectName: '内存项目 ' + (i % 5),
@@ -136,7 +137,28 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       expect(await camera.isVisible()).toBe(label === '关系画布');
     }
 
+    const cardTitle = '合成关系 1 卡片 0';
+    const locate = page.getByRole('complementary', { name: '关系与卡片速览' })
+      .getByRole('button', { name: `定位卡片：${cardTitle}`, exact: true });
+    const graphCard = page.getByRole('button', { name: cardTitle, exact: true });
+    await locate.press('Enter');
+    await expect.poll(() => graphCard.evaluate(el => document.activeElement === el)).toBe(true);
+    await page.keyboard.press('Enter');
+    const detail = page.getByRole('complementary', { name: '业务卡片详情' });
+    const detailTitle = detail.getByRole('heading', { name: cardTitle, exact: true });
+    await expect.poll(() => detailTitle.evaluate(el => document.activeElement === el)).toBe(true);
+    await detail.getByText('资料说明 / 指标口径', { exact: true }).press('Enter');
+    expect(await detail.locator('.detail-description').textContent()).toBe('合成资料说明无需放入按钮名称。'.repeat(90));
+    await detail.getByRole('button', { name: '关闭详情', exact: true }).press('Enter');
+    await expect.poll(() => graphCard.evaluate(el => document.activeElement === el)).toBe(true);
+
     await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    const listCard = page.locator('.overview-card-list').getByRole('button', { name: cardTitle, exact: true });
+    await listCard.waitFor();
+    expect(await listCard.evaluate(el => {
+      const text = el.getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id).textContent).join(' ');
+      return text.includes('合成关系 1') && !text.includes('合成资料说明');
+    })).toBe(true);
     await page.getByRole('searchbox', { name: '查找卡片' }).fill('合成卡片');
     await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
     for (const count of [0, 1, 12]) {

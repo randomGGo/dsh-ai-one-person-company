@@ -318,7 +318,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const ceoRequestId = useRef(null);
   const detailRef = useRef(null);
   const cardDetailHeadingRef = useRef(null);
-  const savedCardFocusTarget = useRef(null);
+  const cardFocusTarget = useRef(null);
   const keepEditingCardRef = useRef(null);
   const handoffRefs = useRef(new Map());
   const nextHistoryFocus = useRef(null);
@@ -487,15 +487,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [activeTab, composerOpen, needsFullWorkspace]);
 
   useEffect(() => {
-    const target = savedCardFocusTarget.current;
+    const target = cardFocusTarget.current;
     if (!target || busy || editingCard || needsFullWorkspace || (target === 'composer' && todoBusy)) return;
     if (target === 'composer' && (!composerOpen || activeTab !== 'todo')) {
-      savedCardFocusTarget.current = null;
+      cardFocusTarget.current = null;
       return;
     }
     const control = target === 'composer' ? composerRef.current?.querySelector('textarea') : cardDetailHeadingRef.current;
     if (!control || control.disabled) return;
-    savedCardFocusTarget.current = null;
+    cardFocusTarget.current = null;
     control.focus();
   }, [activeTab, composerOpen, busy, todoBusy, editingCard, needsFullWorkspace, selectedId]);
 
@@ -845,7 +845,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setCardCancelConfirm(false);
     cardEditorOrigin.current = null;
     setCardAssignmentOnly(false);
-    savedCardFocusTarget.current = returnToComposer ? 'composer' : 'card';
+    cardFocusTarget.current = returnToComposer ? 'composer' : 'card';
   }, '卡片已保存');
 
   const saveProjectProgress = (input) => run(async () => {
@@ -932,6 +932,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     metricCreateRequest.current = null;
     setError(''); setMessage('');
     return true;
+  };
+
+  const selectOverviewCard = (card, trigger) => {
+    const origin = captureDetailOrigin(trigger);
+    if (!selectCard(card)) return;
+    detailOrigin.current = origin;
+    if (selectedId !== card.id) cardFocusTarget.current = 'card';
+    else if (!editingCard) cardDetailHeadingRef.current?.focus();
   };
 
   const closeDetails = ({ restoreFocus = true } = {}) => {
@@ -2528,7 +2536,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           selectedId={selectedId}
           busy={busy}
           overviewRef={overviewRef}
-          onSelectCard={selectCard}
+          onSelectCard={selectOverviewCard}
           onOpenAgentCards={(agent, origin, restoreInspector) => {
             if (hasUnsavedDraft || busyRef.current) { setError('请先保存或放弃当前草稿，再查看负责卡片'); return false; }
             setOverviewCardJourney({ origin: captureDetailOrigin(origin), restoreInspector,
@@ -2550,10 +2558,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           formatDate={formatDate}
         /></div>
         {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
-          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={(card) => {
-            const origin = captureDetailOrigin();
-            if (selectCard(card)) detailOrigin.current = origin;
-          }}
+          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard}
           executionStatus={overviewExecutionStatus} statusForTask={statusForTask}
           ownerId={overviewCardAgentId} onClearOwner={() => setOverviewCardAgentId(null)}
           onBackToGraph={overviewCardJourney && (() => {
@@ -2573,7 +2578,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
         /></div>}
         {projectOverviewVisited && <div className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
-          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectCard} onViewHandoff={viewOverviewHandoff}
+          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard} onViewHandoff={viewOverviewHandoff}
           projectProgress={workspace.projectProgress} onSaveProjectProgress={saveProjectProgress} onProjectProgressDraftDirtyChange={setProjectProgressDraftDirty}
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
             ...old, [key]: { ...old[key], ...changes },

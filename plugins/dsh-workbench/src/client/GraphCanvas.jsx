@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { overviewMetric, overviewTaskTime } from './overview.mjs';
 import { attachPopoverEscape, clearPopoverTimer, dismissGraphPopover, focusGraphPopoverAction, observePopoverResize, positionGraphPopover, schedulePopoverTimer } from './graph-popover.mjs';
@@ -19,6 +19,7 @@ const CARDS_PER_BATCH = 20;
 const CARD_BATCH_PAINT_MARGIN = 96;
 
 export function GraphCanvas({ groups, agents = groups.map((group) => group.agent).filter(Boolean), handoffs = [], selectedId, busy, visible = true, overviewRef, onSelectCard, onEditAgent, onOpenAgentCards, executionStatus, formatDate }) {
+  const graphId = useId();
   const stageRef = useRef(null);
   const viewRef = useRef(null);
   const loadedRef = useRef(null);
@@ -286,12 +287,13 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
       ? { width: stage.clientWidth, height: stage.clientHeight } : viewport;
     commitView(fitGraphView(viewRef.current, layout, fitViewport));
   };
-  const locateNode = (nodeId) => {
+  const locateNode = (nodeId, focusCard = false) => {
     clearHover();
     const stage = stageRef.current;
     const fitViewport = stage?.clientWidth > 0 && stage.clientHeight > 0
       ? { width: stage.clientWidth, height: stage.clientHeight } : viewport;
     commitView(focusGraphNode(viewRef.current, nodeId, fitViewport, 1));
+    if (focusCard) stage?.querySelector(`[data-graph-node-id="${CSS.escape(nodeId)}"] > .graph-card-select`)?.focus({ preventScroll: true });
   };
   const inspectAgent = (agent) => {
     const nodeId = agentNodeId(agent);
@@ -488,12 +490,19 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
               : card.projectName !== card.title ? card.projectName : null;
             const status = handoff?.execution?.status ?? null;
             const state = status === 'starting' || status === 'running' ? 'active' : status === 'failed' || status === 'interrupted' ? 'warning' : 'idle';
+            const contextId = `${graphId}-${encodeURIComponent(nodeId)}`;
+            const context = [
+              projectName && `${contextId}-project`,
+              metric?.value != null && `${contextId}-metric`,
+              handoff && `${contextId}-status`,
+            ].filter(Boolean).join(' ');
             return <article key={nodeId} className={`graph-node graph-business-node is-${state} ${!group.agent ? 'is-unassigned-card' : ''} ${selectedId === card.id ? 'is-selected' : ''} ${nodeRelationClass(nodeId)} ${hoverTarget?.nodeId === nodeId ? 'is-inspected' : ''} ${draggingNodeId === nodeId ? 'is-dragging' : ''}`} data-graph-node data-graph-node-id={nodeId} data-graph-node-type="card" data-graph-motion-outside={nodeMotionOutside(cardPosition, cardSize)} tabIndex={-1} {...hoverProps({ type: 'card', id: card.id, nodeId })} style={{ ...nodeStyle(cardPosition, cardSize, batchOrigin), '--node-accent': accent, '--node-state': state }}>
               <NodeGlow size={cardSize} state={state} />
-              <button type="button" className="graph-card-select" disabled={busy} aria-pressed={selectedId === card.id} onClick={() => onSelectCard(card)}>
+              <button type="button" className="graph-card-select" disabled={busy} aria-pressed={selectedId === card.id}
+                aria-label={card.title} aria-describedby={context || undefined} onClick={(event) => onSelectCard(card, event.currentTarget)}>
                 <GraphCardContent title={card.title} projectName={projectName} summary={card.description?.trim()}
                   metricValue={metric?.value} metricUnit={metric?.unit} metricName={metric?.name}
-                  hasHandoff={Boolean(handoff)} taskStatus={handoff ? executionStatus(status, handoff) : null} state={state} />
+                  hasHandoff={Boolean(handoff)} taskStatus={handoff ? executionStatus(status, handoff) : null} state={state} contextId={contextId} />
               </button>
               {dragHandle(nodeId, [nodeId], card.title)}
             </article>;
@@ -547,13 +556,13 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
             {agent && <small>上级：{parent}</small>}
           </div>
           {agent && <div className="graph-readable-actions">
-            <button type="button" disabled={busy} onClick={() => locateNode(agentNodeId(agent))}>放大并定位</button>
+            <button type="button" disabled={busy} aria-label={`放大并定位：${name}`} onClick={() => locateNode(agentNodeId(agent))}>放大并定位</button>
             <button type="button" disabled={busy} aria-pressed={relationAgentId === agent.id}
-              onClick={() => setRelationAgentId((current) => current === agent.id ? null : agent.id)}>高亮关系</button>
-            <button type="button" disabled={busy} onClick={() => inspectAgent(agent)}>概况与操作</button>
+              aria-label={`高亮关系：${name}`} onClick={() => setRelationAgentId((current) => current === agent.id ? null : agent.id)}>高亮关系</button>
+            <button type="button" disabled={busy} aria-label={`概况与操作：${name}`} onClick={() => inspectAgent(agent)}>概况与操作</button>
           </div>}
           <ul>{group.cards.map(({ card }) => <li key={card.id}>
-            <button type="button" disabled={busy} onClick={() => locateNode(cardNodeId(card))}>定位卡片：{card.title}</button>
+            <button type="button" disabled={busy} onClick={(event) => locateNode(cardNodeId(card), event.detail === 0)}>定位卡片：{card.title}</button>
           </li>)}</ul>
         </section>;
       })}
@@ -571,7 +580,8 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
       rootName={rootName}
       onSelectCard={(card) => {
         dismissGraphPopover(window, hoverTimerRef, () => setHoverTarget(null));
-        onSelectCard(card);
+        const origin = stageRef.current?.querySelector(`[data-graph-node-id="${CSS.escape(cardNodeId(card))}"] > .graph-card-select`);
+        onSelectCard(card, origin);
       }}
       onEditAgent={onEditAgent && ((agent) => {
         const origin = [...(stageRef.current?.querySelectorAll('[data-graph-node-id]') ?? [])]
@@ -693,13 +703,13 @@ function nodeStyle(position, size, origin) {
   return { left: position.x - size.width / 2 - (origin?.x ?? 0), top: position.y - size.height / 2 - (origin?.y ?? 0), width: size.width, height: size.height };
 }
 
-const GraphCardContent = React.memo(function GraphCardContent({ title, projectName, summary, metricValue, metricUnit, metricName, hasHandoff, taskStatus, state }) {
+const GraphCardContent = React.memo(function GraphCardContent({ title, projectName, summary, metricValue, metricUnit, metricName, hasHandoff, taskStatus, state, contextId }) {
   return <>
     <span className="graph-business-title">{title}</span>
-    {projectName && <span className="graph-project-name">{projectName}</span>}
+    {projectName && <span id={`${contextId}-project`} className="graph-project-name">{projectName}</span>}
     <span className="graph-card-summary">{summary || '打开卡片查看详情'}</span>
-    {metricValue != null && <span className="graph-card-metric-summary"><span className="graph-business-metric">{metricValue}{metricUnit ? ` ${metricUnit}` : ''}</span><span className="graph-metric-label">{metricName}</span></span>}
-    {hasHandoff && <span className={`graph-task-status is-${state}`}><i aria-hidden="true" />{taskStatus}</span>}
+    {metricValue != null && <span id={`${contextId}-metric`} className="graph-card-metric-summary"><span className="graph-business-metric">{metricValue}{metricUnit ? ` ${metricUnit}` : ''}</span><span className="graph-metric-label">{metricName}</span></span>}
+    {hasHandoff && <span id={`${contextId}-status`} className={`graph-task-status is-${state}`}><i aria-hidden="true" />{taskStatus}</span>}
   </>;
 });
 
