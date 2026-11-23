@@ -6,6 +6,7 @@ import pluginPackage from '../../package.json';
 
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
+import { CardDeleteControl } from './CardDeleteControl.jsx';
 import { diagnosticEnvironment } from './SupportDiagnostic.jsx';
 import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHandoff, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
@@ -327,6 +328,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const handoffRefs = useRef(new Map());
   const nextHistoryFocus = useRef(null);
   const overviewRef = useRef(null);
+  const workbenchNav = useRef(null);
   // 自动结果刷新用的最新状态镜像：定时器只创建一次，读回时按当前状态合并，避免闭包拿到旧值。
   const busyRef = useRef(false);
   const agentSaveIntent=useRef(null);if(!agentSaveIntent.current)agentSaveIntent.current=createAgentSaveIntent(undefined,agentSaveSessionStorage());
@@ -1289,19 +1291,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return adapter.getAgentProfileVersion({ agentId, versionId });
   };
 
-  const deleteCard = (card) => {
-    if ((!preview && typeof adapter.deleteCard !== 'function') || !card) return;
-    if (typeof globalThis.confirm !== 'function' || !globalThis.confirm(`删除业务卡片「${card.title}」？卡片关联会清理，目标会改为待归属，已保存任务快照与列表保留。`)) return;
-    run(async () => {
-      await adapter.deleteCard(card.id);
-      setWorkspace((old) => ({ ...old, cards: old.cards.filter((item) => item.id !== card.id), cardLinks: (old.cardLinks ?? []).filter((link) => link.cardId !== card.id && link.relatedCardId !== card.id), unassignedTargets: (old.unassignedTargets ?? []).map((target) => target.cardId === card.id ? { ...target, cardId: null, status: 'pending_attribution' } : target) }));
+  const deleteCard = async (card) => {
+    if (hasUnsavedDraft || typeof adapter.deleteCard !== 'function') return false;
+    const deleted = await run(async () => {
+      const receipt = await adapter.deleteCard(card.id);
+      if (receipt?.deleted !== true) throw new Error('未确认卡片已删除。请刷新工作台核对。');
+      setWorkspace((old) => ({ ...old, cards: old.cards.filter((item) => item.id !== card.id), cardLinks: (old.cardLinks ?? []).filter((link) => link.cardId !== card.id && link.relatedCardId !== card.id), unassignedTargets: (old.unassignedTargets ?? []).map((target) => target.cardId === card.id ? { ...target, cardId: null, status: 'pending_attribution', attributionQuestion: null } : target) }));
       setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setEditingCard(false);
+      detailOrigin.current = null;
       setComposerCardId((old) => old === card.id ? '' : old);
       setTemporaryAssignmentDraft((old) => old.cardId === card.id ? { cardId: null, agentId: '', reason: '' } : old);
       setSelectedHandoffId(null); setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricOpen(false); setMetricConflict(null); setMetricHistory({ key: null, open: false, status: 'idle', items: [] });
       setRelatedCardId('');
       setUnassignedTargetCardDrafts((old) => Object.fromEntries(Object.entries(old).filter(([, targetDraft]) => targetDraft.cardId !== card.id && targetDraft.expectedCardId !== card.id)));
-    }, '业务卡片已删除；关联已清理，目标已改为待归属，已保存任务快照保留');
+    }, '业务卡片已删除。关联目标回到待归属，已保存的任务和快照可在待办查看。');
+    if (deleted) requestAnimationFrame(() => workbenchNav.current?.querySelector('[aria-current="page"]')?.focus());
+    return deleted;
   };
 
   const createHandoff = (cardId) => run(async () => {
@@ -2506,7 +2511,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </svg>
         <h1>{ACTIVE_PROJECT_NAME}</h1>
       </div>
-      <nav className="workbench-nav wb-ui-surface" aria-label="工作台主导航">
+      <nav ref={workbenchNav} className="workbench-nav wb-ui-surface" aria-label="工作台主导航">
         <div className="workbench-tabs">{[...WORKSPACE_TABS, ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map((tab) => <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={busy || workspaceBootPending || Boolean(workspaceBootError)} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>
           <span className="workbench-tab-label">{tab.label}</span>
           {tab.id === 'todo' && pendingCount > 0 && <span className="tab-badge" aria-label={`${pendingCount} 项待处理`}>{pendingCount}</span>}
@@ -2797,7 +2802,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {todoTaskHeading && todoTaskHeading !== todoTaskGoal && <FullTaskGoal key={selectedHandoffId} goal={todoTaskGoal} />}
         {selectedCard && !editingCard && <CardContext className="task-card-context">
           {todoTaskHeading && <summary>业务卡片上下文：{selectedCard.title} · 负责人与资料</summary>}
-          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button>{typeof adapter.deleteCard === 'function' && <details className="card-danger-fold"><summary>更多操作</summary><button className="button button-danger card-delete-action" type="button" disabled={busy} onClick={() => deleteCard(selectedCard)}>删除卡片</button></details>}</div>
+          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button>{typeof adapter.deleteCard === 'function' && <CardDeleteControl key={selectedCard.id} title={selectedCard.title} busy={busy} draftPending={hasUnsavedDraft} onDelete={() => deleteCard(selectedCard)} />}</div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)?.name ?? '未分配'}</b></p></div>
           {activeTab === 'overview' && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}

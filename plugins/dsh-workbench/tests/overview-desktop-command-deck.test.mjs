@@ -404,13 +404,17 @@ it('keeps card deletion in a secondary menu and keeps cancellation non-mutating'
         await detail.getByText('更多操作', { exact: true }).press('Enter');
         await deleteButton.waitFor();
         expect(await deleteButton.evaluate(el => Boolean(el.closest('details.card-danger-fold')))).toBe(true);
-        const prompt = page.waitForEvent('dialog').then(async dialog => {
-          expect(dialog.type()).toBe('confirm');
-          expect(dialog.message()).toContain('已保存任务快照与列表保留');
-          await dialog.dismiss();
-        });
         await deleteButton.press('Enter');
-        await prompt;
+        const prompt = page.getByRole('dialog', { name: '删除业务卡片？' });
+        const cancel = prompt.getByRole('button', { name: '取消', exact: true });
+        expect(await cancel.evaluate(el => el === document.activeElement)).toBe(true);
+        expect(await prompt.textContent()).toContain('已保存的任务和快照可在待办查看');
+        await cancel.press('Enter');
+        expect(await prompt.count()).toBe(0);
+        expect(await deleteButton.evaluate(el => el === document.activeElement)).toBe(true);
+        await deleteButton.press('Enter');
+        await page.keyboard.press('Escape');
+        expect(await prompt.count()).toBe(0);
         expect(await detail.isVisible()).toBe(true);
       } else {
         expect(await deleteButton.count()).toBe(0);
