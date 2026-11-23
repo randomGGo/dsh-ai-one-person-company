@@ -31,15 +31,17 @@ function FailureEventContext({ execution }) {
   </section>;
 }
 
-export function TaskFailureSummary({ handoff }) {
+export function TaskFailureSummary({ handoff, showGuidance = true }) {
   const summary = summarizeTaskFailure(handoff?.execution);
   if (!summary) return null;
   const failure = failedExecutionDetails(handoff);
-  return <section className="execution-error" aria-label="执行问题摘要">
+  return <section id={`task-diagnostic-failure-${handoff.id}`} tabIndex={-1} className="execution-error" aria-label="执行问题摘要">
     <h4>{summary.status === 'failed' ? '执行失败' : '执行中断'}</h4>
     <p><b>{summary.status === 'failed' ? '失败环节：' : '中断环节：'}</b>{summary.step ?? '记录未明确指出'}</p>
-    <p><b>最后确认： </b>{summary.lastConfirmed ?? '没有可确认的步骤记录'}</p>
-    <p><b>下一步： </b>{summary.nextAction}</p>
+    {showGuidance && <>
+      <p><b>最后确认： </b>{summary.lastConfirmed ?? '没有可确认的步骤记录'}</p>
+      <p><b>下一步： </b>{summary.nextAction}</p>
+    </>}
     <FailureEventContext execution={handoff.execution} />
     {failure && (failure.error || failure.reason || failure.code || failure.retries) && <details>
       <summary>查看故障技术记录</summary>
@@ -48,6 +50,6 @@ export function TaskFailureSummary({ handoff }) {
       {failure.code && <p>错误代码：<code>{failure.code}</code></p>}
       {failure.retries && <p>模型请求重试：{failure.retries}</p>}
     </details>}
-    <small>{summary.status === 'failed' ? '工作台未自动重试。' : '可只读刷新执行状态。'}</small>
+    {showGuidance && <small>{summary.status === 'failed' ? '工作台未自动重试。' : '可只读刷新执行状态。'}</small>}
   </section>;
 }

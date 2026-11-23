@@ -19,6 +19,14 @@ const reviewStatusLabel = {
   stale: '历史凭证（成果已变化）',
 };
 
+export function taskQueuePauseReason(execution) {
+  const reason = execution?.queue?.pauseReason;
+  if (reason === 'RATE_LIMIT' || reason === '模型请求频率超限；需用户明确继续') return '模型请求频率超限。';
+  if (reason === 'Host 已重启；需用户明确继续') return 'DSH 服务已重启。';
+  if (reason === 'Host 已停止；需用户明确继续') return 'DSH 服务曾停止。';
+  return reason || '暂停原因尚未记录。';
+}
+
 export function buildTaskRecoveryModel({ handoff, checkpoint = null, checkpointLoaded = false,
   workspaceBinding = null, workspaceBindingLoaded = false, workspaceInspection = null,
   sessionObservation = null, continuationAvailable = false, reviewRequests = [] } = {}) {
@@ -40,7 +48,7 @@ export function buildTaskRecoveryModel({ handoff, checkpoint = null, checkpointL
     task: {
       status: executionStatusLabel[execution.status] ?? execution.status ?? '未记录',
       evidence: hasTaskState ? '任务状态保存在工作台记录中，可刷新查看。' : '没有可核对的任务执行状态。',
-      pauseReason: execution.status === 'queued_paused' ? execution.queue?.pauseReason ?? null : null,
+      pauseReason: execution.status === 'queued_paused' ? taskQueuePauseReason(execution) : null,
       continuation: execution.status === 'queued_paused'
         ? '当前排队继续入口关闭。可核对暂停原因或撤回未启动任务。'
         : continuationAvailable

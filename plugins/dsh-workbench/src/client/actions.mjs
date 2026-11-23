@@ -33,6 +33,11 @@ export function executionStatusText(status, handoff) {
   return ({ pending: '待手动执行', queued: '排队', queued_paused: '排队已暂停', starting: '创建会话中', running: '执行中', completed: '已完成', failed: '失败', interrupted: '中断', cancelled: '已撤回' })[status] ?? status ?? '状态未知';
 }
 
+export function nativeTextAuthorizationStatus(authorization) {
+  return authorization?.status === 'active' && Number.isSafeInteger(authorization.expiresAt) && authorization.expiresAt <= Date.now()
+    ? 'expired' : authorization?.status;
+}
+
 export function nativeTextCompletionDisclosure(handoff, authorizations = [], permissions = []) {
   if (handoff?.execution?.status !== 'completed') return null;
   const hasNativeAuthorization = authorizations.some((item) => item.handoffId === handoff.id);

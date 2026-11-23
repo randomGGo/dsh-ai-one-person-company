@@ -144,6 +144,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const queue = page.locator('.todo-task-deck > .todo-page');
         const detail = page.locator('.todo-task-deck > .detail-panel');
         expect(await back.count()).toBe(1);
+        await expect.poll(() => detail.evaluate(el => el.scrollTop === 0 && document.activeElement === el.querySelector('.todo-task-heading'))).toBe(true);
         const deepScroll = await detail.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
         expect(deepScroll).toBeGreaterThan(200);
         expect((await rect(back)).visible).toBe(true);

@@ -146,6 +146,12 @@ describe('workspace navigation data views', () => {
     expect(describeTodoActivity({ ...pending, execution: { status: 'queued_paused', queue: { pauseReason: '需明确继续' } } })).toMatchObject({
       label: '排队已暂停', reason: '需明确继续', nextAction: { handoffId: pending.id, label: '查看暂停队列' },
     });
+    for (const pauseReason of ['RATE_LIMIT', '模型请求频率超限；需用户明确继续']) {
+      expect(describeTodoActivity({ ...pending, execution: { status: 'queued_paused', queue: { pauseReason } } }))
+        .toMatchObject({ label: '排队已暂停', reason: '模型请求频率超限。', next: '核对暂停原因和可用操作。' });
+    }
+    expect(describeTodoActivity(pending, { authorization: { status: 'active', expiresAt: 1 } }))
+      .toMatchObject({ label: '待启动', reason: '执行授权已过期。', next: '核对任务范围并重新授权后，才能启动。' });
   });
 
   it('renders only current user decisions and opens the existing task detail when available', () => {

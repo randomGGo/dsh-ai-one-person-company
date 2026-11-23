@@ -1719,7 +1719,7 @@ function reviewActorLabel(actor, preview = false) {
 
 const EMPTY_TODO_RECORDS = [];
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const updateSearch = onSearchStateChange ?? setLocalSearchState;
@@ -1745,6 +1745,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
       .map(request => [request.handoffId, request]));
     for (const request of pendingUserDecisions) reviewByTask.set(request.handoffId, request);
     const proposalByTask = new Map(osActionProposals.map(proposal => [proposal.childHandoffId, proposal]));
+    const authorizationByTask = new Map(nativeTextAuthorizations.map(authorization => [authorization.handoffId, authorization]));
     const permissionByTask = new Map();
     for (const request of executionPermissionRequests) {
       if (request.status !== 'recorded_unverified' || request.grant) continue;
@@ -1763,12 +1764,12 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
     const queuedCount = allGroups.find((group) => group.id === 'queued')?.items.length ?? 0;
     const activityById = new Map(handoffs.map(item => [item.id, describeTodoActivity(item, {
       decision: decisionByTask.get(item.id), review: reviewByTask.get(item.id), proposal: proposalByTask.get(item.id),
-      permission: permissionByTask.get(item.id), deliveries: deliveryByTask.get(item.id), completedWorkflowIds,
+      permission: permissionByTask.get(item.id), authorization: authorizationByTask.get(item.id), deliveries: deliveryByTask.get(item.id), completedWorkflowIds,
     })]));
     const waitingCount = [...activityById.values()].filter(activity => activity.waiting).length;
     return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
       activeCount, failedCount, queuedCount, activityById, waitingCount };
-  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, completedWorkflowIds]);
+  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds]);
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const recentCount = Math.min(8, handoffs.length);
   const allTasksControl = useRef(null);
@@ -1983,8 +1984,8 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{card?.title ?? item.snapshot?.card?.title ?? '卡片已不存在'}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
         {result?.summary && <small>结果：{result.summary}</small>}
-        {failure && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
-        {activity?.reason && <small>{item.execution?.status === 'queued_paused' && activity.reason === 'RATE_LIMIT' ? '请求频率超限，队列暂停。打开任务核对后续操作。' : activity.reason}</small>}
+        {failure && !activity?.reason && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.reason || (activityById ? '可在任务详情查看故障记录。' : failure.error) || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
+        {activity?.reason && <small>{activity.reason}</small>}
         {activity?.responsible && <small>接下来由 {activity.responsible} 处理</small>}
         {activity?.next && <small id={nextId}>下一步 · {activity.next}</small>}
         {nextAction && !canOpenAction && <small>关联任务或来源记录待核对。</small>}

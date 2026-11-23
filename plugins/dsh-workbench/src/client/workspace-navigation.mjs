@@ -1,3 +1,7 @@
+import { nativeTextAuthorizationStatus } from './actions.mjs';
+import { summarizeTaskFailure } from './task-failure-summary.mjs';
+import { taskQueuePauseReason } from './task-recovery-model.mjs';
+
 const OVERVIEW_VIEW_PREFERENCE = 'dsh-workbench-overview-view-v1';
 const OVERVIEW_VIEWS = new Set(['graph', 'list', 'projects']);
 export function readOverviewView(storage) {
@@ -116,7 +120,7 @@ const workflowWaitActions = {
 const executionActions = {
   pending: ['待启动', '查看启动条件和授权', '你'],
   queued: ['等待执行名额', '等候队列分配', 'Host'],
-  queued_paused: ['排队已暂停', '查看暂停原因，核对继续或撤回的条件', '你'],
+  queued_paused: ['排队已暂停', '核对暂停原因和可用操作。', '你'],
   starting: ['正在启动', '等待 Host 确认启动结果'],
   running: ['正在执行', '查看任务进度'],
   interrupted: ['中断，结果待核对', '核对原会话和已保存结果后再决定是否续作', '你'],
@@ -132,7 +136,7 @@ export function workflowDecisionAppliesToTask(decision, handoff) {
   return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
 }
 
-export function describeTodoActivity(handoff, { decision, review, proposal, permission, deliveries = [], completedWorkflowIds } = {}) {
+export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds } = {}) {
   const execution = handoff.execution ?? {};
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
     permission?.createdAt, ...deliveries.map(item => item.reviewedAt), execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
@@ -187,13 +191,20 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   }
   if (execution.slotPark?.status === 'parked') return describe(['等待档案治理', '核对治理状态和原任务结果'],
     { nextAction: taskAction('查看治理记录') });
+  if (execution.status === 'pending') {
+    const authorizationIssue = { expired: '执行授权已过期。', exhausted: '授权的模型请求次数已用完。', revoked: '执行授权已撤回。' }
+      [nativeTextAuthorizationStatus(authorization)];
+    if (authorizationIssue) return describe(['待启动', '核对任务范围并重新授权后，才能启动。', '你'],
+      { reason: authorizationIssue });
+  }
   const action = executionActions[execution.status];
   if (!action) return context;
   const paused = execution.status === 'queued_paused';
   const interrupted = execution.status === 'interrupted';
   const responsible = action[2] ?? (['starting', 'running'].includes(execution.status)
     ? handoff.snapshot?.agent?.name ?? '执行者' : undefined);
-  return describe(action, { reason: paused ? execution.queue?.pauseReason : null, waiting: paused || interrupted, responsible,
+  const failure = summarizeTaskFailure(execution);
+  return describe(action, { reason: paused ? taskQueuePauseReason(execution) : failure?.step ?? null, waiting: paused || interrupted, responsible,
     nextAction: paused ? taskAction('查看暂停队列') : interrupted ? taskAction('核对原会话') : undefined });
 }
 

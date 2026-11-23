@@ -5,7 +5,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import pluginPackage from '../../package.json';
 
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
-import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHandoff, failedExecutionDetails, executionStatusText, handoffsForCard, messageOf, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
+import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHandoff, failedExecutionDetails, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
+import { summarizeTaskFailure } from './task-failure-summary.mjs';
+import { taskQueuePauseReason } from './task-recovery-model.mjs';
 import { DEFAULT_POLL_INTERVAL_MS, PARKED_POLL_INTERVAL_MS, createAutoRefresh, getAutoRefreshInterval, mergeAutoRefresh } from './auto-refresh.mjs';
 import { groupCardsByAgent } from './overview.mjs';
 import { GraphCanvas } from './GraphCanvas.jsx';
@@ -786,7 +788,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const details = handoffRefs.current.get(selectedHandoffId);
     if (!details) return;
     details.open = true;
-    details.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+    if (activeTab !== 'todo') details.scrollIntoView({ block: 'nearest', behavior: 'auto' });
   }, [selectedHandoffId, selectedId, activeTab, selectedCard, workspace.handoffs]);
 
   useEffect(() => {
@@ -805,9 +807,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         : openDeliverables ? task.querySelector('details.task-deliverables') : null;
       if (section) section.open = true;
       const focusTask = () => {
-        const focus = section?.querySelector('summary') ?? task.querySelector(archived ? 'h2' : 'summary');
+        const atTaskHeading = activeTab === 'todo' && !archived && !openDouyinEvidence && !openDeliverables;
+        const focus = section?.querySelector('summary') ?? (atTaskHeading ? cardDetailHeadingRef.current : null)
+          ?? task.querySelector(archived ? 'h2' : 'summary');
         focus?.focus({ preventScroll: true });
-        focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        if (atTaskHeading) detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+        else focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
       };
       if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
         restoreDetailOrigin(linkedOrigin, focusTask);
@@ -1889,6 +1894,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const startNativeHandoff = (source) => {
     if (unconfirmedNativeStarts.has(source.id)) return;
     return run(async () => {
+      const authorization = (workspaceRef.current.nativeTextAuthorizations ?? []).find((grant) => grant.handoffId === source.id);
+      if (nativeTextAuthorizationStatus(authorization) !== 'active') throw new Error('当前执行授权不可用，请核对并重新授权。');
       let response;
       let startError;
       try { response = await adapter.executeHandoff(source.id); }
@@ -2447,21 +2454,33 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedWorkflow = selectedTask ? workflowProgressFor(selectedTask) : null;
   const archivedWorkflow = archivedTodoDetail ? workflowProgressFor(archivedHandoff) : null;
   const selectedTaskStatus = selectedTask && (selectedWorkflow.activity?.label ?? executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask));
+  const selectedAuthorization = (workspace.nativeTextAuthorizations ?? []).find(grant => grant.handoffId === selectedTask?.id);
   const selectedTaskActivity = selectedTask ? describeTodoActivity(selectedTask, { decision: selectedTaskDecision, review: selectedTaskReview,
-    deliveries: selectedWorkflow.deliveries, completedWorkflowIds }) : null;
+    proposal: osActionProposalFor(selectedTask), authorization: selectedAuthorization, deliveries: selectedWorkflow.deliveries, completedWorkflowIds }) : null;
+  const selectedTaskPhase = selectedTask?.execution?.status;
+  const selectedTaskStartUnconfirmed = selectedTaskPhase === 'pending' && unconfirmedNativeStarts.has(selectedTask.id);
+  const selectedTaskPaused = selectedTaskPhase === 'queued_paused';
+  const selectedTaskInterrupted = selectedTaskPhase === 'interrupted';
+  const selectedTaskFailure = summarizeTaskFailure(selectedTask?.execution);
+  const originalSessionKnown = Boolean(selectedTask?.execution?.sessionId && selectedTask.execution.requestId);
+  const confirmOriginalSession = originalSessionKnown && !preview && adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function';
+  const cancelPausedTask = selectedTaskPaused && isUnstartedHandoffExecution(selectedTask)
+    && !preview && typeof adapter.cancelQueuedHandoff === 'function';
+  const checkAuthorization = selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !osActionProposalFor(selectedTask)
+    && !selectedTask?.snapshot?.temporaryAssignment && typeof adapter.getNativeTextAuthorization === 'function'
+    && ['expired', 'revoked', 'exhausted'].includes(nativeTextAuthorizationStatus(selectedAuthorization));
   const selectedTaskHandler = selectedTaskActivity?.responsible;
   const currentTaskHistory = todoTaskHeading
     ? [...visibleHistory].sort((left, right) => Number(right.id === selectedHandoffId) - Number(left.id === selectedHandoffId))
     : visibleHistory;
   const CardContext = todoTaskHeading ? 'details' : 'div';
-  const selectedTaskPaused = selectedTask?.execution?.status === 'queued_paused';
-  const selectedTaskPauseReason = selectedTask?.execution?.queue?.pauseReason;
-  const selectedTaskPauseText = selectedTaskPauseReason === 'RATE_LIMIT' ? '模型请求频率超限。'
-    : selectedTaskPauseReason ?? '暂停原因尚未读回。';
-  const focusTaskWorkflow = () => {
-    const region = document.getElementById(`task-diagnostic-workflow-${selectedTask?.id}`);
-    region?.scrollIntoView({ block: 'start', behavior: 'auto' });
-    region?.focus({ preventScroll: true });
+  const focusTaskSection = (section) => {
+    const region = document.getElementById(`task-diagnostic-${section}-${selectedTask?.id}`);
+    const summary = region?.querySelector(':scope > summary');
+    if (summary) region.open = true;
+    const target = summary ?? region;
+    target?.scrollIntoView({ block: 'start', behavior: 'auto' });
+    target?.focus({ preventScroll: true });
   };
   const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
     <p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p>
@@ -2648,7 +2667,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
         if (!composerOpen) {
           if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
           if (!goal.trim() && !temporaryAssignmentDirty) {
@@ -2744,13 +2763,30 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>
         </div>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
-          <p role="status"><b>{selectedTaskStatus}</b>
-            {selectedTaskActivity?.label && selectedTaskActivity.label !== selectedTaskStatus && <> · {selectedTaskActivity.label}</>}
-            {selectedTaskHandler && <> · 下一步由 {selectedTaskHandler === 'Host' ? '系统' : selectedTaskHandler} 处理</>}
-          </p>
-          {selectedTaskPaused && <p>{selectedTaskPauseText} {selectedTaskActivity?.next}</p>}
-          {!selectedTaskPaused && selectedTaskActivity?.next && <p>{selectedTaskActivity.next}</p>}
-          {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={focusTaskWorkflow}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : !selectedWorkflow.activity && selectedTask.execution?.status === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
+          {selectedTaskStartUnconfirmed ? <>
+            <p role="status">启动结果待核对。请先读取当前任务状态。</p>
+            <button className="button" type="button" disabled={busy} onClick={() => checkNativeHandoffStart(selectedTask)}>核对启动状态</button>
+          </> : <>
+            <p role="status"><b>{selectedTaskActivity?.label ?? selectedTaskStatus}</b>
+              {selectedTaskHandler && <> · 下一步由 {selectedTaskHandler === 'Host' ? '系统' : selectedTaskHandler} 处理</>}
+            </p>
+            {selectedTaskPaused ? <p>{taskQueuePauseReason(selectedTask.execution)}</p>
+              : (selectedTaskFailure || checkAuthorization) && selectedTaskActivity?.reason && <p>{selectedTaskActivity.reason}</p>}
+            {selectedTaskFailure?.lastConfirmed && <p>最后确认 · {selectedTaskFailure.lastConfirmed}</p>}
+            {!selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskActivity?.next && <p>{selectedTaskFailure && ['执行失败', '中断，结果待核对'].includes(selectedTaskActivity.label) ? selectedTaskFailure.nextAction : selectedTaskActivity.next}</p>}
+            {selectedTaskPaused && <p>{cancelPausedTask ? '当前可查看暂停记录，或取消未启动任务。' : '当前只能查看暂停记录。'}</p>}
+            {selectedTaskPaused && <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看暂停记录</button>}
+            {cancelPausedTask && <button className="button" type="button" disabled={busy} onClick={() => cancelQueuedHandoff(selectedTask)}>取消未启动任务</button>}
+            {selectedTaskInterrupted && (confirmOriginalSession
+              ? <button className="button" type="button" disabled={busy} onClick={() => refreshHandoff(selectedTask.id)}>核对原会话状态</button>
+              : <>
+                <p>{originalSessionKnown ? '当前环境无法核对原会话。' : '原会话或请求记录不完整，无法核对结果。'}</p>
+                <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看恢复记录</button>
+              </>)}
+            {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={() => focusTaskSection('failure')}>查看故障记录</button>}
+            {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>查看执行授权</button>}
+            {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : !selectedWorkflow.activity && selectedTaskPhase === 'pending' ? '设置交付与验收' : '查看交付与验收'}</button>}
+          </>}
         </section>}
         {todoTaskHeading && todoTaskHeading !== todoTaskGoal && <FullTaskGoal key={selectedHandoffId} goal={todoTaskGoal} />}
         {selectedCard && !editingCard && <CardContext className="task-card-context">
@@ -2866,11 +2902,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               ? <button className="button" type="button" disabled={busy} onClick={() => openHistoryBody(item)}>{busy ? '正在读取详情…' : '读取任务详情'}</button>
               : (() => {
               const nativeAuthorization = (workspace.nativeTextAuthorizations ?? []).find((grant) => grant.handoffId === item.id);
+              const nativeStatus = nativeTextAuthorizationStatus(nativeAuthorization);
               const binding = managedSessionChoiceBinding(item, nativeAuthorization);
               const selectedChoice = managedSessionChoices[item.id];
               const choiceRefreshVersion = selectedChoice?.refreshVersion ?? 0;
               const managedSessionMode = selectedChoice?.binding === binding ? selectedChoice.mode : 'unselected';
               const startUnconfirmed = unconfirmedNativeStarts.has(item.id);
+              const hasFirstActions = Boolean(todoTaskHeading && selectedTask?.id === item.id);
               const isTask = item.snapshot?.purpose !== 'query';
               const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
               const renderRelatedSections = (workflowRead) => <>
@@ -2899,9 +2937,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               <div className="task-current-summary" aria-label="当前任务状态">
                 <p><b>{workflowProgress ? '工作流状态：' : '执行状态：'}</b>{taskStatus}</p>
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
-                <p><b>下一步：</b>{taskNext}</p>
+                {(!hasFirstActions || (!startUnconfirmed && !['queued_paused', 'interrupted', 'failed'].includes(executionPhase))) && <p><b>下一步：</b>{taskNext}</p>}
               </div>
-              <TaskFailureSummary handoff={item} />
+              <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} />
               <p><b>{item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>
               {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
               {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{!workflowProgress && isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
@@ -2985,13 +3023,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onStart={(handoffId) => executeHandoff(handoffId, '已启动Owner批准的独立本机动作')}
                 onRevoke={revokeOsActionProposal} />}
               {!osActionProposalFor(item) && typeof adapter.getNativeTextAuthorization === 'function' && <NativeTextAuthorizationPanel
-                adapter={adapter} handoff={item} authorization={nativeAuthorization} allowNewAuthorization={!workflowProgress}
+                adapter={adapter} handoff={item} authorization={nativeAuthorization} allowNewAuthorization={!workflowProgress && !startUnconfirmed}
                 busy={busy} formatDate={formatDate} onUpdated={(authorization) => setWorkspace((old) => ({ ...old,
                   nativeTextAuthorizations: (old.nativeTextAuthorizations ?? []).filter((value) => value.handoffId !== item.id).concat(authorization ? [authorization] : []) }))}
-                onIssuedAndAnswer={item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'
+                onIssuedAndAnswer={!startUnconfirmed && item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'
                   ? () => executeHandoff(item.id, '直接回答请求已启动') : undefined}
                 canIssueAndAnswer={workspace.nativeTextExecutionReadiness?.ready === true} />}
-              {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item} allowConfiguration={!workflowProgress}
+              {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item} allowConfiguration={!workflowProgress && !startUnconfirmed}
                 authorization={nativeAuthorization} refreshVersion={choiceRefreshVersion}
                 busy={busy} formatDate={formatDate} onChoiceUpdated={(handoffId, mode) => setManagedSessionChoices((old) => {
                   const previous = old[handoffId];
@@ -3009,23 +3047,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
                 adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
               {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
-              {!workflowProgress && isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id && authorization.status === 'active') ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id) ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
-              {!workflowProgress && startUnconfirmed && item.execution?.status === 'pending' && <div>
+              {!workflowProgress && !startUnconfirmed && executionPhase === 'pending' && isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : nativeStatus === 'active' ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : nativeStatus === 'active' ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
+              {!hasFirstActions && !workflowProgress && startUnconfirmed && item.execution?.status === 'pending' && <div>
                 <p role="status">启动结果待核对。请先读取当前任务状态。</p>
                 <button className="button" disabled={busy} type="button" onClick={() => checkNativeHandoffStart(item)}>核对启动状态</button>
               </div>}
               {!workflowProgress && isTask && item.execution?.status === 'pending' && !preview && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item) && !osActionProposalFor(item)
-                && (workspace.nativeTextAuthorizations ?? []).some((authorization) => authorization.handoffId === item.id && authorization.status === 'active')
+                && nativeStatus === 'active'
                 && <button className="button button-primary" disabled={busy || startUnconfirmed || !nativeAuthorization?.provider || !nativeAuthorization?.model
                   || workspace.nativeTextExecutionReadiness?.ready !== true || !['new','reuse'].includes(managedSessionMode)} onClick={() => startNativeHandoff(item)} type="button">启动受控 DSH 任务</button>}
-              {!workflowProgress && ['pending', 'queued'].includes(item.execution?.status) && <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>}
-              {item.execution?.status === 'queued_paused' && <div className="queue-actions">
+              {!workflowProgress && !startUnconfirmed && ['pending', 'queued'].includes(item.execution?.status) && <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>}
+              {!hasFirstActions && item.execution?.status === 'queued_paused' && <div className="queue-actions">
                 <p className="execution-isolation-note">队列已暂停。可撤回未启动任务。</p>
                 <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>
               </div>}
               {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && typeof adapter.refreshHandoff === 'function'
                 && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">只读刷新查询状态</button>}
-              {['starting', 'running', 'interrupted'].includes(item.execution?.status) && adapter.sharedBridge !== true && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">{preview ? '预览不连接 DSH，不能刷新执行状态' : '只读追读既有 Session'}</button>}
+              {(['starting', 'running'].includes(item.execution?.status) || !hasFirstActions && item.execution?.status === 'interrupted') && adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function' && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">{preview ? '预览不连接 DSH，不能刷新执行状态' : '只读追读既有 Session'}</button>}
               {!workflowProgress && <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>}
             </div>;
             })())}

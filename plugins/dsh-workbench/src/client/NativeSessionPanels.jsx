@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
-import { messageOf, readableNativeSessionSettingsError } from './actions.mjs';
+import { messageOf, nativeTextAuthorizationStatus, readableNativeSessionSettingsError } from './actions.mjs';
 
 function permissionPresetLabel(option) {
   const value = typeof option === 'string' ? option : option?.value;
@@ -402,11 +402,11 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     && Number.isSafeInteger(authorization.maxModelRequests) && authorization.maxModelRequests >= authorization.modelRequests;
   const modelRouteKnown = Boolean(authorization?.provider && authorization?.model);
   const expiryKnown = Number.isSafeInteger(authorization?.expiresAt);
-  const currentStatus = authorization?.status === 'active' && expiryKnown && authorization.expiresAt <= Date.now() ? 'expired' : authorization?.status;
+  const currentStatus = nativeTextAuthorizationStatus(authorization);
   const availableRequests = !countedRequests ? null : currentStatus === 'active' && expiryKnown
     ? authorization.maxModelRequests - authorization.modelRequests
     : ['expired', 'revoked', 'exhausted'].includes(currentStatus) ? 0 : null;
-  return <details className="team-workflow-details native-text-authorization-panel">
+  return <details id={continuation ? undefined : `task-diagnostic-authorization-${handoff.id}`} className="team-workflow-details native-text-authorization-panel">
     <summary>{continuation ? '为本次续作明确签发 Native 文本授权' : directQuery ? '直接回答的本次 Native 授权' : '受控 DSH 文本执行授权'}：{currentStatus === 'active' ? '已授权' : currentStatus === 'exhausted' ? '请求次数已用完' : currentStatus === 'revoked' ? '已撤回' : currentStatus === 'expired' ? '已过期' : '未授权'}</summary>
     {continuation && <p>此操作只重新签发同一任务授权，不批准或启动续作。当前选择：{continuationSessionMode === 'governed-new-session' ? '治理后新建 Session，仅使用已核对续作包' : '同一 Session，按原历史授权核验'}。提交后仍需重新检查证据，并单独批准和继续。</p>}
     {directQuery && !canIssueAndAnswer && <p className="notice">Native 执行所需的模型、工具或请求身份校验尚未就绪；当前不能签发并启动直接回答。</p>}

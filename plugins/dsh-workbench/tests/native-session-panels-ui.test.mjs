@@ -195,7 +195,7 @@ it('keeps the workbench start button disabled until the current authorization ch
         const currentChoice = (settings = savedSettings) => ({ mode: window.staleNativeSettings ? 'unselected' : 'new',
           nativeSessionSettingsPathMatches: !window.staleNativeSettings, nativeSessionSettingsOptions: nativeOptions,
           executionChoice: { nativeAuthorizationId: authorizationId, nativeSessionSettings: { ...settings, nativeAuthorizationId: authorizationId } } });
-        const authorization = () => ({ handoffId: task.id, authorizationId, status: 'active', expiresAt: Date.now() + 60_000,
+        const authorization = () => ({ handoffId: task.id, authorizationId, status: 'active', expiresAt: window.expiredStartGrant ? 1 : Date.now() + 60_000,
           maxModelRequests: 1, modelRequests: 0, provider: 'fixture', model: 'fixture' });
         const adapter = {
           sharedBridge: true,
@@ -204,7 +204,9 @@ it('keeps the workbench start button disabled until the current authorization ch
             if (window.failWorkspaceReads) throw new Error('fixture full workspace unavailable');
             const grant = authorization();
             if (window.hideNativeRoute) { delete grant.provider; delete grant.model; }
-            const handoffs = window.showBothTasks ? [task, directTask] : [window.useDirectCancelTask ? directTask : task];
+            const handoffs = window.useDirectCancelTask ? [{ ...directTask, execution: { status: 'queued_paused',
+              queue: { state: 'queued_paused', pauseReason: '模型请求频率超限；需用户明确继续' } } }]
+              : window.showBothTasks ? [task, directTask] : [task];
             return { cards: [card], agents: [agent], handoffs, nativeTextAuthorizations: [grant],
               nativeTextExecutionReadiness: { ready: true } };
           },
@@ -304,6 +306,17 @@ it('keeps the workbench start button disabled until the current authorization ch
     const start = page.getByRole('button', { name: '启动受控 DSH 任务' });
     const refresh = page.getByRole('button', { name: '刷新工作台' });
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent === '启动受控 DSH 任务'));
+    const progress = page.getByRole('region', { name: '当前任务进展' });
+    await page.evaluate(() => { window.expiredStartGrant = true; });
+    await refresh.click();
+    await progress.getByText('执行授权已过期。', { exact: true }).waitFor();
+    expect(await start.count()).toBe(0);
+    await progress.getByRole('button', { name: '查看执行授权' }).press('Enter');
+    const authSummary = page.locator('.native-text-authorization-panel > summary');
+    expect(await authSummary.evaluate(el => el.parentElement.open && document.activeElement === el)).toBe(true);
+    await page.evaluate(() => { window.expiredStartGrant = false; });
+    await refresh.click();
+    await expect.poll(() => start.isEnabled()).toBe(true);
 
     await page.evaluate(() => { window.staleNativeSettings = true; window.holdStaleNativeRead = true; });
     await refresh.click();
@@ -437,12 +450,15 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.getByText('重新准备后需要为当前授权选择新会话，再启动任务。', { exact: true }).waitFor();
     expect(await page.getByRole('button', { name: '核对启动状态' }).count()).toBe(0);
 
+    await results.getByRole('button', { name: '查看任务：合成启动绑定任务', exact: true }).press('Enter');
+    await expect.poll(() => start.isEnabled()).toBe(true);
     await page.evaluate(() => { window.startBehavior = 'lost'; window.allowStartReadback = false; });
     await start.click();
-    await page.getByText('启动结果待核对。请先读取当前任务状态。', { exact: true }).waitFor();
+    await progress.getByText('启动结果待核对。请先读取当前任务状态。', { exact: true }).waitFor();
     expect(await start.isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: '取消未启动任务' }).count()).toBe(0);
     await page.evaluate(() => { window.allowStartReadback = 'wrong-task'; });
-    const check = page.getByRole('button', { name: '核对启动状态' });
+    const check = progress.getByRole('button', { name: '核对启动状态' });
     await check.click();
     await page.getByText('暂时无法核对当前任务的启动状态。', { exact: true }).waitFor();
     expect(await start.isDisabled()).toBe(true);
@@ -475,7 +491,13 @@ it('keeps the workbench start button disabled until the current authorization ch
 
     await page.evaluate(() => { window.useDirectCancelTask = true; window.failWorkspaceReads = false; });
     await refresh.click();
-    await results.getByRole('button', { name: '查看任务：合成直接取消任务', exact: true }).click();
+    await results.getByRole('button', { name: '查看暂停队列：合成直接取消任务', exact: true }).press('Enter');
+    await progress.getByText('模型请求频率超限。', { exact: true }).waitFor();
+    expect(await progress.getByRole('button', { name: '取消未启动任务' }).isEnabled()).toBe(true);
+    await progress.getByRole('button', { name: '查看暂停记录' }).press('Enter');
+    const recovery = page.locator('.task-recovery-panel');
+    await recovery.getByText('暂停原因：模型请求频率超限。', { exact: true }).waitFor();
+    expect(await recovery.locator(':scope > summary').evaluate(el => el === document.activeElement)).toBe(true);
     const directFullReads = await page.evaluate(() => { window.failWorkspaceReads = true; return window.fullWorkspaceReads; });
     await cancel.click();
     await page.getByText('未启动任务已取消', { exact: true }).waitFor();
