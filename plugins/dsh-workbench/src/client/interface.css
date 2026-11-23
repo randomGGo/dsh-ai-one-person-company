@@ -830,6 +830,7 @@
   --wb-active-surface: #283a34;
   --wb-inset-surface: #14191e;
   --wb-quiet-line: #2b333c;
+  color-scheme: dark;
   font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   font-size: 14px;
   background: #14181c;
@@ -996,8 +997,7 @@
 .workbench.command-workbench .todo-task-route .detail-panel .execution-error h4 { margin-block: 0 var(--wb-space-group); }
 .workbench.command-workbench .todo-task-route .detail-head > div { min-inline-size: 0; }
 .workbench.command-workbench .todo-task-route .detail-head .todo-task-heading {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  overflow: hidden; color: var(--wb-command-text); line-height: 1.25;
+  color: var(--wb-command-text); line-height: 1.3; overflow-wrap: anywhere;
 }
 .workbench.command-workbench .todo-task-route .detail-head .eyebrow {
   color: var(--wb-command-muted);
@@ -1011,4 +1011,19 @@
 .workbench.command-workbench .workbench-grid:not(.has-detail) > .agent-settings-page {
   /* Keep the roster measure and page title on one axis. */
   max-inline-size: calc(1120px + var(--wb-space-panel) + var(--wb-space-panel) + 2px);
+}
+.workbench.command-workbench .release-version-actions,
+.workbench.command-workbench .release-update-readback { row-gap: 8px; }
+.workbench.command-workbench .release-build-details { margin-block: 8px; }
+.workbench.command-workbench :is(.archive-settings-value, .archive-current-path code, .release-build-details p) {
+  overflow-wrap: anywhere;
+}
+.workbench.command-workbench .detail-panel :is(pre, .task-deliverables code) { overflow-wrap: anywhere; }
+@media (max-width: 880px) {
+  .workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head {
+    position: static;
+    margin-block-start: 0;
+  }
+  .workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head::before { display: none; }
+  .workbench.command-workbench .todo-task-route > .detail-panel { scroll-padding-block-start: 8px; }
 }

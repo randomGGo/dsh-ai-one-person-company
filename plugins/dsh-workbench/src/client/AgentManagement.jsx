@@ -96,6 +96,7 @@ function AgentCanvasReturn({ context, busy }) {
 export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, busy, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [rosterQuery, setRosterQuery] = useState('');
   const createControl = useRef(null);
   const creationHeading = useRef(null);
   const returnControl = useRef(null);
@@ -104,6 +105,11 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const editorRegion = useRef(null);
   const editorWasOpen = useRef(false);
   const editControls = useRef(new Map());
+  const rosterSearch = useRef(null);
+  const memberSearch = rosterQuery.trim().toLocaleLowerCase();
+  const shownAgents = memberSearch ? agents.filter((agent) => [
+    agent.name, agent.projectName, memberRosterSummary(agent, organizationCatalog?.positions).role,
+  ].some((value) => value?.toLocaleLowerCase().includes(memberSearch))) : agents;
   const rememberCreate = () => { returnControl.current = createControl.current; };
   const cancelPreview = () => {
     setPresetSelection(null);
@@ -351,7 +357,12 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       onStartEdit: (agent) => { setAssistantOpen(false); onStartEdit(agent); },
       onCancel: () => { setAssistantOpen(false); onCancel(); },
     })}
-    {agents.length ? <div className="agent-management-grid agent-desktop-roster">{agents.map((agent) => {
+    {agents.length >= 9 && <div className="agent-roster-search">
+      <label>查找成员 <input ref={rosterSearch} type="search" value={rosterQuery}
+        placeholder="姓名、岗位或项目" onChange={(event) => setRosterQuery(event.target.value)} /></label>
+      {memberSearch && <small role="status">找到 {shownAgents.length} 位成员</small>}
+    </div>}
+    {shownAgents.length ? <div className="agent-management-grid agent-desktop-roster">{shownAgents.map((agent) => {
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
       const manager = agents.find((item) => item.id === agent.managerId);
       const roster = memberRosterSummary(agent, organizationCatalog?.positions);
@@ -370,7 +381,10 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`编辑成员：${agent.name}`} disabled={busy || importingSkill || templateBusy} onClick={() => { returnControl.current = agent.id; onStartEdit(agent); }}>编辑成员</button>
         </footer>
       </article>;
-    })}</div> : <p className="empty">暂无已配置 Agent。</p>}
+    })}</div> : agents.length && memberSearch
+      ? <div className="empty">没有匹配的成员。 <button className="text-link" type="button"
+          onClick={() => { setRosterQuery(''); rosterSearch.current?.focus(); }}>清除搜索</button></div>
+      : <p className="empty">还没有成员。可先用「新增 Agent」设置负责第一项工作的成员。</p>}
     <section className="agent-desk-tools" aria-label="团队与权限工具">
       <h4>团队与权限工具</h4>
     <details className="agent-management-info"><summary>档案与权限状态</summary><p aria-label="工作台档案绑定状态">档案目录：{hasArchiveBinding ? <code>{archiveLocation.root}</code> : '未绑定'} · {!hasArchiveBinding ? '无可用绑定' : archiveIdentityValid ? '身份有效' : '身份无效，读取已锁定'}</p><p aria-label="Agent 执行权限状态">下方目录是此 Agent 的读取声明；声明匹配有效绑定也不等于已授权，运行时仍由宿主按当前任务校验。新建、修改、删除声明待启用或审批，保存配置本身不会授予 Agent 权限。直属上级只表示组织关系；保存所选业务卡后，此 Agent 会成为这些卡片的负责人。</p></details>
@@ -515,6 +529,11 @@ function AgentRoleSettings({ agent, cards, archiveLocation, archiveIdentityValid
 }
 
 function AgentFields({ draft, agents, cards, organizationCatalog, busy, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const continueEditing = useRef(null);
+  const saveControl = useRef(null);
+  const cancelControl = useRef(null);
+  const beforeDiscard = useRef(null);
   const [downloadError, setDownloadError] = useState('');
   const [retirementPreview, setRetirementPreview] = useState(null);
   const [retirementSuccessorId, setRetirementSuccessorId] = useState('');
@@ -531,6 +550,26 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
   const savedSkills = agents.find((agent) => agent.id === draft.id)?.skillIds ?? [];
   const grants = draft.archiveGrants ?? [];
   const draftDirty = agentManagementDraftDirty(draft, agents);
+  const position = organizationCatalog?.positions?.find((item) => item.id === draft.positionId);
+  const manager = agents.find((item) => item.id === draft.managerId);
+  const organizationSummary = [
+    position?.name ? `岗位：${position.name}` : null,
+    manager ? `上级：${manager.name}` : null,
+    selectedSkills.length ? `${selectedSkills.length} 项技能` : null,
+  ].filter(Boolean).join(' · ');
+  const requestDiscard = () => {
+    if (!draftDirty) return onCancel();
+    beforeDiscard.current = document.activeElement;
+    setConfirmDiscard(true);
+  };
+  const returnToDraft = () => {
+    setConfirmDiscard(false);
+    const source = beforeDiscard.current;
+    (source?.isConnected ? source : cancelControl.current)?.focus();
+  };
+  useEffect(() => {
+    if (confirmDiscard) continueEditing.current?.focus();
+  }, [confirmDiscard]);
   useEffect(() => {
     setRetirementPreview(null); setRetirementSuccessorId('');
     setProfileVersions(null); setSelectedProfileVersionId(''); setLoadedProfileVersion(null); setProfileHistoryError('');
@@ -604,8 +643,26 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
         : '所选历史版本与当前 Agent 不匹配；草稿未更改。');
     }
   };
-  return <div className="agent-management-form">
-    <div className="agent-management-actions agent-desktop-draft-actions"><button className="button button-primary" type="button" disabled={busy || !draft.name.trim()} onClick={() => onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' })}>保存</button><button className="button" type="button" disabled={busy} onClick={onCancel}>取消</button></div>
+  return <div className="agent-management-form" onKeyDown={(event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || busy
+      || event.target.closest('select,[role="dialog"]')) return;
+    event.preventDefault();
+    if (confirmDiscard) returnToDraft();
+    else requestDiscard();
+  }}>
+    <div className="agent-management-actions agent-desktop-draft-actions">
+      <button ref={saveControl} className="button button-primary" type="button"
+        disabled={busy || confirmDiscard || !draft.name.trim()}
+        onClick={() => onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' })}>保存</button>
+      <button ref={cancelControl} className="button" type="button" disabled={busy} aria-expanded={confirmDiscard} onClick={requestDiscard}>取消</button>
+    </div>
+    {confirmDiscard && <div className="notice agent-discard-draft" role="group" aria-label="放弃成员草稿">
+      <p>这次修改尚未保存。放弃后将清除本次编辑内容。</p>
+      <div className="agent-management-actions">
+        <button ref={continueEditing} className="button" type="button" onClick={returnToDraft}>继续编辑</button>
+        <button className="button button-danger" type="button" onClick={onCancel}>放弃未保存修改</button>
+      </div>
+    </div>}
     <label>名称<input data-member-name disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
     <label>项目<select disabled={busy} value={draft.projectName ?? ''} onChange={(event) => onDraftChange({ ...draft, projectName: event.target.value || null })}>
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
@@ -613,7 +670,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
     </select></label>
     <label className="agent-management-duty">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
     <label className="agent-management-duty">交付内容<textarea disabled={busy} maxLength={2000} rows={2} value={draft.deliverables ?? ''} onChange={(event) => onDraftChange({ ...draft, deliverables: event.target.value })} /></label>
-    <details className="agent-profile-advanced agent-desktop-organization"><summary>岗位与组织{(draft.positionId || draft.managerId || selectedSkills.length > 0) && <small> · 已配置{selectedSkills.length ? ` ${selectedSkills.length} 项技能` : ''}</small>}</summary>
+    <details className="agent-profile-advanced agent-desktop-organization"><summary>岗位与组织{organizationSummary && <small> · {organizationSummary}</small>}</summary>
       <div className="agent-desktop-organization-fields">
     <label>岗位<select disabled={busy} value={draft.positionId ?? ''} onChange={(event) => onDraftChange({ ...draft, positionId: event.target.value || null })}>
       <option value="">未配置岗位</option>{(organizationCatalog?.positions ?? []).map((position) => <option key={position.id} value={position.id}>{position.name}</option>)}
@@ -686,7 +743,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
           <p>岗位：{organizationCatalog?.positions?.find((item) => item.id === loadedProfileVersion.profile.positionId)?.name ?? (loadedProfileVersion.profile.positionId ? `当前不可用（${loadedProfileVersion.profile.positionId}）` : '未配置')}</p>
           <p>技能：{loadedProfileVersion.profile.skillIds.map((id) => organizationCatalog?.skills?.find((item) => item.id === id)?.name ?? `当前不可用（${id}）`).join('、') || '未配置'}</p>
           <details><summary>查看该版本的岗位指令</summary><pre>{loadedProfileVersion.instructions || '未填写'}</pre></details>
-          <p role="status">确认带入后仍需使用下方“保存”按钮生成新版本。</p>
+          <p role="status">带入草稿后，使用编辑区上方的「保存」生成新版本。</p>
         </section>}
       </> : <p>尚无已记录版本；本次及后续手动保存会开始记录。</p>)}
       {retirementBlocked && <p role="status">当前有未保存内容；保存或放弃草稿后再查看/带入历史版本。</p>}
@@ -712,5 +769,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
       <details><summary>核验摘要</summary><code>{retirementPreview.previewDigest}</code></details>
       <div className="agent-management-actions"><button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty || !retirementPreview.retirementAllowed || (retirementPreview.requiresSuccessor && (!retirementSuccessorId || !retirementPreview.successorCandidates.some((candidate) => candidate.id === retirementSuccessorId)))} onClick={() => { void confirmRetirement(); }}>确认停用并交接</button><button className="button" type="button" disabled={busy} onClick={() => { setRetirementPreview(null); setRetirementSuccessorId(''); }}>关闭预览</button></div>
     </section>}
+    {draftDirty && <button className="text-link agent-draft-return" type="button"
+      onClick={() => (confirmDiscard ? continueEditing.current : saveControl.current?.disabled ? cancelControl.current : saveControl.current)?.focus()}>转到保存与取消</button>}
   </div>;
 }

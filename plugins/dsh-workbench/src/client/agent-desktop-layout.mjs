@@ -219,6 +219,25 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   background: var(--agent-desk-bg);
   border-block-end-color: var(--agent-desk-line);
 }
+.workbench .agent-management-form .agent-discard-draft {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.workbench .agent-management .agent-draft-return { justify-self: start; min-height: 32px; }
+.workbench .agent-management .agent-roster-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 12px;
+}
+.workbench .agent-management .agent-roster-search label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.workbench .agent-management .agent-roster-search input { width: min(20rem, 100%); }
 .workbench .agent-management :is(button, summary, h4[tabindex]):focus-visible {
   outline: 2px solid var(--agent-desk-accent);
   outline-offset: 2px;

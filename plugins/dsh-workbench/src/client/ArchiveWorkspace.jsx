@@ -35,7 +35,9 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const [overview, setOverview] = useState({ suggestedLocation: null, sections: [] });
   const [pathDraft, setPathDraft] = useState('');
   const [entries, setEntries] = useState([]);
-  const [loadingEntries, setLoadingEntries] = useState(false);
+  const [loadingEntries, setLoadingEntries] = useState(true);
+  const [slowDirectoryRead, setSlowDirectoryRead] = useState(false);
+  const [directoryError, setDirectoryError] = useState(null);
   const [folder, setFolder] = useState('');
   const [activeSection, setActiveSection] = useState('');
   const [selected, setSelected] = useState(null);
@@ -75,6 +77,14 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
 
   useEffect(() => { onPathDirtyChange?.(pathDirty); }, [onPathDirtyChange, pathDirty]);
   useEffect(() => () => onPathDirtyChange?.(false), [onPathDirtyChange]);
+  useEffect(() => {
+    if (!loadingEntries) {
+      setSlowDirectoryRead(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowDirectoryRead(true), 5000);
+    return () => clearTimeout(timer);
+  }, [loadingEntries]);
 
   const loadFolder = async (nextFolder = '') => {
     const sequence = ++listSequence.current;
@@ -92,13 +102,16 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setSearchSkippedOversize(false);
     setSearchSkippedUnreadable(false);
     setError('');
+    setDirectoryError(null);
     setLoadingEntries(true);
     try {
       const result = await adapter.listArchiveEntries(nextFolder);
       if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
       setEntries(result);
     } catch (cause) {
-      if (sequence === listSequence.current && bindingId === bindingRef.current) setError(archiveError(cause));
+      if (sequence === listSequence.current && bindingId === bindingRef.current) {
+        setDirectoryError({ message: archiveError(cause), folder: nextFolder });
+      }
     } finally {
       if (sequence === listSequence.current && bindingId === bindingRef.current) setLoadingEntries(false);
     }
@@ -110,8 +123,10 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     ++searchSequence.current;
     setSelected(null);
     setPreview(null);
+    setEntries([]);
     setSearchResults(null);
     setError('');
+    setDirectoryError(null);
     setLoadingEntries(true);
     try {
       const found = await adapter.getArchiveLocation();
@@ -139,23 +154,21 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       setSearchSkippedUnreadable(false);
       setFolder('');
       setActiveSection('');
-      if (!found.root) {
-        setEntries([]);
+      if (!found.root || found.identityValid === false) {
         const nextOverview = await adapter.getArchiveOverview();
         if (sequence === listSequence.current && bindingId === bindingRef.current) setOverview(nextOverview);
-        setLoadingEntries(false);
         return false;
       }
       const [nextOverview, nextEntries] = await Promise.all([
         adapter.getArchiveOverview(),
         adapter.listArchiveEntries(''),
       ]);
-      if (bindingId !== bindingRef.current) return;
+      if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
       setOverview(nextOverview);
-      if (sequence === listSequence.current) setEntries(nextEntries);
+      setEntries(nextEntries);
       return true;
     } catch (cause) {
-      if (sequence === listSequence.current) setError(archiveError(cause));
+      if (sequence === listSequence.current) setDirectoryError({ message: archiveError(cause), folder: null });
       return false;
     } finally {
       if (sequence === listSequence.current) setLoadingEntries(false);
@@ -339,6 +352,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setFolder(parent);
     setActiveSection('');
     setError('');
+    setDirectoryError(null);
     if (expectedBindingId && expectedBindingId !== bindingId) {
       setError('此来源属于此前绑定的档案，请核对档案位置。');
       setLoadingEntries(false);
@@ -458,10 +472,17 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     {syncMessage && <p className="notice notice-success" role="status">{syncMessage}</p>}
     {syncError && <p className="notice notice-error" role="alert">卡片匹配失败：{syncError}</p>}
     {syncRefreshError && <p className="notice notice-error" role="alert">{syncRefreshError}</p>}
-    {!location && loadingEntries && <p className="archive-loading" role="status">正在读取档案设置…</p>}
-    {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root}>
+    {loadingEntries && <p className="archive-loading" role="status">{location?.root ? '正在读取目录…' : '正在读取档案设置…'}{slowDirectoryRead && ' 本机读取耗时较长，可先处理其他事项。'}</p>}
+    {directoryError && <div className="notice notice-error">
+      <p role="alert">档案读取失败。{directoryError.message}</p>
+      <button className="button" type="button" disabled={busy || loadingEntries}
+        onClick={() => void (directoryError.folder === null ? refresh() : loadFolder(directoryError.folder))}>重新读取档案</button>
+    </div>}
+    {location?.identityValid === false && <p className="notice" role="alert">原档案目录已移动或身份发生变化。请选择正确目录并确认重新绑定后继续。</p>}
+    {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
       <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
       <div className="archive-settings-body">
+        {!location.root && <p>协作档案可选。可以绑定已有 Markdown 档案，也可以新建档案，稍后继续业务任务。</p>}
         <div className="archive-location-path">
           <label>档案目录<input value={pathDraft} disabled={busy || !location} onChange={(event) => { setPathDraft(event.target.value); setMovedArchive(false); }} placeholder="输入绝对路径，或选择文件夹" /></label>
           {overview.directoryPickerAvailable === true && typeof adapter.chooseArchiveDirectory === 'function' && <button className="button" type="button" disabled={busy} onClick={async () => {
@@ -487,7 +508,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       </div>
     </details>}
 
-    {location?.root && <div className="archive-explorer">
+    {location?.root && location.identityValid !== false && <div className="archive-explorer">
       <nav className="archive-sidebar" aria-label="档案快捷视图和目录">
         <div className="archive-sidebar-section"><h3>快捷视图</h3>
           <button type="button" disabled={busy} className={!activeSection && !folder && !searchResults ? 'is-active' : ''} onClick={() => void loadFolder('')}>完整目录</button>
@@ -495,7 +516,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
         </div>
         <div className="archive-sidebar-section archive-tree"><h3>当前位置</h3>
           {loadingEntries ? <small>正在读取目录…</small> : entries.filter((entry) => entry.type === 'directory').map((entry) => <button key={entry.relativePath} type="button" disabled={busy} onClick={() => void loadFolder(entry.relativePath)}>{entry.name}/</button>)}
-          {!loadingEntries && !entries.some((entry) => entry.type === 'directory') && <small>此处没有子目录</small>}
+          {!loadingEntries && !directoryError && !entries.some((entry) => entry.type === 'directory') && <small>此处没有子目录</small>}
         </div>
       </nav>
 
@@ -529,7 +550,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
               <span className={`archive-type-badge${entry.restricted ? ' is-restricted' : ''}`}>{entry.restricted ? '仅登记' : typeLabel(entry)}</span>
             </button>
           </li>)}
-          {!visibleEntries.length && <li className="archive-empty">{loadingEntries ? '正在读取目录…' : searchResults !== null ? '没有匹配项。' : '此处没有可显示的条目。'}</li>}
+          {!visibleEntries.length && !loadingEntries && !directoryError && <li className="archive-empty">{searchResults !== null ? '没有匹配项。可修改关键词，或返回目录。' : '此处没有可显示的条目。'}</li>}
         </ul>
       </section>
 
