@@ -36,6 +36,7 @@ const workbenchMethods = Object.fromEntries([
     }),
     ['setUpdateChannel', [{ name: 'input', source: 'json', codec: objectArg('UpdateChannelInput', updateChannelInput), strictCodec: objectArg('UpdateChannelInput', updateChannelInput) }], 'UpdateState'],
     ['checkForUpdateMetadata', [], 'UpdateState'],
+    ['refreshUpdateMetadata', [], 'UpdateState'],
     ['checkForUpdates', [], 'UpdateState'],
     ['importOfflineUpdatePackage', [{ name: 'input', source: 'json', codec: objectArg('OfflineUpdateInput', offlineUpdateInput), strictCodec: objectArg('OfflineUpdateInput', offlineUpdateInput) }], 'UpdateState'],
     ['setExecutionConcurrency', [{ name: 'input', source: 'json', codec: objectArg('ExecutionConcurrencyInput', executionConcurrencyInput), strictCodec: objectArg('ExecutionConcurrencyInput', executionConcurrencyInput) }], 'ExecutionSettings'],

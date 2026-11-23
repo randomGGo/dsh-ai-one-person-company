@@ -86,6 +86,7 @@ export async function apply(ctx) {
         getReleasePackageEvidence: () => callRemote(() => scope.remote.workbench.getReleasePackageEvidence()),
         setUpdateChannel: (input) => callPage('setUpdateChannel', input),
         checkForUpdateMetadata: () => callPage('checkForUpdateMetadata'),
+        refreshUpdateMetadata: () => callPage('refreshUpdateMetadata'),
         checkForUpdates: () => callPage('checkForUpdates'),
         importOfflineUpdatePackage: (input) => callPage('importOfflineUpdatePackage', input),
         setExecutionConcurrency: (input) => callPage('setExecutionConcurrency', input),

@@ -402,6 +402,13 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       });
     }
 
+    async refreshUpdateMetadata(hostInstanceId) {
+      return this.withPage(hostInstanceId, () => {
+        if (!this.updater) throw new Error('update-service-unavailable');
+        return this.updater.refreshMetadata();
+      });
+    }
+
     async checkForUpdates(hostInstanceId) {
       return this.withPage(hostInstanceId, () => this.checkForUpdatesData());
     }
@@ -637,7 +644,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
     }
   }
 
-  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdateMetadata', 'checkForUpdates', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance']) {
+  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdateMetadata', 'refreshUpdateMetadata', 'checkForUpdates', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance']) {
     Remote(workbenchPageEndpoint(method))(WorkbenchRemoteService.prototype[method], {
       kind: 'method', name: method, static: false, private: false,
       addInitializer(initializer) { methodInitializers.push(initializer); },

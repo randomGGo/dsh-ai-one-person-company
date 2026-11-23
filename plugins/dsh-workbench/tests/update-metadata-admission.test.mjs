@@ -13,17 +13,23 @@ describe('automatic update metadata admission', () => {
     });
     const ctx = { invocation: { peer: { principal: { kind: 'owner' } } } };
     const result = { updateAvailable: true, latest: { version: '0.1.2' } };
-    const updater = { getState: vi.fn(() => ({})), checkIfDue: vi.fn(async () => result), checkNow: vi.fn(), isClosing: () => false };
+    const updater = { getState: vi.fn(() => ({})), checkIfDue: vi.fn(async () => result), refreshMetadata: vi.fn(async () => result), checkNow: vi.fn(), isClosing: () => false };
     const service = new Service(ctx, {}, {}, {}, updater, 'synthetic-build');
     const { hostInstanceId } = await service.getUpdateState();
     expect(methods).toContain('pageCheckForUpdateMetadata');
+    expect(methods).toContain('pageRefreshUpdateMetadata');
     await expect(service.checkForUpdateMetadata(randomUUID())).rejects.toThrow('workbench-host-instance-changed');
     await expect(service.invokeBrowserBridge('checkForUpdateMetadata', [])).rejects.toThrow('unknown-browser-bridge-method');
+    await expect(service.invokeBrowserBridge('refreshUpdateMetadata', [])).rejects.toThrow('unknown-browser-bridge-method');
+    await expect(service.refreshUpdateMetadata(randomUUID())).rejects.toThrow('workbench-host-instance-changed');
     ctx.invocation.peer.principal.kind = 'guest';
     await expect(service.checkForUpdateMetadata(hostInstanceId)).rejects.toThrow('owner-required');
+    await expect(service.refreshUpdateMetadata(hostInstanceId)).rejects.toThrow('owner-required');
     ctx.invocation.peer.principal.kind = 'owner';
     await expect(service.checkForUpdateMetadata(hostInstanceId)).resolves.toBe(result);
+    await expect(service.refreshUpdateMetadata(hostInstanceId)).resolves.toBe(result);
     expect(updater.checkIfDue).toHaveBeenCalledOnce();
+    expect(updater.refreshMetadata).toHaveBeenCalledOnce();
     expect(updater.checkNow).not.toHaveBeenCalled();
   });
 

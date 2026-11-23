@@ -690,6 +690,14 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       state.latest = { version: found.version, tag: found.tag, channel: state.channel, status: 'downloaded-and-verified' };
   }
 
+  async function runMetadataCheck(onlyIfDue) {
+    assertOpen();
+    if (activeOperation?.metadataOnly) return activeOperation.promise;
+    if (activeOperation) throw new Error('update-operation-in-progress');
+    if (onlyIfDue && !getState().lastCheckDue) return getState();
+    return runOperation('checking', checkMetadata, { metadataOnly: true });
+  }
+
   return {
     getState,
     getPackageEvidence,
@@ -705,13 +713,8 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       });
     },
     async checkNow() { return runOperation('checking', checkAndDownload); },
-    async checkIfDue() {
-      assertOpen();
-      if (activeOperation?.metadataOnly) return activeOperation.promise;
-      if (activeOperation) throw new Error('update-operation-in-progress');
-      if (!getState().lastCheckDue) return getState();
-      return runOperation('checking', checkMetadata, { metadataOnly: true });
-    },
+    checkIfDue: () => runMetadataCheck(true),
+    refreshMetadata: () => runMetadataCheck(false),
     async importOfflinePackage(input) {
       return runOperation('importing', async (signal) => {
         signal.throwIfAborted();

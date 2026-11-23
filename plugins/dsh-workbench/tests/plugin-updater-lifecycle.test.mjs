@@ -216,6 +216,43 @@ describe('plugin updater operation lifecycle', () => {
     await reopened.close();
   });
 
+  it('allows a deliberate refresh inside the cooldown without downloading or starting a duplicate', async () => {
+    const stateDir = await makeStateDir();
+    const attachment = Buffer.from('metadata fixture');
+    const staged = { version: '0.1.0', channel: 'stable', status: 'pending-safe-install' };
+    const lastRejection = { code: 'existing-rejection' };
+    await fs.writeFile(path.join(stateDir, 'update-state.json'), JSON.stringify({
+      schemaVersion: 1, channel: 'stable', lastCheckAt: new Date(START - 1000).toISOString(),
+      lastCheckOutcome: 'checked', staged, lastRejection,
+    }));
+    const calls = [];
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const updater = makeUpdater(stateDir, { fetchImpl: async (url, options) => {
+      calls.push(url);
+      expect(new URL(url).pathname.endsWith('/releases/latest')).toBe(true);
+      expect(new Headers(options.headers).get('accept')).toBe('application/vnd.github+json');
+      started.resolve();
+      return response.promise;
+    } });
+    await expect(updater.checkIfDue()).resolves.toMatchObject({ lastCheckDue: false });
+    expect(calls).toEqual([]);
+    const refresh = updater.refreshMetadata();
+    await started.promise;
+    const duplicate = updater.refreshMetadata();
+    const opening = updater.checkIfDue();
+    await expect(updater.setChannel('test')).rejects.toThrow('update-operation-in-progress');
+    await expect(updater.checkNow()).rejects.toThrow('update-operation-in-progress');
+    response.resolve(jsonResponse(releaseMetadata(attachment, '0.1.1')));
+    for (const check of [refresh, duplicate, opening, updater.checkIfDue()]) {
+      await expect(check).resolves.toMatchObject({ updateAvailable: true, latest: { version: '0.1.1', status: 'available' },
+        lastCheckDue: false, lastCheckOutcome: 'checked', staged, lastRejection, knownReleaseAssets: [] });
+    }
+    expect(calls).toHaveLength(1);
+    expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
+    await updater.close();
+  });
+
   it('compares the selected channel against the running version and keeps independent channel cooldowns', async () => {
     const stateDir = await makeStateDir();
     const archive = Buffer.from('metadata-only synthetic attachment');
