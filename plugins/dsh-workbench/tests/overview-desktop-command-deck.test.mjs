@@ -143,6 +143,8 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     const graphCard = page.getByRole('button', { name: cardTitle, exact: true });
     await locate.press('Enter');
     await expect.poll(() => graphCard.evaluate(el => document.activeElement === el)).toBe(true);
+    const cardPreview = page.getByRole('dialog', { name: `${cardTitle}详情`, exact: true });
+    expect(await cardPreview.count()).toBe(0);
     await page.keyboard.press('Enter');
     const detail = page.getByRole('complementary', { name: '业务卡片详情' });
     const detailTitle = detail.getByRole('heading', { name: cardTitle, exact: true });
@@ -151,6 +153,11 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     expect(await detail.locator('.detail-description').textContent()).toBe('合成资料说明无需放入按钮名称。'.repeat(90));
     await detail.getByRole('button', { name: '关闭详情', exact: true }).press('Enter');
     await expect.poll(() => graphCard.evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await cardPreview.count()).toBe(0);
+    await graphCard.hover();
+    await cardPreview.waitFor();
+    await page.keyboard.press('Escape');
+    await cardPreview.waitFor({ state: 'hidden' });
 
     await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
     const listCard = page.locator('.overview-card-list').getByRole('button', { name: cardTitle, exact: true });

@@ -412,6 +412,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     onPointerLeave: (event) => { setOrbitPlaybackRate(event, target, false); scheduleHide(); },
     onFocus: (event) => {
       if (pinnedTargetRef.current) return;
+      if (target.type === 'card' && event.target.matches('.graph-card-select')) return;
       if (target.type === 'root' && (event.target !== event.currentTarget || window.matchMedia?.('(max-width: 620px)').matches)) return;
       if (target.type === 'agent' && event.target.matches('.graph-agent-select') && !event.target.matches(':focus-visible')) return;
       keepHover();
