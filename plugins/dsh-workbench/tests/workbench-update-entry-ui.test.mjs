@@ -80,7 +80,7 @@ it('opens the update page through one stable affordance and only discovers metad
       expect(await heading.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await page.getByRole('navigation', { name: '工作台设置页面' }).getByRole('button', { name: /版本与更新/ }).getAttribute('aria-pressed')).toBe('true');
       expect(await page.locator('.release-center').evaluate(el => [...el.children].map(item => item.className)))
-        .toEqual(['release-center-heading', 'release-update', 'release-notice', 'release-diagnostic']);
+        .toEqual(['release-center-heading', 'release-update', 'release-diagnostic', 'release-notice']);
       const outcomeStatus = page.locator('.release-metadata-feedback');
       if (outcome === 'new') expect(await outcomeStatus.count()).toBe(0);
       if (outcome === 'unsupported') await outcomeStatus.getByText(/不连接发行源/).waitFor();

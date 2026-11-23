@@ -1,6 +1,7 @@
 import React from 'react';
 import { failedExecutionDetails } from './actions.mjs';
 import { summarizeTaskFailure, taskFailureEventContext } from './task-failure-summary.mjs';
+import { failureDiagnostic, SupportDiagnostic } from './SupportDiagnostic.jsx';
 
 const eventTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 const eventPhase = { before: '之前', same: '同一时间', issue: '故障记录', after: '之后', unknown: '相对顺序未知' };
@@ -31,7 +32,7 @@ function FailureEventContext({ execution }) {
   </section>;
 }
 
-export function TaskFailureSummary({ handoff, showGuidance = true }) {
+export function TaskFailureSummary({ handoff, showGuidance = true, supportEnvironment, archived = false }) {
   const summary = summarizeTaskFailure(handoff?.execution);
   if (!summary) return null;
   const failure = failedExecutionDetails(handoff);
@@ -43,6 +44,9 @@ export function TaskFailureSummary({ handoff, showGuidance = true }) {
       <p><b>下一步： </b>{summary.nextAction}</p>
     </>}
     <FailureEventContext execution={handoff.execution} />
+    {supportEnvironment && <SupportDiagnostic key={handoff.id} payload={{ ...supportEnvironment, taskFailure: failureDiagnostic(handoff.execution, archived) }}
+      label="预览任务诊断" filename="ai-workbench-task-diagnostic.json"
+      description="诊断包含版本、平台以及已记录的故障时间和分类。预览、复制和下载均在本机完成。" />}
     {failure && (failure.error || failure.reason || failure.code || failure.retries) && <details>
       <summary>查看故障技术记录</summary>
       {failure.error && <p>原始说明：{failure.error}</p>}

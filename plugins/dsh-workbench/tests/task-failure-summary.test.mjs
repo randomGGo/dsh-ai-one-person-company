@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TaskFailureSummary } from '../src/client/TaskFailureSummary.jsx';
+import { diagnosticEnvironment, failureDiagnostic } from '../src/client/SupportDiagnostic.jsx';
 import { summarizeTaskFailure, taskFailureEventContext } from '../src/client/task-failure-summary.mjs';
 
 describe('task failure summaries only use recorded evidence', () => {
@@ -43,6 +44,19 @@ describe('task failure summaries only use recorded evidence', () => {
     expect(markup).toContain('&lt;example&gt;');
     expect(markup).toContain('<code>RATE_LIMIT</code>');
     expect(markup).toContain('0/5');
+  });
+  it('exports only the bounded task fields and identifies a historical record without an invented time', () => {
+    const diagnostic = failureDiagnostic({ status: 'failed', completedAt: '2026-11-23T01:00:00Z',
+      diagnostic: { code: 'RATE_LIMIT' }, sessionId: 'private-session', error: 'private-error' }, false);
+    expect(diagnostic).toEqual({ status: 'failed', recordedAt: '2026-11-23T01:00:00.000Z',
+      category: 'rate-limit', entry: '待办 → 当前任务详情 → 故障记录' });
+    const execution = { status: 'interrupted', error: 'private-error', diagnostic: { code: 'private-code' } };
+    expect(failureDiagnostic(execution, true)).toEqual({ status: 'interrupted', recordedAt: null, category: null,
+      entry: '原卡片已删除 → 历史交办 → 执行问题摘要' });
+    const markup = renderToStaticMarkup(React.createElement(TaskFailureSummary, { handoff: { id: 'task', execution },
+      supportEnvironment: diagnosticEnvironment({}, true), archived: true }));
+    expect(markup).toContain('预览任务诊断');
+    expect(markup.match(/<textarea[^>]*>[\s\S]*?<\/textarea>/)?.[0]).not.toMatch(/private-error|private-code/);
   });
 });
 

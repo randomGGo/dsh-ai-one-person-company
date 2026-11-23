@@ -469,7 +469,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(openInstructions.filter({ hasText: '工作库结构变化或检查失败时暂停自动回退' }), '保留当前工作库与恢复记录');
       const diagnostics = page.getByRole('region', { name: '本机诊断信息' });
       await diagnostics.getByText('反馈与本机诊断', { exact: true }).click();
-      await expectText(diagnostics, '反馈时可说明复现步骤、预期和实际结果。');
+      await expectText(diagnostics, '反馈时可另附复现步骤、预期和实际结果。');
       expect(evidenceReads).toBe(0);
       await page.getByRole('button', { name: '核对构建清单' }).click();
       await expectText(page.getByLabel('制品来源与校验').getByRole('status'), '工作库结构已变化，自动回退已停止');
@@ -538,18 +538,20 @@ describe('LocalReleaseCenter update lifecycle', () => {
     } finally { await context.close(); }
   });
 
-  it('exports the last observed Host separately from the client and opens the local preview if copy fails', async () => {
+  it('previews a bounded diagnostic before copy and selects its text if copy fails', async () => {
     const runningBuildTime = '2026-11-19T23:55:00.000Z';
     const privateFixture = 'synthetic-private-diagnostic-value';
     const states = new Map([
-      ['with-host', { currentVersion: '0.1.0', runningBuildTime, operationStatus: 'idle', path: privateFixture }],
+      ['with-host', { currentVersion: '0.1.0', runningBuildTime, operationStatus: 'idle', path: privateFixture,
+        lastCheckAt: '2026-11-19T23:58:00.000Z', lastCheckAtBasis: 'attempt-start', lastCheckOutcome: 'failed', message: privateFixture }],
       ['legacy-host', { currentVersion: '0.1.0', runningBuildTime: privateFixture, operationStatus: 'idle' }],
       ['unavailable', { currentVersion: privateFixture, operationStatus: 'idle' }],
     ]);
     const { context, page, calls } = await createHarness(states);
     try {
       await page.evaluate(() => {
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('denied'); } } });
+        Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Windows' }, configurable: true });
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('denied'); } }, configurable: true });
         window.mountReleaseCenter(window.makeReleaseAdapter('with-host'));
       });
       await expectText(page.getByLabel('插件更新'), runningBuildTime);
@@ -559,16 +561,20 @@ describe('LocalReleaseCenter update lifecycle', () => {
       const diagnostic = page.getByLabel('本机诊断信息');
       const preview = diagnostic.getByLabel('脱敏诊断预览');
       expect(await diagnostic.getByRole('button', { name: '复制诊断' }).isVisible()).toBe(false);
-      await diagnostic.getByText('反馈与本机诊断', { exact: true }).click();
       expect(await preview.isVisible()).toBe(false);
+      await diagnostic.getByText('反馈与本机诊断', { exact: true }).click();
+      expect(await preview.isVisible()).toBe(true);
       await diagnostic.getByRole('button', { name: '复制诊断' }).click();
-      await expect.poll(() => preview.isVisible()).toBe(true);
-      const text = await preview.textContent();
+      await expect.poll(() => preview.evaluate(el => el === document.activeElement && el.selectionEnd === el.value.length)).toBe(true);
+      await expectText(diagnostic.getByRole('status'), '复制失败。已选中预览');
+      const text = await preview.inputValue();
       const report = JSON.parse(text);
       expect(report).toMatchObject({
         schemaVersion: 1,
         app: { version: clientPackage.version, buildTime: CLIENT_BUILD_TIME },
         host: { version: '0.1.0', buildTime: runningBuildTime },
+        clientPlatform: 'Windows',
+        releaseCheck: { outcome: 'failed', at: '2026-11-19T23:58:00.000Z', basis: 'attempt-start', entry: '工作台设置 → 版本与更新 → 插件更新' },
       });
       expect(text).not.toContain(privateFixture);
       const downloadEvent = page.waitForEvent('download');
@@ -576,13 +582,19 @@ describe('LocalReleaseCenter update lifecycle', () => {
       const download = await downloadEvent;
       expect(download.suggestedFilename()).toBe('ai-workbench-diagnostic.json');
       expect(await fs.readFile(await download.path(), 'utf8')).toBe(text);
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (value) => { window.copiedDiagnostic = value; } }, configurable: true,
+      }));
+      await diagnostic.getByRole('button', { name: '复制诊断' }).press('Enter');
+      await expectText(diagnostic.getByRole('status'), '已复制到本机剪贴板。');
+      expect(await page.evaluate(() => window.copiedDiagnostic)).toBe(text);
       expect(calls.get('with-host')).toBe(1);
 
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('legacy-host')));
-      await expect.poll(async () => JSON.parse(await preview.textContent()).host).toEqual({ version: '0.1.0', buildTime: null });
+      await expect.poll(async () => JSON.parse(await preview.inputValue()).host).toEqual({ version: '0.1.0', buildTime: null });
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('unavailable')));
-      await expect.poll(async () => JSON.parse(await preview.textContent()).host).toBeNull();
-      expect(await preview.textContent()).not.toContain(privateFixture);
+      await expect.poll(async () => JSON.parse(await preview.inputValue()).host).toBeNull();
+      expect(await preview.inputValue()).not.toContain(privateFixture);
     } finally { await context.close(); }
   });
 

@@ -5,7 +5,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import pluginPackage from '../../package.json';
 
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
-import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHandoff, failedExecutionDetails, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
+import { diagnosticEnvironment } from './SupportDiagnostic.jsx';
+import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHandoff, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
 import { DEFAULT_POLL_INTERVAL_MS, PARKED_POLL_INTERVAL_MS, createAutoRefresh, getAutoRefreshInterval, mergeAutoRefresh } from './auto-refresh.mjs';
@@ -350,6 +351,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const rememberedSettingsSection = useRef('archive');
   const [settingsReleaseOpenRequest, setSettingsReleaseOpenRequest] = useState(false);
   const [releaseObservation, setReleaseObservation] = useState(null);
+  const supportEnvironment = diagnosticEnvironment(adapter, preview, releaseObservation?.adapter === adapter ? releaseObservation.state : null);
   const observeReleaseState = useCallback((state) => {
     if (typeof state?.updateAvailable === 'boolean') setReleaseObservation({ adapter, state });
   }, [adapter]);
@@ -2941,7 +2943,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
                 {(!hasFirstActions || (!startUnconfirmed && !['queued_paused', 'interrupted', 'failed'].includes(executionPhase))) && <p><b>下一步：</b>{taskNext}</p>}
               </div>
-              <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} />
+              <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment} />
               <p><b>{item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>
               {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
               {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{!workflowProgress && isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
@@ -3101,7 +3103,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {archivedHandoff.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function'
         && <DouyinHandoffEvidence key={archivedHandoff.id} adapter={adapter} handoffId={archivedHandoff.id} />}
       {completedResultForHandoff(archivedHandoff)?.summary && <p><b>执行结果：</b>{completedResultForHandoff(archivedHandoff).summary}</p>}
-      {failedExecutionDetails(archivedHandoff)?.error && <p className="execution-error"><b>历史执行信息：</b>{failedExecutionDetails(archivedHandoff).error}</p>}
+      <TaskFailureSummary handoff={archivedHandoff} supportEnvironment={supportEnvironment} archived />
     </section>}
     </div>
   </main>;

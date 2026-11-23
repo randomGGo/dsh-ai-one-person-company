@@ -27,16 +27,19 @@
 .workbench .release-notice-body ul, .workbench .release-guides ol { margin: 0; padding-left: 20px; color: #b7c8d2; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
 .workbench .release-internal-note { border-left: 2px solid #4aa8a6; padding-left: 10px; }
 .workbench .release-guides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 14px; }
-.workbench .release-guides details, .workbench .release-diagnostic-details { min-width: 0; border: 1px solid #304957; border-radius: 8px; padding: 10px 12px; background: #0c1620; }
-.workbench .release-guides summary, .workbench .release-diagnostic-details > summary { display: flex; align-items: center; min-height: 36px; color: #c5dae2; cursor: pointer; font-size: 12px; font-weight: 700; }
+.workbench .release-guides details { min-width: 0; border: 1px solid #304957; border-radius: 8px; padding: 10px 12px; background: #0c1620; }
+.workbench .release-guides summary { display: flex; align-items: center; min-height: 36px; color: #c5dae2; cursor: pointer; font-size: 12px; font-weight: 700; }
 .workbench .release-guides ol { margin-top: 8px; }
 .workbench .release-diagnostic-heading { align-items: flex-start; }
 .workbench .release-diagnostic-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px; margin-top: 12px; }
-.workbench .release-diagnostic-details { margin-top: 12px; }
-.workbench .release-diagnostic-preview { max-height: 260px; max-width: 100%; overflow: auto; margin: 12px 0 0; border: 1px solid #253b49; border-radius: 8px; padding: 12px; color: #a6d9d5; background: #08111a; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.workbench .release-center :is(.release-diagnostic-privacy, .release-diagnostic-status) { font-size: 12px; }
-.workbench .release-center .release-diagnostic-privacy { color: #b2c7d2; }
-.workbench .release-center .release-diagnostic-status { color: #a7e3d8; }
+.workbench .release-diagnostic-tools .release-diagnostic-preview {
+  box-sizing: border-box; display: block; width: 100%; min-height: 120px; max-width: 100%; overflow: auto; resize: vertical;
+  border: 1px solid var(--wb-command-line, #304957); border-radius: 8px; padding: 10px 12px;
+  color: var(--wb-command-text, #d3e4ec); background: var(--wb-inset-surface, #0c1620);
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.workbench .release-diagnostic-tools .release-diagnostic-status { color: var(--wb-command-text, #d3e4ec); }
+.workbench .release-diagnostic-status:empty { margin: 0; }
 @media (max-width: 760px) {
   .workbench .release-center-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .workbench .release-version { max-width: none; text-align: left; }

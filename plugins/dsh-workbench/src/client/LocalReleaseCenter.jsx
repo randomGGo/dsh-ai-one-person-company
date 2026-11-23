@@ -3,6 +3,7 @@ import pluginPackage from '../../package.json';
 import releaseNotes from '../release/current.json';
 import { ReleasePackageEvidence } from './ReleasePackageEvidence.jsx';
 import { LiveUpdateControls } from './LiveUpdateControls.jsx';
+import { diagnosticEnvironment, SupportDiagnostic, updateDiagnostic } from './SupportDiagnostic.jsx';
 import { RELEASE_REPOSITORY } from '../shared/release-source.mjs';
 import './release-center.css';
 
@@ -30,28 +31,10 @@ function savedReadRelease() {
   try { return window.localStorage.getItem(readStateKey); } catch { return null; }
 }
 
-function runtimeMode(adapter, preview) {
-  if (adapter?.sharedBridge === true) return 'dsh-shared';
-  if (adapter?.persistentPreview === true) return 'local-persistent-preview';
-  if (preview) return 'synthetic-preview';
-  return 'dsh-host';
-}
-
-function diagnosticHost(updateState) {
-  const { currentVersion, runningBuildTime } = updateState ?? {};
-  const version = typeof currentVersion === 'string' && currentVersion.length <= 80
-    && /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(currentVersion) ? currentVersion : null;
-  const time = typeof runningBuildTime === 'string' && runningBuildTime.length === 24 ? Date.parse(runningBuildTime) : NaN;
-  const buildTime = Number.isFinite(time) && new Date(time).toISOString() === runningBuildTime ? runningBuildTime : null;
-  return version || buildTime ? { version, buildTime } : null;
-}
-
 export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState, metadataRequest = 0 }) {
   const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
   const [readReleaseId, setReadReleaseId] = useState(savedReadRelease);
   const [noticeOpen, setNoticeOpen] = useState(false);
-  const [diagnosticMessage, setDiagnosticMessage] = useState('');
-  const diagnosticDetails = useRef(null);
   const [updateState, setUpdateState] = useState(null);
   const [updateStateAdapter, setUpdateStateAdapter] = useState(adapter);
   const [updateMessage, setUpdateMessage] = useState('');
@@ -111,19 +94,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       : '尚未提供检查尝试开始时点。';
   const isRead = readReleaseId === releaseId;
   const diagnostic = {
-    schemaVersion: 1,
-    app: { version: pluginPackage.version, buildTime: builtAt },
-    host: diagnosticHost(visibleUpdateState),
-    dshCompatibility: releaseNotes.dshCompatibility,
-    runtimeMode: runtimeMode(adapter, preview),
+    ...diagnosticEnvironment(adapter, preview, visibleUpdateState),
     availableFeatures: { archiveWorkspace: archiveWorkspaceCapability === true },
-    releaseCheck: {
-      outcome: ['checked', 'checking', 'failed', 'cancelled', 'interrupted'].includes(visibleUpdateState?.lastCheckOutcome)
-        ? visibleUpdateState.lastCheckOutcome : null,
-      at: Number.isFinite(parsedCheckStart) ? new Date(parsedCheckStart).toISOString() : null,
-    },
+    releaseCheck: updateDiagnostic(visibleUpdateState),
   };
-  const diagnosticText = JSON.stringify(diagnostic, null, 2);
   const acceptUpdateState = (requestAdapter, value) => {
     setUpdateState(value);
     setUpdateStateAdapter(requestAdapter);
@@ -428,25 +402,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     setReadReleaseId(releaseId);
     setNoticeOpen(false);
   };
-  const copyDiagnostic = async () => {
-    try {
-      await navigator.clipboard.writeText(diagnosticText);
-      setDiagnosticMessage('诊断信息已复制到剪贴板；内容仅在本机生成，没有自动发送。');
-    } catch {
-      if (diagnosticDetails.current) diagnosticDetails.current.open = true;
-      setDiagnosticMessage('复制失败。可从预览中手动复制，或下载 JSON。');
-    }
-  };
-  const downloadDiagnostic = () => {
-    const url = URL.createObjectURL(new Blob([diagnosticText], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'ai-workbench-diagnostic.json';
-    link.click();
-    URL.revokeObjectURL(url);
-    setDiagnosticMessage('诊断文件已下载到本机；没有自动发送。');
-  };
-
   return <section className="release-center wb-ui-surface" aria-label="版本与更新">
     <header className="release-center-heading">
       <div><h2 id="workbench-release-heading" tabIndex={-1}>版本与更新</h2></div>
@@ -520,6 +475,11 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       {updateReadMessage && <p className="release-update-status" role="status">{updateReadMessage}</p>}
     </section>
 
+    <section className="release-diagnostic" aria-label="本机诊断信息">
+      <SupportDiagnostic payload={diagnostic} label="反馈与本机诊断" filename="ai-workbench-diagnostic.json"
+        description="先核对预览，再复制或下载。诊断包括版本、客户端平台及已有更新检查记录，保存在本机。反馈时可另附复现步骤、预期和实际结果。" />
+    </section>
+
     <section className="release-notice" aria-label="当前更新说明">
       <div className="release-notice-top"><div><h3>此版本的更新说明</h3><span className={`release-read-state${isRead ? ' is-read' : ''}`}>{isRead ? '已读' : '未读'}</span></div>
         <button className="button" type="button" aria-expanded={noticeOpen} aria-controls="release-notice-body" onClick={noticeOpen ? markRead : () => setNoticeOpen(true)}>{noticeOpen ? '标记已读并收起' : '查看完整更新说明'}</button>
@@ -536,19 +496,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       </div>
     </section>
 
-    <section className="release-diagnostic" aria-label="本机诊断信息">
-      <details className="release-diagnostic-tools">
-        <summary>反馈与本机诊断</summary>
-        <p>反馈时可说明复现步骤、预期和实际结果。脱敏诊断包括客户端及最近读回的 Host 版本、构建时间、运行模式和档案功能开关。</p>
-        <div className="release-diagnostic-actions"><button className="button" type="button" onClick={copyDiagnostic}>复制诊断</button><button className="button" type="button" onClick={downloadDiagnostic}>下载 JSON</button></div>
-        <details className="release-diagnostic-details" ref={diagnosticDetails}>
-          <summary>查看脱敏诊断预览</summary>
-          <pre className="release-diagnostic-preview" aria-label="脱敏诊断预览">{diagnosticText}</pre>
-        </details>
-        <p className="release-diagnostic-privacy">不会包含文件路径、账号、凭据、模型、目标内容、卡片或任务文本；不会自动上传或发送。</p>
-        {diagnosticMessage && <p className="release-diagnostic-status" role="status">{diagnosticMessage}</p>}
-      </details>
-    </section>
   </section>;
 }
 
