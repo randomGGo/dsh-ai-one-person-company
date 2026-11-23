@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentManagement } from './AgentManagement.jsx';
 import { AgentLocalTextModel } from './AgentLocalTextModel.jsx';
@@ -400,38 +400,53 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   </details>;
 }
 
-export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards }) {
-  const [section, setSection] = useState('archive');
+export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection }) {
+  const [section, setSection] = useState(() => archiveOpenRequest ? 'archive' : rememberedSection?.current ?? 'archive');
+  const content = useRef(null);
+  const displayedSection = useRef(section);
+  const scrollPositions = useRef(new Map());
+  const activateSection = useCallback((next) => {
+    if (next === displayedSection.current) return;
+    if (content.current) scrollPositions.current.set(displayedSection.current, content.current.scrollTop);
+    setSection(next);
+  }, []);
+  useLayoutEffect(() => {
+    displayedSection.current = section;
+    if (rememberedSection) rememberedSection.current = section;
+    if (content.current) content.current.scrollTop = scrollPositions.current.get(section) ?? 0;
+  }, [rememberedSection, section]);
   useEffect(() => {
-    if (archiveOpenRequest) setSection('archive');
-  }, [archiveOpenRequest]);
+    if (archiveOpenRequest) activateSection('archive');
+  }, [activateSection, archiveOpenRequest]);
   return <section className="workspace-page ai-page wb-ui-surface desktop-settings" aria-labelledby="desktop-settings-title">
     <header className="desktop-settings-heading">
       <h2 id="desktop-settings-title">工作台设置</h2>
       <p>管理本机资料、任务运行和工作台版本。</p>
     </header>
     <nav className="ai-workspace-sections" aria-label="工作台设置页面">
-      <button id="ai-workspace-tab-archive" className={`ai-workspace-section is-archive${section === 'archive' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'archive'} aria-controls="ai-workspace-archive" onClick={() => setSection('archive')}><span>协作档案</span><small>选择文件夹、查看档案</small></button>
-      <button id="ai-workspace-tab-execution" className={`ai-workspace-section is-execution${section === 'execution' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'execution'} aria-controls="ai-workspace-execution" onClick={() => setSection('execution')}><span>任务调度</span><small>同时能跑几个任务</small></button>
-      <button id="ai-workspace-tab-mobile-sharing" className={`ai-workspace-section is-mobile-sharing${section === 'mobile-sharing' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'mobile-sharing'} aria-controls="ai-workspace-mobile-sharing" onClick={() => setSection('mobile-sharing')}><span>任务快照</span><small>查看本机任务和用量</small></button>
-      <button id="ai-workspace-tab-release" className={`ai-workspace-section is-release${section === 'release' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'release'} aria-controls="ai-workspace-release" onClick={() => setSection('release')}><span>版本与更新</span><small>查看版本、检查更新</small></button>
+      <button id="ai-workspace-tab-archive" className={`ai-workspace-section is-archive${section === 'archive' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'archive'} aria-controls="ai-workspace-archive" onClick={() => activateSection('archive')}><span>协作档案</span><small>选择文件夹、查看档案</small></button>
+      <button id="ai-workspace-tab-execution" className={`ai-workspace-section is-execution${section === 'execution' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'execution'} aria-controls="ai-workspace-execution" onClick={() => activateSection('execution')}><span>任务调度</span><small>同时能跑几个任务</small></button>
+      <button id="ai-workspace-tab-mobile-sharing" className={`ai-workspace-section is-mobile-sharing${section === 'mobile-sharing' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'mobile-sharing'} aria-controls="ai-workspace-mobile-sharing" onClick={() => activateSection('mobile-sharing')}><span>任务快照</span><small>查看本机任务和用量</small></button>
+      <button id="ai-workspace-tab-release" className={`ai-workspace-section is-release${section === 'release' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'release'} aria-controls="ai-workspace-release" onClick={() => activateSection('release')}><span>版本与更新</span><small>查看版本、检查更新</small></button>
     </nav>
-    <div className="desktop-settings-panel is-wide" id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
-      {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
-        ? <ArchiveWorkspace adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} />
-        : <section className="desktop-settings-unavailable" aria-label="协作档案">
-          <h3>协作档案</h3>
-          <p className="note">{preview ? '此预览不连接协作档案。请到桌面 DSH 的工作台设置绑定或查看档案。' : '当前 DSH 没有提供协作档案接口，无法在此设置档案位置。请检查工作台插件是否已启用。'}</p>
-        </section>}
-    </div>
-    <div className="desktop-settings-panel" id="ai-workspace-release" hidden={section !== 'release'} aria-labelledby="ai-workspace-tab-release">
-      <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} />
-    </div>
-    <div className="desktop-settings-panel" id="ai-workspace-execution" hidden={section !== 'execution'} aria-labelledby="ai-workspace-tab-execution">
-      <ExecutionConcurrencySettings adapter={adapter} busy={busy} settings={executionSettings} onSave={onSetExecutionConcurrency} />
-    </div>
-    <div className="desktop-settings-panel" id="ai-workspace-mobile-sharing" hidden={section !== 'mobile-sharing'} aria-labelledby="ai-workspace-tab-mobile-sharing">
-      <MobileSharingPreview adapter={adapter} />
+    <div className="desktop-settings-content" ref={content}>
+      <div className="desktop-settings-panel is-wide" id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
+        {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
+          ? <ArchiveWorkspace adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} />
+          : <section className="desktop-settings-unavailable" aria-label="协作档案">
+            <h3>协作档案</h3>
+            <p className="note">{preview ? '此预览不连接协作档案。请到桌面 DSH 的工作台设置绑定或查看档案。' : '当前 DSH 没有提供协作档案接口，无法在此设置档案位置。请检查工作台插件是否已启用。'}</p>
+          </section>}
+      </div>
+      <div className="desktop-settings-panel" id="ai-workspace-release" hidden={section !== 'release'} aria-labelledby="ai-workspace-tab-release">
+        <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} />
+      </div>
+      <div className="desktop-settings-panel" id="ai-workspace-execution" hidden={section !== 'execution'} aria-labelledby="ai-workspace-tab-execution">
+        <ExecutionConcurrencySettings adapter={adapter} busy={busy} settings={executionSettings} onSave={onSetExecutionConcurrency} />
+      </div>
+      <div className="desktop-settings-panel" id="ai-workspace-mobile-sharing" hidden={section !== 'mobile-sharing'} aria-labelledby="ai-workspace-tab-mobile-sharing">
+        <MobileSharingPreview adapter={adapter} />
+      </div>
     </div>
   </section>;
 }

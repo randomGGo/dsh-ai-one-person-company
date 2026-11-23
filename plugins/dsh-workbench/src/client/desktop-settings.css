@@ -33,3 +33,8 @@
 .workbench .desktop-settings .archive-heading { flex-wrap: wrap; }
 .workbench .desktop-settings .archive-heading-actions { justify-content: flex-start; }
 .workbench .desktop-settings .archive-workspace .archive-settings:not([open]), .workbench .desktop-settings .archive-workspace .archive-import-panel:not([open]) { background: transparent; box-shadow: none; }
+/* Keep the local settings navigation available while only the active panel scrolls. */
+.workbench .desktop-settings.workspace-page.wb-ui-surface { min-block-size: 0; overflow: hidden; }
+.workbench .desktop-settings .desktop-settings-heading,
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { flex: 0 0 auto; }
+.workbench .desktop-settings .desktop-settings-content { flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; overflow-y: auto; scrollbar-gutter: stable; }

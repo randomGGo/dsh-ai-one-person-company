@@ -286,6 +286,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, []);
   const developmentAcceptanceEnabled = preview && Boolean(DevelopmentAcceptancePage);
   const [activeTab, setActiveTab] = useState(developmentAcceptanceEnabled ? DEV_ACCEPTANCE_TAB.id : 'overview');
+  const rememberedSettingsSection = useRef('archive');
   useEffect(() => {
     if (activeTab !== 'todo') setModelTrialOpen(false);
   }, [activeTab]);
@@ -2389,7 +2390,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onListAgentProfileVersions={typeof adapter.listAgentProfileVersions === 'function' && (preview || workspace.companyRolesCapability === true) ? listAgentProfileVersions : undefined}
         onGetAgentProfileVersion={typeof adapter.getAgentProfileVersion === 'function' && (preview || workspace.companyRolesCapability === true) ? getAgentProfileVersion : undefined}
       />}
-      {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage
+      {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection}
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId) => {
           archiveBindingSequence.current += 1;
           setWorkspace((old) => ({ ...old, archiveBindingId: bindingId ?? null }));
