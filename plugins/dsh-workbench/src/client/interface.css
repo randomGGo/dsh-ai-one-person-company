@@ -798,11 +798,12 @@
   display: flex; flex: 0 1 25rem; align-items: flex-end; gap: 8px; min-width: min(100%, 18rem); max-width: 100%;
 }
 .workbench .overview-search-row .overview-card-search {
-  display: grid; flex: 1 1 0; min-width: 0; gap: 5px; color: var(--wb-command-muted, #a8b8cc);
+  display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 0; min-width: 0; gap: 5px;
+  color: var(--wb-command-muted, #a8b8cc);
 }
 .workbench .overview-search-row input { box-sizing: border-box; width: 100%; min-width: 0; }
 .workbench .overview-search-row input::-webkit-search-cancel-button { display: none; }
-.workbench .overview-search-row > .button { flex: 0 0 auto; min-height: 34px; }
+.workbench .overview-search-row > .button { flex: 0 0 auto; align-self: flex-end; min-height: 40px; }
 
 /* Canvas-origin Agent editing keeps a local return in normal document flow. */
 .workbench .agent-management .agent-canvas-return {

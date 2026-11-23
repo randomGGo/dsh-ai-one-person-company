@@ -170,8 +170,13 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     const cardSearch = cardList.getByRole('searchbox', { name: '查找卡片' });
     const cardCount = await cardList.getByRole('status').elementHandle();
     const clearCardSearch = cardList.getByRole('button', { name: '清除搜索', exact: true });
+    await page.setViewportSize({ width: 720, height: 690 });
     await cardSearch.fill(cardTitle);
     expect(await cardCount.textContent()).toMatch(/^匹配 1 张，共 \d+ 张$/);
+    const inputBounds = await cardSearch.boundingBox();
+    const clearBounds = await clearCardSearch.boundingBox();
+    expect(inputBounds.x + inputBounds.width).toBeLessThan(clearBounds.x);
+    expect(Math.abs(inputBounds.y + inputBounds.height - clearBounds.y - clearBounds.height)).toBeLessThan(2);
     await clearCardSearch.press('Enter');
     expect(await cardSearch.evaluate(el => document.activeElement === el)).toBe(true);
     expect(await cardCount.textContent()).toMatch(/^\d+ 张$/);
