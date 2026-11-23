@@ -354,7 +354,6 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       <span className="delivery-review-state">{reviewState}</span>
       {step.result ? <>
       <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>
-      {attempt?.resultDigest && <details><summary>第 {step.attempt} 轮 · 交付结果指纹</summary><code>{attempt.resultDigest}</code></details>}
       </> : <p>本轮尚未提交成果。</p>}
       {reviewed && !accepted && onAccept && <button className="button" type="button"
         aria-controls={deliveryAcceptanceId(step.id)} onClick={openAcceptance}>前往终验确认</button>}
@@ -379,11 +378,6 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       {review.note && <p>{review.note}</p>}
       <WorkflowReviewChecks review={review} acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewFile={onPreviewFile} />
     </details> : step.result && <p>本轮审核与逐项检查待核对。</p>}
-    {historicalRuns.length > 0 && <details>
-      <summary>负责人登记的运行记录</summary>
-      <WorkflowReviewChecks review={{ resultDigest: attempt.resultDigest, checks: historicalRuns }}
-        acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewFile={onPreviewFile} />
-    </details>}
     {step.result && <p><b>运行记录</b> · {runCounts.join('，') || '未登记'}
       {runCounts.length > 0 && checks.some(check => check.status === 'pending_verification' && !runItemIds.has(check.itemId))
         && '，另有项目待核验'}</p>}
@@ -391,6 +385,12 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     {reviewed && <section className="delivery-review-decision" aria-label="终验决定"><h6>{accepted ? '终验回执' : '终验决定'}</h6><WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
       fileObservations={fileObservations} busy={busy} onAccept={onAccept} onRefresh={onRefresh}
       note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} disclosureRef={acceptanceDisclosure} /></section>}
+    {attempt?.resultDigest && <details><summary>第 {step.attempt} 轮 · 交付结果指纹</summary><code>{attempt.resultDigest}</code></details>}
+    {historicalRuns.length > 0 && <details>
+      <summary>负责人登记的运行记录</summary>
+      <WorkflowReviewChecks review={{ resultDigest: attempt.resultDigest, checks: historicalRuns }}
+        acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewFile={onPreviewFile} />
+    </details>}
     <WorkflowReworkComparison step={step} statusText={statusText} onPreviewFile={onPreviewFile} onPreviewHistoricalFile={onPreviewHistoricalFile} />
   </section>;
 }
@@ -464,39 +464,11 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
 
   return <details className="task-deliverables">
     <summary>成果、审阅与履历{requests.length ? ` · ${requests.length} 条验收记录` : ''}</summary>
-    <section aria-label="任务执行履历">
-      <h4>执行记录</h4>
-      <p>逐项检查及运行证据可在「分工与连续推进」的审核记录中查看。</p>
-      <p>任务状态：{execution.status ?? '未知'}{execution.sessionId ? ` · Session ${execution.sessionId}` : ''}</p>
-      {(execution.startedAt || execution.completedAt) && <p>执行时间：{execution.startedAt ?? '未知'} → {execution.completedAt ?? '未结束'}</p>}
-      {execution.result?.summary && <p>结果摘要：{execution.result.summary}</p>}
-      {execution.error && <details><summary>{execution.status === 'interrupted' ? '中断记录' : '失败记录'}</summary><pre>{execution.error.slice(0, 2000)}</pre></details>}
-      {execution.diagnostic?.reasonKind && <p>失败类型：{execution.diagnostic.reasonKind}{execution.diagnostic.code ? ` · ${execution.diagnostic.code}` : ''}{Number.isSafeInteger(execution.diagnostic.retry) ? ` · 第 ${execution.diagnostic.retry + 1} 次尝试` : ''}</p>}
-      {execution.requestId && <p>请求：<code>{execution.requestId}</code></p>}
-    </section>
-
-    <section aria-label="现有审核与验收记录">
-      <h4>现有审核与验收</h4>
-      {requests.length ? <ol>{requests.slice(0, 20).map((request) => {
-        const status = request.resultBinding === 'stale' ? 'stale' : request.status;
-        return <li key={request.id}>
-          {statusLabel[status] ?? status} · {request.risk} · {request.createdAt ?? '时间未知'}
-          {request.decidedAt && <p>决定时间：{request.decidedAt}</p>}
-          {request.resultSummary && <p>绑定结果摘要：{request.resultSummary}</p>}
-          {request.reason && <p>决定理由：{request.reason}</p>}
-          {request.rationale && <p>申请理由：{request.rationale}</p>}
-          {request.reviewerId && <p>复核人：{request.reviewerId}</p>}
-          {request.reviewEvidence && <p>复核凭证：{request.reviewEvidence}</p>}
-          {request.resultBinding === 'stale' && <p>旧请求保留为历史凭证，不能代表当前成果已验收。</p>}
-        </li>;
-      })}</ol> : <p>尚无验收请求。</p>}
-      {requests.length > 20 && <p>另有 {requests.length - 20} 条较早记录未在此展开。</p>}
-      <p>验收状态沿用既有审核记录；任务结果或模型自述不代表已验收。</p>
-      <details>
-        <summary>准备验收证据草稿</summary>
-        <p>可选中文本复制后填写，交给现有审阅流程；这里不会提交、验签或改变验收状态。</p>
-        <textarea aria-label="验收证据草稿" readOnly rows={12} value={buildTaskReviewEvidenceDraft(handoff, workspaceRevision)} />
-      </details>
+    <section className="task-output-summary" aria-label="任务成果摘要">
+      <h4>任务成果</h4>
+      <p>{execution.result?.summary ? <>结果摘要：{execution.result.summary}</> : '尚无已回读的结果摘要。'}</p>
+      {(execution.error || execution.status === 'failed' || execution.status === 'interrupted') &&
+        <p className="note">执行遇到问题。请先查看任务状态提示，详细记录在本页的「运行记录与诊断」。</p>}
     </section>
 
     <section aria-label="工作区成果文件与差异">
@@ -537,5 +509,40 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
       </>}
       {!onInspectArtifacts && <p>当前没有已绑定工作区的只读检查入口。</p>}
     </section>
+
+    <section aria-label="现有审核与验收记录">
+      <h4>现有审核与验收</h4>
+      {requests.length ? <ol>{requests.slice(0, 20).map((request) => {
+        const status = request.resultBinding === 'stale' ? 'stale' : request.status;
+        return <li key={request.id}>
+          {statusLabel[status] ?? status} · {request.risk} · {request.createdAt ?? '时间未知'}
+          {request.decidedAt && <p>决定时间：{request.decidedAt}</p>}
+          {request.resultSummary && <p>绑定结果摘要：{request.resultSummary}</p>}
+          {request.reason && <p>决定理由：{request.reason}</p>}
+          {request.rationale && <p>申请理由：{request.rationale}</p>}
+          {request.reviewerId && <p>复核人：{request.reviewerId}</p>}
+          {request.reviewEvidence && <p>复核凭证：{request.reviewEvidence}</p>}
+          {request.resultBinding === 'stale' && <p>旧请求保留为历史凭证，不能代表当前成果已验收。</p>}
+        </li>;
+      })}</ol> : <p>尚无验收请求。</p>}
+      {requests.length > 20 && <p>另有 {requests.length - 20} 条较早记录未在此展开。</p>}
+      <p>验收状态沿用既有审核记录；任务结果或模型自述不代表已验收。</p>
+      <details>
+        <summary>准备验收证据草稿</summary>
+        <p>可选中文本复制后填写，交给现有审阅流程；这里不会提交、验签或改变验收状态。</p>
+        <textarea aria-label="验收证据草稿" readOnly rows={12} value={buildTaskReviewEvidenceDraft(handoff, workspaceRevision)} />
+      </details>
+    </section>
+
+    <details className="task-execution-history" aria-label="任务执行履历">
+      <summary>运行记录与诊断</summary>
+      <p>逐项检查及运行证据可在「分工与连续推进」的审核记录中查看。</p>
+      <p>任务状态：{execution.status ?? '未知'}{execution.sessionId ? ` · Session ${execution.sessionId}` : ''}</p>
+      {(execution.startedAt || execution.completedAt) && <p>执行时间：{execution.startedAt ?? '未知'} → {execution.completedAt ?? '未结束'}</p>}
+      {execution.error && <details><summary>{execution.status === 'interrupted' ? '中断记录' : '失败记录'}</summary><pre>{execution.error.slice(0, 2000)}</pre></details>}
+      {execution.diagnostic?.reasonKind && <p>失败类型：{execution.diagnostic.reasonKind}{execution.diagnostic.code ? ` · ${execution.diagnostic.code}` : ''}{Number.isSafeInteger(execution.diagnostic.retry) ? ` · 第 ${execution.diagnostic.retry + 1} 次尝试` : ''}</p>}
+      {execution.requestId && <p>请求：<code>{execution.requestId}</code></p>}
+    </details>
+
   </details>;
 }

@@ -12,7 +12,7 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
         import { createRoot } from 'react-dom/client';
         import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
         const root = createRoot(document.getElementById('root'));
-        const handoff = { id: 'synthetic-task', goal: '合成任务', execution: { status: 'completed' } };
+        const handoff = { id: 'synthetic-task', goal: '合成任务', execution: { status: 'completed', sessionId: 'synthetic-session', result: { summary: '合成结果摘要' } } };
         const paths = ['docs/合成 A.txt', 'docs/合成 B.txt'];
         let revision = 1;
         window.calls = [];
@@ -49,6 +49,15 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByText('成果、审阅与履历', { exact: true }).click();
     const section = page.getByRole('region', { name: '工作区成果文件与差异' });
+    await page.getByRole('region', { name: '任务成果摘要' }).getByText(/合成结果摘要/).waitFor();
+    const executionHistory = page.locator('details.task-execution-history');
+    expect(await executionHistory.getAttribute('open')).toBeNull();
+    expect(await executionHistory.getByText(/synthetic-session/).isVisible()).toBe(false);
+    expect(await section.evaluate(node => Boolean(node.compareDocumentPosition(document.querySelector('.task-execution-history')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+    expect(await section.evaluate(node => Boolean(node.compareDocumentPosition(document.querySelector('[aria-label="现有审核与验收记录"]')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+    await executionHistory.getByText('运行记录与诊断', { exact: true }).press('Enter');
+    await executionHistory.getByText(/synthetic-session/).waitFor();
+    await executionHistory.getByText('运行记录与诊断', { exact: true }).press('Enter');
     const first = section.getByRole('button', { name: '核验 docs/合成 A.txt' });
     const second = section.getByRole('button', { name: '核验 docs/合成 B.txt' });
     expect(await page.evaluate(() => window.calls)).toEqual([]);
