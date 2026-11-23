@@ -220,6 +220,18 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     expect(Math.abs(top - await formActions.evaluate(el => el.getBoundingClientRect().top) - offset)).toBeLessThan(2);
     await formActions.getByRole('button', { name: '取消', exact: true }).press('Enter');
     await expect.poll(() => editAgent.evaluate(el => document.activeElement === el)).toBe(true);
+    await editAgent.press('Enter');
+    const name = page.getByRole('textbox', { name: '名称', exact: true });
+    await name.fill('仅用于合成测试的成员草稿');
+    await name.press('Escape');
+    const discard = page.getByRole('group', { name: '放弃成员草稿' });
+    const keepEditing = discard.getByRole('button', { name: '继续编辑' });
+    await expect.poll(() => keepEditing.evaluate(el => document.activeElement === el)).toBe(true);
+    await keepEditing.press('Enter');
+    expect(await name.inputValue()).toBe('仅用于合成测试的成员草稿');
+    await formActions.getByRole('button', { name: '取消', exact: true }).press('Enter');
+    await discard.getByRole('button', { name: '放弃未保存修改' }).press('Enter');
+    await expect.poll(() => editAgent.evaluate(el => document.activeElement === el)).toBe(true);
     const overviewNav = page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '总览', exact: true });
     expect(await page.getByRole('button', { name: '返回关系画布', exact: true }).count()).toBe(0);
     await overviewNav.press('Enter');

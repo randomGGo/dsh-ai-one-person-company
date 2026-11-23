@@ -1019,6 +1019,14 @@
   overflow-wrap: anywhere;
 }
 .workbench.command-workbench .detail-panel :is(pre, .task-deliverables code) { overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .workbench.command-workbench .workbench-grid:has(> .detail-panel > .editor) > .overview-content {
+    display: none;
+  }
+  .workbench.command-workbench .workbench-grid:has(> .detail-panel > .editor) > .detail-panel {
+    grid-column: 1;
+  }
+}
 @media (max-width: 880px) {
   .workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head {
     position: static;

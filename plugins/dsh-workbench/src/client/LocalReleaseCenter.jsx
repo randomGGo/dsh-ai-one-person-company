@@ -106,7 +106,11 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     dshCompatibility: releaseNotes.dshCompatibility,
     runtimeMode: runtimeMode(adapter, preview),
     availableFeatures: { archiveWorkspace: archiveWorkspaceCapability === true },
-    releaseCheck: { outcome: visibleUpdateState?.lastCheckOutcome ?? null, at: typeof checkStart === 'string' && Number.isFinite(parsedCheckStart) ? new Date(parsedCheckStart).toISOString() : null },
+    releaseCheck: {
+      outcome: ['checked', 'checking', 'failed', 'cancelled', 'interrupted'].includes(visibleUpdateState?.lastCheckOutcome)
+        ? visibleUpdateState.lastCheckOutcome : null,
+      at: Number.isFinite(parsedCheckStart) ? new Date(parsedCheckStart).toISOString() : null,
+    },
   };
   const diagnosticText = JSON.stringify(diagnostic, null, 2);
   const acceptUpdateState = (requestAdapter, value) => {

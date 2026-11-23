@@ -357,7 +357,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       onStartEdit: (agent) => { setAssistantOpen(false); onStartEdit(agent); },
       onCancel: () => { setAssistantOpen(false); onCancel(); },
     })}
-    {agents.length >= 9 && <div className="agent-roster-search">
+    {(agents.length >= 9 || rosterQuery) && <div className="agent-roster-search">
       <label>查找成员 <input ref={rosterSearch} type="search" value={rosterQuery}
         placeholder="姓名、岗位或项目" onChange={(event) => setRosterQuery(event.target.value)} /></label>
       {memberSearch && <small role="status">找到 {shownAgents.length} 位成员</small>}
