@@ -2553,6 +2553,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 : '跟踪最近状态';
               return <div className="handoff-snapshot">
               <div className="task-current-summary" aria-label="当前任务状态">
+                {activeTab === 'todo' && selectedHandoffId === item.id && <div className="todo-detail-return">
+                  <button className="button" type="button" disabled={busy} onClick={closeDetails}>返回待办</button>
+                </div>}
                 <p><b>执行状态：</b>{executionStatus(executionPhase, item)}</p>
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
                 <p><b>下一步：</b>{taskNext}</p>

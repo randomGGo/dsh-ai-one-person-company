@@ -483,3 +483,4 @@
 }
 .workbench .detail-panel:has(.todo-sticky-detail-head) { scroll-padding-top: 78px; }
 .workbench .detail-panel:has(.todo-sticky-detail-head) :is(.handoff-row, .handoff-row > summary) { scroll-margin-top: 78px; }
+.workbench .todo-detail-return { display: flex; justify-content: flex-start; margin: 0 0 6px; }

@@ -1,0 +1,126 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+const client = new URL('../src/client/', import.meta.url);
+const css = ['workbench.css', 'interface.css'].map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
+const fixture = `
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { Workbench } from './Workbench.jsx';
+  import { createFixtureAdapter } from '../preview/fixture.mjs';
+  const adapter = createFixtureAdapter();
+  const read = adapter.getWorkspace;
+  adapter.getWorkspace = async () => {
+    const w = await read();
+    const source = w.handoffs.find(h => h.execution?.status === 'failed');
+    const tasks = Array.from({length: window.fixtureCount}, (_, i) => ({
+      ...source, id: 'fake-task-' + i, requestId: 'fake-request-' + i,
+      goal: '合成任务 ' + i + '：' + ('长标题：记录及界面换行测试。'.repeat(24)),
+    }));
+    return {...w, handoffs: tasks, reviewRequests: window.fixtureCount === 70 ? [{
+      id: 'fake-owner-review', handoffId: tasks[0].id, status: 'pending_user', risk: 'important',
+      resultSummary: '合成负责人确认', escalationReason: '合成证据待核对', createdAt: tasks[0].createdAt,
+    }] : []};
+  };
+  createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
+`;
+
+function rect(locator) {
+  return locator.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    let top = 0, bottom = window.innerHeight, left = 0, right = window.innerWidth;
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent), b = parent.getBoundingClientRect();
+      if (/^(auto|scroll|hidden|clip)$/.test(style.overflowY)) {
+        top = Math.max(top, b.top);
+        bottom = Math.min(bottom, b.bottom);
+      }
+      if (/^(auto|scroll|hidden|clip)$/.test(style.overflowX)) {
+        left = Math.max(left, b.left);
+        right = Math.min(right, b.right);
+      }
+    }
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return { x: box.x, y: box.y, width: box.width, visible: box.width > 0 && box.height > 0 &&
+      box.top >= top - 1 && box.bottom <= bottom + 1 && box.left >= left - 1 && box.right <= right + 1 && el.contains(hit) };
+  });
+}
+
+it('bounds one, two and many Todo cards; a short window exposes decisions and returns from long detail by keyboard', async () => {
+  const bundle = (await build({
+    stdin: { contents: fixture, resolveDir: fileURLToPath(client), loader: 'jsx' },
+    bundle: true, platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
+  const faults = [];
+  try {
+    for (const count of [1, 2, 70]) {
+      const page = await browser.newPage({ viewport: { width: 2048, height: 768 }, serviceWorkers: 'block' });
+      try {
+        page.on('pageerror', e => faults.push(e.message));
+        await page.route('**/*', route => { faults.push(route.request().url()); return route.abort(); });
+        await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
+        await page.evaluate(n => { window.fixtureCount = n; }, count);
+        await page.addStyleTag({ content: css });
+        await page.addScriptTag({ content: bundle });
+        const nav = page.getByRole('navigation', { name: '工作台主导航' });
+        const todo = nav.getByRole('button', { name: /^待办/ });
+        const overview = nav.getByRole('button', { name: /^总览/ });
+        const row = page.locator('#todo-task-results .workspace-task-row').first();
+        const primary = page.getByRole('button', { name: '新建交办', exact: true });
+        await todo.press('Enter');
+        await row.waitFor();
+        for (const width of [2048, 2560, 3840]) {
+          await page.setViewportSize({ width, height: 768 });
+          const stats = page.locator('.todo-status-summary-item');
+          expect(await stats.count()).toBe(3);
+          for (const stat of await stats.all()) expect((await rect(stat)).width).toBeLessThan(170);
+          const [r, act] = await Promise.all([rect(row), rect(row.getByRole('button').first())]);
+          expect(r.width).toBeLessThanOrEqual(600);
+          expect(act.x - r.x).toBeLessThan(500);
+        }
+        if (count !== 70) continue;
+        const decision = page.getByRole('button', { name: '查看任务并决定', exact: true });
+        for (const [width, height, zoom] of [[900, 500, 1], [1100, 550, 1.25]]) {
+          await page.setViewportSize({ width, height });
+          await page.evaluate(z => { document.documentElement.style.zoom = z; }, zoom);
+          expect((await rect(decision)).visible).toBe(true);
+          expect((await rect(primary)).visible).toBe(true);
+        }
+        await primary.press('Enter');
+        const goal = page.getByRole('textbox', { name: '交办目标' });
+        await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
+        await overview.press('Enter');
+        await todo.press('Enter');
+        expect(await goal.isVisible()).toBe(false);
+        await page.setViewportSize({ width: 1366, height: 768 });
+        await page.evaluate(() => { document.documentElement.style.zoom = 1; });
+        const filter = page.locator('.todo-filter select');
+        await filter.selectOption('failed');
+        const origin = page.locator('#todo-task-results .workspace-task-row').last().getByRole('button').first();
+        await origin.focus();
+        const start = await rect(origin);
+        await origin.press('Enter');
+        await page.locator('.task-current-summary').first().waitFor();
+        const back = page.getByRole('button', { name: '返回待办', exact: true });
+        await expect.poll(async () => (await rect(back)).visible).toBe(true);
+        await back.press('Enter');
+        await expect.poll(() => origin.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await filter.inputValue()).toBe('failed');
+        const end = await rect(origin);
+        expect(end.visible).toBe(true);
+        expect(Math.abs(end.y - start.y)).toBeLessThan(24);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(faults).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 40000);
