@@ -407,13 +407,13 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     ? authorization.maxModelRequests - authorization.modelRequests
     : ['expired', 'revoked', 'exhausted'].includes(currentStatus) ? 0 : null;
   return <details id={continuation ? undefined : `task-diagnostic-authorization-${handoff.id}`} className="team-workflow-details native-text-authorization-panel">
-    <summary>{continuation ? '为本次续作明确签发 Native 文本授权' : directQuery ? '直接回答的本次 Native 授权' : '受控 DSH 文本执行授权'}：{currentStatus === 'active' ? '已授权' : currentStatus === 'exhausted' ? '请求次数已用完' : currentStatus === 'revoked' ? '已撤回' : currentStatus === 'expired' ? '已过期' : '未授权'}</summary>
+    <summary>{continuation ? '为本次续作明确签发 Native 文本授权' : directQuery ? '问答授权' : '受控 DSH 文本执行授权'}：{currentStatus === 'active' ? '已授权' : currentStatus === 'exhausted' ? '请求次数已用完' : currentStatus === 'revoked' ? '已撤回' : currentStatus === 'expired' ? '已过期' : '未授权'}</summary>
     {continuation && <p>此操作只重新签发同一任务授权，不批准或启动续作。当前选择：{continuationSessionMode === 'governed-new-session' ? '治理后新建 Session，仅使用已核对续作包' : '同一 Session，按原历史授权核验'}。提交后仍需重新检查证据，并单独批准和继续。</p>}
-    {directQuery && !canIssueAndAnswer && <p className="notice">Native 执行所需的模型、工具或请求身份校验尚未就绪；当前不能签发并启动直接回答。</p>}
+    {directQuery && !canIssueAndAnswer && <p className="notice">模型、工具或请求身份校验尚未就绪，暂时无法授权并启动回答。</p>}
     {!directQuery && !continuation && handoff.agentId === DEFAULT_CEO_AGENT_ID && <p>CEO可在本次交办内保存分工计划；保存不会启动执行阶段。后续阶段的工作区、工具和模型预算仍需单独明确确认。</p>}
     <p>{directQuery ? handoff.snapshot.card
-      ? '直接回答必须使用本次任务的 Native 授权；不会沿用普通交办的执行许可。会发送冻结卡片说明和指标、本任务 Agent 职责与岗位/技能说明、岗位指令，以及查询问题；可单独授权读取下方列出的已关联档案片段。不会写入指标、创建子任务或调用业务工具。'
-      : '直接回答必须使用本次任务的 Native 授权；此无卡问题只包含问题文本和冻结 Agent 岗位配置，不读取项目卡片、指标或档案正文，也不会沿用其他任务授权。不会写入业务数据、创建子任务或调用业务工具。'
+      ? '回答需要本次问答授权。会发送冻结卡片说明和指标、本任务 Agent 职责与岗位/技能说明、岗位指令，以及查询问题；可单独授权读取下方列出的已关联档案片段。不会写入指标、创建子任务或调用业务工具。'
+      : '回答需要本次问答授权。普通问题只使用问题文本和保存时的 Agent 岗位配置，不读取项目卡片、指标或档案正文。不会写入业务数据、创建子任务或调用业务工具。'
       : '该通道仅允许 DSH 模型和本工作台限定工具；本地文件工具需在下方另行明确授权，且只在随后选择并绑定的 DSH 工作区范围使用。不授予终端、PTY 或网络。任务范围与逐项 OS 隔离仍不支持。'} 最大模型请求数只计 DSH llm/stream dispatch 尝试，不代表费用、token 或供应商内部重试上限。</p>
     {directQuery && handoff.snapshot.queryThread && currentStatus === 'active'
       && <p>本次授权覆盖这一问答及其同范围后续追问；所有轮次累计使用这里显示的模型请求额度，并受同一到期时间和模型路由约束。额度或期限失效后，可在同一线程准备下一问，再明确核对并签发新额度与期限；不会自动重试或新开线程。</p>}
@@ -426,7 +426,7 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     </>}
     {['active', 'exhausted'].includes(authorization?.status) && <button className="button" type="button" disabled={busy || working} onClick={() => { void revoke(); }}>撤回授权</button>}
     {eligible && <>
-      <button className="button" type="button" disabled={busy || working} onClick={() => { void loadPreview(); }}>查看冻结授权摘要</button>
+      <button className="button" type="button" disabled={busy || working} onClick={() => { void loadPreview(); }}>{directQuery ? '查看本次授权范围' : '查看冻结授权摘要'}</button>
       {preview && <div className="native-text-authorization-preview">
         <p>模型：<code>{preview.provider}/{preview.model}</code> · 不使用物理隔离范围</p>
         {!directQuery && <section>

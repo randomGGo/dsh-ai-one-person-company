@@ -93,21 +93,22 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
       </div>
       <span id={saveHintId}>{saveHint}</span>
     </div>
-    {queryReceipt && <p className="handoff-query-receipt" role="status">最近直接回答：{queryReceipt.goal} · {queryReceipt.status}{queryReceipt.summary ? ` · ${queryReceipt.summary}` : ''}</p>}
+    {queryReceipt && <p className="handoff-query-receipt" role="status">当前问答记录：{queryReceipt.goal} · {queryReceipt.status}{queryReceipt.summary ? ` · ${queryReceipt.summary}` : ''}</p>}
     {canAskDirectly && <details className="handoff-composer-query handoff-help">
-      <summary>直接问答（需本次授权）</summary>
+      <summary>向 Agent 提问</summary>
       <div className="handoff-composer-controls">
-        {card ? <p className="handoff-composer-agent">用上方目标向这张卡片的默认负责人提问。保存后另建 Native 查询任务，需明确授权后回答。</p> : <>
-          <label>普通问题回答 Agent<select disabled={busy || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
+        {card ? <p className="handoff-composer-agent">上方输入将作为问题，交给此卡片的默认负责人：{responsibleAgent?.name ?? '尚未设置或不可用'}。</p> : <>
+          <label>回答问题的 Agent<select disabled={busy || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
             <option value="">选择已启用的全局 Agent</option>
             {globalAgents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select></label>
-          <p className="handoff-composer-agent">用上方目标提问。只使用本问题和所选 Agent 的岗位配置，不读取业务卡片、指标或档案。保存后需明确授权再回答。</p>
+          <p className="handoff-composer-agent">上方输入将作为问题。回答只使用本问题和所选 Agent 的岗位配置，不读取业务卡片、指标或档案。</p>
         </>}
+        <p>保存后可在任务详情查看问答范围。只有你明确授权并启动后，Agent 才会回答。</p>
         <div className="button-row"><button className="button" type="button"
           disabled={busy || !canSubmit || (card ? !ready || Boolean(temporaryAgentId) : !goal.trim() || !directQuestionAgent)}
           onClick={card ? onDirectQuery : onDirectQuestion}>
-          {card ? '直接回答（需本次授权）' : '直接回答问题（需本次授权）'}
+          保存问题
         </button></div>
       </div>
     </details>}

@@ -1989,6 +1989,8 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
   if (!items.length) return <p className="empty">{emptyText}</p>;
   return <div className="workspace-task-list">{items.map((item, index) => {
     const card = cardById.get(item.cardId);
+    const cardLabel = card?.title ?? item.snapshot?.card?.title
+      ?? (item.cardId === null && item.snapshot?.purpose === 'query' ? '普通问题' : '卡片已不存在');
     const result = item.execution?.status === 'completed' ? item.execution.result || null : null;
     const failure = failedExecutionDetails(item);
     const activity = activityById?.get(item.id);
@@ -2007,7 +2009,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     }} aria-label={`${viewLabel}：${goal}`} aria-describedby={descriptionId}>{viewLabel}</button>;
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined}
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
-      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{card?.title ?? item.snapshot?.card?.title ?? '卡片已不存在'}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
+      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
         {result?.summary && <small>结果：{result.summary}</small>}
         {failure && !activity?.reason && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.reason || (activityById ? '可在任务详情查看故障记录。' : failure.error) || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
         {activity?.reason && <small>{activity.reason}</small>}

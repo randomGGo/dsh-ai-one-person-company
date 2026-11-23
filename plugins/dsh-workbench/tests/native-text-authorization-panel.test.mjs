@@ -31,7 +31,7 @@ describe('Native text authorization panel', () => {
       formatDate: () => 'synthetic date', onIssuedAndAnswer() {},
     }));
     expect(answer).toContain('使用此授权回答');
-    expect(answer).toContain('直接回答必须使用本次任务的 Native 授权');
+    expect(answer).toContain('回答需要本次问答授权');
     const summary = renderToStaticMarkup(createElement(NativeTextAuthorizationPanel, {
       adapter: { getNativeTextAuthorization: async () => authorization }, handoff: queryHandoff,
       authorization: { ...authorization, provider: undefined, model: undefined },
@@ -59,7 +59,7 @@ describe('Native text authorization panel', () => {
       formatDate: () => 'synthetic date', onIssuedAndAnswer() {},
     }));
     expect(html).toContain('使用此授权回答');
-    expect(html).not.toContain('查看冻结授权摘要');
+    expect(html).not.toContain('查看本次授权范围');
     expect(html).not.toContain('明确授权并回答');
   });
 
@@ -72,7 +72,7 @@ describe('Native text authorization panel', () => {
         modelRequests: 2, maxModelRequests: 2, expiresAt: Date.now() - 1, allowArchiveExcerpts: false },
       formatDate: () => 'synthetic date', onIssuedAndAnswer() {},
     }));
-    expect(html).toContain('查看冻结授权摘要');
+    expect(html).toContain('查看本次授权范围');
     expect(html).toContain('建立新的额度与有效期');
     expect(html).not.toContain('明确授权并回答');
   });
