@@ -23,3 +23,39 @@ export function summarizeTaskFailure(execution) {
     lastConfirmed,
   };
 }
+
+
+// These fields are the bounded, already authorized task projection, not a session log.
+export function taskFailureEventContext(execution) {
+  if (!summarizeTaskFailure(execution)) return null;
+  const candidates = [
+    ['start', execution.startedAt, '工作台记录启动'],
+    ['intent', execution.promptIntentAt, '工作台登记发送意图（不是已发送）'],
+  ];
+  const telemetry = execution.telemetry;
+  if (execution.sessionId && execution.requestId
+    && telemetry?.sessionId === execution.sessionId && telemetry?.requestId === execution.requestId) {
+    candidates.push(
+      ['request', telemetry.requestStartedAt, '记录本次模型请求开始'],
+      ['output', telemetry.firstVisibleAt, '记录本次请求首次可见输出'],
+    );
+  }
+  candidates.push(['issue', execution.completedAt, execution.status === 'failed' ? '工作台记录失败' : '工作台记录中断']);
+  const anchor = recordedTime(execution.completedAt) ? Date.parse(execution.completedAt) : null;
+  const events = candidates.flatMap(([id, at, label]) => {
+    if (!recordedTime(at)) return [];
+    const moment = Date.parse(at);
+    const phase = id === 'issue' ? 'issue' : anchor === null ? 'unknown'
+      : moment < anchor ? 'before' : moment > anchor ? 'after' : 'same';
+    return [{ id, at: new Date(moment).toISOString(), label, phase, moment }];
+  }).sort((left, right) => left.moment - right.moment);
+  const picked = new Set(events.filter(event => event.phase === 'before').slice(-2).map(event => event.id));
+  const retain = (phase) => {
+    const adjacent = events.find(event => event.phase === phase);
+    if (adjacent) picked.add(adjacent.id);
+  };
+  if (anchor === null) for (const event of events.slice(-2)) picked.add(event.id);
+  else { retain('same'); retain('issue'); retain('after'); }
+  return { anchored: anchor !== null, events, nearby: events.filter(event => picked.has(event.id)),
+    hasAfter: events.some(event => event.phase === 'after') };
+}

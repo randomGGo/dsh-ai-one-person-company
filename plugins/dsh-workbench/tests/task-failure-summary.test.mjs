@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TaskFailureSummary } from '../src/client/TaskFailureSummary.jsx';
-import { summarizeTaskFailure } from '../src/client/task-failure-summary.mjs';
+import { summarizeTaskFailure, taskFailureEventContext } from '../src/client/task-failure-summary.mjs';
 
 describe('task failure summaries only use recorded evidence', () => {
   it('does not fabricate a failed step or confirmed progress', () => {
@@ -41,5 +41,43 @@ describe('task failure summaries only use recorded evidence', () => {
     expect(markup).toContain('&lt;example&gt;');
     expect(markup).toContain('<code>RATE_LIMIT</code>');
     expect(markup).toContain('0/5');
+  });
+});
+
+
+describe('same-run failure event context', () => {
+  it('sorts only recorded points and caps adjacent context around the issue', () => {
+    const at = n => `2026-11-23T01:00:0${n}.000Z`;
+    const execution = { status: 'failed', sessionId: 's', requestId: 'r', startedAt: at(0),
+      promptIntentAt: at(1), completedAt: at(3),
+      telemetry: { sessionId: 's', requestId: 'r', requestStartedAt: at(2), firstVisibleAt: at(4) } };
+    const context = taskFailureEventContext(execution);
+    expect(context.events.map(event => [event.id, event.phase])).toEqual([
+      ['start', 'before'], ['intent', 'before'], ['request', 'before'], ['issue', 'issue'], ['output', 'after'],
+    ]);
+    expect(context.nearby.map(event => event.id)).toEqual(['intent', 'request', 'issue', 'output']);
+    expect(context.hasAfter).toBe(true);
+    expect(context.events.find(event => event.id === 'intent').label).toContain('不是已发送');
+  });
+  it('keeps missing, tied and stale evidence explicit', () => {
+    const at = '2026-11-23T01:00:00Z';
+    expect(taskFailureEventContext({ status: 'completed', completedAt: at })).toBeNull();
+    expect(taskFailureEventContext({ status: 'interrupted', startedAt: 'not a date' }).events).toEqual([]);
+    const unknown = taskFailureEventContext({ status: 'failed', startedAt: at, sessionId: 'current', requestId: 'r',
+      telemetry: { sessionId: 'old', requestId: 'r', requestStartedAt: at } });
+    expect(unknown.anchored).toBe(false);
+    expect(unknown.events.map(event => [event.id, event.phase])).toEqual([['start', 'unknown']]);
+    const tied = taskFailureEventContext({ status: 'interrupted', startedAt: at, completedAt: at });
+    expect(tied.events.map(event => event.phase)).toEqual(['same', 'issue']);
+    expect(tied.hasAfter).toBe(false);
+  });
+  it('opens the full available list without dropping original error evidence', () => {
+    const handoff = { execution: { status: 'interrupted', error: '合成错误', startedAt: '2026-11-23T01:00:00Z' } };
+    const markup = renderToStaticMarkup(React.createElement(TaskFailureSummary, { handoff }));
+    expect(markup).toContain('问题时间未记录，无法判断前后');
+    expect(markup).toContain('<summary>查看全部已记录事件（1 条）</summary>');
+    expect(markup).toContain('<time dateTime="2026-11-23T01:00:00.000Z">');
+    expect(markup).toContain('合成错误');
+    expect(markup).not.toContain('overflow');
   });
 });
