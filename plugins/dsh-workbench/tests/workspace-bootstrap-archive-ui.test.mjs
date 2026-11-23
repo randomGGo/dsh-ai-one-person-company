@@ -58,6 +58,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           window.todoReads.fullRefresh.push(revision);
           return { unchanged: true };
         },
+        saveCard: async (input) => ({ ...input, id: 'new-card', metrics: [] }),
         getHandoff: async (id) => {
           window.todoReads.detail.push(id);
           return window.returnOnlySummary ? summary : task;
@@ -90,6 +91,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await page.addScriptTag({ content: bundle });
     const recovery = await browser.newPage({ serviceWorkers: 'block' });
     try {
+      recovery.setDefaultTimeout(5000);
       await recovery.route('**/*', route => route.abort());
       await recovery.setContent('<div id="root"></div>');
       await recovery.addScriptTag({ content: bundle });
@@ -97,9 +99,42 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await recovery.getByRole('alert').getByText('读取工作台失败。请确认 DSH 已就绪，再重试。').waitFor();
       expect(await recovery.getByRole('button', { name: '创建第一张业务卡片' }).count()).toBe(0);
       await recovery.getByRole('button', { name: '重新读取工作台' }).click();
-      await recovery.getByRole('button', { name: '创建第一张业务卡片' }).waitFor();
+      const createCard = recovery.getByRole('button', { name: '创建第一张业务卡片' });
+      await createCard.waitFor();
       await recovery.getByRole('button', { name: '可选：绑定或新建协作档案' }).waitFor();
       expect(await recovery.getByRole('alert').count()).toBe(0);
+
+      const editor = recovery.getByRole('complementary', { name: '业务卡片详情' });
+      const title = editor.getByRole('textbox', { name: '卡片标题' });
+      const waitForFocus = (control) => recovery.waitForFunction(
+        (element) => element === document.activeElement, control,
+      );
+      await createCard.press('Enter');
+      await waitForFocus(await title.elementHandle());
+      await title.fill('我的首张合成卡片');
+      await editor.getByRole('button', { name: '取消编辑' }).press('Enter');
+      const keepEditing = editor.getByRole('button', { name: '继续编辑' });
+      await waitForFocus(await keepEditing.elementHandle());
+      await recovery.keyboard.press('Enter');
+      await waitForFocus(await title.elementHandle());
+      expect(await title.inputValue()).toBe('我的首张合成卡片');
+      await editor.getByRole('button', { name: '取消编辑' }).press('Enter');
+      await waitForFocus(await keepEditing.elementHandle());
+      await recovery.keyboard.press('Tab');
+      await recovery.keyboard.press('Enter');
+      await waitForFocus(await createCard.elementHandle());
+      expect(await editor.count()).toBe(0);
+
+      await recovery.keyboard.press('Enter');
+      await waitForFocus(await title.elementHandle());
+      await title.fill('保存后的首张合成卡片');
+      await editor.getByRole('button', { name: '保存卡片' }).press('Enter');
+      await recovery.getByRole('status').getByText('卡片已保存').waitFor();
+      await waitForFocus(await editor.getByRole('heading', { name: '保存后的首张合成卡片' }).elementHandle());
+      await recovery.keyboard.press('Tab');
+      await waitForFocus(await editor.getByRole('button', { name: '关闭详情' }).elementHandle());
+      await recovery.keyboard.press('Enter');
+      await waitForFocus(await recovery.getByRole('button', { name: '新建业务卡片' }).elementHandle());
     } finally { await recovery.close(); }
     await page.evaluate(() => { window.holdInitialOverview = true; window.mount(); });
 

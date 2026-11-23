@@ -307,6 +307,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const queryFollowupRequest = useRef(null);
   const ceoRequestId = useRef(null);
   const detailRef = useRef(null);
+  const cardDetailHeadingRef = useRef(null);
+  const keepEditingCardRef = useRef(null);
   const handoffRefs = useRef(new Map());
   const nextHistoryFocus = useRef(null);
   const overviewRef = useRef(null);
@@ -454,6 +456,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (bounds.top > window.innerHeight || bounds.bottom < 0) panel.scrollIntoView({ block: 'start', behavior: 'auto' });
     if (editingCard) panel.querySelector('[data-card-editor-focus]')?.focus();
   }, [selectedId, editingCard, needsFullWorkspace, cardAssignmentOnly]);
+
+  useEffect(() => {
+    if (cardCancelConfirm) keepEditingCardRef.current?.focus();
+  }, [cardCancelConfirm]);
 
   useEffect(() => {
     if (archivedHandoff) archivedHandoffRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
@@ -791,11 +797,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setDraft(cardAssignmentOnly ? emptyCard() : saved);
     setEditingCard(false);
     setCardCancelConfirm(false);
+    cardEditorOrigin.current = null;
     if (cardAssignmentOnly) {
       setCardAssignmentOnly(false);
       setSelectedId(null); selectedIdRef.current = null;
       requestAnimationFrame(() => composerRef.current?.querySelector('textarea')?.focus());
-    }
+    } else requestAnimationFrame(() => cardDetailHeadingRef.current?.focus());
   }, '卡片已保存');
 
   const saveProjectProgress = (input) => run(async () => {
@@ -849,9 +856,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }));
   };
 
-  const addCard = () => {
+  const addCard = (event) => {
     if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建卡片'); return; }
-    cardEditorOrigin.current = globalThis.document?.activeElement;
+    const trigger = event?.currentTarget ?? globalThis.document?.activeElement;
+    cardEditorOrigin.current = trigger;
+    detailOrigin.current = captureDetailOrigin(trigger);
     setCardCancelConfirm(false); setCardAssignmentOnly(false);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
@@ -2638,7 +2647,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         })}</ul></section>}
       </TodoPage>}
       {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
-        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 className={todoTaskHeading ? 'todo-task-heading' : undefined} title={todoTaskHeading || undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>}</div>
+        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${draft.title || '业务卡片'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined} title={todoTaskHeading || undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
           <p role="status"><b>{executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask)}</b>
             {selectedTaskActivity?.label && selectedTaskActivity.label !== executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask) && <> · {selectedTaskActivity.label}</>}
@@ -2742,7 +2751,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </details>
 
         </>}
-        {cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改"><p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p><div className="card-edit-actions"><button className="button" type="button" onClick={() => { setCardCancelConfirm(false); detailRef.current?.querySelector('[data-card-editor-focus]')?.focus(); }}>继续编辑</button><button className="button" type="button" onClick={discardEdits}>放弃未保存修改</button></div></div>}
+        {cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改"><p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p><div className="card-edit-actions"><button ref={keepEditingCardRef} className="button" type="button" onClick={() => { setCardCancelConfirm(false); detailRef.current?.querySelector('[data-card-editor-focus]')?.focus(); }}>继续编辑</button><button className="button" type="button" onClick={discardEdits}>放弃未保存修改</button></div></div>}
       </section>}
       {!needsFullWorkspace && (selectedCard || selectedHandoffs.length > 0) && activeTab !== 'overview' && <section className="handoff-box detail-handoff-box" aria-label="交办执行历史">
           {!todoTaskHeading && <div className="section-title"><h3>{selectedCard ? '交办与执行历史' : '普通问题回答历史'}</h3></div>}
