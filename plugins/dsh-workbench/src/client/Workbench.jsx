@@ -784,6 +784,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     finally { busyRef.current = false; setBusy(false); }
   };
 
+  const creatingComposerCard = activeTab === 'todo' && composerOpen && !selectedId;
   const saveCard = () => run(async () => {
     const saved = await adapter.saveCard(buildCardInput(draft));
     setWorkspace((old) => ({
@@ -792,15 +793,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         ? old.cards.map((card) => card.id === saved.id ? saved : card)
         : [...old.cards, saved],
     }));
-    setSelectedId(saved.id); selectedIdRef.current = saved.id;
+    const returnToComposer = cardAssignmentOnly || creatingComposerCard;
+    const nextSelectedId = returnToComposer ? null : saved.id;
+    setSelectedId(nextSelectedId); selectedIdRef.current = nextSelectedId;
     setComposerCardId(saved.id);
-    setDraft(cardAssignmentOnly ? emptyCard() : saved);
+    setDraft(returnToComposer ? emptyCard() : saved);
     setEditingCard(false);
     setCardCancelConfirm(false);
     cardEditorOrigin.current = null;
-    if (cardAssignmentOnly) {
-      setCardAssignmentOnly(false);
-      setSelectedId(null); selectedIdRef.current = null;
+    setCardAssignmentOnly(false);
+    if (returnToComposer) {
       requestAnimationFrame(() => composerRef.current?.querySelector('textarea')?.focus());
     } else requestAnimationFrame(() => cardDetailHeadingRef.current?.focus());
   }, '卡片已保存');
@@ -860,7 +862,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建卡片'); return; }
     const trigger = event?.currentTarget ?? globalThis.document?.activeElement;
     cardEditorOrigin.current = trigger;
-    detailOrigin.current = captureDetailOrigin(trigger);
+    if (activeTab !== 'todo') detailOrigin.current = captureDetailOrigin(trigger);
     setCardCancelConfirm(false); setCardAssignmentOnly(false);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
@@ -1763,6 +1765,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const cancelHandoffDraft = () => {
     pendingDouyinDraftRef.current = null;
     setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null; setError(''); setMessage('');
+    requestAnimationFrame(() => composerRef.current?.querySelector('textarea')?.focus());
   };
 
   const changeTemporaryAssignment = (cardId, value) => setTemporaryAssignmentDraft(
@@ -2706,7 +2709,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {cardDiscardPrompt}
         </> : <>
 
-          {activeTab === 'todo' && goal.trim() && !selectedCard && <p className="note">交办目标草稿仅保留在当前工作台，尚未提交；保存卡片后可继续选择负责人并保存交办。</p>}
+          {creatingComposerCard && <p className="note">保存后回到交办表单，新卡片会自动选中，已填的交办目标会保留。</p>}
         <div className="form-grid">
           <label className="card-title-field">卡片标题<input data-card-editor-focus disabled={busy} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：整理下一版发布说明" /></label>
           <label>归属项目<input disabled={busy} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
@@ -2715,7 +2718,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <label>卡片分组<input disabled={busy} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
           <label className="wide-field">资料说明 / 指标口径<textarea disabled={busy} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>
         </div>
-        <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">保存卡片</button><button className="button" disabled={busy} onClick={() => cardDirty || metricDirty || agentEditDirty || agentDraftDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
+        <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">{creatingComposerCard ? '保存卡片并继续交办' : '保存卡片'}</button><button className="button" disabled={busy} onClick={() => cardDirty || metricDirty || agentEditDirty || agentDraftDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
         {cardDiscardPrompt}
 
         <details className="editor-fold" open={metricOpen} onToggle={(event) => setMetricOpen(event.currentTarget.open)}>

@@ -234,8 +234,7 @@ describe('unassigned target intake and attribution', () => {
     expect(todoMarkup).toContain('待办');
     const overviewMarkup = renderToStaticMarkup(React.createElement(Workbench, { preview: true, adapter: { getWorkspace: async () => ({ cards: [], agents: [], handoffs: [], unassignedTargets: [] }) } }));
     expect(overviewMarkup).toContain('aria-label="工作台主导航"');
-    expect(overviewMarkup).toContain('业务卡片与项目状态');
-    expect(overviewMarkup).toContain('决策与任务跟进');
+    expect(overviewMarkup).toContain('正在读取工作台…');
     expect(overviewMarkup).not.toContain('保存为待归属');
     expect(overviewMarkup).not.toContain('class="handoff-composer');
     expect(WORKSPACE_TABS.map((tab) => tab.label)).toEqual(['总览', '待办', 'Agent 设置', '工作台设置']);

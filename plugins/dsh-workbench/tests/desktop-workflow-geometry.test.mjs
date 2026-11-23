@@ -14,6 +14,8 @@ const fixture = `
   const adapter = createFixtureAdapter();
   const create = adapter.createHandoff;
   window.savedFixtureHandoffs = [];
+  window.startedFixtureHandoffs = 0;
+  adapter.executeHandoff = async () => { window.startedFixtureHandoffs++; throw new Error('Unexpected execution'); };
   adapter.createHandoff = async (input) => {
     const result = await create(input);
     window.savedFixtureHandoffs.push({ cardId: input.cardId, goal: input.goal });
@@ -83,6 +85,8 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const row = page.locator('#todo-task-results .workspace-task-row').first();
         const primary = page.getByRole('button', { name: '新建交办', exact: true });
         await expect.poll(() => todo.isEnabled()).toBe(true);
+        await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
+        expect(await page.getByRole('region', { name: '新建交办' }).count()).toBe(0);
         expect(await page.getByRole('button', { name: '新建业务卡片', exact: true }).count()).toBe(1);
         await todo.press('Enter');
         expect(await page.getByRole('button', { name: '新建业务卡片', exact: true }).count()).toBe(0);
@@ -208,7 +212,10 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await page.getByRole('button', { name: '回到交办表单' }).press('Enter');
         expect(await cardSelect.inputValue()).toBe('fixture-card-3');
         await page.evaluate(() => {
-          if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => '12345678-1234-4123-8123-123456789abc' });
+          let next = 0;
+          if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', {
+            value: () => `12345678-1234-4123-8123-${String(++next).padStart(12, '0')}`,
+          });
         });
         await page.getByRole('button', { name: '保存交办', exact: true }).press('Enter');
         await page.getByRole('heading', { name: '合成测试：保存到明确选择的卡片' }).waitFor();
@@ -218,6 +225,36 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         ]);
         await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
         expect(await query.inputValue()).toBe('无匹配的筛选');
+
+        await primary.press('Enter');
+        await goal.fill('用新卡片继续这条合成交办');
+        await createOwnerCard.press('Enter');
+        await title.fill('新建的合成归属卡片');
+        await page.getByRole('button', { name: '保存卡片并继续交办' }).press('Enter');
+        await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await goal.inputValue()).toBe('用新卡片继续这条合成交办');
+        expect(await cardSelect.locator('option:checked').textContent()).toBe('新建的合成归属卡片');
+        expect(await page.getByRole('complementary', { name: '业务卡片详情' }).count()).toBe(0);
+        const save = page.getByRole('button', { name: '保存交办', exact: true });
+        expect(await save.isDisabled()).toBe(true);
+        await page.getByRole('button', { name: '设置卡片负责人' }).press('Enter');
+        const owner = page.getByRole('combobox', { name: '负责 Agent' });
+        const firstAgent = await owner.locator('option').nth(1).getAttribute('value');
+        await owner.selectOption(firstAgent);
+        await page.getByRole('button', { name: '保存负责人并返回交办' }).press('Enter');
+        await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await save.isEnabled()).toBe(true);
+        await page.getByRole('button', { name: '取消交办草稿' }).press('Enter');
+        expect(await goal.inputValue()).toBe('');
+        await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
+        await goal.fill('新卡片已配置，保存合成交办');
+        const newCardId = await cardSelect.inputValue();
+        await save.press('Enter');
+        await page.getByRole('heading', { name: '新卡片已配置，保存合成交办' }).waitFor();
+        expect(await page.evaluate(() => window.savedFixtureHandoffs.at(-1))).toEqual({
+          cardId: newCardId, goal: '新卡片已配置，保存合成交办',
+        });
+        expect(await page.evaluate(() => window.startedFixtureHandoffs)).toBe(0);
       } finally {
         await page.close();
       }

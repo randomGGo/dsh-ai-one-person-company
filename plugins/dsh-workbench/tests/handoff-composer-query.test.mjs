@@ -18,6 +18,8 @@ describe('direct query composer entry', () => {
     const query = renderToStaticMarkup(createElement(HandoffComposer, {
       ...props, onDirectQuery() {}, queryReceipt: { goal: '旧问题', status: '已完成', summary: '合成答复' },
     }));
+    expect(query).toContain('<details class="handoff-composer-query handoff-help"><summary>直接问答（需本次授权）</summary>');
+    expect(query.indexOf('保存交办')).toBeLessThan(query.indexOf('直接问答（需本次授权）'));
     expect(query).toContain('直接回答（需本次授权）');
     expect(query).toContain('最近直接回答：旧问题 · 已完成 · 合成答复');
     expect(query).toContain('另建 Native 查询任务');
@@ -49,5 +51,6 @@ describe('direct query composer entry', () => {
     expect(question).not.toContain('项目回答者');
     expect(question).toContain('直接回答问题（需本次授权）');
     expect(question).toContain('不读取业务卡片、指标或档案');
+    expect(question.indexOf('保存为待归属')).toBeLessThan(question.indexOf('普通问题回答 Agent'));
   });
 });

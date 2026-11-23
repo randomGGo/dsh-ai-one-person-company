@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 
 export function suggestHandoffIntent(goal) {
   const text = typeof goal === 'string' ? goal : '';
@@ -13,6 +13,7 @@ export function suggestHandoffIntent(goal) {
 
 export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalChange, onIntentChange = () => {}, busy, canSubmit = true, onCardChange, onSubmit, onDirectQuery, directQuestionAgentId = '', onDirectQuestionAgentChange = () => {}, onDirectQuestion, queryReceipt = null, onSaveUnassigned, onCreateCard, onOpenCard, onCancelDraft, temporaryAgentId = '', temporaryReason = '', onTemporaryChange = () => {}, compact = false, fixedCard = false, preview = false, persistentPreview = false, goalIntakeEnabled = persistentPreview }) {
   const [intentOverride, setIntentOverride] = useState(null);
+  const saveHintId = useId();
   useEffect(() => {
     if (!goal.trim()) { setIntentOverride(null); onIntentChange(null); }
   }, [goal, onIntentChange]);
@@ -30,24 +31,25 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
     : [];
   const temporaryAgent = temporaryCandidates.find((item) => item.id === temporaryAgentId);
   const ready = Boolean(card && goal.trim() && (temporaryAgentId ? temporaryAgent && temporaryReason.trim() : responsibleAgent));
+  const canAskDirectly = typeof (card ? onDirectQuery : onDirectQuestion) === 'function';
+  let saveHint;
+  if (card) saveHint = temporaryAgent
+    ? '保存临时指派记录。此类任务暂不能启动。'
+    : '保存交办仅创建待启动任务，可在待办查看并按需启动。';
+  else if (goalIntakeEnabled) saveHint = '保存目标不会启动任务。可在待办查看目标及归属建议。';
+  else if (preview) saveHint = '可在待办查看已保存目标，之后手动选择归属。';
+  else saveHint = '标题完全相同且唯一时自动关联已有卡片，否则请明确选择归属。保存后仍需交办。';
   return <section className={`handoff-composer${compact ? ' is-compact' : ''}`} aria-label="新建交办">
-    <label>交办目标<textarea disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
+    <label>交办目标<textarea required disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
     {(goal.length > 0 || temporaryAgentId || temporaryReason) && <p className="note">交办草稿未提交，仅保留在当前工作台；刷新或退出会丢失。</p>}
     <div className="handoff-composer-controls">
       {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{fixedCard && !compact && <button className="text-link" type="button" disabled={busy} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={busy || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
         <option value="">选择已有卡片</option>
         {cards.map((item) => <option key={item.id} value={item.id}>{item.title}{item.projectName ? ` · ${item.projectName}` : ''}</option>)}
       </select></label>}
-      <p className="handoff-composer-agent">{card ? `卡片默认负责人：${responsibleAgent?.name ?? '尚未设置或不可用'}` : goalIntakeEnabled ? '可直接保存目标；部分明确目标可自动配置岗位。' : '可先选择已有卡片，或把目标保存为待归属。'}</p>
+      {card && <p className="handoff-composer-agent">卡片默认负责人：{responsibleAgent?.name ?? '尚未设置或不可用'}</p>}
       {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={busy} onClick={onCreateCard}>新建归属卡片</button>}
     </div>
-    {!card && typeof onDirectQuestion === 'function' && <div className="handoff-composer-controls">
-      <label>普通问题回答 Agent<select disabled={busy || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
-        <option value="">选择已启用的全局 Agent</option>
-        {globalAgents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
-      <p className="handoff-composer-agent">无业务卡片；只使用本问题和该 Agent 冻结的岗位配置，不读取业务卡片、指标或档案。</p>
-    </div>}
     {goalIntakeEnabled && <div className="handoff-composer-preview-guidance">
       <label>意图提示（可修改）<select disabled={busy} value={suggestedIntent} onChange={(event) => {
         const value = event.target.value;
@@ -74,7 +76,6 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
         {temporaryAgent && <>
           <p className="handoff-composer-agent">本次执行者：{temporaryAgent.name} · {card.projectName}</p>
           <label>临时职责 / 原因<textarea disabled={busy} maxLength={240} rows={compact ? 2 : 3} value={temporaryReason} onChange={(event) => onTemporaryChange({ agentId: temporaryAgentId, reason: event.target.value })} placeholder="说明这次任务为何临时交给该 Agent" /></label>
-          <p className="note">仅记录本任务的临时指派；当前未接入权限隔离，因此保存后暂不可启动。</p>
         </>}
       </> : <p className="note">项目“{card.projectName}”没有可选的其他已启用 Agent。</p>
         : <p className="note">未归属具名项目，不能指定临时执行者。</p>}
@@ -82,8 +83,33 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
     {cards.length === 0 ? <div className="handoff-composer-shortcuts"><span>还没有业务卡片；可先保存为待归属，或新建卡片后交办。</span><button className="button" type="button" disabled={busy} onClick={onCreateCard}>新建业务卡片</button></div>
       : card && !responsibleAgent && !temporaryAgent ? <div className="handoff-composer-shortcuts"><span>这张卡片没有可用负责人。设置卡片负责人后可继续交办，已填目标会保留。</span><button className="button" type="button" disabled={busy} onClick={() => onOpenCard(card)}>设置卡片负责人</button></div>
         : null}
+    <div className="handoff-composer-actions">
+      <div className="button-row">
+        <button className="button button-primary" type="button" aria-describedby={saveHintId}
+          disabled={busy || !canSubmit || (card ? !ready : !goal.trim())} onClick={card ? onSubmit : onSaveUnassigned}>
+          {card ? '保存交办' : goalIntakeEnabled ? '保存目标' : '保存为待归属'}
+        </button>
+        {(goal.trim() || temporaryAgentId || temporaryReason) && <button className="button" type="button" disabled={busy} onClick={onCancelDraft}>取消交办草稿</button>}
+      </div>
+      <span id={saveHintId}>{saveHint}</span>
+    </div>
     {queryReceipt && <p className="handoff-query-receipt" role="status">最近直接回答：{queryReceipt.goal} · {queryReceipt.status}{queryReceipt.summary ? ` · ${queryReceipt.summary}` : ''}</p>}
-    {card && <p className="note">保存到「{card.title}」，负责人：{temporaryAgent?.name ?? responsibleAgent?.name ?? '尚未设置'}。保存只创建待启动任务，不会启动。</p>}
-    <div className="handoff-composer-actions"><div className="button-row">{card ? <><button className="button button-primary" type="button" disabled={busy || !canSubmit || !ready} onClick={onSubmit}>保存交办</button>{typeof onDirectQuery === 'function' && <button className="button" type="button" disabled={busy || !canSubmit || !ready || Boolean(temporaryAgentId)} onClick={onDirectQuery}>直接回答（需本次授权）</button>}</> : <><button className="button button-primary" type="button" disabled={busy || !canSubmit || !goal.trim()} onClick={onSaveUnassigned}>{goalIntakeEnabled ? '保存目标' : '保存为待归属'}</button>{typeof onDirectQuestion === 'function' && <button className="button" type="button" disabled={busy || !canSubmit || !goal.trim() || !directQuestionAgent} onClick={onDirectQuestion}>直接回答问题（需本次授权）</button>}</>}{(goal.trim() || temporaryAgentId || temporaryReason) && <button className="button" type="button" disabled={busy} onClick={onCancelDraft}>取消交办草稿</button>}</div><span>{card ? temporaryAgent ? '临时指派只记录，不启动，等待权限隔离验证。' : '保存交办仅创建待启动任务；直接回答会另建 Native 查询任务，需明确授权并点击回答。' : typeof onDirectQuestion === 'function' ? '普通问题不建业务卡；首次回答仍需查看并签发本次 Native 文本授权。' : goalIntakeEnabled ? '保存目标不会启动任务；明确软件或有项目名的视频目标可配置岗位，重名时保持待确认。' : preview ? '离线试用仅保存待归属，可手动选择归属卡片，不创建交办。' : '保存后仅尝试关联标题完全相同且唯一的现有卡片；否则请明确选择归属。不会创建卡片或交办。'}</span></div>
+    {canAskDirectly && <details className="handoff-composer-query handoff-help">
+      <summary>直接问答（需本次授权）</summary>
+      <div className="handoff-composer-controls">
+        {card ? <p className="handoff-composer-agent">用上方目标向这张卡片的默认负责人提问。保存后另建 Native 查询任务，需明确授权后回答。</p> : <>
+          <label>普通问题回答 Agent<select disabled={busy || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
+            <option value="">选择已启用的全局 Agent</option>
+            {globalAgents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select></label>
+          <p className="handoff-composer-agent">用上方目标提问。只使用本问题和所选 Agent 的岗位配置，不读取业务卡片、指标或档案。保存后需明确授权再回答。</p>
+        </>}
+        <div className="button-row"><button className="button" type="button"
+          disabled={busy || !canSubmit || (card ? !ready || Boolean(temporaryAgentId) : !goal.trim() || !directQuestionAgent)}
+          onClick={card ? onDirectQuery : onDirectQuestion}>
+          {card ? '直接回答（需本次授权）' : '直接回答问题（需本次授权）'}
+        </button></div>
+      </div>
+    </details>}
   </section>;
 }

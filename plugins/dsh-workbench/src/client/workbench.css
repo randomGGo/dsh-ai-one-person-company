@@ -626,6 +626,9 @@
 .workbench .handoff-composer.is-compact .handoff-composer-actions { grid-column: auto; }
 .workbench .handoff-help { color: #91a9b7; font-size: 12px; }
 .workbench .handoff-help summary { cursor: pointer; }
+.workbench .handoff-composer-query { grid-column: 1 / -1; border-top: 1px solid #344b59; padding: 8px 0 0; }
+.workbench .handoff-composer-query summary { width: fit-content; min-height: 36px; padding: 7px 0; color: #cbd9e1; }
+.workbench .handoff-composer-query > .handoff-composer-controls { margin-top: 6px; }
 .workbench .todo-filter { display: flex; align-items: center; gap: 9px; margin: 8px 0 14px; color: #b8cbd5; font-size: 12px; }
 .workbench .todo-filter select { max-width: 260px; border: 1px solid #344b59; border-radius: 6px; padding: 7px 9px; color: #e2edf2; background: #0d171e; font: inherit; }
 .workbench .todo-filter span { color: #90a7b4; font-size: 11px; }
