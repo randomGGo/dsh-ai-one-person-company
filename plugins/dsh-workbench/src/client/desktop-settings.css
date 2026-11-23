@@ -36,21 +36,39 @@
 .workbench .desktop-settings.workspace-page.wb-ui-surface { min-block-size: 0; overflow: hidden; }
 .workbench .desktop-settings .desktop-settings-heading,
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { flex: 0 0 auto; }
-.workbench .desktop-settings .desktop-settings-content { flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; overflow-y: auto; scrollbar-gutter: stable; container: settings-content / inline-size; }
+.workbench .desktop-settings .desktop-settings-content { flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; overflow-y: auto; scrollbar-gutter: stable; }
 /* Include the content scrollbar gutter in the fixed rail's alignment axis. */
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { overflow-y: hidden; scrollbar-gutter: stable; padding-block: 3px 0; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections::after { content: ""; flex: 0 0 100%; border-block-end: 1px solid var(--settings-rule); }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section:focus-visible { outline-offset: -3px; }
 .workbench .desktop-settings .release-center { gap: var(--wb-space-component, 12px); }
-.workbench .desktop-settings .release-center-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--wb-space-group, 8px) var(--wb-space-section, 16px); }
-.workbench .desktop-settings .release-version-actions { display: contents; }
-.workbench .desktop-settings .release-version { grid-column: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--wb-space-component, 12px); }
-.workbench .desktop-settings .release-check-primary { grid-column: 2; grid-row: 1 / span 2; max-inline-size: 27ch; }
-.workbench .desktop-settings .release-update-heading { align-items: start; flex-wrap: wrap; }
+/* Related controls follow their own labels, not the far edge of the settings rail. */
+.workbench .desktop-settings .release-center-heading,
+.workbench .desktop-settings .release-version-actions {
+  display: grid;
+  justify-items: start;
+  gap: var(--wb-space-group, 8px);
+}
+.workbench .desktop-settings .release-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px var(--wb-space-component, 12px);
+}
+.workbench .desktop-settings .release-check-primary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px var(--wb-space-component, 12px);
+}
+.workbench .desktop-settings .release-check-primary small { max-inline-size: 48ch; }
+.workbench .desktop-settings .release-notice-top,
+.workbench .desktop-settings .release-update-heading {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: var(--wb-space-group, 8px) var(--wb-space-section, 16px);
+}
+.workbench .desktop-settings .release-update-heading { align-items: end; flex-direction: row; }
 .workbench .desktop-settings .release-update > .release-guides { grid-template-columns: minmax(0, 1fr); margin-block-start: var(--wb-space-group, 8px); }
 .workbench .desktop-settings .release-center p { max-inline-size: 72ch; }
 .workbench .desktop-settings .release-update > .release-guides ol { max-inline-size: 76ch; }
-@container settings-content (max-width: 720px) {
-  .workbench .desktop-settings .release-center-heading { grid-template-columns: minmax(0, 1fr); }
-  .workbench .desktop-settings .release-check-primary { grid-area: auto; }
-}

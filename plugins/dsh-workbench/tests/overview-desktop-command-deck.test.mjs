@@ -360,13 +360,27 @@ it('exposes the one card delete action without a menu and keeps cancellation non
         const model = sel => el.querySelector(sel)?.getBoundingClientRect();
         const whole = el.getBoundingClientRect(), guide = model('.release-update > .release-guides > details');
         const check = model('.release-check-primary .button'), notice = model('.release-notice');
+        const version = model('.release-version'), badge = model('.release-read-state');
+        const openNotes = model('.release-notice-top > .button');
+        const updateCopy = model('.release-update-heading > div'), updateChannel = model('.release-channel-select');
         return { guideDifference: guide && Math.abs(guide.width - whole.width),
           ordered: check && check.bottom < notice.top,
-          checkWidth: check?.width };
+          checkWidth: check?.width,
+          checkIndent: check.x - version.x,
+          checkGap: check.y - version.bottom,
+          notesGap: openNotes.x - badge.right,
+          channelGap: updateChannel.x - updateCopy.right };
       });
       expect(releaseAxes.guideDifference).toBeLessThanOrEqual(2);
       expect(releaseAxes.ordered).toBe(true);
       expect(releaseAxes.checkWidth).toBeLessThan(220);
+      expect(Math.abs(releaseAxes.checkIndent)).toBeLessThanOrEqual(1);
+      expect(releaseAxes.checkGap).toBeGreaterThanOrEqual(4);
+      expect(releaseAxes.checkGap).toBeLessThanOrEqual(12);
+      for (const gap of [releaseAxes.notesGap, releaseAxes.channelGap]) {
+        expect(gap).toBeGreaterThanOrEqual(8);
+        expect(gap).toBeLessThanOrEqual(20);
+      }
       await page.close();
     }
   } finally {
