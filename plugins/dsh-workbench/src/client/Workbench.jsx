@@ -10,6 +10,7 @@ import { DEFAULT_POLL_INTERVAL_MS, PARKED_POLL_INTERVAL_MS, createAutoRefresh, g
 import { groupCardsByAgent } from './overview.mjs';
 import { GraphCanvas } from './GraphCanvas.jsx';
 import { overviewDesktopLayout } from './overview-desktop-layout.mjs';
+import { todoSplitLayout } from './todo-split-layout.mjs';
 import { AiWorkspacePage, AgentSettingsPage, DailyReport, ExecutionPermissionPanel, HandoffReviewPanel, OsActionProposalPanel, OverviewCardList, ProjectOverview, TaskReadScopePanel, TodoPage, TopicExplorationPanel } from './WorkspacePages.jsx';
 import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSessionChoiceBinding } from './NativeSessionPanels.jsx';
 import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
@@ -697,7 +698,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const archived = archivedHandoff?.id === handoffId;
     const task = archived ? archivedHandoffRef.current : handoffRefs.current.get(handoffId);
     if (task) {
-      if (!archived) task.open = true;
+      if (!archived) {
+        if (activeTab === 'todo' && !hasUnsavedDraft) {
+          for (const [otherId, row] of handoffRefs.current) if (otherId !== handoffId && row.open) row.open = false;
+        }
+        task.open = true;
+      }
       const section = openDouyinEvidence ? task.querySelector('details.douyin-handoff-evidence')
         : openDeliverables ? task.querySelector('details.task-deliverables') : null;
       if (section) section.open = true;
@@ -707,7 +713,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       (returnControl || focus)?.scrollIntoView({ block: returnControl ? 'center' : 'nearest', inline: 'nearest', behavior: 'instant' });
     }
     setHandoffFocusRequest(null);
-  }, [archivedHandoff, handoffFocusRequest, needsFullWorkspace]);
+  }, [activeTab, archivedHandoff, handoffFocusRequest, hasUnsavedDraft, needsFullWorkspace]);
 
   const run = async (action, success) => {
     if (busyRef.current || workspaceBootPending) return false;
@@ -2267,6 +2273,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </div>;
   };
 
+  const archivedTodoDetail = !needsFullWorkspace && archivedHandoff
+    && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === archivedHandoff.id);
+  const todoSplit = activeTab === 'todo' && !editingCard && (!selectedCard || Boolean(selectedHandoffId));
+  const todoDetailActive = todoSplit && Boolean(archivedTodoDetail || !needsFullWorkspace && selectedHandoffId && selectedCard && showCardDetail);
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -2300,7 +2310,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     {agentSaveState==='waiting' && <div className="notice" role="status">正在保存并核对成员状态…<button className="button" onClick={()=>agentSaveController.current.stop()}>停止等待</button><span>仅结束本地等待，不取消服务端请求。</span></div>}
     {agentSaveIntent.current.pending() && !busy && <div className="notice" role="status">上次成员保存结果尚未确认。<button className="button" onClick={()=>retryAgentSave('refresh')}>只刷新保存结果</button><button className="button" onClick={()=>retryAgentSave()}>核对并重试原保存</button><span>先查保存回执；尚未保存时才重试，不新增第二个成员。</span></div>}
     {refreshStatus && <p className="note refresh-status" role="status">{refreshStatus}</p>}
-    <div className={`workbench-grid ${(selectedCard || editingCard) && showCardDetail ? 'has-detail' : ''}`}>
+    {todoSplit && <style>{todoSplitLayout}</style>}
+    <div className={`workbench-grid ${(selectedCard || editingCard) && showCardDetail ? 'has-detail' : ''}${todoSplit ? ' todo-task-deck' : ''}${todoDetailActive ? ' todo-task-route' : ''}`}>
       {needsFullWorkspace && <p className="notice" role="status">{workspaceReadError ? <>
         读取工作区失败：{workspaceReadError} <button className="button" type="button" onClick={() => setWorkspaceReadRetry((old) => old + 1)}>重新读取</button>
       </> : needsAgentCatalog ? '正在读取岗位与技能目录…' : '正在读取完整任务记录…'}</p>}
@@ -2428,7 +2439,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerFixedCard(false); setComposerOpen(true); requestAnimationFrame(() => {
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => { setComposerFixedCard(false); setComposerOpen(true); requestAnimationFrame(() => {
           const goalControl = composerRef.current?.querySelector('textarea');
           goalControl?.focus({ preventScroll: true });
           goalControl?.scrollIntoView({ block: 'nearest' });
@@ -2501,6 +2512,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               ? () => openTeamProposal(workflow, item.goal) : undefined} />}{item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}{item.attributionHandoffId && <small>CEO归属任务：{attributionHandoff ? `${executionStatusText(attributionHandoff.execution?.status)} · ${item.attributionHandoffId}` : item.attributionHandoffId}</small>}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls"><label>关联业务卡片<select aria-label={`关联业务卡片：${item.goal}`} disabled={todoBusy} value={selectedCardId} onChange={(event) => setUnassignedTargetCardDrafts((old) => ({ ...old, [item.id]: { cardId: event.target.value || null, expectedCardId: old[item.id] ? old[item.id].expectedCardId : item.cardId ?? null } }))}><option value="">待归属</option>{workspace.cards.map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}</select></label><button className="button" type="button" disabled={todoBusy || !cardDraft || cardDraft.cardId === (item.cardId ?? null)} onClick={() => saveUnassignedTargetCard(item)}>保存关联</button>{cardDraft && <button className="button" type="button" disabled={todoBusy} onClick={() => setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[item.id]; return next; })}>取消修改</button>}{item.attributionHandoffId ? attributionHandoff ? <button className="button" type="button" disabled={todoBusy} onClick={() => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true })}>打开 CEO 归属任务</button> : <span>CEO归属任务尚未读回</span> : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className="button" type="button" disabled={todoBusy || typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'} onClick={() => createAttributionHandoffForTarget(item)}>交由 CEO 判断归属</button>}{workspace.unassignedTargetHandoffCapability === true && (item.handoffId ? linkedHandoff ? <button className="button" type="button" disabled={todoBusy} onClick={() => viewOverviewHandoff(linkedHandoff, { preserveSameCardDraft: true })}>打开既有交办</button> : <span>既有交办尚未读回</span> : <button className="button" type="button" disabled={todoBusy || !item.cardId || !targetCard?.responsibleAgentId} title={item.cardId ? targetCard?.responsibleAgentId ? '' : '请先为归属卡片指定负责人' : '请先保存卡片关联'} onClick={() => createHandoffFromUnassignedTarget(item)}>创建交办</button>)}</div></li>;
         })}</ul></section>}
       </TodoPage>}
+      {todoSplit && !todoDetailActive && !needsFullWorkspace && <section className="todo-task-empty-pane" aria-label="任务详情">
+        <h2>任务详情</h2><p>从待办列表打开任务，其详情会显示在这里。</p>
+      </section>}
 
       {!needsFullWorkspace && (selectedCard || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label="业务卡片详情">
         <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2>{cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片'}</h2></div>{!editingCard && <button className="button" disabled={busy} onClick={closeDetails} type="button">关闭详情</button>}</div>
@@ -2785,8 +2799,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </div>
       </section>}
       </aside>}
-    </div>
-    {!needsFullWorkspace && archivedHandoff && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === archivedHandoff.id)
+    {archivedTodoDetail
       && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情">
       <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{archivedHandoff.goal}</h2></div><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
       <p className="status-pill">{executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
@@ -2807,6 +2820,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {completedResultForHandoff(archivedHandoff)?.summary && <p><b>执行结果：</b>{completedResultForHandoff(archivedHandoff).summary}</p>}
       {failedExecutionDetails(archivedHandoff)?.error && <p className="execution-error"><b>历史执行信息：</b>{failedExecutionDetails(archivedHandoff).error}</p>}
     </section>}
+    </div>
   </main>;
 }
 

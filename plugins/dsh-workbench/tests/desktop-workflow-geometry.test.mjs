@@ -125,20 +125,54 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await origin.focus();
         const start = await rect(origin);
         await origin.press('Enter');
-        await page.locator('.task-current-summary').first().waitFor();
+        await page.locator('.task-current-summary:visible').first().waitFor();
         const back = page.getByRole('button', { name: '返回待办', exact: true });
         await expect.poll(async () => (await rect(back)).visible).toBe(true);
+        const queue = page.locator('.todo-task-deck > .todo-page');
+        const detail = page.locator('.todo-task-deck > .detail-panel');
+        const panes = await page.locator('.todo-task-deck').evaluate(el => {
+          const queue = el.querySelector('.todo-page');
+          const detail = el.querySelector('.detail-panel');
+          return { left: queue.getBoundingClientRect().right, right: detail.getBoundingClientRect().left,
+            queueScroll: getComputedStyle(queue).overflowY, detailScroll: getComputedStyle(detail).overflowY,
+            separate: queue.scrollHeight > queue.clientHeight && detail.scrollHeight > detail.clientHeight };
+        });
+        expect(panes.left).toBeLessThan(panes.right);
+        expect(panes.queueScroll).toBe('auto');
+        expect(panes.detailScroll).toBe('auto');
+        expect(panes.separate).toBe(true);
+        expect(await origin.locator('..').getAttribute('aria-current')).toBe('true');
+        const previous = page.locator('#todo-task-results .workspace-task-row').nth(-2).getByRole('button').first();
+        await previous.focus();
+        const scrollBefore = await queue.evaluate(el => el.scrollTop);
+        await previous.press('Enter');
+        await expect.poll(() => previous.locator('..').getAttribute('aria-current')).toBe('true');
+        expect(await filter.inputValue()).toBe('failed');
+        expect(await queue.evaluate(el => el.scrollTop)).toBe(scrollBefore);
+        await origin.press('Enter');
+        await expect.poll(() => origin.locator('..').getAttribute('aria-current')).toBe('true');
         await back.press('Enter');
+        await expect.poll(() => queue.isVisible()).toBe(true);
         await expect.poll(() => origin.evaluate(e => document.activeElement === e)).toBe(true);
         expect(await filter.inputValue()).toBe('failed');
         const end = await rect(origin);
         expect(end.visible).toBe(true);
         expect(Math.abs(end.y - start.y)).toBeLessThan(24);
+        await page.setViewportSize({ width: 900, height: 530 });
+        await origin.focus();
+        await origin.press('Enter');
+        expect(await queue.isVisible()).toBe(false);
+        expect(await detail.isVisible()).toBe(true);
+        await back.press('Enter');
+        await expect.poll(() => queue.isVisible()).toBe(true);
+        await expect.poll(() => origin.evaluate(e => document.activeElement === e)).toBe(true);
+        await expect.poll(async () => (await rect(origin)).visible).toBe(true);
+        await page.setViewportSize({ width: 1366, height: 768 });
         const query = page.getByRole('searchbox', { name: '搜索任务' });
         await query.fill('长标题');
         // Explicit main-page navigation dismisses the previous read-only task, not the new page's focus.
         await origin.press('Enter');
-        await page.locator('.task-current-summary').first().waitFor();
+        await page.locator('.task-current-summary:visible').first().waitFor();
         const agents = nav.getByRole('button', { name: 'Agent 设置' });
         await agents.press('Enter');
         expect(await agents.evaluate(el => document.activeElement === el)).toBe(true);
