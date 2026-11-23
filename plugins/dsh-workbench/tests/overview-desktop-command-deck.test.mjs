@@ -17,7 +17,11 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     const read = adapter.getWorkspace;
     adapter.getWorkspace = async () => {
       const workspace = await read();
-      return { ...workspace, cards: [...workspace.cards, ...Array.from({length: 36}, (_, i) => ({
+      const extra = [0, 1, 12].map(n => ({ ...workspace.agents[0], id: 'related-' + n, name: '合成关系 ' + n, managerId: n === 1 ? 'missing-manager' : workspace.agents[0].id }));
+      const related = extra.flatMap((agent, j) => Array.from({length: [0, 1, 12][j]}, (_, i) => ({
+        ...workspace.cards[0], id: agent.id + '-card-' + i, title: agent.name + ' 卡片 ' + i, responsibleAgentId: agent.id,
+      })));
+      return { ...workspace, agents: [...workspace.agents, ...extra], cards: [...workspace.cards, ...related, ...Array.from({length: 36}, (_, i) => ({
         ...workspace.cards[0], id: 'dense-card-' + i, title: '合成卡片 ' + i, projectName: '内存项目 ' + (i % 5),
       }))] };
     };
@@ -46,6 +50,23 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       expect(stage.height).toBeGreaterThan(280);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     }
+    const world = page.locator('.graph-world');
+    for (const count of [0, 1, 12]) {
+      const before = await world.evaluate(el => el.style.transform);
+      const toggle = page.getByRole('button', { name: '高亮 合成关系 ' + count + ' 的关系' });
+      await toggle.focus();
+      if (count === 0) expect(await world.locator('.is-relation-selected').count()).toBe(0);
+      await toggle.press('Enter');
+      expect(await toggle.getAttribute('aria-pressed')).toBe('true');
+      expect(await world.locator('.graph-node.is-relation-selected').count()).toBe(1);
+      expect(await world.locator('.graph-business-node.is-relation-linked').count()).toBe(count);
+      expect(await world.locator('.graph-edge-group.is-relation-linked').count()).toBe(count === 1 ? 2 : count ? count + 2 : 1);
+      if (count === 1) expect(await world.locator('.graph-root-node.is-relation-linked').count()).toBe(0);
+      expect(await world.locator('.graph-node.is-relation-muted').count()).toBeGreaterThan(0);
+      expect(await world.evaluate(el => el.style.transform)).toBe(before);
+    }
+    await page.keyboard.press('Escape');
+    expect(await world.locator('.is-relation-selected').count()).toBe(0);
     await camera.getByRole('button', { name: '恢复 100% 缩放' }).press('Enter');
     const currentZoom = () => camera.locator('.graph-zoom-value').textContent();
     expect(await currentZoom()).toBe('100%');

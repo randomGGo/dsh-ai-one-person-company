@@ -48,6 +48,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [hoverTarget, setHoverTarget] = useState(null);
+  const [relationAgentId, setRelationAgentId] = useState(null);
   const [popoverPosition, setPopoverPosition] = useState({ left: 8, top: 80, placement: 'right' });
   const [rootName, setRootName] = useState(DEFAULT_GRAPH_ROOT_NAME);
   const [rootNameDraft, setRootNameDraft] = useState(rootName);
@@ -104,9 +105,12 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
   }, [hoverTarget, overviewRef, selectedId, viewport.width, viewport.height]);
 
   useEffect(() => {
-    if (!hoverTarget) return undefined;
-    return attachPopoverEscape(window, () => dismissGraphPopover(window, hoverTimerRef, () => setHoverTarget(null)));
-  }, [hoverTarget]);
+    if (!hoverTarget && !relationAgentId) return undefined;
+    return attachPopoverEscape(window, () => {
+      setRelationAgentId(null);
+      dismissGraphPopover(window, hoverTimerRef, () => setHoverTarget(null));
+    });
+  }, [hoverTarget, relationAgentId]);
 
   useEffect(() => {
     if (shouldInitializeGraphView({ hasGroups: layout.groups.length > 0, measuredViewport: viewport.measured, loaded: loadedRef.current === GRAPH_VIEW_VERSION })) {
@@ -232,10 +236,24 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     left: position.x - size.width / 2, right: position.x + size.width / 2,
     top: position.y - size.height / 2, bottom: position.y + size.height / 2,
   }, motionViewport)) || undefined;
+  useEffect(() => {
+    if (relationAgentId && !geometryGroups.some(({ agent }) => agent?.id === relationAgentId)) setRelationAgentId(null);
+  }, [geometryGroups, relationAgentId]);
   const activeCount = useMemo(() => handoffs.filter((item) => ['starting', 'running'].includes(item.execution?.status)).length, [handoffs]);
   const rootPosition = renderView.positions.root;
   const rootSize = graphNodeSize('root', groups);
-  const inspecting = Boolean(hoverTarget);
+  const relation = useMemo(() => {
+    const group = relationAgentId && geometryGroups.find(({ agent }) => agent?.id === relationAgentId);
+    if (!group) return null;
+    const node = agentNodeId(group.agent);
+    const parent = group.agent.managerId ? agentNodeId({ id: group.agent.managerId }) : 'root';
+    const upstream = edges.find((edge) => edge.from === parent && edge.to === node && !edge.kind);
+    const nodes = new Set([node, ...group.cards.map(({ card }) => cardNodeId(card))]);
+    if (upstream) nodes.add(upstream.from);
+    const edgeIds = new Set(edges.filter((edge) => edge === upstream || (edge.from === node && edge.kind)).map((edge) => edge.id));
+    return { node, nodes, edgeIds };
+  }, [relationAgentId, geometryGroups, edges]);
+  const nodeRelationClass = (id) => !relation ? '' : relation.node === id ? 'is-relation-selected' : relation.nodes.has(id) ? 'is-relation-linked' : 'is-relation-muted';
 
   const anchorAtCenter = () => ({ x: viewport.width / 2, y: viewport.height / 2 });
   const zoom = (factor) => { clearHover(); commitView(zoomGraphView(viewRef.current, factor, anchorAtCenter())); };
@@ -247,6 +265,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     if (event.button !== 0) return;
     if (event.target.closest?.('[data-graph-node]') || event.target.closest?.('[data-graph-tool]')) return;
     clearHover();
+    setRelationAgentId(null);
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     panRef.current = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, base: viewRef.current, moved: false };
@@ -386,14 +405,14 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
         setViewport((current) => ({ ...current, scrollLeft, scrollTop }));
       }}
     >
-      <div className={`graph-world ${isPanning || draggingNodeId ? 'is-moving' : ''} ${inspecting ? 'has-inspected' : ''}`} data-large-graph={largeGraph ? true : undefined} data-node-dragging={draggingNodeId ? true : undefined} style={{ transform: `translate(${renderView.offset.x}px, ${renderView.offset.y}px) scale(${renderView.scale})`, '--graph-scale': renderView.scale, width: layout.width, height: layout.height }}>
+      <div className={`graph-world ${isPanning || draggingNodeId ? 'is-moving' : ''} ${relation ? 'has-relation-focus' : ''}`} data-large-graph={largeGraph ? true : undefined} data-node-dragging={draggingNodeId ? true : undefined} style={{ transform: `translate(${renderView.offset.x}px, ${renderView.offset.y}px) scale(${renderView.scale})`, '--graph-scale': renderView.scale, width: layout.width, height: layout.height }}>
         <svg className="graph-edges" width={layout.width} height={layout.height} aria-hidden="true">
           <defs><marker id="graph-edge-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 z" fill="#a8d7dc" /></marker></defs>
-          {edges.map((edge) => <GraphEdge key={edge.id} edge={edge} state={readEdgeState(edge)}
+          {edges.map((edge) => <GraphEdge key={edge.id} edge={edge} state={readEdgeState(edge)} relation={relation ? (relation.edgeIds.has(edge.id) ? "linked" : "muted") : null}
             animated={Boolean(visible && edge.motionCycle && !reducedMotion && graphMotionIntersects(edge.motionBounds, motionViewport))} />)}
         </svg>
 
-        <article className={`graph-node graph-root-node ${hoverTarget?.nodeId === 'root' ? 'is-inspected' : inspecting ? 'is-dimmed' : ''}`} data-graph-node data-graph-node-id="root" data-graph-node-type="root" data-graph-motion-outside={nodeMotionOutside(rootPosition, rootSize)} tabIndex={0} {...hoverProps({ type: 'root', id: 'root', nodeId: 'root' })} style={nodeStyle(rootPosition, rootSize)}>
+        <article className={`graph-node graph-root-node ${hoverTarget?.nodeId === 'root' ? 'is-inspected' : ''} ${nodeRelationClass('root')}`} data-graph-node data-graph-node-id="root" data-graph-node-type="root" data-graph-motion-outside={nodeMotionOutside(rootPosition, rootSize)} tabIndex={0} {...hoverProps({ type: 'root', id: 'root', nodeId: 'root' })} style={nodeStyle(rootPosition, rootSize)}>
           <span className="graph-root-orb" aria-hidden="true">⌘</span>
           <div><small>组织总览</small>{editingRootName ? <form className="graph-root-name-form" onSubmit={(event) => {
             event.preventDefault();
@@ -426,7 +445,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
               : card.projectName !== card.title ? card.projectName : null;
             const status = handoff?.execution?.status ?? null;
             const state = status === 'starting' || status === 'running' ? 'active' : status === 'failed' || status === 'interrupted' ? 'warning' : 'idle';
-            return <article key={nodeId} className={`graph-node graph-business-node is-${state} ${!group.agent ? 'is-unassigned-card' : ''} ${selectedId === card.id ? 'is-selected' : ''} ${inspecting && hoverTarget?.nodeId !== nodeId && selectedId !== card.id ? 'is-dimmed' : ''} ${hoverTarget?.nodeId === nodeId ? 'is-inspected' : ''} ${draggingNodeId === nodeId ? 'is-dragging' : ''}`} data-graph-node data-graph-node-id={nodeId} data-graph-node-type="card" data-graph-motion-outside={nodeMotionOutside(cardPosition, cardSize)} tabIndex={-1} {...hoverProps({ type: 'card', id: card.id, nodeId })} style={{ ...nodeStyle(cardPosition, cardSize, batchOrigin), '--node-accent': accent, '--node-state': state }}>
+            return <article key={nodeId} className={`graph-node graph-business-node is-${state} ${!group.agent ? 'is-unassigned-card' : ''} ${selectedId === card.id ? 'is-selected' : ''} ${nodeRelationClass(nodeId)} ${hoverTarget?.nodeId === nodeId ? 'is-inspected' : ''} ${draggingNodeId === nodeId ? 'is-dragging' : ''}`} data-graph-node data-graph-node-id={nodeId} data-graph-node-type="card" data-graph-motion-outside={nodeMotionOutside(cardPosition, cardSize)} tabIndex={-1} {...hoverProps({ type: 'card', id: card.id, nodeId })} style={{ ...nodeStyle(cardPosition, cardSize, batchOrigin), '--node-accent': accent, '--node-state': state }}>
               <NodeGlow size={cardSize} state={state} />
               <button type="button" className="graph-card-select" disabled={busy} aria-pressed={selectedId === card.id} onClick={() => onSelectCard(card)}>
                 <GraphCardContent title={card.title} projectName={projectName} summary={card.description?.trim()}
@@ -437,13 +456,16 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
             </article>;
           };
           return <React.Fragment key={groupNodeId}>
-            {group.agent && <article className={`graph-node graph-agent-node ${isCoordinator ? 'is-coordinator' : group.agent.managerId ? 'is-branch' : 'is-top-level'} ${hoverTarget?.nodeId === groupNodeId ? 'is-inspected' : inspecting ? 'is-dimmed' : ''} ${draggingNodeId === groupNodeId ? 'is-dragging' : ''}`} data-graph-node data-graph-node-id={groupNodeId} data-graph-node-type="agent" data-graph-motion-outside={nodeMotionOutside(position, nodeSize)} {...hoverProps({ type: 'agent', id: group.agent.id, nodeId: groupNodeId })} style={{ ...nodeStyle(position, nodeSize), '--node-accent': accent }}>
+            {group.agent && <article className={`graph-node graph-agent-node ${isCoordinator ? 'is-coordinator' : group.agent.managerId ? 'is-branch' : 'is-top-level'} ${hoverTarget?.nodeId === groupNodeId ? 'is-inspected' : ''} ${nodeRelationClass(groupNodeId)} ${draggingNodeId === groupNodeId ? 'is-dragging' : ''}`} data-graph-node data-graph-node-id={groupNodeId} data-graph-node-type="agent" data-graph-motion-outside={nodeMotionOutside(position, nodeSize)} {...hoverProps({ type: 'agent', id: group.agent.id, nodeId: groupNodeId })} style={{ ...nodeStyle(position, nodeSize), '--node-accent': accent }}>
               <NodeGlow size={nodeSize} isCoordinator={isCoordinator} />
               <button type="button" className="graph-agent-select" title="设置 Agent 名称、职责与直属上级" disabled={busy} aria-label={`编辑 ${name} 的名称、职责和直属上级`} onPointerDown={(event) => { if (event.button === 0) clearHover(); }} onClick={() => onEditAgent?.(group.agent)}>
                 <span className="graph-agent-mark" aria-hidden="true">{isCoordinator ? '◉' : group.agent.managerId ? '↳' : '⌘'}</span>
                 <span className="graph-agent-copy"><strong>{name}</strong><small>{group.agent.roleLabel || group.agent.description || '暂未填写职责说明'}</small></span>
                 <span className="graph-agent-count">{isCoordinator ? `${directReports} 个直属 Agent · 分支${branchCardCount} 张业务卡` : `${group.cards.length} 张业务卡`}</span>
               </button>
+              <button type="button" className="graph-relation-toggle" disabled={busy} aria-pressed={relation?.node === groupNodeId}
+                aria-label={`高亮 ${name} 的关系`} title="高亮直属上级与负责的业务卡片（Esc 清除）"
+                onClick={() => { clearHover(); setRelationAgentId((current) => current === group.agent.id ? null : group.agent.id); }}>关系</button>
               {dragHandle(groupNodeId, branchNodeIds, `${name}及其业务卡片`)}
             </article>}
             {batches
@@ -566,8 +588,8 @@ const GraphCardContent = React.memo(function GraphCardContent({ title, projectNa
   </>;
 });
 
-const GraphEdge = React.memo(function GraphEdge({ edge, state, animated }) {
-  return <g className={`graph-edge-group is-${state}${edge.kind ? ` is-${edge.kind}` : ''}`}>
+const GraphEdge = React.memo(function GraphEdge({ edge, state, animated, relation }) {
+  return <g className={`graph-edge-group is-${state}${edge.kind ? ` is-${edge.kind}` : ''}${relation ? ` is-relation-${relation}` : ''}`}>
     <path d={edge.path} stroke={edge.color} markerEnd={edge.kind ? undefined : 'url(#graph-edge-arrow)'} className="graph-edge-base" />
     {animated && [false, true].map((reverse) => {
       const begin = edge.motionBegin - (reverse ? edge.motionCycle / 2 : 0);

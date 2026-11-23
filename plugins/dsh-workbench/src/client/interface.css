@@ -706,3 +706,22 @@
 .workbench .graph-quick-inspect .graph-popover-scope { margin-block: 6px 0; color: #b4c7d9; }
 .workbench .graph-quick-inspect .graph-popover-action { margin: 2px 0 4px; }
 .workbench .graph-quick-inspect .graph-popover-section { margin-top: 8px; padding-top: 7px; }
+
+/* Explicit relationship focus leaves all graph content operable. */
+.workbench .graph-relation-toggle {
+  position: absolute; z-index: 4; inset: auto 9px 9px auto;
+  min-width: 42px; min-height: 34px; padding: 2px 5px;
+  border: 1px solid #536a7c; border-radius: 7px; color: #d3e4ec;
+  background: #101d28; font-size: 13px; cursor: pointer;
+}
+.workbench .graph-relation-toggle:hover:not(:disabled),
+.workbench .graph-relation-toggle[aria-pressed="true"] { border-color: #86d4c9; color: #e3fff8; background: #25434a; }
+.workbench .graph-agent-node .graph-agent-count { padding-inline-end: 45px; }
+.workbench .graph-world .graph-node.is-relation-muted:not(:hover):not(:focus-within) { opacity: .82; }
+.workbench .graph-world .graph-node.is-relation-linked { outline: 1px solid #86d4c9; }
+.workbench .graph-world .graph-node.is-relation-selected { outline: 2px solid #a3e8e0; }
+.workbench .graph-world .graph-edge-group.is-relation-muted { opacity: .35; }
+.workbench .graph-world .graph-edge-group.is-relation-linked { opacity: 1; }
+.workbench .graph-world .graph-edge-group.is-relation-linked .graph-edge-base { stroke: #86d4c9; stroke-opacity: .95; stroke-width: 2.5; }
+.workbench .graph-agent-node:not(:hover):not(:focus-within):not(.is-relation-selected) .graph-relation-toggle { opacity: 0; pointer-events: none; }
+.workbench .graph-relation-toggle:focus-visible { outline: 2px solid #a3e8e0; outline-offset: 2px; }
