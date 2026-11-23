@@ -506,7 +506,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(paneSizes.nestedVerticalScroll).toBe(false);
     expect(paneSizes.height).toBeGreaterThan(paneSizes.viewportHeight);
     await narrowDetail.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-    await expectFocusInView(compactPage.getByRole('button', { name: /^查看待终验任务：/ }));
+    await expectFocusInView(compactPage.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }));
     await compactPage.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
     const narrowGoal = compactPage.getByRole('textbox', { name: '交办目标' });
     await expectFocusInView(narrowGoal);
@@ -735,7 +735,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const multiple = await openTodo('multiple', 390);
     const waiting = multiple.getByRole('region', { name: '任务筛选结果' });
     await waiting.getByText('2 个步骤待终验', { exact: true }).waitFor();
-    await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).click();
+    await waiting.getByRole('button', { name: '查看终验：核对另一份成果：合成交付任务', exact: true }).click();
     await multiple.locator('#workflow-delivery-acceptance-other-step[open] summary:focus').waitFor();
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
     const otherAcceptance = multiple.locator('#workflow-delivery-acceptance-other-step');
@@ -745,7 +745,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     // real return path before selecting a different task from the queue.
     expect(await waiting.isVisible()).toBe(false);
     await multiple.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-    await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).waitFor();
+    await waiting.getByRole('button', { name: '查看终验：核对另一份成果：合成交付任务', exact: true }).waitFor();
     const firstDecision = multiple.getByRole('region', { name: '需要你决定' }).locator('article').filter({ hasText: '核对交付' });
     await firstDecision.getByRole('button', { name: /^查看待终验任务：/ }).click();
     await multiple.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
@@ -753,7 +753,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step').getByLabel('交付小结（可选）').inputValue()).toBe('');
     expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 2, writes: 0 });
     await multiple.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-    await waiting.getByRole('button', { name: '查看终验：核对另一份成果', exact: true }).click();
+    await waiting.getByRole('button', { name: '查看终验：核对另一份成果：合成交付任务', exact: true }).click();
     await otherAcceptance.locator('summary:focus').waitFor();
     expect(await otherAcceptance.getByLabel('交付小结（可选）').inputValue()).toBe('仅另一份成果的本页草稿');
     expect(await multiple.evaluate(() => window.deliveryWrites())).toBe(0);

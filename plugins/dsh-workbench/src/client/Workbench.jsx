@@ -2493,7 +2493,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       从{workspace.cards.length ? '「新建业务卡片」' : '「创建第一张业务卡片」'}记录要做的事，再交给 Agent。
       {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>可选：绑定或新建协作档案</button>}
     </p>}
-    {(error || message) && <div className={`notice ${error ? 'notice-error' : 'notice-success'}`} role="status">{error || message}</div>}
+    <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>

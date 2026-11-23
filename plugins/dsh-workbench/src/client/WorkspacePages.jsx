@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentManagement } from './AgentManagement.jsx';
 import { AgentLocalTextModel } from './AgentLocalTextModel.jsx';
@@ -1831,7 +1831,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
     {handoffs.length > 0 && <>
     <div className="todo-status-summary" role="group" aria-label="任务状态与常用筛选">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
-      {[{ id: 'followUp', label: '需要你处理', count: followUpCount }, { id: 'failed', label: '失败', count: failedCount }, { id: 'queued', label: '系统排队', count: queuedCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
+      {[{ id: 'followUp', label: '需要你处理', count: followUpCount }, { id: 'failed', label: '失败', count: failedCount }, { id: 'queued', label: '系统排队', count: queuedCount }, { id: 'all', label: '全部任务', count: handoffs.length }].map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-label={`${item.label}，${item.count} 条任务`} aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
     </nav>
 
       <div className="todo-status-summary-item is-active"><strong>{activeCount}</strong><span>正在执行</span></div>
@@ -1935,9 +1935,10 @@ function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate
 }
 
 function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId }) {
+  const listId = useId();
   const cardById = new Map(cards.map((card) => [card.id, card]));
   if (!items.length) return <p className="empty">{emptyText}</p>;
-  return <div className="workspace-task-list">{items.map((item) => {
+  return <div className="workspace-task-list">{items.map((item, index) => {
     const card = cardById.get(item.cardId);
     const result = item.execution?.status === 'completed' ? item.execution.result || null : null;
     const failure = failedExecutionDetails(item);
@@ -1945,26 +1946,31 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const nextAction = activity?.nextAction;
     const target = nextAction && handoffById?.get(nextAction.handoffId);
     const canOpenAction = todoActionMatchesTask(nextAction, target) && (!nextAction.deliveries || Boolean(card));
+    const titleId = `${listId}-${index}-title`;
+    const statusId = `${listId}-${index}-status`;
+    const nextId = `${listId}-${index}-next`;
+    const descriptionId = activity?.next ? `${statusId} ${nextId}` : statusId;
     const viewTask = <button className="button" disabled={busy} type="button" onClick={() => {
       if (result && activityById) onView(item, { openDeliverables: true });
       else onView(item);
-    }} aria-label={`${result ? '查看结果' : '查看任务'}：${item.goal}`}>{result ? '查看结果' : '查看任务'}</button>;
-    return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined} aria-current={item.id === activeTaskId ? "true" : undefined}>
-      <div className="workspace-task-copy"><div className="workspace-task-title"><b>{item.goal}</b><span className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{card?.title ?? item.snapshot?.card?.title ?? '卡片已不存在'}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
+    }} aria-label={`${result ? '查看结果' : '查看任务'}：${item.goal}`} aria-describedby={descriptionId}>{result ? '查看结果' : '查看任务'}</button>;
+    return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined}
+      aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
+      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{item.goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{card?.title ?? item.snapshot?.card?.title ?? '卡片已不存在'}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
         {result?.summary && <small>结果：{result.summary}</small>}
         {failure && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
         {activity?.reason && <small>{item.execution?.status === 'queued_paused' && activity.reason === 'RATE_LIMIT' ? '请求频率超限，队列暂停。打开任务核对后续操作。' : activity.reason}</small>}
         {activity?.responsible && <small>接下来由 {activity.responsible} 处理</small>}
-        {activity?.next && <small>下一步 · {activity.next}</small>}
+        {activity?.next && <small id={nextId}>下一步 · {activity.next}</small>}
         {nextAction && !canOpenAction && <small>关联任务或来源记录待核对。</small>}
         <small>{activity ? `最近记录 ${formatDate(activity.recentAt)} · ${activity.location}` : `任务时间 ${formatDate(overviewTaskTime(item))}`}</small>
       </div>
       {canOpenAction ? <div className="button-row">
-        {nextAction.deliveries ? nextAction.deliveries.map(({ stepId, stepTitle, attempt }) =>
-          <button key={stepId} className="button" disabled={busy} type="button"
-            onClick={() => onView(target, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt } })}>
-            {nextAction.deliveries.length === 1 ? nextAction.label : `查看终验：${stepTitle}`}
-          </button>) : <button className="button" disabled={busy} type="button"
+        {nextAction.deliveries ? nextAction.deliveries.map(({ stepId, stepTitle, attempt }) => {
+          const label = nextAction.deliveries.length === 1 ? nextAction.label : `查看终验：${stepTitle}`;
+          return <button key={stepId} className="button" disabled={busy} type="button" aria-label={`${label}：${item.goal}`} aria-describedby={descriptionId}
+            onClick={() => onView(target, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt } })}>{label}</button>;
+        }) : <button className="button" disabled={busy} type="button" aria-label={`${nextAction.label}：${item.goal}`} aria-describedby={descriptionId}
           onClick={() => onView(target, { preserveSameCardDraft: true })}>{nextAction.label}</button>}
         {result && viewTask}
       </div> : viewTask}

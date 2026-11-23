@@ -132,8 +132,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await recovery.keyboard.press('Enter');
       await waitForFocus(await title.elementHandle());
       await title.fill('保存后的首张合成卡片');
+      const feedback = await recovery.locator('.workbench-feedback[role="status"]').elementHandle({ timeout: 1500 });
+      expect(await feedback.textContent()).toBe('');
       await editor.getByRole('button', { name: '保存卡片' }).press('Enter');
       await recovery.getByRole('status').getByText('卡片已保存').waitFor();
+      expect(await feedback.textContent()).toBe('卡片已保存');
       await waitForFocus(await editor.getByRole('heading', { name: '保存后的首张合成卡片' }).elementHandle());
       await recovery.keyboard.press('Tab');
       await waitForFocus(await editor.getByRole('button', { name: '关闭详情' }).elementHandle());
@@ -277,7 +280,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await todo.waitForFunction(() => window.todoReads.overview.includes('fixture-overview'));
     expect(await todo.evaluate(() => window.todoReads.fullRefresh)).toEqual([]);
     await todo.evaluate(() => { window.returnOnlySummary = true; });
-    const open = taskList.getByRole('button', { name: '核对原会话' });
+    const open = taskList.getByRole('button', { name: '核对原会话：合成交办', exact: true });
+    expect(await open.getAttribute('aria-describedby')).toBeTruthy();
     await open.click();
     await todo.getByText('当前任务详情不可用。', { exact: true }).waitFor();
     expect(await todo.evaluate(() => window.reads.full)).toBe(0);
@@ -296,6 +300,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await todo.evaluate(() => window.todoReads.detail)).toEqual(['task', 'task']);
     expect(await todo.evaluate(() => window.reads.full)).toBe(2);
     await todo.getByRole('button', { name: '返回待办', exact: true }).click();
+    const searchResult = await todo.getByRole('status').filter({ hasText: '匹配 1 条任务' }).elementHandle();
+    await search.fill('合成不存在的任务');
+    await todo.getByRole('status').filter({ hasText: '匹配 0 条任务' }).waitFor();
+    expect(await searchResult.textContent()).toBe('匹配 0 条任务');
+    await todo.getByRole('button', { name: '清除搜索', exact: true }).press('Enter');
+    await todo.waitForFunction(element => element === document.activeElement, await search.elementHandle());
+    await search.fill('合成 Agent');
     const count = await todo.evaluate(() => window.todoReads.overview.length);
     await todo.waitForFunction(previous => window.todoReads.overview.length > previous, count);
     expect(await todo.evaluate(() => window.todoReads.overview.at(-1))).toBeNull();
@@ -322,8 +333,18 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await rows.count()).toBe(50);
     await large.getByText('匹配 121 条任务', { exact: true }).waitFor();
     await results.getByRole('button', { name: '加载更多中断待跟进任务，剩余 71 条', exact: true }).press('Enter');
-    await large.waitForFunction(() => document.activeElement?.textContent.includes('合成分页任务 050'));
+    await large.waitForFunction(() => {
+      const row = document.activeElement;
+      return document.getElementById(row?.getAttribute('aria-labelledby'))?.textContent === '合成分页任务 050';
+    });
     expect(await rows.count()).toBe(100);
+    const firstAction = results.getByRole('button', { name: '核对原会话：合成分页任务 001', exact: true });
+    const secondAction = results.getByRole('button', { name: '核对原会话：合成分页任务 002', exact: true });
+    await firstAction.waitFor();
+    await secondAction.waitFor();
+    expect(await secondAction.evaluate(button => button.getAttribute('aria-describedby').split(' ')
+      .map(id => document.getElementById(id)?.textContent).join(' ')))
+      .toContain('中断，结果待核对 下一步 · 核对原会话和已保存结果');
     const searchLarge = large.getByRole('searchbox', { name: '搜索任务' });
     await searchLarge.fill('合成分页任务 120');
     await results.getByText('合成分页任务 120', { exact: true }).waitFor();
