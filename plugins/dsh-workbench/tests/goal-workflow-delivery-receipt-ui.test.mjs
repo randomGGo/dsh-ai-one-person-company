@@ -462,7 +462,11 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await page.evaluate(() => window.fixture.reads)).toBe(1);
     const historyTitle = page.getByText('派发与返工历史（3 次）', { exact: true });
     await historyTitle.click();
-    const first = historyTitle.locator('..').locator('ol > li').first();
+    const history = historyTitle.locator('..');
+    const selector = history.getByLabel('查看执行尝试（只读）');
+    expect(await selector.inputValue()).toBe('');
+    await selector.selectOption('1');
+    const first = history.locator(':scope > .workflow-attempt-entry');
     const reviews = first.getByText(/^此前复核：/u);
     await reviews.nth(0).click();
     await reviews.nth(0).locator('..').getByText('第 1 轮真实运行记录', { exact: true }).click();

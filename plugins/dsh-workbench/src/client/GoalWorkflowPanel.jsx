@@ -57,7 +57,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   const renderAttempt = (attempt, index, Entry = 'li') => {
     if (!attempt) return <Entry key={index}>此条记录暂不可核对。</Entry>;
     const priorChild = handoffs.find((item) => item.id === attempt.childHandoffId);
-    return <Entry key={attempt.attempt ?? index}>
+    return <Entry key={attempt.attempt ?? index} className="workflow-attempt-entry">
       {Number.isSafeInteger(attempt.attempt) && attempt.attempt > 0 ? `第 ${attempt.attempt} 次` : '尝试编号待核对'} · {statusText(attempt.status)}
       {attempt.childHandoffId && <p>子任务：{priorChild ? <><span>{priorChild.goal} · {executionStatusText(priorChild.execution?.status)}</span> <button className="button" type="button" onClick={() => onViewHandoff(priorChild, { preserveSameCardDraft: true })}>查看子任务详情</button></> : attempt.childHandoffId}</p>}
       {attempt.result?.summary && <p>交付：{attempt.result.summary}</p>}
