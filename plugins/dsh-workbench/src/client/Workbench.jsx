@@ -13,6 +13,7 @@ import { AiWorkspacePage, AgentSettingsPage, DailyReport, ExecutionPermissionPan
 import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSessionChoiceBinding } from './NativeSessionPanels.jsx';
 import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
 import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
+import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentManagementDraftDirty } from './agent-management.mjs';
 import { canInspectTaskContinuation, DEV_ACCEPTANCE_TAB, readOverviewView, saveOverviewView, todoBadgeCount, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
@@ -2447,6 +2448,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCard.responsibleAgentId ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button></div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)?.name ?? '未分配'}</b></p></div>
+          {activeTab === 'overview' && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
+            describeExecution={executionStatus} onOpen={(handoff) => viewOverviewHandoff(handoff, { preserveSameCardDraft: true })} busy={busy} />}
           {selectedCard.description?.trim() && <details className="card-detail-fold card-description"><summary>资料说明 / 指标口径</summary><p className="detail-description">{selectedCard.description}</p></details>}
           {(preview || workspace.archiveWorkspaceCapability === true) && typeof adapter.listArchiveCardSources === 'function' && <details className="card-detail-fold card-archive-sources" aria-label="档案来源">
             <summary>档案来源 <span className="muted">{selectedArchiveSources.sources.length} 项</span></summary>
