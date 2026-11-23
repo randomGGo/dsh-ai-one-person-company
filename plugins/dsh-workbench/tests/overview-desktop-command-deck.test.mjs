@@ -7,6 +7,19 @@ import { expect, it } from 'vitest';
 const client = new URL('../src/client/', import.meta.url);
 const css = ['workbench.css', 'interface.css'].map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
 
+async function centered(page, selector, limit = 1216) {
+  const panel = page.locator(selector);
+  await panel.waitFor();
+  const area = await panel.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const parent = el.closest('.workbench-grid').getBoundingClientRect();
+    return { left: box.left - parent.left, right: parent.right - box.right, width: box.width };
+  });
+  expect(Math.abs(area.left - area.right), selector).toBeLessThanOrEqual(2);
+  expect(area.left, selector).toBeGreaterThanOrEqual(0);
+  expect(area.width, selector).toBeLessThanOrEqual(limit);
+}
+
 it('keeps the dense overview wide, preserves keyboard focus across views and retains five dedicated camera actions', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
@@ -64,6 +77,9 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
           client: [el.clientWidth,el.clientHeight],scroll:[el.scrollLeft,el.scrollTop],zoom:el.querySelector('.graph-world').style.transform}));
       })).toEqual([]);
       await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+      for (const selector of ['.overview-command-header', '.overview-view:not([hidden])', '.overview-command-support']) {
+        await centered(page, selector);
+      }
       const arrowDeltas = await page.locator('.workspace-card-main').evaluateAll(nodes => nodes.map(el =>
         Math.abs(el.querySelector('.workspace-card-open-label').getBoundingClientRect().top - el.getBoundingClientRect().top)));
       expect(arrowDeltas.length).toBeGreaterThan(0);
@@ -78,6 +94,9 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       expect(graphSpacing[1]).toBeGreaterThanOrEqual(8);
       const projectTab = tabs.getByRole('button', { name: '项目总览', exact: true });
       await projectTab.press('Enter');
+      for (const selector of ['.overview-command-header', '.overview-view:not([hidden])', '.overview-command-support']) {
+        await centered(page, selector);
+      }
       const aligned = await page.locator('.overview-project-list').evaluate(el => {
         const x = el.getBoundingClientRect().left;
         return ['.overview-card-heading', '.overview-project-scroll'].map(sel => el.querySelector(sel).getBoundingClientRect().left - x);
@@ -258,3 +277,71 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     }
   } finally { await browser.close(); }
 }, 30000);
+
+it('exposes the one card delete action without a menu and keeps cancellation non-mutating', async () => {
+  const bundle = (await build({ stdin: { contents: `
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { Workbench } from './Workbench.jsx';
+    import { createFixtureAdapter } from '../preview/fixture.mjs';
+    const adapter = createFixtureAdapter();
+    window.deleteWrites = [];
+    if (window.allowFixtureDelete) adapter.deleteCard = async id => {
+      window.deleteWrites.push(id);
+      throw new Error('Delete writes forbidden in this test');
+    };
+    else delete adapter.deleteCard;
+    createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
+  `, resolveDir: fileURLToPath(client), loader: 'jsx' }, bundle: true, platform: 'browser', format: 'iife',
+    loader: { '.css': 'empty' }, write: false, define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
+  try {
+    for (const { width, allowed } of [{ width: 900, allowed: true }, { width: 1366, allowed: true },
+      { width: 2560, allowed: true }, { width: 2560, allowed: false }]) {
+      const page = await browser.newPage({ viewport: { width, height: 620 }, serviceWorkers: 'block' });
+      page.setDefaultTimeout(4500);
+      await page.route('**/*', route => route.abort());
+      await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
+      await page.evaluate(allowed => { window.allowFixtureDelete = allowed; }, allowed);
+      await page.addStyleTag({ content: css });
+      await page.addScriptTag({ content: bundle });
+      await page.getByRole('button', { name: '卡片列表', exact: true }).click();
+      await page.locator('.workspace-card-main').first().click();
+      const detail = page.getByRole('complementary', { name: '业务卡片详情' });
+      const deleteButton = detail.getByRole('button', { name: '删除卡片', exact: true });
+      await detail.waitFor();
+      expect(await detail.getByText('更多操作', { exact: true }).count()).toBe(0);
+      if (allowed) {
+        expect(await deleteButton.count()).toBe(1);
+        expect(await deleteButton.evaluate(el => {
+          const action = el.getBoundingClientRect();
+          const panel = el.closest('aside').getBoundingClientRect();
+          const edit = el.previousElementSibling.getBoundingClientRect();
+          return !el.closest('details') && action.x >= panel.x && action.right <= panel.right
+            && action.y >= 0 && action.bottom <= innerHeight
+            && (action.x >= edit.right || action.y >= edit.bottom);
+        })).toBe(true);
+        const prompt = page.waitForEvent('dialog').then(async dialog => {
+          expect(dialog.type()).toBe('confirm');
+          expect(dialog.message()).toContain('已保存任务快照与列表保留');
+          await dialog.dismiss();
+        });
+        await deleteButton.press('Enter');
+        await prompt;
+        expect(await detail.isVisible()).toBe(true);
+      } else expect(await deleteButton.count()).toBe(0);
+      expect(await page.evaluate(() => window.deleteWrites)).toEqual([]);
+      await detail.getByRole('button', { name: '关闭详情', exact: true }).click();
+      const nav = page.getByRole('navigation', { name: '工作台主导航' });
+      for (const [label, selector] of [[/待办/, '.todo-page'], [/Agent 设置/, '.agent-settings-page'], [/工作台设置/, '.desktop-settings']]) {
+        await nav.getByRole('button', { name: label }).click();
+        await centered(page, selector);
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}, 30_000);

@@ -9,7 +9,7 @@ export const todoSplitLayout = `
 }
 .workbench.command-workbench > .workbench-grid.todo-task-deck:not(.todo-task-route) {
   grid-template-columns: minmax(0, min(100%, 76rem));
-  justify-content: start;
+  justify-content: center;
 }
 .workbench.command-workbench .workbench-grid.todo-task-deck > .todo-page {
   grid-area: 1 / 1;

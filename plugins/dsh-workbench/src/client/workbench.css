@@ -928,10 +928,6 @@
 .workbench .card-description[open] .detail-description { margin: 0 0 12px; }
 .workbench .card-more-metrics[open] .metric-list { padding-bottom: 10px; }
 .workbench .card-archive-sources > ul, .workbench .card-links > ul { margin-top: 0; }
-.workbench .card-danger-fold > summary { min-height: 38px; }
-.workbench .card-danger-fold[open] { border-color: #624141; background: #21191c; }
-.workbench .card-danger-fold[open] > summary { color: #d7a8a1; }
-.workbench .card-danger-fold > .button { margin: 0 0 10px; border-color: #80504c; color: #f0c3ba; background: #382321; }
 .workbench .card-detail-fold .button, .workbench .card-link-add select { min-height: 40px; }
 @media (max-width: 560px) {
   .workbench .card-archive-sources li { align-items: flex-start; }

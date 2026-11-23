@@ -15,7 +15,7 @@ export const overviewDesktopLayout = `
 /* Browse layouts share a readable work-area width; the relation canvas stays full width. */
 .workbench .overview-content.overview-command-deck:not([hidden])[data-overview-view]:not([data-overview-view="graph"]) {
   grid-template-columns: minmax(0, min(100%, 76rem));
-  justify-content: start;
+  justify-content: center;
 }
 .workbench .overview-command-header {
   display: flex;

@@ -193,6 +193,8 @@
 .workbench .detail-panel.wb-ui-surface .detail-facts b { color: #e0edf5; font-size: 13px; line-height: 1.5; }
 .workbench .detail-panel.wb-ui-surface .detail-description { color: #b8cddc; font-size: 13px; line-height: 1.6; }
 .workbench .detail-panel.wb-ui-surface .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.workbench .detail-panel.wb-ui-surface .detail-actions .card-delete-action { color: #f0b4ad; border-color: #664947; background: transparent; }
+.workbench .detail-panel.wb-ui-surface .detail-actions .card-delete-action:hover:not(:disabled) { border-color: #c27d75; background: #342427; }
 .workbench .detail-panel.wb-ui-surface :is(.editor-fold, .card-detail-fold, .handoff-row) { border-color: #304b60; border-radius: 9px; background: #132633; }
 .workbench .detail-panel.wb-ui-surface :is(.editor-fold, .card-detail-fold) > summary { min-height: 44px; padding: 12px 14px; color: #d5e6ef; font-size: 13px; line-height: 20px; }
 .workbench .wb-ui-surface .context-help { margin: 10px 0; color: #a4bac9; font-size: 12px; }
@@ -976,4 +978,11 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-.workbench.command-workbench .workbench-grid:not(.has-detail) > .desktop-settings { max-inline-size: 76rem; }
+.workbench.command-workbench .workbench-grid:not(.has-detail) > :is(.agent-settings-page, .desktop-settings) {
+  max-inline-size: 76rem;
+  justify-self: center;
+}
+.workbench.command-workbench .workbench-grid:not(.has-detail) > .agent-settings-page {
+  /* Keep the roster measure and page title on one axis. */
+  max-inline-size: calc(1120px + var(--wb-space-panel) + var(--wb-space-panel) + 2px);
+}
