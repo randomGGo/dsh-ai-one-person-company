@@ -80,7 +80,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await todo.press('Enter');
         expect(await page.getByRole('button', { name: '新建业务卡片', exact: true }).count()).toBe(0);
         expect(await nav.getByRole('button').count()).toBe(4);
-        await page.locator('.todo-filter select').selectOption('failed');
+        await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^失败/ }).click();
         await row.waitFor();
         expect(await page.locator('.todo-task-deck > .detail-panel, .todo-task-deck > .todo-task-empty-pane').count()).toBe(0);
         for (const width of [2048, 2560, 3840]) {
@@ -121,8 +121,8 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(await goal.isVisible()).toBe(false);
         await page.setViewportSize({ width: 1366, height: 768 });
         await page.evaluate(() => { document.documentElement.style.zoom = 1; });
-        const filter = page.locator('.todo-filter select');
-        await filter.selectOption('failed');
+        const filter = page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^失败/ });
+        await filter.press('Enter');
         const origin = page.locator('#todo-task-results .workspace-task-row').last().getByRole('button').first();
         await origin.focus();
         const start = await rect(origin);
@@ -154,14 +154,14 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const scrollBefore = await queue.evaluate(el => el.scrollTop);
         await previous.press('Enter');
         await expect.poll(() => previous.locator('..').getAttribute('aria-current')).toBe('true');
-        expect(await filter.inputValue()).toBe('failed');
+        expect(await filter.getAttribute('aria-pressed')).toBe('true');
         expect(await queue.evaluate(el => el.scrollTop)).toBe(scrollBefore);
         await origin.press('Enter');
         await expect.poll(() => origin.locator('..').getAttribute('aria-current')).toBe('true');
         await back.press('Enter');
         await expect.poll(() => queue.isVisible()).toBe(true);
         await expect.poll(() => origin.evaluate(e => document.activeElement === e)).toBe(true);
-        expect(await filter.inputValue()).toBe('failed');
+        expect(await filter.getAttribute('aria-pressed')).toBe('true');
         const end = await rect(origin);
         expect(end.visible).toBe(true);
         expect(Math.abs(end.y - start.y)).toBeLessThan(24);
@@ -188,7 +188,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(await page.getByRole('complementary', { name: '业务卡片详情' }).count()).toBe(0);
         await todo.press('Enter');
         expect(await page.getByRole('complementary', { name: '业务卡片详情' }).count()).toBe(0);
-        expect(await filter.inputValue()).toBe('failed');
+        expect(await filter.getAttribute('aria-pressed')).toBe('true');
         expect(await query.inputValue()).toBe('长标题');
       } finally {
         await page.close();

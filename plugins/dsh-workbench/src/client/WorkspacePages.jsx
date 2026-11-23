@@ -1836,7 +1836,8 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, cards, reviewRequ
         <option value="" disabled>选择其他状态</option>
         <option value="waiting">等待处理（{waitingCount}）</option>
         <option value="recent">最近交办（{recentCount}）</option>
-        {allGroups.map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
+        {allGroups.filter((group) => group.id !== 'failed' && group.id !== 'queued')
+          .map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
       </select></label>
       {handoffs.length > 0 && <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目或成员" /></label>}
     </div>
