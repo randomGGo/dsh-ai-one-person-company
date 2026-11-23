@@ -698,3 +698,11 @@
 @media (max-width: 620px) {
   .workbench.command-workbench { padding-inline: 10px; }
 }
+
+/* Graph inspector supplements the canvas; card names stay on the canvas/list. */
+.workbench .graph-quick-inspect { width: min(330px, calc(100% - 16px)); padding: 12px; }
+.workbench .graph-quick-inspect .graph-popover-head { gap: 8px; }
+.workbench .graph-quick-inspect .graph-popover-description { margin-block: 6px; }
+.workbench .graph-quick-inspect .graph-popover-scope { margin-block: 6px 0; color: #b4c7d9; }
+.workbench .graph-quick-inspect .graph-popover-action { margin: 2px 0 4px; }
+.workbench .graph-quick-inspect .graph-popover-section { margin-top: 8px; padding-top: 7px; }

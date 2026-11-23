@@ -495,40 +495,36 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
   const title = cardEntry?.card.title ?? agent?.name ?? (target.type === 'root' ? rootName : '未分配卡片');
   const manager = agents.find((item) => item.id === agent?.managerId);
   const activeCount = records.filter((item) => ['starting', 'running'].includes(item.execution?.status)).length;
-  const heading = target.type === 'card' ? '业务卡片' : target.type === 'agent' ? 'Agent 配置' : '组织概况';
+  const heading = cardEntry ? '业务卡片' : agent ? 'Agent 概览' : '组织概况';
+  const description = cardEntry?.card.description?.trim() || (agent ? displayAgentDescription(agent)?.trim() : '');
+  const project = cardEntry?.card.projectName?.trim();
+  const cardOwner = cardEntry && (agents.find((item) => item.id === cardEntry.card.responsibleAgentId)?.name ?? '未分配 Agent');
 
-  return <aside ref={ref} className={`graph-popover placement-${style?.placement ?? 'right'}`} style={{ left: style.left, top: style.top }} role="dialog" aria-label={`${title}详情`} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} onFocus={onFocus} onBlur={onBlur}>
-    <div className="graph-popover-head"><div><small>{heading}</small><h3>{title}</h3></div><span>{activeCount} 项执行中</span></div>
+  return <aside ref={ref} className={`graph-popover graph-quick-inspect placement-${style?.placement ?? 'right'}`} style={{ left: style?.left, top: style?.top }} role="dialog" aria-label={`${title}详情`} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} onFocus={onFocus} onBlur={onBlur}>
+    <div className="graph-popover-head"><div><small>{heading}</small><h3>{title}</h3></div>{activeCount > 0 && <span>{activeCount} 项执行中</span>}</div>
     {cardEntry ? <>
-      <p className="graph-popover-meta">{cardEntry.card.projectName || '未归属项目'} · {agents.find((item) => item.id === cardEntry.card.responsibleAgentId)?.name ?? '未分配 Agent'}</p>
-      <p className="graph-popover-description">{cardEntry.card.description || '暂无卡片说明。'}</p>
-      <div className="graph-popover-section"><b>指标记录</b>{cardEntry.card.metrics.length
-        ? cardEntry.card.metrics.map((metric) => <div className="graph-popover-metric" key={metric.id}><strong>{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`}</strong><small>{metric.period || '未标期间'} · {metric.sourceLabel || (metric.source === 'agent' ? 'Agent 回写' : '手动记录')}</small></div>)
-        : <small>暂无指标记录。</small>}</div>
-      <PopoverTasks records={records} executionStatus={executionStatus} formatDate={formatDate} />
+      <p className="graph-popover-meta">{project && project !== title && <>项目：{project} · </>}负责人：{cardOwner}</p>
+      {description && <p className="graph-popover-description">{description}</p>}
       <button className="button button-primary graph-popover-action" type="button" disabled={busy} onClick={() => onSelectCard(cardEntry.card)}>查看详情</button>
+      {cardEntry.card.metrics.length > 0 && <div className="graph-popover-section"><b>指标记录</b>
+        {cardEntry.card.metrics.map((metric) => <div className="graph-popover-metric" key={metric.id}><strong>{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`}</strong><small>{metric.period || '未标期间'} · {metric.sourceLabel || (metric.source === 'agent' ? 'Agent 回写' : '手动记录')}</small></div>)}
+      </div>}
     </> : <>
-      {agent && <><p className="graph-popover-meta">{agent.roleLabel || 'Agent'} · 上级：{manager?.name ?? '组织根节点'} · {agent.status === 'enabled' ? '已启用配置' : '未启用配置'}</p><p className="graph-popover-description">{displayAgentDescription(agent) || '暂无职责说明。'}</p></>}
-      {target.type === 'root' && <p className="graph-popover-meta">{agents.length} 个已配置 Agent · {branchCards.length} 张业务卡 · {records.length} 条已存交办</p>}
-      {target.type === 'agent' && <p className="graph-popover-meta">{branchCards.length} 张分支业务卡 · {records.length} 条已存交办</p>}
-      {target.type === 'root' && <div className="graph-popover-section"><b>Agent 关系</b>{agents.length
-        ? agents.map((item) => <div className="graph-popover-card" key={item.id}><strong>{item.name}</strong><small>上级：{agents.find((parent) => parent.id === item.managerId)?.name ?? '组织根节点'} · {item.roleLabel || '未设置角色说明'}</small></div>)
-        : <small>暂无 Agent 配置。</small>}</div>}
-      <div className="graph-popover-section"><b>业务卡片</b>{branchCards.length
-        ? branchCards.slice(0, 8).map((card) => <div className="graph-popover-card" key={card.id}><strong>{card.title}</strong><small>{card.projectName || '未归属项目'}</small></div>)
-        : <small>暂无关联业务卡片。</small>}</div>
-      <PopoverTasks records={records} executionStatus={executionStatus} formatDate={formatDate} />
+      {agent && <p className="graph-popover-meta">{agent.roleLabel && <>{agent.roleLabel} · </>}上级：{manager?.name ?? '组织根节点'} · {agent.status === 'enabled' ? '已启用配置' : '未启用配置'}</p>}
+      {description && <p className="graph-popover-description">{description}</p>}
+      <p className="graph-popover-meta graph-popover-scope">{target.type === 'root' && `${agents.length} 个已配置 Agent · `}{branchCards.length} 张{agent && branchIds.size > 1 ? '分支' : ''}业务卡</p>
     </>}
+    <PopoverTasks records={records} executionStatus={executionStatus} formatDate={formatDate} />
   </aside>;
 });
 
 function PopoverTasks({ records, executionStatus, formatDate }) {
-  return <div className="graph-popover-section"><b>最近任务 · {records.length} 条</b>{records.length
-    ? records.slice(0, 4).map((item) => {
-      return <div className="graph-popover-task" key={item.id}>
-        <small>{executionStatus(item.execution?.status, item)} · {formatDate(overviewTaskTime(item))}</small>
-      </div>;
-    }) : <small>暂无交办记录。</small>}</div>;
+  if (!records.length) return null;
+  return <div className="graph-popover-section"><b>最近交办 · 共 {records.length} 条</b>
+    {records.slice(0, 4).map((item) => <div className="graph-popover-task" key={item.id}>
+      <small>{executionStatus(item.execution?.status, item)} · {formatDate(overviewTaskTime(item))}</small>
+    </div>)}
+  </div>;
 }
 
 function popoverTaskTime(item) {

@@ -143,6 +143,7 @@ describe('GraphCanvas async workspace rendering', () => {
     expect(markup).toContain('实际业务卡');
     expect(cardMarkup).toContain('class="graph-business-metric">0 项</span>');
     expect(cardMarkup).toContain('class="graph-task-status is-warning"');
+    expect(markup.indexOf('查看详情')).toBeLessThan(markup.indexOf('指标记录'));
     expect(markup).toContain('真实计数：0 项');
     expect(markup).toContain('人工记录');
     expect(markup).toContain('failed · 实际时间');
@@ -191,6 +192,43 @@ describe('GraphCanvas async workspace rendering', () => {
     expect(markup).not.toContain('graph-task-status');
     expect(markup.match(/class="graph-business-title">同名卡片/g)).toHaveLength(1);
     expect(markup).not.toContain('class="graph-project-name"');
+  });
+
+  it('treats the Agent/organization popovers as quick context, without repeating canvas entities or empty task rows', () => {
+    const ceo = { id: 'ceo', name: '管理成员', roleLabel: '协调', status: 'enabled' };
+    const agent = { id: 'agent', name: '项目管理 Agent', managerId: ceo.id, roleLabel: '项目管理', status: 'enabled', description: '项目协调，不连接外部账号' };
+    const agents = [ceo, agent];
+    const cards = Array.from({ length: 12 }, (_, index) => ({
+      id: 'c' + index, title: '合成分支业务卡唯一名称' + index, responsibleAgentId: agent.id, metrics: [],
+    }));
+    for (const size of [0, 1, 12]) {
+      const subset = cards.slice(0, size);
+      const groups = groupCardsByAgent(subset, agents, []);
+      const markup = renderToStaticMarkup(React.createElement(GraphPopover, {
+        target: { type: 'agent', id: agent.id }, groups, agents, handoffs: [],
+        executionStatus: status => status, formatDate: date => date, onSelectCard() {},
+      }));
+      expect(markup).toContain(size + ' 张业务卡');
+      expect(markup).toContain('项目协调，不连接外部账号');
+      expect(markup).toContain('管理成员');
+      expect(markup).not.toMatch(/最近交办|暂无交办记录|0 项执行中|合成分支业务卡唯一名称/);
+      if (size) expect(renderCanvas(groups, [])).toContain(subset[0].title);
+    }
+    const handoffs = ['queued_paused', 'running', 'completed'].map((status, index) => ({
+      id: 'task' + index, cardId: cards[0].id, goal: '不得出现在浮层的目标', createdAt: `2026-11-0${index + 1}T12:00:00Z`, execution: { status },
+    }));
+    const groups = groupCardsByAgent(cards, agents, handoffs);
+    for (const target of [{ type: 'agent', id: ceo.id }, { type: 'root' }]) {
+      const markup = renderToStaticMarkup(React.createElement(GraphPopover, {
+        target, groups, agents, handoffs, executionStatus: status => status, formatDate: date => date, onSelectCard() {},
+      }));
+      expect(markup).toContain('1 项执行中');
+      expect(markup).toContain('最近交办 · 共 3 条');
+      expect(markup).toContain('running');
+      expect(markup).toContain('queued_paused');
+      expect(markup).toContain('completed');
+      expect(markup).not.toMatch(/不得出现在浮层的目标|合成分支业务卡唯一名称|graph-popover-card|0 项执行中/);
+    }
   });
 
   it('omits active edge motion on the first render when reduced motion is preferred', () => {
