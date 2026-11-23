@@ -199,7 +199,8 @@ describe('workspace navigation data views', () => {
     expect(markup).toContain('失败');
     expect(markup).toContain('系统排队');
     expect(markup).toContain('value="waiting"');
-    expect(markup).toContain('value="failed"');
+    expect(markup).not.toContain('value="failed"');
+    expect(markup).not.toContain('value="queued"');
     expect(markup).not.toContain('value="followUp"');
     expect(markup).not.toContain('value="all"');
   });
