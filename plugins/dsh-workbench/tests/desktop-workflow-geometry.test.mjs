@@ -12,6 +12,13 @@ const fixture = `
   import { Workbench } from './Workbench.jsx';
   import { createFixtureAdapter } from '../preview/fixture.mjs';
   const adapter = createFixtureAdapter();
+  const create = adapter.createHandoff;
+  window.savedFixtureHandoffs = [];
+  adapter.createHandoff = async (input) => {
+    const result = await create(input);
+    window.savedFixtureHandoffs.push({ cardId: input.cardId, goal: input.goal });
+    return result;
+  };
   const read = adapter.getWorkspace;
   adapter.getWorkspace = async () => {
     const w = await read();
@@ -190,6 +197,27 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(await page.getByRole('complementary', { name: '业务卡片详情' }).count()).toBe(0);
         expect(await filter.getAttribute('aria-pressed')).toBe('true');
         expect(await query.inputValue()).toBe('长标题');
+        await origin.press('Enter');
+        await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+        await query.fill('无匹配的筛选');
+        await primary.press('Enter');
+        const cardSelect = page.getByRole('combobox', { name: '关联业务卡片' });
+        expect(await cardSelect.inputValue()).toBe('');
+        await goal.fill('合成测试：保存到明确选择的卡片');
+        await cardSelect.selectOption('fixture-card-3');
+        await page.getByRole('button', { name: '回到交办表单' }).press('Enter');
+        expect(await cardSelect.inputValue()).toBe('fixture-card-3');
+        await page.evaluate(() => {
+          if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => '12345678-1234-4123-8123-123456789abc' });
+        });
+        await page.getByRole('button', { name: '保存交办', exact: true }).press('Enter');
+        await page.getByRole('heading', { name: '合成测试：保存到明确选择的卡片' }).waitFor();
+        expect(await goal.isVisible()).toBe(false);
+        expect(await page.evaluate(() => window.savedFixtureHandoffs)).toEqual([
+          { cardId: 'fixture-card-3', goal: '合成测试：保存到明确选择的卡片' },
+        ]);
+        await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+        expect(await query.inputValue()).toBe('无匹配的筛选');
       } finally {
         await page.close();
       }
