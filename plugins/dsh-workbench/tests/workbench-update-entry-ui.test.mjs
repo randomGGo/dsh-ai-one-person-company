@@ -37,7 +37,7 @@ it('opens the update page through one stable affordance and only discovers metad
   const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
   try {
-    for (const [width, outcome] of [[900, 'new'], [1366, 'current'], [2048, 'failure'], [900, 'unsupported']]) {
+    for (const [width, outcome] of [[900, 'new'], [1366, 'current'], [2048, 'failure'], [760, 'unsupported']]) {
       const page = await browser.newPage({ viewport: { width, height: 620 }, serviceWorkers: 'block' });
       page.setDefaultTimeout(4500);
       await page.route('**/*', route => route.abort());
@@ -49,6 +49,9 @@ it('opens the update page through one stable affordance and only discovers metad
       const reads = () => page.evaluate(() => window.updates);
       await entry.waitFor();
       expect(await entry.count()).toBe(1);
+      const gap = await entry.evaluate(el => el.closest('header').getBoundingClientRect().right - el.getBoundingClientRect().right);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThanOrEqual(16);
       expect(await entry.textContent()).toBe('检查更新');
       const heading = page.getByRole('heading', { name: '版本与更新', exact: true });
       expect(await heading.isVisible()).toBe(false);

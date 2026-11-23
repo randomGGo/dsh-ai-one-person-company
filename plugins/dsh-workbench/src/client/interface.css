@@ -600,7 +600,7 @@
   background: #513b24;
   color: #ffe4b7;
 }
-.workbench.command-workbench .workbench-command-header .workbench-head-actions { gap: 8px; flex-wrap: wrap; }
+.workbench.command-workbench .workbench-command-header .workbench-head-actions { gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
 .workbench.command-workbench .workbench-head-actions .workbench-update-entry {
   flex: 0 0 auto; width: auto; white-space: nowrap; min-height: 34px; padding-inline: 10px;
 }
