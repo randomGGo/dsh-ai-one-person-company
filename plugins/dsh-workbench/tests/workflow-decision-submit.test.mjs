@@ -15,14 +15,14 @@ vi.mock('react', () => {
   const useEffect = (effect, dependencies) => {
     const index = runtime.cursor++;
     const previous = runtime.hooks[index];
-    if (!previous || dependencies.some((value, depIndex) => value !== previous[depIndex])) {
-      runtime.hooks[index] = dependencies;
-      effect();
+    if (!previous || dependencies.some((value, depIndex) => value !== previous.dependencies[depIndex])) {
+      previous?.cleanup?.();
+      runtime.hooks[index] = { dependencies, cleanup: effect() };
     }
   };
   return {
     default: { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }) },
-    useState, useRef, useEffect,
+    useState, useRef, useEffect, useLayoutEffect: useEffect,
   };
 });
 
@@ -54,6 +54,72 @@ function textContent(node) {
 
 describe('goal workflow decision submission', () => {
   beforeEach(() => { runtime.hooks = []; runtime.cursor = 0; });
+
+  it('keeps an unread grant distinct from no grant and retries without applying a late reply', async () => {
+    vi.useFakeTimers();
+    try {
+      let deliverLate;
+      const adapter = { getGoalWorkflowContinuation: vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { deliverLate = resolve; }))
+        .mockResolvedValueOnce(null) };
+      const props = { adapter, handoff: { id: 'root-timeout', agentId: 'worker', snapshot: { card: {} } },
+        workflow: { steps: [{ id: 'one', title: 'Synthetic step', status: 'planned' }] }, agents: [] };
+      const buttons = () => elements(renderComponent(props)).filter((item) => item.type === 'button');
+      renderComponent(props);
+      await vi.advanceTimersByTimeAsync(15_001);
+      const timedOut = elements(renderComponent(props));
+      expect(textContent(timedOut)).toContain('授权状态读取超过 15 秒');
+      expect(textContent(timedOut)).not.toContain('尚未授权');
+      expect(textContent(timedOut)).not.toContain('预览授权范围');
+      const retry = buttons().find((item) => item.props.children[0] === '重试读取阶段状态');
+      await retry.props.onClick();
+      expect(textContent(elements(renderComponent(props)))).toContain('尚未授权');
+      deliverLate({ grantId: 'old', status: 'active', dispatches: 99, decisions: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(textContent(elements(renderComponent(props)))).toContain('尚未授权');
+      expect(textContent(elements(renderComponent(props)))).not.toContain('已派发 99');
+      expect(adapter.getGoalWorkflowContinuation).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps the file tools choice and retries options in place after a failed read', async () => {
+    const adapter = { getGoalWorkflowContinuation: vi.fn(async () => null),
+      getManagedSessionReuseChoice: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ nativeSessionSettingsOptions: {
+        workspaces: [{ id: 'workspace-recovered', title: '可用测试工作区' }],
+        permissionPresets: [{ value: 'read-only' }],
+      } }) };
+    const props = { adapter, handoff: { id: 'root-retry-files', agentId: 'worker', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'one', title: 'Synthetic step', status: 'planned' }] }, agents: [] };
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    elements(renderComponent(props)).find((item) => item.type === 'input' && item.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let found = elements(renderComponent(props));
+    expect(textContent(found)).toContain('工作区与权限选项读取失败');
+    await found.find((item) => item.type === 'button' && item.props.children[0] === '重新读取工作区和权限').props.onClick();
+    found = elements(renderComponent(props));
+    expect(found.find((item) => item.type === 'input' && item.props.type === 'checkbox').props.checked).toBe(true);
+    expect(textContent(found)).toContain('可用测试工作区');
+    expect(textContent(found)).not.toContain('工作区与权限选项读取失败');
+  });
+
+  it('retains last status and blocks changes until a failed refresh can be retried', async () => {
+    const current = { grantId: 'grant-current', status: 'paused', dispatches: 2, maxDispatches: 4, decisions: [] };
+    const adapter = { getGoalWorkflowContinuation: vi.fn().mockResolvedValueOnce(current)
+      .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ ...current, dispatches: 3 }) };
+    const props = { adapter, handoff: { id: 'root-refresh', agentId: 'worker', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'one', title: 'Synthetic step', status: 'planned' }] }, agents: [] };
+    const button = (label) => elements(renderComponent(props)).find((item) => item.type === 'button' && item.props.children[0] === label);
+    renderComponent(props);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await button('刷新阶段状态').props.onClick();
+    expect(textContent(elements(renderComponent(props)))).toContain('已派发 2/4');
+    expect(textContent(elements(renderComponent(props)))).toContain('下方保留上次读取状态');
+    expect(button('继续已授权流程').props.disabled).toBe(true);
+    await button('重试读取阶段状态').props.onClick();
+    expect(textContent(elements(renderComponent(props)))).toContain('已派发 3/4');
+    expect(button('继续已授权流程').props.disabled).toBe(false);
+  });
 
   it('keeps file tools off by default and binds an explicit DSH workspace choice to the preview', async () => {
     const adapter = {
