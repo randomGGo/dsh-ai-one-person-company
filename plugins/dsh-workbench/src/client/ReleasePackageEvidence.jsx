@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const BUILD_MESSAGES = {
   unavailable: '当前 Host 未提供可核对的构建清单。',
@@ -32,30 +33,46 @@ export function ReleasePackageEvidence({ adapter, staged }) {
   const [view, setView] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const generation = useRef(0);
+  const request = useRef(null);
   const currentAdapter = useRef(adapter);
   currentAdapter.current = adapter;
   useEffect(() => {
     setView(null); setError(''); setBusy(false);
-    return () => { generation.current++; };
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
   }, [adapter]);
 
   async function refresh() {
-    const request = ++generation.current;
-    const isCurrent = () => request === generation.current && currentAdapter.current === adapter;
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const isCurrent = () => request.current === controller && currentAdapter.current === adapter;
     setBusy(true); setError(''); setView(null);
     try {
-      const result = await adapter.getReleasePackageEvidence();
+      const result = await readWithDeadline(() => adapter.getReleasePackageEvidence(), controller);
       if (isCurrent()) setView(result);
-    } catch {
-      if (isCurrent()) setError('无法读取构建清单；可刷新重试。');
+    } catch (cause) {
+      if (isCurrent()) setError(cause?.name === 'TimeoutError'
+        ? '读取构建清单超过 15 秒。可在原处重试。' : '无法读取构建清单。可在原处重试。');
     } finally {
-      if (isCurrent()) setBusy(false);
+      if (isCurrent()) {
+        request.current = null;
+        setBusy(false);
+      }
     }
   }
 
   const stagedReport = view?.staged;
   const lastSafeStart = view?.lastSafeStart;
+  let versions = '';
+  if (lastSafeStart?.previousVersion && lastSafeStart.nextVersion) {
+    const { phase, previousVersion, nextVersion } = lastSafeStart;
+    versions = phase === 'rolled-back' ? `尝试安装 ${nextVersion}，已恢复 ${previousVersion}。`
+      : phase === 'accepted' ? `已从 ${previousVersion} 更新至 ${nextVersion}。`
+      : `尝试从 ${previousVersion} 更新至 ${nextVersion}。`;
+  }
   const sameStage = stagedReport && staged && stagedReport.version === staged.version
     && stagedReport.channel === staged.channel && stagedReport.receivedAt === (staged.receivedAt ?? null)
     && (stagedReport.receiptIdentity?.manifestSha256 ?? null) === receiptDigest(staged.receipt?.manifestSha256)
@@ -63,8 +80,11 @@ export function ReleasePackageEvidence({ adapter, staged }) {
   return <section className="release-package-evidence" aria-label="制品来源与校验">
     <div className="release-update-actions">
       <h4>制品来源与校验</h4>
-      <button className="button" type="button" disabled={busy} onClick={refresh}>{busy ? '正在核对文件…' : view ? '重新核对文件' : '核对构建清单'}</button>
+      <button className="button" type="button" aria-disabled={busy || undefined} onClick={refresh}>{view ? '重新核对文件' : '核对构建清单'}</button>
     </div>
+    <p className="release-live-message" role="status">{busy ? '正在读取构建清单…' : lastSafeStart && <>
+      {RECOVERY_BLOCK_MESSAGES[lastSafeStart.recoveryBlock] ?? SAFE_START_MESSAGES[lastSafeStart.phase]} {versions}
+    </>}</p>
     {error && <p role="alert">{error}</p>}
     {view && <div className="release-guides">
       <details open>
@@ -85,8 +105,6 @@ export function ReleasePackageEvidence({ adapter, staged }) {
         </> : <p>暂存记录有变化，请重新核对。</p>}
       </details>}
     </div>}
-    {lastSafeStart && <p role="status">{RECOVERY_BLOCK_MESSAGES[lastSafeStart.recoveryBlock] ?? SAFE_START_MESSAGES[lastSafeStart.phase]}
-      {lastSafeStart.previousVersion && lastSafeStart.nextVersion ? `（${lastSafeStart.previousVersion} → ${lastSafeStart.nextVersion}）` : ''}</p>}
   </section>;
 }
 

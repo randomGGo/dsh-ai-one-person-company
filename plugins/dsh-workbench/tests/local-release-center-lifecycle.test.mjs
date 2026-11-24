@@ -454,11 +454,13 @@ describe('LocalReleaseCenter update lifecycle', () => {
     const { context, page } = await createHarness(new Map([['package-evidence', state]]));
     try {
       let evidenceReads = 0;
+      let finishLateRead;
       await page.exposeFunction('readFixtureReleaseEvidence', () => {
         evidenceReads++;
         if (evidenceReads === 2) throw new Error('fixture reread failed');
+        if (evidenceReads === 7) return new Promise(resolve => { finishLateRead = resolve; });
         const lastSafeStart = evidenceReads >= 6
-          ? { phase: 'rolled-back' }
+          ? { phase: evidenceReads === 6 ? 'rolled-back' : 'accepted' }
           : { phase: 'awaiting-shutdown', recoveryBlock: {
             1: 'schema-changed', 3: 'database-check-failed', 4: 'boot-configuration-changed', 5: 'assets-unverified',
           }[evidenceReads] };
@@ -506,6 +508,29 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(packageEvidence.getByRole('status'), '当前或备份中的插件文件未通过校验');
       await page.getByRole('button', { name: '重新核对文件' }).click();
       await expectText(packageEvidence.getByRole('status'), '上次安全启动已恢复旧插件文件');
+      const outcome = packageEvidence.getByRole('status');
+      await expectText(outcome, '尝试安装 1.1.0，已恢复 1.0.0');
+      expect(await outcome.evaluate(node => Boolean(
+        node.compareDocumentPosition(node.parentElement.querySelector('details')) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ))).toBe(true);
+
+      await page.clock.install();
+      const check = packageEvidence.getByRole('button');
+      await check.press('Enter');
+      await expectText(outcome, '正在读取构建清单');
+      expect(await check.getAttribute('aria-disabled')).toBe('true');
+      await check.press('Enter');
+      expect(evidenceReads).toBe(7);
+      await page.clock.runFor(15_000);
+      await expectText(packageEvidence.getByRole('alert'), '读取构建清单超过 15 秒');
+      expect(await check.evaluate(node => node === document.activeElement)).toBe(true);
+      expect(await packageEvidence.locator('details').count()).toBe(0);
+      await check.press('Enter');
+      await expectText(outcome, '已从 1.0.0 更新至 1.1.0');
+      expect(evidenceReads).toBe(8);
+      finishLateRead({ lastSafeStart: { phase: 'rolled-back', previousVersion: '1.0.0', nextVersion: '1.1.0' } });
+      await page.clock.runFor(100);
+      await expectText(outcome, '已从 1.0.0 更新至 1.1.0');
     } finally { await context.close(); }
   });
 
