@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { taskGoalPreview } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
@@ -16,6 +16,18 @@ function defaultAssignments(workflow, handoff) {
     reviewerAgentIds: Object.fromEntries(workflow.steps.map((step) => [step.id, step.reviewerAgentId ?? ''])),
   };
 }
+
+function integerInRange(value, min, max) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= min && number <= max;
+}
+
+const previewErrorHints = {
+  'goal-workflow-continuation-reviewer-required': '请为每个阶段选择不同的执行 Agent 和独立审查 Agent。',
+  'goal-workflow-continuation-participant-unavailable': '所选 Agent 已停用或不属于当前项目，请重新选择。',
+  'goal-workflow-continuation-route-unavailable': '有参与者的模型线路不可用，请在 Agent 设置中核对。',
+  'goal-workflow-required-files-workspace-required': '计划中有必交文件，请选择文件工作区及权限预设。',
+};
 
 export function workflowDecisionEffectLabel(effect) {
   return effect === 'continue' ? '答复后继续现有授权范围内的工作流'
@@ -55,8 +67,10 @@ function externalWaitReceipt(decision) {
 }
 
 export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agents, decisionCapability = false, busy = false, onViewHandoff, onUpdated = () => {} }) {
+  const boundsHintId = useId();
   const [grant, setGrant] = useState(undefined);
   const [preview, setPreview] = useState(null);
+  const [previewRead, setPreviewRead] = useState({ pending: false, error: '' });
   const [assignments, setAssignments] = useState(() => defaultAssignments(workflow, handoff));
   const [ttlMinutes, setTtlMinutes] = useState('60');
   const [maxModelRequests, setMaxModelRequests] = useState('');
@@ -71,7 +85,14 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const fileOptionsRetryFocus = useRef(null);
   const fileOptionsRequest = useRef(0);
   const previewRequest = useRef(0);
-  const invalidatePreview = () => { previewRequest.current += 1; setPreview(null); };
+  const previewController = useRef(null);
+  const invalidatePreview = () => {
+    previewRequest.current += 1;
+    previewController.current?.abort();
+    previewController.current = null;
+    setPreview(null);
+    setPreviewRead({ pending: false, error: '' });
+  };
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState('');
   const stageRequest = useRef(null);
@@ -99,6 +120,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       pending?.abort();
       fileOptionsRequest.current += 1;
       previewRequest.current += 1;
+      previewController.current?.abort();
+      previewController.current = null;
     };
   }, [adapter, handoff.id, workflow]);
 
@@ -166,23 +189,35 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   };
 
   const makePreview = async () => {
+    if (previewController.current) return;
     const request = ++previewRequest.current;
+    const controller = new AbortController();
+    previewController.current = controller;
     setPreview(null);
+    setPreviewRead({ pending: true, error: '' });
     setError('');
     try {
-      const value = await adapter.previewGoalWorkflowContinuation({ handoffId: handoff.id,
+      const value = await readWithDeadline(() => adapter.previewGoalWorkflowContinuation({ handoffId: handoff.id,
         assigneeAgentIds: assignments.assigneeAgentIds, reviewerAgentIds: assignments.reviewerAgentIds,
-        ...(fileToolsEnabled ? { fileTools: { workspaceId, permissionPreset } } : {}) });
-      if (request === previewRequest.current) {
-        setPreview(value);
-        const currentLimit = Number(maxDispatches);
-        const usedDispatches = Number.isSafeInteger(grant?.dispatches) ? grant.dispatches : 0;
-        if (!Number.isSafeInteger(currentLimit) || currentLimit <= usedDispatches || currentLimit > value.maxDispatches) {
-          setMaxDispatches(String(value.maxDispatches));
-        }
+        ...(fileToolsEnabled ? { fileTools: { workspaceId, permissionPreset } } : {}) }), controller);
+      if (request !== previewRequest.current) return;
+      if (!value?.previewDigest || !value.participants || !Number.isSafeInteger(value.maxDispatches)
+        || value.rootHandoffId && value.rootHandoffId !== handoff.id) {
+        throw new Error('授权预览回执无效');
       }
+      setPreview(value);
+      const usedDispatches = value.usedDispatches ?? grant?.dispatches ?? 0;
+      setMaxDispatches((current) => Number.isSafeInteger(Number(current)) && Number(current) > usedDispatches
+        && Number(current) <= value.maxDispatches ? current : String(value.maxDispatches));
     } catch (reason) {
-      if (request === previewRequest.current) { setPreview(null); setError(reason?.message ?? '当前计划无法授权连续推进'); }
+      if (request === previewRequest.current) setPreviewRead({ pending: false, error: reason?.name === 'TimeoutError'
+        ? '预览授权范围超过 15 秒。已保留表单，可原位重试。'
+        : `预览授权范围失败。${previewErrorHints[reason?.message] ?? '已保留表单，可原位重试。'}` });
+    } finally {
+      if (previewController.current === controller) {
+        previewController.current = null;
+        setPreviewRead((state) => state.pending ? { ...state, pending: false } : state);
+      }
     }
   };
 
@@ -270,6 +305,12 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const stageBusy = busy || loading || refreshingGrant || Boolean(answeringDecision);
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const fileChoicesAvailable = Boolean(fileOptions?.workspaces?.length && fileOptions?.permissionPresets?.length);
+  const minModelRequests = (preview?.usedModelRequests ?? grant?.modelRequests ?? 0) + 1;
+  const minDispatches = (preview?.usedDispatches ?? grant?.dispatches ?? 0) + 1;
+  const maxPreviewDispatches = preview?.maxDispatches ?? workflow.steps.length * 2;
+  const invalidTtl = !integerInRange(ttlMinutes, 1, 43200);
+  const invalidModelRequests = !integerInRange(maxModelRequests, minModelRequests, 100);
+  const invalidDispatches = !integerInRange(maxDispatches, minDispatches, maxPreviewDispatches);
   useLayoutEffect(() => {
     if (!fileChoicesAvailable || busy || fileOptionsRetryFocus.current !== fileOptionsRequest.current) return;
     fileOptionsRetryFocus.current = null;
@@ -347,11 +388,21 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         </>}
       </fieldset>
       <div className="goal-workflow-continuation-bounds">
-        <label>有效期（分钟）<input type="number" min="1" max="43200" value={ttlMinutes} onChange={(event) => setTtlMinutes(event.target.value)} /></label>
-        <label>模型请求上限（分发次数）<input type="number" min="1" max="100" value={maxModelRequests} onChange={(event) => setMaxModelRequests(event.target.value)} /></label>
-        <label>累计阶段派发上限<input type="number" min={grant?.dispatches + 1 || 1} max={preview?.maxDispatches ?? workflow.steps.length * 2} value={maxDispatches} onChange={(event) => setMaxDispatches(event.target.value)} /></label>
+        <label>有效期（分钟）<input type="number" min="1" max="43200" value={ttlMinutes} aria-invalid={preview && invalidTtl || undefined}
+          aria-describedby={preview ? boundsHintId : undefined} onChange={(event) => setTtlMinutes(event.target.value)} /></label>
+        <label>模型请求上限（分发次数）<input type="number" min={minModelRequests} max="100" value={maxModelRequests}
+          aria-invalid={preview && invalidModelRequests || undefined} aria-describedby={preview ? boundsHintId : undefined}
+          onChange={(event) => setMaxModelRequests(event.target.value)} /></label>
+        <label>累计阶段派发上限<input type="number" min={minDispatches} max={maxPreviewDispatches} value={maxDispatches}
+          aria-invalid={preview && invalidDispatches || undefined} aria-describedby={preview ? boundsHintId : undefined}
+          onChange={(event) => setMaxDispatches(event.target.value)} /></label>
       </div>
-      <button className="button" type="button" disabled={busy || fileOptionsLoading || fileToolsEnabled && (!workspaceId || !permissionPreset) || workflow.steps.some((step) => !assignments.assigneeAgentIds[step.id] || !assignments.reviewerAgentIds[step.id])} onClick={makePreview}>预览授权范围</button>
+      {preview && <p id={boundsHintId}>{minModelRequests > 100 || minDispatches > maxPreviewDispatches
+        ? '当前预览没有可用的模型请求或派发额度。'
+        : `请填写整数。有效期 1–43200 分钟，模型请求上限 ${minModelRequests}–100 次，累计阶段派发上限 ${minDispatches}–${maxPreviewDispatches} 次。`}</p>}
+      <button className="button" type="button" aria-disabled={previewRead.pending} disabled={busy || fileOptionsLoading || fileToolsEnabled && (!workspaceId || !permissionPreset) || workflow.steps.some((step) => !assignments.assigneeAgentIds[step.id] || !assignments.reviewerAgentIds[step.id])} onClick={makePreview}>预览授权范围</button>
+      {previewRead.pending && <p role="status">正在预览授权范围…</p>}
+      {previewRead.error && <p role="alert">{previewRead.error}</p>}
       {preview && <div className="execution-isolation-note">
         <p>将固定此根任务、计划和参与 Agent 当前的指令版本与模型路线。执行阶段会创建独立 Native 授权，每次分发同时计入本任务和母授权次数。</p>
         {fileToolsEnabled && <p>文件范围：{fileOptions?.workspaces?.find((item) => item.id === workspaceId)?.title ?? workspaceId}；权限预设：{permissionPreset}。审核只读，不继承执行者写权限。</p>}
@@ -364,7 +415,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         </section>}
         {preview.ownerRecoveryEvidence && <p>此次只为原阶段明确续签母授权，绑定原 session/request、终态、回答摘要和历史游标；累计已用次数不重置。续签后阶段仍暂停，须在原子任务的 B07 面板重新签发子 Native 授权、核对并显式继续。</p>}
         <ul>{Object.values(preview.participants).map((participant) => <li key={participant.agentId}><b>{agents.find((agent) => agent.id === participant.agentId)?.name ?? participant.agentId}</b> · {participant.provider}/{participant.model}<details className="handoff-help"><summary>Agent ID</summary><code>{participant.agentId}</code></details></li>)}</ul>
-        <button className="button button-primary" type="button" disabled={busy || !Number(ttlMinutes) || !Number(maxModelRequests) || !Number(maxDispatches)} onClick={issue}>
+        <button className="button button-primary" type="button" disabled={busy || invalidTtl || invalidModelRequests || invalidDispatches} onClick={issue}>
           {preview.ownerRecoveryEvidence ? '明确续签母授权（保持阶段暂停）' : '确认一次性授权并启动'}</button>
       </div>}
     </>}

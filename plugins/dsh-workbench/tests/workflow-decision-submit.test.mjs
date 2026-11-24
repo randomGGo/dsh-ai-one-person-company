@@ -22,7 +22,7 @@ vi.mock('react', () => {
   };
   return {
     default: { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }) },
-    useState, useRef, useEffect, useLayoutEffect: useEffect,
+    useState, useRef, useEffect, useLayoutEffect: useEffect, useId: () => 'test-bounds',
   };
 });
 
@@ -54,6 +54,64 @@ function textContent(node) {
 
 describe('goal workflow decision submission', () => {
   beforeEach(() => { runtime.hooks = []; runtime.cursor = 0; });
+
+  it('shows one pending preview, retries after the deadline, and preserves edits made during the read', async () => {
+    vi.useFakeTimers();
+    try {
+      let finishLate;
+      const adapter = { getGoalWorkflowContinuation: vi.fn(async () => null),
+        previewGoalWorkflowContinuation: vi.fn()
+          .mockImplementationOnce(() => new Promise(resolve => { finishLate = resolve; }))
+          .mockResolvedValueOnce({ previewDigest: 'current-preview', maxDispatches: 4, participants: {} }) };
+      const props = { adapter, handoff: { id: 'root-preview', agentId: 'worker', snapshot: { card: {} } },
+        workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: [] };
+      const content = () => elements(renderComponent(props));
+      const previewButton = () => content().find(item => item.type === 'button' && item.props.children[0] === '预览授权范围');
+      renderComponent(props);
+      await vi.advanceTimersByTimeAsync(0);
+      const pending = previewButton().props.onClick();
+      const repeated = previewButton().props.onClick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(adapter.previewGoalWorkflowContinuation).toHaveBeenCalledTimes(1);
+      expect(textContent(content())).toContain('正在预览授权范围');
+      expect(previewButton().props['aria-disabled']).toBe(true);
+      await vi.advanceTimersByTimeAsync(15_001);
+      await Promise.all([pending, repeated]);
+      expect(textContent(content())).toContain('预览授权范围超过 15 秒');
+      expect(previewButton().props['aria-disabled']).toBe(false);
+      const retry = previewButton().props.onClick();
+      content().filter(item => item.type === 'input' && item.props.type === 'number').at(-1).props.onChange({ target: { value: '2' } });
+      await retry;
+      finishLate({ previewDigest: 'old-preview', maxDispatches: 99, participants: {} });
+      await vi.advanceTimersByTimeAsync(0);
+      const dispatch = content().filter(item => item.type === 'input' && item.props.type === 'number').at(-1);
+      expect(dispatch.props.value).toBe('2');
+      expect(dispatch.props.max).toBe(4);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps confirmation unavailable until the typed limits match the current preview', async () => {
+    const adapter = { getGoalWorkflowContinuation: vi.fn(async () => null),
+      previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'current', maxDispatches: 2, participants: {} })) };
+    const props = { adapter, handoff: { id: 'root-bounds', agentId: 'worker', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: [] };
+    const content = () => elements(renderComponent(props));
+    const button = label => content().find(item => item.type === 'button' && item.props.children[0] === label);
+    const setLimit = (index, value) => content().filter(item => item.type === 'input' && item.props.type === 'number')[index]
+      .props.onChange({ target: { value } });
+    renderComponent(props);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await button('预览授权范围').props.onClick();
+    const confirmation = () => button('确认一次性授权并启动');
+    for (const [index, value] of [[1, '101'], [1, '-1'], [1, '1.5'], [0, '43201'], [2, '3']]) {
+      setLimit(0, '60'); setLimit(1, '2'); setLimit(2, '2');
+      setLimit(index, value);
+      expect(confirmation().props.disabled).toBe(true);
+      expect(content().some(item => item.props['aria-invalid'] === true)).toBe(true);
+    }
+    setLimit(2, '2');
+    expect(confirmation().props.disabled).toBe(false);
+  });
 
   it('keeps an unread grant distinct from no grant and retries without applying a late reply', async () => {
     vi.useFakeTimers();
@@ -157,6 +215,7 @@ describe('goal workflow decision submission', () => {
     found.filter((item) => item.type === 'select').at(-2).props.onChange({ target: { value: 'workspace-synthetic' } });
     found = elements(renderComponent(props));
     const pending = found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.onClick();
+    await Promise.resolve();
     found.filter((item) => item.type === 'select').at(-1).props.onChange({ target: { value: '' } });
     finishOldPreview({ previewDigest: 'stale-preview', maxDispatches: 2, participants: {} });
     await pending;
