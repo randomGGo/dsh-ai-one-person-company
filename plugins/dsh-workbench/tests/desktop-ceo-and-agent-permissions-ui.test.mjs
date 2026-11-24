@@ -16,12 +16,20 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       import { Workbench } from './Workbench.jsx';
       import { createFixtureAdapter } from '../preview/fixture.mjs';
       const fixture = createFixtureAdapter();
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      yesterday.setHours(12, 0, 0, 0);
       window.writes = [];
       const recordWrite = name => async () => { window.writes.push(name); throw Error('unexpected action'); };
       const adapter = { ...fixture,
         getWorkspace: async () => {
           const data = await fixture.getWorkspace();
-          return { ...data, handoffs: [], unassignedTargetHandoffCapability: true, ceoControlledPatrolCapability: true,
+          const handoffs = location.hash === '#report-events' ? data.handoffs.slice(0, 2).map((item, index) => ({
+            ...item, goal: '合成日报任务 ' + (index + 1) + ' ' + 'unbroken'.repeat(80) + '\\n任务正文末尾',
+            createdAt: yesterday.toISOString(),
+            execution: { ...item.execution, completedAt: yesterday.toISOString() },
+          })) : [];
+          return { ...data, handoffs, unassignedTargetHandoffCapability: true, ceoControlledPatrolCapability: true,
             agents: data.agents.map((item, i) => i ? item : { ...item, name: '合成权限成员',
               archiveGrants: [{ path: '02-项目档案/合成项目', archiveBindingId: 'synthetic', operations: ['read'] }] }),
             archiveBindingId: 'synthetic' };
@@ -58,6 +66,8 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const report = support.getByRole('region', { name: 'CEO 日报内容' });
     const empty = report.getByText('该日期暂无任务记录', { exact: true }).locator('..');
     await empty.waitFor();
+    expect(await report.getByRole('combobox', { name: '日报日期' }).isDisabled()).toBe(true);
+    expect(await empty.textContent()).toContain('创建任务后');
     expect(await report.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible');
     expect((await empty.boundingBox()).height).toBeLessThan(100);
     const fields = await support.locator('.ceo-patrol-fields').all();
@@ -97,5 +107,34 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await group.getByRole('button', { name: '添加档案目录', exact: true }).isDisabled()).toBe(true);
     expect(await group.getByText(/暂无法确认档案目录可用/).isVisible()).toBe(true);
     expect(await page.evaluate(() => window.writes)).toEqual([]);
+
+    const historical = await browser.newPage({ viewport: { width: 720, height: 660 }, serviceWorkers: 'block' });
+    historical.setDefaultTimeout(5000);
+    await historical.route('**/*', route => route.abort());
+    await historical.setContent('<!doctype html><html lang="zh"><body style="margin:0;display:grid;grid-template-columns:240px minmax(0,1fr)"><aside></aside><div id="root" style="height:100vh;min-width:0"></div></body></html>');
+    await historical.evaluate(() => { location.hash = '#report-events'; });
+    await historical.addStyleTag({ content: styles });
+    await historical.addScriptTag({ content: bundle });
+    await historical.locator('.daily-report > summary').press('Enter');
+    const history = historical.getByRole('region', { name: 'CEO 日报内容' });
+    const date = history.getByRole('combobox', { name: '日报日期' });
+    expect(await date.isEnabled()).toBe(true);
+    await history.getByText('可切换到有记录的日期查看创建、开始或结束事件。').waitFor();
+    await date.selectOption({ index: 1 });
+    const reportEvents = history.locator('.daily-report-events');
+    const task = reportEvents.getByRole('button', { name: /^查看任务：合成日报任务 2 .* · 执行结束$/u });
+    await task.waitFor();
+    expect(await reportEvents.getByRole('button', { name: /^查看任务：合成日报任务 1 .* · 任务创建$/u }).count()).toBe(1);
+    expect(await reportEvents.locator('article').count()).toBe(4);
+    expect(await reportEvents.getByText('任务正文末尾', { exact: false }).count()).toBe(0);
+    expect(await reportEvents.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await task.press('Enter');
+    await historical.getByRole('button', { name: '返回待办', exact: true }).waitFor();
+    const fullGoal = historical.getByText('完整任务目标', { exact: true });
+    await fullGoal.press('Enter');
+    const original = fullGoal.locator('..').locator('p');
+    await original.waitFor();
+    expect(await original.textContent()).toMatch(/^合成日报任务 2 .*任务正文末尾$/su);
+    expect(await historical.evaluate(() => window.writes)).toEqual([]);
   } finally { await browser.close(); }
 }, 20000);

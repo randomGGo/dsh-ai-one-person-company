@@ -141,7 +141,7 @@
 .workbench .daily-report-events { display: grid; gap: 7px; }
 .workbench .daily-report-events article { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 10px; border: 1px solid #2a4050; border-radius: 7px; padding: 9px 10px; }
 .workbench .daily-report-events article > span { color: #77b9bb; font-size: 11px; }
-.workbench .daily-report-events article > div { display: grid; gap: 3px; min-width: 0; }
+.workbench .daily-report-events article > div { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .workbench .daily-report-events article small { color: #91a7b4; font-size: 11px; line-height: 1.4; }
 .workbench .daily-report-current { display: grid; gap: 5px; }
 .workbench .daily-report-current h4 { margin: 5px 0 0; color: #c9dae3; font-size: 12px; }
