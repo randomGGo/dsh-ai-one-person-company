@@ -35,6 +35,7 @@ export const overviewDesktopLayout = `
   line-height: 1.3;
   margin: 3px 0 0;
 }
+.workbench .overview-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-inline-size: 0; }
 .workbench .overview-command-header .overview-view-switch.wb-ui-surface { flex-wrap: wrap; gap: 6px; }
 .workbench .overview-command-header .overview-view-switch.wb-ui-surface button {
   min-height: 36px;
@@ -49,6 +50,7 @@ export const overviewDesktopLayout = `
   border-color: var(--wb-selection-line, #7da897);
 }
 .workbench .overview-command-header .overview-view-switch.wb-ui-surface button:hover:not(:disabled) { color: var(--overview-copy); }
+.workbench .overview-command-header .overview-support-jump { min-block-size: 36px; }
 .workbench .overview-command-deck > .overview-view:not([hidden]) {
   min-block-size: 0;
   background: var(--overview-pane);
@@ -130,6 +132,7 @@ export const overviewDesktopLayout = `
   border-radius: inherit;
   color: var(--overview-copy);
   cursor: pointer;
+  scroll-margin-block-start: var(--wb-space-group, 8px);
 }
 .workbench .overview-command-support > details:not([open]) > summary { height: 100%; }
 .workbench .overview-command-support .overview-support-copy { display: grid; gap: 2px; align-self: start; min-inline-size: 0; overflow-wrap: anywhere; }

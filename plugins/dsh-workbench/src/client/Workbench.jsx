@@ -1,7 +1,7 @@
 import { createAgentSaveController } from './agent-save-controller.mjs';
 import { createAgentSaveIntent, agentSaveSessionStorage } from '../shared/agent-save-intent.mjs';
 import { formatLocalDateTime as formatDate } from '../shared/local-dates.mjs';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import pluginPackage from '../../package.json';
 
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
@@ -536,6 +536,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [overviewCardJourney, setOverviewCardJourney] = useState(null);
   const overviewGraphControl = useRef(null);
   const overviewSupportRef = useRef(null);
+  const overviewSupportId = useId();
   const [cardHistoryOrigin, setCardHistoryOrigin] = useState(null);
   const [dailyReportOrigin, setDailyReportOrigin] = useState(null);
   useEffect(() => {
@@ -3259,13 +3260,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <style>{overviewDesktopLayout}</style>
         <header className="overview-command-header">
           <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
-        <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
-          <button ref={overviewGraphControl} className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'}
-            aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('graph')}>关系画布</button>
-          <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'}
-            aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('list')}>卡片列表</button>
-          <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
-        </div>
+          <div className="overview-header-actions wb-ui-surface">
+            <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
+              <button ref={overviewGraphControl} className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'}
+                aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('graph')}>关系画布</button>
+              <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'}
+                aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('list')}>卡片列表</button>
+              <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
+            </div>
+            <button className="button overview-support-jump" type="button" aria-controls={overviewSupportId} onClick={() => {
+              const target = overviewSupportRef.current?.querySelector(':scope > details > summary');
+              target?.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+              target?.focus({ preventScroll: true });
+            }}>前往 CEO 工作区</button>
+          </div>
         </header>
         <div className="overview-view overview-command-canvas" hidden={overviewView !== 'graph'}><GraphCanvas
           visible={activeTab === 'overview' && overviewView === 'graph'}
@@ -3326,7 +3334,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           }))}
           executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
         /></div>}
-        <section className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}>
+        <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}>
         {canSaveUnassignedTarget && <details className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
           <summary><span className="overview-support-copy"><b>给 CEO 交办</b><small>记录待推进的目标</small></span></summary>
           <div className="overview-intake-body">

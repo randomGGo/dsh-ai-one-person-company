@@ -85,6 +85,22 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       expect(await support.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       expect(await summaries.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().y)).size)).toBe(rows);
     }
+    await page.setViewportSize({ width: 780, height: 620 });
+    const jump = page.getByRole('button', { name: '前往 CEO 工作区', exact: true });
+    const intake = support.locator('.ceo-goal-intake > summary');
+    expect(await support.evaluate(node => node.getBoundingClientRect().bottom > innerHeight)).toBe(true);
+    expect(await jump.getAttribute('aria-controls')).toBe(await support.getAttribute('id'));
+    await jump.press('Enter');
+    expect(await intake.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return node === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight && node.contains(hit);
+    })).toBe(true);
+    expect(await page.getByRole('button', { name: '关系画布', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    await page.keyboard.press('Enter');
+    await support.getByRole('textbox', { name: '交办目标', exact: true }).waitFor();
+    await intake.press('Space');
+    expect(await page.evaluate(() => window.writes)).toEqual([]);
     await page.setViewportSize({ width: 2560, height: 1080 });
     await support.locator('.ceo-goal-intake > summary').press('Enter');
     await support.locator('.daily-report > summary').press('Enter');
