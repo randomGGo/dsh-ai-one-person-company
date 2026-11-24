@@ -71,7 +71,7 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
           <p>当前目录：<code>{binding.workspaceRoot}</code></p>
           <p>分支：<code>{binding.branch}</code> · 基线 {binding.baseCommit.slice(0, 8)} · 登记提交 {binding.currentCommit.slice(0, 8)} · 绑定版本 {binding.revision}</p>
           <p>本任务修改范围 · {binding.declaredScope.join('、')}</p>
-          <p>{inspection.status === 'verified' ? '目录与提交身份已核验' : inspection.status === 'changed' ? '目录、分支或提交已变化，请重新检查并确认绑定' : inspection.status === 'unavailable' ? '当前工作区无法核验' : '已载入登记信息，尚未检查当前目录'}</p>
+          <p>{inspection.status === 'verified' ? '目录与提交身份已核验' : inspection.status === 'changed' ? '目录、分支或提交已变化，请重新检查并确认绑定' : inspection.status === 'unavailable' ? '当前工作区无法核验' : '已载入登记信息，本次尚未核验'}</p>
           {inspection.reason && messages[inspection.reason] && <p role="status">{messages[inspection.reason]}</p>}
           {inspection.workspaceState?.clean === false && <p>工作树有未提交修改；提交记录未覆盖这些内容。</p>}
           {inspection.workspaceState?.submodulesExcluded && <p>Git 子模块内容未检查；需要查看时请将子模块单独绑定为任务工作区。</p>}
@@ -79,9 +79,11 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
           {inspection.coordinationIncomplete && <p>部分改动路径或子模块未能核对，请补查后再安排并行。</p>}
           {inspection.status === 'verified' && !inspection.coordinationIncomplete && !inspection.conflicts?.length && <p>已登记的同仓库任务中，未发现交叉路径或共用目录。</p>}
           <button className="button" type="button" aria-disabled={busy} onClick={() => void act('核对当前工作区', async () => {
+            setInspection({ status: 'unchecked', binding, conflicts: [] });
             setInspection(await readWithDeadline(() => adapter.inspectTaskWorkspaceBinding(handoffId)));
           })}>核对当前工作区</button>
         </div>}
+        {loaded && !binding && !candidate && <p>此任务尚未关联代码工作区。</p>}
         <label>已有代码目录<input value={root} maxLength={2000} disabled={busy || !loaded}
           placeholder="填写此任务独立 Git 工作区的完整路径" onChange={(event) => change(() => setRoot(event.target.value))} /></label>
         <label>计划修改的文件或目录（每行一项）<textarea value={scope} rows={3} maxLength={50000} disabled={busy || !loaded}

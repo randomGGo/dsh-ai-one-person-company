@@ -3898,28 +3898,40 @@ function TeamWorkflowDetails({ workflow, onOpenStaffingProposal }) {
 }
 
 function ExecutionPlatformPreflightPanel({ adapter, handoff, refreshKey, onPreflight }) {
-  const [preflight, setPreflight] = useState(null);
-  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
   const [refresh, setRefresh] = useState(0);
+  const current = result && result.adapter === adapter && result.handoffId === handoff.id
+    && result.refreshKey === refreshKey && result.refresh === refresh ? result : null;
   useEffect(() => {
+    const controller = new AbortController();
     let active = true;
-    setPreflight(null); setError(''); onPreflight?.(null);
-    adapter.getExecutionPlatformPreflight({ handoffId: handoff.id })
+    const scope = { adapter, handoffId: handoff.id, refreshKey, refresh };
+    onPreflight?.(null);
+    readWithDeadline(() => adapter.getExecutionPlatformPreflight({ handoffId: handoff.id }), controller)
       .then((value) => {
+        if (!active) return;
         if (value?.handoffId !== handoff.id) throw new Error('execution-platform-preflight-task-mismatch');
-        if (active) { setPreflight(value); onPreflight?.(value); }
+        setResult({ ...scope, value });
+        onPreflight?.(value);
       })
-      .catch((reason) => { if (active) setError(messageOf(reason)); });
-    return () => { active = false; };
+      .catch((reason) => {
+        if (!active) return;
+        setResult({ ...scope, error: reason?.name === 'TimeoutError' ? '读取能力证据超过 15 秒，请重试。'
+          : reason?.message === 'execution-platform-preflight-task-mismatch' ? '返回的证据与当前任务不匹配，请重试。'
+            : '暂时无法读取当前任务的能力证据，请重试。' });
+      });
+    return () => { active = false; controller.abort(); };
   }, [adapter, handoff.id, refreshKey, refresh]);
+  const preflight = current?.value;
   const osReceipt = preflight?.osExecutionReceipt;
   const visiblePreflight = osReceipt && (handoff.execution?.osRunnerBound !== true || osReceipt.handoffId !== handoff.id || osReceipt.requestId !== handoff.execution?.requestId
     || osReceipt.sessionId !== handoff.execution?.sessionId) ? { ...preflight, osExecutionReceipt: null } : preflight;
   return <details id={`task-diagnostic-platform-${handoff.id}`} className="team-workflow-details">
     <summary>文件工具与执行隔离</summary>
-    {error ? <p role="status">预查暂未读回。 <code>{error}</code></p>
+    {current?.error ? <p className="notice notice-error" role="alert">{current.error}</p>
       : visiblePreflight ? <ExecutionPlatformEvidence preflight={visiblePreflight} /> : <p role="status">正在读取当前任务的能力证据…</p>}
-    <button className="button" type="button" disabled={!preflight && !error} onClick={() => setRefresh((value) => value + 1)}>重读预查</button>
+    <button className="button" type="button" aria-disabled={!current}
+      onClick={() => { if (current) setRefresh((value) => value + 1); }}>重新读取能力证据</button>
   </details>;
 }
 

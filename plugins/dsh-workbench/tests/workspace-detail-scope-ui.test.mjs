@@ -330,7 +330,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       const common = { cards, agents: [agent], overviewHandoffs, todoOverviewCapability: true, taskDetailScopeCapability: true,
         taskHistoryBodyScopeCapability: ${bodyScope}, taskHistoryEntryCapability: ${bodyScope}, reviewRequests: [review],
         executionPermissionRequests: [permission], nativeTextAuthorizations: [grant],
-        taskWorkspaceBindingCapability: true, localTextExecutionCapability: true, sharedWorkspace: true };
+        taskWorkspaceBindingCapability: true, localTextExecutionCapability: true, sharedWorkspace: true,
+        executionPlatformPreflightCapability: ${!bodyScope} };
       window.calls = { detail: [], full: 0, byId: [] };
       window.bodyScopes = [];
       window.overviewReads = [];
@@ -410,8 +411,21 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
         },
         listCardLinks: async () => ({ links: [] }),
         getLocalTextExecutionInfo: async (id) => { window.localInfoReads.push(id); return { available: false }; },
-        getTaskWorkspaceBinding: async (id) => { window.workspaceBindingReads.push(id); return binding; },
-        inspectTaskWorkspaceBinding: async () => ({ status: 'verified', binding, conflicts: [{ handoffId: 'b-one', sameRoot: true }] }),
+        getTaskWorkspaceBinding: async (id) => { window.workspaceBindingReads.push(id); return id === 'history-0' ? null : binding; },
+        inspectTaskWorkspaceBinding: async () => {
+          if (window.failBindingInspection) throw new Error('synthetic mount unavailable');
+          return { status: 'verified', binding, conflicts: [{ handoffId: 'b-one', sameRoot: true }] };
+        },
+        getExecutionPlatformPreflight: async ({ handoffId }) => {
+          if (handoffId === 'a-one' && window.holdNextPreflight) {
+            window.holdNextPreflight = false;
+            return new Promise(resolve => {
+              window.releaseOldPreflight = () => resolve({ handoffId, hostOs: { platform: 'linux' } });
+            });
+          }
+          if (handoffId === 'a-one' && window.returnWrongPreflight) return { handoffId: 'b-one', hostOs: { platform: 'darwin' } };
+          return { handoffId, hostOs: { platform: 'win32' }, appRoute: { fileTools: { status:'workspace-selection-required' } } };
+        },
         previewTaskWorkspaceBinding: async () => null,
         bindTaskWorkspace: async () => { throw new Error('No write is expected'); },
       };
@@ -593,6 +607,20 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await history.getByRole('button', { name: '核对当前工作区' }).click();
     const conflict = history.getByLabel('修改范围需要协调');
     await conflict.getByText('卡片 B 关联任务').waitFor();
+    if (!bodyScope) {
+      const binding = history.locator('.current-task-record .task-workspace-binding');
+      const inspect = binding.getByRole('button', { name: '核对当前工作区', exact: true });
+      await page.evaluate(() => { window.failBindingInspection = true; });
+      await inspect.press('Enter');
+      await binding.getByRole('alert').filter({ hasText: '核对当前工作区失败' }).waitFor();
+      expect(await binding.getByText('目录与提交身份已核验', { exact: true }).count()).toBe(0);
+      expect(await binding.getByText('F:/synthetic', { exact: true }).isVisible()).toBe(true);
+      expect(await conflict.count()).toBe(0);
+      expect(await inspect.evaluate(el => document.activeElement === el)).toBe(true);
+      await page.evaluate(() => { window.failBindingInspection = false; });
+      await inspect.press('Enter');
+      await conflict.getByText('卡片 B 关联任务').waitFor();
+    }
     await history.getByText('对照两项任务的请求时间', { exact: true }).click();
     await history.getByLabel('同项目任务').selectOption('b-one');
     await history.getByText('Host 任务观察区间重叠 5 秒。').waitFor();
@@ -663,6 +691,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(1);
     const oldest = history.locator('.current-task-record');
     await oldest.getByText('代码工作区与修改范围', { exact: true }).click();
+    await oldest.getByText('此任务尚未关联代码工作区。', { exact: true }).waitFor();
     const oldestCompare = oldest.getByText('对照两项任务的请求时间', { exact: true });
     await oldestCompare.waitFor();
     expect(await oldest.getByLabel('同项目任务').count()).toBe(0);
@@ -694,6 +723,34 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await page.getByRole('button', { name: '刷新工作台' }).click();
     await expect.poll(() => page.evaluate(() => window.overviewReads.length)).toBeGreaterThan(priorOverviewReads);
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
+    if (!bodyScope) {
+      await page.clock.install();
+      await navigation.getByRole('button', { name: /待办/ }).press('Enter');
+      await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).press('Enter');
+      await list.locator('.workspace-task-row').filter({ hasText: '卡片 A 主任务' }).getByRole('button', { name: '查看结果' }).press('Enter');
+      const preflight = page.locator('#task-diagnostic-platform-a-one');
+      await preflight.locator(':scope > summary').press('Enter');
+      const host = preflight.locator(':scope > p').filter({ hasText: /^当前主机/u });
+      await host.filter({ hasText: 'Windows' }).waitFor();
+      const retry = preflight.getByRole('button', { name: '重新读取能力证据' });
+      await page.evaluate(() => { window.holdNextPreflight = true; });
+      await retry.press('Enter');
+      await page.waitForFunction(() => typeof window.releaseOldPreflight === 'function');
+      expect(await host.count()).toBe(0);
+      await page.clock.fastForward(15_100);
+      await preflight.getByRole('alert').filter({ hasText: '超过 15 秒' }).waitFor();
+      expect(await retry.evaluate(el => document.activeElement === el)).toBe(true);
+      await page.evaluate(() => { window.returnWrongPreflight = true; });
+      await retry.press('Enter');
+      await preflight.getByRole('alert').filter({ hasText: '返回的证据与当前任务不匹配' }).waitFor();
+      expect(await host.count()).toBe(0);
+      await page.evaluate(() => { window.returnWrongPreflight = false; });
+      await retry.press('Enter');
+      await host.filter({ hasText: 'Windows' }).waitFor();
+      await page.evaluate(() => window.releaseOldPreflight());
+      await page.clock.runFor(50);
+      expect(await host.textContent()).toContain('Windows');
+    }
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
 }, 30_000);
