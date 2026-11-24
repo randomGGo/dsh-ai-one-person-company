@@ -1121,13 +1121,51 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     updateReviewDraftDirty(saved.handoffId, false);
   }, input.risk === 'ordinary' ? '普通授权内成果已提交独立复核请求' : '待用户决策记录已提交；未执行任务或增加权限');
 
-  const decideReviewRequest = (input) => run(async () => {
-    const saved = await adapter.decideReviewRequest(input);
-    const expectedStatus = input.decision === 'accept' ? 'accepted' : 'rejected';
-    if (!saved?.id || saved.id !== input.id || saved.status !== expectedStatus || saved.decidedBy !== 'owner') throw new Error('用户决策未返回有效的持久化回执');
-    setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
-    updateReviewDraftDirty(saved.handoffId, false);
-  }, '用户验收记录已保存；未执行任务或增加权限');
+  const decideReviewRequest = async (input, request) => {
+    let outcome = { status: 'failed', message: '当前操作未提交。请稍后再试。' };
+    await run(async () => {
+      let saved;
+      try {
+        saved = await readWithDeadline(() => adapter.decideReviewRequest(input));
+      } catch {
+        outcome = { status: 'unconfirmed' };
+        return;
+      }
+      if (!matchesReviewDecision(saved, request, input)) {
+        outcome = { status: 'unconfirmed' };
+        return;
+      }
+      setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
+      outcome = { status: 'saved' };
+    });
+    return outcome;
+  };
+
+  const checkReviewDecision = async (input, request) => {
+    let outcome = { status: 'unconfirmed', message: '暂时无法读取本次决定。可在此重试核对。' };
+    await run(async () => {
+      const current = await readWithDeadline(() => readCurrentTaskWorkspace(request.handoffId));
+      const task = current.handoffs.find((item) => item.id === request.handoffId);
+      const saved = current.reviewRequests?.find((item) => item.id === input.id);
+      if (task?.execution?.status !== 'completed' || task.execution.sessionId !== request.sessionId
+        || !reviewDecisionBindingMatches(saved, request)) {
+        outcome = { status: 'unconfirmed', message: '回执与本次决定的任务或成果绑定不一致。请核对原任务后重试读取。' };
+        return;
+      }
+      if (saved.status === 'pending_user' && !saved.decidedAt && !saved.decidedBy) {
+        outcome = { status: 'pending', message: '本次决定尚未记录。可继续核对，或按原内容重试。' };
+        return;
+      }
+      if (!['accepted', 'rejected'].includes(saved.status) || saved.decidedBy !== 'owner' || !saved.decidedAt) {
+        return;
+      }
+      setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
+      outcome = matchesReviewDecision(saved, request, input)
+        ? { status: 'saved' }
+        : { status: 'changed', message: '已读取当前决定，其内容与本次提交不同。请查看下方回执。' };
+    }, undefined, () => {});
+    return outcome;
+  };
 
   const submitIndependentReview = (input) => {
     let failure = null;
@@ -3764,7 +3802,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
                 busy={busy} onRefresh={() => refreshHandoff(item.id)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
-              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onDecide={decideReviewRequest} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)} />}
+              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)} />}
               {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
                 adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
               {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
@@ -4141,6 +4179,17 @@ function formatExecutionStatus(status, handoff) {
   if (handoff?.execution?.slotParkStatus === 'parked-awaiting-governance' || handoff?.execution?.slotPark?.status === 'parked') return '已让出执行槽，等待档案治理';
   if (status === 'interrupted') return '中断，状态待核实';
   return ({ pending: '待手动执行', queued: '排队等待', queued_paused: '排队已暂停', cancelled: '已撤回', starting: '创建会话中', running: '执行中', completed: '已完成', failed: '失败', interrupted: '中断，可刷新' })[status] ?? status;
+}
+
+function reviewDecisionBindingMatches(saved, request) {
+  return Boolean(request.sessionId && request.resultDigest) && saved?.id === request.id && saved.handoffId === request.handoffId
+    && saved.sessionId === request.sessionId && saved.resultDigest === request.resultDigest
+    && saved.resultBinding !== 'stale';
+}
+
+function matchesReviewDecision(saved, request, input) {
+  return reviewDecisionBindingMatches(saved, request) && saved.decidedBy === 'owner' && Boolean(saved.decidedAt)
+    && saved.status === (input.decision === 'accept' ? 'accepted' : 'rejected') && saved.reason === input.reason;
 }
 
 function mergeReviewRequest(records, saved) {

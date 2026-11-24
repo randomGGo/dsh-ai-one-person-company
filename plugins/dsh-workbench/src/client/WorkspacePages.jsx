@@ -1272,6 +1272,7 @@ export function HandoffReviewPanel({
   formatDate: formatDate2,
   onCreate,
   onDecide,
+  onCheckDecision,
   onSubmitIndependentReview,
   onDraftDirtyChange = () => {}
 }) {
@@ -1279,6 +1280,12 @@ export function HandoffReviewPanel({
   const [rationale, setRationale] = useState("");
   const [authorizationRef, setAuthorizationRef] = useState("");
   const [decisionReason, setDecisionReason] = useState("");
+  const [decisionPhase, setDecisionPhase] = useState(null);
+  const [pendingDecision, setPendingDecision] = useState(null);
+  const [decisionMessage, setDecisionMessage] = useState("");
+  const reviewRegion = useRef(null);
+  const checkDecisionButton = useRef(null);
+  const decisionOrigin = useRef(null);
   const [escalationRisk, setEscalationRisk] = useState("important");
   const [escalationReason, setEscalationReason] = useState("");
   const [draftDirty, setDraftDirty] = useState({});
@@ -1313,7 +1320,7 @@ export function HandoffReviewPanel({
     setRisk("ordinary");
     setRationale("");
     setAuthorizationRef("");
-    updateDraftDirty("panel", Boolean(decisionReason.trim()));
+    updateDraftDirty("panel", false);
   };
   const submitCreate = async event => {
     event.preventDefault();
@@ -1328,27 +1335,48 @@ export function HandoffReviewPanel({
     setRisk("ordinary");
     setRationale("");
     setAuthorizationRef("");
-    updateDraftDirty("panel", Boolean(decisionReason.trim()));
-  };
-  const submitDecision = async (request, decision) => {
-    if (!decisionReason.trim()) return;
-    const saved = await onDecide({
-      id: request.id,
-      decision,
-      reason: decisionReason.trim()
-    });
-    if (!saved) return;
-    setDecisionReason("");
-    updateDraftDirty("panel", Boolean(rationale.trim() || authorizationRef.trim() || risk !== "ordinary"));
+    updateDraftDirty("panel", false);
   };
   const clearDecisionDraft = () => {
     setDecisionReason("");
     updateDraftDirty("decision", false);
-    updateDraftDirty("panel", Boolean(rationale.trim() || authorizationRef.trim() || risk !== "ordinary"));
   };
+  const updateDecision = async (event, draft, checking = false) => {
+    if (busy || decisionPhase || !draft.input.reason) return;
+    decisionOrigin.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
+    setDecisionPhase(checking ? "checking" : "saving");
+    setDecisionMessage("");
+    try {
+      const outcome = await (checking ? onCheckDecision : onDecide)(draft.input, draft.request);
+      if (outcome.status === "saved" || outcome.status === "changed") {
+        setPendingDecision(null);
+        clearDecisionDraft();
+        setDecisionMessage(outcome.message ?? "本次验收决定已核对。");
+      } else {
+        if (outcome.status === "unconfirmed" || outcome.status === "pending") {
+          setPendingDecision({ ...draft, canRetry: outcome.status === "pending" });
+        }
+        setDecisionMessage(outcome.message ?? "本次验收决定尚未确认。请先核对回执。");
+      }
+    } finally { setDecisionPhase(null); }
+  };
+  const decisionBlocked = busy || Boolean(decisionPhase) || Boolean(pendingDecision);
+  useEffect(() => {
+    const origin = decisionOrigin.current;
+    if (!origin || decisionPhase) return;
+    decisionOrigin.current = null;
+    if (document.activeElement === origin || document.activeElement === document.body) {
+      (checkDecisionButton.current ?? reviewRegion.current)?.focus();
+    }
+  }, [decisionPhase]);
   useEffect(() => () => onDraftDirtyChange(false), [handoff.id]);
-  return <section id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="结果复核与用户决策">
+  return <section ref={reviewRegion} id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="结果复核与用户决策">
   {<h4>结果复核与用户决策</h4>}
+  {(decisionPhase || decisionMessage) && <p role="status">{decisionPhase === "saving" ? "正在保存验收决定…" : decisionPhase === "checking" ? "正在核对本次验收回执…" : decisionMessage}</p>}
+  {pendingDecision && <div className="button-row">
+    <button ref={checkDecisionButton} className="button" type="button" disabled={busy || Boolean(decisionPhase)} onClick={event => { void updateDecision(event, pendingDecision, true); }}>核对本次验收决定</button>
+    {pendingDecision.canRetry && <button className="button" type="button" disabled={busy || Boolean(decisionPhase)} onClick={event => { void updateDecision(event, pendingDecision); }}>按原决定重试</button>}
+  </div>}
   {resultChanged && <p className="review-request-warning">该任务已有验收请求，但关联执行会话或成果已变化/不可用。旧请求仅保留作历史凭证，不能决定或复核当前成果。</p>}
   {handoffRequests.length ? <div className="review-request-list">{handoffRequests.map(request => {
         const stale = request.resultBinding === "stale" || resultChanged || request.sessionId !== execution.sessionId;
@@ -1412,18 +1440,18 @@ export function HandoffReviewPanel({
       </form>}
       {!stale && request.status === "pending_user" && <div className="review-decision-form">
         {<p>此记录只供用户作验收决定；提交不会执行任务、改变权限或写入正式业务档案。</p>}
-        {<label>决定理由{<textarea maxLength={1e3} disabled={busy} value={decisionReason} onChange={event => {
+        {<label>决定理由{<textarea maxLength={1e3} disabled={decisionBlocked} value={decisionReason} onChange={event => {
                 setDecisionReason(event.target.value);
                 updateDraftDirty("decision", Boolean(event.target.value.trim()));
               }} placeholder="说明接受或驳回该验收请求的理由" />}</label>}
         {<div>
-          {<button className="button button-primary" disabled={busy || !decisionReason.trim()} type="button" onClick={() => {
-                void submitDecision(request, "accept");
+          {<button className="button button-primary" disabled={decisionBlocked || !decisionReason.trim()} type="button" onClick={event => {
+                void updateDecision(event, { request, input: { id: request.id, decision: "accept", reason: decisionReason.trim() } });
               }}>记录接受此验收请求</button>}
-          {<button className="button" disabled={busy || !decisionReason.trim()} type="button" onClick={() => {
-                void submitDecision(request, "reject");
+          {<button className="button" disabled={decisionBlocked || !decisionReason.trim()} type="button" onClick={event => {
+                void updateDecision(event, { request, input: { id: request.id, decision: "reject", reason: decisionReason.trim() } });
               }}>记录驳回此验收请求</button>}
-          {decisionReason && <button className="button" disabled={busy} type="button" onClick={clearDecisionDraft}>取消决定草稿</button>}
+          {decisionReason && <button className="button" disabled={decisionBlocked} type="button" onClick={clearDecisionDraft}>取消决定草稿</button>}
         </div>}
       </div>}
       {["accepted", "rejected"].includes(request.status) && <>
