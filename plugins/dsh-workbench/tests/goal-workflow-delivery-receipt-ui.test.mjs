@@ -738,6 +738,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
     await delivery.getByRole('button', { name: '查看终验回执', exact: true }).press('Enter');
     await page.locator('#workflow-delivery-acceptance-fixture-step:focus').waitFor();
+    const confirmation = '2026-11-20T00:01:00.000Z';
+    const stamp = delivery.locator(`time[datetime="${confirmation}"]`);
+    expect(await stamp.getAttribute('title')).toBe(confirmation);
+    expect(await stamp.textContent()).toBe(await page.evaluate(value => new Date(value).toLocaleString(), confirmation));
     expect(await progress.getByRole('status').innerText()).toBe('工作流已完成');
     await progress.getByText('验收 · 已接受第 3 轮', { exact: true }).waitFor();
     expect(await progress.innerText()).toContain('查看交付与终验回执');

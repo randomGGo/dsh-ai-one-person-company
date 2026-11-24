@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './CeoControlledPatrolPanel.css';
 import { CeoControlledRecoveryActions } from './CeoControlledRecoveryActions.jsx';
+import { LocalDateTime } from './LocalDateTime.jsx';
 
 const MAX_COUNT = 1000;
 const EMPTY_CARDS = Object.freeze([]);
@@ -299,9 +300,10 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
 
     {lifecycleReady && <section className="ceo-patrol-card">
       <h4>插件生命周期巡查</h4>
-      <p>状态：{lifecycleBinding.enabled ? '已启用' : '关闭'} · {lifecycleBinding.intervalMinutes ?? 60} 分钟 · {lifecycleBinding.running ? '插件运行中' : '插件未运行'} · 上次检查 {lifecycleBinding.lastCheckAt ?? '无'}</p>
+      <p>状态：{lifecycleBinding.enabled ? '已启用' : '关闭'} · {lifecycleBinding.intervalMinutes ?? 60} 分钟 · {lifecycleBinding.running ? '插件运行中' : '插件未运行'} · 上次检查 {lifecycleBinding.lastCheckAt
+        ? <LocalDateTime value={lifecycleBinding.lastCheckAt} /> : '无'}</p>
       {lifecycleBinding.lastOutcome && <p>上次结果：{checkLabel(lifecycleBinding.lastOutcome)}</p>}
-      {lifecycleBinding.stoppedAt && <p>最近记录的停止时间 {lifecycleBinding.stoppedAt}。停止期间不做间隔巡查。</p>}
+      {lifecycleBinding.stoppedAt && <p>最近记录的停止时间 <LocalDateTime value={lifecycleBinding.stoppedAt} />。停止期间不做间隔巡查。</p>}
       <PatrolCheckHistory checks={lifecycleBinding.recentChecks} title="所选授权的近期启动与间隔检查"
         empty="此授权暂无可回查的触发来源。" occurrences={state.occurrences} handoffs={handoffs} onViewHandoff={onViewHandoff} />
       <details className="ceo-lifecycle-settings">
@@ -341,7 +343,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
           onClick={() => void revoke(grant)}>撤回授权</button>}
       </article>)}
       {state.occurrences.filter((occurrence) => occurrence.projectName === projectName).map((occurrence) => <article className="ceo-patrol-record" key={occurrence.occurrenceId}>
-        <b>{occurrenceLabel(occurrence.status)}</b> · {occurrence.triggerSource === 'plugin-lifecycle' ? '插件生命周期' : 'DSH Schedule'} · {occurrence.scheduledAt}
+        <b>{occurrenceLabel(occurrence.status)}</b> · {occurrence.triggerSource === 'plugin-lifecycle' ? '插件生命周期' : 'DSH Schedule'} · <LocalDateTime value={occurrence.scheduledAt} />
         {ceoOccurrenceNeedsOwnerReview(occurrence)
           && <p role="alert">需由 Owner 人工核对来源与实际结果。此处不会自动恢复、重试或关闭任务。</p>}
         <details><summary>任务记录详情</summary><p>来源 {occurrence.triggerSource === 'plugin-lifecycle' ? '插件生命周期' : 'DSH Schedule'} · 巡查 {occurrence.occurrenceId} · 授权 {occurrence.grantId}</p>
@@ -372,7 +374,7 @@ function PatrolCheckHistory({ checks, title, empty, occurrences, handoffs, onVie
       const source = check.trigger === 'startup' ? '插件启动' : check.trigger === 'interval' ? '运行期间定时' : 'DSH 计划收件';
       const unknown = check.admissionUnknown === 1 || check.reason === 'ceo-controlled-shared-outcome-unknown';
       return <li className="ceo-patrol-record" key={check.id}>
-        <b>{source} · {unknown ? '结果待人工核对' : checkLabel(check.outcome)}</b> · {check.checkedAt}
+        <b>{source} · {unknown ? '结果待人工核对' : checkLabel(check.outcome)}</b> · <LocalDateTime value={check.checkedAt} />
         {check.currentSchedule === 0 && <p>此前的计划</p>}
         {check.reason && <p>{checkReason(check.reason)}</p>}
         {check.delayedIntervals > 0 && <p>本次定时回调延迟跨过 {check.delayedIntervals} 个间隔，未补跑。</p>}

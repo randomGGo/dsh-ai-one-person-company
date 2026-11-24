@@ -6,6 +6,7 @@ import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.
 import { WorkflowLocalTestEvidence, WorkflowRunReproduction } from './WorkflowRunReproduction.jsx';
 import { workflowRunChecks } from '../shared/workflow-run-reproduction.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
+import { LocalDateTime } from './LocalDateTime.jsx';
 
 const statusLabel = {
   pending_review: '待独立复核',
@@ -344,7 +345,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, filesId,
     {receipt.fileVersion && <p>历史手工登记版本 <code>{receipt.fileVersion}</code></p>}
     {receipt.fileEvidence && <details><summary>终验时核对的文件指纹</summary><ul>{receipt.fileEvidence.files.map(file =>
       <li key={file.path}><code>{file.path}</code> · <code>{file.digest}</code></li>)}</ul></details>}
-    <p>确认时间 {receipt.acceptedAt}</p>
+    <p>确认时间 <LocalDateTime value={receipt.acceptedAt} /></p>
     {receipt.note && <p>交付小结 · {receipt.note}</p>}
   </div>;
   return <div>
@@ -591,8 +592,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
         {failure.file && <><code>{failure.file}</code> · </>}工作区证据未核验：{artifactReasonLabel[failure.reason] ?? failure.reason ?? failure.status}
       </p>}
       {verified && <>
-        <p>{list?.status === 'verified' && <>列表时间：{list.checkedAt} · </>}
-          {observedFile && <>文件核验时间：{fileInspection.checkedAt} · </>}任务结果、会话或工作区绑定变化时失效。</p>
+        <p>{list?.status === 'verified' && <>列表时间：<LocalDateTime value={list.checkedAt} /> · </>}
+          {observedFile && <>文件核验时间：<LocalDateTime value={fileInspection.checkedAt} /> · </>}任务结果、会话或工作区绑定变化时失效。</p>
         <p>绑定工作区 {verified.binding.branch} · {verified.binding.baseCommit.slice(0, 8)} → {verified.binding.currentCommit.slice(0, 8)}</p>
         <p>工作区状态提示：{verified.workspaceState?.clean === true ? '干净' : verified.workspaceState?.clean === false ? '存在未提交改动' : '未知'}；状态摘要仅作提示。</p>
         {verified.workspaceState?.submodulesExcluded && <p>子模块内容未检查，需单独绑定；此处清单不覆盖子模块内部文件。</p>}
@@ -617,8 +618,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
       {requests.length ? <ol>{requests.slice(0, 20).map((request) => {
         const status = request.resultBinding === 'stale' ? 'stale' : request.status;
         return <li key={request.id}>
-          {statusLabel[status] ?? status} · {request.risk} · {request.createdAt ?? '时间未知'}
-          {request.decidedAt && <p>决定时间：{request.decidedAt}</p>}
+          {statusLabel[status] ?? status} · {request.risk} · <LocalDateTime value={request.createdAt} fallback="时间未知" />
+          {request.decidedAt && <p>决定时间：<LocalDateTime value={request.decidedAt} /></p>}
           {request.resultSummary && <p>绑定结果摘要：{request.resultSummary}</p>}
           {request.reason && <p>决定理由：{request.reason}</p>}
           {request.rationale && <p>申请理由：{request.rationale}</p>}
@@ -640,7 +641,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
       <summary>运行记录与诊断</summary>
       <p>逐项检查及运行证据可在「分工与连续推进」的审核记录中查看。</p>
       <p>任务状态：{execution.status ?? '未知'}{execution.sessionId ? ` · Session ${execution.sessionId}` : ''}</p>
-      {(execution.startedAt || execution.completedAt) && <p>执行时间：{execution.startedAt ?? '未知'} → {execution.completedAt ?? '未结束'}</p>}
+      {(execution.startedAt || execution.completedAt) && <p>执行时间：<LocalDateTime value={execution.startedAt} /> → {execution.completedAt
+        ? <LocalDateTime value={execution.completedAt} /> : '未结束'}</p>}
       {execution.error && <details><summary>{execution.status === 'interrupted' ? '中断记录' : '失败记录'}</summary><pre>{execution.error.slice(0, 2000)}</pre></details>}
       {execution.diagnostic?.reasonKind && <p>失败类型：{execution.diagnostic.reasonKind}{execution.diagnostic.code ? ` · ${execution.diagnostic.code}` : ''}{Number.isSafeInteger(execution.diagnostic.retry) ? ` · 第 ${execution.diagnostic.retry + 1} 次尝试` : ''}</p>}
       {execution.requestId && <p>请求：<code>{execution.requestId}</code></p>}

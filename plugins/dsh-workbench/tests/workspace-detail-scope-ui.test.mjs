@@ -90,7 +90,9 @@ it('loads one controlled patrol snapshot only while the overview panel is open',
         getCeoControlledPatrolState: async () => {
           patrolReads += 1;
           return { grants: [], occurrences: [{ occurrenceId: 'synthetic-occurrence', status: 'outcome_unknown',
-            projectName: '读回状态 ' + patrolReads }] };
+            projectName: '读回状态 ' + patrolReads }], lifecyclePatrol: {
+            enabled: false, running: false, intervalMinutes: 60, lastCheckAt: '2026-11-22T18:00:00.000Z', stoppedAt: '2026-11-22T18:30:00.000Z',
+          } };
         },
       };
       for (const name of ['previewCeoControlledPatrolGrant', 'issueCeoControlledPatrolGrant', 'revokeCeoControlledPatrolGrant',
@@ -103,7 +105,7 @@ it('loads one controlled patrol snapshot only while the overview panel is open',
   const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
   try {
-    const page = await browser.newPage({ serviceWorkers: 'block' });
+    const page = await browser.newPage({ serviceWorkers: 'block', timezoneId: 'Asia/Hong_Kong' });
     page.setDefaultTimeout(6000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -123,6 +125,11 @@ it('loads one controlled patrol snapshot only while the overview panel is open',
     await summary.click();
     await recovery.getByText('读回状态 1', { exact: true }).waitFor();
     expect(await reads()).toBe(1);
+    for (const iso of ['2026-11-22T18:00:00.000Z', '2026-11-22T18:30:00.000Z']) {
+      const stamp = panel.locator(`time[datetime="${iso}"]`);
+      expect(await stamp.getAttribute('title')).toBe(iso);
+      expect(await stamp.textContent()).toBe(await page.evaluate(value => new Date(value).toLocaleString(), iso));
+    }
     expect(await recovery.getByRole('button', { name: '继续启动已排队任务' }).count()).toBe(0);
     await project.selectOption('合成项目');
     await panel.getByText('生命周期设置', { exact: true }).click();

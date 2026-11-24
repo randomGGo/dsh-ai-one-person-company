@@ -4,8 +4,25 @@ import { describe, expect, it } from 'vitest';
 import { buildTaskReviewEvidenceDraft, currentWorkflowReview } from '../src/client/task-review-evidence.mjs';
 import { TaskDeliverablesPanel, WorkflowDeliveryDetail, WorkflowReviewChecks } from '../src/client/TaskDeliverablesPanel.jsx';
 import { WorkflowLocalTestEvidence } from '../src/client/WorkflowRunReproduction.jsx';
+import { formatLocalDateTime } from '../src/shared/local-dates.mjs';
 
 describe('task review evidence draft', () => {
+  it('renders review and execution timestamps in local time with the original instant', () => {
+    const startedAt = '2026-11-20T19:20:30.123Z';
+    const createdAt = '2026-11-20T20:01:03.456Z';
+    const html = renderToStaticMarkup(React.createElement(TaskDeliverablesPanel, {
+      handoff: { id: 'synthetic-task', goal: '合成目标', execution: { startedAt } },
+      reviewRequests: [{ id: 'historical', handoffId: 'synthetic-task', status: 'accepted',
+        risk: 'ordinary', createdAt, decidedAt: 'invalid-legacy-date' }],
+    }));
+    for (const value of [startedAt, createdAt]) {
+      expect(html).toContain(`<time dateTime="${value}" title="${value}">${formatLocalDateTime(value)}</time>`);
+    }
+    expect(html).toContain('决定时间：未知');
+    expect(html.replace(/<[^>]+>/gu, '')).toContain(`${formatLocalDateTime(startedAt)} → 未结束`);
+    expect(html).not.toContain('invalid-legacy-date');
+  });
+
   it('shows discrepancies between a matching offline report and a separately entered DSH review', () => {
     const report = {
       source: { commit: 'a'.repeat(40), finishedCommit: 'b'.repeat(40), dirty: false, finishedDirty: false }, exitCode: 0,
