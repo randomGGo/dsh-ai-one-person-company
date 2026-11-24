@@ -201,6 +201,7 @@ export async function apply(ctx) {
         getAgentTemplate: (input) => productAction('getAgentTemplate', input),
         previewAgentTemplate: (input) => productAction('previewAgentTemplate', input),
         getAgentCreateReceipt: (input) => productAction('getAgentCreateReceipt', input),
+        getHandoffCreateReceipt: (input) => productAction('getHandoffCreateReceipt', input),
         listStaffingProposals: (input) => productAction('listStaffingProposals', input),
         previewStaffingProposal: (input) => productAction('previewStaffingProposal', input),
         confirmStaffingProposalDraft: (input) => productAction('confirmStaffingProposalDraft', input),

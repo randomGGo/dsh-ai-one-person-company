@@ -2094,7 +2094,13 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     if(archiveIdentity.getStore()?.kind!=='owner'||archiveIdentity.getStore()?.actorId!==LOCAL_OWNER_PRINCIPAL)throw new Error('agent-create-receipt-owner-required');
     if(!hasExactKeys(input,['requestId']))throw new Error('invalid-agent-create-request-id');
     return store.getAgentCreateReceipt(input.requestId);
-  }, ...executionPermissionActions });
+  },
+    getHandoffCreateReceipt(input) {
+      const identity = archiveIdentity.getStore();
+      if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('handoff-create-receipt-owner-required');
+      if (!hasExactKeys(input, ['requestId'])) throw new Error('invalid-handoff-create-request-id');
+      return store.getHandoffCreateReceipt(input.requestId);
+    }, ...executionPermissionActions });
   return {
     capabilities: Object.freeze({
       companyRolesCapability: true,
@@ -2292,7 +2298,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         'chooseExecutionProjectRoot', 'previewExecutionPermissionApproval', 'approveExecutionPermissionRequest', 'revokeExecutionPermissionGrant',
         'listPublicSkillSources', 'previewPublicSkillSource',
         'registerAgentTemplate', 'listAgentTemplates', 'listAgentTemplateVersions', 'getAgentTemplate', 'previewAgentTemplate',
-        'listStaffingProposals', 'previewStaffingProposal', 'confirmStaffingProposalDraft', 'getAgentCreateReceipt',
+        'listStaffingProposals', 'previewStaffingProposal', 'confirmStaffingProposalDraft', 'getAgentCreateReceipt', 'getHandoffCreateReceipt',
         'getImportedDocumentLibrary', 'configureImportedDocumentOcr', 'previewImportedDocument', 'cancelImportedDocumentPreview', 'confirmImportedDocument', 'listImportedDocuments', 'searchImportedDocuments', 'readImportedDocument', 'readImportedDocumentSource', 'getMobileSharingPreview']);
       for (const method of ['getSemanticSearchStatus', 'configureSemanticSearchModel', 'indexSemanticDocuments', 'searchSemanticDocuments', 'cancelSemanticOperation']) ownerMethods.add(method);
       for (const method of ['getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace']) ownerMethods.add(method);

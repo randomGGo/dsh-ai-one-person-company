@@ -2761,6 +2761,14 @@ export class WorkbenchStore {
     return this.attachNativeModelUsage([handoff])[0];
   }
 
+  getHandoffCreateReceipt(requestId) {
+    if (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+      throw new Error('invalid-handoff-create-request-id');
+    }
+    const row = this.db.prepare('SELECT id FROM workbench_handoffs WHERE request_id=?').get(requestId);
+    return row ? this.getHandoff(row.id) : null;
+  }
+
   inspectTaskExecutionHost(id, requestId) {
     const row = typeof requestId === 'string' && this.db.prepare(
       'SELECT execution_host_json FROM workbench_handoffs WHERE id=? AND execution_request_id=?',

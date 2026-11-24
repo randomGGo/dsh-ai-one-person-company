@@ -530,6 +530,10 @@ export function createFixtureAdapter() {
       requests.set(input.requestId, { signature, handoff });
       return structuredClone(handoff);
     },
+    async getHandoffCreateReceipt({ requestId }) {
+      const saved = requests.get(requestId)?.handoff;
+      return saved ? structuredClone(workspace.handoffs.find((handoff) => handoff.id === saved.id) ?? null) : null;
+    },
     async executeHandoff(id) {
       const handoff = workspace.handoffs.find((item) => item.id === id);
       if (!handoff) throw new Error('handoff-not-found');

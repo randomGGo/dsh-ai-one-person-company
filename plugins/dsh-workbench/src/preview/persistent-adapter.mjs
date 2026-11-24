@@ -1,7 +1,7 @@
 export function createPersistentPreviewAdapter(fixtureAdapter) {
   const persistent = new Set([
     'getWorkspace', 'getCard', 'listCardLinks', 'listMetricHistory', 'saveCard', 'saveMetric', 'deleteCard',
-    'createAgent', 'updateAgent', 'deleteAgent', 'saveProjectProgress', 'createHandoff', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'addCardLink', 'removeCardLink',
+    'createAgent', 'updateAgent', 'deleteAgent', 'saveProjectProgress', 'createHandoff', 'getHandoffCreateReceipt', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'addCardLink', 'removeCardLink',
     'createReviewRequest', 'decideReviewRequest', 'createExecutionPermissionRequest',
     'createAssistantTask', 'generateAssistantProfile', 'getArchiveLocation', 'getArchiveOverview', 'createArchiveLocation', 'bindArchiveLocation',
     'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry', 'readArchiveDocument', 'listCardArchiveLinks', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages', 'chooseArchiveDirectory', 'syncArchiveCards', 'listArchiveCardSources',

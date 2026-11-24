@@ -16,15 +16,25 @@ const fixture = `
   window.savedFixtureHandoffs = [];
   window.startedFixtureHandoffs = 0;
   window.handoffRequestIds = [];
+  window.handoffReadIds = [];
+  const checkReceipt = adapter.getHandoffCreateReceipt;
+  adapter.getHandoffCreateReceipt = (input) => {
+    window.handoffReadIds.push(input.requestId);
+    return checkReceipt(input);
+  };
   adapter.executeHandoff = async () => { window.startedFixtureHandoffs++; throw new Error('Unexpected execution'); };
   adapter.createHandoff = async (input) => {
     window.handoffRequestIds.push(input.requestId);
+    if (window.delayHandoffWrite) {
+      window.delayHandoffWrite = false;
+      await new Promise(resolve => { window.releaseHandoffWrite = resolve; });
+    }
     const result = await create(input);
+    window.savedFixtureHandoffs.push({ cardId: input.cardId, goal: input.goal });
     if (window.loseHandoffReceipt) {
       window.loseHandoffReceipt = false;
       throw new Error('合成保存回执丢失');
     }
-    window.savedFixtureHandoffs.push({ cardId: input.cardId, goal: input.goal });
     return result;
   };
   const read = adapter.getWorkspace;
@@ -326,20 +336,49 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
         await goal.fill('新卡片已配置，保存合成交办');
         const newCardId = await cardSelect.inputValue();
+        const writesAtStart = await page.evaluate(() => window.handoffRequestIds.length);
         await page.evaluate(() => { window.loseHandoffReceipt = true; });
         await save.press('Enter');
         const composer = page.getByRole('region', { name: '新建交办' });
-        await composer.getByRole('alert').filter({ hasText: '保存未确认，草稿已保留' }).waitFor();
+        await composer.getByRole('alert').filter({ hasText: '尚未确认交办是否保存' }).waitFor();
         expect(await goal.inputValue()).toBe('新卡片已配置，保存合成交办');
         expect(await cardSelect.inputValue()).toBe(newCardId);
-        await save.press('Enter');
+        expect(await goal.getAttribute('readonly')).not.toBeNull();
+        expect(await cardSelect.isDisabled()).toBe(true);
+        const checkReceipt = composer.getByRole('button', { name: '核对保存结果', exact: true });
+        await expect.poll(() => checkReceipt.evaluate(el => document.activeElement === el)).toBe(true);
+        await page.getByRole('button', { name: '收起交办表单', exact: true }).press('Enter');
+        await page.getByRole('button', { name: '继续交办草稿', exact: true }).press('Enter');
+        await expect.poll(() => checkReceipt.evaluate(el => document.activeElement === el)).toBe(true);
+        await checkReceipt.press('Enter');
         await page.getByRole('heading', { name: '新卡片已配置，保存合成交办' }).waitFor();
         expect(await page.evaluate(() => window.countSavedGoal('新卡片已配置，保存合成交办'))).toBe(1);
-        const [failedRequest, retryRequest] = await page.evaluate(() => window.handoffRequestIds.slice(-2));
-        expect(retryRequest).toBe(failedRequest);
-        expect(await page.evaluate(() => window.savedFixtureHandoffs.at(-1))).toEqual({
-          cardId: newCardId, goal: '新卡片已配置，保存合成交办',
-        });
+        expect(await page.evaluate(() => window.handoffReadIds)).toEqual(await page.evaluate(n => window.handoffRequestIds.slice(n), writesAtStart));
+
+        await back.press('Enter');
+        await page.clock.install();
+        await primary.press('Enter');
+        const delayedGoal = '宿主迟到时重试同一次合成交办';
+        await goal.fill(delayedGoal);
+        await cardSelect.selectOption(newCardId);
+        await page.evaluate(() => { window.delayHandoffWrite = true; });
+        await save.press('Enter');
+        await composer.getByRole('status').filter({ hasText: '正在保存交办' }).waitFor();
+        await expect.poll(() => page.evaluate(() => typeof window.releaseHandoffWrite)).toBe('function');
+        await page.clock.fastForward(15_100);
+        await checkReceipt.press('Enter');
+        await composer.getByRole('alert').filter({ hasText: '目前未查到原交办' }).waitFor();
+        expect(await page.evaluate(text => window.countSavedGoal(text), delayedGoal)).toBe(0);
+        await composer.getByRole('button', { name: '重试原保存', exact: true }).press('Enter');
+        await page.getByRole('heading', { name: delayedGoal, exact: true }).waitFor();
+        const [firstRequest, retryRequest] = await page.evaluate(() => window.handoffRequestIds.slice(-2));
+        expect(retryRequest).toBe(firstRequest);
+        expect(await page.evaluate(() => window.handoffReadIds.at(-1))).toBe(firstRequest);
+        const completedCalls = await page.evaluate(() => window.savedFixtureHandoffs.length);
+        await page.evaluate(() => window.releaseHandoffWrite());
+        await expect.poll(() => page.evaluate(() => window.savedFixtureHandoffs.length)).toBe(completedCalls + 1);
+        expect(await page.evaluate(text => window.countSavedGoal(text), delayedGoal)).toBe(1);
+        expect(await composer.isVisible()).toBe(false);
         expect(await page.evaluate(() => window.startedFixtureHandoffs)).toBe(0);
 
         await back.press('Enter');

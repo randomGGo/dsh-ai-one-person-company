@@ -11,7 +11,7 @@ export function suggestHandoffIntent(goal) {
   return detected.length === 1 ? ['记想法', '做调研', '安排执行'][detected[0]] : '待判断';
 }
 
-export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId, goal, onGoalChange, onIntentChange = () => {}, busy, canSubmit = true, deliveryPlanningAvailable = false, onCardChange, onSubmit, onDirectQuery, directQuestionAgentId = '', onDirectQuestionAgentChange = () => {}, onDirectQuestion, queryReceipt = null, onSaveUnassigned, onCreateCard, onOpenCard, onCancelDraft, temporaryAgentId = '', temporaryReason = '', onTemporaryChange = () => {}, compact = false, fixedCard = false, preview = false, persistentPreview = false, goalIntakeEnabled = persistentPreview }) {
+export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId, goal, onGoalChange, onIntentChange = () => {}, busy, canSubmit = true, deliveryPlanningAvailable = false, onCardChange, onSubmit, saveRecovery = null, onCheckSave, onRetrySave, onDirectQuery, directQuestionAgentId = '', onDirectQuestionAgentChange = () => {}, onDirectQuestion, queryReceipt = null, onSaveUnassigned, onCreateCard, onOpenCard, onCancelDraft, temporaryAgentId = '', temporaryReason = '', onTemporaryChange = () => {}, compact = false, fixedCard = false, preview = false, persistentPreview = false, goalIntakeEnabled = persistentPreview }) {
   const [intentOverride, setIntentOverride] = useState(null);
   const [saveError, setSaveError] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -20,13 +20,19 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   const discardPromptId = useId();
   const goalField = useRef(null);
   const keepDraftButton = useRef(null);
+  const recoveryButton = useRef(null);
   const hasDraft = Boolean(goal.trim() || temporaryAgentId || temporaryReason);
+  const fieldsLocked = busy || Boolean(saveRecovery);
+  const recoveryReady = saveRecovery?.phase === 'unconfirmed';
   useEffect(() => {
     if (!hasDraft) setConfirmDiscard(false);
   }, [hasDraft]);
   useEffect(() => {
     if (confirmDiscard) keepDraftButton.current?.focus();
   }, [confirmDiscard]);
+  useEffect(() => {
+    if (recoveryReady && !busy && !confirmDiscard) recoveryButton.current?.focus();
+  }, [recoveryReady, busy, confirmDiscard]);
   useEffect(() => {
     if (!goal.trim()) { setIntentOverride(null); setSaveError(''); onIntentChange(null); }
   }, [goal, onIntentChange]);
@@ -55,18 +61,18 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   else if (preview) saveHint = '可在待办查看已保存目标，之后手动选择归属。';
   else saveHint = '标题完全相同且唯一时自动关联已有卡片，否则请明确选择归属。保存后仍需交办。';
   return <section className={`handoff-composer${compact ? ' is-compact' : ''}`} aria-label="新建交办">
-    <label>交办目标<textarea ref={goalField} required disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
+    <label>交办目标<textarea ref={goalField} required readOnly={Boolean(saveRecovery)} disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
     {hasDraft && <p className="note">收起表单会保留草稿。重新载入或关闭工作台会清除草稿。</p>}
     <div className="handoff-composer-controls">
-      {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={busy} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={busy || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
+      {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={fieldsLocked} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={fieldsLocked || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
         <option value="">选择已有卡片</option>
         {cards.map((item) => <option key={item.id} value={item.id}>{item.title}{item.projectName ? ` · ${item.projectName}` : ''}{starterCardIds?.has(item.id) && ' · 预置卡片'}</option>)}
       </select></label>}
       {card && <p className="handoff-composer-agent">卡片默认负责人：{responsibleAgent?.name ?? '尚未设置或不可用'}</p>}
-      {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={busy} onClick={onCreateCard}>新建归属卡片</button>}
+      {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建归属卡片</button>}
     </div>
     {goalIntakeEnabled && <div className="handoff-composer-preview-guidance">
-      <label>意图提示（可修改）<select disabled={busy} value={suggestedIntent} onChange={(event) => {
+      <label>意图提示（可修改）<select disabled={fieldsLocked} value={suggestedIntent} onChange={(event) => {
         const value = event.target.value;
         setIntentOverride(value);
         onIntentChange({ value, source: 'owner' });
@@ -84,40 +90,49 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     {card && <details className="handoff-composer-temporary" open={Boolean(temporaryAgentId)}>
       <summary>本次临时改派（可选）</summary>
       {hasNamedProject ? temporaryCandidates.length ? <>
-        <label>临时执行者<select disabled={busy} value={temporaryAgentId} onChange={(event) => onTemporaryChange({ agentId: event.target.value, reason: event.target.value ? temporaryReason : '' })}>
+        <label>临时执行者<select disabled={fieldsLocked} value={temporaryAgentId} onChange={(event) => onTemporaryChange({ agentId: event.target.value, reason: event.target.value ? temporaryReason : '' })}>
           <option value="">使用卡片默认负责人</option>
           {temporaryCandidates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select><small>只影响本次任务，不会修改卡片负责人。</small></label>
         {temporaryAgent && <>
           <p className="handoff-composer-agent">本次执行者：{temporaryAgent.name} · {card.projectName}</p>
-          <label>临时职责 / 原因<textarea disabled={busy} maxLength={240} rows={compact ? 2 : 3} value={temporaryReason} onChange={(event) => onTemporaryChange({ agentId: temporaryAgentId, reason: event.target.value })} placeholder="说明这次任务为何临时交给该 Agent" /></label>
+          <label>临时职责 / 原因<textarea disabled={fieldsLocked} maxLength={240} rows={compact ? 2 : 3} value={temporaryReason} onChange={(event) => onTemporaryChange({ agentId: temporaryAgentId, reason: event.target.value })} placeholder="说明这次任务为何临时交给该 Agent" /></label>
         </>}
       </> : <p className="note">项目“{card.projectName}”没有可选的其他已启用 Agent。</p>
         : <p className="note">未归属具名项目，不能指定临时执行者。</p>}
     </details>}
-    {cards.length === 0 ? <div className="handoff-composer-shortcuts"><span>还没有业务卡片；可先保存为待归属，或新建卡片后交办。</span><button className="button" type="button" disabled={busy} onClick={onCreateCard}>新建业务卡片</button></div>
-      : card && !responsibleAgent && !temporaryAgent ? <div className="handoff-composer-shortcuts"><span>这张卡片没有可用负责人。设置卡片负责人后可继续交办，已填目标会保留。</span><button className="button" type="button" disabled={busy} onClick={() => onOpenCard(card)}>设置卡片负责人</button></div>
+    {cards.length === 0 ? <div className="handoff-composer-shortcuts"><span>还没有业务卡片；可先保存为待归属，或新建卡片后交办。</span><button className="button" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建业务卡片</button></div>
+      : card && !responsibleAgent && !temporaryAgent ? <div className="handoff-composer-shortcuts"><span>这张卡片没有可用负责人。设置卡片负责人后可继续交办，已填目标会保留。</span><button className="button" type="button" disabled={fieldsLocked} onClick={() => onOpenCard(card)}>设置卡片负责人</button></div>
         : null}
     <div className="handoff-composer-actions">
+      {saveRecovery && <div className="notice">
+        {recoveryReady
+          ? <p role="alert">{saveRecovery.message}</p>
+          : <p role="status">{saveRecovery.phase === 'checking' ? '正在核对保存结果…' : '正在保存交办…'}</p>}
+      </div>}
       <div className="button-row">
-        <button className="button button-primary" type="button" aria-describedby={card && saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
+        {!saveRecovery && <button className="button button-primary" type="button" aria-describedby={card && saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
           disabled={busy || !canSubmit || (card ? !ready : !goal.trim())} onClick={card ? () => {
             setSaveError('');
             onSubmit(setSaveError);
           } : onSaveUnassigned}>
           {card ? '保存交办' : goalIntakeEnabled ? '保存目标' : '保存为待归属'}
-        </button>
+        </button>}
+        {recoveryReady && onCheckSave && <button className="button button-primary" type="button" data-handoff-save-recovery
+          ref={recoveryButton} disabled={busy || confirmDiscard} onClick={onCheckSave}>核对保存结果</button>}
+        {recoveryReady && <button className={onCheckSave ? 'button' : 'button button-primary'} type="button" data-handoff-save-recovery
+          ref={onCheckSave ? undefined : recoveryButton} disabled={busy || confirmDiscard} onClick={onRetrySave}>重试原保存</button>}
         {hasDraft && <button className="button" type="button" disabled={busy} aria-expanded={confirmDiscard} aria-controls={confirmDiscard ? discardPromptId : undefined} onClick={() => setConfirmDiscard(true)}>取消交办草稿</button>}
       </div>
-      <span id={saveHintId}>{saveHint}</span>
+      {!saveRecovery && <span id={saveHintId}>{saveHint}</span>}
       {hasDraft && confirmDiscard && <div className="notice" role="group" aria-label="确认放弃交办草稿" id={discardPromptId}>
-        <p>放弃后会清除本次填写的目标和临时改派。</p>
+        <p>{saveRecovery ? '放弃草稿会结束核对。先前提交仍可能已保存，可在待办按原目标搜索。' : '放弃后会清除本次填写的目标和临时改派。'}</p>
         <div className="button-row">
-          <button className="button" type="button" ref={keepDraftButton} disabled={busy} onClick={() => { setConfirmDiscard(false); goalField.current?.focus(); }}>继续编辑</button>
+          <button className="button" type="button" ref={keepDraftButton} disabled={busy} onClick={() => { setConfirmDiscard(false); if (!saveRecovery) goalField.current?.focus(); }}>{saveRecovery ? '保留草稿' : '继续编辑'}</button>
           <button className="button button-danger" type="button" disabled={busy} onClick={() => { setConfirmDiscard(false); onCancelDraft(); }}>放弃交办草稿</button>
         </div>
       </div>}
-      {card && saveError && <p className="notice notice-error" role="alert" id={saveErrorId}>
+      {card && saveError && !saveRecovery && <p className="notice notice-error" role="alert" id={saveErrorId}>
         保存未确认，草稿已保留。可保留原内容重试。{saveError}
       </p>}
     </div>
@@ -126,7 +141,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
       <summary>向 Agent 提问</summary>
       <div className="handoff-composer-controls">
         {card ? <p className="handoff-composer-agent">上方输入将作为问题，交给此卡片的默认负责人：{responsibleAgent?.name ?? '尚未设置或不可用'}。</p> : <>
-          <label>回答问题的 Agent<select disabled={busy || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
+          <label>回答问题的 Agent<select disabled={fieldsLocked || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
             <option value="">选择已启用的全局 Agent</option>
             {globalAgents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select></label>
@@ -134,7 +149,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
         </>}
         <p>保存后可在任务详情查看问答范围。只有你明确授权并启动后，Agent 才会回答。</p>
         <div className="button-row"><button className="button" type="button"
-          disabled={busy || !canSubmit || (card ? !ready || Boolean(temporaryAgentId) : !goal.trim() || !directQuestionAgent)}
+          disabled={fieldsLocked || !canSubmit || (card ? !ready || Boolean(temporaryAgentId) : !goal.trim() || !directQuestionAgent)}
           onClick={card ? onDirectQuery : onDirectQuestion}>
           保存问题
         </button></div>

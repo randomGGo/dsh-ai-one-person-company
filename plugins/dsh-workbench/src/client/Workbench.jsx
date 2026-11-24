@@ -51,6 +51,14 @@ const HANDOFF_HISTORY_BATCH_SIZE = 50;
 const WORKSPACE_READ_SLOW_MS = 5000;
 const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
 const CARD_DETAIL_READ_TIMEOUT_MS = 15_000;
+const handoffSaveRejections = new Map([
+  ['card-not-found', '原业务卡片已不可用，请重新选择。'],
+  ['agent-unavailable', '原执行者已不可用，请重新选择。'],
+  ['agent-project-mismatch', '原执行者的项目范围已变化，请重新选择。'],
+  ['temporary-agent-must-differ', '临时执行者与当前负责人相同，请核对改派。'],
+  ['temporary-agent-project-required', '此卡片需要归属项目后才能临时改派。'],
+  ['temporary-agent-must-belong-to-project', '临时执行者已不属于此项目，请重新选择。'],
+]);
 const workbenchDateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -299,6 +307,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [agentManagementDraft, setAgentManagementDraft] = useState(null);
   const [catalogDraftDirty, setCatalogDraftDirty] = useState(false);
   const [goal, setGoal] = useState('');
+  const [handoffSave, setHandoffSave] = useState(null);
+  const handoffSaveAdapter = useRef(adapter);
+  handoffSaveAdapter.current = adapter;
+  const activeHandoffSave = handoffSave?.attempt.adapter === adapter ? handoffSave : null;
   const [handoffIntent, setHandoffIntent] = useState(null);
   const [ceoGoal, setCeoGoal] = useState('');
   const [ceoSavedTargetId, setCeoSavedTargetId] = useState(null);
@@ -1081,7 +1093,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const selectCard = (card) => {
     if (busyRef.current) return false;
-    if (card.id === selectedId) { setComposerCardId(card.id); return true; }
+    if (card.id === selectedId) { if (!activeHandoffSave) setComposerCardId(card.id); return true; }
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再切换卡片'); return false; }
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
@@ -1466,7 +1478,62 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return deleted;
   };
 
+  const completeHandoffSave = (handoff, card, temporary) => {
+    setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false); setActiveTab('todo');
+    setComposerCardId(card.id);
+    setSelectedHandoffId(handoff.id);
+    setComposerOpen(false);
+    setWorkspace((old) => ({ ...old, handoffs: [handoff, ...old.handoffs.filter((item) => item.id !== handoff.id)] }));
+    setGoal('');
+    setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' });
+    setHandoffSave(null);
+    requestId.current = null;
+    detailOrigin.current ??= captureDetailOrigin();
+    setHandoffFocusRequest({ handoffId: handoff.id });
+    const status = handoff.execution?.status ?? 'pending';
+    const next = temporary ? '临时指派仅记录本次任务，当前无法从此处启动。'
+      : status === 'pending' ? '任务尚未启动，可在详情查看下一步。' : `当前状态为「${executionStatusText(status, handoff)}」。`;
+    setMessage(`交办已保存。${next}`);
+  };
+
+  const readOrSaveHandoff = async (attempt, phase, reportError) => {
+    setHandoffSave({ attempt, phase });
+    try {
+      const saved = await readWithDeadline(() => phase === 'checking'
+        ? attempt.adapter.getHandoffCreateReceipt({ requestId: attempt.requestId })
+        : submitHandoff(attempt.adapter, attempt.input, attempt.requestId));
+      if (attempt.adapter !== handoffSaveAdapter.current) return;
+      if (phase === 'checking' && saved === null) {
+        setHandoffSave({ attempt, phase: 'unconfirmed', message: '目前未查到原交办。可以重试原保存，工作台会识别同一次提交。' });
+        return;
+      }
+      const { input } = attempt;
+      if (!saved?.id || saved.requestId !== attempt.requestId || saved.cardId !== input.cardId || saved.agentId !== input.agentId
+        || saved.goal !== input.goal.trim() || !saved.snapshot?.agent || saved.snapshot.purpose === 'query' || !saved.execution
+        || (saved.snapshot.temporaryAssignment?.reason ?? '') !== (input.temporaryReason ?? '')) {
+        throw new Error('交办回执与本次保存不一致。');
+      }
+      completeHandoffSave(saved, attempt.card, Boolean(input.temporaryReason));
+    } catch (reason) {
+      if (attempt.adapter !== handoffSaveAdapter.current) return;
+      const rejected = phase === 'saving' && handoffSaveRejections.get(messageOf(reason));
+      if (rejected) {
+        setHandoffSave(null);
+        reportError?.(rejected);
+        return;
+      }
+      setHandoffSave({ attempt, phase: 'unconfirmed', message: phase === 'checking'
+        ? '暂时无法核对原交办。可再次核对或重试原保存。'
+        : '尚未确认交办是否保存。草稿已保留。' });
+    }
+  };
+  const recoverHandoffSave = (phase) => {
+    if (activeHandoffSave?.phase !== 'unconfirmed') return;
+    void run(() => readOrSaveHandoff(activeHandoffSave.attempt, phase));
+  };
+
   const createHandoff = (cardId, reportError) => run(async () => {
+    if (activeHandoffSave) return;
     const card = workspace.cards.find((item) => item.id === cardId);
     const temporary = temporaryAssignmentDraft.cardId === cardId && temporaryAssignmentDraft.agentId
       ? { agentId: temporaryAssignmentDraft.agentId, reason: temporaryAssignmentDraft.reason.trim() }
@@ -1491,25 +1558,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     };
     const douyinDraft = pendingDouyinDraftRef.current;
     if (douyinDraft && temporary) throw new Error('抖音观察草稿必须使用业务卡片当前负责 Agent；请清除临时指派后提交');
-    const handoff = douyinDraft
-      ? await adapter.createDouyinDraftHandoff({ draftId: douyinDraft.id, accountIdentity: douyinDraft.accountIdentity,
-        ...(douyinDraft.editVersion ? { expectedEditVersion: douyinDraft.editVersion } : {}), input: { goal: goal.trim(), cardId, agentId } })
-      : await submitHandoff(adapter, input, requestId.current.id);
-    if (douyinDraft) {
-      pendingDouyinDraftRef.current = null;
-      setDouyinRefreshNonce((value) => value + 1);
+    if (!douyinDraft) {
+      await readOrSaveHandoff({ adapter, input, requestId: requestId.current.id, card }, 'saving', reportError);
+      return;
     }
-    setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false); setActiveTab('todo');
-    setComposerCardId(card.id);
-    setSelectedHandoffId(handoff.id);
-    setComposerOpen(false);
-    setWorkspace((old) => ({ ...old, handoffs: [handoff, ...old.handoffs.filter((item) => item.id !== handoff.id)] }));
-    setGoal('');
-    setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' });
-    requestId.current = null;
-    detailOrigin.current ??= captureDetailOrigin();
-    setHandoffFocusRequest({ handoffId: handoff.id });
-    setMessage(`${temporary ? '交办已保存；临时指派仅记录本次任务，不能据此授权启动' : '交办已保存为待启动任务；保存不会启动任务'}。已保留原筛选；若列表中未显示，可用“全部任务”或搜索定位。`);
+    const handoff = await adapter.createDouyinDraftHandoff({ draftId: douyinDraft.id, accountIdentity: douyinDraft.accountIdentity,
+      ...(douyinDraft.editVersion ? { expectedEditVersion: douyinDraft.editVersion } : {}), input: { goal: goal.trim(), cardId, agentId } });
+    pendingDouyinDraftRef.current = null;
+    setDouyinRefreshNonce((value) => value + 1);
+    completeHandoffSave(handoff, card, false);
   }, undefined, reportError);
 
   const persistUnassignedTarget = async (text, targetRequestId, intent = null) => {
@@ -2047,6 +2104,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const cancelHandoffDraft = () => {
     pendingDouyinDraftRef.current = null;
+    setHandoffSave(null);
     setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null; setError(''); setMessage('');
     requestAnimationFrame(() => composerRef.current?.querySelector('textarea')?.focus());
   };
@@ -2974,7 +3032,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           setError('');
         }
         requestAnimationFrame(() => {
-          const goalControl = composerRef.current?.querySelector('textarea');
+          const goalControl = composerRef.current?.querySelector('[data-handoff-save-recovery]:not([disabled]), textarea:not([readonly]):not([disabled])');
           goalControl?.focus({ preventScroll: true });
           goalControl?.scrollIntoView({ block: 'nearest' });
         }); }}
@@ -2997,6 +3055,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               status: executionStatusText(composerQuestion.execution?.status ?? 'pending', composerQuestion),
               summary: completedResultForHandoff(composerQuestion)?.summary ?? null } : null}
             onTemporaryChange={(value) => changeTemporaryAssignment(composerCardId, value)} onSubmit={(reportError) => createHandoff(composerCardId, reportError)}
+            saveRecovery={activeHandoffSave} onCheckSave={typeof adapter.getHandoffCreateReceipt === 'function' ? () => recoverHandoffSave('checking') : undefined}
+            onRetrySave={() => recoverHandoffSave('retrying')}
             onDirectQuery={canSaveQuestion ? () => createDirectQuery(composerCardId) : undefined}
             onDirectQuestion={canSaveQuestion && !composerCardId ? createDirectQuestion : undefined}
             onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={(card) => openCardSettings(card, { assignmentOnly: true })} onCancelDraft={cancelHandoffDraft} />

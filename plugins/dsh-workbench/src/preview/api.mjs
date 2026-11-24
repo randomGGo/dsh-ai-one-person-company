@@ -213,7 +213,7 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
       WHERE id=? AND request_id=? AND execution_status IN ('starting','running','interrupted')`).run(interruptedFixture.id, interruptedFixture.requestId);
     store.db.prepare("DELETE FROM workbench_execution_queue WHERE handoff_id=? AND state='claimed'").run(interruptedFixture.id);
   });
-  const allowed = new Set(['getWorkspace', 'getCard', 'listCardLinks', 'listMetricHistory', 'saveCard', 'saveMetric', 'deleteCard', 'createAgent', 'updateAgent', 'deleteAgent', 'saveProjectProgress', 'createHandoff', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'addCardLink', 'removeCardLink', 'createReviewRequest', 'decideReviewRequest', 'createExecutionPermissionRequest']);
+  const allowed = new Set(['getWorkspace', 'getCard', 'listCardLinks', 'listMetricHistory', 'saveCard', 'saveMetric', 'deleteCard', 'createAgent', 'updateAgent', 'deleteAgent', 'saveProjectProgress', 'createHandoff', 'getHandoffCreateReceipt', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'addCardLink', 'removeCardLink', 'createReviewRequest', 'decideReviewRequest', 'createExecutionPermissionRequest']);
 
   async function call(method, args, invocation = null) {
     if (!Array.isArray(args)) throw new Error('preview-api-arguments-invalid');
@@ -409,6 +409,11 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
       return archiveWorkspace[method](...args);
     }
     if (!allowed.has(method)) throw new Error('preview-api-method-not-allowed');
+    if (method === 'getHandoffCreateReceipt') {
+      if (invocation !== sameOriginPreviewInvocation || args.length !== 1 || !args[0]
+        || Object.keys(args[0]).length !== 1 || typeof args[0].requestId !== 'string') throw new Error('same-origin-preview-required');
+      return store.getHandoffCreateReceipt(args[0].requestId);
+    }
     if (method === 'getWorkspace') {
       const demo = await fixture.getWorkspace();
       const cards = store.listCards();
