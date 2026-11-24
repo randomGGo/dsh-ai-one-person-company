@@ -173,8 +173,7 @@ describe('workbench execution display helpers', () => {
       ...base, handoff: { id: 'native-task', execution: { ...execution, osRunnerBound: false } }, proposals: [],
       executionPermissionRequests: [{ handoffId: 'native-task', grant: { runnerId: 'mxc-os-runner-v1' } }],
     }));
-    expect(native).not.toContain('读取仅本地可见的命令回执');
-    expect(native).not.toContain('Owner 本机任务回执');
+    expect(native).toBe('');
 
     const proposalChild = renderToStaticMarkup(React.createElement(OsActionProposalPanel, {
       ...base, handoff: { id: 'proposal-child', execution },

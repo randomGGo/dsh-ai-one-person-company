@@ -1628,9 +1628,10 @@ export function ExecutionPermissionPanel({ handoff, allowNewPermissions = true, 
 export function OsActionProposalPanel({ adapter, handoff, proposals = [], handoffs = [], executionPermissionRequests = [], busy, onViewHandoff, onStart, onRevoke }) {
   const sourceProposals = proposals.filter((item) => item.sourceHandoffId === handoff.id);
   const childProposal = proposals.find((item) => item.childHandoffId === handoff.id);
-  const legacyOsTask = !childProposal && executionPermissionRequests.some((item) => item.handoffId === handoff.id
-    && item.grant?.runnerId === 'mxc-os-runner-v1');
   const { requestId, sessionId, osRunnerBound } = handoff.execution ?? {};
+  const legacyBoundOsTask = !childProposal && osRunnerBound === true && executionPermissionRequests.some((item) => item.handoffId === handoff.id
+    && item.grant?.runnerId === 'mxc-os-runner-v1');
+  if (!sourceProposals.length && !childProposal && !legacyBoundOsTask) return null;
   const terminal = ['completed','failed','interrupted'].includes(childProposal?.childExecutionStatus ?? handoff.execution?.status);
   return <section id={`task-diagnostic-os-action-${handoff.id}`} className="execution-isolation-note">
     {sourceProposals.length > 0 && <>
@@ -1655,8 +1656,8 @@ export function OsActionProposalPanel({ adapter, handoff, proposals = [], handof
       {childProposal.status === 'proposed' && <button className="button" disabled={busy} type="button"
         onClick={() => onRevoke?.(childProposal.proposalId)}>撤回未批准提案</button>}
     </>}
-    {legacyOsTask && osRunnerBound === true && <p><b>Owner 本机任务回执：</b>{handoff.execution.status} · OS runner</p>}
-    {(childProposal || legacyOsTask) && terminal && osRunnerBound === true && requestId && sessionId
+    {legacyBoundOsTask && <p><b>Owner 本机任务回执：</b>{handoff.execution.status} · OS runner</p>}
+    {(childProposal || legacyBoundOsTask) && terminal && osRunnerBound === true && requestId && sessionId
       && <OsExecutionReceiptReader key={JSON.stringify([handoff.id, requestId, sessionId])}
         adapter={adapter} handoffId={handoff.id} requestId={requestId} sessionId={sessionId} busy={busy} />}
   </section>;
