@@ -1,0 +1,118 @@
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+it('reopens the same archived passage after a directory timeout and returns to the originating task', async () => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+
+      const card = { id:'fixture-card', title:'合成业务卡', projectName:'合成项目', metrics:[] };
+      const agent = { id:'fixture-agent', name:'合成 Agent', role:'', status:'enabled' };
+      const task = { id:'fixture-task', cardId:card.id, agentId:agent.id, requestId:'created',
+        goal:'合成归档来源任务', createdAt:'2026-11-20T00:00:00Z',
+        execution:{status:'completed', sessionId:'fixture-session', requestId:'fixture-request'},
+        snapshot:{card,agent} };
+      const relativePath = '资料/合成引用.md';
+      const commit = 'a'.repeat(64);
+      const entry = { type:'markdown', name:'合成引用.md', relativePath, readAllowed:true };
+      window.fixture = { manifest:0, paths:[], previews:[], pending:true, binding:'bound' };
+      const fixture = window.fixture;
+      const compact = window.location.search === '?compact';
+      const common = () => ({ cards:[card], agents:[agent], archiveWorkspaceCapability:true, archiveBindingId:fixture.binding });
+      const { requestId: _creation, ...summary } = task;
+      const adapter = {
+        getWorkspace: async () => ({ ...common(), handoffs:[task] }),
+        ...(compact ? {
+          getWorkspaceOverview: async () => ({ ...common(), handoffs:[], overviewHandoffs:[summary],
+            todoOverviewCapability:true, taskDetailScopeCapability:true, workspaceRevision:'fixture-overview' }),
+          getWorkspaceTaskHistory: async (cardId, ids) => ({ ...common(),
+            todoOverviewCapability:true, taskDetailScopeCapability:true, overviewHandoffs:[summary],
+            detailCardId:cardId, detailHandoffIds:ids, handoffs:ids.includes(task.id) ? [task] : [] }),
+        } : {}),
+        getHandoff: async () => task,
+        listCardLinks: async () => ({links:[]}),
+        getTaskMemoryManifest: async () => {
+          fixture.manifest++;
+          return { handoffId:task.id, current:{sessionId:task.execution.sessionId, requestId:task.execution.requestId,
+            documents:[{relativePath,state:'read',receiptId:'fixture-receipt'}]}, history:[] };
+        },
+        inspectTaskMemorySource: async () => ({ status:'matched', excerpt:'合成证据行',
+          source:{relativePath,bindingId:'bound'}, passage:{startLine:2,endLine:2,contentSha256:commit} }),
+        getArchiveLocation: async () => ({root:'X:/fixture-archive',bindingId:fixture.binding,identityValid:true}),
+        getArchiveOverview: async () => ({sections:[]}),
+        listArchiveEntries: async folder => {
+          fixture.paths.push(folder);
+          if (folder !== '资料') return [];
+          if (fixture.pending) {
+            fixture.pending = false;
+            return new Promise(resolve => { window.finishOldDirectory = resolve; });
+          }
+          return [entry];
+        },
+        previewArchiveEntry: async (file,binding) => {
+          fixture.previews.push([file,binding]);
+          return {type:'markdown',relativePath:file,contentSha256:commit,text:'合成标题\\n合成证据行\\n合成末行'};
+        },
+      };
+      createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
+    ` },
+    define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.css':'empty' },
+    bundle:true, write:false, platform:'browser', format:'iife',
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({channel:'msedge',headless:true,
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
+  try {
+    for (const compact of [false, true]) {
+      const page = await browser.newPage({viewport:{width:900,height:740},serviceWorkers:'block'});
+      const fixtureUrl = 'https://archive-source.test/' + (compact ? '?compact' : '');
+      page.setDefaultTimeout(4500);
+      await page.route('**/*', route => route.request().isNavigationRequest() && route.request().url() === fixtureUrl
+        ? route.fulfill({contentType:'text/html',body:'<div id="root"></div>'}) : route.abort());
+      await page.clock.install();
+      await page.goto(fixtureUrl);
+      await page.addScriptTag({content:bundle});
+      await page.getByRole('button', {name:/^待办/}).press('Enter');
+      await page.getByRole('button', {name:/^全部任务/}).press('Enter');
+      await page.getByRole('button', {name:'查看任务：合成归档来源任务'}).press('Enter');
+      const memory = page.getByText('本轮读取了哪些资料',{exact:true});
+      await memory.press('Enter');
+      const openSource = async () => {
+        await page.getByRole('button',{name:'核对来源和片段'}).press('Enter');
+        await page.getByRole('button',{name:'定位原文对应行'}).press('Enter');
+        await page.waitForFunction(() => typeof window.finishOldDirectory === 'function');
+        await page.clock.runFor(15_100);
+      };
+      await openSource();
+      const retry = page.getByRole('button',{name:'重新打开原文',exact:true});
+      await retry.press('Enter',{timeout:2300});
+      const original = page.getByRole('heading',{name:'合成引用.md',exact:true});
+      await page.getByRole('status').filter({hasText:'已定位 · 第 2–2 行'}).waitFor();
+      await expect.poll(() => original.evaluate(element => document.activeElement === element)).toBe(true);
+      expect(await page.evaluate(() => window.fixture.previews)).toEqual([['资料/合成引用.md','bound']]);
+      await page.evaluate(() => window.finishOldDirectory([]));
+      await page.clock.runFor(50);
+      await page.getByRole('status').filter({hasText:'已定位 · 第 2–2 行'}).waitFor();
+      await page.getByRole('complementary',{name:'档案预览与卡片关联'}).getByRole('button',{name:'返回原任务',exact:true}).press('Enter');
+      await page.getByRole('heading',{name:'合成归档来源任务',exact:true}).waitFor();
+      await expect.poll(() => memory.evaluate(element => document.activeElement === element)).toBe(true);
+      await page.getByText('有读取回执',{exact:true}).waitFor();
+      expect(await page.evaluate(() => window.fixture.manifest)).toBe(2);
+
+      await page.evaluate(() => { window.fixture.pending = true; window.finishOldDirectory = null; });
+      await openSource();
+      const before = await page.evaluate(() => window.fixture.paths.length);
+      await page.evaluate(() => { window.fixture.binding = 'different'; });
+      await retry.press('Enter',{timeout:2300});
+      await page.getByRole('alert').filter({hasText:'原文所属的档案位置已变化或暂不可用'}).waitFor();
+      expect(await page.evaluate(() => window.fixture.paths.length)).toBe(before);
+      expect(await page.evaluate(() => window.fixture.previews.length)).toBe(1);
+      await page.getByRole('button',{name:'返回原任务',exact:true}).press('Enter');
+      await page.getByRole('heading',{name:'合成归档来源任务',exact:true}).waitFor();
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 22000);

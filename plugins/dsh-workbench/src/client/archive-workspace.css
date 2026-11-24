@@ -91,6 +91,8 @@
 .workbench .archive-inspector-heading .eyebrow { margin: 0; color: #7fd0cd; font-size: 10px; letter-spacing: .1em; }
 .workbench .archive-inspector-heading h3 { margin: 0; color: #eaf4f8; font-size: 16px; overflow-wrap: anywhere; }
 .workbench .archive-inspector-heading code { color: #8298a6; font-size: 11px; overflow-wrap: anywhere; }
+.workbench .archive-source-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.workbench .archive-source-title h3 { min-width: 0; }
 .workbench .archive-file-size { color: #91a7b4; font-size: 11px; }
 .workbench .archive-restricted-note, .workbench .archive-meta-only, .workbench .archive-inspector-empty { margin: 0; color: #a9bdc8; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .workbench .archive-text-preview { min-height: 100px; max-height: 280px; overflow: auto; border: 1px solid #2a4050; border-radius: 8px; padding: 10px; background: #0b141b; }

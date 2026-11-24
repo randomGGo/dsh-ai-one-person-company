@@ -380,6 +380,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [archiveSourcesRefreshNonce, setArchiveSourcesRefreshNonce] = useState(0);
   const [archivePassageRevision, setArchivePassageRevision] = useState(0);
   const [archiveOpenRequest, setArchiveOpenRequest] = useState(null);
+  const [archiveTaskOrigin, setArchiveTaskOrigin] = useState(null);
   const [archivePathDirty, setArchivePathDirty] = useState(false);
   const [cardReferenceDirty, setCardReferenceDirty] = useState(false);
   const archiveBindingSequence = useRef(0);
@@ -1006,7 +1007,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   useEffect(() => {
     if (!handoffFocusRequest || needsFullWorkspace) return;
-    const { handoffId, openDeliverables, openDouyinEvidence, openWorkflow, linkedOrigin } = handoffFocusRequest;
+    const { handoffId, openDeliverables, openDouyinEvidence, openWorkflow, openMemory, linkedOrigin } = handoffFocusRequest;
     const archived = archivedHandoff?.id === handoffId;
     const task = archived ? archivedHandoffRef.current : handoffRefs.current.get(handoffId);
     if (task) {
@@ -1018,6 +1019,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }
       const section = openDouyinEvidence ? task.querySelector('details.douyin-handoff-evidence')
         : openDeliverables ? task.querySelector('details.task-deliverables')
+        : openMemory ? task.querySelector('.task-memory-manifest > details')
         : openWorkflow ? task.querySelector('.goal-workflow') : null;
       if (section?.tagName === 'DETAILS') section.open = true;
       const sectionControl = section?.querySelector(':scope > summary') ?? section;
@@ -1944,7 +1946,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }));
   }, '已创建 CEO 目标归属判断任务；尚未启动。');
 
-  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openWorkflow = false, deliveryAcceptance = null,
+  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openWorkflow = false, openMemory = false, deliveryAcceptance = null,
     returnOrigin = captureDetailOrigin(), returningFromLink = null } = {},
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
@@ -1953,6 +1955,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (handoff.cardId === null && handoff.snapshot?.purpose === 'query') {
       setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setEditingCard(false);
       showQuestionDetails(handoff);
+      if (openMemory) setHandoffFocusRequest({ handoffId: handoff.id, openMemory });
       setError('');
       return true;
     }
@@ -1965,7 +1968,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setSelectedHandoffId(null);
       setEditingCard(false);
       setActiveTab('todo');
-      setHandoffFocusRequest({ handoffId: handoff.id, openDouyinEvidence });
+      setHandoffFocusRequest({ handoffId: handoff.id, openDouyinEvidence, openMemory });
       setError('');
       return true;
     }
@@ -1988,8 +1991,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const revision = deliveryAcceptance ? (prior?.revision ?? 0) + 1 : prior.revision;
       return { ...old, [handoff.id]: { revision, target: deliveryAcceptance } };
     });
-    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openWorkflow, linkedOrigin: returningFromLink?.origin });
-    if (activeTab === 'overview') setActiveTab('todo');
+    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openWorkflow, openMemory, linkedOrigin: returningFromLink?.origin });
+    if (activeTab === 'overview' || openMemory) setActiveTab('todo');
     return true;
   };
   const viewOverviewHandoff = async (summary, options) => {
@@ -2913,6 +2916,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (busyRef.current) { setError('操作处理中，完成后再切换视图'); return false; }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
+    if (activeTab === 'aiWork') { setArchiveTaskOrigin(null); setArchiveOpenRequest(null); }
     setTaskOpenFeedback(null);
     if (activeTab === 'agentSettings' && graphAgentJourney) {
       if (tabId === 'overview') return returnFromGraphAgent();
@@ -2938,11 +2942,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setArchiveOpenRequest(null);
     setSettingsReleaseOpenRequest(checkMetadata ? 'check' : 'open');
   };
-  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null) => {
+  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null, task = null) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再查看档案来源'); return; }
+    setArchiveTaskOrigin(task);
     setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), relativePath, passage, expectedBindingId });
     setActiveTab('aiWork');
     setError(''); setMessage('');
+  };
+  const returnFromArchiveSource = async (event) => {
+    if (!archiveTaskOrigin || busyRef.current) return;
+    if (archivePathDirty) { setError('档案设置尚未保存。请保存或恢复后再返回任务。'); return; }
+    const task = workspace.handoffs.find(item => item.id === archiveTaskOrigin.id && item.requestId) ?? archiveTaskOrigin;
+    const opened = await viewOverviewHandoff(task, { preserveSameCardDraft: true, openMemory: true, trigger: event.currentTarget });
+    if (opened) { setArchiveTaskOrigin(null); setArchiveOpenRequest(null); }
   };
   const archiveOpenRequestHandled = (key) => setArchiveOpenRequest((current) => current?.key === key ? null : current);
   const openAgentArchiveSettings = () => {
@@ -3366,6 +3378,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           setArchiveBindingRead({ adapter, status: 'loaded' });
           setWorkspace((old) => ({ ...old, archiveBindingId: bindingId ?? null }));
         }} onArchiveCardsSynced={reloadAfterArchiveSync} canSyncArchiveCards={!hasUnsavedDraft} archiveOpenRequest={archiveOpenRequest} onArchiveOpenRequestHandled={archiveOpenRequestHandled} onArchivePathDirtyChange={setArchivePathDirty} onArchivePassageSaved={() => setArchivePassageRevision((revision) => revision + 1)} cards={workspace.cards}
+        onReturnToArchiveTask={archiveTaskOrigin ? returnFromArchiveSource : undefined}
       />}
       {activeTab === DEV_ACCEPTANCE_TAB.id && developmentAcceptanceEnabled && <DevelopmentAcceptancePage
         workspace={workspace} adapter={adapter} busy={busy} run={run} setWorkspace={setWorkspace} setMessage={setMessage} setError={setError}
@@ -3782,7 +3795,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onReadReceipts={typeof adapter.listTaskModelRequestReceipts === 'function' ? input => adapter.listTaskModelRequestReceipts(input) : undefined} />}
               {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`memory-${item.id}`} adapter={adapter} handoffId={item.id}
                 requestId={item.execution?.requestId} sessionId={item.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
-                onOpenArchive={openArchiveSource} onTaskRead={saved => setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }))} />}
+                onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, item)}
+                onTaskRead={saved => setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }))} />}
               {item.snapshot?.purpose !== 'query' && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function' && <ExecutionPlatformPreflightPanel adapter={adapter} handoff={item}
                 refreshKey={JSON.stringify([
                   (workspace.executionPermissionRequests ?? []).filter((request) => request.handoffId === item.id),
@@ -3905,7 +3919,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </div>
       {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`archived-memory-${archivedHandoff.id}`} adapter={adapter} handoffId={archivedHandoff.id}
         requestId={archivedHandoff.execution?.requestId} sessionId={archivedHandoff.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
-        onOpenArchive={openArchiveSource} onTaskRead={setArchivedHandoff} />}
+        onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, archivedHandoff)} onTaskRead={setArchivedHandoff} />}
       {archivedHandoff.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function'
         && <DouyinHandoffEvidence key={`archived-douyin-${archivedHandoff.id}`} adapter={adapter} handoffId={archivedHandoff.id} />}
       {completedResultForHandoff(archivedHandoff)?.summary && <p><b>执行结果：</b>{completedResultForHandoff(archivedHandoff).summary}</p>}
