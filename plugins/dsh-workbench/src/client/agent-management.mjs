@@ -1,5 +1,21 @@
 import { agentBranchIds } from './workspace-navigation.mjs';
 import { DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
+import { normalizeAgentProfile } from '../shared/agent-profile.mjs';
+
+export function agentEditMatchesConfiguration(input, agent) {
+  if (!agent || input.id !== agent.id || agent.status !== 'enabled') return false;
+  const comparable = (value) => {
+    const profile = normalizeAgentProfile(value);
+    return JSON.stringify({ ...profile,
+      cardIds: [...profile.cardIds].sort(),
+      archiveGrants: profile.archiveGrants.map(grant => JSON.stringify([grant.path, grant.archiveBindingId, [...grant.operations].sort()])).sort(),
+      positionId: value.positionId ?? null,
+      skillIds: [...new Set(value.skillIds ?? [])].sort(),
+    });
+  };
+  try { return comparable(input) === comparable(agent); }
+  catch { return false; }
+}
 
 export function agentManagementDraftDirty(draft, agents) {
   if (!draft) return false;
