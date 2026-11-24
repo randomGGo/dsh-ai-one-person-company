@@ -21,7 +21,10 @@ it('keeps tabbed task and archived task controls visible below the desktop heade
         const sample = data.handoffs.find(task => task.execution?.status === 'failed');
         const archived = { ...sample, id: 'synthetic-archived-focus', cardId: 'synthetic-deleted-card',
           goal: '历史合成任务\\n' + '键盘可访问性验收。'.repeat(20) };
-        return { ...data, handoffs: [...data.handoffs, archived] };
+        const second = { ...sample, id: 'synthetic-current-second', goal: '焦点核对 当前失败任务' };
+        const firstArchived = { ...archived, id: 'synthetic-archived-first', goal: '焦点核对 第一条历史任务' };
+        const secondArchived = { ...archived, id: 'synthetic-archived-second', goal: '焦点核对 第二条历史任务' };
+        return { ...data, handoffs: [...data.handoffs, archived, second, firstArchived, secondArchived] };
       };
       createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
     ` },
@@ -93,5 +96,27 @@ it('keeps tabbed task and archived task controls visible below the desktop heade
     await page.evaluate(() => { document.getElementById('root').style.width = ''; });
     await doubleText();
     await checkTab(history.getByRole('button', { name: '返回任务列表', exact: true }), fullGoal, 'Tab');
+    await history.getByRole('button', { name: '返回任务列表', exact: true }).press('Enter');
+
+    await origin.press('Enter');
+    await detail.getByRole('heading', { name: '检查播放量变化', exact: true }).waitFor();
+    const newest = results.getByRole('button', { name: '查看任务：焦点核对 当前失败任务', exact: true });
+    await newest.press('Enter');
+    await detail.getByRole('heading', { name: '焦点核对 当前失败任务', exact: true }).waitFor();
+    await detail.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    await expect.poll(() => newest.evaluate(el => el === document.activeElement)).toBe(true);
+
+    const search = page.getByRole('searchbox', { name: '搜索任务' });
+    await search.fill('焦点核对');
+    const first = results.getByRole('button', { name: '查看任务：焦点核对 第一条历史任务', exact: true });
+    const last = results.getByRole('button', { name: '查看任务：焦点核对 第二条历史任务', exact: true });
+    await first.press('Enter');
+    await history.getByRole('heading', { name: '焦点核对 第一条历史任务', exact: true }).waitFor();
+    await last.press('Enter');
+    await history.getByRole('heading', { name: '焦点核对 第二条历史任务', exact: true }).waitFor();
+    await history.getByRole('button', { name: '返回任务列表', exact: true }).press('Enter');
+    await expect.poll(() => last.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await search.inputValue()).toBe('焦点核对');
+    expect(await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^失败/ }).getAttribute('aria-pressed')).toBe('true');
   } finally { await browser.close(); }
 }, 24000);

@@ -1961,7 +1961,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
     if (handoff.id !== selectedHandoffId && hasUnsavedDraft && !(preserveSameCardDraft && card?.id === selectedId)) { setError('当前有未保存草稿；保存或放弃后再查看其他交办'); return; }
-    if (!selectedCard && !archivedHandoff) detailOrigin.current = returnOrigin;
+    const fromTodoList = activeTab === 'todo' && returnOrigin?.element.closest('.todo-page');
+    if (fromTodoList || !selectedCard && !archivedHandoff) detailOrigin.current = returnOrigin;
     if (handoff.cardId === null && handoff.snapshot?.purpose === 'query') {
       setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setEditingCard(false);
       showQuestionDetails(handoff);
@@ -1970,7 +1971,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return true;
     }
     if (!card) {
-      if (!archivedHandoff) archivedHandoffOriginRef.current = returnOrigin;
+      if (fromTodoList || !archivedHandoff) archivedHandoffOriginRef.current = returnOrigin;
       setLinkedTaskTrail([]);
       setArchivedHandoff(handoff);
       setSelectedId(null);
