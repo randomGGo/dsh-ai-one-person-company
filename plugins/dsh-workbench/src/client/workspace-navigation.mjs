@@ -96,6 +96,11 @@ export function taskNumberFromQuery(query) {
   return TASK_UUID.test(id) ? id.toLowerCase() : id;
 }
 
+export function completedTaskSummaryMatches(task, needle) {
+  const summary = task.execution?.status === 'completed' ? task.execution.result?.summary : null;
+  return Boolean(needle && typeof summary === 'string' && summary.toLocaleLowerCase().includes(needle));
+}
+
 export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks) {
   const taskNumber = taskNumberFromQuery(query);
   if (taskNumber !== undefined) {
@@ -119,7 +124,7 @@ export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '
       const frozenCard = item.snapshot?.card;
       const frozenAgent = item.snapshot?.agent;
       return `${item.id ?? ''} ${item.goal ?? ''} ${card?.title ?? ''} ${card?.projectName ?? ''} ${frozenCard?.title ?? ''} ${frozenCard?.projectName ?? ''} ${frozenAgent?.name ?? ''}`
-        .toLocaleLowerCase().includes(needle);
+        .toLocaleLowerCase().includes(needle) || completedTaskSummaryMatches(item, needle);
     }),
   })).filter((group) => group.items.length > 0);
 }

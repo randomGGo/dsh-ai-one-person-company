@@ -13,6 +13,45 @@ describe('workspace navigation data views', () => {
     expect(taskGoalPreview(exactLimit + '附加要求')).toBe(exactLimit + '…');
   });
 
+  it('bounds the task result preview while searching its complete saved summary', () => {
+    const tail = '附件复核标记';
+    const summary = `已核对合成成果。${'复核记录包含文件版本和确认日期。'.repeat(12)}\n${tail}`;
+    const task = { id: 'release-result', cardId: 'card', goal: '核对发布说明',
+      execution: { status: 'completed', result: { summary } } };
+    const props = { handoffs: [task], cards: [{ id: 'card', title: '合成卡片' }],
+      searchState: { filter: 'all', query: '' }, executionStatus: status => status, formatDate: () => '合成日期' };
+    const render = (query) => renderToStaticMarkup(React.createElement(TodoPage, {
+      ...props, searchState: { ...props.searchState, query },
+    }));
+
+    const list = render('');
+    expect(list).toContain('成果摘要：已核对合成成果。');
+    expect(list).not.toContain(tail);
+    expect(list.indexOf('验收 · 当前成果尚未记录验收')).toBeLessThan(list.indexOf('成果摘要：'));
+    expect(filterTodoGroups([task], props.cards, 'failed', tail)).toEqual([]);
+    expect(filterTodoGroups([task], props.cards, 'completed', tail)[0].items).toEqual([task]);
+    expect(render(tail)).toContain('成果摘要匹配：已核对合成成果。');
+    expect(render(tail)).toContain('aria-label="查看结果：核对发布说明"');
+    expect(task.execution.result.summary).toBe(summary);
+  });
+
+  it('identifies the task before the result in the pending review queue', () => {
+    const resultSummary = '已提交供验收的摘要。' + '合成正文'.repeat(50) + '待决定摘要末尾';
+    const task = { id: 'awaiting-review', cardId: 'card', goal: '核对合成任务', execution: { status: 'completed' } };
+    const request = { id: 'review', handoffId: task.id, status: 'pending_user', risk: 'ordinary', resultSummary };
+    const props = { handoffs: [task], cards: [{ id: 'card', title: '合成卡片' }], reviewRequests: [request],
+      executionStatus: status => status, formatDate: () => '合成日期' };
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, props));
+    expect(markup).toContain('<b>核对合成任务</b>');
+    expect(markup).toContain('成果摘要：已提交供验收的摘要。');
+    expect(markup).not.toContain('待决定摘要末尾');
+    expect(markup).toContain('aria-label="查看任务并决定：核对合成任务"');
+
+    const missingCard = renderToStaticMarkup(React.createElement(TodoPage, { ...props, cards: [] }));
+    expect(missingCard).toContain('待决定摘要末尾');
+    expect(missingCard).toContain('当前无法打开并处理此决定');
+  });
+
   it('keeps the local import workflow available behind a closed library disclosure', () => {
     const markup = renderToStaticMarkup(React.createElement(ArchiveWorkspace, {
       adapter: { getImportedDocumentLibrary() {}, configureImportedDocumentOcr() {} },
