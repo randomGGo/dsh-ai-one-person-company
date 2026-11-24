@@ -582,6 +582,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await searchLarge.fill('合成分页任务 120');
     await results.getByText('合成分页任务 120', { exact: true }).waitFor();
     expect(await rows.count()).toBe(1);
+    const clearSearch = large.getByRole('button', { name: '清除搜索', exact: true });
+    await clearSearch.press('Enter');
+    await searchLarge.and(large.locator(':focus')).waitFor();
+    expect(await searchLarge.inputValue()).toBe('');
+    await searchLarge.fill('合成分页任务 120');
     const expandMatches = large.getByRole('button', { name: '查看全部 2 条匹配', exact: true });
     await expandMatches.press('Enter');
     await results.getByText('合成分页任务 120 · 已完成旧版本', { exact: true }).waitFor();
@@ -600,9 +605,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await followUp.press('Enter');
     await searchLarge.fill('任务编号：902deb22-e31d-48ce-9036-fc492c869ff2');
     await results.getByText('合成分页任务 120 · 已完成旧版本', { exact: true }).waitFor();
+    await large.getByRole('status').filter({ hasText: '按编号查找 · 全部状态 · 匹配 1 条任务' }).waitFor();
     expect(await large.getByRole('button', { name: /查看全部 .* 条匹配/ }).count()).toBe(0);
-    await searchLarge.fill('');
+    await clearSearch.press('Enter');
+    await searchLarge.and(large.locator(':focus')).waitFor();
     await large.getByText('匹配 121 条任务', { exact: true }).waitFor();
+    expect(await followUp.getAttribute('aria-pressed')).toBe('true');
     expect(await rows.count()).toBe(50);
     expect(await large.evaluate(() => window.reads.full)).toBe(0);
   } finally { await browser.close(); }

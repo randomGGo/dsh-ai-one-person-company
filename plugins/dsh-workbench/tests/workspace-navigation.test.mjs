@@ -35,6 +35,18 @@ describe('workspace navigation data views', () => {
     expect(task.execution.result.summary).toBe(summary);
   });
 
+  it('associates the task card and record time with the row action', () => {
+    const item = { id: 'task-with-context', cardId: 'card', goal: '核对文件', execution: { status: 'pending' } };
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs: [item], cards: [{ id: 'card', title: '合成交付卡片' }],
+      executionStatus: status => status, formatDate: () => '合成日期',
+    }));
+    const action = markup.match(/<button[^>]+aria-label="[^"]+：核对文件"[^>]+aria-describedby="([^"]+)"/u);
+    expect(action?.[1]).toMatch(/-context .*?-time$/u);
+    expect(markup).toMatch(/id="[^"]+-context">合成交付卡片/u);
+    expect(markup).toMatch(/id="[^"]+-time">最近记录 合成日期/u);
+  });
+
   it('identifies the task before the result in the pending review queue', () => {
     const resultSummary = '已提交供验收的摘要。' + '合成正文'.repeat(50) + '待决定摘要末尾';
     const task = { id: 'awaiting-review', cardId: 'card', goal: '核对合成任务', execution: { status: 'completed' } };

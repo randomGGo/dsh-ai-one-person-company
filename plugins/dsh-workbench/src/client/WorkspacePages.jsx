@@ -77,11 +77,12 @@ function readableTaskReadError(message = '') {
   return '读取校验失败，请确认任务仍有效且档案或指标属于当前任务范围。';
 }
 
-function OverviewSearch({ label, placeholder, query, onQueryChange, inputRef }) {
+function WorkspaceSearch({ label, placeholder, query, onQueryChange, inputRef, resultsId }) {
   return <div className="overview-search-row">
-    <label className="overview-card-search">{label}<input ref={inputRef} type="search" value={query}
+    <label className="overview-card-search">{label}<input ref={inputRef} type="search" value={query} aria-controls={resultsId}
       onChange={(event) => onQueryChange(event.target.value)} placeholder={placeholder} /></label>
-    {query && <button className="button" type="button" onClick={() => { onQueryChange(''); inputRef.current?.focus(); }}>清除搜索</button>}
+    {query && <button className="button" type="button" aria-controls={resultsId}
+      onClick={() => { onQueryChange(''); inputRef.current?.focus(); }}>清除搜索</button>}
   </div>;
 }
 
@@ -121,7 +122,7 @@ export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy
         {!!cards.length && !ownerId && <label>卡片范围<select value={activeScope} onChange={(event) => onScopeChange(event.target.value)}>
           <option value="">全部卡片</option><option value="unassigned">待分配 Agent</option><option value="unlinked">未归属项目</option>
         </select></label>}
-        <OverviewSearch label="查找卡片" placeholder="标题、项目、分组或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
+        <WorkspaceSearch label="查找卡片" placeholder="标题、项目、分组或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
       </div>
     </header>
     {matches.length ? grouped ? <div className="overview-card-groups">{groupCardsByLabel(matches).map((group) => <section key={group.name === null ? 'ungrouped' : `group:${group.name}`} className="overview-card-group"><h3>{group.name ?? '未分组'} <small>{group.cards.length} 张</small></h3>{renderCards(group.cards)}</section>)}</div> : renderCards(matches)
@@ -237,7 +238,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
   return <section className="graph-overview overview-project-list">
       <header className="graph-heading overview-card-heading">
       <div className="overview-heading-summary"><h2>项目总览</h2><small role="status">{count}</small></div>
-      <OverviewSearch label="查找项目" placeholder="项目、卡片或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
+      <WorkspaceSearch label="查找项目" placeholder="项目、卡片或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
     </header>
     {editingProjectName && <section className="project-progress-editor" aria-label="编辑项目进展" onKeyDown={(event) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || busy
@@ -1954,10 +1955,11 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         {allGroups.filter((group) => !quickFilters.some(({ id }) => id === group.id))
           .map((group) => <option key={group.id} value={group.id}>{group.label}（{group.items.length}）</option>)}
       </select></label>}
-      <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目、成员或成果" /></label>
+      <WorkspaceSearch label="搜索任务" placeholder="任务、编号、卡片、项目、成员或成果" query={query}
+        onQueryChange={setQuery} inputRef={searchControl} resultsId="todo-task-results" />
     </div>
     {(matchedCount > 0 || query.trim()) && <div className="todo-task-result-summary">
-      <p className="todo-task-result-count" role="status">{exactTask ? '按编号查找 · ' : hasMatchesOutsideFilter ? '当前筛选' : ''}匹配 {matchedCount} 条任务
+      <p className="todo-task-result-count" role="status">{exactTask ? '按编号查找 · 全部状态 · ' : hasMatchesOutsideFilter ? '当前筛选' : ''}匹配 {matchedCount} 条任务
         {hasMatchesOutsideFilter && ` · 筛选外还有 ${allMatchedCount - matchedCount} 条`}</p>
       {hasMatchesOutsideFilter && <button className="button" type="button" aria-controls="todo-task-results" onClick={showAllTasks}>查看全部 {allMatchedCount} 条匹配</button>}
     </div>}
@@ -1969,10 +1971,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     {(handoffs.length > 0 || query.trim()) && !matchedCount && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
       {exactTask && <span>{taskNumber === null ? '请粘贴从任务详情复制的完整编号。'
         : unreadable ? '可刷新工作台后再查找。' : '请检查编号，并确认正在使用原工作台。'}</span>}
-      <div className="todo-empty-actions">
-        {query.trim() && <button className="text-link" type="button" onClick={() => { setQuery(''); searchControl.current?.focus(); }}>清除搜索</button>}
-        {!query.trim() && handoffs.length > 0 && filter !== 'all' && <button className="text-link" type="button" onClick={showAllTasks}>查看全部任务</button>}
-      </div>
+      {!query.trim() && handoffs.length > 0 && filter !== 'all' && <button className="text-link" type="button" onClick={showAllTasks}>查看全部任务</button>}
     </div>}
     </section>
     <section className="todo-tools" aria-label="交办与工具">
@@ -2079,7 +2078,9 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const statusId = `${listId}-${index}-status`;
     const nextId = `${listId}-${index}-next`;
     const acceptanceId = `${listId}-${index}-acceptance`;
-    const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.next && nextId].filter(Boolean).join(' ');
+    const contextId = `${listId}-${index}-context`;
+    const timeId = `${listId}-${index}-time`;
+    const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.next && nextId, contextId, timeId].filter(Boolean).join(' ');
     const viewLabel = exactTask ? '打开任务' : result ? '查看结果' : '查看任务';
     const viewTask = <button className="button" disabled={busy} type="button" onClick={() => {
       if (!exactTask && result && activityById) onView(item, { openDeliverables: true });
@@ -2087,7 +2088,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     }} aria-label={`${viewLabel}：${goal}`} aria-describedby={descriptionId}>{viewLabel}</button>;
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined}
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
-      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
+      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
         {activity?.acceptanceLabel && <small id={acceptanceId}>验收 · {activity.acceptanceLabel}</small>}
         {activityById ? <TaskResultPreview summary={result?.summary} matched={completedTaskSummaryMatches(item, resultNeedle)} />
           : result?.summary && <small>结果：{result.summary}</small>}
@@ -2096,7 +2097,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
         {activity?.responsible && <small>接下来由 {activity.responsible} 处理</small>}
         {activity?.next && <small id={nextId}>下一步 · {activity.next}</small>}
         {nextAction && !canOpenAction && <small>关联任务或来源记录待核对。</small>}
-        <small>{activity ? `最近记录 ${formatDate(activity.recentAt)} · ${activity.location}` : `任务时间 ${formatDate(overviewTaskTime(item))}`}</small>
+        <small id={timeId}>{activity ? `最近记录 ${formatDate(activity.recentAt)} · ${activity.location}` : `任务时间 ${formatDate(overviewTaskTime(item))}`}</small>
       </div>
       {canOpenAction ? <div className="button-row">
         {nextAction.deliveries ? nextAction.deliveries.map(({ stepId, stepTitle, attempt }) => {
