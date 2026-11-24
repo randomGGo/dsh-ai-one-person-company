@@ -40,10 +40,17 @@ it('attributes declared files only to the bound receipt and previews only reques
     await page.setContent('<div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.evaluate(() => window.show('unknown'));
+    const provenance = page.getByText('文件登记与执行任务', { exact: true });
+    await provenance.waitFor();
+    expect(await page.getByText('未知或未绑定').isVisible()).toBe(false);
+    await provenance.press('Enter');
     await page.getByText('未知或未绑定').waitFor();
     expect(await page.getByText('当前没有已绑定的只读预览入口。').count()).toBe(1);
     expect(await page.getByRole('button', { name: /预览此文件/ }).count()).toBe(0);
     await page.evaluate(() => window.show('bound'));
+    await page.getByRole('button', { name: '预览此文件：report.html' }).waitFor();
+    expect(await page.getByText('child-2', { exact: true }).isVisible()).toBe(false);
+    await provenance.press('Enter');
     await page.getByText('child-2', { exact: true }).waitFor();
     expect(await page.getByText('第 2 轮', { exact: true }).count()).toBe(1);
     expect(await page.evaluate(() => window.reads)).toEqual([]);

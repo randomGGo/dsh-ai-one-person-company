@@ -5,7 +5,7 @@ import { GoalWorkflowContinuationPanel } from './GoalWorkflowContinuationPanel.j
 import { RecoveredReviewReworkPanel } from './RecoveredReviewReworkPanel.jsx';
 import { workflowAttemptHistory } from './workflow-attempt-history.mjs';
 import { createInitialReworkReader } from './rework-ui-model.mjs';
-import { WorkflowCheckScenario, WorkflowDeliveryDetail, WorkflowHistoricalReview, WorkflowRoleGuideSnapshot } from './TaskDeliverablesPanel.jsx';
+import { focusDeliveryAcceptance, WorkflowCheckScenario, WorkflowDeliveryDetail, WorkflowHistoricalReview, WorkflowRoleGuideSnapshot } from './TaskDeliverablesPanel.jsx';
 import { WorkflowRunReproductionDraft, workflowRunReproductionFromDraft } from './WorkflowRunReproduction.jsx';
 import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
@@ -174,12 +174,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   }, [scope]);
   const openDeliveryAcceptance = (stepId) => {
     const target = document.getElementById(deliveryAcceptanceId(stepId));
-    if (!target || !workflowRegion.current?.contains(target)) return false;
-    if (target.tagName === 'DETAILS') target.open = true;
-    const focus = target.querySelector('summary') ?? target;
-    focus.focus({ preventScroll: true });
-    focus.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-    return true;
+    return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target));
   };
   useEffect(() => {
     if (!deliveryFocus || loading) return;

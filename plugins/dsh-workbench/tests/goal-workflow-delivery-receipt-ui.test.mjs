@@ -323,7 +323,8 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         const reviewScenario = acceptanceScenario?.startsWith('review-');
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
-        const hasDeliveryFile = ['stale-file', 'unbound-file'].includes(acceptanceScenario);
+        const hasTwoFiles = acceptanceScenario === 'two-file-acceptance';
+        const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file'].includes(acceptanceScenario);
         const child = { ...task, id: 'fixture-child', goal: '合成交付文件' };
         const reviewer = { ...agent, id: 'fixture-reviewer', name: '合成复核者' };
         const reviewTask = { ...task, id: 'fixture-review-task', requestId: 'fixture-review-request', agentId: reviewer.id,
@@ -332,7 +333,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
           agentId: acceptanceScenario === 'rework-link-mismatch' ? agent.id : reviewer.id };
         const step = { id: 'fixture-step', title: '核对交付', acceptance: '记录回执', attempt: 3,
           status: 'accepted', result, review, attempts: [first, second, attempt],
-          ...(hasDeliveryFile ? { childHandoffId: child.id, requiredFiles: ['delivery.txt'] } : {}) };
+          ...(hasDeliveryFile ? { childHandoffId: child.id, requiredFiles: hasTwoFiles ? ['delivery.txt', 'report.txt'] : ['delivery.txt'] } : {}) };
         const another = { ...step, id: 'other-step', title: '核对另一份成果', attempt: 1,
           attempts: [{ ...attempt, attempt: 1, resultDigest: 'c'.repeat(64) }] };
         const isMultiple = acceptanceScenario === 'multiple';
@@ -431,6 +432,11 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
           },
           inspectGoalWorkflowDeliveryFile: async (input) => {
             window.fixture.inspected.push(input);
+            if (hasTwoFiles) {
+              const revision = input.file === 'report.txt' || window.fixture.inspected.length > 2 ? 2 : 1;
+              return { status: 'verified', version: { revision },
+                file: { status: 'verified', digest: String(revision).repeat(64), preview: '合成预览 ' + input.file } };
+            }
             if (input.file === 'delivery.txt') {
               if (acceptanceScenario === 'unbound-file') return { status: 'unavailable', reason: 'workspace-binding-missing', file: null };
               const revision = writeCount + 1;
@@ -449,7 +455,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
               }
               throw new Error('fixture request did not save');
             }
-            if (hasDeliveryFile && writeCount === 1) throw new Error('goal-workflow-delivery-file-version-changed');
+            if (acceptanceScenario === 'stale-file' && writeCount === 1) throw new Error('goal-workflow-delivery-file-version-changed');
             const deliveryAcceptance = { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: input.resultDigest, note: input.note,
               ...(input.fileEvidence ? { fileEvidence: input.fileEvidence } : {}) };
             savedWorkflow = { ...workflow, steps: [{ ...step, attempts: [first, second, { ...attempt, deliveryAcceptance }] }] };
@@ -521,7 +527,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const openTask = async (acceptanceScenario = null, compact = true) => {
       const page = await openTodo(acceptanceScenario, 1200, compact);
       await page.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }).click();
-      await page.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
+      const focus = ['stale-file', 'unbound-file', 'two-file-acceptance'].includes(acceptanceScenario)
+        ? '#workflow-delivery-acceptance-fixture-step-files:focus' : '#workflow-delivery-acceptance-fixture-step[open] summary:focus';
+      await page.locator(focus).waitFor();
       expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1,
         details: compact ? ['fixture-card'] : [], handoffs: [] });
       return page;
@@ -641,6 +649,8 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await page.evaluate(() => window.fixture.accepted)).toBeNull();
     await delivery.getByRole('button', { name: '接受此版本' }).click();
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
+    await delivery.getByRole('button', { name: '查看终验回执', exact: true }).press('Enter');
+    await page.locator('#workflow-delivery-acceptance-fixture-step:focus').waitFor();
     expect(await progress.getByRole('status').innerText()).toBe('工作流已完成');
     await progress.getByText('验收 · 已接受第 3 轮', { exact: true }).waitFor();
     expect(await progress.innerText()).toContain('查看交付与终验回执');
@@ -775,6 +785,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const unboundDelivery = unbound.getByLabel('交付详情');
     await unboundDelivery.getByRole('button', { name: '预览此文件：delivery.txt' }).click();
     await unboundDelivery.getByRole('status').filter({ hasText: '执行任务未登记独立 Git 工作区' }).waitFor({ timeout: 3000 });
+    await unboundDelivery.getByText('确认接受本轮交付', { exact: true }).press('Enter');
     expect(await unboundDelivery.getByRole('button', { name: '接受此版本' }).isDisabled()).toBe(true);
     expect(await unbound.evaluate(() => window.deliveryWrites())).toBe(0);
     await unbound.close();
@@ -784,6 +795,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const previewFile = deliveryFile.getByRole('button', { name: '预览此文件：delivery.txt' });
     const acceptFile = deliveryFile.getByRole('button', { name: '接受此版本' });
     await previewFile.click();
+    await deliveryFile.getByRole('button', { name: '继续终验', exact: true }).click();
     await acceptFile.click();
     await deliveryFile.getByRole('button', { name: '打开当前成果' }).click();
     await deliveryFile.getByText('确认接受本轮交付', { exact: true }).click();
@@ -804,6 +816,38 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       writes: 2, reads: 2, acceptedFiles: { revision: 2, files: [{ path: 'delivery.txt', digest: '2'.repeat(64) }] },
     });
     await stale.close();
+
+    const twoFiles = await openTask('two-file-acceptance');
+    for (const file of ['workbench.css', 'interface.css']) {
+      await twoFiles.addStyleTag({ content: readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8') });
+    }
+    await twoFiles.setViewportSize({ width: 720, height: 520 });
+    const twoFileDelivery = twoFiles.getByRole('region', { name: '交付详情', exact: true });
+    const requiredFiles = twoFileDelivery.getByRole('region', { name: '必交文件', exact: true });
+    const filesHeading = requiredFiles.getByRole('heading', { name: '必交文件（2）', exact: true });
+    await twoFileDelivery.getByRole('button', { name: '先核对必交文件', exact: true }).press('Enter');
+    await expectFocusInView(filesHeading);
+    expect(await requiredFiles.getByRole('status').innerText()).toMatch(/已预览 0 \/ 2/);
+    expect(await twoFiles.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
+    const firstFile = requiredFiles.getByRole('button', { name: '预览此文件：delivery.txt', exact: true });
+    await twoFiles.keyboard.press('Tab');
+    await expectFocusInView(firstFile);
+    await firstFile.press('Enter');
+    await requiredFiles.getByText(/已预览 1 \/ 2/).waitFor();
+    await requiredFiles.getByRole('button', { name: '预览此文件：report.txt', exact: true }).press('Enter');
+    await requiredFiles.getByText(/文件来自不同工作区版本/).waitFor();
+    expect(await requiredFiles.getByRole('button', { name: '继续终验', exact: true }).count()).toBe(0);
+    expect(await twoFiles.evaluate(() => window.deliveryWrites())).toBe(0);
+    await firstFile.press('Enter');
+    await requiredFiles.getByText(/文件来自同一工作区版本/).waitFor();
+    await requiredFiles.getByRole('button', { name: '继续终验', exact: true }).press('Enter');
+    await expectFocusInView(twoFileDelivery.getByText('确认接受本轮交付', { exact: true }));
+    await twoFileDelivery.getByRole('button', { name: '接受此版本', exact: true }).press('Enter');
+    await twoFileDelivery.getByText('已确认第 3 轮交付', { exact: false }).waitFor();
+    expect(await twoFiles.evaluate(() => window.fixture.accepted.fileEvidence)).toEqual({
+      revision: 2, files: [{ path: 'delivery.txt', digest: '2'.repeat(64) }, { path: 'report.txt', digest: '2'.repeat(64) }],
+    });
+    await twoFiles.close();
 
     const multiple = await openTodo('multiple', 390);
     const waiting = multiple.getByRole('region', { name: '任务筛选结果' });
