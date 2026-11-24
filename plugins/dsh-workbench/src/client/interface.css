@@ -263,6 +263,8 @@
 .workbench .overview-card-group > h3 { margin: 0 0 10px; overflow-wrap: anywhere; }
 .workbench .overview-card-group > h3 small { font-size: 12px; font-weight: normal; }
 .workbench .card-references { overflow-wrap: anywhere; }
+.workbench .card-references li > button + button { margin-inline-start: 8px; }
+.workbench :is(.card-references, .archive-card-links) button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 .workbench .card-reference-editor label { display: grid; gap: 6px; margin: 12px 0; }
 .workbench .card-reference-editor input { min-width: 0; width: 100%; box-sizing: border-box; }
 .workbench .agent-local-text-model .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
@@ -1179,15 +1181,16 @@
 .workbench.command-workbench .card-danger-fold > summary { cursor: pointer; padding-block: 8px; }
 .workbench.command-workbench .card-danger-fold > .button-danger { color: #ffd9d2; border-color: #a8756a; }
 .workbench .card-danger-fold > small { display: block; margin-block: 4px; }
-.workbench .card-delete-dialog {
+.workbench :is(.card-delete-dialog, .archive-reference-dialog) {
   box-sizing: border-box; width: min(30rem, calc(100% - 32px)); max-height: calc(100% - 32px); margin: auto;
   padding: 20px; border: 1px solid var(--wb-command-line, #466075); border-radius: 12px;
   color: var(--wb-command-text, #edf4f8); background: var(--wb-command-surface, #172634);
   box-shadow: 0 14px 40px #070b10a6; overflow: auto; overflow-wrap: anywhere;
 }
-.workbench .card-delete-dialog::backdrop { background: #05090dbb; }
-.workbench .card-delete-dialog h3 { margin: 0 0 12px; font-size: 18px; }
-.workbench .card-delete-dialog p { margin: 0 0 8px; line-height: 1.55; }
+.workbench :is(.card-delete-dialog, .archive-reference-dialog)::backdrop { background: #05090dbb; }
+.workbench :is(.card-delete-dialog, .archive-reference-dialog) h3 { margin: 0 0 12px; font-size: 18px; }
+.workbench :is(.card-delete-dialog, .archive-reference-dialog) p { margin: 0 0 8px; line-height: 1.55; }
+.workbench .archive-reference-dialog p[role="alert"] { color: #ffc0b7; }
 .workbench .card-delete-dialog .card-delete-failure { color: #ffc0b7; }
 .workbench .card-delete-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .workbench .detail-panel.wb-ui-surface .card-delete-dialog-actions .card-delete-action { border-color: #c27d75; background: #432a2d; }

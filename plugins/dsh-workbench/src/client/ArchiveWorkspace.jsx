@@ -1,9 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import './archive-workspace.css';
 import { OfflineSemanticSearchPanel } from './OfflineSemanticSearchPanel.jsx';
 import { ArchiveMarkdownPreview } from './ArchiveMarkdownPreview.jsx';
 import { LocalDocumentLibraryPanel } from './LocalDocumentLibraryPanel.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
+import { ArchiveReferenceRemoval } from './ArchiveReferenceRemoval.jsx';
+import { useArchiveReferenceList } from './use-archive-reference-list.mjs';
 
 const ARCHIVE_PERMISSION_MESSAGE = '系统拒绝访问。请恢复当前账号对该目录或文件的读取权限，再重试。';
 const ARCHIVE_LOCATION_PROBLEMS = {
@@ -66,7 +68,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const [preview, setPreview] = useState(null);
   const [previewIssue, setPreviewIssue] = useState(null);
   const [cardId, setCardId] = useState('');
-  const [links, setLinks] = useState([]);
+  const [linkFeedback, setLinkFeedback] = useState(null);
   const [query, setQuery] = useState('');
   const [searchContent, setSearchContent] = useState(false);
   const [searchCurrentFolder, setSearchCurrentFolder] = useState(true);
@@ -93,11 +95,14 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const listSequence = useRef(0);
   const previewSequence = useRef(0);
   const searchSequence = useRef(0);
-  const linksSequence = useRef(0);
+  const linkRefreshControl = useRef(null);
   const openRequestKeyRef = useRef(null);
   openRequestKeyRef.current = openRequest?.key ?? null;
   const savedPath = location?.root ?? location?.defaultLocation ?? '';
   const archiveUnavailable = location?.identityValid === false;
+  const linkScope = `${location?.bindingId}:${cardId}`;
+  const listLinks = useCallback(() => adapter.listCardArchiveLinks(cardId), [adapter, cardId]);
+  const links = useArchiveReferenceList(linkScope, listLinks, Boolean(cardId && location?.root && !archiveUnavailable));
   const locationProblem = ARCHIVE_LOCATION_PROBLEMS[location?.accessDenied ? 'permission' : location?.unavailableReason]
     ?? ARCHIVE_LOCATION_PROBLEMS.unknown;
   const needsLocationConfirmation = Boolean(location?.root) && (archiveUnavailable || pathDraft.trim() !== location.root);
@@ -181,13 +186,6 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       if (lastBindingId.current !== bindingId) {
         lastBindingId.current = bindingId;
         onBindingChanged(bindingId);
-        const linkSequence = ++linksSequence.current;
-        setLinks([]);
-        if (cardId) adapter.listCardArchiveLinks(cardId).then((result) => {
-          if (linkSequence === linksSequence.current) setLinks(result);
-        }).catch((cause) => {
-          if (linkSequence === linksSequence.current) setError(archiveError(cause));
-        });
       }
       bindingRef.current = bindingId;
       setLocation(found);
@@ -238,15 +236,6 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     }
     void openSource(openRequest);
   }, [openRequest?.key, location?.bindingId]);
-  useEffect(() => {
-    const sequence = ++linksSequence.current;
-    if (!cardId) { setLinks([]); return; }
-    adapter.listCardArchiveLinks(cardId).then((result) => {
-      if (sequence === linksSequence.current) setLinks(result);
-    }).catch((cause) => {
-      if (sequence === linksSequence.current) setError(archiveError(cause));
-    });
-  }, [adapter, cardId]);
 
   const syncCards = async (alreadyBusy = false) => {
     if (typeof adapter.syncArchiveCards !== 'function' || (!alreadyBusy && busy)) return;
@@ -479,27 +468,35 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   };
 
   const link = async () => {
-    if (!cardId || !selected?.linkAllowed || busy) return;
+    if (!cardId || !selected?.linkAllowed || busy || links.phase !== 'loaded') return;
     setBusy(true);
     setError('');
-    try { setLinks(await adapter.saveCardArchiveLink(cardId, selected.relativePath)); }
+    setLinkFeedback(null);
+    try {
+      links.replace(await adapter.saveCardArchiveLink(cardId, selected.relativePath));
+      setLinkFeedback({ scope: linkScope, message: '已关联所选条目。' });
+    }
     catch (cause) { setError(archiveError(cause)); }
     finally { setBusy(false); }
   };
 
   const removeLink = async (relativePath) => {
-    if (!cardId || busy) return;
+    if (!cardId || busy || links.phase !== 'loaded') return false;
     setBusy(true);
     setError('');
-    try { setLinks(await adapter.removeCardArchiveLink(cardId, relativePath)); }
-    catch (cause) { setError(archiveError(cause)); }
+    setLinkFeedback(null);
+    try {
+      links.replace(await readWithDeadline(() => adapter.removeCardArchiveLink(cardId, relativePath)));
+      setLinkFeedback({ scope: linkScope, message: '已移除资料引用。' });
+      return true;
+    } catch { return false; }
     finally { setBusy(false); }
   };
 
   const crumbs = folder ? folder.split('/').filter(Boolean) : [];
   const searchResult = searchRead?.status === 'loaded' ? searchRead.result : null;
   const visibleEntries = searchRead ? searchResult?.entries ?? [] : entries;
-  const currentCardLinks = links;
+  const currentCardLinks = links.items ?? [];
   const unavailableSections = overview.unavailableSections ?? [];
   const accessDenied = location?.accessDenied || directoryError?.accessDenied || unavailableSections.length > 0;
   const readNotice = directoryError?.message ?? (!loadingEntries && unavailableSections.length > 0
@@ -629,12 +626,24 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
           </div>}
           {!preview && !previewIssue && selected.readAllowed && ['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only" role="status">正在读取内容…</p>}
         </> : <p className="archive-inspector-empty">选择一个条目查看其正文或属性。</p>}
-        <section className="archive-card-links">
+        <section className="archive-card-links" aria-label="业务卡片关联">
           <h4>业务卡片关联</h4>
-          <label>选择业务卡片<select value={cardId} onChange={(event) => setCardId(event.target.value)}><option value="">选择卡片</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
-          <button className="button button-primary" type="button" disabled={busy || !cardId || !selected?.linkAllowed || currentCardLinks.some((item) => item.relativePath === selected?.relativePath)} onClick={link}>关联所选条目</button>
+          <label>选择业务卡片<select value={cardId} disabled={busy} onChange={(event) => { setLinkFeedback(null); setCardId(event.target.value); }}><option value="">选择卡片</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
+          <button className="button button-primary" type="button" disabled={busy || links.phase !== 'loaded' || !selected?.linkAllowed || currentCardLinks.some((item) => item.relativePath === selected?.relativePath)} onClick={link}>关联所选条目</button>
           {selected && !selected.linkAllowed && <small>此条目不能关联业务卡片。</small>}
           {!selected && <small>选择允许关联的条目后，可将其链接到所选卡片。</small>}
+          {cardId && <>
+            {links.phase === 'loading' && <p role="status">正在读取文件引用…</p>}
+            {links.phase === 'failed' && <p role="alert">文件引用读取{links.timedOut ? '超时' : '失败'}。{links.items && '下方保留上次读取结果。'}请刷新引用。</p>}
+            {linkFeedback?.scope === linkScope && <p role="status">{linkFeedback.message}</p>}
+            {currentCardLinks.length > 0 ? <ul aria-label="已关联条目">{currentCardLinks.map((item) => <li key={item.relativePath}>
+              <span>{item.relativePath}</span>
+              <ArchiveReferenceRemoval label="移除引用" source={item.relativePath} busy={busy || links.phase !== 'loaded'}
+                onRemove={() => removeLink(item.relativePath)} returnFocus={linkRefreshControl} />
+            </li>)}</ul> : links.phase === 'loaded' && <p className="empty">暂无整份文件引用。</p>}
+            {links.phase !== 'idle' && <button ref={linkRefreshControl} className="text-link" type="button" aria-disabled={busy || links.phase === 'loading' || undefined}
+              onClick={() => { if (!busy && links.phase !== 'loading') { setLinkFeedback(null); void links.reload(); } }}>刷新引用</button>}
+          </>}
         </section>
         {selected && <>
           {preview?.type === 'markdown'
@@ -647,10 +656,6 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
                   ? '图片超过预览大小上限；未加载图片内容。' : '此文件当前不开放预览。'}</p>
                 : selected.readAllowed && !['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only">此附件不支持预览，可查看文件类型与位置。</p>}
         </>}
-        {currentCardLinks.length > 0 && <section className="archive-card-links" aria-label="已关联条目">
-          <h4>已关联条目</h4>
-          <ul>{currentCardLinks.map((item) => <li key={item.relativePath}><span>{item.relativePath}</span><button type="button" className="text-link" disabled={busy} onClick={() => void removeLink(item.relativePath)}>移除</button></li>)}</ul>
-        </section>}
       </aside>
     </div>}
     {location?.identityValid && typeof adapter.getSemanticSearchStatus === 'function' && <OfflineSemanticSearchPanel key={location.bindingId} adapter={adapter} selectedPath={selected?.relativePath} onOpen={(hit) => openSource({ relativePath: hit.relativePath, passage: hit.passage, expectedBindingId: hit.bindingId, key: openRequestKeyRef.current })} onDraftDirtyChange={setSemanticDraftDirty} />}

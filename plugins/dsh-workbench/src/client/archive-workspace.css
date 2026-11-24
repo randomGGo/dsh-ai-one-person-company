@@ -108,6 +108,7 @@
 .workbench .archive-card-links small { color: #91a7b4; font-size: 10px; }
 .workbench .archive-card-links ul { display: grid; gap: 5px; margin: 2px 0 0; padding: 0; list-style: none; }
 .workbench .archive-card-links li { display: flex; align-items: flex-start; justify-content: space-between; gap: 7px; border-bottom: 1px solid #28404f; padding: 6px 0; color: #b6c8d3; font-size: 12px; overflow-wrap: anywhere; }
+.workbench .archive-card-links li > button { flex-shrink: 0; }
 .workbench .archive-maintenance-panel.wb-ui-surface, .workbench .archive-routine-policy-panel.wb-ui-surface { margin: 0; padding: 0; border-color: var(--ui-border); border-radius: 10px; color: var(--ui-text); background: #121f2a; font-size: 14px; line-height: 1.5; }
 .workbench .archive-maintenance-panel.wb-ui-surface > p, .workbench .archive-routine-policy-panel.wb-ui-surface > p { margin: 0; padding: 0 14px 10px; color: var(--ui-muted); font-size: 12px; line-height: 1.55; }
 .workbench .archive-maintenance-panel.wb-ui-surface > section, .workbench .archive-maintenance-panel.wb-ui-surface > div, .workbench .archive-routine-policy-panel.wb-ui-surface > section { display: grid; gap: 10px; padding: 14px; border-top: 1px solid #2a4051; }
