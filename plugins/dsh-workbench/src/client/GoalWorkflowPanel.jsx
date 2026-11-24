@@ -11,6 +11,7 @@ import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { openWorkflowSourceHandoff } from './workspace-navigation.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
   goalWorkflowPlanInput, goalWorkflowScenarioComplete, goalWorkflowStepDraft, goalWorkflowStepGoalLength, goalWorkflowStepValidation, updateGoalWorkflowDraftAcceptance } from './goal-workflow-plan-draft.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines,
@@ -41,10 +42,10 @@ function WorkflowScenarioDraft({ step, disabled, onChange, errorId }) {
   </>;
 }
 
-async function readAssignedControls(adapter, handoffId) {
+async function readAssignedControls(adapter, handoffId, controller) {
   if (typeof adapter.listAssignedTaskControls !== 'function') return null;
   try {
-    const records = await adapter.listAssignedTaskControls(handoffId);
+    const records = await readWithDeadline(() => adapter.listAssignedTaskControls(handoffId), controller);
     return Array.isArray(records) ? records : null;
   } catch { return null; }
 }
@@ -111,6 +112,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const sequence = useRef(0);
   const workflowRegion = useRef(null);
   const firstPlanInput = useRef(null);
+  const retryReadControl = useRef(null);
   const planSubmitting = useRef(false);
   const scope = useMemo(() => ({ adapter, handoffId: handoff.id }),
     [adapter, handoff.id, handoff.execution?.sessionId, handoff.execution?.requestId, refreshToken, deliveryFocusRevision, retryRevision]);
@@ -121,10 +123,14 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const readError = currentRead?.error;
   const loading = currentRead === null;
   useEffect(() => {
-    if (firstPlanInput.current && document.activeElement === workflowRegion.current) {
-      onFocusPlanInput?.(firstPlanInput.current);
-    }
-  }, [loading, onFocusPlanInput]);
+    if (document.activeElement !== workflowRegion.current) return;
+    if (readError && !busy) retryReadControl.current?.focus();
+    else if (firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
+  }, [busy, loading, readError, onFocusPlanInput]);
+  const retryWorkflow = (event) => {
+    if (event.currentTarget === document.activeElement) workflowRegion.current?.focus({ preventScroll: true });
+    setRetryRevision((revision) => revision + 1);
+  };
   const setWorkflow = (value) => {
     if (value === null || matchesTaskWorkflow(value, handoff.id)) {
       setWorkflowRead((old) => old?.scope === scope ? { scope, workflow: value } : old);
@@ -138,6 +144,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   }, [adapter, handoff.id]);
   useEffect(() => {
     const request = ++sequence.current;
+    const controller = new AbortController();
     let disposed = false;
     const { adapter, handoffId } = scope;
     setError(''); setSuggestion(null);
@@ -145,19 +152,21 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
     const load = async () => {
       let value;
       try {
-        value = await adapter.getGoalWorkflow(handoffId);
+        value = await readWithDeadline(() => adapter.getGoalWorkflow(handoffId), controller);
         if (value !== null && !matchesTaskWorkflow(value, handoffId)) {
           throw new Error('返回的工作流与当前任务不匹配。');
         }
       } catch (reason) {
-        if (request === sequence.current) setWorkflowRead({ scope, error: messageOf(reason) });
+        if (request === sequence.current) {
+          setWorkflowRead({ scope, error: messageOf(reason) || '暂时无法连接工作流', timedOut: reason?.name === 'TimeoutError' });
+        }
         return;
       }
       if (request !== sequence.current) return;
       setWorkflowRead({ scope, workflow: value });
       if (!value && typeof adapter.getGoalWorkflowSuggestion === 'function') {
         try {
-          const suggested = await adapter.getGoalWorkflowSuggestion(handoffId);
+          const suggested = await readWithDeadline(() => adapter.getGoalWorkflowSuggestion(handoffId), controller);
           if (request === sequence.current) setSuggestion(suggested);
         } catch { if (request === sequence.current) setSuggestionUnavailable(true); }
       } else if (value && value.status !== 'child' && !value.parentHandoffId
@@ -165,12 +174,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
         && value.steps?.some(step => step.status === 'dispatched' && step.childHandoffId)
         && !assignedControlOperation.current?.readback) {
         const readback = assignedControlReadbackVersion.current;
-        const controls = await readAssignedControls(adapter, handoffId);
+        const controls = await readAssignedControls(adapter, handoffId, controller);
         if (!disposed && readback === assignedControlReadbackVersion.current) setAssignedControls(controls);
       }
     };
     void load();
-    return () => { disposed = true; sequence.current += 1; };
+    return () => { disposed = true; sequence.current += 1; controller.abort(); };
   }, [scope]);
   const openDeliveryAcceptance = (stepId) => {
     const target = document.getElementById(deliveryAcceptanceId(stepId));
@@ -178,14 +187,18 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   };
   useEffect(() => {
     if (!deliveryFocus || loading) return;
+    if (readError) {
+      if (!busy) retryReadControl.current?.focus();
+      return;
+    }
     const step = workflow?.steps.find(item => item.id === deliveryFocus.stepId);
     if (workflow) onDeliveryRead(workflow);
     if (!step || step.attempt !== deliveryFocus.attempt || !openDeliveryAcceptance(step.id)) {
-      if (!error && !readError) setDeliveryFocusMessage('该待终验步骤或轮次已变化，请核对当前工作流。');
+      if (!error) setDeliveryFocusMessage('该待终验步骤或轮次已变化，请核对当前工作流。');
       workflowRegion.current?.focus();
     }
     onDeliveryFocused(handoff.id, deliveryFocus);
-  }, [deliveryFocus, deliveryFocusRevision, loading, workflow, handoff.id, error, readError, onDeliveryFocused, onDeliveryRead]);
+  }, [busy, deliveryFocus, deliveryFocusRevision, loading, workflow, handoff.id, error, readError, onDeliveryFocused, onDeliveryRead]);
   const changeDraft = (id, field, value) => setDrafts((old) => ({ ...old, [id]: { ...(old[id] ?? {}), [field]: value } }));
   const act = async (input) => {
     const archiving = input.action === 'archive' || input.action === 'read-archive';
@@ -231,7 +244,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   };
   const refreshDelivery = async (stepId) => {
     const request = sequence.current;
-    const latest = await adapter.getGoalWorkflow(handoff.id);
+    const latest = await readWithDeadline(() => adapter.getGoalWorkflow(handoff.id));
     if (request !== sequence.current || !matchesTaskWorkflow(latest, handoff.id)) {
       throw new Error('goal-workflow-delivery-refresh-failed');
     }
@@ -328,8 +341,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
     <h4>目标工作流</h4>
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
     {loading ? <p role="status">正在读取工作流…</p> : readError ? <div>
-      <p role="alert">工作流读取失败：{readError}</p>
-      <button className="button" type="button" disabled={busy} onClick={() => setRetryRevision((revision) => revision + 1)}>重新读取工作流</button>
+      <p role="alert">{currentRead.timedOut ? '读取工作流超时。可重试当前任务。' : `工作流读取失败：${readError}`}</p>
+      <button ref={retryReadControl} className="button" type="button" disabled={busy} onClick={retryWorkflow}>重新读取工作流</button>
     </div> : !workflow ? <>
       <p>将目标拆分为可派发、可验收的子任务。保存计划不会启动任务。</p>
       {suggestionUnavailable && <p role="status">模板建议暂不可用，可以手动填写计划。</p>}

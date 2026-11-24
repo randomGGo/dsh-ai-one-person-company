@@ -33,6 +33,9 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           calls.push(['workflow', id]);
           if (storedPlan?.handoffId === id) return storedPlan;
           if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
+          if (id === 'deadline-plan' && !window.finishDeadlinePlan) return new Promise(resolve => {
+            window.finishDeadlinePlan = () => resolve({ handoffId: id, status: 'active', steps: [] });
+          });
           if (id.startsWith('slow-plan')) return new Promise(resolve => { window.finishSlowPlan = () => resolve(null); });
           if (id === 'child') return { handoffId: id, status: 'child', parentHandoffId: 'parent', steps: [] };
           if (id === 'parent') return { handoffId: id, status: 'active', steps: [] };
@@ -45,7 +48,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
         },
         async getGoalWorkflowSuggestion(id) {
           calls.push(['suggestion', id]);
-          if (id === 'template-slow') return new Promise(resolve => {
+          if (id === 'template-slow' || id === 'deadline-plan') return new Promise(resolve => {
             window.finishTemplateRead = () => resolve({ kind: 'software', steps: [], agentIds: [] });
           });
           if (id === 'template-unavailable') throw new Error('fixture template unavailable');
@@ -183,6 +186,22 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.evaluate(() => window.finishSlowPlan());
     await title.waitFor();
     expect(await elsewhere.evaluate(el => el === document.activeElement)).toBe(true);
+
+    await page.clock.install({ time: new Date('2026-11-24T02:15:00Z') });
+    await page.evaluate(() => window.openWorkflow('deadline-plan'));
+    await page.waitForFunction(() => typeof window.finishDeadlinePlan === 'function');
+    await workflowRegion.focus();
+    await page.clock.runFor(15_000);
+    await workflowRegion.getByRole('alert').getByText('读取工作流超时。可重试当前任务。').waitFor();
+    const retryWorkflow = workflowRegion.getByRole('button', { name: '重新读取工作流' });
+    await retryWorkflow.and(page.locator(':focus')).press('Enter');
+    await title.and(page.locator(':focus')).waitFor();
+    await title.fill('模板超时时继续填写');
+    await page.evaluate(() => window.finishDeadlinePlan());
+    await page.clock.runFor(15_000);
+    await workflowRegion.getByText('模板建议暂不可用，可以手动填写计划。').waitFor();
+    expect(await title.inputValue()).toBe('模板超时时继续填写');
+    await title.clear();
 
     await page.evaluate(() => window.openWorkflow('control-stale'));
     await page.waitForFunction(() => typeof window.finishStaleControlRead === 'function');
@@ -408,6 +427,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
           getGoalWorkflow: async (handoffId) => {
             if (reworkScenario && handoffId === reworkTask.id) return null;
             window.fixture.reads++;
+            if (window.holdNextWorkflowRead) {
+              window.holdNextWorkflowRead = false;
+              return new Promise(resolve => { window.finishHeldWorkflow = () => resolve(null); });
+            }
             if (acceptanceScenario === 'workflow-unbound' && window.fixture.reads === 1) {
               return { ...workflow, handoffId: 'other-fixture-task' };
             }
@@ -851,10 +874,18 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await twoFiles.close();
 
     const multiple = await openTodo('multiple', 390);
+    await multiple.clock.install({ time: new Date('2026-11-24T02:15:00Z') });
     const waiting = multiple.getByRole('region', { name: '任务筛选结果' });
     await waiting.getByText('2 个步骤待终验', { exact: true }).waitFor();
+    await multiple.evaluate(() => { window.holdNextWorkflowRead = true; });
     await waiting.getByRole('button', { name: '查看终验：核对另一份成果：合成交付任务', exact: true }).click();
+    await multiple.waitForFunction(() => typeof window.finishHeldWorkflow === 'function');
+    await multiple.clock.runFor(15_000);
+    await multiple.getByRole('alert').filter({ hasText: '读取工作流超时。可重试当前任务。' }).waitFor();
+    await multiple.getByRole('button', { name: '重新读取工作流' }).and(multiple.locator(':focus')).press('Enter');
     await multiple.locator('#workflow-delivery-acceptance-other-step[open] summary:focus').waitFor();
+    await multiple.evaluate(() => window.finishHeldWorkflow());
+    await multiple.clock.runFor(100);
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
     const otherAcceptance = multiple.locator('#workflow-delivery-acceptance-other-step');
     await otherAcceptance.getByLabel('交付小结（可选）').fill('仅另一份成果的本页草稿');
@@ -869,7 +900,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await multiple.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
     expect(await multiple.locator('#workflow-delivery-acceptance-other-step[open]').count()).toBe(0);
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step').getByLabel('交付小结（可选）').inputValue()).toBe('');
-    expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 2, writes: 0 });
+    expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 3, writes: 0 });
     await multiple.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
     await waiting.getByRole('button', { name: '查看终验：核对另一份成果：合成交付任务', exact: true }).click();
     await otherAcceptance.locator('summary:focus').waitFor();
