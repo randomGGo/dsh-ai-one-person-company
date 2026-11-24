@@ -89,7 +89,9 @@ function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acce
     }
   };
   const observed = result?.file;
+  const version = result?.version;
   const digestMismatch = registeredLogDigest && observed?.status === 'verified' && observed.digest !== registeredLogDigest;
+  const acceptanceMismatch = acceptedDigest && observed?.digest && acceptedDigest !== observed.digest;
   const reason = digestMismatch ? 'registered-test-evidence-digest-mismatch' : observed?.reason ?? result?.reason;
   const canShowFile = !digestMismatch && ['verified', 'deleted'].includes(observed?.status);
   let notice;
@@ -98,19 +100,28 @@ function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acce
   else if (observed?.status === 'deleted') notice = '文件当前不存在。';
   else if (registeredLogDigest && observed?.digest) notice = '当前日志与登记指纹一致。';
   else if (acceptedDigest && observed?.digest) {
-    notice = acceptedDigest === observed.digest ? '本次预览与终验时的文件指纹一致。'
-      : <>本次预览与终验时的文件指纹不同。终验指纹 <code>{acceptedDigest}</code></>;
-  }
+    notice = acceptanceMismatch ? '本次预览与终验时的文件指纹不同。展开校验信息可对照。'
+      : '本次预览与终验时的文件指纹一致。';
+  } else if (observed?.status === 'verified') notice = '已读取文件。';
   return <div className="workflow-file-preview">
     <button type="button" className="button" aria-label={`${label}：${file}`} disabled={disabled} aria-disabled={loading || undefined} onClick={preview}>{label}</button>
     <p className="workflow-file-status" role="status">{notice}</p>
     {canShowFile && <>
-      {result.version && <p>绑定版本 {result.version.revision} · {result.version.branch} · 基线 <code>{result.version.baseCommit}</code> · 登记提交 <code>{result.version.currentCommit}</code></p>}
       <ArtifactChangeSummary artifact={observed} />
-      {observed.digest && <p>本次读取的文件指纹 <code>{observed.digest}</code></p>}
       {Object.hasOwn(observed, 'localTestEvidence') && registeredLogDigest === observed.digest &&
         <WorkflowLocalTestEvidence report={observed.localTestEvidence} reproduction={reproduction} />}
       <ReadOnlyArtifactText artifact={observed} file={file} inline />
+      {(version || observed.digest) && <details>
+        <summary>文件版本与校验信息</summary>
+        {version && <>
+          <p>绑定版本 {version.revision} · {version.branch}</p>
+          {version.baseCommit === version.currentCommit
+            ? <p>基线与登记提交相同 <code>{version.baseCommit}</code></p>
+            : <><p>基线 <code>{version.baseCommit}</code></p><p>登记提交 <code>{version.currentCommit}</code></p></>}
+        </>}
+        {observed.digest && <p>本次读取的文件指纹 <code>{observed.digest}</code></p>}
+        {acceptanceMismatch && <p>终验时的文件指纹 <code>{acceptedDigest}</code></p>}
+      </details>}
       <ArtifactDiff artifact={observed} />
     </>}
   </div>;

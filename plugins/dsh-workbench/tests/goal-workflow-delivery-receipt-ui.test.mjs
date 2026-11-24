@@ -314,7 +314,7 @@ it('wraps long review criteria inside a narrow task sidebar and keeps the report
       await page.addStyleTag({ content: readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8') });
     }
     await page.addScriptTag({ content: outputFiles[0].text });
-    const criterion = page.locator('.workflow-review-results summary');
+    const criterion = page.locator('.workflow-review-results > li > details > summary');
     await criterion.press('Enter');
     const preview = page.getByRole('button', { name: '在绑定工作区预览运行记录：run-before.json' });
     await preview.press('Enter');
@@ -960,7 +960,13 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await previewFile.click();
     await deliveryFile.getByText('合成交付文件 v3', { exact: true }).waitFor();
     const mismatch = deliveryFile.getByRole('status').filter({ hasText: '本次预览与终验时的文件指纹不同。' });
-    await mismatch.getByText('2'.repeat(64), { exact: true }).waitFor();
+    await mismatch.waitFor();
+    const comparison = deliveryFile.getByText('文件版本与校验信息', { exact: true });
+    const acceptedDigest = comparison.locator('..').getByText('2'.repeat(64), { exact: true });
+    expect(await acceptedDigest.isVisible()).toBe(false);
+    await comparison.press('Enter');
+    await acceptedDigest.waitFor();
+    await comparison.locator('..').getByText('3'.repeat(64), { exact: true }).waitFor();
     await deliveryFile.getByText('已确认第 3 轮交付', { exact: false }).waitFor();
     expect(await stale.evaluate(() => ({ writes: window.deliveryWrites(), reads: window.fixture.reads,
       acceptedFiles: window.fixture.accepted.fileEvidence }))).toEqual({

@@ -21,9 +21,11 @@ it('attributes declared files only to the bound receipt and previews only reques
           root.render(<WorkflowDeliveryDetail key={mode} step={step} agents={[]} statusText={String}
             onPreviewFile={mode === 'bound' ? async file => {
               window.reads.push(file);
-              if (file === 'no-text.txt') return { status: 'verified', file: { status: 'verified', digest } };
+              const version = { revision: 1, branch: 'release-fixture',
+                baseCommit: '1'.repeat(40), currentCommit: (file === 'no-text.txt' ? '2' : '1').repeat(40) };
+              if (file === 'no-text.txt') return { status: 'verified', version, file: { status: 'verified', digest } };
               return file.endsWith('.zip') ? { status: 'unavailable', reason: 'binary-file' } :
-                { status: 'verified', file: { status: 'verified', digest, preview: '<img id="must-not-render">', previewTruncated: true } };
+                { status: 'verified', version, file: { status: 'verified', digest, preview: '<img id="must-not-render">', previewTruncated: true } };
             } : undefined} />);
         };
       `,
@@ -58,17 +60,30 @@ it('attributes declared files only to the bound receipt and previews only reques
     await showText.press('Enter');
     const content = page.getByLabel('文件内容：report.html');
     await content.waitFor();
+    await page.getByRole('status').filter({ hasText: '已读取文件。' }).waitFor();
     expect(await content.textContent()).toBe('<img id="must-not-render">');
     expect(await page.locator('#must-not-render').count()).toBe(0);
     expect(await showText.evaluate(node => node === document.activeElement)).toBe(true);
     await content.focus();
     expect(await content.evaluate(node => node === document.activeElement)).toBe(true);
     await page.getByText('这里只显示文件开头，指纹对应完整文件。').waitFor();
+    const version = page.getByText('文件版本与校验信息', { exact: true });
+    const sameCommit = page.getByText('基线与登记提交相同', { exact: false });
+    expect(await sameCommit.isVisible()).toBe(false);
+    await content.press('Tab');
+    expect(await version.evaluate(node => node === document.activeElement)).toBe(true);
+    await version.press('Enter');
+    await sameCommit.waitFor();
+    expect(await version.locator('..').locator('code').allTextContents()).toEqual(['1'.repeat(40), 'a'.repeat(64)]);
     await page.getByRole('button', { name: '预览此文件：bundle.zip' }).press('Space');
     await page.getByText('二进制文件，未读取').waitFor();
     expect(await page.getByLabel('文件内容：bundle.zip').count()).toBe(0);
     await page.getByRole('button', { name: '预览此文件：no-text.txt' }).press('Enter');
     await page.getByText('没有可展示的受限文本预览。').waitFor();
+    const differentVersion = version.nth(1);
+    expect(await differentVersion.locator('..').getByText('登记提交', { exact: false }).isVisible()).toBe(false);
+    await differentVersion.press('Enter');
+    expect(await differentVersion.locator('..').locator('code').allTextContents()).toEqual(['1'.repeat(40), '2'.repeat(40), 'a'.repeat(64)]);
     expect(await page.evaluate(() => window.reads)).toEqual(['report.html', 'bundle.zip', 'no-text.txt']);
   } finally {
     await browser.close();
