@@ -40,5 +40,7 @@ export const deliveryReviewLayout = `
 .workbench .delivery-review .delivery-receipt-files > li { min-inline-size: 0; padding-block-start: 6px; border-block-start: 1px solid #2a3e51; }
 .workbench .delivery-review .delivery-receipt-files code { display: block; overflow-wrap: anywhere; }
 .workbench .delivery-review .delivery-receipt-files code + code { color: #a9bfce; }
+.workbench .delivery-review .workflow-rework > summary { cursor: pointer; padding-block: 6px; overflow-wrap: anywhere; }
+.workbench .delivery-review .workflow-rework > summary small { display: inline-block; margin-inline-start: 8px; color: #a9bfce; }
 .workbench .delivery-review :is(button,summary,textarea,[tabindex="-1"]):focus-visible { outline: 2px solid #73cdcc; outline-offset: 1px; }
 `;

@@ -143,6 +143,7 @@ describe('task review evidence draft', () => {
       onPreviewHistoricalFile: () => { throw new Error('historical report should be read only when requested'); } }));
     expect(html).toContain('按种类合计<strong> · 登记运行结果由失败转为通过');
     expect(html).toContain('空输入提示<strong> · 登记运行结果由通过转为失败');
+    expect(html).toContain('<b>对照返工前后</b><small>第 1 轮退回返工 · 第 2 轮待核验</small>');
     expect(html).toContain('饮品 17');
     expect(html).toContain('total-failed.log');
     expect(html).toContain('total-passed.log');
@@ -178,6 +179,9 @@ describe('task review evidence draft', () => {
     expect(html).toContain('独立结论 1');
     expect(html).toContain('独立结论 2');
     expect(html).toContain('登记运行结果由失败转为通过');
+    expect(html).toContain('<small>第 1 轮退回返工 · 第 2 轮复核通过</small>');
+    expect(html).toContain('<summary>交付结果指纹</summary><code>' + '1'.repeat(64));
+    expect(html).toContain('负责人登记的运行记录</span><small> · 登记失败');
     expect(html).toContain('登记通过 1 项');
     expect(html).not.toContain('另有项目待核验');
     expect(html).toContain('aria-label="在绑定工作区预览运行记录：round-1.json"');
@@ -189,5 +193,10 @@ describe('task review evidence draft', () => {
       ...props, step: { ...step, status: 'submitted' }, review: pendingReview,
     }));
     expect(pending).toContain('登记通过 1 项，另有项目待核验');
+    const awaiting = renderToStaticMarkup(React.createElement(WorkflowDeliveryDetail, {
+      ...props, review: null, step: { ...step, status: 'dispatched', result: undefined, attempts: [prior, { attempt: 2 }] },
+    }));
+    expect(awaiting).toContain('<small>第 1 轮退回返工 · 第 2 轮待提交</small>');
+    expect(awaiting).not.toContain('本轮审核待核对');
   });
 });

@@ -246,7 +246,7 @@ function ReworkCheckResult({ check, runCheck, attempt, statusText, onPreviewFile
       <WorkflowCheckEvidence check={check} onPreviewFile={onPreviewFile} />
     </> : <p>该轮没有记录这一项的结果。</p>}
     {runCheck && runCheck !== check && <details>
-      <summary>负责人登记的运行记录</summary>
+      <summary><span>负责人登记的运行记录</span><small> · {reviewCheckRunLabel(runCheck)}</small></summary>
       <WorkflowCheckEvidence check={runCheck} onPreviewFile={onPreviewFile} />
     </details>}
   </section>;
@@ -256,24 +256,27 @@ function WorkflowReworkComparison({ step, statusText, onPreviewFile, onPreviewHi
   const prior = step.attempts?.find(attempt => attempt.attempt === step.attempt - 1);
   const current = step.attempts?.at(-1);
   if (!prior || prior.review?.decision !== 'rework' || current?.attempt !== step.attempt) return null;
+  const currentState = ({ rework: '退回返工', accept: '复核通过', pending_verification: '待核验', check_failed: '检查失败' })[current.review?.decision]
+    ?? (current.result || current.resultDigest ? '待复核' : '待提交');
   const priorChecks = new Map(prior.review.checks?.map(check => [check.itemId, check]));
   const currentChecks = new Map(current.review?.checks?.map(check => [check.itemId, check]));
   const priorRuns = new Map(workflowRunChecks(prior.review, prior).map(check => [check.itemId, check]));
   const currentRuns = new Map(workflowRunChecks(current.review, current).map(check => [check.itemId, check]));
   const items = (step.acceptanceItems ?? []).filter(item => priorChecks.has(item.id) || currentChecks.has(item.id));
-  return <details>
-    <summary>对照返工前后</summary>
+  return <details className="workflow-rework">
+    <summary><b>对照返工前后</b><small>第 {prior.attempt} 轮退回返工 · 第 {current.attempt} 轮{currentState}</small></summary>
     {prior.review.note && <p><b>退回原因</b> · {prior.review.note}</p>}
     <div className="workflow-rework-comparison">
       {[prior, current].map(attempt => <section key={attempt.attempt} aria-label={`第 ${attempt.attempt} 轮成果记录`}>
-        <h6>第 {attempt.attempt} 轮 · {attempt === prior ? '退回版本' : '返工版本'}</h6>
-        <p>{attempt.result?.summary || (attempt.result ? '已提交' : '待提交')}</p>
-        {attempt.resultDigest && <p>交付结果指纹 <code>{attempt.resultDigest}</code></p>}
-        {attempt.review ? <>
-          <p>审核 · {statusText(attempt.review.decision)}</p>
+        <h6>第 {attempt.attempt} 轮 · {attempt === prior ? '退回返工' : currentState}</h6>
+        {(attempt.result || attempt.resultDigest) && <p>{attempt.result?.summary || '已提交'}</p>}
+        {attempt.review && <>
           {attempt === current && attempt.review.note && <p>{attempt.review.note}</p>}
           {!items.length && <WorkflowReviewChecks review={attempt.review} acceptanceItems={step.acceptanceItems} statusText={statusText} />}
-        </> : <p>本轮审核待核对。</p>}
+        </>}
+        {attempt.resultDigest && <details>
+          <summary>交付结果指纹</summary><code>{attempt.resultDigest}</code>
+        </details>}
       </section>)}
     </div>
     {items.length > 0 && <ul className="workflow-review-results">{items.map(item => {
