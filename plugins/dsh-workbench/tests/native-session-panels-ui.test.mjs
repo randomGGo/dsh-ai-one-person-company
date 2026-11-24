@@ -372,8 +372,10 @@ it('keeps the workbench start button disabled until the current authorization ch
           async cancelQueuedHandoff(handoffId) {
             window.nativeCancels.push(handoffId);
             if (handoffId === directTask.id) return { ...directTask, execution: { status: 'cancelled', queue: { state: 'cancelled' } } };
-            if (window.cancelBehavior === 'stale-receipt') {
-              return { ...task, id: 'unrelated-task', execution: { status: 'cancelled', queue: { state: 'cancelled' } } };
+            if (window.cancelBehavior === 'kept-queued') return { ...task, execution: { status: 'queued', queue } };
+            if (window.cancelBehavior === 'hold') {
+              queue = { state: 'cancelled' };
+              return new Promise(resolve => { window.releaseCancel = () => resolve({ ...task, id: 'unrelated-task', execution: { status: 'cancelled', queue } }); });
             }
             queue = { state: 'cancelled' };
             throw new Error('fixture cancel reply lost after commit');
@@ -382,6 +384,7 @@ it('keeps the workbench start button disabled until the current authorization ch
             window.startReadbacks.push(handoffId);
             if (!window.allowStartReadback) throw new Error('fixture start readback unavailable');
             if (window.allowStartReadback === 'wrong-task') return { ...task, id: 'unrelated-task', execution: { status: 'queued', queue } };
+            if (window.allowStartReadback === 'still-queued') return { ...task, execution: { status: 'queued', queue: { state: 'queued' } } };
             return queue ? { ...task, execution: { status: queue.state, queue } } : task;
           },
           async listManagedSessionReuseCandidates() {
@@ -635,20 +638,38 @@ it('keeps the workbench start button disabled until the current authorization ch
 
     const fullReads = await page.evaluate(() => {
       window.failWorkspaceReads = true;
-      window.cancelBehavior = 'stale-receipt';
+      window.cancelBehavior = 'kept-queued';
       return window.fullWorkspaceReads;
     });
     const cancel = page.getByRole('button', { name: '取消未启动任务' });
     await cancel.click();
     await page.getByText('本次未取消，请核对最新任务状态', { exact: true }).waitFor();
     await progress.getByRole('status').getByText('等待执行名额', { exact: true }).waitFor();
-    await page.evaluate(() => { window.cancelBehavior = 'lost'; });
+    await page.clock.install();
+    await page.evaluate(() => { window.cancelBehavior = 'hold'; window.allowStartReadback = false; });
     await cancel.click();
+    await page.waitForFunction(() => typeof window.releaseCancel === 'function');
+    await page.clock.fastForward(15_100);
+    const checkCancel = page.getByRole('button', { name: '核对取消结果', exact: true });
+    await checkCancel.waitFor({ timeout: 2000 });
+    const cancelStatus = page.getByText('取消结果待核对。可在原处重新读取当前任务。', { exact: true });
+    await cancelStatus.waitFor();
+    expect(await page.getByRole('button', { name: '取消未启动任务', exact: true }).count()).toBe(0);
+    await page.evaluate(() => { window.allowStartReadback = 'wrong-task'; });
+    await checkCancel.press('Enter');
+    await cancelStatus.waitFor();
+    await page.evaluate(() => { window.allowStartReadback = 'still-queued'; });
+    await checkCancel.press('Enter');
+    await page.getByText('当前任务仍未启动。可继续核对，或再次取消此任务。', { exact: true }).waitFor();
+    expect(await page.getByRole('button', { name: '再次取消此任务', exact: true }).count()).toBe(1);
+    await page.evaluate(() => { window.allowStartReadback = true; });
+    await checkCancel.press('Enter');
     await page.getByText('未启动任务已取消', { exact: true }).waitFor();
     await progress.getByRole('status').getByText('已撤回', { exact: true }).waitFor();
+    await page.evaluate(() => window.releaseCancel());
     expect(await cancel.count()).toBe(0);
     expect(await page.evaluate(() => ({ cancels: window.nativeCancels, fullReads: window.fullWorkspaceReads, readbacks: window.startReadbacks.length }))).toEqual({
-      cancels: ['fixture-task', 'fixture-task'], fullReads, readbacks: 7,
+      cancels: ['fixture-task', 'fixture-task'], fullReads, readbacks: 9,
     });
 
     await page.evaluate(() => { window.useDirectCancelTask = true; window.failWorkspaceReads = false; });
@@ -664,7 +685,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await cancel.click();
     await page.getByText('未启动任务已取消', { exact: true }).waitFor();
     expect(await page.evaluate(() => ({ cancels: window.nativeCancels, fullReads: window.fullWorkspaceReads, readbacks: window.startReadbacks.length }))).toEqual({
-      cancels: ['fixture-task', 'fixture-task', 'fixture-cancel'], fullReads: directFullReads, readbacks: 7,
+      cancels: ['fixture-task', 'fixture-task', 'fixture-cancel'], fullReads: directFullReads, readbacks: 9,
     });
   } finally {
     await browser.close();

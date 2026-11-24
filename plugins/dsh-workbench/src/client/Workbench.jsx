@@ -415,6 +415,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [executionPreflights, setExecutionPreflights] = useState({});
   const [managedSessionChoices, setManagedSessionChoices] = useState({});
   const [unconfirmedNativeStarts, setUnconfirmedNativeStarts] = useState(() => new Set());
+  const [queueCancellation, setQueueCancellation] = useState(() => new Map());
   const requestId = useRef(null);
   const queryFollowupRequest = useRef(null);
   const ceoRequestId = useRef(null);
@@ -2464,6 +2465,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const executeHandoff = (handoffId, success = '执行状态已更新') => run(async () => {
+    if (queueCancellation.get(handoffId)?.adapter === adapter) throw new Error('请先核对本任务的取消结果。');
     const handoff = await adapter.executeHandoff(handoffId);
     setWorkspace((old) => ({ ...old, handoffs: old.handoffs.map((item) => item.id === handoff.id ? handoff : item) }));
   }, success);
@@ -2494,7 +2496,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const startNativeHandoff = (source) => {
-    if (unconfirmedNativeStarts.has(source.id)) return;
+    if (unconfirmedNativeStarts.has(source.id) || queueCancellation.get(source.id)?.adapter === adapter) return;
     return run(async () => {
       const authorization = (workspaceRef.current.nativeTextAuthorizations ?? []).find((grant) => grant.handoffId === source.id);
       if (nativeTextAuthorizationStatus(authorization) !== 'active') throw new Error('当前执行授权不可用，请核对并重新授权。');
@@ -2572,15 +2574,59 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setWorkspace((old) => workspaceWithDefaults({ ...next, archiveBindingId: old.archiveBindingId }));
   }, '合成试点结果已保存，可查看结果');
 
-  const cancelQueuedHandoff = (source) => run(async () => {
-    let response;
-    try { response = await adapter.cancelQueuedHandoff(source.id); } catch {}
-    const latest = matchesQueueTask(source, response) ? response : await readQueueTask(source);
-    if (!latest) throw new Error('取消结果待核对。请点击「刷新工作台」查看当前状态。');
+  const updateQueueCancellation = (source, status) => setQueueCancellation((old) => {
+    const next = new Map(old);
+    if (status) next.set(source.id, { adapter, requestId: source.requestId, status });
+    else next.delete(source.id);
+    return next;
+  });
+  const queueCancellationStatus = (source) => {
+    const entry = queueCancellation.get(source?.id);
+    return entry && entry.adapter === adapter && entry.requestId === source.requestId ? entry.status : null;
+  };
+  const reconcileQueueCancellation = async (source, response, manualRead = false) => {
+    const direct = matchesQueueTask(source, response);
+    let latest = direct ? response : null;
+    if (!direct) {
+      updateQueueCancellation(source, 'checking');
+      try { latest = await readWithDeadline(() => readQueueTask(source)); } catch {}
+    }
+    if (!latest) {
+      updateQueueCancellation(source, 'unconfirmed');
+      return;
+    }
     applyQueueTask(latest);
-    if (latest.execution.status !== 'cancelled') throw new Error(['starting', 'running', 'interrupted', 'completed', 'failed'].includes(latest.execution.status)
+    if (!direct && ['pending', 'queued', 'queued_paused'].includes(latest.execution.status)) {
+      updateQueueCancellation(source, manualRead && isUnstartedHandoffExecution(latest) ? 'retryable' : 'unconfirmed');
+      return;
+    }
+    updateQueueCancellation(source, null);
+    if (latest.execution.status === 'cancelled') setMessage('未启动任务已取消');
+    else throw new Error(['starting', 'running', 'interrupted', 'completed', 'failed'].includes(latest.execution.status)
       ? '本次未取消，任务已开始或已结束，请核对任务状态' : '本次未取消，请核对最新任务状态');
-  }, '未启动任务已取消');
+  };
+  const cancelQueuedHandoff = (source) => run(async () => {
+    updateQueueCancellation(source, 'submitting');
+    let response;
+    try { response = await readWithDeadline(() => adapter.cancelQueuedHandoff(source.id)); } catch {}
+    await reconcileQueueCancellation(source, response);
+  });
+  const queueCancelControls = (source) => {
+    const status = queueCancellationStatus(source);
+    const check = status && status !== 'submitting';
+    return <>
+      {status && <p role="status">{{
+        submitting: '正在等待取消回执…', checking: '正在核对当前任务的取消状态…',
+        unconfirmed: '取消结果待核对。可在原处重新读取当前任务。',
+        retryable: '当前任务仍未启动。可继续核对，或再次取消此任务。',
+      }[status]}</p>}
+      <button className="button" type="button" aria-disabled={busy || preview} onClick={busy || preview ? undefined : check
+        ? () => run(() => reconcileQueueCancellation(source, undefined, true)) : () => cancelQueuedHandoff(source)}>
+        {preview ? '预览队列操作已禁用' : check ? '核对取消结果' : '取消未启动任务'}
+      </button>
+      {status === 'retryable' && <button className="button" type="button" disabled={busy} onClick={() => cancelQueuedHandoff(source)}>再次取消此任务</button>}
+    </>;
+  };
 
   const getSessionReadback = (handoff) => {
     const pending = sessionReadbacks.get(handoff?.id);
@@ -3171,7 +3217,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && !preview && typeof adapter.cancelQueuedHandoff === 'function';
   const nativeStartup = selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !osActionProposalFor(selectedTask)
     && !selectedTask.snapshot?.temporaryAssignment && !isProjectPilotHandoff(selectedTask)
-    && isUnstartedHandoffExecution(selectedTask) && typeof adapter.getNativeTextAuthorization === 'function';
+    && !queueCancellationStatus(selectedTask) && isUnstartedHandoffExecution(selectedTask) && typeof adapter.getNativeTextAuthorization === 'function';
   const selectedAuthorizationActive = nativeTextAuthorizationStatus(selectedAuthorization) === 'active';
   const checkAuthorization = nativeStartup && (selectedQuestion || !selectedAuthorizationActive);
   const checkSession = nativeStartup && !selectedQuestion && selectedAuthorizationActive && supportsManagedSessionChoice(adapter);
@@ -3605,7 +3651,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               && !(checkAuthorization && selectedTaskNext === '查看启动条件和授权') && <p>{selectedTaskNext}</p>}
             {selectedTaskPaused && <p>{cancelPausedTask ? '当前可查看暂停记录，或取消未启动任务。' : '当前只能查看暂停记录。'}</p>}
             {selectedTaskPaused && <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看暂停记录</button>}
-            {cancelPausedTask && <button className="button" type="button" disabled={busy} onClick={() => cancelQueuedHandoff(selectedTask)}>取消未启动任务</button>}
+            {cancelPausedTask && queueCancelControls(selectedTask)}
             {(selectedTaskInterrupted || selectedSessionReadback) && (confirmOriginalSession
               ? <>
                 {(selectedSessionProgress || selectedSessionReadback) && <p role="status">{selectedSessionProgress ?? selectedSessionReadback.message}</p>}
@@ -3957,7 +4003,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 adapter={adapter} handoff={item} authorization={nativeAuthorization} allowNewAuthorization={!workflowProgress && !startUnconfirmed}
                 busy={busy} formatDate={formatDate} onUpdated={(authorization) => setWorkspace((old) => ({ ...old,
                   nativeTextAuthorizations: (old.nativeTextAuthorizations ?? []).filter((value) => value.handoffId !== item.id).concat(authorization ? [authorization] : []) }))}
-                onIssuedAndAnswer={!startUnconfirmed && item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'
+                onIssuedAndAnswer={!startUnconfirmed && !queueCancellationStatus(item) && item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'
                   ? () => executeHandoff(item.id, '直接回答请求已启动') : undefined}
                 canIssueAndAnswer={workspace.nativeTextExecutionReadiness?.ready === true} />}
               {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item} allowConfiguration={!workflowProgress && !startUnconfirmed}
@@ -3990,13 +4036,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 <button className="button" disabled={busy} type="button" onClick={() => checkNativeHandoffStart(item)}>核对启动状态</button>
               </div>}
               {!workflowProgress && isTask && item.execution?.status === 'pending' && !preview && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item) && !osActionProposalFor(item)
-                && nativeStatus === 'active'
+                && nativeStatus === 'active' && !queueCancellationStatus(item)
                 && <button className="button button-primary" disabled={busy || startUnconfirmed || !nativeAuthorization?.provider || !nativeAuthorization?.model
                   || workspace.nativeTextExecutionReadiness?.ready !== true || !['new','reuse'].includes(managedSessionMode)} onClick={() => startNativeHandoff(item)} type="button">启动受控 DSH 任务</button>}
-              {!workflowProgress && !startUnconfirmed && ['pending', 'queued'].includes(item.execution?.status) && <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>}
+              {!workflowProgress && !startUnconfirmed && ['pending', 'queued'].includes(item.execution?.status) && queueCancelControls(item)}
               {!hasFirstActions && item.execution?.status === 'queued_paused' && <div className="queue-actions">
                 <p className="execution-isolation-note">队列已暂停。可撤回未启动任务。</p>
-                <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>
+                {queueCancelControls(item)}
               </div>}
               {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && !canFollowSession && typeof adapter.refreshHandoff === 'function'
                 && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item)} type="button">{sessionReadback?.action ?? '刷新问答状态'}</button>}
