@@ -6,15 +6,26 @@ import './card-run-history.css';
 
 const BATCH_SIZE = 3;
 
-export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, busy = false }) {
-  const [status, setStatus] = useState('');
-  const [date, setDate] = useState('');
-  const [limit, setLimit] = useState(BATCH_SIZE);
+export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, busy = false }) {
+  const [status, setStatus] = useState(restoreView?.status ?? '');
+  const [date, setDate] = useState(restoreView?.date ?? '');
+  const [limit, setLimit] = useState(restoreView?.limit ?? BATCH_SIZE);
   const historyId = useId();
+  const heading = useRef(null);
+  const restoredRow = useRef(null);
   const filterControl = useRef(null);
   const statusControl = useRef(null);
   const historyList = useRef(null);
   const nextFocusIndex = useRef(null);
+  useEffect(() => {
+    if (!restoreView) return;
+    const filters = filterControl.current;
+    if (filters) filters.parentElement.open = restoreView.filtersOpen;
+    const target = restoredRow.current ?? filters ?? heading.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    onRestore();
+  }, [restoreView, onRestore]);
   useEffect(() => {
     if (nextFocusIndex.current === null) return;
     const row = historyList.current?.children[nextFocusIndex.current];
@@ -31,7 +42,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, bu
   const matches = history.filter(item => (!status || item.status === status) && (!date || localDateKey(item.task.createdAt) === date));
   const activeFilters = [status, date].filter(Boolean).join(' · ');
   return <section className="card-run-history" aria-label="此卡片的运行历史">
-    <h3>运行历史</h3>
+    <h3 ref={heading} tabIndex={-1}>运行历史</h3>
     {history.length > 0 || activeFilters ? <>
       <div className="card-run-history-controls">
         <details className="card-run-history-filters">
@@ -54,16 +65,20 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, bu
       {matches.length === 0 ? <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
         {matches.slice(0, limit).map(({ task, status: execution }, index) => {
           const goalId = `${historyId}-goal-${index}`;
-          const contextId = `${historyId}-context-${index}`;
+          const timeId = `${historyId}-time-${index}`;
+          const stateId = `${historyId}-state-${index}`;
+          const agentId = `${historyId}-agent-${index}`;
           const agent = task.snapshot?.agent?.name;
           return <li key={task.id} tabIndex={-1}>
-            <button className="card-run-history-item" type="button" disabled={busy} onClick={() => onOpen(task)}
-              aria-labelledby={goalId} aria-describedby={contextId}>
+            <button className="card-run-history-item" type="button" disabled={busy}
+              ref={task.id === restoreView?.taskId ? restoredRow : undefined}
+              onClick={event => onOpen(task, event.currentTarget, { status, date, limit, filtersOpen: filterControl.current?.parentElement.open ?? false })}
+              aria-labelledby={`${goalId} ${timeId}`} aria-describedby={agent ? `${stateId} ${agentId}` : stateId}>
               <strong id={goalId}>{taskGoalPreview(task.goal)}</strong>
-              <small id={contextId} className="card-run-history-context">
-                <span className="card-run-history-state">{execution}</span>
-                <time dateTime={task.createdAt}>{formatLocalDateTime(task.createdAt)}</time>
-                {agent && <span>{agent}</span>}
+              <small className="card-run-history-context">
+                <span id={stateId} className="card-run-history-state">{execution}</span>
+                <time id={timeId} dateTime={task.createdAt}>{formatLocalDateTime(task.createdAt)}</time>
+                {agent && <span id={agentId}>{agent}</span>}
               </small>
               <span className="card-run-history-open" aria-hidden="true">›</span>
             </button>

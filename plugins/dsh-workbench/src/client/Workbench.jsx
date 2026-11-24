@@ -533,6 +533,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [overviewCardJourney, setOverviewCardJourney] = useState(null);
   const overviewGraphControl = useRef(null);
   const overviewSupportRef = useRef(null);
+  const [cardHistoryOrigin, setCardHistoryOrigin] = useState(null);
   const [dailyReportOrigin, setDailyReportOrigin] = useState(null);
   useEffect(() => {
     if (activeTab !== 'todo' && dailyReportOrigin) setDailyReportOrigin(null);
@@ -1173,6 +1174,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (busyRef.current) return false;
     if (card.id === selectedId) { if (!activeHandoffSave) setComposerCardId(card.id); return true; }
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再切换卡片'); return false; }
+    setCardHistoryOrigin(null);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
     setComposerCardId(card.id);
@@ -1199,12 +1201,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
+  const canReturnToCardHistory = activeTab === 'todo' && selectedHandoffId && cardHistoryOrigin
+    && cardHistoryOrigin.cardId === selectedCard?.id;
   const closeDetails = ({ restoreFocus = true } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再关闭详情'); return; }
     setTaskOpenFeedback(null);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
     setLinkedTaskTrail([]);
+    if (restoreFocus && canReturnToCardHistory) {
+      setCardHistoryOrigin({ ...cardHistoryOrigin, restoring: true });
+      setActiveTab('overview');
+      setError(''); setMessage('');
+      return;
+    }
+    setCardHistoryOrigin(null);
     setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setMetricHistory({ key: null, open: false, status: 'idle', items: [] }); setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null);
     metricCreateRequest.current = null;
     setMetricOpen(false); setEditingCard(false); setError(''); setMessage('');
@@ -1916,6 +1927,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     options = { returnOrigin: captureDetailOrigin(options?.trigger), ...options };
     const open = (handoff, cards) => {
       const opened = viewHandoff(handoff, options, cards);
+      if (opened && options.cardHistoryView) {
+        setCardHistoryOrigin({ cardId: summary.cardId, view: { ...options.cardHistoryView, taskId: summary.id } });
+      } else if (opened && options.returnOrigin?.element.closest('.todo-page')) {
+        setCardHistoryOrigin(null);
+      }
       if (opened && options.returnToDailyReport) setDailyReportOrigin(options.returnOrigin);
       else if (opened && options.returnOrigin?.element.closest('.todo-page')) setDailyReportOrigin(null);
       return opened;
@@ -3142,7 +3158,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {needsFullWorkspace && <p className="notice" role="status">{workspaceReadError ? <>
         读取工作区失败：{workspaceReadError} <button className="button" type="button" onClick={() => setWorkspaceReadRetry((old) => old + 1)}>重新读取</button>
       </> : needsAgentCatalog ? '正在读取岗位与技能目录…' : '正在读取完整任务记录…'}</p>}
-      {(activeTab === 'overview' || activeTab === 'agentSettings' && graphAgentJourney || activeTab === 'todo' && dailyReportOrigin) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
+      {(activeTab === 'overview' || activeTab === 'agentSettings' && graphAgentJourney
+        || activeTab === 'todo' && (dailyReportOrigin || cardHistoryOrigin)) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
         <style>{overviewDesktopLayout}</style>
         <header className="overview-command-header">
           <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
@@ -3371,7 +3388,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             aria-label={`返回上一个任务：${taskGoalPreview(returnLink.task.goal)}`}
             onClick={() => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink })}>返回上一个任务</button>}
           {todoTaskHeading && selectedTask && <TaskNumberControl key={selectedTask.id} id={selectedTask.id} />}
-          <button className="button" disabled={busy} onClick={closeDetails} type="button">{dailyReportOrigin ? '返回 CEO 日报' : todoTaskHeading ? '返回待办' : '关闭详情'}</button>
+          <button className="button" disabled={busy} onClick={closeDetails} type="button">
+            {canReturnToCardHistory ? '返回卡片运行历史' : dailyReportOrigin ? '返回 CEO 日报' : todoTaskHeading ? '返回待办' : '关闭详情'}
+          </button>
         </div>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
           {selectedTaskStartUnconfirmed ? <>
@@ -3419,7 +3438,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)?.name ?? '未分配'}</b></p></div>
           {activeTab === 'overview' && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
-            describeExecution={overviewExecutionStatus} onOpen={(handoff) => viewOverviewHandoff(handoff, { preserveSameCardDraft: true })} busy={busy} />}
+            describeExecution={overviewExecutionStatus} busy={busy}
+            restoreView={cardHistoryOrigin?.restoring && cardHistoryOrigin.cardId === selectedCard.id ? cardHistoryOrigin.view : undefined}
+            onRestore={() => setCardHistoryOrigin(null)}
+            onOpen={(handoff, trigger, cardHistoryView) => viewOverviewHandoff(handoff, { trigger, cardHistoryView, preserveSameCardDraft: true })} />}
           {selectedCard.description?.trim() && <details className="card-detail-fold card-description"><summary>资料说明 / 指标口径</summary><p className="detail-description">{selectedCard.description}</p></details>}
           {canReadArchiveSources && <details className="card-detail-fold card-archive-sources" aria-label="档案来源">
             <summary>档案来源 <span className="muted">{archiveSourceStatus === 'unbound' ? '未绑定'

@@ -48,11 +48,15 @@ it('keeps card run history separate and filters only the available readback', as
     const titles = await repeated.locator('strong').allTextContents();
     expect(titles[0]).toBe(titles[1]);
     expect(titles[0].length).toBeLessThanOrEqual(65);
-    const description = (button) => button.evaluate(element =>
-      document.getElementById(element.getAttribute('aria-describedby'))?.textContent);
+    const description = (button) => button.evaluate(element => element.getAttribute('aria-describedby').split(' ')
+      .map(id => document.getElementById(id)?.textContent).join(' '));
     expect(await description(repeated.first())).toContain('合成复核 Agent');
     expect(await description(repeated.last())).toContain('前一轮复核 Agent');
     expect(await repeated.first().locator('time').getAttribute('datetime')).toBe('2026-11-23T12:00:00');
+    for (const button of await repeated.all()) {
+      const time = await button.locator('time').innerText();
+      expect(await history.getByRole('button', { name: `${titles[0]} ${time}`, exact: true }).count()).toBe(1);
+    }
     await repeated.first().press('Enter');
     const [id, goal] = await page.evaluate(() => window.detailsOpened.pop());
     expect(id).toBe('newest');
@@ -90,3 +94,70 @@ it('keeps card run history separate and filters only the available readback', as
     expect(await history.getByLabel('执行状态').evaluate(element => element === document.activeElement)).toBe(true);
   } finally { await browser.close(); }
 }, 20_000);
+
+it('returns from a task to its original run history, keeping the filters and the opened row', async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const bundle = (await build({
+    stdin: { resolveDir: client, loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      import { createFixtureAdapter } from '../preview/fixture.mjs';
+      const adapter = createFixtureAdapter();
+      const read = adapter.getWorkspace;
+      adapter.getWorkspace = async () => {
+        const workspace = await read();
+        const sample = workspace.handoffs.find(task => task.id === 'fixture-handoff-completed');
+        const runs = Array.from({ length: 7 }, (_, n) => ({ ...sample, id: 'run-' + n,
+          requestId: 'run-request-' + n, goal: '合成历史目标 ' + n, createdAt: '2028-01-21T10:00:0' + n }));
+        return { ...workspace, handoffs: [...runs, ...workspace.handoffs] };
+      };
+      createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
+    ` },
+    bundle: true, platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
+    for (const file of ['workbench.css', 'interface.css', 'card-run-history.css']) {
+      await page.addStyleTag({ content: await readFile(path.join(client, file), 'utf8') });
+    }
+    await page.addScriptTag({ content: bundle });
+    await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    const card = page.getByRole('button', { name: '抖音账号内容增长', exact: true });
+    await card.press('Enter');
+    const history = page.getByRole('region', { name: '此卡片的运行历史' });
+    const filters = history.locator('summary');
+    const openFilters = () => filters.evaluate(el => el.parentElement.open);
+    await filters.press('Enter');
+    await history.getByLabel('执行状态').selectOption({ label: '已完成' });
+    await history.getByLabel('创建日期').fill('2028-01-21');
+    await history.getByText('符合条件 7 条', { exact: true }).waitFor();
+    await history.getByRole('button', { name: '显示更多运行记录' }).press('Enter');
+    const row = history.getByRole('button', { name: /^合成历史目标 3/ });
+    const detail = page.getByRole('complementary', { name: '业务卡片详情' });
+    for (const viewport of [{ width: 1366, height: 768 }, { width: 720, height: 680 }]) {
+      await page.setViewportSize(viewport);
+      const expanded = await openFilters();
+      await row.press('Enter');
+      await detail.getByRole('heading', { name: '合成历史目标 3', exact: true }).waitFor();
+      await detail.getByRole('button', { name: '返回卡片运行历史', exact: true }).press('Enter');
+      await history.getByText('符合条件 7 条', { exact: true }).waitFor();
+      expect(await openFilters()).toBe(expanded);
+      expect(await filters.textContent()).toContain('已完成 · 2028-01-21');
+      expect(await history.getByRole('listitem').count()).toBe(6);
+      await row.and(page.locator(':focus')).waitFor();
+      await filters.press('Enter');
+    }
+    await detail.getByRole('button', { name: '关闭详情', exact: true }).press('Enter');
+    await card.and(page.locator(':focus')).waitFor();
+    await card.press('Enter');
+    expect(await history.getByRole('listitem').count()).toBe(3);
+    expect(await history.getByRole('button', { name: '清除筛选', exact: true }).count()).toBe(0);
+  } finally { await browser.close(); }
+}, 24_000);
