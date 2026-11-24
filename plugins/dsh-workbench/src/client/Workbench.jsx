@@ -3197,7 +3197,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <summary><b>给 CEO 交办</b><small>记录待推进的目标</small></summary>
           <div className="overview-intake-body">
           <form onSubmit={(event) => { event.preventDefault(); saveCeoGoal(); }}>
-            <label htmlFor="ceo-goal-input">给 CEO 交办</label>
+            <label htmlFor="ceo-goal-input">交办目标</label>
             <textarea id="ceo-goal-input" rows={2} value={ceoGoal} maxLength={500} disabled={busy} placeholder="直接写下你希望推进的目标" onChange={(event) => setCeoGoal(event.target.value)} />
             <button className="button button-primary" type="submit" disabled={busy || !ceoGoal.trim() || ceoGoal.trim().length > 500}>保存目标</button>
           </form>

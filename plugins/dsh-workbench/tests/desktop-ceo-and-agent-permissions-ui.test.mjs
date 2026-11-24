@@ -1,0 +1,101 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+
+const client = new URL('../src/client/', import.meta.url);
+const styles = ['workbench.css', 'interface.css', 'desktop-settings.css', 'CeoControlledPatrolPanel.css', 'graph-canvas.css']
+  .map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
+
+it('opens compact CEO panels and exposes Agent permission declarations directly from the editor', async () => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(client), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      import { createFixtureAdapter } from '../preview/fixture.mjs';
+      const fixture = createFixtureAdapter();
+      window.writes = [];
+      const recordWrite = name => async () => { window.writes.push(name); throw Error('unexpected action'); };
+      const adapter = { ...fixture,
+        getWorkspace: async () => {
+          const data = await fixture.getWorkspace();
+          return { ...data, handoffs: [], unassignedTargetHandoffCapability: true, ceoControlledPatrolCapability: true,
+            agents: data.agents.map((item, i) => i ? item : { ...item, name: '合成权限成员',
+              archiveGrants: [{ path: '02-项目档案/合成项目', archiveBindingId: 'synthetic', operations: ['read'] }] }),
+            archiveBindingId: 'synthetic' };
+        },
+        getArchiveLocation: async () => ({ root: 'synthetic-root', bindingId: 'synthetic', identityValid: !location.hash }),
+        getCeoControlledPatrolState: async () => ({ grants: [], occurrences: [], scheduleBinding: { enabled: false },
+          lifecyclePatrol: { enabled: false, intervalMinutes: 60 } }),
+        previewCeoControlledPatrolGrant: recordWrite('preview'),
+        issueCeoControlledPatrolGrant: recordWrite('issue'),
+        revokeCeoControlledPatrolGrant: recordWrite('revoke'),
+        createCeoControlledSchedule: recordWrite('schedule'),
+        disableCeoSchedule: recordWrite('disable'),
+        configureCeoLifecyclePatrol: recordWrite('lifecycle'),
+        saveUnassignedTarget: recordWrite('target'),
+        updateAgent: recordWrite('agent'),
+      };
+      createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
+    ` }, bundle: true, write: false, format: 'iife', platform: 'browser', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 2560, height: 1080 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<!doctype html><html lang="zh"><body style="margin:0;display:grid;grid-template-columns:240px minmax(0,1fr)"><aside aria-label="合成宿主侧栏"></aside><div id="root" style="height:100vh;min-width:0"></div></body></html>');
+    await page.addStyleTag({ content: styles });
+    await page.addScriptTag({ content: bundle });
+    const support = page.locator('.overview-command-support');
+    await support.locator('.ceo-goal-intake > summary').press('Enter');
+    await support.locator('.daily-report > summary').press('Enter');
+    await support.locator('.ceo-controlled-overview > summary').press('Enter');
+    const report = support.getByRole('region', { name: 'CEO 日报内容' });
+    const empty = report.getByText('该日期暂无任务记录', { exact: true }).locator('..');
+    await empty.waitFor();
+    expect(await report.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible');
+    expect((await empty.boundingBox()).height).toBeLessThan(100);
+    const fields = await support.locator('.ceo-patrol-fields').all();
+    expect(fields.length).toBe(2);
+    for (const [width, columns] of [[2560, 3], [1040, 2], [780, 1]]) {
+      await page.setViewportSize({ width, height: 1080 });
+      expect((await support.boundingBox()).width).toBeLessThanOrEqual(1216);
+      for (const field of fields) {
+        expect(await field.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(columns);
+        expect(await field.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      }
+    }
+    const patrol = support.getByRole('region', { name: 'CEO 受控巡查', exact: true });
+    expect(await patrol.getByRole('button', { name: '预览授权范围', exact: true }).isDisabled()).toBe(true);
+    expect(await patrol.getByRole('button', { name: '创建并启用受控计划', exact: true }).isDisabled()).toBe(true);
+    expect(await patrol.getByRole('checkbox', { name: /允许受限档案正文读取/ }).isChecked()).toBe(false);
+
+    await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
+    await page.getByRole('button', { name: '编辑成员：合成权限成员' }).press('Enter');
+    const editor = page.getByRole('region', { name: '编辑 合成权限成员', exact: true });
+    const permissions = editor.locator('summary').filter({ hasText: /^权限设置/ });
+    expect(await permissions.innerText()).toContain('1 条目录声明');
+    await permissions.press('Enter');
+    const group = editor.getByRole('group', { name: '档案目录权限声明' });
+    expect(await group.getByRole('textbox', { name: '档案子目录' }).inputValue()).toBe('02-项目档案/合成项目');
+    expect(await group.getByRole('checkbox', { name: '读取', exact: true }).isChecked()).toBe(true);
+    expect(await group.getByRole('button', { name: '添加档案目录', exact: true }).isEnabled()).toBe(true);
+    await group.getByRole('button', { name: '添加档案目录', exact: true }).press('Enter');
+    expect(await group.getByRole('textbox', { name: '档案子目录' }).count()).toBe(2);
+    await editor.getByRole('button', { name: '取消', exact: true }).press('Enter');
+    await editor.getByRole('button', { name: '放弃未保存修改' }).press('Enter');
+    await page.evaluate(() => { location.hash = '#unavailable'; });
+    await page.getByRole('button', { name: '总览', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
+    await page.getByRole('button', { name: '编辑成员：合成权限成员' }).press('Enter');
+    await permissions.press('Enter');
+    expect(await group.getByRole('button', { name: '添加档案目录', exact: true }).isDisabled()).toBe(true);
+    expect(await group.getByText(/暂无法确认档案目录可用/).isVisible()).toBe(true);
+    expect(await page.evaluate(() => window.writes)).toEqual([]);
+  } finally { await browser.close(); }
+}, 20000);

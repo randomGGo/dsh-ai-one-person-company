@@ -147,7 +147,7 @@ describe('GraphCanvas async workspace rendering', () => {
     expect(reconciled.positions['card:new-card']).toEqual(extendedLayout.positions['card:new-card']);
   });
 
-  it('shows card metrics and task status without exposing the task goal in its hover popover', () => {
+  it('shows card metrics and a task goal without exposing execution errors in its hover popover', () => {
     const card = { id: 'card-x', title: '实际业务卡', projectName: '实际项目', responsibleAgentId: 'agent-x', description: '真实说明', metrics: [{ id: 'm-x', name: '真实计数', value: 0, unit: '项', period: '2026-11', source: 'manual', sourceLabel: '人工记录' }] };
     const agent = { id: 'agent-x', name: '实际 Agent', roleLabel: '执行配置', status: 'enabled' };
     const handoffs = [{ id: 'h-x', cardId: 'card-x', goal: '核对真实数据', createdAt: '2026-11-04T10:00:00Z', execution: { status: 'failed', error: '实际错误摘要' } }];
@@ -164,7 +164,8 @@ describe('GraphCanvas async workspace rendering', () => {
     expect(markup).toContain('真实计数：0 项');
     expect(markup).toContain('人工记录');
     expect(markup).toContain('failed · 实际时间');
-    expect(markup).not.toContain('核对真实数据');
+    expect(markup).toContain('核对真实数据');
+    expect(cardMarkup).not.toContain('核对真实数据');
     expect(markup).not.toContain('实际错误摘要');
     expect(markup).not.toContain('暂无数据');
   });
@@ -209,6 +210,30 @@ describe('GraphCanvas async workspace rendering', () => {
     expect(markup).not.toContain('graph-task-status');
     expect(markup.match(/class="graph-business-title">同名卡片/g)).toHaveLength(1);
     expect(markup).not.toContain('class="graph-project-name"');
+  });
+
+  it('shows identifiable recent handoffs only for the inspected card, with status and time as context', () => {
+    const card = { id: 'recent-card', title: '合成业务卡片', metrics: [] };
+    const handoffs = [
+      { id: 'one', goal: '旧任务一', createdAt: '2026-11-20' },
+      { id: 'five', goal: '核对交付版本\n长正文不进入速览', createdAt: '2026-11-24' },
+      { id: 'three', goal: ' ', createdAt: '2026-11-22' },
+      { id: 'four', goal: '检查构建日志', createdAt: '2026-11-23', execution: { status: 'failed' } },
+      { id: 'two', goal: '整理验收记录', createdAt: '2026-11-21' },
+    ].map(item => ({ cardId: card.id, execution: { status: 'completed' }, ...item }));
+    handoffs.push({ id: 'other', cardId: 'other-card', goal: '其他卡片的任务', createdAt: '2026-11-25' });
+    const markup = renderToStaticMarkup(React.createElement(GraphPopover, {
+      target: { type: 'card', id: card.id }, groups: groupCardsByAgent([card], [], handoffs), agents: [], handoffs,
+      executionStatus: status => ({ completed: '已完成', failed: '失败' })[status], formatDate: date => date, onSelectCard() {},
+    }));
+    expect(markup).toContain('最近交办 · 共 5 条');
+    const rows = markup.match(/<li class="graph-popover-task">.*?<\/li>/g);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatch(/核对交付版本…<\/strong><small>已完成 · 2026-11-24/);
+    expect(rows[1]).toMatch(/检查构建日志<\/strong><small>失败 · 2026-11-23/);
+    expect(rows[2]).toContain('未记录任务目标');
+    expect(rows[3]).toContain('整理验收记录');
+    expect(markup).not.toMatch(/长正文不进入速览|其他卡片的任务|旧任务一/);
   });
 
   it('treats the Agent/organization popovers as quick context, without repeating canvas entities or empty task rows', () => {

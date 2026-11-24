@@ -381,8 +381,8 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   const pendingUserReviews = pendingUserDecisionRequests(reviewRequests).length;
   return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
       <summary><span><b>CEO 日报</b><small>按任务实际记录时间汇总</small></span><small>{countEvents(reportDate)} 条当日记录 · {followUp.length} 条待跟进{awaitingAcceptance.length > 0 && ` · ${awaitingAcceptance.length} 项待终验`} · {pendingUserReviews} 条待用户决策</small></summary>
-      <div className="daily-report-body" role="region" aria-label="CEO 日报内容" tabIndex={0}>
-        <section className="daily-report-current" aria-label="手动状态巡查">
+      <div className="daily-report-body" role="region" aria-label="CEO 日报内容">
+        <section className="daily-report-current daily-report-manual" aria-label="手动状态巡查">
           <h4>CEO 手动巡查</h4>
           {typeof onRunManualPatrol === 'function' && <button className="button" type="button" disabled={busy} onClick={onRunManualPatrol}>立即巡查</button>}
           <p>程序巡查提醒会保存状态快照并创建待分析的 CEO 任务；需要手动启动任务后才会进行语义分析。当前状态汇总不调用模型、不联网。</p>
@@ -398,7 +398,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
             </p>)}
           </details>}
         </section>
-        <label>日报日期<select value={reportDate} onChange={(event) => setSelectedReportDate(event.target.value === today ? null : event.target.value)}>
+        <label className="daily-report-date">日报日期<select value={reportDate} onChange={(event) => setSelectedReportDate(event.target.value === today ? null : event.target.value)}>
           <option value={today}>{today}（当前本地日期）</option>
           {dates.filter((date) => date !== today).map((date) => <option key={date} value={date}>{date}</option>)}
         </select></label>

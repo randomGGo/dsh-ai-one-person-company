@@ -396,8 +396,10 @@
 .workbench .graph-popover-meta, .workbench .graph-popover-description { margin: 9px 0; color: #b4c4ce; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .workbench .graph-popover-section { display: grid; gap: 7px; margin-top: 12px; }
 .workbench .graph-popover-section > b { color: #cde2ea; font-size: 12px; }
+.workbench .graph-popover-tasks { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .workbench .graph-popover-metric, .workbench .graph-popover-task, .workbench .graph-popover-card { display: grid; gap: 4px; border-left: 2px solid #467e91; padding: 5px 8px; background: #0c182180; }
 .workbench .graph-popover-metric strong, .workbench .graph-popover-task strong, .workbench .graph-popover-card strong { font-size: 12px; line-height: 1.45; }
+.workbench .graph-popover-task strong { font-size: 13px; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .workbench .graph-popover-metric small, .workbench .graph-popover-task small, .workbench .graph-popover-card small { color: #93a9b8; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .workbench .graph-popover .is-warning { color: #f0a493; }
 .workbench .graph-popover-action { margin-top: 12px; }

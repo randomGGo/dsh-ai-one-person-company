@@ -214,7 +214,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
 
   if (!ready) return null;
   return <><section className="ceo-controlled-patrol wb-ui-surface" aria-label="CEO 受控巡查">
-    <header><h3>CEO 受控巡查</h3><p>默认关闭。授权、计划和任务运行分别确认；本面板不会自动启动巡查。</p>
+    <header><div><h3>CEO 受控巡查</h3><p>默认关闭。授权、计划和任务运行分别确认；本面板不会自动启动巡查。</p></div>
       <button type="button" className="button" disabled={working} onClick={() => {
         setWorking(true);
         setError('');
@@ -228,20 +228,22 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
 
     <section className="ceo-patrol-card">
       <h4>签发受控巡查授权</h4>
-      <label>项目<select value={projectName} disabled={working} onChange={(event) => {
-        setProjectName(event.target.value); setCardId(''); setReviewed(null); setScheduleGrantId('');
-      }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
-      <label>项目任务卡<select value={cardId} disabled={!projectName || working} onChange={(event) => invalidate(setCardId, event.target.value)}>
-        <option value="">选择此项目的任务卡</option>{projectCards.map((card) => <option key={card.id} value={card.id}>{card.title || card.id}</option>)}
-      </select></label>
-      <label>授权到期时间<input type="datetime-local" value={expiresAt} disabled={!projectName || working}
-        onChange={(event) => invalidate(setExpiresAt, event.target.value)} /></label>
-      <label>最多巡查次数<input type="number" min="1" max={MAX_COUNT} step="1" value={maxPatrols} disabled={!projectName || working}
-        onChange={(event) => invalidate(setMaxPatrols, event.target.value)} /></label>
-      <label>最多派发次数<input type="number" min="0" max={MAX_COUNT} step="1" value={maxDispatches} disabled={!projectName || working}
-        onChange={(event) => invalidate(setMaxDispatches, event.target.value)} /></label>
-      <label>最多模型请求次数<input type="number" min="1" max={MAX_COUNT} step="1" value={maxModelRequests} disabled={!projectName || working}
-        onChange={(event) => invalidate(setMaxModelRequests, event.target.value)} /></label>
+      <div className="ceo-patrol-fields">
+        <label>项目<select value={projectName} disabled={working} onChange={(event) => {
+          setProjectName(event.target.value); setCardId(''); setReviewed(null); setScheduleGrantId('');
+        }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
+        <label>项目任务卡<select value={cardId} disabled={!projectName || working} onChange={(event) => invalidate(setCardId, event.target.value)}>
+          <option value="">选择此项目的任务卡</option>{projectCards.map((card) => <option key={card.id} value={card.id}>{card.title || card.id}</option>)}
+        </select></label>
+        <label>授权到期时间<input type="datetime-local" value={expiresAt} disabled={!projectName || working}
+          onChange={(event) => invalidate(setExpiresAt, event.target.value)} /></label>
+        <label>最多巡查次数<input type="number" min="1" max={MAX_COUNT} step="1" value={maxPatrols} disabled={!projectName || working}
+          onChange={(event) => invalidate(setMaxPatrols, event.target.value)} /></label>
+        <label>最多派发次数<input type="number" min="0" max={MAX_COUNT} step="1" value={maxDispatches} disabled={!projectName || working}
+          onChange={(event) => invalidate(setMaxDispatches, event.target.value)} /></label>
+        <label>最多模型请求次数<input type="number" min="1" max={MAX_COUNT} step="1" value={maxModelRequests} disabled={!projectName || working}
+          onChange={(event) => invalidate(setMaxModelRequests, event.target.value)} /></label>
+      </div>
       <label className="ceo-patrol-check"><input type="checkbox" checked={allowArchiveExcerpts} disabled={!projectName || working}
         onChange={(event) => invalidate(setAllowArchiveExcerpts, event.target.checked)} />允许受限档案正文读取（默认关闭）</label>
       <p>次数只限制对应巡查、派发或模型请求数量，不是 Token 或金额硬上限。定时接收和状态回执的开销不含在母模型预算中。</p>
@@ -264,23 +266,25 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
     <section className="ceo-patrol-card">
       <h4>受控计划</h4>
       <p>计划频率由 Owner 明确指定；留空时不创建。不会自动补跑错过的时段，也不会因签发授权而启动。</p>
-      <label>使用项目<select value={projectName} disabled={!projectNames.length || working} onChange={(event) => {
-        setProjectName(event.target.value); setCardId(''); setReviewed(null); setScheduleGrantId('');
-      }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
-      <label>授权<select value={scheduleGrantId} disabled={!projectName || working} onChange={(event) => setScheduleGrantId(event.target.value)}>
-        <option value="">选择此项目已签发且有效的授权</option>{scopedGrants.filter((grant) => !grant.revokedAt && grant.status === 'active')
-          .map((grant) => <option key={grant.grantId} value={grant.grantId}>{grant.grantId} · {grantLabel(grant)}</option>)}
-      </select></label>
-      <label>频率<select value={cadence} disabled={working} onChange={(event) => setCadence(event.target.value)}>
-        <option value="">选择频率</option><option value="interval">每隔一段时间</option><option value="daily">每天指定时间</option>
-      </select></label>
-      {cadence === 'interval' && <label>间隔秒数<input type="number" min="60" max="604800" step="1" value={everySeconds} disabled={working}
-        onChange={(event) => setEverySeconds(event.target.value)} /></label>}
-      {cadence === 'daily' && <><label>每日时间<input type="time" value={dailyTime} disabled={working} onChange={(event) => setDailyTime(event.target.value)} /></label>
-        <label>时区<input type="text" value={timeZone} placeholder="例如 Asia/Hong_Kong" disabled={working}
-          onChange={(event) => setTimeZone(event.target.value)} /></label></>}
-      <label>最多计划次数<input type="number" min="1" max={MAX_COUNT} step="1" value={maxOccurrences} disabled={working}
-        onChange={(event) => setMaxOccurrences(event.target.value)} /></label>
+      <div className="ceo-patrol-fields">
+        <label>使用项目<select value={projectName} disabled={!projectNames.length || working} onChange={(event) => {
+          setProjectName(event.target.value); setCardId(''); setReviewed(null); setScheduleGrantId('');
+        }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
+        <label>授权<select value={scheduleGrantId} disabled={!projectName || working} onChange={(event) => setScheduleGrantId(event.target.value)}>
+          <option value="">选择此项目已签发且有效的授权</option>{scopedGrants.filter((grant) => !grant.revokedAt && grant.status === 'active')
+            .map((grant) => <option key={grant.grantId} value={grant.grantId}>{grant.grantId} · {grantLabel(grant)}</option>)}
+        </select></label>
+        <label>频率<select value={cadence} disabled={working} onChange={(event) => setCadence(event.target.value)}>
+          <option value="">选择频率</option><option value="interval">每隔一段时间</option><option value="daily">每天指定时间</option>
+        </select></label>
+        {cadence === 'interval' && <label>间隔秒数<input type="number" min="60" max="604800" step="1" value={everySeconds} disabled={working}
+          onChange={(event) => setEverySeconds(event.target.value)} /></label>}
+        {cadence === 'daily' && <><label>每日时间<input type="time" value={dailyTime} disabled={working} onChange={(event) => setDailyTime(event.target.value)} /></label>
+          <label>时区<input type="text" value={timeZone} placeholder="例如 Asia/Hong_Kong" disabled={working}
+            onChange={(event) => setTimeZone(event.target.value)} /></label></>}
+        <label>最多计划次数<input type="number" min="1" max={MAX_COUNT} step="1" value={maxOccurrences} disabled={working}
+          onChange={(event) => setMaxOccurrences(event.target.value)} /></label>
+      </div>
       <button type="button" className="button button-primary" disabled={working || !scheduleGrant || !validSchedule}
         onClick={() => void createSchedule()}>创建并启用受控计划</button>
       {scheduleBinding.enabled === true && typeof scheduleBinding.scheduleId === 'string' && scheduleBinding.scheduleId

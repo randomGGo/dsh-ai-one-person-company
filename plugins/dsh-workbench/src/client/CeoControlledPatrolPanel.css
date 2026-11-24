@@ -17,7 +17,13 @@
   border-radius: 9px;
   background: var(--ui-surface, #101a26);
 }
-.ceo-patrol-card > label {
+.ceo-patrol-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
+}
+.ceo-patrol-fields > label {
   display: grid;
   min-width: 0;
   gap: 5px;
@@ -60,8 +66,8 @@
 .ceo-patrol-preview ul { margin: 4px 0 8px; padding-left: 22px; }
 .ceo-controlled-patrol details { min-width: 0; }
 .ceo-controlled-patrol button { justify-self: start; max-width: 100%; }
-.workbench .ceo-controlled-patrol.wb-ui-surface { gap: 16px; }
-.workbench .ceo-controlled-patrol.wb-ui-surface > header { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--ui-border); }
+.workbench .ceo-controlled-patrol.wb-ui-surface { gap: 14px; padding: 12px 16px 16px; }
+.workbench .ceo-controlled-patrol.wb-ui-surface > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--ui-border); }
 .workbench .ceo-controlled-patrol.wb-ui-surface > header h3 { margin: 0; color: var(--ui-text); font-size: 18px; }
 .workbench .ceo-controlled-patrol.wb-ui-surface > header p { margin: 0; color: var(--ui-muted); font-size: 12px; }
 .workbench .ceo-controlled-patrol.wb-ui-surface h4 { margin: 0; color: var(--ui-text); font-size: 15px; }
@@ -83,6 +89,12 @@
 .workbench .ceo-controlled-recovery.wb-ui-surface .ceo-controlled-recovery__item > p { margin: 0; font-size: 12px; line-height: 1.55; }
 .workbench .ceo-controlled-recovery.wb-ui-surface .ceo-controlled-recovery__item > p:first-child { color: #f0d39f; font-size: 13px; }
 .workbench .ceo-controlled-recovery.wb-ui-surface details > summary { min-height: 32px; color: #b9d2dd; cursor: pointer; font-size: 12px; }
+@container workbench-pane (max-width: 900px) {
+  .ceo-patrol-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container workbench-pane (max-width: 560px) {
+  .ceo-patrol-fields { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 680px) {
   .workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-card { padding: 12px; }
 }

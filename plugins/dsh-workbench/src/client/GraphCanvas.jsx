@@ -8,7 +8,7 @@ import {
   graphMotionIntersects, graphMotionViewport, reconcileGraphGeometry,
   DEFAULT_GRAPH_ROOT_NAME, MAX_GRAPH_ROOT_NAME_LENGTH, readGraphRootName, resetGraphView, resetGraphZoom, shouldInitializeGraphView, writeGraphRootName, writeGraphView, zoomGraphView,
 } from './graph-view.mjs';
-import { agentBranchIds } from './workspace-navigation.mjs';
+import { agentBranchIds, taskGoalPreview } from './workspace-navigation.mjs';
 import { displayAgentDescription } from '../shared/default-organization.mjs';
 import * as graphCanvasStyles from './graph-canvas.css';
 
@@ -663,16 +663,20 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
           aria-label={`编辑 ${title}`} onClick={() => onEditAgent(agent)}>编辑 Agent</button>}
       </div>}
     </>}
-    <PopoverTasks records={records} executionStatus={executionStatus} formatDate={formatDate} />
+    <PopoverTasks records={records} showGoals={Boolean(cardEntry)} executionStatus={executionStatus} formatDate={formatDate} />
   </aside>;
 });
 
-function PopoverTasks({ records, executionStatus, formatDate }) {
+function PopoverTasks({ records, showGoals, executionStatus, formatDate }) {
   if (!records.length) return null;
   return <div className="graph-popover-section"><b>最近交办 · 共 {records.length} 条</b>
-    {records.slice(0, 4).map((item) => <div className="graph-popover-task" key={item.id}>
-      <small>{executionStatus(item.execution?.status, item)} · {formatDate(overviewTaskTime(item))}</small>
-    </div>)}
+    <ul className="graph-popover-tasks">{records.slice(0, 4).map((item) => {
+      const goal = showGoals && typeof item.goal === 'string' ? taskGoalPreview(item.goal.trim()) : '';
+      return <li className="graph-popover-task" key={item.id}>
+        {showGoals && <strong title={goal || undefined}>{goal || '未记录任务目标'}</strong>}
+        <small>{executionStatus(item.execution?.status, item)} · {formatDate(overviewTaskTime(item))}</small>
+      </li>;
+    })}</ul>
   </div>;
 }
 

@@ -687,6 +687,22 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
+    <details className="agent-profile-advanced">
+      <summary>权限设置 <small>· {grants.length ? `${grants.length} 条目录声明` : '未配置档案目录'}</small></summary>
+      <fieldset>
+        <legend>档案目录权限声明</legend>
+        <p>填写相对于协作档案根目录的路径。保存只记录声明，实际读取需由宿主核对对应任务的授权。新建、修改和删除仍待启用或审批。</p>
+        {!archiveIdentityValid && <p>{archiveBindingId ? '暂无法确认档案目录可用。' : '当前未绑定协作档案。'}请到「工作台设置 → 协作档案」核对后再添加。</p>}
+        {!grants.some((grant) => grant.operations?.includes('read')) && <small>未配置可读目录。</small>}
+        {grants.map((grant, index) => <div className="agent-profile-grant" key={index}>
+          <label>档案子目录<input disabled={busy} maxLength={300} value={grant.path} placeholder="例如：02-项目档案/项目名" onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>
+          <small>目录声明：{grant.path || '未填写'}；{!grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效' : !archiveIdentityValid ? '档案目录身份未确认，读取已锁定' : grant.archiveBindingId !== archiveBindingId ? '声明绑定与当前档案不符，声明未生效' : '声明匹配当前档案绑定，读取需核对任务授权'}</small>
+          <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy} checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}{value !== 'read' && <small>待启用/审批</small>}</label>)}</div>
+          <button className="button" type="button" disabled={busy} onClick={() => onDraftChange({ ...draft, archiveGrants: grants.filter((_, itemIndex) => itemIndex !== index) })}>移除目录</button>
+        </div>)}
+        <button className="button" type="button" disabled={busy || !archiveBindingId || !archiveIdentityValid} onClick={() => onDraftChange({ ...draft, archiveGrants: [...grants, { path: '', archiveBindingId, operations: [] }] })}>添加档案目录</button>
+      </fieldset>
+    </details>
     <label className="agent-management-duty">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
     <label className="agent-management-duty">交付内容<textarea disabled={busy} maxLength={2000} rows={2} value={draft.deliverables ?? ''} onChange={(event) => onDraftChange({ ...draft, deliverables: event.target.value })} /></label>
     <details className="agent-profile-advanced agent-desktop-organization"><summary>岗位与组织{organizationSummary && <small> · {organizationSummary}</small>}</summary>
@@ -720,8 +736,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
     </select></label>
       </div>
     </details>
-    <details className="agent-profile-advanced"><summary>业务卡、权限与指令</summary>
-      <p className="note">下列权限仅是此成员配置的档案目录声明。实际运行权限由宿主按任务检查，不由岗位、所属范围或负责卡片决定。</p>
+    <details className="agent-profile-advanced"><summary>业务卡与指令</summary>
       <label>画布颜色<input disabled={busy} type="color" value={draft.color ?? '#6cb6b3'} onChange={(event) => onDraftChange({ ...draft, color: event.target.value })} /><small>未选颜色时沿用画布默认配色。</small></label>
       <fieldset className="agent-profile-cards"><legend>负责的业务卡</legend><p>保存后会把所选卡片负责人设为此 Agent，替换卡片当前列出的负责人；其他 Agent 的下级关系不会变化。</p>
         {cards.length ? cards.map((card) => <label className="agent-profile-check" key={card.id}><input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)} onChange={(event) => {
@@ -729,16 +744,6 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
           if (event.target.checked) next.add(card.id); else next.delete(card.id);
           onDraftChange({ ...draft, cardIds: [...next] });
         }} /><span>{card.title} <small>当前负责人：{agents.find((agent) => agent.id === card.responsibleAgentId)?.name ?? '无'}</small></span></label>) : <p>当前没有业务卡。</p>}
-      </fieldset>
-      <fieldset><legend>档案目录权限声明</legend><p>仅接受档案根目录下的相对目录。每个目录单独设置操作。读取还需档案已绑定且根目录身份相同；新建、修改、删除当前为待启用/审批。</p>
-        {!grants.some((grant) => grant.operations?.includes('read')) && <small>未配置可读目录。</small>}
-        {grants.map((grant, index) => <div className="agent-profile-grant" key={index}>
-          <label>档案子目录<input disabled={busy} maxLength={300} value={grant.path} placeholder="例如：03-项目/钓鱼软件" onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>
-          <small>目录声明：{grant.path || '未填写'}；{!grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效' : !archiveIdentityValid ? '档案目录身份无效，读取已锁定' : grant.archiveBindingId !== archiveBindingId ? '声明绑定与当前档案不符，声明未生效' : '声明与当前有效档案绑定匹配；运行时仍需宿主按当前任务授权校验'}</small>
-          <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy} checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}{value !== 'read' && <small>待启用/审批</small>}</label>)}</div>
-          <button className="button" type="button" disabled={busy} onClick={() => onDraftChange({ ...draft, archiveGrants: grants.filter((_, itemIndex) => itemIndex !== index) })}>移除目录</button>
-        </div>)}
-        <button className="button" type="button" disabled={busy || !archiveBindingId || !archiveIdentityValid} onClick={() => onDraftChange({ ...draft, archiveGrants: [...grants, { path: '', archiveBindingId, operations: [] }] })}>添加档案目录</button>
       </fieldset>
       <label>指令 / 说明 Markdown<textarea disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadSkill}>导出 SKILL.md</button>}
