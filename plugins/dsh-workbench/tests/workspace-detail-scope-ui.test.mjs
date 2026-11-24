@@ -570,6 +570,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
           const task = handoffs[index];
           handoffs[index] = { ...task, execution: { ...task.execution, status: 'completed',
             result: { summary: '追读恢复的原会话结果', metrics: [] } } };
+          if (window.holdSessionReceipt) await new Promise(resolve => { window.deliverLateSessionReceipt = () => resolve(task); });
         },
         listCardLinks: async () => ({ links: [] }),
         getLocalTextExecutionInfo: async (id) => { window.localInfoReads.push(id); return { available: false }; },
@@ -815,9 +816,16 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       expect(await follow.isVisible()).toBe(true);
       expect(await follow.evaluate(el => document.activeElement === el)).toBe(true);
     }
+    if (bodyScope) await page.evaluate(() => { window.holdSessionReceipt = true; });
     await follow.click();
-    await active.getByText('已确认追读，任务详情暂未读回。', { exact: true }).waitFor({ timeout: 2500 });
-    const readAgain = active.getByRole('button', { name: '重读任务状态', exact: true });
+    if (bodyScope) {
+      await page.waitForFunction(() => window.deliverLateSessionReceipt);
+      await active.getByRole('status').filter({ hasText: '正在等待追读回执' }).waitFor();
+      expect(await follow.getAttribute('aria-disabled')).toBe('true');
+      await page.clock.runFor(15_100);
+    }
+    await active.getByText(bodyScope ? '追读回执未确认。请先核对任务状态。' : '已确认追读，任务详情暂未读回。', { exact: true }).waitFor({ timeout: 2500 });
+    const readAgain = active.getByRole('button', { name: bodyScope ? '核对任务状态' : '重读任务状态', exact: true });
     expect(await readAgain.isVisible()).toBe(true);
     expect(await readAgain.evaluate(el => document.activeElement === el)).toBe(true);
     expect(await active.getByRole('button', { name: '读取任务详情', exact: true }).count()).toBe(0);
@@ -838,6 +846,14 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await history.getByText('冻结说明 b-one').isVisible()).toBe(true);
     expect(await page.evaluate(() => window.sessionRefreshes)).toEqual(['b-active']);
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
+    if (bodyScope) {
+      const scopedReads = await page.evaluate(() => window.bodyScopes.filter(([cardId, , revision]) => cardId === 'B' && revision === null).length);
+      await page.evaluate(() => window.deliverLateSessionReceipt());
+      await page.clock.runFor(120);
+      expect(await page.evaluate(() => window.bodyScopes.filter(([cardId, , revision]) => cardId === 'B' && revision === null).length)).toBe(scopedReads);
+      expect(await active.getByText('执行结果：追读恢复的原会话结果', { exact: true }).isVisible()).toBe(true);
+      expect(await readAgain.count()).toBe(0);
+    }
     if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([id, ids, rev]) =>
       id === 'B' && ids.length === 2 && ids.includes('b-one') && ids.includes('b-active') && rev === null))).toBe(true);
     // The task stays scoped to Todo; changing the main page must not transplant the task pane.

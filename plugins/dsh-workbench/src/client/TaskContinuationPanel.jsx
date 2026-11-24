@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { NativeTextAuthorizationPanel } from './NativeSessionPanels.jsx';
 import { buildTaskContinuationEvidence } from './task-continuation.mjs';
 
-export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, sessionReadback = false }) {
+export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, sessionReadbackLabel }) {
   const [review, setReview] = useState(null);
   const [receiptId, setReceiptId] = useState(null);
   const [confirmOriginalResultReviewed, setConfirmOriginalResultReviewed] = useState(false);
@@ -74,7 +74,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
   const reconcileOriginal = async () => {
     const refreshed = await onRefresh?.();
     if (refreshed !== true) {
-      setMessage('原 Session 追读未成功；未标记为已核对。请检查读取状态后重试。');
+      setMessage('原会话追读尚未确认，未标记为已核对。请先查看任务状态。');
       return;
     }
     setReviewedOriginalEvidenceKey(currentOriginalEvidenceKey);
@@ -115,7 +115,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       <details className="handoff-help"><summary>查看证据绑定</summary><p>原请求：<code>{review.review.requestId}</code> · Session：<code>{review.review.sessionId}</code></p>
         <p>检查点 v{review.review.checkpointVersion} · 摘要：<code>{review.review.summaryDigest}</code></p></details>
       <button className="button" type="button" disabled={blocked} onClick={reconcileOriginal}>
-        {sessionReadback ? '重读任务状态' : '只读追读原 Session，核对已发生结果'}
+        {sessionReadbackLabel ?? '只读追读原 Session，核对已发生结果'}
       </button>
       {review.review.originalResultReviewRequired && <label className="handoff-help"><input type="checkbox" checked={confirmOriginalResultReviewed}
         onChange={(event) => setConfirmOriginalResultReviewed(event.target.checked)} disabled={blocked || !originalResultChecked} />我已追读并核对原 Session 的实际结果，确认尚无已保存结果；续作只处理尚未完成的工作。</label>}

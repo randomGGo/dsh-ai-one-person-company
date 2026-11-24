@@ -52,6 +52,10 @@ const HANDOFF_HISTORY_BATCH_SIZE = 50;
 const WORKSPACE_READ_SLOW_MS = 5000;
 const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
 const CARD_DETAIL_READ_TIMEOUT_MS = 15_000;
+const SESSION_READBACK_COPY = {
+  confirmed: { action: '重读任务状态', message: '已确认追读，任务详情暂未读回。' },
+  unconfirmed: { action: '核对任务状态', message: '追读回执未确认。请先核对任务状态。' },
+};
 const handoffSaveRejections = new Map([
   ['card-not-found', '原业务卡片已不可用，请重新选择。'],
   ['agent-unavailable', '原执行者已不可用，请重新选择。'],
@@ -309,6 +313,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [workspaceReadError, setWorkspaceReadError] = useState(null);
   const [taskOpenFeedback, setTaskOpenFeedback] = useState(null);
   const [sessionReadbacks, setSessionReadbacks] = useState(() => new Map());
+  const [sessionFollowupProgress, setSessionFollowupProgress] = useState(null);
   const [manualPatrolFeedback, setManualPatrolFeedback] = useState(null);
   const taskOpenAttempt = useRef(null);
   const taskOpenNotice = useRef(null);
@@ -2576,38 +2581,58 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       ? '本次未取消，任务已开始或已结束，请核对任务状态' : '本次未取消，请核对最新任务状态');
   }, '未启动任务已取消');
 
-  const needsSessionReadback = (handoff) => {
+  const getSessionReadback = (handoff) => {
     const pending = sessionReadbacks.get(handoff?.id);
-    return Boolean(pending && pending.adapter === adapter && pending.cardId === handoff.cardId && pending.agentId === handoff.agentId
-      && pending.sessionId === handoff.execution?.sessionId && pending.requestId === handoff.execution?.requestId);
+    return pending && pending.adapter === adapter && pending.cardId === handoff.cardId && pending.agentId === handoff.agentId
+      && pending.sessionId === handoff.execution?.sessionId && pending.requestId === handoff.execution?.requestId ? pending.status : null;
   };
 
-  const refreshHandoff = async (source) => (await run(async () => {
-    if (!needsSessionReadback(source)) await adapter.refreshHandoff(source.id);
-    let next;
-    try {
-      next = await readWithDeadline(() => readCurrentTaskWorkspace(source.id));
-      if (!next.handoffs.some((task) => task.id === source.id && task.cardId === source.cardId && task.agentId === source.agentId)) {
-        throw new Error('当前任务详情不可用。');
+  const refreshHandoff = async (source) => {
+    const readback = getSessionReadback(source);
+    let started = false;
+    const rememberReadback = (status) => setSessionReadbacks((old) => new Map(old).set(source.id, {
+      status, adapter, cardId: source.cardId, agentId: source.agentId, sessionId: source.execution?.sessionId, requestId: source.execution?.requestId,
+    }));
+    const refreshed = await run(async () => {
+      started = true;
+      if (!readback) {
+        setSessionFollowupProgress({ id: source.id, message: '正在等待追读回执…' });
+        try {
+          await readWithDeadline(() => adapter.refreshHandoff(source.id));
+        } catch (reason) {
+          if (reason?.name === 'TimeoutError') {
+            rememberReadback('unconfirmed');
+            throw new Error('等待追读回执超过 15 秒。');
+          }
+          throw reason;
+        }
       }
-    } catch (reason) {
-      setSessionReadbacks((old) => new Map(old).set(source.id, {
-        adapter, cardId: source.cardId, agentId: source.agentId, sessionId: source.execution?.sessionId, requestId: source.execution?.requestId,
-      }));
-      throw reason;
-    }
-    setSessionReadbacks((old) => {
-      if (!old.has(source.id)) return old;
-      const remaining = new Map(old);
-      remaining.delete(source.id);
-      return remaining;
-    });
-    setWorkspace((old) => workspaceWithDefaults({ ...next, archiveBindingId: old.archiveBindingId }));
-    setDraft((old) => {
-      const selected = next.cards.find((card) => card.id === selectedId);
-      return selected ? { ...old, metrics: selected.metrics } : old;
-    });
-  }, '执行状态已刷新')) === true;
+      setSessionFollowupProgress({ id: source.id, message: '正在读取原任务状态…' });
+      let next;
+      try {
+        next = await readWithDeadline(() => readCurrentTaskWorkspace(source.id));
+        if (!next.handoffs.some((task) => task.id === source.id && task.cardId === source.cardId && task.agentId === source.agentId)) {
+          throw new Error('当前任务详情不可用。');
+        }
+      } catch (reason) {
+        rememberReadback(readback ?? 'confirmed');
+        throw reason;
+      }
+      setSessionReadbacks((old) => {
+        if (!old.has(source.id)) return old;
+        const remaining = new Map(old);
+        remaining.delete(source.id);
+        return remaining;
+      });
+      setWorkspace((old) => workspaceWithDefaults({ ...next, archiveBindingId: old.archiveBindingId }));
+      setDraft((old) => {
+        const selected = next.cards.find((card) => card.id === selectedId);
+        return selected ? { ...old, metrics: selected.metrics } : old;
+      });
+    }, readback === 'unconfirmed' ? '已读取原任务状态，本次追读回执仍未确认。' : '执行状态已刷新');
+    if (started) setSessionFollowupProgress(null);
+    return refreshed === true && readback !== 'unconfirmed';
+  };
 
   const exploreTopic = async (input) => {
     const connectorSearch = input.mode === 'public_connector';
@@ -3139,7 +3164,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTaskFailure = summarizeTaskFailure(selectedTask?.execution);
   const originalSessionKnown = Boolean(selectedTask?.execution?.sessionId && selectedTask.execution.requestId);
   const confirmOriginalSession = originalSessionKnown && !preview && adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function';
-  const selectedSessionReadback = confirmOriginalSession && needsSessionReadback(selectedTask);
+  const selectedSessionReadback = confirmOriginalSession ? SESSION_READBACK_COPY[getSessionReadback(selectedTask)] : null;
+  const selectedSessionProgress = sessionFollowupProgress?.id === selectedTask?.id ? sessionFollowupProgress?.message : null;
   const cancelPausedTask = selectedTaskPaused && isUnstartedHandoffExecution(selectedTask)
     && !preview && typeof adapter.cancelQueuedHandoff === 'function';
   const nativeStartup = selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !osActionProposalFor(selectedTask)
@@ -3581,9 +3607,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {cancelPausedTask && <button className="button" type="button" disabled={busy} onClick={() => cancelQueuedHandoff(selectedTask)}>取消未启动任务</button>}
             {(selectedTaskInterrupted || selectedSessionReadback) && (confirmOriginalSession
               ? <>
-                {selectedSessionReadback && <p role="status">已确认追读，任务详情暂未读回。</p>}
+                {(selectedSessionProgress || selectedSessionReadback) && <p role="status">{selectedSessionProgress ?? selectedSessionReadback.message}</p>}
                 <button className="button" type="button" aria-disabled={busy} onClick={busy ? undefined : () => refreshHandoff(selectedTask)}>
-                  {selectedSessionReadback ? '重读任务状态' : '核对原会话状态'}
+                  {selectedSessionReadback?.action ?? '核对原会话状态'}
                 </button>
               </>
               : <>
@@ -3753,7 +3779,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const historyRead = historyEntryReads.get(item.id);
             const historyOpen = openedHandoffDetailIds.has(item.id);
             const detailMissing = Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string';
-            const sessionReadback = needsSessionReadback(item);
+            const sessionReadback = SESSION_READBACK_COPY[getSessionReadback(item)];
+            const sessionProgress = sessionFollowupProgress?.id === item.id ? sessionFollowupProgress.message : null;
             const canFollowSession = adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function'
               && !(hasFirstActions && selectedSessionReadback)
               && (sessionReadback || ['starting', 'running'].includes(executionPhase) || (!hasFirstActions && executionPhase === 'interrupted'))
@@ -3772,10 +3799,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {hasFirstActions ? <summary>任务记录与设置</summary>
               : <summary><b>{goalPreview}</b><span>{[item.snapshot?.agent?.name, formatDate(item.createdAt)].filter(Boolean).join(' · ')}</span><span className="status-pill">{taskStatus}</span></summary>}
             {historyOpen && canFollowSession && <div className="history-read-feedback">
-              {sessionReadback && <p role="status">已确认追读，任务详情暂未读回。</p>}
+              {(sessionProgress || sessionReadback) && <p role="status">{sessionProgress ?? sessionReadback.message}</p>}
               <button className="button" aria-disabled={busy || preview} type="button"
                 onClick={busy || preview ? undefined : () => refreshHandoff(item)}>
-                {preview ? '预览不连接 DSH，不能刷新执行状态' : sessionReadback ? '重读任务状态' : '只读追读既有 Session'}
+                {preview ? '预览不连接 DSH，不能刷新执行状态' : sessionReadback?.action ?? '只读追读既有 Session'}
               </button>
             </div>}
             {historyOpen && (detailMissing
@@ -3944,7 +3971,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
                 && typeof adapter.inspectTaskContinuation === 'function' && <TaskContinuationPanel
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
-                busy={busy} sessionReadback={sessionReadback} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
+                busy={busy} sessionReadbackLabel={sessionReadback?.action} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
               {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
                 onFocusReview={focusTaskRegionControl}
@@ -3971,7 +3998,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>
               </div>}
               {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && !canFollowSession && typeof adapter.refreshHandoff === 'function'
-                && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item)} type="button">{sessionReadback ? '重读任务状态' : '刷新问答状态'}</button>}
+                && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item)} type="button">{sessionReadback?.action ?? '刷新问答状态'}</button>}
               {isTask && !workflowProgress && <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>}
             </div>;
             })())}
