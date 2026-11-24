@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { taskGoalPreview } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
+import { executionStatusText } from './actions.mjs';
 
 const statusText = {
   active: '授权有效，按计划推进', paused: '已暂停', complete: '计划阶段已完成', cancelled: '已取消', revoked: '已撤回',
@@ -10,10 +11,17 @@ const statusText = {
   running: '运行中', queued: '等待启动', completed: '已完成', failed: '失败', interrupted: '结果未知', unknown: '结果未知',
 };
 
-function defaultAssignments(workflow, handoff) {
+function usesPriorStageBinding(step) {
+  return ['accepted', 'dispatched', 'submitted'].includes(step.status);
+}
+
+function defaultAssignments(workflow, handoff, grant) {
+  const bound = new Map((grant?.policy?.plan ?? []).map(step => [step.id, step]));
   return {
-    assigneeAgentIds: Object.fromEntries(workflow.steps.map((step) => [step.id, step.assigneeId ?? handoff.agentId])),
-    reviewerAgentIds: Object.fromEntries(workflow.steps.map((step) => [step.id, step.reviewerAgentId ?? ''])),
+    assigneeAgentIds: Object.fromEntries(workflow.steps.map((step) => [step.id,
+      (usesPriorStageBinding(step) ? bound.get(step.id)?.assigneeId : null) ?? step.assigneeId ?? handoff.agentId])),
+    reviewerAgentIds: Object.fromEntries(workflow.steps.map((step) => [step.id,
+      (usesPriorStageBinding(step) ? bound.get(step.id)?.reviewerAgentId : null) ?? step.reviewerAgentId ?? ''])),
   };
 }
 
@@ -23,9 +31,11 @@ function integerInRange(value, min, max) {
 }
 
 const previewErrorHints = {
-  'goal-workflow-continuation-reviewer-required': '请为每个阶段选择不同的执行 Agent 和独立审查 Agent。',
+  'goal-workflow-continuation-reviewer-required': '请为每个阶段选择不同的执行人和独立复核人。',
   'goal-workflow-continuation-participant-unavailable': '所选 Agent 已停用或不属于当前项目，请重新选择。',
   'goal-workflow-continuation-route-unavailable': '有参与者的模型线路不可用，请在 Agent 设置中核对。',
+  'goal-workflow-continuation-accepted-stage-binding-missing': '已有阶段缺少连续推进绑定，请在对应工作流步骤中处理。',
+  'goal-workflow-continuation-plan-unsupported': '当前计划含无法加入连续推进的阶段，请核对步骤的执行类型和状态。',
   'goal-workflow-required-files-workspace-required': '计划中有必交文件，请选择文件工作区及权限预设。',
 };
 
@@ -220,7 +230,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       if (request !== previewRequest.current) return;
       if (!latest?.grantId) throw new Error('未能读取续签所需的最新授权和累计用量');
       setGrant(latest);
-      setAssignments(defaultAssignments(workflow, handoff));
+      setAssignments(defaultAssignments(workflow, handoff, latest));
       setRenewing(true);
     } catch (reason) {
       if (request === previewRequest.current) setError(`续签前未能刷新最新授权和累计用量；仍保留上次读取状态，未重置额度。${reason?.message ? ` ${reason.message}` : ''}`);
@@ -312,7 +322,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   };
 
   const issue = (event) => {
-    if (!preview || busy || invalidTtl || invalidModelRequests || invalidDispatches || authorizationPending(attempts.get(handoff.id))) return;
+    if (!preview || busy || missingRoles || invalidTtl || invalidModelRequests || invalidDispatches || authorizationPending(attempts.get(handoff.id))) return;
     const input = { handoffId: handoff.id, assigneeAgentIds: assignments.assigneeAgentIds, reviewerAgentIds: assignments.reviewerAgentIds,
       ...(fileToolsEnabled ? { fileTools: { workspaceId, permissionPreset } } : {}),
       expectedPreviewDigest: preview.previewDigest, expiresAt: Date.now() + Number(ttlMinutes) * 60_000,
@@ -398,6 +408,19 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
 
   const eligible = agents.filter((agent) => agent.status === 'enabled'
     && (agent.projectName === null || agent.projectName === handoff.snapshot.card?.projectName));
+  const eligibleIds = new Set(eligible.map(agent => agent.id));
+  const priorStages = new Map((grant?.policy?.plan ?? []).map(step => [step.id, step]));
+  const incompatibleStage = workflow.steps.find(step => usesPriorStageBinding(step) && !priorStages.has(step.id));
+  const unsupportedStage = workflow.steps.find(step => (step.executionKind ?? 'local_text') !== 'local_text'
+    || !['planned', 'rework', 'accepted', 'dispatched', 'submitted'].includes(step.status));
+  const missingRoles = workflow.steps.some(step => {
+    if (usesPriorStageBinding(step)) return false;
+    const executor = assignments.assigneeAgentIds[step.id];
+    const reviewer = assignments.reviewerAgentIds[step.id];
+    return !eligibleIds.has(executor) || !eligibleIds.has(reviewer) || executor === reviewer;
+  });
+  const stageTitles = new Map(workflow.steps.map((step, index) => [step.id, { title: step.title, number: index + 1 }]));
+  const participantName = id => agents.find(agent => agent.id === id)?.name ?? id ?? '未记录';
   const stageBusy = busy || issueLocked || loading || refreshingGrant || Boolean(answeringDecision);
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
@@ -415,11 +438,10 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     if (control && control.ownerDocument.activeElement === control.ownerDocument.body) control.focus();
   }, [busy, fileChoicesAvailable]);
   return <section className="goal-workflow-continuation" aria-label="工作流连续推进授权">
-    <h4>一次性连续推进授权</h4>
-    <p>确认固定计划和范围后，可连续推进执行与独立审查。默认仅处理任务文本；明确选择DSH工作区后可增加文本文件工具，审核仍只读。档案、终端、网络、外发或指标写回不由此开放。</p>
-    <p>模型请求上限按每次 DSH llm/stream 分发计数；不是费用、Token 或供应商内部重试上限。</p>
+    <h4>连续推进授权</h4>
     {loading && <p role="status">正在读取授权状态…</p>}
     {readError && <p role="alert">{readError}{grant !== undefined ? '下方保留上次读取状态。请重试后再操作。' : '请重试读取当前任务的授权状态。'}</p>}
+    {!loading && !readError && grant === null && !issueLocked && <p role="status">尚未授权。</p>}
     {!renewing && <div className="button-row">
       <button className="button" type="button" aria-disabled={stageBusy} onClick={() => {
         if (!stageBusy) return refreshStatus();
@@ -432,7 +454,12 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       {grant.reason && <p>{grant.reason === 'stage-result-unknown' ? '阶段结果未知；系统不会自动重发。请先核对原任务。'
         : grant.reason === 'goal-workflow-controlled-wait' ? '受控Native额度已用尽，来源任务仍未完成；请核对原终态和B07续作包。'
           : `暂停原因：${grant.reason}`}</p>}
-      {grant.tasks?.length > 0 && <ol>{grant.tasks.map((task) => <li key={task.requestId}>{task.stepId} · {task.role === 'executor' ? '执行' : '独立审查'} · {statusText[task.executionStatus] ?? task.executionStatus}</li>)}</ol>}
+      {grant.tasks?.length > 0 && <ol>{grant.tasks.map((task) => {
+        const stage = stageTitles.get(task.stepId);
+        const status = statusText[task.executionStatus] ?? (task.executionStatus === 'missing' ? '任务记录暂不可读'
+          : task.executionStatus ? executionStatusText(task.executionStatus) : '待创建任务');
+        return <li key={task.requestId}>{stage ? `阶段 ${stage.number} · ${stage.title || '未命名'}` : '阶段名称不可用'} · {task.role === 'executor' ? '执行' : '独立复核'} · {status}</li>;
+      })}</ol>}
       <div className="button-row">
         {grant.status === 'active' && <button className="button" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.pauseGoalWorkflowContinuation(handoff.id))}>暂停后续阶段</button>}
         {!grant.policy?.failedReviewRecovery && ['paused','active'].includes(grant.status) && <button className="button button-primary" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.resumeGoalWorkflowContinuation(handoff.id))}>继续已授权流程</button>}
@@ -447,20 +474,40 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         continuationError={decisionContinuationError} onRefresh={refreshStatus} onViewHandoff={onViewHandoff}
         onAnswerChange={(decisionId, version, optionId) => setDecisionAnswers((value) => ({ ...value, [decisionId]: { version, optionId } }))}
         onAnswer={answerDecision} />}
-    </> : !loading && !readError && <>
-      <p>{grant ? `重新确认剩余阶段。已累计使用 ${grant.dispatches} 次派发、${grant.modelRequests} 次模型分发；新上限按累计总数填写，不会重置旧计数。` : '尚未授权。先为每个阶段选择执行 Agent 和不同的独立审查 Agent，再预览绑定范围。'}</p>
-      {workflow.steps.map((step) => <fieldset key={step.id}>
-        <legend>{step.title}</legend>
-        <label>执行 Agent<select disabled={formBusy} value={assignments.assigneeAgentIds[step.id] ?? ''}
-          onChange={(event) => { invalidatePreview(); setAssignments((value) => ({ ...value, assigneeAgentIds: { ...value.assigneeAgentIds, [step.id]: event.target.value } })); }}>
-          <option value="">选择执行 Agent</option>{eligible.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-        </select></label>
-        <label>独立审查 Agent<select disabled={formBusy} value={assignments.reviewerAgentIds[step.id] ?? ''}
-          onChange={(event) => { invalidatePreview(); setAssignments((value) => ({ ...value, reviewerAgentIds: { ...value.reviewerAgentIds, [step.id]: event.target.value } })); }}>
-          <option value="">选择不同的审查 Agent</option>{eligible.filter((agent) => agent.id !== assignments.assigneeAgentIds[step.id]).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-        </select></label>
-        <small>类型：{step.executionKind ?? 'local_text'}。仅支持本地文本阶段和独立审查；其他操作保持原计划并阻止授权。</small>
-      </fieldset>)}
+    </> : !loading && !readError && (incompatibleStage ? <p role="status">「{incompatibleStage.title || '当前阶段'}」已有执行或复核记录，缺少连续推进授权绑定。请在对应工作流步骤中继续处理。</p>
+      : unsupportedStage ? <p role="status">「{unsupportedStage.title || '当前阶段'}」的执行类型或当前状态无法加入连续推进。请在对应工作流步骤中处理。</p>
+      : <details className="workflow-continuation-config" open={renewing || undefined}>
+      <summary>{renewing ? '重新配置剩余阶段' : '配置连续推进授权'}</summary>
+      <p>{grant ? `已累计使用 ${grant.dispatches} 次派发、${grant.modelRequests} 次模型分发。新上限按累计总数填写。` : '为各阶段选择执行人与独立复核人，预览范围后再确认。确认授权后，工作流可以按计划连续推进。'}</p>
+      <p>默认处理任务文本。可另选 DSH 文本文件工具，复核保持只读。档案、终端、网络、外发和指标写回沿各自的授权流程。</p>
+      <p>模型请求上限按 DSH 分发次数计数。费用、Token 和供应商内部重试各有独立口径。</p>
+      {workflow.steps.map((step, index) => {
+        const executor = assignments.assigneeAgentIds[step.id];
+        const reviewer = assignments.reviewerAgentIds[step.id];
+        const bound = priorStages.get(step.id);
+        return <fieldset className="workflow-continuation-participants" key={step.id}>
+          <legend>阶段 {index + 1} · {step.title || '未命名'}</legend>
+          {usesPriorStageBinding(step) ? <p>沿用已绑定人员。执行 {participantName(bound?.assigneeId)}，独立复核 {participantName(bound?.reviewerAgentId)}。</p> : <>
+            <label>连续推进执行人<select aria-label={`连续推进执行人 · 阶段 ${index + 1}`} disabled={formBusy || !eligible.length} value={eligibleIds.has(executor) ? executor : ''}
+              onChange={(event) => {
+                const next = event.target.value;
+                invalidatePreview();
+                setAssignments(value => ({
+                  assigneeAgentIds: { ...value.assigneeAgentIds, [step.id]: next },
+                  reviewerAgentIds: { ...value.reviewerAgentIds, [step.id]: value.reviewerAgentIds[step.id] === next ? '' : value.reviewerAgentIds[step.id] },
+                }));
+              }}>
+              <option value="">选择执行人</option>{eligible.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+            </select></label>
+            <label>连续推进独立复核人<select aria-label={`连续推进独立复核人 · 阶段 ${index + 1}`} disabled={formBusy || eligible.length < 2} value={eligibleIds.has(reviewer) && executor !== reviewer ? reviewer : ''}
+              onChange={(event) => { invalidatePreview(); setAssignments(value => ({ ...value, reviewerAgentIds: { ...value.reviewerAgentIds, [step.id]: event.target.value } })); }}>
+              <option value="">选择另一位复核人</option>{eligible.filter(agent => agent.id !== executor).map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+            </select></label>
+            {eligible.length < 2 ? <p className="note">连续推进至少需要两位可用成员，分别负责执行和独立复核。</p>
+              : (!eligibleIds.has(executor) || !eligibleIds.has(reviewer) || executor === reviewer) && <p className="note">请选择可用且不同的执行人和独立复核人。</p>}
+          </>}
+        </fieldset>;
+      })}
       <fieldset>
         <legend>DSH文本文件工具</legend>
         <label><input type="checkbox" checked={fileToolsEnabled} disabled={formBusy || fileOptionsLoading}
@@ -497,7 +544,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       {preview && <p id={boundsHintId}>{minModelRequests > 100 || minDispatches > maxPreviewDispatches
         ? '当前预览没有可用的模型请求或派发额度。'
         : `请填写整数。有效期 1–43200 分钟，模型请求上限 ${minModelRequests}–100 次，累计阶段派发上限 ${minDispatches}–${maxPreviewDispatches} 次。`}</p>}
-      <button className="button" type="button" aria-disabled={previewRead.pending} disabled={formBusy || fileOptionsLoading || fileToolsEnabled && (!workspaceId || !permissionPreset) || workflow.steps.some((step) => !assignments.assigneeAgentIds[step.id] || !assignments.reviewerAgentIds[step.id])} onClick={makePreview}>预览授权范围</button>
+      <button className="button" type="button" aria-disabled={previewRead.pending} disabled={formBusy || fileOptionsLoading || fileToolsEnabled && (!workspaceId || !permissionPreset) || missingRoles} onClick={makePreview}>预览授权范围</button>
       {previewRead.pending && <p role="status">正在预览授权范围…</p>}
       {previewRead.error && <p role="alert">{previewRead.error}</p>}
       {preview && <div className="execution-isolation-note">
@@ -512,10 +559,10 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         </section>}
         {preview.ownerRecoveryEvidence && <p>此次只为原阶段明确续签母授权，绑定原 session/request、终态、回答摘要和历史游标；累计已用次数不重置。续签后阶段仍暂停，须在原子任务的 B07 面板重新签发子 Native 授权、核对并显式继续。</p>}
         <ul>{Object.values(preview.participants).map((participant) => <li key={participant.agentId}><b>{agents.find((agent) => agent.id === participant.agentId)?.name ?? participant.agentId}</b> · {participant.provider}/{participant.model}<details className="handoff-help"><summary>Agent ID</summary><code>{participant.agentId}</code></details></li>)}</ul>
-        <button className="button button-primary" type="button" disabled={busy || invalidTtl || invalidModelRequests || invalidDispatches} aria-disabled={issueLocked} onClick={issue}>
+        <button className="button button-primary" type="button" disabled={busy || missingRoles || invalidTtl || invalidModelRequests || invalidDispatches} aria-disabled={issueLocked} onClick={issue}>
           {preview.ownerRecoveryEvidence ? '明确续签母授权（保持阶段暂停）' : '确认一次性授权并启动'}</button>
       </div>}
-    </>}
+    </details>)}
     {issueState && <div className="execution-isolation-note">
       <p role={['unconfirmed', 'rejected'].includes(issueState.phase) ? 'alert' : 'status'}>{issueState.message}</p>
       {['unconfirmed', 'checking'].includes(issueState.phase) && <button ref={checkIssueControl} className="button" type="button"

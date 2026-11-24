@@ -52,8 +52,35 @@ function textContent(node) {
   return node?.props ? textContent(node.props.children) : '';
 }
 
+const availableParticipants = ['worker', 'reviewer'].map(id => ({ id, name: id, projectName: null, status: 'enabled' }));
+
 describe('goal workflow decision submission', () => {
   beforeEach(() => { runtime.hooks = []; runtime.cursor = 0; });
+
+  it('keeps past stage roles fixed during renewal and names the current stage by its title', async () => {
+    const grant = { grantId: 'original', status: 'paused', dispatches: 2, maxDispatches: 3, modelRequests: 2, maxModelRequests: 3,
+      expiresAt: 0, policy: { plan: [{ id: 'already', assigneeId: 'past-worker', reviewerAgentId: 'past-reviewer' }] },
+      tasks: [{ requestId: 'task-1', stepId: 'already', role: 'reviewer', executionStatus: 'completed' }] };
+    const adapter = { getGoalWorkflowContinuation: vi.fn(async () => grant),
+      previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'synthetic', maxDispatches: 4, participants: {} })) };
+    const props = { adapter, handoff: { id: 'renew-plan', agentId: 'worker', snapshot: { card: {} } }, agents: availableParticipants,
+      workflow: { steps: [{ id: 'already', title: '合成验收', status: 'accepted' },
+        { id: 'next', title: '下一阶段', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] } };
+    const content = () => elements(renderComponent(props));
+    const button = name => content().find(item => item.type === 'button' && item.props.children[0] === name);
+    renderComponent(props);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(textContent(content())).toContain('阶段 1 · 合成验收 · 独立复核 · 已完成');
+    await button('预览并重新授权剩余阶段').props.onClick();
+    expect(content().filter(item => item.type === 'select').map(item => item.props['aria-label'])).toEqual([
+      '连续推进执行人 · 阶段 2', '连续推进独立复核人 · 阶段 2',
+    ]);
+    expect(textContent(content())).toContain('沿用已绑定人员');
+    expect(button('预览授权范围').props.disabled).toBe(false);
+    await button('预览授权范围').props.onClick();
+    expect(adapter.previewGoalWorkflowContinuation).toHaveBeenCalledWith({ handoffId: 'renew-plan',
+      assigneeAgentIds: { already: 'past-worker', next: 'worker' }, reviewerAgentIds: { already: 'past-reviewer', next: 'reviewer' } });
+  });
 
   it('shows one pending preview, retries after the deadline, and preserves edits made during the read', async () => {
     vi.useFakeTimers();
@@ -64,7 +91,7 @@ describe('goal workflow decision submission', () => {
           .mockImplementationOnce(() => new Promise(resolve => { finishLate = resolve; }))
           .mockResolvedValueOnce({ previewDigest: 'current-preview', maxDispatches: 4, participants: {} }) };
       const props = { adapter, handoff: { id: 'root-preview', agentId: 'worker', snapshot: { card: {} } },
-        workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: [] };
+        workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: availableParticipants };
       const content = () => elements(renderComponent(props));
       const previewButton = () => content().find(item => item.type === 'button' && item.props.children[0] === '预览授权范围');
       renderComponent(props);
@@ -94,7 +121,7 @@ describe('goal workflow decision submission', () => {
     const adapter = { getGoalWorkflowContinuation: vi.fn(async () => null),
       previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'current', maxDispatches: 2, participants: {} })) };
     const props = { adapter, handoff: { id: 'root-bounds', agentId: 'worker', snapshot: { card: {} } },
-      workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: [] };
+      workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: availableParticipants };
     const content = () => elements(renderComponent(props));
     const button = label => content().find(item => item.type === 'button' && item.props.children[0] === label);
     const setLimit = (index, value) => content().filter(item => item.type === 'input' && item.props.type === 'number')[index]
@@ -122,7 +149,7 @@ describe('goal workflow decision submission', () => {
         issueGoalWorkflowContinuation: vi.fn(() => new Promise(resolve => { delayedReceipt = resolve; })) };
       const onUpdated = vi.fn(async () => {});
       const props = { adapter, onUpdated, handoff: { id: 'root-issue', agentId: 'worker', snapshot: { card: {} } },
-        workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: [] };
+        workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: availableParticipants };
       const content = () => elements(renderComponent(props));
       const button = label => content().find(item => item.type === 'button' && item.props.children[0] === label);
       renderComponent(props);
@@ -237,7 +264,7 @@ describe('goal workflow decision submission', () => {
       previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'synthetic-preview', maxDispatches: 2, participants: {} })),
     };
     const props = { adapter, handoff: { id: 'root-files', agentId: 'worker', snapshot: { card: { projectName: 'sample' } } },
-      workflow: { steps: [{ id: 'step-files', title: 'Synthetic change', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: [] };
+      workflow: { steps: [{ id: 'step-files', title: 'Synthetic change', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: availableParticipants };
     renderComponent(props);
     await new Promise((resolve) => setTimeout(resolve, 0));
     let found = elements(renderComponent(props));

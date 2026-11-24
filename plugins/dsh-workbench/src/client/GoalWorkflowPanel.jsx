@@ -612,7 +612,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         状态：{statusText(workflow.status)}{workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}
       </p>
       {workflow.status === 'active' && handoff.execution?.status === 'completed' && <p className="execution-isolation-note">当前 CEO / 协调回合已结束，目标工作流仍在进行；子任务必须逐项完成并手动创建结果收集任务，不会因回合结束而自动标记目标完成。</p>}
-      <ol>{workflow.steps.map((step) => {
+      <ol>{workflow.steps.map((step, index) => {
         const child = handoffs.find((item) => item.id === step.childHandoffId);
         const result = child ? completedResultForHandoff(child) : null;
         const canSubmitRecoveredFiles = child?.execution?.status === 'failed' && step.attempt > 1 && step.requiredFiles?.length > 0
@@ -685,18 +685,22 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           {assignment && <p className="execution-isolation-note">独立复核任务：{assignment.handoffId} · {executionStatusText(assignment.status)} · 复核人 {agents.find((agent) => agent.id === assignment.reviewerAgentId)?.name ?? assignment.reviewerAgentId}{reviewTask ? <> <button className="button" type="button" disabled={busy} data-workflow-action-focus="review" onClick={() => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId })}>查看复核任务</button></> : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <> <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
             onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button></>}</p>}
           {step.collectionAssignment && <p className="execution-isolation-note">CEO 结果收集任务：{step.collectionAssignment.handoffId} · {executionStatusText(step.collectionAssignment.status)}{handoffs.find((item) => item.id === step.collectionAssignment.handoffId) && <> <button className="button" type="button" onClick={() => onViewHandoff(handoffs.find((item) => item.id === step.collectionAssignment.handoffId), { preserveSameCardDraft: true })}>查看收集任务</button></>}</p>}
-          {['planned', 'rework'].includes(step.status) && <><div className="button-row">
-            <label>执行 Agent<select disabled={busy || Boolean(pendingDispatch) || !eligibleAgents.length} value={dispatchAgent?.id ?? ''} onChange={(event) => writeAssignment(dispatchKey, { agentId: event.target.value })}><option value="">选择执行 Agent</option>{eligibleAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
-            <button className={pendingDispatch ? 'button' : 'button button-primary'} type="button" data-workflow-action-focus="dispatch"
-              disabled={busy || Boolean(pendingDispatch) || !dispatchAgent}
-              onClick={event => act({ action: 'dispatch', stepId: step.id, attempt: step.attempt, agentId: dispatchAgent.id }, event.currentTarget)}>派发子任务</button>
-            {pendingDispatch && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="dispatch"
-              onClick={event => act({ ...pendingDispatch, action: 'read-dispatch' }, event.currentTarget)}>核对派发状态</button>}
-          </div>
+          {['planned', 'rework'].includes(step.status) && <section className="workflow-step-actions" aria-label={`手动派发 · 步骤 ${index + 1}`}>
+            <div className="button-row">
+              <label>手动派发执行人<select aria-label={`手动派发执行人 · 步骤 ${index + 1}`} disabled={busy || Boolean(pendingDispatch) || !eligibleAgents.length}
+                value={dispatchAgent?.id ?? ''} onChange={(event) => writeAssignment(dispatchKey, { agentId: event.target.value })}>
+                <option value="">选择执行人</option>{eligibleAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+              </select></label>
+              <button className={pendingDispatch ? 'button' : 'button button-primary'} type="button" data-workflow-action-focus="dispatch"
+                disabled={busy || Boolean(pendingDispatch) || !dispatchAgent}
+                onClick={event => act({ action: 'dispatch', stepId: step.id, attempt: step.attempt, agentId: dispatchAgent.id }, event.currentTarget)}>派发子任务</button>
+              {pendingDispatch && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="dispatch"
+                onClick={event => act({ ...pendingDispatch, action: 'read-dispatch' }, event.currentTarget)}>核对派发状态</button>}
+            </div>
             {pendingDispatch && !assignmentProgress && <p role="status">上次派发结果尚未核对。请先核对当前步骤。</p>}
             {!pendingDispatch && !eligibleAgents.length && <p className="note">此步骤暂无可用的执行 Agent。</p>}
             {!pendingDispatch && eligibleAgents.length > 0 && dispatchSelection && !dispatchAgent && <p className="note">此前选择的执行 Agent 已不可用，请重新选择。</p>}
-          </>}
+          </section>}
           {assignmentProgress?.kind === 'dispatch' && <p role="status">{assignmentProgress.label}</p>}
           {step.status === 'dispatched' && <div>
             {step.childHandoffId && step.assigneeId && <button className="button" type="button" disabled={busy} data-workflow-action-focus="dispatch"
@@ -743,7 +747,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           </div>}
           {step.status === 'submitted' && <div>
             <p className="execution-isolation-note">此处由 Owner 记录人工复核，不构成 Agent 独立复核。需要独立复核时，先创建另一名员工的原生任务并在该会话中提交审核。</p>
-            <div className="button-row"><label>独立复核 Agent<select disabled={busy || Boolean(pendingReview) || Boolean(assignment) || !eligibleReviewers.length} value={reviewerAgent?.id ?? ''} onChange={(event) => writeAssignment(reviewerKey, { agentId: event.target.value })}><option value="">选择与执行者不同的复核 Agent</option>{eligibleReviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label><button className="button" type="button" data-workflow-action-focus="review"
+            <div className="button-row"><label>独立复核 Agent<select aria-label={`独立复核 Agent · 步骤 ${index + 1}`} disabled={busy || Boolean(pendingReview) || Boolean(assignment) || !eligibleReviewers.length} value={reviewerAgent?.id ?? ''} onChange={(event) => writeAssignment(reviewerKey, { agentId: event.target.value })}><option value="">选择与执行者不同的复核 Agent</option>{eligibleReviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label><button className="button" type="button" data-workflow-action-focus="review"
               disabled={busy || !reviewerAgent || Boolean(assignment) || !resultDigest || Boolean(pendingReview)}
               onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: reviewerAgent.id, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
               {pendingReview && !assignment && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"

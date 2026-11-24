@@ -32,6 +32,11 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       }
       const child = { id: 'assigned-child', goal: '合成子任务', execution: { status: 'pending' } };
       const card = { responsibleAgentId: 'executor', projectName: '合成项目' };
+      const roleAgents = [{id: 'executor', name: '合成执行', status: 'enabled', projectName: card.projectName},
+        {id: 'reviewer', name: '合成复核', status: 'enabled', projectName: card.projectName}];
+      const roleStep = { id: 'role-step', title: '角色选择合成步骤', acceptance: '核对结果', status: 'planned', attempt: 0,
+        executionKind: 'local_text', assigneeId: 'executor' };
+      window.continuationPreviewCalls = [];
       const assigned = [];
       const reworkSteps = Array.from({ length: 12 }, (_, index) => ({ id: 'rework-step-' + index,
         title: '合成返工步骤 ' + index, acceptance: '核对结果', status: index === 0 ? 'accepted' : 'planned', attempt: index === 0 ? 2 : 0 }));
@@ -48,6 +53,8 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
             { id: 'external-step', title: '另一个窗口的计划', acceptance: '有记录', status: 'planned', attempt: 0 },
           ] };
           if (storedPlan?.handoffId === id) return storedPlan;
+          if (id === 'role-picker') return { handoffId: id, status: 'active', steps: [roleStep] };
+          if (id === 'role-picker-started') return { handoffId: id, status: 'active', steps: [{ ...roleStep, status: 'submitted' }] };
           if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
           if (id === 'deadline-plan' && !window.finishDeadlinePlan) return new Promise(resolve => {
             window.finishDeadlinePlan = () => resolve({ handoffId: id, status: 'active', steps: [] });
@@ -61,6 +68,11 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
             { id: 'dispatch-step', title: '已派发的合成步骤', acceptance: '可核对', status: 'dispatched', attempt: 1, childHandoffId: child.id },
           ] };
           return null;
+        },
+        async getGoalWorkflowContinuation() { return null; },
+        async previewGoalWorkflowContinuation(input) {
+          window.continuationPreviewCalls.push(input);
+          return { previewDigest: 'preview-synthetic', maxDispatches: 2, participants: {} };
         },
         async getGoalWorkflowSuggestion(id) {
           calls.push(['suggestion', id]);
@@ -105,7 +117,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           [name, async () => { throw new Error('unexpected rework mutation'); }])),
       };
       const focusPlan = field => field.focus();
-      window.openWorkflow = id => root.render(<GoalWorkflowPanel key={id} adapter={adapter} planDrafts={planDrafts} handoff={{ id, snapshot: { card } }} agents={[]} onAction={savePlan}
+      window.openWorkflow = id => root.render(<GoalWorkflowPanel key={id} adapter={adapter} planDrafts={planDrafts} handoff={{ id, agentId: card.responsibleAgentId, snapshot: { card } }} agents={roleAgents} onAction={savePlan}
         handoffs={[child]} workspaceBindingVersions={{}} onFocusPlanInput={focusPlan} />);
     `, resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'), loader: 'jsx' },
     bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
@@ -273,6 +285,37 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await workflowRegion.getByText('模板建议暂不可用，可以手动填写计划。').waitFor();
     expect(await title.inputValue()).toBe('模板超时时继续填写');
     await title.clear();
+
+    await page.evaluate(() => window.openWorkflow('role-picker'));
+    const manual = page.getByRole('region', { name: '手动派发 · 步骤 1', exact: true });
+    const manualExecutor = manual.getByRole('combobox', { name: '手动派发执行人 · 步骤 1', exact: true });
+    await manualExecutor.waitFor();
+    const continuation = page.getByRole('region', { name: '工作流连续推进授权', exact: true });
+    const configure = continuation.getByText('配置连续推进授权', { exact: true });
+    await configure.waitFor();
+    const executor = continuation.getByRole('combobox', { name: '连续推进执行人 · 阶段 1', exact: true });
+    const reviewer = continuation.getByRole('combobox', { name: '连续推进独立复核人 · 阶段 1', exact: true });
+    expect(await executor.isVisible()).toBe(false);
+    await configure.press('Enter');
+    await executor.waitFor();
+    const previewRoles = continuation.getByRole('button', { name: '预览授权范围', exact: true });
+    expect(await previewRoles.isDisabled()).toBe(true);
+    await reviewer.selectOption('reviewer');
+    expect(await previewRoles.isEnabled()).toBe(true);
+    await executor.selectOption('reviewer');
+    expect(await reviewer.inputValue()).toBe('');
+    expect(await previewRoles.isDisabled()).toBe(true);
+    expect(await manualExecutor.inputValue()).toBe('executor');
+    await reviewer.selectOption('executor');
+    await previewRoles.press('Enter');
+    await expect.poll(() => page.evaluate(() => window.continuationPreviewCalls)).toEqual([{
+      handoffId: 'role-picker', assigneeAgentIds: { 'role-step': 'reviewer' }, reviewerAgentIds: { 'role-step': 'executor' },
+    }]);
+
+    await page.evaluate(() => window.openWorkflow('role-picker-started'));
+    await continuation.getByRole('status').filter({ hasText: '请在对应工作流步骤中继续处理' }).waitFor();
+    expect(await configure.count()).toBe(0);
+    expect(await page.getByRole('combobox', { name: '独立复核 Agent · 步骤 1', exact: true }).count()).toBe(1);
 
     await page.evaluate(() => window.openWorkflow('control-stale'));
     await page.waitForFunction(() => typeof window.finishStaleControlRead === 'function');
@@ -1219,7 +1262,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       const panel = current.getByRole('region', { name: '目标工作流' });
       const dispatch = panel.getByRole('button', { name: '派发子任务' });
       if (scenario === 'dispatch-not-saved') {
-        const executor = panel.getByLabel('执行 Agent');
+        const executor = panel.getByLabel('手动派发执行人 · 步骤 1', { exact: true });
         await executor.selectOption('fixture-reviewer', { timeout: 3500 });
         await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
         await row.press('Enter');
