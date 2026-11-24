@@ -1927,7 +1927,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       try {
         if (input.action === 'accept-delivery') {
           const { action, ...acceptance } = input;
-          saved = await adapter.recordGoalWorkflowDeliveryAcceptance(acceptance);
+          saved = await readWithDeadline(() => adapter.recordGoalWorkflowDeliveryAcceptance(acceptance));
           const step = saved?.handoffId === acceptance.handoffId && Array.isArray(saved.steps)
             ? saved.steps.find(item => item.id === acceptance.stepId) : null;
           const attempt = reviewedDeliveryAttempt(step, step?.review);

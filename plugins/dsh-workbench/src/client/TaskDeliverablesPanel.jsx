@@ -280,20 +280,39 @@ export function focusDeliveryAcceptance(acceptance) {
 
 function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, filesId, busy, onAccept, onRefresh, note, onNoteChange, acceptanceRef }) {
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const recheckButton = useRef(null);
+  const actionControl = useRef(null);
   const receipt = attempt.deliveryAcceptance?.resultDigest === attempt.resultDigest ? attempt.deliveryAcceptance : null;
   const stale = /goal-workflow-(?:binding-changed|delivery-(?:acceptance-binding-changed|file-version-changed|acceptance-already-recorded|already-archived))/.test(error);
-  const submit = async () => {
+  useEffect(() => {
+    if (!error || busy || submitting || refreshing || !actionControl.current) return;
+    const control = actionControl.current;
+    actionControl.current = null;
+    const active = control.ownerDocument.activeElement;
+    if (active === control || active === control.ownerDocument.body) recheckButton.current?.focus();
+  }, [error, busy, submitting, refreshing]);
+  const submit = async (event) => {
+    if (busy || submitting || error) return;
+    const control = event.currentTarget;
+    if (control === control.ownerDocument.activeElement) actionControl.current = control;
     setError('');
+    setSubmitting(true);
     try {
       await onAccept({ stepId: step.id, attempt: attempt.attempt, resultDigest: attempt.resultDigest,
         ...(files.length ? { fileEvidence: { revision: files[0].revision, files: files.map(({ path, digest }) => ({ path, digest })) } } : {}),
-        ...(note.trim() ? { note: note.trim() } : {}) });
-    } catch (reason) { setError(String(reason?.message ?? reason) || 'goal-workflow-delivery-acceptance-unconfirmed'); }
+        ...(note.trim() ? { note: note.trim() } : {}) }, control);
+    } catch (reason) {
+      setError(reason?.name === 'TimeoutError' ? 'delivery-save-timeout'
+        : String(reason?.message ?? reason) || 'goal-workflow-delivery-acceptance-unconfirmed');
+    } finally { setSubmitting(false); }
   };
-  const reload = async () => {
+  const reload = async (event) => {
+    const control = event.currentTarget;
+    if (control === control.ownerDocument.activeElement) actionControl.current = control;
     setRefreshing(true);
-    try { await onRefresh(); }
+    try { await onRefresh(control); }
     catch { setError('goal-workflow-delivery-refresh-failed'); }
     finally { setRefreshing(false); }
   };
@@ -314,15 +333,19 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, filesId,
         请先预览同一工作区版本的全部必交文件。{' '}
         <button type="button" className="text-link" onClick={() => focusDeliveryAcceptance(acceptanceRef.current)}>前往必交文件</button>
       </p>)}
-      <label>交付小结（可选）<textarea disabled={busy} rows={2} maxLength={1000} value={note}
+      <label>交付小结（可选）<textarea disabled={busy} readOnly={Boolean(error) || submitting || refreshing} rows={2} maxLength={1000} value={note}
         onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
         onChange={event => onNoteChange(event.target.value)} placeholder="留下采用结果或后续注意事项" /></label>
-      {note.length > 0 && <p className="note">终验小结未提交，仅保留在当前工作台；刷新或退出会丢失。明确接受此版本并核对回执后，才算完成终验。</p>}
-      {error && <p role="alert">{stale ? '成果或验收记录已更新，请打开当前成果重新核对。'
-        : error === 'goal-workflow-delivery-refresh-failed' ? '当前成果读取失败，请重试。' : '终验保存结果待核对，请先读取当前成果。'}</p>}
+      {note.length > 0 && !submitting && !refreshing && <p className="note">{error
+        ? '小结保留在当前工作台。核对终验结果后可继续。'
+        : '终验小结未提交，仅保留在当前工作台。刷新或退出会丢失。'}</p>}
+      {(submitting || refreshing) && <p role="status">{submitting ? '正在保存终验…' : '正在核对终验结果…'}</p>}
+      {error && !refreshing && <p role="alert">{stale ? '成果或验收记录已更新，请打开当前成果重新核对。'
+        : error === 'delivery-save-timeout' ? '终验保存超过 15 秒仍未确认。请先核对当前成果。'
+          : error === 'goal-workflow-delivery-refresh-failed' ? '当前成果读取失败，请重试。' : '终验保存结果待核对，请先读取当前成果。'}</p>}
       {error && onRefresh &&
-        <button type="button" className="button" disabled={busy || refreshing} onClick={reload}>打开当前成果</button>}
-      <button type="button" className="button" disabled={busy || refreshing || !filesReady || Boolean(error)}
+        <button type="button" ref={recheckButton} className="button" disabled={busy || refreshing} onClick={reload}>打开当前成果</button>}
+      <button type="button" className="button" disabled={busy || submitting || refreshing || !filesReady || Boolean(error)}
         onClick={submit}>接受此版本</button>
     </details>}
   </div>;

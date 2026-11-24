@@ -109,6 +109,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
   const [deliveryFocusMessage, setDeliveryFocusMessage] = useState('');
   const assignedControlOperation = useRef(null);
   const assignedControlReadbackVersion = useRef(0);
+  const deliveryActionFocus = useRef(null);
   const sequence = useRef(0);
   const workflowRegion = useRef(null);
   const firstPlanInput = useRef(null);
@@ -186,6 +187,15 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
     return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target));
   };
   useEffect(() => {
+    const pending = deliveryActionFocus.current;
+    if (!pending) return;
+    deliveryActionFocus.current = null;
+    if (pending.scope !== scope) return;
+    const active = workflowRegion.current?.ownerDocument.activeElement;
+    if (active && active !== active.ownerDocument.body && active !== pending.control) return;
+    if (!openDeliveryAcceptance(pending.stepId)) workflowRegion.current?.focus();
+  }, [scope, workflow, deliveryReadVersions]);
+  useEffect(() => {
     if (!deliveryFocus || loading) return;
     if (readError) {
       if (!busy) retryReadControl.current?.focus();
@@ -200,7 +210,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
     onDeliveryFocused(handoff.id, deliveryFocus);
   }, [busy, deliveryFocus, deliveryFocusRevision, loading, workflow, handoff.id, error, readError, onDeliveryFocused, onDeliveryRead]);
   const changeDraft = (id, field, value) => setDrafts((old) => ({ ...old, [id]: { ...(old[id] ?? {}), [field]: value } }));
-  const act = async (input) => {
+  const act = async (input, focusControl) => {
     const archiving = input.action === 'archive' || input.action === 'read-archive';
     const request = sequence.current;
     setError('');
@@ -230,6 +240,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
       }
       if (saved && request === sequence.current) {
         if (archiving) setArchiveRecovery(null);
+        if (input.action === 'accept-delivery') deliveryActionFocus.current = { scope, stepId: input.stepId, control: focusControl };
         sequence.current += 1;
         setWorkflow(saved);
       }
@@ -242,12 +253,13 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
       if (request === sequence.current) setError(messageOf(reason));
     }
   };
-  const refreshDelivery = async (stepId) => {
+  const refreshDelivery = async (stepId, focusControl) => {
     const request = sequence.current;
     const latest = await readWithDeadline(() => adapter.getGoalWorkflow(handoff.id));
     if (request !== sequence.current || !matchesTaskWorkflow(latest, handoff.id)) {
       throw new Error('goal-workflow-delivery-refresh-failed');
     }
+    deliveryActionFocus.current = { scope, stepId, control: focusControl };
     setWorkflow(latest);
     onDeliveryRead(latest);
     setDeliveryReadVersions(old => ({ ...old, [stepId]: (old[stepId] ?? 0) + 1 }));
@@ -462,10 +474,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
               : undefined}
             onPreviewHistoricalFile={inspectAttemptFile}
             onAccept={canAcceptDelivery
-              ? input => act({ ...input, action: 'accept-delivery' }) : undefined}
+              ? (input, control) => act({ ...input, action: 'accept-delivery' }, control) : undefined}
             acceptanceNote={acceptanceNotes.get(deliveryDraftKey) ?? ''}
             onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
-            onRefresh={() => refreshDelivery(step.id)}
+            onRefresh={control => refreshDelivery(step.id, control)}
             onViewDeliverables={source => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true })} />
           {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
             workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}

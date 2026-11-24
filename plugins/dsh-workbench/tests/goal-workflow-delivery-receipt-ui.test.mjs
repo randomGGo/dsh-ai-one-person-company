@@ -482,6 +482,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
             const deliveryAcceptance = { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: input.resultDigest, note: input.note,
               ...(input.fileEvidence ? { fileEvidence: input.fileEvidence } : {}) };
             savedWorkflow = { ...workflow, steps: [{ ...step, attempts: [first, second, { ...attempt, deliveryAcceptance }] }] };
+            if (acceptanceScenario === 'held-save') {
+              const captured = savedWorkflow;
+              return new Promise(resolve => { window.finishHeldAcceptance = () => resolve(captured); });
+            }
             if (acceptanceScenario === 'lost') throw new Error('fixture reply lost after saving');
             if (acceptanceScenario === 'missing') return null;
             return savedWorkflow;
@@ -772,6 +776,39 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       expect(await recovery.evaluate(() => ({ writes: window.deliveryWrites(), reads: window.fixture.reads }))).toEqual({ writes: 1, reads: 3 });
       await recovery.close();
     }
+    const delayed = await openTask('held-save');
+    const delayedDelivery = delayed.getByLabel('交付详情');
+    await delayed.setViewportSize({ width: 720, height: 680 });
+    await delayed.clock.install();
+    await delayedDelivery.getByLabel('交付小结（可选）').fill('宿主已保存的本轮小结');
+    const delayedAccept = delayedDelivery.getByRole('button', { name: '接受此版本' });
+    await delayedAccept.press('Enter');
+    await delayedDelivery.getByRole('status').filter({ hasText: '正在保存终验' }).waitFor();
+    await expect.poll(() => delayed.evaluate(() => typeof window.finishHeldAcceptance)).toBe('function');
+    await delayed.clock.fastForward(15_100);
+    await delayedDelivery.getByRole('alert').filter({ hasText: '终验保存超过 15 秒仍未确认' }).waitFor();
+    const delayedCheck = delayedDelivery.getByRole('button', { name: '打开当前成果' });
+    await expectFocusInView(delayedCheck);
+    expect(await delayedAccept.isDisabled()).toBe(true);
+    const delayedNote = delayedDelivery.getByLabel('交付小结（可选）');
+    expect(await delayedNote.inputValue()).toBe('宿主已保存的本轮小结');
+    expect(await delayedNote.getAttribute('readonly')).not.toBeNull();
+    await delayed.evaluate(() => { window.holdNextWorkflowRead = true; });
+    await delayedCheck.press('Enter');
+    await delayedDelivery.getByRole('status').filter({ hasText: '正在核对终验结果' }).waitFor();
+    await expect.poll(() => delayed.evaluate(() => typeof window.finishHeldWorkflow)).toBe('function');
+    await delayed.clock.fastForward(15_100);
+    await delayedDelivery.getByText('当前成果读取失败，请重试。', { exact: true }).waitFor();
+    await expectFocusInView(delayedCheck);
+    await delayedCheck.press('Enter');
+    const delayedReceipt = delayed.locator('#workflow-delivery-acceptance-fixture-step');
+    await delayedReceipt.getByText('交付小结 · 宿主已保存的本轮小结', { exact: true }).waitFor();
+    await expectFocusInView(delayedReceipt);
+    await delayed.evaluate(() => { window.finishHeldAcceptance(); window.finishHeldWorkflow(); });
+    expect(await delayed.evaluate(() => ({ writes: window.deliveryWrites(), reads: window.fixture.reads }))).toEqual({ writes: 1, reads: 3 });
+    expect(await delayedReceipt.isVisible()).toBe(true);
+    await delayed.close();
+
     const unsaved = await openTask('lost-before-save');
     const unsavedDelivery = unsaved.getByLabel('交付详情');
     const draftNote = unsavedDelivery.getByLabel('交付小结（可选）');
@@ -783,7 +820,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await unsavedDelivery.getByText('当前成果读取失败，请重试。', { exact: true }).waitFor();
     expect(await acceptUnsaved.isDisabled()).toBe(true);
     await readUnsaved.click();
-    await unsavedDelivery.getByText('确认接受本轮交付', { exact: true }).click();
+    await expectFocusInView(unsavedDelivery.getByText('确认接受本轮交付', { exact: true }));
     expect(await draftNote.inputValue()).toBe('人工核对后保留的终验小结');
     expect(await unsaved.evaluate(() => window.deliveryWrites())).toBe(1);
     await acceptUnsaved.click();
@@ -800,7 +837,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await readDifferent.click();
     await differentDelivery.getByText('当前成果读取失败，请重试。', { exact: true }).waitFor();
     await readDifferent.click();
-    await differentDelivery.getByText('确认接受本轮交付', { exact: true }).click();
+    await expectFocusInView(differentDelivery.getByText('确认接受本轮交付', { exact: true }));
     expect(await differentNote.inputValue()).toBe('');
     expect(await different.evaluate(() => window.deliveryWrites())).toBe(1);
     await different.close();
