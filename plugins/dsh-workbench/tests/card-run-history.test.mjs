@@ -16,7 +16,7 @@ it('keeps card run history separate and filters only the available readback', as
       const tasks = [
         ['newest', repeatedGoal + '保留本次原文末尾', 'completed', '2026-11-23T12:00:00'],
         ['failed', '此卡失败', 'failed', '2026-11-22T12:00:00'],
-        ['older', repeatedGoal + '其他轮次原文末尾', 'completed', '2026-11-21T12:00:00'],
+        ['older', repeatedGoal + '其他轮次原文末尾', 'completed', '2026-11-23T12:00:00'],
         ['extra', '此卡第四条', 'completed', '2026-11-20T12:00:00'],
         ['fifth', '此卡第五条', 'completed', '2026-11-19T12:00:00'],
         ['sixth', '此卡第六条', 'completed', '2026-11-18T12:00:00'],
@@ -53,10 +53,12 @@ it('keeps card run history separate and filters only the available readback', as
     expect(await description(repeated.first())).toContain('合成复核 Agent');
     expect(await description(repeated.last())).toContain('前一轮复核 Agent');
     expect(await repeated.first().locator('time').getAttribute('datetime')).toBe('2026-11-23T12:00:00');
-    for (const button of await repeated.all()) {
-      const time = await button.locator('time').innerText();
-      expect(await history.getByRole('button', { name: `${titles[0]} ${time}`, exact: true }).count()).toBe(1);
+    expect(await repeated.last().locator('time').innerText()).toBe(await repeated.first().locator('time').innerText());
+    for (const [row, taskId] of [[repeated.first(), 'newest'], [repeated.last(), 'older']]) {
+      expect(await row.getByText(`编号 ${taskId}`, { exact: true }).count()).toBe(1);
+      expect(await history.getByRole('button', { name: new RegExp(`编号 ${taskId}$`, 'u') }).count()).toBe(1);
     }
+    expect(await history.getByRole('button', { name: /此卡失败/u }).getByText(/^编号/u).count()).toBe(0);
     await repeated.first().press('Enter');
     const [id, goal] = await page.evaluate(() => window.detailsOpened.pop());
     expect(id).toBe('newest');
@@ -73,6 +75,19 @@ it('keeps card run history separate and filters only the available readback', as
     await more.press('Enter');
     expect(await history.getByRole('listitem').count()).toBe(7);
     expect(await history.locator('button:focus').textContent()).toContain('此卡尾页');
+    const search = history.getByRole('searchbox', { name: '查找本卡交办', exact: true });
+    await search.fill('其他轮次原文末尾');
+    expect(await history.getByRole('listitem').count()).toBe(1);
+    await history.getByRole('button', { name: /编号 older$/u }).press('Enter');
+    expect(await page.evaluate(() => window.detailsOpened.pop()?.[0])).toBe('older');
+    await search.fill('任务编号：extra');
+    expect(await history.getByRole('button', { name: /此卡第四条/u }).count()).toBe(1);
+    await search.fill('任务编号：unrelated');
+    await history.getByText('当前已读回记录中没有符合条件的交办。').waitFor();
+    await search.fill('任务编号：无效');
+    await history.getByText('任务编号格式无效，请粘贴从任务详情复制的编号。').waitFor();
+    await history.getByRole('button', { name: '清除筛选' }).press('Enter');
+    expect(await search.evaluate(element => element === document.activeElement)).toBe(true);
     await history.getByText('筛选运行记录', { exact: true }).click();
     await history.getByLabel('执行状态').selectOption('失败');
     await history.getByText('符合条件 1 条').waitFor();
@@ -133,10 +148,12 @@ it('returns from a task to its original run history, keeping the filters and the
     await card.press('Enter');
     const history = page.getByRole('region', { name: '此卡片的运行历史' });
     const filters = history.locator('summary');
+    const search = history.getByRole('searchbox', { name: '查找本卡交办', exact: true });
     const openFilters = () => filters.evaluate(el => el.parentElement.open);
     await filters.press('Enter');
     await history.getByLabel('执行状态').selectOption({ label: '已完成' });
     await history.getByLabel('创建日期').fill('2028-01-21');
+    await search.fill('合成历史目标');
     await history.getByText('符合条件 7 条', { exact: true }).waitFor();
     await history.getByRole('button', { name: '显示更多运行记录' }).press('Enter');
     const row = history.getByRole('button', { name: /^合成历史目标 3/ });
@@ -150,6 +167,7 @@ it('returns from a task to its original run history, keeping the filters and the
       await history.getByText('符合条件 7 条', { exact: true }).waitFor();
       expect(await openFilters()).toBe(expanded);
       expect(await filters.textContent()).toContain('已完成 · 2028-01-21');
+      expect(await search.inputValue()).toBe('合成历史目标');
       expect(await history.getByRole('listitem').count()).toBe(6);
       await row.and(page.locator(':focus')).waitFor();
       await filters.press('Enter');
@@ -158,6 +176,7 @@ it('returns from a task to its original run history, keeping the filters and the
     await card.and(page.locator(':focus')).waitFor();
     await card.press('Enter');
     expect(await history.getByRole('listitem').count()).toBe(3);
+    expect(await search.inputValue()).toBe('');
     expect(await history.getByRole('button', { name: '清除筛选', exact: true }).count()).toBe(0);
   } finally { await browser.close(); }
 }, 24_000);

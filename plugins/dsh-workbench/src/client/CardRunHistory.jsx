@@ -1,18 +1,20 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { handoffsForCard } from './actions.mjs';
-import { taskGoalPreview } from './workspace-navigation.mjs';
+import { taskGoalPreview, taskNumberFromQuery } from './workspace-navigation.mjs';
 import './card-run-history.css';
 
 const BATCH_SIZE = 3;
 
 export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, busy = false }) {
+  const [query, setQuery] = useState(restoreView?.query ?? '');
   const [status, setStatus] = useState(restoreView?.status ?? '');
   const [date, setDate] = useState(restoreView?.date ?? '');
   const [limit, setLimit] = useState(restoreView?.limit ?? BATCH_SIZE);
   const historyId = useId();
   const heading = useRef(null);
   const restoredRow = useRef(null);
+  const searchControl = useRef(null);
   const filterControl = useRef(null);
   const statusControl = useRef(null);
   const historyList = useRef(null);
@@ -21,7 +23,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
     if (!restoreView) return;
     const filters = filterControl.current;
     if (filters) filters.parentElement.open = restoreView.filtersOpen;
-    const target = restoredRow.current ?? filters ?? heading.current;
+    const target = restoredRow.current ?? (restoreView.query ? searchControl.current : filters) ?? heading.current;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     onRestore();
@@ -32,21 +34,44 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
     (row?.querySelector('button:not(:disabled)') ?? row)?.focus();
     nextFocusIndex.current = null;
   }, [limit]);
-  const history = useMemo(() => handoffsForCard(handoffs, cardId).map(task => ({
-    task,
-    status: describeExecution(task.execution?.status ?? 'pending', task),
-  })), [handoffs, cardId, describeExecution]);
+  const { history, summaryCounts } = useMemo(() => {
+    const summaryCounts = new Map();
+    const history = handoffsForCard(handoffs, cardId).map(task => {
+      const goal = typeof task.goal === 'string' ? task.goal : '';
+      const title = taskGoalPreview(goal) || '未记录任务目标';
+      const time = formatLocalDateTime(task.createdAt);
+      const summary = JSON.stringify([title, time]);
+      summaryCounts.set(summary, (summaryCounts.get(summary) ?? 0) + 1);
+      return { task, goal, title, time, summary, status: describeExecution(task.execution?.status ?? 'pending', task) };
+    });
+    return { history, summaryCounts };
+  }, [handoffs, cardId, describeExecution]);
   const states = Array.from(new Set(history.map(item => item.status)));
   // A disappearing state never silently changes the chosen filter to all records.
   const options = status && !states.includes(status) ? [status, ...states] : states;
-  const matches = history.filter(item => (!status || item.status === status) && (!date || localDateKey(item.task.createdAt) === date));
-  const activeFilters = [status, date].filter(Boolean).join(' · ');
+  const needle = query.trim().toLocaleLowerCase();
+  const taskNumber = taskNumberFromQuery(query);
+  const matches = history.filter(item => (!status || item.status === status) && (!date || localDateKey(item.task.createdAt) === date)
+    && (taskNumber !== undefined ? item.task.id === taskNumber
+      : !needle || item.goal.toLocaleLowerCase().includes(needle) || item.task.id.toLocaleLowerCase().includes(needle)));
+  const advancedFilters = [status, date].filter(Boolean).join(' · ');
+  const hasFilters = Boolean(needle || advancedFilters);
+  const clearFilters = () => {
+    const summary = filterControl.current;
+    const target = !history.length ? heading.current : needle ? searchControl.current
+      : summary?.parentElement.open ? statusControl.current : summary;
+    target?.focus();
+    setQuery(''); setStatus(''); setDate(''); setLimit(BATCH_SIZE);
+  };
   return <section className="card-run-history" aria-label="此卡片的运行历史">
     <h3 ref={heading} tabIndex={-1}>运行历史</h3>
-    {history.length > 0 || activeFilters ? <>
+    {history.length > 0 || hasFilters ? <>
+      <label className="card-run-history-search">查找本卡交办
+        <input ref={searchControl} type="search" value={query} placeholder="任务目标或编号" onChange={event => { setQuery(event.target.value); setLimit(BATCH_SIZE); }} />
+      </label>
       <div className="card-run-history-controls">
         <details className="card-run-history-filters">
-          <summary ref={filterControl}><span>筛选运行记录</span>{activeFilters && <small>{activeFilters}</small>}</summary>
+          <summary ref={filterControl}><span>筛选运行记录</span>{advancedFilters && <small>{advancedFilters}</small>}</summary>
           <div>
             <label>执行状态<select ref={statusControl} value={status} onChange={event => { setStatus(event.target.value); setLimit(BATCH_SIZE); }}>
               <option value="">全部可见状态</option>
@@ -55,30 +80,30 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
             <label>创建日期<input type="date" value={date} onChange={event => { setDate(event.target.value); setLimit(BATCH_SIZE); }} /></label>
           </div>
         </details>
-        {activeFilters && <button className="text-link" type="button" onClick={() => {
-          const summary = filterControl.current;
-          (summary?.parentElement.open ? statusControl.current : summary)?.focus();
-          setStatus(''); setDate(''); setLimit(BATCH_SIZE);
-        }}>清除筛选</button>}
+        {hasFilters && <button className="text-link" type="button" onClick={clearFilters}>清除筛选</button>}
       </div>
-      <p role="status" className="card-run-history-match">{activeFilters ? `符合条件 ${matches.length} 条` : `已读回 ${matches.length} 条`}</p>
-      {matches.length === 0 ? <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
-        {matches.slice(0, limit).map(({ task, status: execution }, index) => {
+      <p role="status" className="card-run-history-match">{taskNumber === null ? '任务编号格式无效，请粘贴从任务详情复制的编号。'
+        : hasFilters ? `符合条件 ${matches.length} 条` : `已读回 ${matches.length} 条`}</p>
+      {matches.length === 0 ? taskNumber !== null && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
+        {matches.slice(0, limit).map(({ task, title, time, summary, status: execution }, index) => {
           const goalId = `${historyId}-goal-${index}`;
           const timeId = `${historyId}-time-${index}`;
           const stateId = `${historyId}-state-${index}`;
           const agentId = `${historyId}-agent-${index}`;
+          const numberId = `${historyId}-number-${index}`;
           const agent = task.snapshot?.agent?.name;
+          const showNumber = Boolean(taskNumber) || summaryCounts.get(summary) > 1;
           return <li key={task.id} tabIndex={-1}>
             <button className="card-run-history-item" type="button" disabled={busy}
               ref={task.id === restoreView?.taskId ? restoredRow : undefined}
-              onClick={event => onOpen(task, event.currentTarget, { status, date, limit, filtersOpen: filterControl.current?.parentElement.open ?? false })}
-              aria-labelledby={`${goalId} ${timeId}`} aria-describedby={agent ? `${stateId} ${agentId}` : stateId}>
-              <strong id={goalId}>{taskGoalPreview(task.goal)}</strong>
+              onClick={event => onOpen(task, event.currentTarget, { query, status, date, limit, filtersOpen: filterControl.current?.parentElement.open ?? false })}
+              aria-labelledby={`${goalId} ${timeId}${showNumber ? ` ${numberId}` : ''}`} aria-describedby={agent ? `${stateId} ${agentId}` : stateId}>
+              <strong id={goalId}>{title}</strong>
               <small className="card-run-history-context">
                 <span id={stateId} className="card-run-history-state">{execution}</span>
-                <time id={timeId} dateTime={task.createdAt}>{formatLocalDateTime(task.createdAt)}</time>
+                <time id={timeId} dateTime={task.createdAt}>{time}</time>
                 {agent && <span id={agentId}>{agent}</span>}
+                {showNumber && <span id={numberId}>编号 {task.id}</span>}
               </small>
               <span className="card-run-history-open" aria-hidden="true">›</span>
             </button>
