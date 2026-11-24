@@ -548,10 +548,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [overviewScopedSearch, setOverviewScopedSearch] = useState('');
   const [overviewCardJourney, setOverviewCardJourney] = useState(null);
   const overviewGraphControl = useRef(null);
+  const overviewListControl = useRef(null);
   const overviewProjectControl = useRef(null);
   const overviewSupportRef = useRef(null);
   const overviewSupportId = useId();
   const [cardHistoryOrigin, setCardHistoryOrigin] = useState(null);
+  const archivedFromCardHistory = Boolean(archivedHandoff && cardHistoryOrigin?.cardId === archivedHandoff.cardId);
   const [overviewTaskOrigin, setOverviewTaskOrigin] = useState(null);
   const overviewTaskReturnLabel = { patrol: '返回巡查记录', project: '返回项目周期' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
   useEffect(() => {
@@ -1272,6 +1274,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const addCard = (event) => {
     if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建卡片'); return; }
+    setTaskOpenFeedback(null);
     const trigger = event?.currentTarget ?? globalThis.document?.activeElement;
     cardEditorOrigin.current = trigger;
     if (activeTab !== 'todo') detailOrigin.current = captureDetailOrigin(trigger);
@@ -1297,6 +1300,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (busyRef.current) return false;
     if (card.id === selectedId) { if (!activeHandoffSave) setComposerCardId(card.id); return true; }
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再切换卡片'); return false; }
+    setTaskOpenFeedback(null);
     setCardHistoryOrigin(null);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
@@ -2121,6 +2125,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (activeTab === 'overview' || openMemory) setActiveTab('todo');
     return true;
   };
+  const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView }) => restoreDetailOrigin(returnOrigin, () => {
+    const fallback = cardHistoryView
+      ? detailRef.current?.querySelector('.card-run-history-search input') ?? cardDetailHeadingRef.current
+      : todoResultsRef.current;
+    fallback?.focus();
+  });
+
   const viewOverviewHandoff = async (summary, options) => {
     if (busyRef.current || workspaceBootPending) return false;
     options = { returnOrigin: captureDetailOrigin(options?.trigger), ...options };
@@ -2137,12 +2148,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     };
     setTaskOpenFeedback(null);
     const expectedAgentId = options.expectedAgentId;
-    const matchesBinding = (task) => !expectedAgentId || (task.cardId === summary.cardId && task.agentId === expectedAgentId);
+    const bindingError = (task) => {
+      if (options.cardHistoryView && task.cardId !== summary.cardId) return '任务所属卡片与当前历史记录不一致。';
+      if (expectedAgentId && (task.cardId !== summary.cardId || task.agentId !== expectedAgentId)) return '任务归属与返工回执不一致。';
+      return null;
+    };
     if (!hasPartialWorkspace && !expectedAgentId) return open(summary);
     if (!hasPartialWorkspace || (detailCardId !== undefined && workspace.detailCardId === detailCardId)) {
       const saved = workspace.handoffs.find((task) => task.id === summary.id
         && (!hasPartialWorkspace || task.cardId === workspace.detailCardId));
-      if (saved && matchesBinding(saved)) return open(saved);
+      if (saved && !bindingError(saved)) return open(saved);
     }
     const controller = new AbortController();
     taskOpenAttempt.current = controller;
@@ -2169,7 +2184,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (handoff?.id !== summary.id || typeof handoff.requestId !== 'string' || !handoff.snapshot?.agent || !handoff.execution) {
           throw new Error('当前任务详情不可用。');
         }
-        if (!matchesBinding(handoff)) throw new Error('任务归属与返工回执不一致。');
+        const mismatch = bindingError(handoff);
+        if (mismatch) throw new Error(mismatch);
         return { handoff, detailWorkspace };
       }, controller);
     }, undefined, (reason) => { readError = reason; });
@@ -2177,11 +2193,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     taskOpenAttempt.current = null;
     if (controller.signal.reason?.name === 'AbortError') {
       setTaskOpenFeedback(null);
-      restoreDetailOrigin(options.returnOrigin, () => todoResultsRef.current?.focus());
+      restoreTaskReadOrigin(options);
       return false;
     }
     if (!found) {
-      setTaskOpenFeedback({ ...attempt, status: 'failed', reason: readError ?? '当前任务详情不可用。' });
+      const reason = readError ?? '当前任务详情不可用。';
+      const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', '任务归属与返工回执不一致。'].includes(reason);
+      setTaskOpenFeedback({ ...attempt, status: 'failed', reason: options.cardHistoryView && !knownReason
+        ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。' : reason });
       return false;
     }
     setTaskOpenFeedback(null);
@@ -2276,6 +2295,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     archivedHandoffOriginRef.current = null;
     setArchivedHandoff(null);
     if (returnToOverviewTaskSource()) return;
+    if (archivedFromCardHistory) {
+      setCardHistoryOrigin(null);
+      detailOrigin.current = null;
+      chooseOverviewView('list');
+      setActiveTab('overview');
+      restoreDetailOrigin(null, () => overviewListControl.current?.focus());
+      return;
+    }
     restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
   };
 
@@ -2572,6 +2599,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false);
       } else if (!selectCard(card)) return false;
     }
+    setTaskOpenFeedback(null);
     setCardAssignmentOnly(assignmentOnly); setCreatingComposerCard(false); setCardCancelConfirm(false);
     cardEditBaseline.current = cardBaseline(card);
     setEditingCard(true);
@@ -3443,6 +3471,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const refreshFeedbackText = manualRefreshFailed ? '本次刷新失败。已保留当前页面，可再次刷新工作台。'
     : manualRefresh?.status === 'slow' ? '仍在从 DSH 读取，当前页面保留。'
     : manualRefresh ? '正在刷新工作台…' : refreshStatus?.text;
+  const taskReadFromCardHistory = Boolean(taskOpenFeedback?.options.cardHistoryView);
+  const taskReadNotice = taskOpenFeedback && <section ref={taskOpenNotice} className="notice task-read-notice" aria-label="任务详情读取">
+    <p role={taskOpenFeedback.status === 'loading' ? 'status' : 'alert'}>
+      {taskOpenFeedback.status === 'loading' ? '正在读取任务详情' : '无法打开任务详情'} · {taskGoalPreview(taskOpenFeedback.summary.goal || `任务 ${taskOpenFeedback.summary.id}`)}
+    </p>
+    {taskOpenFeedback.status === 'loading'
+      ? <button className="button" type="button" onClick={() => taskOpenAttempt.current?.abort()}>停止等待读取</button>
+      : <>
+        <p>{taskOpenFeedback.reason}</p>
+        <div className="button-row">
+          <button className="button" type="button" disabled={busy} onClick={() => viewOverviewHandoff(taskOpenFeedback.summary, taskOpenFeedback.options)}>重试读取任务</button>
+          <button className="button" type="button" onClick={() => {
+            setTaskOpenFeedback(null);
+            restoreTaskReadOrigin(taskOpenFeedback.options);
+          }}>关闭读取提示</button>
+        </div>
+      </>}
+  </section>;
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -3482,23 +3528,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {taskOpenFeedback && <section ref={taskOpenNotice} className="notice" aria-label="任务详情读取">
-      <p role={taskOpenFeedback.status === 'loading' ? 'status' : 'alert'}>
-        {taskOpenFeedback.status === 'loading' ? '正在读取任务详情' : '无法打开任务详情'} · {taskGoalPreview(taskOpenFeedback.summary.goal || `任务 ${taskOpenFeedback.summary.id}`)}
-      </p>
-      {taskOpenFeedback.status === 'loading'
-        ? <button className="button" type="button" onClick={() => taskOpenAttempt.current?.abort()}>停止等待读取</button>
-        : <>
-          <p>{taskOpenFeedback.reason}</p>
-          <div className="button-row">
-            <button className="button" type="button" disabled={busy} onClick={() => viewOverviewHandoff(taskOpenFeedback.summary, taskOpenFeedback.options)}>重试读取任务</button>
-            <button className="button" type="button" onClick={() => {
-              setTaskOpenFeedback(null);
-              restoreDetailOrigin(taskOpenFeedback.options.returnOrigin, () => todoResultsRef.current?.focus());
-            }}>关闭读取提示</button>
-          </div>
-        </>}
-    </section>}
+    {!taskReadFromCardHistory && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -3527,7 +3557,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
               <button ref={overviewGraphControl} className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'}
                 aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('graph')}>关系画布</button>
-              <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'}
+              <button ref={overviewListControl} className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'}
                 aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('list')}>卡片列表</button>
               <button ref={overviewProjectControl} className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
             </div>
@@ -3817,6 +3847,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)?.name ?? '未分配'}</b></p></div>
           {activeTab === 'overview' && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
             describeExecution={overviewExecutionStatus} busy={busy}
+            readFeedback={taskReadFromCardHistory && taskOpenFeedback.summary.cardId === selectedCard.id
+              ? { taskId: taskOpenFeedback.summary.id, content: taskReadNotice } : undefined}
             restoreView={cardHistoryOrigin?.restoring && cardHistoryOrigin.cardId === selectedCard.id ? cardHistoryOrigin.view : undefined}
             onRestore={() => setCardHistoryOrigin(null)}
             onOpen={(handoff, trigger, cardHistoryView) => viewOverviewHandoff(handoff, { trigger, cardHistoryView, preserveSameCardDraft: true })} />}
@@ -4193,7 +4225,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情"
         onFocusCapture={keepTaskKeyboardFocusVisible}>
       <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedHandoff.goal)}</h2></div>
-        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>{overviewTaskOrigin ? overviewTaskReturnLabel : '返回任务列表'}</button></div>
+        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>{overviewTaskOrigin ? overviewTaskReturnLabel : archivedFromCardHistory ? '返回卡片列表' : '返回任务列表'}</button></div>
       </div>
       <p className="status-pill">{archivedWorkflow?.activity?.label ?? executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
       {taskGoalPreview(archivedHandoff.goal) !== archivedHandoff.goal && <FullTaskGoal key={archivedHandoff.id} goal={archivedHandoff.goal} />}

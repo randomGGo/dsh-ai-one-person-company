@@ -6,7 +6,7 @@ import './card-run-history.css';
 
 const BATCH_SIZE = 3;
 
-export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, busy = false }) {
+export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false }) {
   const [query, setQuery] = useState(restoreView?.query ?? '');
   const [status, setStatus] = useState(restoreView?.status ?? '');
   const [date, setDate] = useState(restoreView?.date ?? '');
@@ -56,6 +56,8 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
       : !needle || item.goal.toLocaleLowerCase().includes(needle) || item.task.id.toLocaleLowerCase().includes(needle)));
   const advancedFilters = [status, date].filter(Boolean).join(' · ');
   const hasFilters = Boolean(needle || advancedFilters);
+  const visible = matches.slice(0, limit);
+  const showFeedbackByRow = readFeedback && visible.some(({ task }) => task.id === readFeedback.taskId);
   const clearFilters = () => {
     const summary = filterControl.current;
     const target = !history.length ? heading.current : needle ? searchControl.current
@@ -65,6 +67,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
   };
   return <section className="card-run-history" aria-label="此卡片的运行历史">
     <h3 ref={heading} tabIndex={-1}>运行历史</h3>
+    {!showFeedbackByRow && readFeedback?.content}
     {history.length > 0 || hasFilters ? <>
       <label className="card-run-history-search">查找本卡交办
         <input ref={searchControl} type="search" value={query} placeholder="任务目标或编号" onChange={event => { setQuery(event.target.value); setLimit(BATCH_SIZE); }} />
@@ -85,7 +88,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
       <p role="status" className="card-run-history-match">{taskNumber === null ? '任务编号格式无效，请粘贴从任务详情复制的编号。'
         : hasFilters ? `符合条件 ${matches.length} 条` : `已读回 ${matches.length} 条`}</p>
       {matches.length === 0 ? taskNumber !== null && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
-        {matches.slice(0, limit).map(({ task, title, time, summary, status: execution }, index) => {
+        {visible.map(({ task, title, time, summary, status: execution }, index) => {
           const goalId = `${historyId}-goal-${index}`;
           const timeId = `${historyId}-time-${index}`;
           const stateId = `${historyId}-state-${index}`;
@@ -107,6 +110,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
               </small>
               <span className="card-run-history-open" aria-hidden="true">›</span>
             </button>
+            {readFeedback?.taskId === task.id && readFeedback.content}
           </li>;
         })}
       </ul>}

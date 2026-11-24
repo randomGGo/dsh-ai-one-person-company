@@ -10,6 +10,7 @@
 .workbench .card-run-history :is(input, select) { max-width: 100%; min-width: 0; box-sizing: border-box; }
 .workbench .card-run-history ul { list-style: none; margin: 0; padding: 0; }
 .workbench .card-run-history li + li { border-block-start: 1px solid #2b4050; }
+.workbench .card-run-history .task-read-notice { display: grid; justify-items: start; gap: 6px; margin: 4px 0 8px; overflow-wrap: anywhere; }
 .workbench .card-run-history-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; width: 100%; min-height: 42px; padding: 8px 6px; border: 0; border-radius: 5px; color: #d8e6ee; background: transparent; font: inherit; line-height: 1.4; text-align: start; cursor: pointer; }
 .workbench .card-run-history-item strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .workbench .card-run-history-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; min-width: 0; overflow-wrap: anywhere; }
