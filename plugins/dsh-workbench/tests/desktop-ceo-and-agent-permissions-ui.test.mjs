@@ -29,12 +29,14 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
             createdAt: yesterday.toISOString(),
             execution: { ...item.execution, completedAt: yesterday.toISOString() },
           })) : [];
-          return { ...data, handoffs, unassignedTargetHandoffCapability: true, ceoControlledPatrolCapability: true,
+          return { ...data, handoffs, unassignedTargetHandoffCapability: true, ceoControlledPatrolCapability: true, archiveWorkspaceCapability: true,
             agents: data.agents.map((item, i) => i ? item : { ...item, name: '合成权限成员',
               archiveGrants: [{ path: '02-项目档案/合成项目', archiveBindingId: 'synthetic', operations: ['read'] }] }),
             archiveBindingId: 'synthetic' };
         },
         getArchiveLocation: async () => ({ root: 'synthetic-root', bindingId: 'synthetic', identityValid: !location.hash }),
+        getArchiveOverview: async () => ({ suggestedLocation: null, sections: [] }),
+        listArchiveEntries: async () => [],
         getCeoControlledPatrolState: async () => ({ grants: [], occurrences: [], scheduleBinding: { enabled: false },
           lifecyclePatrol: { enabled: false, intervalMinutes: 60 } }),
         previewCeoControlledPatrolGrant: recordWrite('preview'),
@@ -55,8 +57,12 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
   try {
     const page = await browser.newPage({ viewport: { width: 2560, height: 1080 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(5000);
-    await page.route('**/*', route => route.abort());
-    await page.setContent('<!doctype html><html lang="zh"><body style="margin:0;display:grid;grid-template-columns:240px minmax(0,1fr)"><aside aria-label="合成宿主侧栏"></aside><div id="root" style="height:100vh;min-width:0"></div></body></html>');
+    const fixtureUrl = 'http://127.0.0.1/agent-permissions-fixture';
+    await page.route('**/*', route => route.request().url() === fixtureUrl ? route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html lang="zh"><body style="margin:0;display:grid;grid-template-columns:240px minmax(0,1fr)"><aside aria-label="合成宿主侧栏"></aside><div id="root" style="height:100vh;min-width:0"></div></body></html>',
+    }) : route.abort());
+    await page.goto(fixtureUrl);
     await page.addStyleTag({ content: styles });
     await page.addScriptTag({ content: bundle });
     const support = page.locator('.overview-command-support');
@@ -102,7 +108,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
 
     await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
     await page.getByRole('button', { name: '编辑成员：合成权限成员' }).press('Enter');
-    const editor = page.getByRole('region', { name: '编辑 合成权限成员', exact: true });
+    const editor = page.locator('.agent-management-editor');
     const permissions = editor.locator('summary').filter({ hasText: /^权限设置/ });
     expect(await permissions.innerText()).toContain('1 条目录声明');
     await permissions.press('Enter');
@@ -121,6 +127,22 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await permissions.press('Enter');
     expect(await group.getByRole('button', { name: '添加档案目录', exact: true }).isDisabled()).toBe(true);
     expect(await group.getByText(/暂无法确认档案目录可用/).isVisible()).toBe(true);
+    const goToArchive = group.getByRole('button', { name: '打开协作档案设置', exact: true });
+    await goToArchive.waitFor();
+    const agentName = editor.getByRole('textbox', { name: '名称', exact: true });
+    await agentName.fill('合成未保存成员');
+    expect(await goToArchive.isDisabled()).toBe(true);
+    await group.getByText('请先保存或放弃当前修改，再打开档案设置。', { exact: true }).waitFor();
+    await agentName.fill('合成权限成员');
+    expect(await goToArchive.isEnabled()).toBe(true);
+    await goToArchive.press('Enter');
+    const archiveLocation = page.locator('details.archive-settings > summary');
+    await archiveLocation.waitFor();
+    await expect.poll(() => archiveLocation.evaluate(node => ({
+      opened: node.parentElement.open,
+      active: document.activeElement?.tagName,
+      ownsFocus: node === document.activeElement,
+    }))).toMatchObject({ opened: true, ownsFocus: true });
     expect(await page.evaluate(() => window.writes)).toEqual([]);
 
     const historical = await browser.newPage({ viewport: { width: 720, height: 660 }, serviceWorkers: 'block' });

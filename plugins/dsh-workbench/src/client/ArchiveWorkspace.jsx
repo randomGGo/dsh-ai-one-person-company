@@ -224,7 +224,11 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   useEffect(() => {
     if (!openRequest || !location) return;
     if (openRequest.openSettings) {
-      if (archiveSettingsRef.current) archiveSettingsRef.current.open = true;
+      const settings = archiveSettingsRef.current;
+      if (settings) {
+        settings.open = true;
+        settings.querySelector(':scope > summary')?.focus();
+      }
       onOpenRequestHandled(openRequest.key);
       return;
     }

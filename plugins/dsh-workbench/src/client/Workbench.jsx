@@ -3257,7 +3257,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {!needsFullWorkspace && activeTab === 'agentSettings' && <AgentSettingsPage
         initialTeamProposal={teamProposalRequest}
         canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
-        adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId} onOpenArchiveSettings={openAgentArchiveSettings} retirementBlocked={hasUnsavedDraft}
+        adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId}
+        onOpenArchiveSettings={workspace.archiveWorkspaceCapability === true || (preview && adapter?.persistentPreview === true) ? openAgentArchiveSettings : undefined} retirementBlocked={hasUnsavedDraft}
         agents={workspace.agents} teamProposalAgents={workspace.teamProposalAgents} cards={workspace.cards} organizationCatalog={workspace.organizationCatalog} busy={busy} onSelectCard={selectCard}
         onSavePosition={(input, reportError) => saveOrganizationRecord('position', input, reportError)}
         onSaveSkill={(input, reportError) => saveOrganizationRecord('skill', input, reportError)}

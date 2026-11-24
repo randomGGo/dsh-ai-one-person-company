@@ -337,7 +337,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
         导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
       </small>}
-      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
+      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
       {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} archiveLocation={archiveLocation} archiveIdentityValid={archiveIdentityValid} onOpenArchiveSettings={onOpenArchiveSettings} />}
       {draft.id && renderExistingAgentSettings?.(draft)}
     </section>}
@@ -613,12 +613,15 @@ function AgentRoleSettings({ agent, cards, archiveLocation, archiveIdentityValid
   return <section className="agent-role-settings" aria-label={`${agent.name} 的岗位信息`}>
     <div><small>岗位说明</small><h4>{profile.title}</h4><p>{profile.summary}</p></div>
     <p><b>工作范围</b>{profile.scope}</p>
-    {profile.archive && <div className="agent-role-settings-action"><span>{archiveLocation?.root ? '已连接当前协作档案目录' : '先绑定协作档案目录，再配置此 Agent 的读取范围。'}</span><button className="button" type="button" onClick={onOpenArchiveSettings}>打开协作档案设置</button></div>}
+    {profile.archive && <div className="agent-role-settings-action">
+      <span>{archiveIdentityValid ? '已连接当前协作档案目录' : '在权限设置中查看当前档案目录的连接状态。'}</span>
+      {archiveIdentityValid && onOpenArchiveSettings && <button className="button" type="button" onClick={onOpenArchiveSettings}>打开协作档案设置</button>}
+    </div>}
     <details className="agent-role-settings-note"><summary>执行与权限说明</summary><p>通过任务权限校验后，执行会读取这个 Agent 当前保存的 Markdown 指令并带入任务上下文。指令只说明岗位要求，不授予工具或文件权限；协作档案读取仍需逐任务授权。</p></details>
   </section>;
 }
 
-function AgentFields({ draft, agents, cards, organizationCatalog, busy, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
+function AgentFields({ draft, agents, cards, organizationCatalog, busy, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const continueEditing = useRef(null);
   const saveControl = useRef(null);
@@ -720,12 +723,18 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
-    <details className="agent-profile-advanced">
+    <details className="agent-profile-advanced agent-permission-disclosure">
       <summary>权限设置 <small>· {grants.length ? `${grants.length} 条目录声明` : '未配置档案目录'}</small></summary>
       <fieldset>
         <legend>档案目录权限声明</legend>
         <p>填写相对于协作档案根目录的路径。保存只记录声明，实际读取需由宿主核对对应任务的授权。新建、修改和删除仍待启用或审批。</p>
-        {!archiveIdentityValid && <p>{archiveBindingId ? '暂无法确认档案目录可用。' : '当前未绑定协作档案。'}请到「工作台设置 → 协作档案」核对后再添加。</p>}
+        {!archiveIdentityValid && <>
+          <p>{archiveBindingId ? '暂无法确认档案目录可用。' : '当前未绑定协作档案。'}</p>
+          {onOpenArchiveSettings && <div className="agent-management-actions">
+            <button className="button" type="button" disabled={busy || draftDirty} onClick={onOpenArchiveSettings}>打开协作档案设置</button>
+            {draftDirty && <small>请先保存或放弃当前修改，再打开档案设置。</small>}
+          </div>}
+        </>}
         {!grants.some((grant) => grant.operations?.includes('read')) && <small>未配置可读目录。</small>}
         {grants.map((grant, index) => <div className="agent-profile-grant" key={index}>
           <label>档案子目录<input disabled={busy} maxLength={300} value={grant.path} placeholder="例如：02-项目档案/项目名" onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>

@@ -74,6 +74,7 @@
 .workbench .release-package-evidence { min-width: 0; border-top: 1px solid #2d4756; padding-top: 10px; }
 .workbench .release-package-evidence > div h4 { margin-top: 0; }
 .workbench .release-package-evidence .release-package-summary p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.workbench .release-package-evidence .release-guides { grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
 .workbench .release-package-evidence dl, .workbench .release-package-evidence ul { color: #b7c8d2; font-size: 12px; overflow-wrap: anywhere; }
 .workbench .release-package-evidence ul { margin: 4px 0 8px; padding-left: 18px; }
 .workbench .release-package-evidence dt { font-weight: 700; margin-top: 5px; }

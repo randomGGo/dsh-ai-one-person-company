@@ -691,6 +691,7 @@
 .workbench .long-term-contract-review { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; color: #c4d6df; font-size: 12px; }
 .workbench .agent-profile-advanced { grid-column: 1 / -1; border: 1px solid #344652; border-radius: 8px; padding: 10px; }
 .workbench .agent-profile-advanced > summary { color: #d7e5eb; cursor: pointer; font-weight: 700; }
+.workbench .agent-permission-disclosure > summary { padding-block: 6px; }
 .workbench .agent-profile-advanced > *:not(summary) { margin-top: 12px; }
 .workbench .agent-profile-history-preview { min-width: 0; border: 1px solid #344652; border-radius: 7px; padding: 10px; overflow-wrap: anywhere; }
 .workbench .agent-profile-history-preview h5 { margin: 0 0 8px; color: #d7e5eb; }
