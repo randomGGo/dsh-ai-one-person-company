@@ -2424,8 +2424,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     queryFollowupRequest.current = null;
   }, '追问已加入同一问答线程；请在新轮次中使用既有授权回答');
 
-  const refreshGoalWorkflowWorkspace = async (requiredHandoffId) => {
+  const refreshGoalWorkflowWorkspace = async (requiredHandoffId, signal) => {
     const next = await readCurrentTaskWorkspace(requiredHandoffId);
+    signal?.throwIfAborted();
     if (requiredHandoffId && !next.handoffs.some((handoff) => handoff.id === requiredHandoffId)) {
       throw new Error('暂时无法读取当前任务状态。');
     }

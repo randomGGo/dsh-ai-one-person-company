@@ -1,41 +1,106 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { readWithDeadline } from './workspace-read.mjs';
+
+function previewFailure(error) {
+  if (error?.name === 'TimeoutError') return '核对派发前失败超过 15 秒。可在此重试。';
+  switch (error?.message) {
+    case 'native-retry-failed-native-task-required':
+    case 'native-retry-original-session-binding-required':
+    case 'native-retry-explicit-admission-denial-proof-required':
+      return '没有可核实的派发前失败记录。请查看原任务的故障记录。';
+    case 'native-retry-unused-inactive-grants-required':
+    case 'native-retry-dispatch-receipt-present':
+      return '原授权仍有效、已有用量或存在派发回执。请先核对任务的执行授权和回执。';
+    case 'native-retry-terminal-queue-required':
+    case 'native-retry-session-not-terminal':
+    case 'native-retry-state-changed':
+      return '原任务或会话状态尚未确认结束。请先核对当前任务状态。';
+    case 'native-retry-owner-required':
+      return '需要由工作台所有者核对这次准备。';
+    case 'native-retry-execution-source-unsupported':
+    case 'native-retry-os-grant-unsupported':
+    case 'native-retry-specialized-task-unsupported':
+    case 'native-retry-reused-session-unsupported':
+      return '当前任务类型或会话配置不适用此操作。请查看原任务的故障记录。';
+    default:
+      return '暂时无法核对派发前失败。可在此重试。';
+  }
+}
 
 export function NativeUndispatchedRetryPanel({ adapter, handoff, busy, onPrepared }) {
   const [history, setHistory] = useState([]);
   const [review, setReview] = useState(null);
   const [confirmed, setConfirmed] = useState(false);
   const [pendingReadback, setPendingReadback] = useState(null);
-  const [working, setWorking] = useState(false);
+  const [working, setWorking] = useState(null);
   const [message, setMessage] = useState('');
+  const heading = useRef(null);
+  const actionControl = useRef(null);
+  const reviewRegion = useRef(null);
+  const focusOrigin = useRef(null);
+  const latestHistoryRead = useRef(0);
+  const operationController = useRef(null);
   const supported = ['previewUndispatchedNativeRetry', 'prepareUndispatchedNativeRetry', 'listUndispatchedNativeRetryHistory']
     .every((method) => typeof adapter[method] === 'function');
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const read = ++latestHistoryRead.current;
     setReview(null); setConfirmed(false);
-    if (supported) Promise.resolve(adapter.listUndispatchedNativeRetryHistory(handoff.id))
-      .then((value) => { if (active) setHistory(value); })
-      .catch(() => { if (active) setMessage((current) => current || '历史尝试暂不可读取；请刷新后核对。'); });
-    return () => { active = false; };
+    if (supported) readWithDeadline(() => adapter.listUndispatchedNativeRetryHistory(handoff.id), controller)
+      .then((value) => { if (latestHistoryRead.current === read && Array.isArray(value)) setHistory(value); })
+      .catch(() => {
+        if (latestHistoryRead.current === read && controller.signal.reason?.name !== 'AbortError') {
+          setMessage((current) => current || '暂时无法读取失败历史。可继续核对派发前失败。');
+        }
+      });
+    return () => controller.abort();
   }, [adapter, handoff.id, handoff.execution?.status, supported]);
+  useEffect(() => () => operationController.current?.abort(), [adapter, handoff.id]);
+  useEffect(() => {
+    const origin = focusOrigin.current;
+    if (!origin || working) return;
+    focusOrigin.current = null;
+    if (document.activeElement === origin || document.activeElement === document.body) {
+      (reviewRegion.current ?? actionControl.current ?? heading.current)?.focus();
+    }
+  }, [working]);
   if (!supported || handoff.execution?.status !== 'failed' && history.length === 0 && !pendingReadback) return null;
-  async function inspect() {
-    setWorking(true); setReview(null); setConfirmed(false); setMessage('');
-    try { setReview(await adapter.previewUndispatchedNativeRetry(handoff.id)); }
-    catch (error) { setMessage(`暂不能重新准备：${error.message}`); }
-    finally { setWorking(false); }
+  function begin(event, phase) {
+    focusOrigin.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
+    setWorking(phase);
+    setMessage('');
+  }
+  function readOperation(request) {
+    const controller = new AbortController();
+    operationController.current = controller;
+    return readWithDeadline(request, controller);
+  }
+  async function inspect(event) {
+    begin(event, 'preview');
+    setReview(null); setConfirmed(false);
+    try { setReview(await readOperation(() => adapter.previewUndispatchedNativeRetry(handoff.id))); }
+    catch (error) {
+      if (error?.name !== 'AbortError') setMessage(previewFailure(error));
+    }
+    finally { setWorking(null); }
   }
   async function showPrepared(receiptId) {
     setPendingReadback({ receiptId });
     try {
-      await onPrepared(handoff.id);
+      await readOperation((signal) => onPrepared(handoff.id, signal));
       setPendingReadback(null);
       setMessage('已保留旧失败并恢复待启动；本次准备未签发授权或启动任务。');
-    } catch { setMessage('已确认重新准备；暂时无法读取当前任务状态。'); }
+    } catch (error) {
+      if (error?.name !== 'AbortError') setMessage('已确认重新准备。暂时无法读取当前任务状态，可继续重新读取。');
+    }
   }
   async function reconcilePreparation(digest) {
     let records;
-    try { records = await adapter.listUndispatchedNativeRetryHistory(handoff.id); }
-    catch { /* Keep the submitted attempt available for another read. */ }
+    ++latestHistoryRead.current;
+    try { records = await readOperation(() => adapter.listUndispatchedNativeRetryHistory(handoff.id)); }
+    catch (error) {
+      if (error?.name === 'AbortError') return;
+    }
     if (Array.isArray(records)) {
       setHistory(records);
       const receipt = records.find((record) => record.handoffId === handoff.id && record.previewDigest === digest && record.receiptId);
@@ -45,32 +110,46 @@ export function NativeUndispatchedRetryPanel({ adapter, handoff, busy, onPrepare
       }
     }
     setPendingReadback({ digest });
-    setMessage('重新准备结果尚未确认。可以继续核对原失败回执。');
+    setMessage('重新准备结果尚未确认。请核对本次准备回执。');
   }
-  async function checkPreparation() {
-    setWorking(true);
+  async function checkPreparation(event) {
+    begin(event, pendingReadback.receiptId ? 'refresh' : 'check');
     try {
       if (pendingReadback.receiptId) await showPrepared(pendingReadback.receiptId);
       else await reconcilePreparation(pendingReadback.digest);
     }
-    finally { setWorking(false); }
+    finally { setWorking(null); }
   }
-  async function prepare() {
+  async function prepare(event) {
     const digest = review.previewDigest;
-    setWorking(true); setMessage(''); setReview(null); setConfirmed(false);
-    let receipt;
+    begin(event, 'prepare');
+    setPendingReadback({ digest }); setReview(null); setConfirmed(false);
     try {
-      receipt = await adapter.prepareUndispatchedNativeRetry({ handoffId: handoff.id, expectedPreviewDigest: digest, reviewed: confirmed });
-    } catch { /* The Host may have saved the receipt before the reply was lost. */ }
-    try {
+      let receipt;
+      try {
+        receipt = await readOperation(() => adapter.prepareUndispatchedNativeRetry({ handoffId: handoff.id, expectedPreviewDigest: digest, reviewed: confirmed }));
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+        // The Host may have saved the receipt before the reply was lost.
+      }
       if (receipt?.handoffId === handoff.id && receipt.receiptId && (receipt.started === false || receipt.alreadyPrepared === true)) {
+        setWorking('refresh');
         await showPrepared(receipt.receiptId);
-      } else await reconcilePreparation(digest);
+      } else {
+        setWorking('check');
+        await reconcilePreparation(digest);
+      }
     }
-    finally { setWorking(false); }
+    finally { setWorking(null); }
   }
+  const feedback = ({
+    preview: '正在核对派发前失败…',
+    prepare: '正在提交重新准备…',
+    check: '正在核对本次准备回执…',
+    refresh: '正在读取当前任务状态…',
+  })[working] ?? message;
   return <section className="workspace-form-section" aria-label="未派发任务重新准备">
-    <h4>未派发任务重新准备</h4>
+    <h4 ref={heading} tabIndex={-1}>未派发任务重新准备</h4>
     <p>仅适用于可核实的 Native 模型准入拒绝，且原授权均未用、已失效。保留原任务和失败记录；恢复待启动后仍需重新授权并选择新会话，不会自动执行。</p>
     {history.map((item) => <details key={item.receiptId}>
       <summary>已保留的失败尝试 · {item.createdAt}</summary>
@@ -78,16 +157,16 @@ export function NativeUndispatchedRetryPanel({ adapter, handoff, busy, onPrepare
       <small>Session：{item.previousExecution.sessionId} · request：{item.previousExecution.requestId}</small>
     </details>)}
     {pendingReadback?.receiptId && <small>已确认准备回执 <code>{pendingReadback.receiptId}</code></small>}
-    {pendingReadback ? <button className="button" type="button" disabled={busy || working} onClick={checkPreparation}>
+    {pendingReadback ? <button ref={actionControl} className="button" type="button" disabled={busy || Boolean(working)} onClick={checkPreparation}>
       {pendingReadback.receiptId ? '重新读取任务状态' : '核对重新准备结果'}
     </button>
-      : handoff.execution?.status === 'failed' && <button className="button" type="button" disabled={busy || working} onClick={inspect}>核对派发前失败</button>}
-    {review && <div role="region" aria-label="重新准备核对结果">
+      : handoff.execution?.status === 'failed' && <button ref={actionControl} className="button" type="button" disabled={busy || Boolean(working)} onClick={inspect}>核对派发前失败</button>}
+    {review && <div ref={reviewRegion} role="region" aria-label="重新准备核对结果" tabIndex={-1}>
       <p>原失败：{review.execution.error} · 已核实：{review.terminalEvidence.errorCode}</p>
       <p>原授权请求使用量均为 0；这不会重置原预算，也不代表供应方免费。</p>
-      <label><input type="checkbox" checked={confirmed} disabled={busy || working} onChange={(event) => setConfirmed(event.target.checked)} />我已核对旧失败；本次只恢复待启动，不自动执行</label>
-      <button className="button" type="button" disabled={busy || working || !confirmed} onClick={prepare}>保留失败并恢复待启动</button>
+      <label><input type="checkbox" checked={confirmed} disabled={busy || Boolean(working)} onChange={(event) => setConfirmed(event.target.checked)} />我已核对旧失败；本次只恢复待启动，不自动执行</label>
+      <button className="button" type="button" disabled={busy || Boolean(working) || !confirmed} onClick={prepare}>保留失败并恢复待启动</button>
     </div>}
-    {message && <p role="status">{message}</p>}
+    {feedback && <p role="status">{feedback}</p>}
   </section>;
 }
