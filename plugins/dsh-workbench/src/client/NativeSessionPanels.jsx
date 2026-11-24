@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { messageOf, nativeTextAuthorizationStatus, readableNativeSessionSettingsError } from './actions.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 
 function permissionPresetLabel(option) {
   const value = typeof option === 'string' ? option : option?.value;
@@ -336,26 +337,70 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   const [allowArchiveExcerpts, setAllowArchiveExcerpts] = useState(false);
   const [allowDshFileTools, setAllowDshFileTools] = useState(false);
   const [working, setWorking] = useState(false);
+  const [authorizationRead, setAuthorizationRead] = useState('loading');
+  const [authorizationRetry, setAuthorizationRetry] = useState(null);
+  const [previewRead, setPreviewRead] = useState('idle');
+  const previewReadController = useRef(null);
+  const summaryRef = useRef(null);
+  const retryAuthorizationRef = useRef(null);
+  const reconcileRevocation = useRef(null);
   const [answerAttempted, setAnswerAttempted] = useState(false);
   const [error, setError] = useState('');
+  const authorizationReady = authorizationRead === 'ready';
+  const authorizationReadRetried = authorizationRetry && authorizationRetry.adapter === adapter && authorizationRetry.handoffId === handoff.id
+    && authorizationRetry.phase === handoff.execution?.status;
+  const controlsBlocked = busy || working || !authorizationReady || previewRead === 'loading';
   useEffect(() => { setAuthorization(initialAuthorization ?? null); }, [initialAuthorization]);
   useEffect(() => { setAnswerAttempted(false); }, [handoff.execution]);
-  const refresh = async () => {
-    const value = await adapter.getNativeTextAuthorization(handoff.id);
-    setAuthorization(value ?? null); onUpdated(value ?? null);
-  };
   useEffect(() => {
-    let active = true;
-    setAuthorization(initialAuthorization ?? null); setPreview(null); setError(''); setAllowDshFileTools(false);
-    adapter.getNativeTextAuthorization(handoff.id).then((value) => { if (active) setAuthorization(value ?? null); })
-      .catch((cause) => { if (active) setError(nativeTextAuthorizationErrorMessage(cause)); });
-    return () => { active = false; };
+    setPreview(null); setPreviewRead('idle'); setError(''); setAllowDshFileTools(false);
+    return () => {
+      previewReadController.current?.abort();
+      previewReadController.current = null;
+    };
   }, [adapter, handoff.id, handoff.execution?.status]);
+  useEffect(() => {
+    if (typeof adapter?.getNativeTextAuthorization !== 'function') return;
+    const controller = new AbortController();
+    let active = true;
+    setAuthorizationRead('loading');
+    readWithDeadline(() => adapter.getNativeTextAuthorization(handoff.id), controller).then((value) => {
+      if (!active) return;
+      setAuthorization(value ?? null);
+      if (retryAuthorizationRef.current && document.activeElement === retryAuthorizationRef.current) summaryRef.current?.focus();
+      setAuthorizationRead('ready');
+      if (reconcileRevocation.current?.handoffId === handoff.id && reconcileRevocation.current.adapter === adapter) {
+        const publish = reconcileRevocation.current.onUpdated;
+        reconcileRevocation.current = null;
+        setError('');
+        publish(value ?? null, 'revocation');
+      }
+    }).catch((cause) => {
+      if (active) setAuthorizationRead(cause?.name === 'TimeoutError' ? 'timeout' : 'failed');
+    });
+    return () => { active = false; controller.abort(); };
+  }, [adapter, handoff.id, handoff.execution?.status, authorizationRetry]);
   const loadPreview = async () => {
-    setWorking(true); setError('');
-    try { setPreview(await adapter.getNativeTextAuthorizationPreview({ handoffId: handoff.id, ...(continuation ? { forContinuation: true, continuationSessionMode } : {}) })); }
-    catch (cause) { setError(nativeTextAuthorizationErrorMessage(cause)); }
-    finally { setWorking(false); }
+    if (controlsBlocked || previewReadController.current) return;
+    const controller = new AbortController();
+    previewReadController.current = controller;
+    setPreview(null); setPreviewRead('loading'); setError('');
+    try {
+      const value = await readWithDeadline(() => adapter.getNativeTextAuthorizationPreview({
+        handoffId: handoff.id, ...(continuation ? { forContinuation: true, continuationSessionMode } : {}),
+      }), controller);
+      if (previewReadController.current !== controller) return;
+      setPreview(value);
+      setPreviewRead('idle');
+    } catch (cause) {
+      if (previewReadController.current === controller) {
+        const timedOut = cause?.name === 'TimeoutError';
+        setPreviewRead(timedOut ? 'timeout' : 'failed');
+        if (!timedOut) setError(nativeTextAuthorizationErrorMessage(cause));
+      }
+    } finally {
+      if (previewReadController.current === controller) previewReadController.current = null;
+    }
   };
   const issue = async () => {
     if (!preview) return;
@@ -381,8 +426,24 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   const revoke = async () => {
     if (!authorization?.authorizationId) return;
     setWorking(true); setError('');
-    try { await adapter.revokeNativeTextAuthorization({ handoffId: handoff.id, authorizationId: authorization.authorizationId }); await refresh(); }
-    catch (cause) { setError(nativeTextAuthorizationErrorMessage(cause)); }
+    try {
+      const receipt = await adapter.revokeNativeTextAuthorization({ handoffId: handoff.id, authorizationId: authorization.authorizationId });
+      if (typeof receipt?.revoked !== 'boolean' || receipt.authorization === undefined
+        || receipt.authorization && receipt.authorization.handoffId !== handoff.id
+        || receipt.revoked && (receipt.authorization?.authorizationId !== authorization.authorizationId || receipt.authorization.status !== 'revoked')) {
+        throw new Error('invalid-native-authorization-revocation-receipt');
+      }
+      setAuthorization(receipt.authorization);
+      setPreview(null);
+      setPreviewRead('idle');
+      onUpdated(receipt.authorization, 'revocation');
+      if (!receipt.revoked) setError('原授权记录已变化，请核对当前范围。');
+    } catch {
+      reconcileRevocation.current = { adapter, handoffId: handoff.id, onUpdated };
+      setPreview(null);
+      setPreviewRead('idle');
+      setAuthorizationRead('failed');
+    }
     finally { setWorking(false); }
   };
   const answerWithCurrentAuthorization = async () => {
@@ -401,7 +462,8 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     && durationValue <= (controlledContinuation ? 43_200 : 720);
   const withinControlledExpiry = !preview?.controlledContinuation || requestedExpiresAt <= preview.controlledContinuation.expiresAt;
   if (!adapter || typeof adapter.getNativeTextAuthorization !== 'function') return null;
-  if (!allowNewAuthorization && !authorization && !error) return null;
+  const authorizationReadFailed = ['timeout', 'failed'].includes(authorizationRead);
+  if (!allowNewAuthorization && !authorization && !error && !authorizationReadFailed && !authorizationReadRetried) return null;
   const countedRequests = authorization && Number.isSafeInteger(authorization.modelRequests) && authorization.modelRequests >= 0
     && Number.isSafeInteger(authorization.maxModelRequests) && authorization.maxModelRequests >= authorization.modelRequests;
   const modelRouteKnown = Boolean(authorization?.provider && authorization?.model);
@@ -410,8 +472,19 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   const availableRequests = !countedRequests ? null : currentStatus === 'active' && expiryKnown
     ? authorization.maxModelRequests - authorization.modelRequests
     : ['expired', 'revoked', 'exhausted'].includes(currentStatus) ? 0 : null;
+  const statusLabel = authorizationRead === 'loading' ? '正在核对' : authorizationReadFailed ? '状态待核对'
+    : ({ active: '已授权', exhausted: '请求次数已用完', revoked: '已撤回', expired: '已过期' })[currentStatus] ?? '未授权';
   return <details id={continuation ? undefined : `task-diagnostic-authorization-${handoff.id}`} className="team-workflow-details native-text-authorization-panel">
-    <summary>{continuation ? '为本次续作明确签发 Native 文本授权' : directQuery ? '问答授权' : '受控 DSH 文本执行授权'}：{currentStatus === 'active' ? '已授权' : currentStatus === 'exhausted' ? '请求次数已用完' : currentStatus === 'revoked' ? '已撤回' : currentStatus === 'expired' ? '已过期' : '未授权'}</summary>
+    <summary ref={summaryRef}>{continuation ? '为本次续作明确签发 Native 文本授权' : directQuery ? '问答授权' : '受控 DSH 文本执行授权'}：{statusLabel}</summary>
+    {authorizationRead === 'loading' && <p role="status">正在读取授权状态…</p>}
+    {authorizationReadFailed && <p className="notice notice-error" role="alert">
+      {reconcileRevocation.current?.handoffId === handoff.id && '撤回结果待核对。'}
+      {authorizationRead === 'timeout' ? '读取授权状态超过 15 秒，请重试。' : '暂时无法读取授权状态，请重试。'}
+    </p>}
+    {(authorizationReadFailed || authorizationRead === 'loading' && authorizationReadRetried) &&
+      <button ref={retryAuthorizationRef} className="button" type="button" disabled={busy || working}
+        aria-disabled={authorizationRead === 'loading' || undefined}
+        onClick={() => { if (authorizationReadFailed) setAuthorizationRetry({ adapter, handoffId: handoff.id, phase: handoff.execution?.status }); }}>重试读取授权状态</button>}
     {continuation && <p>此操作只重新签发同一任务授权，不批准或启动续作。当前选择：{continuationSessionMode === 'governed-new-session' ? '治理后新建 Session，仅使用已核对续作包' : '同一 Session，按原历史授权核验'}。提交后仍需重新检查证据，并单独批准和继续。</p>}
     {directQuery && !canIssueAndAnswer && <p className="notice">模型、工具或请求身份校验尚未就绪，暂时无法授权并启动回答。</p>}
     {!directQuery && !continuation && handoff.agentId === DEFAULT_CEO_AGENT_ID && <p>CEO可在本次交办内保存分工计划；保存不会启动执行阶段。后续阶段的工作区、工具和模型预算仍需单独明确确认。</p>}
@@ -424,13 +497,23 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     {directQuery && handoff.snapshot.queryThread && handoff.snapshot.queryThread.turnNumber > 1
       && currentStatus !== 'active' && <p>上一份线程授权已{currentStatus === 'revoked' ? '撤回' : currentStatus === 'expired' ? '过期' : currentStatus === 'exhausted' ? '用尽' : '不可用'}。本轮仍限于原线程、Agent、路由和问题范围；下方新签发会建立新的额度与有效期，旧授权记录和已用次数保留。</p>}
     {authorization && <>
+      {!authorizationReady && <p>以下为已读取的授权记录，当前状态仍待核对。</p>}
       {modelRouteKnown ? <p>冻结模型路由：<code>{authorization.provider}/{authorization.model}</code> · 到期 {formatDate(authorization.expiresAt)}{authorization.allowArchiveExcerpts ? ' · 获准按任务读取已链接档案片段' : authorization.allowDshFileTools ? ' · 未授权档案片段工具；绑定工作区内的文本文件仍按本次文件工具授权范围处理' : ' · 不读取档案正文（除非另行勾选授权片段）'}</p>
         : <p>冻结模型路由尚未读取。</p>}
-      <p>模型请求额度 · {countedRequests ? `已用 ${authorization.modelRequests}/${authorization.maxModelRequests}` : '已用与上限待核对'} · 当前可用 {availableRequests ?? '未知'} 次</p>
+      <p>模型请求额度 · {countedRequests ? `已用 ${authorization.modelRequests}/${authorization.maxModelRequests}` : '已用与上限待核对'} · 当前可用 {authorizationReady ? availableRequests ?? '未知' : '待核对'} 次</p>
     </>}
-    {['active', 'exhausted'].includes(authorization?.status) && <button className="button" type="button" disabled={busy || working} onClick={() => { void revoke(); }}>撤回授权</button>}
+    {authorizationReady && ['active', 'exhausted'].includes(authorization?.status) && <button className="button" type="button" disabled={controlsBlocked} onClick={() => { void revoke(); }}>撤回授权</button>}
     {eligible && <>
-      <button className="button" type="button" disabled={busy || working} onClick={() => { void loadPreview(); }}>{directQuery ? '查看本次授权范围' : '查看冻结授权摘要'}</button>
+      <button className="button" type="button" disabled={busy || working || !authorizationReady}
+        aria-disabled={previewRead === 'loading' || undefined} onClick={loadPreview}>
+        {previewRead === 'failed' || previewRead === 'timeout'
+          ? (directQuery ? '重试读取本次授权范围' : '重试读取冻结授权摘要')
+          : (directQuery ? '查看本次授权范围' : '查看冻结授权摘要')}
+      </button>
+      {previewRead === 'loading' && <p role="status">{directQuery ? '正在读取本次授权范围…' : '正在读取冻结授权摘要…'}</p>}
+      {['timeout', 'failed'].includes(previewRead) && <p className="notice notice-error" role="alert">
+        {directQuery ? '读取本次授权范围' : '读取冻结授权摘要'}{previewRead === 'timeout' ? '超过 15 秒，请重试。' : `失败。 ${error}`}
+      </p>}
       {preview && <div className="native-text-authorization-preview">
         <p>模型：<code>{preview.provider}/{preview.model}</code> · 不使用物理隔离范围</p>
         {!directQuery && <section>
@@ -501,11 +584,11 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
         {preview.controlledContinuation && !withinControlledExpiry && <small role="note">输入的有效期超过 CEO 母授权到期时间，请缩短后再签发。</small>}
         <label className="context-governance-confirm"><input type="checkbox" checked={allowArchiveExcerpts} disabled={busy || working || !preview.archiveExcerptsAvailable} onChange={(event) => setAllowArchiveExcerpts(event.target.checked)} />允许读取此任务已关联且岗位明确授权的 Markdown 片段（不扩大路径范围）</label>
         {allowArchiveExcerpts && <small>档案绑定、已链接路径与员工读取授权会与本授权摘要绑定；其变化需要重新授权。</small>}
-        <button className="button button-primary" type="button" disabled={busy || working || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={() => { void issue(); }}>{directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
+        <button className="button button-primary" type="button" disabled={controlsBlocked || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={() => { void issue(); }}>{directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
       </div>}
     </>}
     {directQuery && handoff.execution?.status === 'pending' && authorization?.status === 'active' && typeof onIssuedAndAnswer === 'function'
-      && <button className="button button-primary" type="button" disabled={busy || working || !canIssueAndAnswer || !modelRouteKnown || answerAttempted} onClick={() => { void answerWithCurrentAuthorization(); }}>{answerAttempted ? '回答请求已提交；请先刷新状态' : '使用此授权回答'}</button>}
-    {error && <p className="notice notice-error" role="alert">授权操作失败：{error}</p>}
+      && <button className="button button-primary" type="button" disabled={controlsBlocked || !canIssueAndAnswer || !modelRouteKnown || answerAttempted} onClick={() => { void answerWithCurrentAuthorization(); }}>{answerAttempted ? '回答请求已提交；请先刷新状态' : '使用此授权回答'}</button>}
+    {error && previewRead !== 'failed' && <p className="notice notice-error" role="alert">授权操作失败：{error}</p>}
   </details>;
 }

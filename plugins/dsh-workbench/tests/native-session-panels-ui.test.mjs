@@ -157,6 +157,125 @@ it('invalidates the history preview and ignores delayed session choices when Nat
   }
 }, 15_000);
 
+it('distinguishes authorization and preview timeouts from an empty grant, then retries in place', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { NativeTextAuthorizationPanel } from './NativeSessionPanels.jsx';
+        const handoff = { id: 'fixture-authorization', snapshot: {}, execution: { status: 'pending' } };
+        window.grantReads = 0;
+        window.previewReads = 0;
+        window.authorizationWrites = 0;
+        window.authorizationUpdates = [];
+        const activeGrant = { handoffId: handoff.id, authorizationId: 'fixture-grant', status: 'active',
+          expiresAt: Date.now() + 180_000, provider: 'fixture', model: 'current' };
+        let returnedGrant;
+        const adapter = {
+          getNativeTextAuthorization() {
+            ++window.grantReads;
+            if (window.revocationMode) return Promise.resolve(returnedGrant);
+            if (window.grantReads === 1) return new Promise(resolve => {
+              window.releaseOldGrant = () => resolve({ status: 'active', authorizationId: 'stale', provider: 'fixture', model: 'stale' });
+            });
+            if (window.grantReads === 2) return Promise.reject(new Error('read unavailable'));
+            return Promise.resolve(null);
+          },
+          getNativeTextAuthorizationPreview() {
+            if (++window.previewReads === 1) return new Promise(resolve => {
+              window.releaseOldPreview = () => resolve({ provider: 'fixture', model: 'stale' });
+            });
+            return Promise.resolve({ provider: 'fixture', model: 'current', snapshotDigest: 'fixture-revised' });
+          },
+          async issueNativeTextAuthorization() { ++window.authorizationWrites; },
+          async revokeNativeTextAuthorization() {
+            ++window.authorizationWrites;
+            returnedGrant = { ...activeGrant, status: 'revoked' };
+            if (window.revocationMode === 'lost') throw new Error('reply lost after revoke');
+            return { revoked: true, authorization: returnedGrant };
+          },
+        };
+        const root = createRoot(document.getElementById('root'));
+        function mount(mode) {
+          window.revocationMode = mode;
+          returnedGrant = mode ? activeGrant : undefined;
+          root.render(<NativeTextAuthorizationPanel key={mode ?? 'reads'} adapter={adapter} handoff={handoff}
+            formatDate={value => new Date(value).toLocaleString()}
+            onUpdated={value => window.authorizationUpdates.push(value?.status)} />);
+        }
+        window.mountRevocation = mount;
+        mount(null);
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife',
+  });
+  const browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    await page.clock.install();
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    const summary = page.locator('.native-text-authorization-panel > summary');
+    await summary.press('Enter');
+    await page.getByRole('status').filter({ hasText: '正在读取授权状态…' }).waitFor();
+    expect(await summary.textContent()).not.toContain('未授权');
+    const preview = page.getByRole('button', { name: '查看冻结授权摘要' });
+    expect(await preview.isDisabled()).toBe(true);
+    await page.clock.fastForward(15_100);
+    await page.getByRole('alert').filter({ hasText: '读取授权状态超过 15 秒，请重试。' }).waitFor();
+    const retry = page.getByRole('button', { name: '重试读取授权状态' });
+    await retry.press('Enter');
+    await page.getByRole('alert').filter({ hasText: '暂时无法读取授权状态，请重试。' }).waitFor();
+    await retry.press('Enter');
+    await summary.filter({ hasText: '未授权' }).waitFor();
+    expect(await summary.evaluate(el => document.activeElement === el)).toBe(true);
+    await page.evaluate(() => window.releaseOldGrant());
+    await preview.press('Enter');
+    await page.getByRole('status').filter({ hasText: '正在读取冻结授权摘要…' }).waitFor();
+    await preview.press('Enter');
+    expect(await page.evaluate(() => window.previewReads)).toBe(1);
+    await page.clock.fastForward(15_100);
+    await page.getByRole('alert').filter({ hasText: '读取冻结授权摘要超过 15 秒，请重试。' }).waitFor();
+    const retryPreview = page.getByRole('button', { name: '重试读取冻结授权摘要' });
+    expect(await retryPreview.evaluate(el => document.activeElement === el)).toBe(true);
+    await retryPreview.press('Enter');
+    await page.getByText('fixture/current', { exact: true }).waitFor();
+    await page.evaluate(() => window.releaseOldPreview());
+    await page.clock.runFor(50);
+    expect(await summary.textContent()).toContain('未授权');
+    expect(await page.getByText('fixture/stale', { exact: true }).count()).toBe(0);
+    expect(await page.evaluate(() => [window.grantReads, window.previewReads, window.authorizationWrites])).toEqual([3, 2, 0]);
+    await page.evaluate(() => window.mountRevocation('confirmed'));
+    await page.clock.runFor(100);
+    await summary.filter({ hasText: '已授权' }).waitFor();
+    await summary.press('Enter');
+    await page.getByRole('button', { name: '撤回授权' }).press('Enter');
+    await summary.filter({ hasText: '已撤回' }).waitFor();
+    expect(await page.evaluate(() => [window.grantReads, window.authorizationWrites, window.authorizationUpdates]))
+      .toEqual([4, 1, ['revoked']]);
+    await page.evaluate(() => window.mountRevocation('lost'));
+    await page.clock.runFor(100);
+    await summary.filter({ hasText: '已授权' }).waitFor();
+    await summary.press('Enter');
+    await page.getByRole('button', { name: '撤回授权' }).press('Enter');
+    await summary.filter({ hasText: '状态待核对' }).waitFor();
+    expect(await page.getByRole('button', { name: '撤回授权' }).count()).toBe(0);
+    await retry.press('Enter');
+    await summary.filter({ hasText: '已撤回' }).waitFor();
+    expect(await page.evaluate(() => [window.grantReads, window.authorizationWrites, window.authorizationUpdates]))
+      .toEqual([6, 2, ['revoked', 'revoked']]);
+  } finally {
+    await browser.close();
+  }
+}, 20_000);
+
 it('keeps the workbench start button disabled until the current authorization choice is read back', async () => {
   const { outputFiles } = await build({
     stdin: {

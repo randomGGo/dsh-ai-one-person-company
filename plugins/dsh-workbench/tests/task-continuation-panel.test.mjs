@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
-const hooks = vi.hoisted(() => ({ states: [], index: 0 }));
+const hooks = vi.hoisted(() => ({ states: [], index: 0, mountEffects: null }));
 vi.mock('react', () => {
   const React = {
     Fragment: Symbol('Fragment'),
@@ -17,7 +17,8 @@ vi.mock('react', () => {
       if (!(index in hooks.states)) hooks.states[index] = typeof initial === 'function' ? initial() : initial;
       return [hooks.states[index], (value) => { hooks.states[index] = typeof value === 'function' ? value(hooks.states[index]) : value; }];
     },
-    useEffect() {}, useMemo: (callback) => callback(), useRef: (value) => ({ current: value }),
+    useEffect(callback) { hooks.mountEffects?.push(callback); },
+    useMemo: (callback) => callback(), useRef: (value) => ({ current: value }),
     useCallback: (callback) => callback(), createContext: () => ({ Provider: Symbol('Provider') }),
   };
 });
@@ -159,6 +160,14 @@ describe('Owner task continuation panel interactions', () => {
     };
     const props = { adapter, handoff: { id: 'synthetic-controlled-handoff', execution: { status: 'interrupted', result: null }, snapshot: {} },
       continuation: true, busy: false, formatDate: () => 'synthetic date' };
+    hooks.mountEffects = [];
+    const initial = renderNativeAuthorization(props);
+    expect(button(initial, '查看冻结授权摘要').props.disabled).toBe(true);
+    const mountEffects = hooks.mountEffects;
+    hooks.mountEffects = null;
+    const cleanup = mountEffects.map(effect => effect());
+    await new Promise(setImmediate);
+    cleanup.forEach(dispose => dispose?.());
     let tree = renderNativeAuthorization(props);
     await button(tree, '查看冻结授权摘要').props.onClick();
     tree = renderNativeAuthorization(props);

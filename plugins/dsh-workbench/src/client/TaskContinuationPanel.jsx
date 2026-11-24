@@ -134,9 +134,10 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
         && <NativeTextAuthorizationPanel key={`${handoff.id}-${continuationSessionMode}`} adapter={adapter} handoff={handoff} authorization={authorization} continuation
           continuationSessionMode={continuationSessionMode}
           busy={blocked} formatDate={(value) => new Date(value).toLocaleString()}
-          onUpdated={async (value) => {
+          onUpdated={async (value, action) => {
             await onAuthorizationUpdated?.(value);
-            setReview(null); setReceiptId(null); setMessage('新授权已显式签发；正在重新检查证据。');
+            setReview(null); setReceiptId(null);
+            setMessage(action === 'revocation' ? '已核对当前授权状态，正在重新检查续作证据。' : '新授权已显式签发；正在重新检查证据。');
             await inspect();
           }} />}
       {!receiptId && <button className="button" type="button" disabled={blocked || !continuationAuthorizationReady
