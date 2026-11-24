@@ -940,7 +940,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     recordSaveFocus.current = null;
     const document = pending.control.ownerDocument;
     if (document.activeElement !== pending.control && document.activeElement !== document.body) return;
-    const control = detailRef.current?.querySelector(`[data-record-save-focus="${pending.kind}"]:not(:disabled)`);
+    const control = detailRef.current?.querySelector(pending.selector);
     if (control) revealTaskControl(control, detailRef.current, 'nearest');
   }, [busy, activeRecordSave, activeMetricConflict]);
   const canSaveUnassignedTarget = typeof adapter.saveUnassignedTarget === 'function'
@@ -1267,7 +1267,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         setRecordSave(null);
       }
     };
-    recordSaveFocus.current = { control, kind };
+    recordSaveFocus.current = { control, selector: `[data-record-save-focus="${kind}"]:not(:disabled)` };
     state(phase);
     try {
       if (phase === 'checking') { await readSaved(); return; }
@@ -1290,7 +1290,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
   });
 
-  const useLatestCardBaseline = () => {
+  const useLatestCardBaseline = (event) => {
     if (!cardSave?.latestCard || cardSave.attempt.input.createOnly) return;
     const latest = cardSave.latestCard;
     const baseline = cardSave.attempt.input.expectedBaseline;
@@ -1301,8 +1301,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const edits = Object.fromEntries(editedFields.map(([field]) => [field, old[field]]));
       return { ...latest, ...edits };
     });
+    recordSaveFocus.current = { control: event.currentTarget, selector: '[data-card-editor-focus]:not(:disabled)' };
     setRecordSave(null);
-    requestAnimationFrame(() => detailRef.current?.querySelector('[data-card-editor-focus]')?.focus());
     setMessage('已按当前记录更新编辑基线。草稿仍需保存。');
   };
 

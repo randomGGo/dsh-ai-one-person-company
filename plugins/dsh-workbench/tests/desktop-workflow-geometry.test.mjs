@@ -396,9 +396,33 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await editor.getByText('查看当前卡片记录', { exact: true }).press('Enter');
         await editor.getByText('另一个窗口更新的合成说明', { exact: true }).waitFor();
         expect(await owner.inputValue()).toBe(firstAgent);
-        await adopt.press('Enter');
-        await page.getByRole('button', { name: '保存负责人并返回交办' }).press('Enter');
+        const saveOwner = editor.getByRole('button', { name: '保存负责人并返回交办' });
+        await page.evaluate(() => {
+          const schedule = window.requestAnimationFrame;
+          const queued = [];
+          window.requestAnimationFrame = callback => {
+            queued.push(callback);
+            return schedule(() => {});
+          };
+          window.flushAdoptFrames = () => {
+            window.requestAnimationFrame = schedule;
+            for (const callback of queued.splice(0)) callback(performance.now());
+          };
+        });
+        try {
+          await adopt.press('Enter');
+          await expect.poll(() => saveOwner.isEnabled()).toBe(true);
+          const ownerReceivedFocus = await owner.evaluate(element => document.activeElement === element);
+          await saveOwner.focus();
+          await page.evaluate(() => window.flushAdoptFrames());
+          expect(await saveOwner.evaluate(element => document.activeElement === element)).toBe(true);
+          expect(ownerReceivedFocus).toBe(true);
+        } finally {
+          await page.evaluate(() => window.flushAdoptFrames());
+        }
+        await saveOwner.press('Enter');
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await goal.inputValue()).toBe('用新卡片继续这条合成交办');
         expect(await page.evaluate(id => window.savedCard(id).then(card => card.description), cardId)).toBe('另一个窗口更新的合成说明');
         expect(await save.isEnabled()).toBe(true);
         await page.getByRole('button', { name: '取消交办草稿' }).press('Enter');

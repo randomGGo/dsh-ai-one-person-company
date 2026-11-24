@@ -21,6 +21,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   const goalField = useRef(null);
   const keepDraftButton = useRef(null);
   const recoveryButton = useRef(null);
+  const recoveryFocusOrigin = useRef(null);
   const hasDraft = Boolean(goal.trim() || temporaryAgentId || temporaryReason);
   const fieldsLocked = busy || Boolean(saveRecovery);
   const recoveryReady = saveRecovery?.phase === 'unconfirmed';
@@ -31,8 +32,14 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     if (confirmDiscard) keepDraftButton.current?.focus();
   }, [confirmDiscard]);
   useEffect(() => {
-    if (recoveryReady && !busy && !confirmDiscard) recoveryButton.current?.focus();
-  }, [recoveryReady, busy, confirmDiscard]);
+    const origin = recoveryFocusOrigin.current;
+    if (!origin || busy || confirmDiscard || (saveRecovery && !recoveryReady)) return;
+    recoveryFocusOrigin.current = null;
+    const document = origin.ownerDocument;
+    if (recoveryReady && (document.activeElement === origin || document.activeElement === document.body)) {
+      recoveryButton.current?.focus();
+    }
+  }, [saveRecovery, recoveryReady, busy, confirmDiscard]);
   useEffect(() => {
     if (!goal.trim()) { setIntentOverride(null); setSaveError(''); onIntentChange(null); }
   }, [goal, onIntentChange]);
@@ -112,23 +119,28 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
       </div>}
       <div className="button-row">
         {!saveRecovery && <button className="button button-primary" type="button" aria-describedby={card && saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
-          disabled={busy || !canSubmit || (card ? !ready : !goal.trim())} onClick={card ? () => {
+          disabled={busy || !canSubmit || (card ? !ready : !goal.trim())} onClick={card ? event => {
             setSaveError('');
+            recoveryFocusOrigin.current = event.currentTarget;
             onSubmit(setSaveError);
           } : onSaveUnassigned}>
           {card ? '保存交办' : goalIntakeEnabled ? '保存目标' : '保存为待归属'}
         </button>}
         {recoveryReady && onCheckSave && <button className="button button-primary" type="button" data-handoff-save-recovery
-          ref={recoveryButton} disabled={busy || confirmDiscard} onClick={onCheckSave}>核对保存结果</button>}
+          ref={recoveryButton} disabled={busy || confirmDiscard} onClick={event => { recoveryFocusOrigin.current = event.currentTarget; onCheckSave(); }}>核对保存结果</button>}
         {recoveryReady && <button className={onCheckSave ? 'button' : 'button button-primary'} type="button" data-handoff-save-recovery
-          ref={onCheckSave ? undefined : recoveryButton} disabled={busy || confirmDiscard} onClick={onRetrySave}>重试原保存</button>}
+          ref={onCheckSave ? undefined : recoveryButton} disabled={busy || confirmDiscard} onClick={event => { recoveryFocusOrigin.current = event.currentTarget; onRetrySave(); }}>重试原保存</button>}
         {hasDraft && <button className="button" type="button" disabled={busy} aria-expanded={confirmDiscard} aria-controls={confirmDiscard ? discardPromptId : undefined} onClick={() => setConfirmDiscard(true)}>取消交办草稿</button>}
       </div>
       {!saveRecovery && <span id={saveHintId}>{saveHint}</span>}
       {hasDraft && confirmDiscard && <div className="notice" role="group" aria-label="确认放弃交办草稿" id={discardPromptId}>
         <p>{saveRecovery ? '放弃草稿会结束核对。先前提交仍可能已保存，可在待办按原目标搜索。' : '放弃后会清除本次填写的目标和临时改派。'}</p>
         <div className="button-row">
-          <button className="button" type="button" ref={keepDraftButton} disabled={busy} onClick={() => { setConfirmDiscard(false); if (!saveRecovery) goalField.current?.focus(); }}>{saveRecovery ? '保留草稿' : '继续编辑'}</button>
+          <button className="button" type="button" ref={keepDraftButton} disabled={busy} onClick={event => {
+            if (saveRecovery) recoveryFocusOrigin.current = event.currentTarget;
+            else goalField.current?.focus();
+            setConfirmDiscard(false);
+          }}>{saveRecovery ? '保留草稿' : '继续编辑'}</button>
           <button className="button button-danger" type="button" disabled={busy} onClick={() => { setConfirmDiscard(false); onCancelDraft(); }}>放弃交办草稿</button>
         </div>
       </div>}
