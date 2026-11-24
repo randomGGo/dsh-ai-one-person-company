@@ -384,7 +384,12 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   const pendingUserReviews = pendingUserDecisionRequests(reviewRequests).length;
   return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
       <summary><span className="overview-support-copy"><b>CEO 日报</b>
-        <small>{reportDate === today ? '今日' : reportDate} {countEvents(reportDate)} 条记录{followUp.length > 0 && ` · 待跟进 ${followUp.length}`}{awaitingAcceptance.length > 0 && ` · 待终验 ${awaitingAcceptance.length}`}{pendingUserReviews > 0 && ` · 待决策 ${pendingUserReviews}`}</small>
+        <small className="overview-report-counts">
+          <span>{reportDate === today ? '今日' : reportDate} {countEvents(reportDate)} 条记录</span>{' '}
+          {followUp.length > 0 && <span>待跟进 {followUp.length}</span>}{' '}
+          {awaitingAcceptance.length > 0 && <span>待终验 {awaitingAcceptance.length}</span>}{' '}
+          {pendingUserReviews > 0 && <span>待决策 {pendingUserReviews}</span>}
+        </small>
       </span></summary>
       <div className="daily-report-body" role="region" aria-label="CEO 日报内容">
         <section className="daily-report-current daily-report-manual" aria-label="手动状态巡查">

@@ -97,8 +97,12 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-support {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--wb-space-group, 8px);
-  padding-block-start: 4px;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--overview-edge);
+  border-radius: 10px;
+  background: var(--wb-command-raised, #20262d);
+  box-sizing: border-box;
   min-inline-size: 0;
   inline-size: 100%;
   max-inline-size: 76rem;
@@ -117,8 +121,8 @@ export const overviewDesktopLayout = `
   min-inline-size: 0;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--overview-edge);
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: var(--overview-pane);
 }
 .workbench .overview-command-support > details.wb-ui-surface > summary {
@@ -126,18 +130,22 @@ export const overviewDesktopLayout = `
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  min-block-size: 64px;
+  min-block-size: 52px;
   box-sizing: border-box;
-  padding: 10px 12px;
+  padding: 7px 12px;
   border-radius: inherit;
+  list-style: none;
   color: var(--overview-copy);
   cursor: pointer;
   scroll-margin-block-start: var(--wb-space-group, 8px);
 }
 .workbench .overview-command-support > details:not([open]) > summary { height: 100%; }
+.workbench .overview-command-support > details > summary::-webkit-details-marker { display: none; }
 .workbench .overview-command-support .overview-support-copy { display: grid; gap: 2px; align-self: start; min-inline-size: 0; overflow-wrap: anywhere; }
 .workbench .overview-command-support .overview-support-copy b { font-size: 14px; line-height: 1.35; }
 .workbench .overview-command-support .overview-support-copy small { color: var(--overview-muted); font-size: 12px; line-height: 1.4; }
+.workbench .overview-command-support .overview-report-counts { display: flex; flex-wrap: wrap; column-gap: 8px; }
+.workbench .overview-command-support .overview-report-counts > span { display: inline; white-space: nowrap; }
 .workbench .overview-command-support > details > summary::after {
   content: '';
   inline-size: 7px;
@@ -148,9 +156,16 @@ export const overviewDesktopLayout = `
   transform: rotate(45deg);
 }
 .workbench .overview-command-support > details[open] > summary::after { transform: rotate(225deg); }
-.workbench .overview-command-support > details[open] > summary { border-end-start-radius: 0; border-end-end-radius: 0; }
+.workbench .overview-command-support > details[open] > summary {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  border-block-end: 1px solid var(--overview-edge);
+}
 .workbench .overview-command-support > details.wb-ui-surface:has(> summary:hover),
 .workbench .overview-command-support > details.wb-ui-surface[open] { border-color: var(--wb-command-line, #3d4954); }
+.workbench.command-workbench .overview-command-support > .ceo-goal-intake > summary {
+  background: var(--wb-active-surface, #283a34);
+}
 .workbench .overview-command-support .overview-intake-body { display: grid; gap: 8px; padding: 12px 16px 14px; }
 .workbench .overview-command-support .overview-intake-body form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .workbench .overview-command-support .overview-intake-body label { grid-column: 1 / -1; }

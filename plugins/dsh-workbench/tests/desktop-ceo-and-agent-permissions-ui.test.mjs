@@ -77,9 +77,13 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     }));
     expect(geometry.length).toBe(3);
     expect(new Set(geometry.map(({ y, height, titleY }) => JSON.stringify([y, height, titleY]))).size, JSON.stringify(geometry)).toBe(1);
-    expect(geometry[0].height).toBeLessThanOrEqual(72);
+    expect(geometry[0].height).toBeLessThanOrEqual(58);
     const canvas = await page.locator('.overview-command-canvas').boundingBox();
     expect((await support.boundingBox()).x).toBeCloseTo(canvas.x, 0);
+    const inactiveColors = await summaries.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor));
+    expect(inactiveColors[0]).not.toBe(inactiveColors[1]);
+    expect(inactiveColors[1]).toBe(inactiveColors[2]);
+    expect(await support.locator('.overview-report-counts > span').allTextContents()).toEqual(['今日 0 条记录']);
     for (const [width, rows] of [[1040, 1], [780, 3]]) {
       await page.setViewportSize({ width, height: 1080 });
       expect(await support.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -106,7 +110,9 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await support.locator('.daily-report > summary').press('Enter');
     await support.locator('.ceo-controlled-overview > summary').press('Enter');
     const report = support.getByRole('region', { name: 'CEO 日报内容' });
-    expect((await support.locator('.daily-report').boundingBox()).width).toBeCloseTo((await support.boundingBox()).width, 0);
+    const panelInset = (await support.boundingBox()).width - (await support.locator('.daily-report').boundingBox()).width;
+    expect(panelInset).toBeGreaterThan(0);
+    expect(panelInset).toBeLessThanOrEqual(12);
     const empty = report.getByText('该日期暂无任务记录', { exact: true }).locator('..');
     await empty.waitFor();
     expect(await report.getByRole('combobox', { name: '日报日期' }).isDisabled()).toBe(true);
