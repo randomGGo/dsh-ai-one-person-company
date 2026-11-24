@@ -68,6 +68,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           if (window.holdInitialOverview) {
             window.holdInitialOverview = false;
             await new Promise(resolve => { window.finishInitialOverview = resolve; });
+            if (window.lateInitialOverviewEmpty) return { ...common, cards: [], handoffs: [], overviewHandoffs: [], workspaceRevision: 'late-empty' };
           }
           if (window.emptyOverview) return { ...common, cards: [], handoffs: [], overviewHandoffs: [], workspaceRevision: 'fixture-overview' };
           return { ...common, handoffs: [], overviewHandoffs, workspaceRevision: 'fixture-overview' };
@@ -265,6 +266,48 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await taskList.getByText('合成交办').isVisible()).toBe(true);
       expect(await search.inputValue()).toBe('合成交办');
     } finally { await refreshPage.close(); }
+    const timeoutPage = await browser.newPage({ serviceWorkers: 'block' });
+    try {
+      await timeoutPage.route('**/*', route => route.abort());
+      await timeoutPage.setContent('<div id="root"></div>');
+      await timeoutPage.addScriptTag({ content: bundle });
+      await timeoutPage.clock.install({ time: new Date('2026-11-24T01:00:00Z') });
+      await timeoutPage.evaluate(() => {
+        window.holdInitialOverview = true;
+        window.lateInitialOverviewEmpty = true;
+        window.mount();
+      });
+      await timeoutPage.waitForFunction(() => typeof window.finishInitialOverview === 'function');
+      const bootRetry = timeoutPage.getByRole('button', { name: '重新读取工作台' });
+      await timeoutPage.getByRole('status').getByText('正在读取工作台…').waitFor();
+      await timeoutPage.clock.runFor(5000);
+      await bootRetry.focus();
+      await timeoutPage.clock.runFor(10_000);
+      await timeoutPage.getByRole('alert').getByText('读取工作台超时。请确认 DSH 已就绪，再重试。').waitFor({ timeout: 1000 });
+      expect(await bootRetry.evaluate((button) => document.activeElement === button)).toBe(true);
+      expect(await timeoutPage.getByRole('button', { name: '创建第一张业务卡片' }).count()).toBe(0);
+      expect(await timeoutPage.evaluate(() => window.reads.archive)).toBe(0);
+
+      await bootRetry.press('Enter');
+      await timeoutPage.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+      const openCard = timeoutPage.getByRole('button', { name: '合成业务卡', exact: true });
+      await openCard.press('Enter');
+      const sources = timeoutPage.locator('.card-archive-sources');
+      await sources.locator('summary').press('Enter');
+      await sources.getByRole('status').getByText('正在检查协作档案位置…').waitFor();
+      await timeoutPage.clock.runFor(15_000);
+      await sources.getByRole('alert').getByText('检查协作档案位置超时。请到协作档案设置重新读取。').waitFor({ timeout: 1000 });
+      await sources.getByRole('button', { name: '查看协作档案设置' }).waitFor();
+
+      await timeoutPage.evaluate(() => {
+        window.finishInitialOverview();
+        window['finish-first']('expired-binding');
+      });
+      await timeoutPage.clock.runFor(100);
+      expect(await openCard.count()).toBe(1);
+      expect(await sources.getByText('合成档案来源', { exact: true }).count()).toBe(0);
+      expect(await timeoutPage.evaluate(() => window.reads.sources)).toEqual([]);
+    } finally { await timeoutPage.close(); }
     await page.evaluate(() => { window.holdInitialOverview = true; window.mount(); });
 
     await page.getByText('正在读取工作台…', { exact: true }).waitFor();

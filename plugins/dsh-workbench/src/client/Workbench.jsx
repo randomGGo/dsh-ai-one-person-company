@@ -50,7 +50,7 @@ const HANDOFF_HISTORY_BATCH_SIZE = 50;
 const WORKSPACE_READ_SLOW_MS = 5000;
 const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
 const CARD_DETAIL_READ_TIMEOUT_MS = 15_000;
-const TASK_DETAIL_READ_TIMEOUT_MS = 15_000;
+const WORKSPACE_READ_TIMEOUT_MS = 15_000;
 const workbenchDateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -243,9 +243,9 @@ function readCardDetail(read, apply) {
   };
 }
 
-async function readTaskDetail(read, controller) {
+async function readWithDeadline(read, controller) {
   const { signal } = controller;
-  const timer = setTimeout(() => controller.abort(new Error('读取超过 15 秒')), TASK_DETAIL_READ_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(new DOMException('读取超过 15 秒', 'TimeoutError')), WORKSPACE_READ_TIMEOUT_MS);
   let abort;
   try {
     const interrupted = new Promise((_, reject) => {
@@ -286,7 +286,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const relatedHandoffs = workspace.detailCardId !== undefined ? todoHandoffs : workspace.handoffs;
   const useOverviewRead = !preview && typeof adapter.getWorkspaceOverview === 'function';
   const [workspaceBootPending, setWorkspaceBootPending] = useState(true);
-  const [workspaceBootError, setWorkspaceBootError] = useState('');
+  const [workspaceBootError, setWorkspaceBootError] = useState(null);
   const [workspaceBootSlow, setWorkspaceBootSlow] = useState(false);
   const [workspaceBootAttempt, setWorkspaceBootAttempt] = useState(0);
   const workspaceRetryOrigin = useRef(null);
@@ -621,10 +621,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       let status = 'loaded';
       try {
         if (!next.projectPilotCapability && typeof adapter.getArchiveLocation === 'function') {
-          bindingId = (await adapter.getArchiveLocation())?.bindingId ?? null;
+          bindingId = (await readWithDeadline(() => adapter.getArchiveLocation(), new AbortController()))?.bindingId ?? null;
         }
-      } catch {
-        status = 'failed';
+      } catch (reason) {
+        status = reason?.name === 'TimeoutError' ? 'timeout' : 'failed';
       }
       const current = deferArchiveWhile ? deferArchiveWhile() : isCurrent();
       if (current && archiveSequence === archiveBindingSequence.current) setArchiveBindingRead({ adapter, status });
@@ -650,21 +650,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const epoch = writeEpochRef.current;
     const isCurrent = () => active && writeEpochRef.current === epoch;
     setWorkspaceBootPending(true);
-    setWorkspaceBootError('');
+    setWorkspaceBootError(null);
     setWorkspaceBootSlow(false);
     latestWorkspaceRead.current = null;
     setRefreshStatus(null);
     setManualRefresh(null);
     const slow = setTimeout(() => { if (isCurrent()) setWorkspaceBootSlow(true); }, WORKSPACE_READ_SLOW_MS);
     const read = () => useOverviewRead ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current) : adapter.getWorkspace();
-    reload(true, read, isCurrent, () => active)
+    reload(true, () => readWithDeadline(read, controller), isCurrent, () => active)
       .then((applied) => { if (applied && isCurrent()) latestWorkspaceRead.current = new Date(); })
-      .catch((reason) => { if (isCurrent()) setWorkspaceBootError(messageOf(reason) || '暂时无法连接工作台'); })
+      .catch((reason) => {
+        if (isCurrent()) setWorkspaceBootError({ message: messageOf(reason) || '暂时无法连接工作台', timedOut: reason?.name === 'TimeoutError' });
+      })
       .finally(() => { clearTimeout(slow); if (active) setWorkspaceBootPending(false); });
-    return () => { active = false; clearTimeout(slow); };
+    return () => { active = false; clearTimeout(slow); controller.abort(); };
   }, [adapter, useOverviewRead, workspaceBootAttempt]);
 
   useEffect(() => {
@@ -689,7 +692,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (detailCardId !== undefined && selectedHandoffId && !taskIds.includes(selectedHandoffId)) taskIds.push(selectedHandoffId);
     const read = () => readCatalog ? adapter.getOrganizationCatalog() : catalogOnlyOverview ? adapter.getWorkspaceOverview()
       : detailCardId === undefined ? adapter.getWorkspace() : readTaskHistory(detailCardId, taskIds);
-    readTaskDetail(read, controller).then((next) => {
+    readWithDeadline(read, controller).then((next) => {
       if (!active) return;
       if (!readCatalog && !catalogOnlyOverview && !hasWorkspaceHistory(next, detailCardId)) throw new Error('完整任务记录不可用。');
       const catalog = readCatalog ? next : next?.organizationCatalog;
@@ -842,7 +845,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && selectedArchiveSources.bindingId === archiveBindingId ? selectedArchiveSources : null;
   const archiveBindingStatus = archiveBindingRead?.adapter === adapter ? archiveBindingRead.status : 'loading';
   const archiveSourceStatus = archiveBindingId ? archiveSourceRead?.status ?? 'loading'
-    : { loading: 'checking', failed: 'bindingFailed', loaded: 'unbound' }[archiveBindingStatus];
+    : { loading: 'checking', failed: 'bindingFailed', timeout: 'bindingTimeout', loaded: 'unbound' }[archiveBindingStatus];
   const archiveSources = archiveSourceRead?.items ?? [];
   useEffect(() => {
     if (!canReadArchiveSources || !archiveBindingId || !selectedId) { setSelectedArchiveSources(null); return; }
@@ -1739,7 +1742,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     let result;
     let readError;
     const found = await run(async () => {
-      result = await readTaskDetail(async (signal) => {
+      result = await readWithDeadline(async (signal) => {
         let detailWorkspace;
         let handoff;
         if (canUseTaskScope) {
@@ -2796,14 +2799,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
       </div>
     </header>
-    {workspaceBootPending && <div className="notice">
-      <span role="status">{workspaceBootSlow ? '工作台仍在从本机读取数据。' : '正在读取工作台…'}</span>
-      {workspaceBootSlow && <button type="button" className="button" onClick={retryWorkspaceBoot}>重新读取工作台</button>}
-    </div>}
-    {workspaceBootError && <div className="notice notice-error">
-      <p role="alert">读取工作台失败。请确认 DSH 已就绪，再重试。</p>
-      <button ref={workspaceRetryButton} type="button" className="button" onClick={retryWorkspaceBoot}>重新读取工作台</button>
-      <details><summary>查看读取错误</summary><p>{workspaceBootError}</p></details>
+    {(workspaceBootPending || workspaceBootError) && <div className={workspaceBootError ? 'notice notice-error' : 'notice'}>
+      {workspaceBootError
+        ? <p role="alert">{workspaceBootError.timedOut ? '读取工作台超时。' : '读取工作台失败。'}请确认 DSH 已就绪，再重试。</p>
+        : <span role="status">{workspaceBootSlow ? '工作台仍在从本机读取数据。' : '正在读取工作台…'}</span>}
+      {(workspaceBootSlow || workspaceBootError) && <button ref={workspaceRetryButton} type="button" className="button" onClick={retryWorkspaceBoot}>重新读取工作台</button>}
+      {workspaceBootError && !workspaceBootError.timedOut && <details><summary>查看读取错误</summary><p>{workspaceBootError.message}</p></details>}
     </div>}
     {activeTab === 'overview' && firstWorkspace && !editingCard && !selectedCard && <p className="notice workbench-first-use">
       {starterCardIds.size > 0 && <>工作台已预置 {starterCardIds.size} 张卡片。{' '}</>}
@@ -3125,11 +3126,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {canReadArchiveSources && <details className="card-detail-fold card-archive-sources" aria-label="档案来源">
             <summary>档案来源 <span className="muted">{archiveSourceStatus === 'unbound' ? '未绑定'
               : archiveSourceStatus === 'checking' ? '检查档案位置中' : archiveSourceStatus === 'loading' ? '读取中'
-                : archiveSourceStatus === 'loaded' ? `${archiveSources.length} 项` : '读取失败'}</span></summary>
+                : archiveSourceStatus === 'loaded' ? `${archiveSources.length} 项`
+                  : archiveSourceStatus === 'timeout' || archiveSourceStatus === 'bindingTimeout' ? '读取超时' : '读取失败'}</span></summary>
             {archiveSourceStatus === 'unbound' && <div className="button-row"><p>未绑定协作档案。</p><button className="button" type="button" disabled={busy} onClick={openAgentArchiveSettings}>查看协作档案设置</button></div>}
             {archiveSourceStatus === 'checking' && <p className="empty" role="status">正在检查协作档案位置…</p>}
-            {archiveSourceStatus === 'bindingFailed' && <>
-              <p className="empty" role="alert">无法检查协作档案位置。请到协作档案设置重新读取。</p>
+            {(archiveSourceStatus === 'bindingFailed' || archiveSourceStatus === 'bindingTimeout') && <>
+              <p className="empty" role="alert">{archiveSourceStatus === 'bindingTimeout' ? '检查协作档案位置超时。' : '无法检查协作档案位置。'}请到协作档案设置重新读取。</p>
               <button className="button" type="button" disabled={busy} onClick={openAgentArchiveSettings}>查看协作档案设置</button>
             </>}
             {archiveSourceStatus === 'loading' && <p className="empty" role="status">正在读取档案来源…</p>}
