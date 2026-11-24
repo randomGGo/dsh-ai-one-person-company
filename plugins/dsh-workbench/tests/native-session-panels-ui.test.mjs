@@ -207,11 +207,11 @@ it('keeps the workbench start button disabled until the current authorization ch
             const handoffs = window.useDirectCancelTask ? [{ ...directTask, execution: { status: 'queued_paused',
               queue: { state: 'queued_paused', pauseReason: '模型请求频率超限；需用户明确继续' } } }]
               : window.showBothTasks ? [task, directTask] : [task];
-            return { cards: [card], agents: [agent], handoffs, nativeTextAuthorizations: [grant],
+            return { cards: [card], agents: [agent], handoffs, nativeTextAuthorizations: window.noNativeGrant ? [] : [grant],
               nativeTextExecutionReadiness: { ready: true } };
           },
           async listCardLinks() { return { links: [] }; },
-          async getNativeTextAuthorization() { return authorization(); },
+          async getNativeTextAuthorization() { return window.noNativeGrant ? null : authorization(); },
           async executeHandoff(handoffId) {
             window.nativeStarts.push(handoffId);
             if (window.startBehavior === 'reject') throw new Error('manual-workflow-file-executor-workspace-required');
@@ -302,17 +302,29 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
     const results = page.getByRole('region', { name: '任务筛选结果' });
     await results.getByRole('button', { name: '查看任务：合成启动绑定任务', exact: true }).click();
-    await page.getByRole('region', { name: '当前任务进展' }).getByText('查看启动条件和授权', { exact: false }).waitFor();
+    const progress = page.getByRole('region', { name: '当前任务进展' });
+    const authSummary = page.locator('.native-text-authorization-panel > summary');
     const start = page.getByRole('button', { name: '启动受控 DSH 任务' });
     const refresh = page.getByRole('button', { name: '刷新工作台' });
+    await page.evaluate(() => { window.noNativeGrant = true; });
+    await refresh.click();
+    await progress.getByRole('button', { name: '查看执行授权' }).press('Enter', { timeout: 1500 });
+    await authSummary.filter({ hasText: '未授权' }).waitFor();
+    expect(await authSummary.evaluate(el => el.parentElement.open && document.activeElement === el)).toBe(true);
+    expect(await start.count()).toBe(0);
+    expect(await progress.getByText('查看启动条件和授权', { exact: true }).count()).toBe(0);
+    await page.evaluate(() => { window.noNativeGrant = false; });
+    await refresh.click();
+    await progress.getByRole('button', { name: '核对会话与权限' }).press('Enter', { timeout: 1500 });
+    const sessionHeading = page.getByRole('heading', { name: '本任务使用哪个受管 Session' });
+    expect(await sessionHeading.evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await page.evaluate(() => [window.nativeStarts, window.savedNativeChoices])).toEqual([[], []]);
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent === '启动受控 DSH 任务'));
-    const progress = page.getByRole('region', { name: '当前任务进展' });
     await page.evaluate(() => { window.expiredStartGrant = true; });
     await refresh.click();
     await progress.getByText('执行授权已过期。', { exact: true }).waitFor();
     expect(await start.count()).toBe(0);
     await progress.getByRole('button', { name: '查看执行授权' }).press('Enter');
-    const authSummary = page.locator('.native-text-authorization-panel > summary');
     expect(await authSummary.evaluate(el => el.parentElement.open && document.activeElement === el)).toBe(true);
     await page.evaluate(() => { window.expiredStartGrant = false; });
     await refresh.click();

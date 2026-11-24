@@ -29,6 +29,12 @@ export function managedSessionChoiceBinding(handoff, authorization) {
   return JSON.stringify([handoff?.id, handoff?.execution?.status, authorization?.authorizationId, authorization?.status]);
 }
 
+export function supportsManagedSessionChoice(adapter) {
+  return ['listManagedSessionReuseCandidates','previewManagedSessionReuse','issueManagedSessionHistoryGrant',
+    'chooseManagedSessionForHandoff','getManagedSessionReuseChoice','revokeManagedSessionHistoryGrant']
+    .every((name) => typeof adapter?.[name] === 'function');
+}
+
 export function ManagedSessionChoicePanel(props) {
   return <ManagedSessionChoice key={managedSessionChoiceBinding(props.handoff, props.authorization)} {...props} />;
 }
@@ -59,9 +65,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
   const bindingAttempt = useRef(null);
   const choiceUpdated = useRef(onChoiceUpdated);
   choiceUpdated.current = onChoiceUpdated;
-  const supported = ['listManagedSessionReuseCandidates','previewManagedSessionReuse','issueManagedSessionHistoryGrant',
-    'chooseManagedSessionForHandoff','getManagedSessionReuseChoice','revokeManagedSessionHistoryGrant']
-    .every((name) => typeof adapter?.[name] === 'function');
+  const supported = supportsManagedSessionChoice(adapter);
   async function readCandidates() {
     const scope = refreshScope.current;
     if (!scope || scope.adapter !== adapter) return;
@@ -238,8 +242,8 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
       {message && <p role="status">{message}</p>}
     </details>;
   }
-  return <section className="managed-session-choice execution-isolation-note" aria-label="受管会话选择">
-    <h3>本任务使用哪个受管 Session</h3>
+  return <section id={`task-diagnostic-session-${handoff.id}`} className="managed-session-choice execution-isolation-note" aria-label="受管会话选择">
+    <h3 tabIndex={-1}>本任务使用哪个受管 Session</h3>
     {manualFileSession ? <p>{manualFileSession.role === 'reviewer'
       ? '独立复核须在原执行任务的同一工作区新建 Session，并选择「仅可查看」。'
       : '此分步有必交文件。请先取得文件工具授权，再在目标工作区新建 Session，并选择「工作区内修改」。'}</p>

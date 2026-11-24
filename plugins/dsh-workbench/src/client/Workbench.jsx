@@ -17,7 +17,7 @@ import { GraphCanvas } from './GraphCanvas.jsx';
 import { overviewDesktopLayout } from './overview-desktop-layout.mjs';
 import { todoSplitLayout } from './todo-split-layout.mjs';
 import { AiWorkspacePage, AgentSettingsPage, DailyReport, ExecutionPermissionPanel, HandoffReviewPanel, OsActionProposalPanel, OverviewCardList, ProjectOverview, TaskReadScopePanel, TodoPage, TopicExplorationPanel } from './WorkspacePages.jsx';
-import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSessionChoiceBinding } from './NativeSessionPanels.jsx';
+import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSessionChoiceBinding, supportsManagedSessionChoice } from './NativeSessionPanels.jsx';
 import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
 import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
@@ -2999,9 +2999,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const confirmOriginalSession = originalSessionKnown && !preview && adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function';
   const cancelPausedTask = selectedTaskPaused && isUnstartedHandoffExecution(selectedTask)
     && !preview && typeof adapter.cancelQueuedHandoff === 'function';
-  const checkAuthorization = selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !osActionProposalFor(selectedTask)
-    && !selectedTask?.snapshot?.temporaryAssignment && typeof adapter.getNativeTextAuthorization === 'function'
-    && (selectedQuestion || ['expired', 'revoked', 'exhausted'].includes(nativeTextAuthorizationStatus(selectedAuthorization)));
+  const nativeStartup = selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !osActionProposalFor(selectedTask)
+    && !selectedTask.snapshot?.temporaryAssignment && !isProjectPilotHandoff(selectedTask)
+    && isUnstartedHandoffExecution(selectedTask) && typeof adapter.getNativeTextAuthorization === 'function';
+  const selectedAuthorizationActive = nativeTextAuthorizationStatus(selectedAuthorization) === 'active';
+  const checkAuthorization = nativeStartup && (selectedQuestion || !selectedAuthorizationActive);
+  const checkSession = nativeStartup && !selectedQuestion && selectedAuthorizationActive && supportsManagedSessionChoice(adapter);
   const selectedTaskHandler = selectedTaskActivity?.responsible;
   const selectedTaskReviewPending = Boolean(selectedTaskReview && ['pending_review', 'pending_user'].includes(selectedTaskReview.status));
   const selectedTaskReviewSummary = selectedWorkflow?.completedDelivery && selectedTaskActivity?.acceptanceLabel
@@ -3012,6 +3015,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         ? '旧验收不适用于当前成果' : '尚未记录验收'
       : null;
   const selectedTaskNext = selectedQuestion && checkAuthorization ? '先查看本次问答范围，再决定是否授权并回答。'
+    : checkSession ? (workspace.nativeTextExecutionReadiness?.ready === true
+      ? '执行授权有效。启动前请核对会话和权限。' : '执行授权有效，执行环境尚未就绪。')
     : selectedTaskFailure && ['执行失败', '中断，结果待核对'].includes(selectedTaskActivity?.label) ? selectedTaskFailure.nextAction
       : selectedTaskActivity?.next ?? (selectedTaskResult ? '查看本次保存的成果' : null);
   const currentTaskHistory = todoTaskHeading
@@ -3033,7 +3038,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!region) return false;
     const summary = region.querySelector(':scope > summary');
     if (summary) region.open = true;
-    const heading = region.querySelector(':scope > .task-evidence-heading > h3');
+    const heading = region.querySelector(':scope > h3, :scope > .task-evidence-heading > h3');
     if (!summary && !heading && !region.hasAttribute('tabindex')) region.tabIndex = -1;
     revealTaskControl(summary ?? heading ?? region, detailRef.current, 'start');
     return true;
@@ -3407,7 +3412,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTask.snapshot?.agent?.name && <p>{selectedQuestion ? '回答人' : selectedTask.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}
               {' · '}{selectedTask.snapshot.agent.name}{!selectedQuestion && selectedTask.snapshot.agent.projectName ? ` · ${selectedTask.snapshot.agent.projectName}` : ''}
             </p>}
-            {!selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskNext && <p>{selectedTaskNext}</p>}
+            {!selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskNext
+              && !(checkAuthorization && selectedTaskNext === '查看启动条件和授权') && <p>{selectedTaskNext}</p>}
             {selectedTaskPaused && <p>{cancelPausedTask ? '当前可查看暂停记录，或取消未启动任务。' : '当前只能查看暂停记录。'}</p>}
             {selectedTaskPaused && <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看暂停记录</button>}
             {cancelPausedTask && <button className="button" type="button" disabled={busy} onClick={() => cancelQueuedHandoff(selectedTask)}>取消未启动任务</button>}
@@ -3419,6 +3425,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </>)}
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={() => focusTaskSection('failure')}>查看故障记录</button>}
             {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : '查看执行授权'}</button>}
+            {checkSession && <button className="button" type="button" onClick={() => focusTaskSection('session')}>核对会话与权限</button>}
             {selectedTaskReviewPending && !selectedQuestion && <button className="button" type="button" onClick={() => focusTaskSection('review')}>查看验收请求</button>}
             {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>查看成果</button>}
             {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : canSetDeliveryPlan ? '设置交付与验收' : '查看交付与验收'}</button>}
