@@ -112,6 +112,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const reading = !currentRead || currentRead.status === 'loading';
   const readReady = currentRead?.status === 'ready';
   const [projectName, setProjectName] = useState('');
+  const [recordProjectOverride, setRecordProjectOverride] = useState('');
   const [cardId, setCardId] = useState('');
   const [allowArchiveExcerpts, setAllowArchiveExcerpts] = useState(false);
   const [expiresAt, setExpiresAt] = useState('');
@@ -138,6 +139,13 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const projectCards = useMemo(() => (Array.isArray(cards) ? cards : [])
     .filter((card) => card?.projectName === projectName && typeof card.id === 'string'), [cards, projectName]);
   const scopedGrants = state.grants.filter((grant) => grant.projectName === projectName);
+  const recordProject = recordProjectOverride || projectName;
+  const recordProjectNames = [...new Set([
+    ...projectNames, ...state.grants.map(grant => grant.projectName),
+    ...state.occurrences.map(occurrence => occurrence.projectName), recordProject,
+  ].filter(name => typeof name === 'string' && name.trim()))].sort();
+  const recordGrants = recordProject ? state.grants.filter(grant => grant.projectName === recordProject) : [];
+  const recordOccurrences = recordProject ? state.occurrences.filter(occurrence => occurrence.projectName === recordProject) : [];
   const selectedCard = projectCards.find((card) => card.id === cardId);
   const validGrantInput = selectedCard && expiresAt !== '' && Number.isFinite(Date.parse(expiresAt)) && Date.parse(expiresAt) > Date.now()
     && maxPatrols !== '' && toPositiveInteger(maxPatrols) !== null && maxDispatches !== ''
@@ -346,12 +354,22 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       </details>
     </section>}
 
-    <section className="ceo-patrol-card"><h4>授权与任务记录</h4>
+    <section className="ceo-patrol-card" aria-label="授权与任务记录">
+      <div className="ceo-patrol-records-heading">
+        <h4>授权与任务记录</h4>
+        <label>记录项目<select value={recordProjectOverride} disabled={!recordProjectNames.length}
+          onChange={(event) => setRecordProjectOverride(event.target.value)}>
+          <option value="">{projectName ? `跟随表单 · ${projectName}` : '选择项目'}</option>
+          {recordProjectNames.map(name => <option key={name} value={name}>{name}</option>)}
+        </select></label>
+      </div>
       <p>若结果为阻止或未知，请由 Owner 人工核对来源和实际状态；本面板不会自动恢复、重试或关闭任务。</p>
-      {!projectName && <p>选择项目后查看授权与任务记录。</p>}
-      {projectName && readReady && scopedGrants.length === 0 && <p>此项目暂无授权。</p>}
-      {scopedGrants.map((grant) => <article className="ceo-patrol-record" key={grant.grantId}>
-        <b>{grantLabel(grant)}</b> · 到期 {new Date(grant.expiresAt).toLocaleString()}
+      {readReady && !recordProjectNames.length && <p>暂无可查阅的项目。</p>}
+      {recordProject && (recordGrants.length > 0 || recordOccurrences.length > 0
+        ? <p role="status">{!readReady && '上次读取 · '}{recordGrants.length} 项授权 · {recordOccurrences.length} 条任务记录</p>
+        : readReady && <p role="status">此项目暂无授权或任务记录。</p>)}
+      {recordGrants.map((grant) => <article className="ceo-patrol-record" key={grant.grantId}>
+        <div className="ceo-patrol-record-meta"><b>{grantLabel(grant)}</b><span>到期 {new Date(grant.expiresAt).toLocaleString()}</span></div>
         <p>巡查 {grant.patrols}/{grant.maxPatrols} · 派发 {grant.dispatches}/{grant.maxDispatches} · 模型请求 {grant.modelRequests}/{grant.maxModelRequests}</p>
         <details><summary>授权详情</summary><p>项目 {grant.projectName} · 卡片 {grant.cardId} · Agent {grant.agentId}</p>
           <p>模型 {grant.provider}/{grant.model} · 正文读取 {grant.dataScope?.allowArchiveExcerpts ? '允许受限范围' : '关闭'}</p>
@@ -359,8 +377,11 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         {ceoPatrolGrantCanBeRevoked(grant) && <button type="button" className="button" disabled={working}
           onClick={() => void revoke(grant)}>撤回授权</button>}
       </article>)}
-      {state.occurrences.filter((occurrence) => occurrence.projectName === projectName).map((occurrence) => <article className="ceo-patrol-record" key={occurrence.occurrenceId}>
-        <b>{occurrenceLabel(occurrence.status)}</b> · {occurrence.triggerSource === 'plugin-lifecycle' ? '插件生命周期' : 'DSH Schedule'} · <LocalDateTime value={occurrence.scheduledAt} />
+      {recordOccurrences.map((occurrence) => <article className="ceo-patrol-record" key={occurrence.occurrenceId}>
+        <div className="ceo-patrol-record-meta">
+          <b>{occurrenceLabel(occurrence.status)}</b><span>{occurrence.triggerSource === 'plugin-lifecycle' ? '插件生命周期' : 'DSH Schedule'}</span>
+          <span><LocalDateTime value={occurrence.scheduledAt} /></span>
+        </div>
         {ceoOccurrenceNeedsOwnerReview(occurrence)
           && <p role="alert">需由 Owner 人工核对来源与实际结果。此处不会自动恢复、重试或关闭任务。</p>}
         <details><summary>任务记录详情</summary><p>来源 {occurrence.triggerSource === 'plugin-lifecycle' ? '插件生命周期' : 'DSH Schedule'} · 巡查 {occurrence.occurrenceId} · 授权 {occurrence.grantId}</p>

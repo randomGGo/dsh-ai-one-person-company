@@ -76,6 +76,10 @@
 .workbench .ceo-controlled-patrol.wb-ui-surface h5 { margin: 0; color: #c4e9e4; font-size: 13px; }
 .workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-card { gap: 10px; padding: 16px; border-radius: 10px; background: linear-gradient(145deg, #14232f, #101b26); }
 .workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-card > p { margin: 0; color: var(--ui-muted); font-size: 12px; line-height: 1.55; }
+.ceo-patrol-records-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.ceo-patrol-records-heading > label { display: grid; gap: 4px; min-inline-size: 0; flex: 0 1 18rem; }
+.ceo-patrol-record-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.ceo-patrol-record-meta > span { color: var(--ui-muted, #b5c5d1); }
 .workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-preview,
 .workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-binding,
 .workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-record { display: grid; gap: 8px; padding: 12px; border-radius: 8px; background: #0f1c27; }
