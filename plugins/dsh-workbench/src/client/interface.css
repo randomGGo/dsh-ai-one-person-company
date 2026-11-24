@@ -1034,6 +1034,7 @@
   scroll-margin-block-start: var(--wb-space-component);
 }
 .workbench .goal-workflow > .workflow-plan-step {
+  --wb-control-width: 100%;
   display: grid;
   gap: 6px;
   min-inline-size: 0;
