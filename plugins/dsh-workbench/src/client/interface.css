@@ -871,7 +871,9 @@
 }
 @media (forced-colors: active) {
   .workbench.command-workbench .workbench-command-header .workbench-tab.is-active,
-  .workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter.is-current {
+  .workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter.is-current,
+  .workbench.command-workbench .overview-command-header .overview-view-switch.wb-ui-surface > button.is-active,
+  .workbench.command-workbench .desktop-settings.wb-ui-surface .ai-workspace-section.is-current {
     border-block-end: 3px solid Highlight;
   }
   .workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row[aria-current="true"] {

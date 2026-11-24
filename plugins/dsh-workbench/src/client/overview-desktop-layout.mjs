@@ -46,7 +46,7 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-header .overview-view-switch.wb-ui-surface button.is-active {
   color: var(--overview-copy);
   background: var(--wb-active-surface, #283a34);
-  border-color: transparent;
+  border-color: var(--wb-selection-line, #7da897);
 }
 .workbench .overview-command-header .overview-view-switch.wb-ui-surface button:hover:not(:disabled) { color: var(--overview-copy); }
 .workbench .overview-command-deck > .overview-view:not([hidden]) {

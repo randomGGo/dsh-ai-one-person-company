@@ -63,6 +63,15 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await camera.waitFor();
     expect(await tabs.getByRole('button').count()).toBe(3);
     expect(await camera.getByRole('button').count()).toBe(5);
+    const currentView = tabs.getByRole('button', { pressed: true });
+    expect(await currentView.evaluate(el => getComputedStyle(el).borderBlockEndColor)).toBe('rgb(125, 168, 151)');
+    await page.emulateMedia({ forcedColors: 'active' });
+    await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    expect(await currentView.textContent()).toBe('卡片列表');
+    expect(await tabs.getByRole('button').evaluateAll(buttons => buttons.map(el => getComputedStyle(el).borderBlockEndWidth)))
+      .toEqual(['1px', '3px', '1px']);
+    await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    await page.emulateMedia({ forcedColors: 'none' });
     for (const width of [900, 1366, 2560]) {
       await page.setViewportSize({ width, height: 768 });
       const stage = await page.locator('.graph-stage').boundingBox();

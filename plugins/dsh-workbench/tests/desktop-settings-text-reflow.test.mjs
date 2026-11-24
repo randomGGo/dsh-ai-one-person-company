@@ -53,6 +53,12 @@ it('keeps desktop settings labels, a long archive path and release controls usab
         const tabs = page.getByRole('navigation', { name: '工作台设置页面' });
         const archivePath = rail.getByText(/^默认文档位置：C:\/SyntheticArchive\//u);
         await archivePath.waitFor();
+        await page.emulateMedia({ forcedColors: 'active' });
+        await tabs.getByRole('button', { name: /^版本与更新/u }).press('Enter');
+        expect(await tabs.getByRole('button').evaluateAll(buttons => buttons.map(el => getComputedStyle(el).borderBlockEndWidth)))
+          .toEqual(['2px', '2px', '2px', '3px']);
+        await tabs.getByRole('button', { name: /^协作档案/u }).press('Enter');
+        await page.emulateMedia({ forcedColors: 'none' });
         await scaleText(page);
         expect(await tabs.locator('button').evaluateAll(buttons => buttons.every(button =>
           [...button.children].every(child => parseFloat(getComputedStyle(child).lineHeight) >= parseFloat(getComputedStyle(child).fontSize))
