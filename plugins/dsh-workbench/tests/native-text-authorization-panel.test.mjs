@@ -13,11 +13,12 @@ describe('Native text authorization panel', () => {
     formatDate: () => 'synthetic date',
   }));
 
-  it('lets Owner revoke active and exhausted grants but not expired or revoked grants', () => {
-    expect(render('active')).toContain('撤回授权');
-    expect(render('exhausted')).toContain('撤回授权');
-    expect(render('expired')).not.toContain('撤回授权');
-    expect(render('revoked')).not.toContain('撤回授权');
+  it('waits for Host readback before offering revocation even with a cached grant', () => {
+    for (const status of ['active', 'exhausted', 'expired', 'revoked']) {
+      const markup = render(status);
+      expect(markup).toContain('正在读取授权状态');
+      expect(markup).not.toContain('撤回授权');
+    }
   });
 
   it('offers an explicit answer CTA only for a pending direct query, not for its interrupted continuation', () => {

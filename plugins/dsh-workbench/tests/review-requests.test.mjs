@@ -93,7 +93,7 @@ describe('workbench review request UI and preview contract', () => {
       cards: workspace.cards, handoffs: workspace.handoffs, reviewRequests: [pendingReview, pendingUser], busy: false,
       onViewHandoff() {}, executionStatus: (status) => status, formatDate: dateLabel,
     }));
-    expect(pageMarkup).toContain('1 条待用户决策');
+    expect(pageMarkup.match(/<summary>(.*?)<\/summary>/s)?.[1]).toContain('待决策 1');
     expect(pageMarkup).not.toContain('daily-review-queues');
     expect(pageMarkup).not.toContain('待独立复核');
   });

@@ -425,6 +425,10 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   };
   const revoke = async () => {
     if (!authorization?.authorizationId) return;
+    if (!['active', 'exhausted'].includes(nativeTextAuthorizationStatus(authorization))) {
+      setError('当前授权已失效，请核对授权状态。');
+      return;
+    }
     setWorking(true); setError('');
     try {
       const receipt = await adapter.revokeNativeTextAuthorization({ handoffId: handoff.id, authorizationId: authorization.authorizationId });
@@ -448,13 +452,18 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   };
   const answerWithCurrentAuthorization = async () => {
     if (answerAttempted || typeof onIssuedAndAnswer !== 'function') return;
+    if (nativeTextAuthorizationStatus(authorization) !== 'active') {
+      setError('当前授权已失效，请查看本次授权范围。');
+      return;
+    }
     setAnswerAttempted(true);
     await onIssuedAndAnswer();
   };
+  const currentStatus = nativeTextAuthorizationStatus(authorization);
   const eligible = allowNewAuthorization && (continuation
     ? handoff.execution?.status === 'interrupted' && !handoff.execution?.result
     : handoff.execution?.status === 'pending' && !handoff.snapshot?.temporaryAssignment
-      && !(directQuery && handoff.snapshot?.queryThread?.turnNumber > 1 && authorization?.status === 'active'));
+      && !(directQuery && handoff.snapshot?.queryThread?.turnNumber > 1 && currentStatus === 'active'));
   const controlledContinuation = Boolean(continuation && preview?.controlledContinuation);
   const durationValue = Number(controlledContinuation ? minutes : hours);
   const requestedExpiresAt = Date.now() + durationValue * (controlledContinuation ? 60_000 : 60 * 60 * 1000);
@@ -468,7 +477,6 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     && Number.isSafeInteger(authorization.maxModelRequests) && authorization.maxModelRequests >= authorization.modelRequests;
   const modelRouteKnown = Boolean(authorization?.provider && authorization?.model);
   const expiryKnown = Number.isSafeInteger(authorization?.expiresAt);
-  const currentStatus = nativeTextAuthorizationStatus(authorization);
   const availableRequests = !countedRequests ? null : currentStatus === 'active' && expiryKnown
     ? authorization.maxModelRequests - authorization.modelRequests
     : ['expired', 'revoked', 'exhausted'].includes(currentStatus) ? 0 : null;
@@ -502,7 +510,7 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
         : <p>冻结模型路由尚未读取。</p>}
       <p>模型请求额度 · {countedRequests ? `已用 ${authorization.modelRequests}/${authorization.maxModelRequests}` : '已用与上限待核对'} · 当前可用 {authorizationReady ? availableRequests ?? '未知' : '待核对'} 次</p>
     </>}
-    {authorizationReady && ['active', 'exhausted'].includes(authorization?.status) && <button className="button" type="button" disabled={controlsBlocked} onClick={() => { void revoke(); }}>撤回授权</button>}
+    {authorizationReady && ['active', 'exhausted'].includes(currentStatus) && <button className="button" type="button" disabled={controlsBlocked} onClick={() => { void revoke(); }}>撤回授权</button>}
     {eligible && <>
       <button className="button" type="button" disabled={busy || working || !authorizationReady}
         aria-disabled={previewRead === 'loading' || undefined} onClick={loadPreview}>
@@ -587,7 +595,7 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
         <button className="button button-primary" type="button" disabled={controlsBlocked || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={() => { void issue(); }}>{directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
       </div>}
     </>}
-    {directQuery && handoff.execution?.status === 'pending' && authorization?.status === 'active' && typeof onIssuedAndAnswer === 'function'
+    {directQuery && handoff.execution?.status === 'pending' && currentStatus === 'active' && typeof onIssuedAndAnswer === 'function'
       && <button className="button button-primary" type="button" disabled={controlsBlocked || !canIssueAndAnswer || !modelRouteKnown || answerAttempted} onClick={() => { void answerWithCurrentAuthorization(); }}>{answerAttempted ? '回答请求已提交；请先刷新状态' : '使用此授权回答'}</button>}
     {error && previewRead !== 'failed' && <p className="notice notice-error" role="alert">授权操作失败：{error}</p>}
   </details>;

@@ -197,10 +197,13 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
           },
         };
         const root = createRoot(document.getElementById('root'));
-        function mount(mode) {
+        function mount(mode, status = 'active', expiresAt = activeGrant.expiresAt, followup = false) {
           window.revocationMode = mode;
-          returnedGrant = mode ? activeGrant : undefined;
-          root.render(<NativeTextAuthorizationPanel key={mode ?? 'reads'} adapter={adapter} handoff={handoff}
+          returnedGrant = mode ? { ...activeGrant, status, expiresAt } : undefined;
+          const currentHandoff = followup ? { ...handoff,
+            snapshot: { purpose: 'query', queryThread: { threadId: 'synthetic-thread', turnNumber: 2 } } } : handoff;
+          root.render(<NativeTextAuthorizationPanel key={mode ?? 'reads'} adapter={adapter} handoff={currentHandoff}
+            onIssuedAndAnswer={followup ? () => { ++window.authorizationWrites; } : null}
             formatDate={value => new Date(value).toLocaleString()}
             onUpdated={value => window.authorizationUpdates.push(value?.status)} />);
         }
@@ -271,6 +274,34 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
     await summary.filter({ hasText: '已撤回' }).waitFor();
     expect(await page.evaluate(() => [window.grantReads, window.authorizationWrites, window.authorizationUpdates]))
       .toEqual([6, 2, ['revoked', 'revoked']]);
+    const revoke = page.getByRole('button', { name: '撤回授权', exact: true });
+    for (const [status, label, canRevoke] of [
+      ['exhausted', '请求次数已用完', true],
+      ['expired', '已过期', false],
+      ['revoked', '已撤回', false],
+    ]) {
+      await page.evaluate(value => window.mountRevocation(value, value), status);
+      await summary.filter({ hasText: label }).waitFor();
+      await summary.press('Enter');
+      expect(await revoke.count()).toBe(Number(canRevoke));
+    }
+    await page.evaluate(() => window.mountRevocation('expired-in-transit', 'active', 1, true));
+    await summary.filter({ hasText: '已过期' }).waitFor();
+    await summary.press('Enter');
+    expect(await revoke.count()).toBe(0);
+    const renew = page.getByRole('button', { name: '查看本次授权范围', exact: true });
+    expect(await renew.isEnabled()).toBe(true);
+    expect(await page.getByRole('button', { name: '使用此授权回答', exact: true }).count()).toBe(0);
+    await page.evaluate(() => window.mountRevocation('expires-after-read', 'active', Date.now() + 1000, true));
+    await summary.filter({ hasText: '已授权' }).waitFor();
+    await summary.press('Enter');
+    const answer = page.getByRole('button', { name: '使用此授权回答', exact: true });
+    await answer.waitFor();
+    await page.clock.fastForward(1500);
+    await answer.press('Enter');
+    await page.getByRole('alert').filter({ hasText: '当前授权已失效' }).waitFor();
+    expect(await renew.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.authorizationWrites)).toBe(2);
   } finally {
     await browser.close();
   }
