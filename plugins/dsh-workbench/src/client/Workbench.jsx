@@ -415,6 +415,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [executionPreflights, setExecutionPreflights] = useState({});
   const [managedSessionChoices, setManagedSessionChoices] = useState({});
   const [unconfirmedNativeStarts, setUnconfirmedNativeStarts] = useState(() => new Set());
+  const [nativeStartFeedback, setNativeStartFeedback] = useState(null);
   const [queueCancellation, setQueueCancellation] = useState(() => new Map());
   const requestId = useRef(null);
   const queryFollowupRequest = useRef(null);
@@ -2472,15 +2473,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const readQueueTask = async (source) => {
     try {
-      const latest = typeof adapter.getHandoff === 'function' ? await adapter.getHandoff(source.id)
-        : (await readCurrentTaskWorkspace(source.id)).handoffs.find(task => task.id === source.id);
+      const latest = await readWithDeadline(async () => typeof adapter.getHandoff === 'function' ? adapter.getHandoff(source.id)
+        : (await readCurrentTaskWorkspace(source.id)).handoffs.find(task => task.id === source.id));
       return matchesQueueTask(source, latest) ? latest : null;
     } catch { return null; }
   };
 
-  const applyQueueTask = (handoff, confirmedPendingStart = false) => {
+  const applyQueueTask = (handoff) => {
     setWorkspace(old => ({ ...old, handoffs: old.handoffs.map(item => matchesQueueTask(item, handoff) ? handoff : item) }));
-    if (handoff.execution.status === 'pending' && !confirmedPendingStart) return;
+    if (handoff.execution.status === 'pending') return;
     setUnconfirmedNativeStarts(old => {
       if (!old.has(handoff.id)) return old;
       const next = new Set(old);
@@ -2490,10 +2491,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const applyNativeStartReadback = (handoff) => {
-    applyQueueTask(handoff, true);
-    setMessage(handoff.execution.status === 'pending' ? '已核对，当前任务记录仍待启动。'
-      : `已核对任务状态：${formatExecutionStatus(handoff.execution.status, handoff)}。`);
+    applyQueueTask(handoff);
+    setMessage(`已核对任务状态：${formatExecutionStatus(handoff.execution.status, handoff)}。`);
   };
+
+  const reportNativeStart = (source, message) => setNativeStartFeedback({ adapter, taskId: source.id, requestId: source.requestId, message });
+  const nativeStartMessage = (source) => nativeStartFeedback?.adapter === adapter && nativeStartFeedback?.taskId === source?.id
+    && nativeStartFeedback?.requestId === source?.requestId ? nativeStartFeedback?.message : null;
 
   const startNativeHandoff = (source) => {
     if (unconfirmedNativeStarts.has(source.id) || queueCancellation.get(source.id)?.adapter === adapter) return;
@@ -2502,28 +2506,43 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (nativeTextAuthorizationStatus(authorization) !== 'active') throw new Error('当前执行授权不可用，请核对并重新授权。');
       let response;
       let startError;
-      try { response = await adapter.executeHandoff(source.id); }
-      catch (error) { startError = error; }
-      if (matchesQueueTask(source, response) && response.execution.status !== 'pending') {
-        applyNativeStartReadback(response);
-        return;
-      }
-      const latest = await readQueueTask(source);
-      if (latest && latest.execution.status !== 'pending') {
-        applyNativeStartReadback(latest);
-      } else if (latest && NATIVE_START_PRECHECK_FAILURES.has(startError?.message)) {
-        throw startError;
-      } else {
-        setUnconfirmedNativeStarts(old => new Set(old).add(source.id));
-      }
+      reportNativeStart(source, '正在等待启动回执…');
+      try {
+        try { response = await readWithDeadline(() => adapter.executeHandoff(source.id)); }
+        catch (error) { startError = error; }
+        if (matchesQueueTask(source, response) && response.execution.status !== 'pending') {
+          applyNativeStartReadback(response);
+          return;
+        }
+        reportNativeStart(source, '正在读取当前任务的启动状态…');
+        const latest = await readQueueTask(source);
+        if (latest && latest.execution.status !== 'pending') {
+          applyNativeStartReadback(latest);
+        } else if (latest && NATIVE_START_PRECHECK_FAILURES.has(startError?.message)) {
+          throw startError;
+        } else {
+          setUnconfirmedNativeStarts(old => new Set(old).add(source.id));
+        }
+      } finally { setNativeStartFeedback(null); }
     });
   };
 
   const checkNativeHandoffStart = (source) => run(async () => {
+    reportNativeStart(source, '正在读取当前任务的启动状态…');
     const latest = await readQueueTask(source);
+    if (latest?.execution.status === 'pending') {
+      reportNativeStart(source, '当前任务仍显示待启动，原请求结果仍待确认。可在此继续核对。');
+      return;
+    }
+    setNativeStartFeedback(null);
     if (!latest) throw new Error('暂时无法核对当前任务的启动状态。');
     applyNativeStartReadback(latest);
   });
+
+  const nativeStartCheck = (source) => <>
+    <p role="status">{nativeStartMessage(source) ?? '启动结果待核对。请先读取当前任务状态。'}</p>
+    <button className="button" type="button" aria-disabled={busy} onClick={busy ? undefined : () => checkNativeHandoffStart(source)}>核对启动状态</button>
+  </>;
 
   const createQueryFollowup = (handoff, question) => run(async () => {
     if (typeof adapter.createQueryFollowup !== 'function') throw new Error('当前宿主不支持同一问答线程追问');
@@ -2589,7 +2608,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     let latest = direct ? response : null;
     if (!direct) {
       updateQueueCancellation(source, 'checking');
-      try { latest = await readWithDeadline(() => readQueueTask(source)); } catch {}
+      latest = await readQueueTask(source);
     }
     if (!latest) {
       updateQueueCancellation(source, 'unconfirmed');
@@ -3633,10 +3652,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </button>
         </div>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
-          {selectedTaskStartUnconfirmed ? <>
-            <p role="status">启动结果待核对。请先读取当前任务状态。</p>
-            <button className="button" type="button" disabled={busy} onClick={() => checkNativeHandoffStart(selectedTask)}>核对启动状态</button>
-          </> : <>
+          {selectedTaskStartUnconfirmed ? nativeStartCheck(selectedTask) : <>
             <p role="status"><b>{selectedTaskActivity?.label ?? selectedTaskStatus}</b>
               {selectedTaskHandler && <> · 下一步由 {selectedTaskHandler === 'Host' ? '系统' : selectedTaskHandler} 处理</>}
             </p>
@@ -4031,10 +4047,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
               {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
               {isTask && !workflowProgress && !startUnconfirmed && executionPhase === 'pending' && isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : nativeStatus === 'active' ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : nativeStatus === 'active' ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
-              {!hasFirstActions && !workflowProgress && startUnconfirmed && item.execution?.status === 'pending' && <div>
-                <p role="status">启动结果待核对。请先读取当前任务状态。</p>
-                <button className="button" disabled={busy} type="button" onClick={() => checkNativeHandoffStart(item)}>核对启动状态</button>
-              </div>}
+              {!hasFirstActions && !workflowProgress && startUnconfirmed && item.execution?.status === 'pending' && <div>{nativeStartCheck(item)}</div>}
+              {!startUnconfirmed && item.execution?.status === 'pending' && nativeStartMessage(item) && <p role="status">{nativeStartMessage(item)}</p>}
               {!workflowProgress && isTask && item.execution?.status === 'pending' && !preview && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item) && !osActionProposalFor(item)
                 && nativeStatus === 'active' && !queueCancellationStatus(item)
                 && <button className="button button-primary" disabled={busy || startUnconfirmed || !nativeAuthorization?.provider || !nativeAuthorization?.model
