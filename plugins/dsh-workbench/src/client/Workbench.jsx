@@ -1945,12 +1945,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             || !(archived || (recheckingArchive && saved.status === 'complete'))) {
             throw new Error('goal-workflow-archive-unconfirmed');
           }
+        } else if (planning) {
+          saved = await readWithDeadline(() => adapter.updateGoalWorkflow(input));
         } else if (!recheckingReview && !recheckingDispatch) {
           saved = await adapter.updateGoalWorkflow(input);
         }
       }
       catch (reason) {
-        if (planning) { planError = new Error(goalWorkflowPlanErrorMessage(reason)); return; }
+        if (planning) {
+          planError = goalWorkflowPlanError(reason);
+          return;
+        }
         if (input.action === 'accept-delivery' || archiving) {
           receiptError = reason || new Error(archiving ? 'goal-workflow-archive-unconfirmed' : 'goal-workflow-delivery-acceptance-unconfirmed');
           return;
@@ -2030,7 +2035,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       } else if (planning) {
         if (saved?.handoffId === input.handoffId && Array.isArray(saved.steps)) {
           setMessage('计划已保存，可以逐步安排派发。');
-          setGoalWorkflowRefreshNonce((value) => value + 1);
         }
       } else {
         setGoalWorkflowRefreshNonce((value) => value + 1);
@@ -3527,14 +3531,17 @@ function FullTaskGoal({ goal }) {
   </details>;
 }
 
-function goalWorkflowPlanErrorMessage(reason) {
+function goalWorkflowPlanError(reason) {
   const message = messageOf(reason);
-  if (message.includes('goal-workflow-already-planned')) return '当前任务已有计划，请使用「核对当前计划」读取';
-  if (message.includes('invalid-goal-workflow-acceptance-scenarios')) return '请为每条不同的验收标准填写输入、操作和预期结果。修改验收标准后，请重新核对对应场景。';
-  if (message.includes('duplicate-required-file-path')) return '必交文件路径不能重复。';
-  if (message.includes('invalid-required-files')) return '每步最多填写 20 个必交文件路径。';
-  if (message.includes('invalid-required-file-path')) return '必交文件须是当前工作区内的相对路径，长度不超过 240 个字符；请移除盘符、上级目录或系统不支持的路径片段。';
-  return message;
+  if (reason?.name === 'TimeoutError') return new Error('保存超过 15 秒仍未收到确认。');
+  if (message.includes('goal-workflow-already-planned')) return new Error('当前任务已有计划。');
+  const correction = [
+    ['invalid-goal-workflow-acceptance-scenarios', '请为每条不同的验收标准填写输入、操作和预期结果。修改验收标准后，请重新核对对应场景。'],
+    ['duplicate-required-file-path', '必交文件路径不能重复。'],
+    ['invalid-required-files', '每步最多填写 20 个必交文件路径。'],
+    ['invalid-required-file-path', '必交文件须是当前工作区内的相对路径，长度不超过 240 个字符。请移除盘符、上级目录或系统不支持的路径片段。'],
+  ].find(([code]) => message.includes(code));
+  return correction ? Object.assign(new Error(correction[1]), { code: 'plan-input-invalid' }) : new Error(message);
 }
 
 function TeamWorkflowDetails({ workflow, onOpenStaffingProposal }) {

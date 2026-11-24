@@ -17,6 +17,10 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       let storedPlan = null;
       async function savePlan(input) {
         planWrites.push(input);
+        if (window.rejectInvalidPlanOnce) {
+          window.rejectInvalidPlanOnce = false;
+          throw Object.assign(new Error('必交文件路径不能重复。'), { code: 'plan-input-invalid' });
+        }
         if (!window.storePlanBeforeError) throw new Error('合成保存失败');
         storedPlan = { handoffId: input.handoffId, status: 'active', steps: [] };
         throw new Error('合成保存回执失联');
@@ -31,6 +35,10 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       const adapter = {
         async getGoalWorkflow(id) {
           calls.push(['workflow', id]);
+          if (id === 'template-unavailable' && window.returnWrongPlanOnce) {
+            window.returnWrongPlanOnce = false;
+            return { handoffId: 'other-task', status: 'active', steps: [] };
+          }
           if (storedPlan?.handoffId === id) return storedPlan;
           if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
           if (id === 'deadline-plan' && !window.finishDeadlinePlan) return new Promise(resolve => {
@@ -150,12 +158,27 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.getByText('已达到 12 步上限。', { exact: true }).waitFor();
     const removeStep = page.getByRole('button', { name: '移除此步骤' });
     while (await removeStep.count()) await removeStep.last().press('Enter');
+    await page.evaluate(() => { window.rejectInvalidPlanOnce = true; });
+    await savePlan.press('Enter');
+    await page.getByRole('alert').filter({ hasText: '必交文件路径不能重复。' }).waitFor();
+    expect(await files.isEditable()).toBe(true);
+    expect(await page.getByRole('button', { name: '核对当前计划' }).count()).toBe(0);
     await savePlan.press('Enter');
     await page.getByRole('alert').filter({ hasText: '合成保存失败' }).waitFor();
     expect(await files.inputValue()).toBe('out/readme.md\nout/changes.md');
     const readPlan = page.getByRole('button', { name: '核对当前计划' });
+    await expect.poll(() => readPlan.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await savePlan.isDisabled()).toBe(true);
+    await page.evaluate(() => { window.returnWrongPlanOnce = true; });
     await readPlan.press('Enter');
-    await savePlan.waitFor();
+    await page.getByRole('alert').filter({ hasText: '当前计划读取失败' }).waitFor();
+    expect(await title.isDisabled()).toBe(true);
+    expect(await title.inputValue()).toBe('手工计划');
+    expect(await page.evaluate(() => window.planWrites.length)).toBe(2);
+    await readPlan.press('Enter');
+    await page.getByRole('status').filter({ hasText: '本次未读到已保存的计划' }).waitFor();
+    await expect.poll(() => savePlan.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await savePlan.isEnabled()).toBe(true);
     expect(await title.inputValue()).toBe('手工计划');
     expect(await acceptance.inputValue()).toHaveLength(489);
     await page.evaluate(() => { window.storePlanBeforeError = true; });
@@ -163,10 +186,11 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.getByRole('alert').filter({ hasText: '合成保存回执失联' }).waitFor();
     await readPlan.press('Enter');
     await page.getByText('状态：进行中', { exact: true }).waitFor();
+    await page.getByRole('status').filter({ hasText: '已打开当前任务的计划' }).waitFor();
     const writes = await page.evaluate(() => window.planWrites);
-    expect(writes).toHaveLength(2);
-    expect(writes.map(input => input.action)).toEqual(['plan', 'plan']);
-    expect(writes[1].steps[0].requiredFiles).toEqual(['out/readme.md', 'out/changes.md']);
+    expect(writes).toHaveLength(3);
+    expect(writes.map(input => input.action)).toEqual(['plan', 'plan', 'plan']);
+    expect(writes[2].steps[0].requiredFiles).toEqual(['out/readme.md', 'out/changes.md']);
 
     const workflowRegion = page.getByRole('region', { name: '目标工作流', exact: true });
     await page.evaluate(() => window.openWorkflow('slow-plan-1'));
