@@ -1945,7 +1945,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             || !(archived || (recheckingArchive && saved.status === 'complete'))) {
             throw new Error('goal-workflow-archive-unconfirmed');
           }
-        } else if (planning) {
+        } else if (planning || input.action === 'dispatch' || input.action === 'assign-review') {
           saved = await readWithDeadline(() => adapter.updateGoalWorkflow(input));
         } else if (!recheckingReview && !recheckingDispatch) {
           saved = await adapter.updateGoalWorkflow(input);
@@ -1963,12 +1963,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (dispatching) dispatchError = reason;
         else if (assigningReview) assignmentError = reason;
         else throw reason;
+        // Let the user decide when to read the original operation after a write timeout.
+        if (reason?.name === 'TimeoutError') return;
       }
       if (dispatching) {
         dispatch = matchingWorkflowDispatch(workflowDispatchStep(saved, input), input);
         if (!dispatch) {
           let latest;
-          try { latest = await adapter.getGoalWorkflow(input.handoffId); } catch {}
+          try { latest = await readWithDeadline(() => adapter.getGoalWorkflow(input.handoffId)); }
+          catch (reason) { if (reason?.name === 'TimeoutError') dispatchError = reason; }
           const current = workflowDispatchStep(latest, input);
           dispatch = matchingWorkflowDispatch(current, input);
           const stillDispatchable = current && current.attempt === input.attempt && ['planned', 'rework'].includes(current.status);
@@ -1980,7 +1983,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         assignment = matchingWorkflowReviewAssignment(saved, input);
         if (!assignment) {
           let latest;
-          try { latest = await adapter.getGoalWorkflow(input.handoffId); } catch {}
+          try { latest = await readWithDeadline(() => adapter.getGoalWorkflow(input.handoffId)); }
+          catch (reason) { if (reason?.name === 'TimeoutError') assignmentError = reason; }
           saved = latest?.handoffId === input.handoffId && Array.isArray(latest.steps) ? latest : null;
           assignment = matchingWorkflowReviewAssignment(saved, input);
           if (!assignment) return;
@@ -1990,7 +1994,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (dispatching || assigningReview) {
         try {
           const relatedTaskId = dispatch?.childHandoffId ?? assignment.handoffId;
-          const latest = await readCurrentTaskWorkspace(relatedTaskId);
+          const latest = await readWithDeadline(() => readCurrentTaskWorkspace(relatedTaskId));
           const relatedTask = latest.handoffs.find(item => item.id === relatedTaskId);
           const source = workspaceRef.current.handoffs.find(item => item.id === input.handoffId);
           if (!source || relatedTask?.agentId !== (dispatch ? input.agentId : input.reviewerAgentId)
@@ -2018,6 +2022,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (dispatchDetailUnavailable) setMessage('子任务派发已确认，任务详情暂不可用。');
         else if (dispatch) setMessage('已确认本轮子任务派发');
         else if (saved) setMessage('已读取当前步骤，请核对轮次和执行 Agent。');
+        else if (dispatchError?.name === 'TimeoutError') setError('派发结果暂未确认。请使用「核对派发状态」。');
         else setError(dispatchError ? `${messageOf(dispatchError)}。派发结果待核对，请使用「核对派发状态」。`
           : '派发结果待核对，请使用「核对派发状态」。');
       } else if (assigningReview) {

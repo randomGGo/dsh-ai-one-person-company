@@ -368,7 +368,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
         const hasTwoFiles = acceptanceScenario === 'two-file-acceptance';
         const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file'].includes(acceptanceScenario);
-        const child = { ...task, id: 'fixture-child', goal: '合成交付文件' };
+        const child = { ...task, id: 'fixture-child', goal: '合成交付文件', ...(dispatchScenario ? { execution: { status: 'pending' } } : {}) };
         const reviewer = { ...agent, id: 'fixture-reviewer', name: '合成复核者' };
         const reviewTask = { ...task, id: 'fixture-review-task', requestId: 'fixture-review-request', agentId: reviewer.id,
           goal: '本轮合成复核任务', execution: { status: 'pending' }, snapshot: { ...task.snapshot, agent: reviewer } };
@@ -418,6 +418,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
             getWorkspaceTaskHistory: async (cardId, ids) => {
               window.workspaceReads.details.push(cardId);
               if (reviewScenario || reworkScenario) window.reviewDetailReads.push(ids);
+              if (window.holdNextAssignmentDetail && ids.includes(reviewTask.id)) {
+                window.holdNextAssignmentDetail = false;
+                await new Promise(resolve => { window.finishHeldAssignmentDetail = resolve; });
+              }
               if (acceptanceScenario === 'review-detail' && ids.includes(reviewTask.id) && !window.allowReviewReadback) throw new Error('fixture review detail unavailable');
               if (acceptanceScenario === 'dispatch-detail' && ids.includes(child.id) && !window.allowDispatchReadback) throw new Error('fixture dispatch detail unavailable');
               return { ...common, detailCardId: cardId, detailHandoffIds: ids, overviewHandoffs,
@@ -521,6 +525,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
               tasks.push(child);
               const dispatched = { attempt: 3, assigneeId: agent.id, childHandoffId: child.id, status: 'dispatched' };
               savedWorkflow = { ...workflow, steps: [{ ...rework, ...dispatched, attempts: [first, second, dispatched] }] };
+              if (acceptanceScenario === 'dispatch-held') {
+                return new Promise(resolve => { window.finishHeldAssignment = () => resolve(savedWorkflow); });
+              }
               if (acceptanceScenario === 'dispatch-lost' || acceptanceScenario === 'dispatch-unavailable') throw new Error('fixture lost dispatch reply');
               return savedWorkflow;
             }
@@ -535,6 +542,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
               const reviewAssignment = { handoffId: reviewTask.id, reviewerAgentId: reviewer.id,
                 attempt: 3, reviewRound: 1, resultDigest: attempt.resultDigest, status: 'pending' };
               savedWorkflow = { ...workflow, steps: [{ ...submitted, reviewAssignment }] };
+              if (acceptanceScenario === 'review-held') {
+                return new Promise(resolve => { window.finishHeldAssignment = () => resolve(savedWorkflow); });
+              }
               if (acceptanceScenario === 'review-lost' || acceptanceScenario === 'review-unavailable') throw new Error('fixture lost reply after assignment');
               return { ...savedWorkflow, reviewHandoffId: reviewTask.id };
             }
@@ -1054,6 +1064,51 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       expect(await current.evaluate(() => window.dispatchWrites)).toEqual([{
         handoffId: 'fixture-task', action: 'dispatch', stepId: 'fixture-step', attempt: 2, agentId: 'fixture-agent',
       }]);
+      await current.close();
+    }
+    for (const scenario of ['dispatch-held', 'review-held']) {
+      const isReview = scenario === 'review-held';
+      const current = await openTodo(scenario, 720);
+      await current.getByLabel('其他状态').selectOption('recent');
+      await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
+        .getByRole('button', { name: /^查看任务：/ }).press('Enter');
+      const panel = current.getByRole('region', { name: '目标工作流' });
+      if (isReview) await panel.getByLabel('独立复核 Agent').selectOption('fixture-reviewer');
+      const submit = panel.getByRole('button', { name: isReview ? '创建独立复核任务' : '派发子任务', exact: true });
+      const check = panel.getByRole('button', { name: isReview ? '核对复核分配' : '核对派发状态', exact: true });
+      await current.clock.install();
+      await submit.press('Enter');
+      await expect.poll(() => current.evaluate(() => typeof window.finishHeldAssignment)).toBe('function');
+      await panel.getByRole('status').filter({ hasText: isReview ? '正在创建独立复核任务' : '正在派发子任务' }).waitFor();
+      await current.clock.fastForward(15_100);
+      await expectFocusInView(check);
+      expect(await submit.isDisabled()).toBe(true);
+      expect(await current.evaluate(() => window.fixture.reads)).toBe(1);
+      await current.evaluate(() => { window.holdNextWorkflowRead = true; });
+      await check.press('Enter');
+      await panel.getByRole('status').filter({ hasText: isReview ? '正在核对复核分配' : '正在核对派发状态' }).waitFor();
+      await expect.poll(() => current.evaluate(() => typeof window.finishHeldWorkflow)).toBe('function');
+      await current.clock.fastForward(15_100);
+      await expectFocusInView(check);
+      if (isReview) await current.evaluate(() => { window.holdNextAssignmentDetail = true; });
+      await check.press('Enter');
+      if (isReview) {
+        await expect.poll(() => current.evaluate(() => typeof window.finishHeldAssignmentDetail)).toBe('function');
+        await current.clock.fastForward(15_100);
+        const readDetails = panel.getByRole('button', { name: '读取复核任务详情', exact: true });
+        await expectFocusInView(readDetails);
+        await readDetails.press('Enter');
+      }
+      const view = panel.getByRole('button', { name: isReview ? '查看复核任务' : '查看已派发子任务', exact: true });
+      await expectFocusInView(view);
+      await current.evaluate(() => {
+        window.finishHeldAssignment();
+        window.finishHeldWorkflow();
+        window.finishHeldAssignmentDetail?.();
+      });
+      await view.press('Enter');
+      await current.getByRole('heading', { name: isReview ? '本轮合成复核任务' : '合成交付文件', exact: true }).waitFor();
+      expect(await current.evaluate(() => window.dispatchWrites.length + window.reviewWrites.length)).toBe(1);
       await current.close();
     }
     for (const scenario of ['rework-link-current', 'rework-link-mismatch', 'rework-link-legacy']) {
