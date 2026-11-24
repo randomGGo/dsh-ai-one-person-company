@@ -71,7 +71,11 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
     const priorChild = handoffs.find((item) => item.id === attempt.childHandoffId);
     return <Entry key={attempt.attempt ?? index} className="workflow-attempt-entry">
       {Number.isSafeInteger(attempt.attempt) && attempt.attempt > 0 ? `第 ${attempt.attempt} 次` : '尝试编号待核对'} · {statusText(attempt.status)}
-      {attempt.childHandoffId && <p>子任务：{priorChild ? <><span>{priorChild.goal} · {executionStatusText(priorChild.execution?.status)}</span> <button className="button" type="button" onClick={() => onViewHandoff(priorChild, { preserveSameCardDraft: true })}>查看子任务详情</button></> : attempt.childHandoffId}</p>}
+      {attempt.childHandoffId && <p>子任务：{priorChild ? <>
+        <span>{priorChild.goal} · {executionStatusText(priorChild.execution?.status)}</span>{' '}
+        <button className="button" type="button"
+          onClick={event => onViewHandoff(priorChild, { preserveSameCardDraft: true, trigger: event.currentTarget })}>查看子任务详情</button>
+      </> : attempt.childHandoffId}</p>}
       {attempt.result?.summary && <p>交付：{attempt.result.summary}</p>}
       <WorkflowHistoricalReview key={attempt.resultDigest} attempt={attempt} current={attempt.attempt === step.attempt}
         acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewAttemptFile={inspectAttemptFile} />
@@ -571,7 +575,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
             onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
             onRefresh={control => refreshDelivery(step.id, control)}
             onFocusReceipt={onFocusDeliveryReceipt}
-            onViewDeliverables={source => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true })} />
+            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true, trigger })} />
           {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
             workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}
             inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}

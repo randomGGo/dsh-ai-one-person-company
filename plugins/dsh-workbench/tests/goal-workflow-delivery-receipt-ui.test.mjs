@@ -355,7 +355,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         const check = { itemId: 'fixture-check', criterion: '第 1 轮真实运行记录', status: 'pending_verification',
           evidence: '已登记原始报告', method: 'run', fileVersion: 'f'.repeat(40),
           runEvidence: { status: 'failed', reference: 'round-one.json', logDigest: reportDigest } };
+        const historyChild = { ...task, id: 'fixture-history-child', requestId: 'fixture-history-child-request', goal: '第一轮合成子任务' };
         const first = { attempt: 1, resultDigest: firstResult, status: 'rework', result: { summary: '第一轮成果' },
+          ...(acceptanceScenario === 'dispatch-lost' ? { childHandoffId: historyChild.id } : {}),
           review: { attempt: 1, resultDigest: firstResult, decision: 'rework', checks: [], history: [
             { attempt: 1, resultDigest: firstResult, decision: 'rework', checks: [check] },
             { attempt: 1, resultDigest: '9'.repeat(64), decision: 'rework',
@@ -400,7 +402,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         window.fixture = { reads: 0, accepted: null, inspected: [], archives: [] };
         window.workspaceReads = { overview: 0, full: 0, details: [], handoffs: [] };
         const compact = window.useCompactTodo;
-        const tasks = hasDeliveryFile || reviewScenario ? [task, child] : [task];
+        const tasks = hasDeliveryFile || reviewScenario ? [task, child] : acceptanceScenario === 'dispatch-lost' ? [task, historyChild] : [task];
         const common = { cards: [card], agents: reviewScenario ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
           pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
           completedWorkflowHandoffIds: acceptanceScenario ? [] : [task.id],
@@ -1011,6 +1013,13 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await twoFiles.evaluate(() => window.deliveryWrites())).toBe(0);
     await firstFile.press('Enter');
     await requiredFiles.getByText(/文件来自同一工作区版本/).waitFor();
+    const sourceEvidence = twoFileDelivery.getByRole('button', { name: '打开执行任务的成果与差异', exact: true });
+    await twoFiles.getByRole('button', { name: '复制任务编号', exact: true }).focus();
+    await sourceEvidence.dispatchEvent('click');
+    await twoFiles.getByRole('heading', { name: '合成交付文件', exact: true }).waitFor();
+    await twoFiles.getByRole('button', { name: '返回上一个任务：合成交付任务' }).press('Enter');
+    await expectFocusInView(sourceEvidence);
+    await requiredFiles.getByText(/文件来自同一工作区版本/).waitFor();
     await requiredFiles.getByRole('button', { name: '继续终验', exact: true }).press('Enter');
     await expectFocusInView(twoFileDelivery.getByText('确认接受本轮交付', { exact: true }));
     const notes = Array.from({ length: 18 }, (_, index) => `第 ${index + 1} 条交付核对记录。`).join('\n');
@@ -1172,6 +1181,21 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         await panel.getByText('派发与返工历史（3 次）', { exact: true }).click();
         await panel.getByRole('button', { name: '查看子任务详情' }).click();
         await current.getByRole('heading', { name: '合成交付文件', exact: true }).waitFor();
+        if (scenario === 'dispatch-lost') {
+          const back = current.getByRole('button', { name: '返回上一个任务：合成交付任务' });
+          await back.press('Enter');
+          await current.getByRole('heading', { name: '合成交付任务', exact: true }).waitFor();
+          const history = panel.getByText('派发与返工历史（3 次）', { exact: true }).locator('..');
+          const attempts = history.getByLabel('查看执行尝试（只读）');
+          await attempts.selectOption('1');
+          const previousTask = history.getByRole('button', { name: '查看子任务详情' });
+          await current.getByRole('button', { name: '复制任务编号', exact: true }).focus();
+          await previousTask.dispatchEvent('click');
+          await current.getByRole('heading', { name: '第一轮合成子任务', exact: true }).waitFor();
+          await back.press('Enter', { timeout: 2000 });
+          expect(await attempts.inputValue()).toBe('1');
+          await expectFocusInView(previousTask);
+        }
       }
       expect(await current.evaluate(() => window.dispatchWrites)).toEqual([{
         handoffId: 'fixture-task', action: 'dispatch', stepId: 'fixture-step', attempt: 2, agentId: 'fixture-agent',

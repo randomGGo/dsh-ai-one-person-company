@@ -1031,7 +1031,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current, 'nearest');
       };
       if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
-        restoreDetailOrigin(linkedOrigin, focusTask);
+        restoreDetailOrigin(linkedOrigin, focusTask, () => clearStickyTaskHeader(linkedOrigin.element, detailRef.current));
       } else focusTask();
     }
     setHandoffFocusRequest(null);

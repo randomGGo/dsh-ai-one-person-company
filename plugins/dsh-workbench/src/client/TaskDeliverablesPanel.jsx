@@ -475,7 +475,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
         onClick={openAcceptance}>继续终验</button>}
     </section>}
     {executionSource && <button type="button" className="button"
-      onClick={() => onViewDeliverables(executionSource)}>打开执行任务的成果与差异</button>}
+      onClick={event => onViewDeliverables(executionSource, event.currentTarget)}>打开执行任务的成果与差异</button>}
     {(requiredFiles.length > 0 || executionSource) && <details>
       <summary>文件登记与执行任务</summary>
       {requiredFiles.length > 0 && <>
