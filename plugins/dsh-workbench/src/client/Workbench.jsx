@@ -49,6 +49,7 @@ const emptyCard = () => ({ title: '', projectName: '', groupName: '', responsibl
 const HANDOFF_HISTORY_BATCH_SIZE = 50;
 const WORKSPACE_READ_SLOW_MS = 5000;
 const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
+const CARD_DETAIL_READ_TIMEOUT_MS = 15_000;
 const workbenchDateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -222,6 +223,25 @@ function revealTaskControl(target, panel, block) {
   target.focus({ preventScroll: true });
 }
 
+function readCardDetail(read, apply) {
+  let finished = false;
+  const finish = (result) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(deadline);
+    apply(result);
+  };
+  const deadline = setTimeout(() => finish({ status: 'timeout', items: [] }), CARD_DETAIL_READ_TIMEOUT_MS);
+  Promise.resolve().then(read).then(
+    (items) => finish({ status: 'loaded', items }),
+    () => finish({ status: 'failed', items: [] }),
+  );
+  return () => {
+    finished = true;
+    clearTimeout(deadline);
+  };
+}
+
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
@@ -313,15 +333,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const archivedHandoffOriginRef = useRef(null);
   const todoResultsRef = useRef(null);
   const [todoSearchState, setTodoSearchState] = useState({ filter: 'followUp', query: '' });
-  const [selectedArchiveSources, setSelectedArchiveSources] = useState({ status: 'idle', sources: [] });
+  const [selectedArchiveSources, setSelectedArchiveSources] = useState(null);
+  const [archiveBindingRead, setArchiveBindingRead] = useState(null);
   const [archiveSourcesRefreshNonce, setArchiveSourcesRefreshNonce] = useState(0);
   const [archivePassageRevision, setArchivePassageRevision] = useState(0);
   const [archiveOpenRequest, setArchiveOpenRequest] = useState(null);
   const [archivePathDirty, setArchivePathDirty] = useState(false);
   const [cardReferenceDirty, setCardReferenceDirty] = useState(false);
-  const archiveSourcesSequence = useRef(0);
   const archiveBindingSequence = useRef(0);
   const [cardLinksState, setCardLinksState] = useState({ cardId: null, links: [], status: 'loaded' });
+  const [cardLinksReadRetry, setCardLinksReadRetry] = useState(0);
   const [metricHistory, setMetricHistory] = useState({ key: null, open: false, status: 'idle', items: [] });
   const [metricConflict, setMetricConflict] = useState(null);
   const metricCreateRequest = useRef(null);
@@ -567,9 +588,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       throw new Error('工作台返回的记录不完整。');
     }
     const readArchiveBindingId = async () => {
-      if (next.projectPilotCapability || typeof adapter.getArchiveLocation !== 'function') return null;
-      try { return (await adapter.getArchiveLocation())?.bindingId ?? null; } catch { return null; }
+      let bindingId = null;
+      let status = 'loaded';
+      try {
+        if (!next.projectPilotCapability && typeof adapter.getArchiveLocation === 'function') {
+          bindingId = (await adapter.getArchiveLocation())?.bindingId ?? null;
+        }
+      } catch {
+        status = 'failed';
+      }
+      const current = deferArchiveWhile ? deferArchiveWhile() : isCurrent();
+      if (current && archiveSequence === archiveBindingSequence.current) setArchiveBindingRead({ adapter, status });
+      return bindingId;
     };
+    if (archiveSequence === archiveBindingSequence.current) setArchiveBindingRead({ adapter, status: 'loading' });
     const archiveBindingId = deferArchiveWhile ? null : await readArchiveBindingId();
     if (!isCurrent()) return false;
     setWorkspace((old) => workspaceWithDefaults({
@@ -757,31 +789,46 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
 
   const selectedCard = useMemo(() => workspace.cards.find((card) => card.id === selectedId) ?? null, [workspace.cards, selectedId]);
+  const { archiveBindingId } = workspace;
+  const canReadArchiveSources = (preview || workspace.archiveWorkspaceCapability === true) && typeof adapter.listArchiveCardSources === 'function';
+  const archiveSourceRead = selectedArchiveSources?.adapter === adapter && selectedArchiveSources.cardId === selectedId
+    && selectedArchiveSources.bindingId === archiveBindingId ? selectedArchiveSources : null;
+  const archiveBindingStatus = archiveBindingRead?.adapter === adapter ? archiveBindingRead.status : 'loading';
+  const archiveSourceStatus = archiveBindingId ? archiveSourceRead?.status ?? 'loading'
+    : { loading: 'checking', failed: 'bindingFailed', loaded: 'unbound' }[archiveBindingStatus];
+  const archiveSources = archiveSourceRead?.items ?? [];
   useEffect(() => {
-    const sequence = ++archiveSourcesSequence.current;
-    if ((!preview && workspace.archiveWorkspaceCapability !== true) || !workspace.archiveBindingId || !selectedId || typeof adapter.listArchiveCardSources !== 'function') {
-      setSelectedArchiveSources({ status: 'idle', sources: [] });
-      return;
-    }
-    setSelectedArchiveSources({ status: 'loading', sources: [] });
-    adapter.listArchiveCardSources(selectedId).then((sources) => {
-      if (sequence === archiveSourcesSequence.current) setSelectedArchiveSources({ status: 'loaded', sources });
-    }).catch(() => {
-      if (sequence === archiveSourcesSequence.current) setSelectedArchiveSources({ status: 'failed', sources: [] });
-    });
-    return () => { if (sequence === archiveSourcesSequence.current) archiveSourcesSequence.current += 1; };
-  }, [adapter, preview, selectedId, workspace.archiveBindingId, archiveSourcesRefreshNonce]);
+    if (!canReadArchiveSources || !archiveBindingId || !selectedId) { setSelectedArchiveSources(null); return; }
+    const scope = { adapter, cardId: selectedId, bindingId: archiveBindingId };
+    setSelectedArchiveSources({ ...scope, status: 'loading', items: [] });
+    return readCardDetail(async () => {
+      const sources = await adapter.listArchiveCardSources(selectedId);
+      if (!Array.isArray(sources) || sources.some((source) =>
+        typeof source?.relativePath !== 'string' || (source.label != null && typeof source.label !== 'string'))) {
+        throw new Error('invalid-card-archive-sources');
+      }
+      return sources;
+    }, (result) => setSelectedArchiveSources({ ...scope, ...result }));
+  }, [adapter, canReadArchiveSources, selectedId, archiveBindingId, archiveSourcesRefreshNonce]);
   useEffect(() => { metricCreateRequest.current = null; }, [selectedId]);
-  const cardLinks = cardLinksState.cardId === selectedId ? cardLinksState.links : [];
-  const cardLinksLoading = Boolean(selectedId) && (cardLinksState.cardId !== selectedId || cardLinksState.status === 'loading');
-  const cardLinksFailed = cardLinksState.cardId === selectedId && cardLinksState.status === 'failed';
+  const canReadCardLinks = typeof adapter.listCardLinks === 'function';
+  const cardLinksRead = cardLinksState.adapter === adapter && cardLinksState.cardId === selectedId ? cardLinksState : null;
+  const cardLinks = cardLinksRead?.links ?? [];
+  const cardLinksStatus = cardLinksRead?.status ?? 'loading';
   useEffect(() => {
-    let current = true;
-    setCardLinksState({ cardId: selectedId, links: [], status: selectedId ? 'loading' : 'loaded' });
     setRelatedCardId('');
-    if (selectedId) adapter.listCardLinks(selectedId).then(({ links }) => { if (current) setCardLinksState({ cardId: selectedId, links, status: 'loaded' }); }).catch((reason) => { if (current) { setCardLinksState({ cardId: selectedId, links: [], status: 'failed' }); setError(messageOf(reason)); } });
-    return () => { current = false; };
-  }, [adapter, selectedId]);
+    const scope = { adapter, cardId: selectedId };
+    setCardLinksState({ ...scope, links: [], status: 'loading' });
+    if (!selectedId || !canReadCardLinks) return;
+    return readCardDetail(async () => {
+      const result = await adapter.listCardLinks(selectedId);
+      if (!Array.isArray(result?.links) || result.links.some((link) =>
+        typeof link?.cardId !== 'string' || typeof link.relatedCardId !== 'string')) {
+        throw new Error('invalid-card-links');
+      }
+      return result.links;
+    }, ({ items, status }) => setCardLinksState({ ...scope, links: items, status }));
+  }, [adapter, selectedId, canReadCardLinks, cardLinksReadRetry]);
   const taskHistory = Array.isArray(workspace.detailHandoffIds) ? todoHandoffs : workspace.handoffs;
   const selectedHandoffs = useMemo(() => selectedId ? handoffsForCard(taskHistory, selectedId)
     : activeTab === 'todo' ? taskHistory.filter((item) => item.cardId === null && item.snapshot?.purpose === 'query')
@@ -1115,7 +1162,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const addCardLink = () => {
-    if (!selectedCard || !relatedCardId || cardLinksLoading) return;
+    if (!selectedCard || !relatedCardId || cardLinksStatus !== 'loaded') return;
     run(async () => {
       const link = await adapter.addCardLink({ cardId: selectedCard.id, relatedCardId });
       const append = links => links.some(item => item.cardId === link.cardId && item.relatedCardId === link.relatedCardId) ? links : [...links, link];
@@ -2828,6 +2875,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}
         onExecutionLimitDraftChange={value => setScheduleDraft(value === null ? null : { adapter, value })} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId) => {
           archiveBindingSequence.current += 1;
+          setArchiveBindingRead({ adapter, status: 'loaded' });
           setWorkspace((old) => ({ ...old, archiveBindingId: bindingId ?? null }));
         }} onArchiveCardsSynced={reloadAfterArchiveSync} canSyncArchiveCards={!hasUnsavedDraft} archiveOpenRequest={archiveOpenRequest} onArchiveOpenRequestHandled={archiveOpenRequestHandled} onArchivePathDirtyChange={setArchivePathDirty} onArchivePassageSaved={() => setArchivePassageRevision((revision) => revision + 1)} cards={workspace.cards}
       />}
@@ -2983,23 +3031,46 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {activeTab === 'overview' && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
             describeExecution={overviewExecutionStatus} onOpen={(handoff) => viewOverviewHandoff(handoff, { preserveSameCardDraft: true })} busy={busy} />}
           {selectedCard.description?.trim() && <details className="card-detail-fold card-description"><summary>资料说明 / 指标口径</summary><p className="detail-description">{selectedCard.description}</p></details>}
-          {(preview || workspace.archiveWorkspaceCapability === true) && typeof adapter.listArchiveCardSources === 'function' && <details className="card-detail-fold card-archive-sources" aria-label="档案来源">
-            <summary>档案来源 <span className="muted">{selectedArchiveSources.sources.length} 项</span></summary>
-            {selectedArchiveSources.status === 'loading' ? <p className="empty">正在读取档案来源…</p>
-              : selectedArchiveSources.status === 'failed' ? <p className="empty">当前档案来源暂不可用。</p>
-                : selectedArchiveSources.sources.length ? <ul>{selectedArchiveSources.sources.map((source) => <li key={source.relativePath}><span><b>{source.label || source.relativePath}</b><small>{source.relativePath}</small></span><button className="button" type="button" disabled={busy} onClick={() => openArchiveSource(source.relativePath)}>查看原档案</button></li>)}</ul>
-                  : <p className="empty">此业务卡片暂无档案来源。</p>}
+          {canReadArchiveSources && <details className="card-detail-fold card-archive-sources" aria-label="档案来源">
+            <summary>档案来源 <span className="muted">{archiveSourceStatus === 'unbound' ? '未绑定'
+              : archiveSourceStatus === 'checking' ? '检查档案位置中' : archiveSourceStatus === 'loading' ? '读取中'
+                : archiveSourceStatus === 'loaded' ? `${archiveSources.length} 项` : '读取失败'}</span></summary>
+            {archiveSourceStatus === 'unbound' && <div className="button-row"><p>未绑定协作档案。</p><button className="button" type="button" disabled={busy} onClick={openAgentArchiveSettings}>查看协作档案设置</button></div>}
+            {archiveSourceStatus === 'checking' && <p className="empty" role="status">正在检查协作档案位置…</p>}
+            {archiveSourceStatus === 'bindingFailed' && <>
+              <p className="empty" role="alert">无法检查协作档案位置。请到协作档案设置重新读取。</p>
+              <button className="button" type="button" disabled={busy} onClick={openAgentArchiveSettings}>查看协作档案设置</button>
+            </>}
+            {archiveSourceStatus === 'loading' && <p className="empty" role="status">正在读取档案来源…</p>}
+            {(archiveSourceStatus === 'failed' || archiveSourceStatus === 'timeout') && <>
+              <p className="empty" role="alert">{archiveSourceStatus === 'timeout' ? '读取档案来源超时。' : '读取档案来源失败。'}可重试，或到协作档案设置核对目录。</p>
+              <div className="button-row"><button className="button" type="button" disabled={busy} onClick={(event) => {
+                event.currentTarget.closest('details')?.querySelector('summary')?.focus();
+                setArchiveSourcesRefreshNonce((count) => count + 1);
+              }}>重新读取档案来源</button><button className="button" type="button" disabled={busy} onClick={openAgentArchiveSettings}>查看协作档案设置</button></div>
+            </>}
+            {archiveSourceStatus === 'loaded' && (archiveSources.length ? <ul>{archiveSources.map((source) => <li key={source.relativePath}><span><b>{source.label || source.relativePath}</b><small>{source.relativePath}</small></span><button className="button" type="button" disabled={busy} onClick={() => openArchiveSource(source.relativePath)}>查看原档案</button></li>)}</ul>
+              : <p className="empty">此业务卡片暂无档案来源。</p>)}
           </details>}
           {(preview || workspace.archiveWorkspaceCapability === true) && workspace.archiveBindingId && typeof adapter.listCardArchiveLinks === 'function' && <CardReferencesPanel key={`${selectedCard.id}:${workspace.archiveBindingId}`} adapter={adapter} cardId={selectedCard.id} busy={busy} archiveBindingId={workspace.archiveBindingId} refreshRevision={archivePassageRevision} onAction={run} onOpenArchive={openArchiveSource} onDraftDirtyChange={setCardReferenceDirty} />}
-          <details className="card-detail-fold card-links" aria-label="关联业务卡片">
-            <summary>关联卡片 <span className="muted">{cardLinks.length} 条</span></summary>
-            {cardLinksLoading ? <p className="empty">正在读取关联…</p> : cardLinksFailed ? <p className="empty">关联读取失败，无法管理关联。</p> : cardLinks.length ? <ul>{cardLinks.map((link) => {
+          {canReadCardLinks && <details className="card-detail-fold card-links" aria-label="关联业务卡片">
+            <summary>关联卡片 <span className="muted">{cardLinksStatus === 'loading' ? '读取中'
+              : cardLinksStatus === 'loaded' ? `${cardLinks.length} 条` : '读取失败'}</span></summary>
+            {cardLinksStatus === 'loading' && <p className="empty" role="status">正在读取关联卡片…</p>}
+            {(cardLinksStatus === 'failed' || cardLinksStatus === 'timeout') && <>
+              <p className="empty" role="alert">{cardLinksStatus === 'timeout' ? '读取关联卡片超时。' : '读取关联卡片失败。'}可重新读取。</p>
+              <button className="button" type="button" disabled={busy} onClick={(event) => {
+                event.currentTarget.closest('details')?.querySelector('summary')?.focus();
+                setCardLinksReadRetry((count) => count + 1);
+              }}>重新读取关联卡片</button>
+            </>}
+            {cardLinksStatus === 'loaded' && (cardLinks.length ? <ul>{cardLinks.map((link) => {
               const cardId = link.cardId === selectedCard.id ? link.relatedCardId : link.cardId;
               const card = workspace.cards.find((item) => item.id === cardId);
               return <li key={`${link.cardId}:${link.relatedCardId}`}><button className="text-link" disabled={busy} type="button" onClick={() => card && selectCard(card)}>{card?.title ?? '卡片已不存在'}</button><button className="button" disabled={busy} type="button" onClick={() => removeCardLink(link)}>移除</button></li>;
-            })}</ul> : <p className="empty">暂无关联卡片。</p>}
-            <div className="card-link-add"><select aria-label="选择关联卡片" disabled={busy || cardLinksLoading || cardLinksFailed || workspace.cards.length < 2} value={relatedCardId} onChange={(event) => setRelatedCardId(event.target.value)}><option value="">选择一张卡片</option>{workspace.cards.filter((card) => card.id !== selectedCard.id && !cardLinks.some((link) => link.cardId === card.id && link.relatedCardId === selectedCard.id || link.relatedCardId === card.id && link.cardId === selectedCard.id)).map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select><button className="button" disabled={busy || cardLinksLoading || cardLinksFailed || !relatedCardId} type="button" onClick={addCardLink}>添加关联</button></div>
-          </details>
+            })}</ul> : <p className="empty">暂无关联卡片。</p>)}
+            {cardLinksStatus === 'loaded' && <div className="card-link-add"><select aria-label="选择关联卡片" disabled={busy || workspace.cards.length < 2} value={relatedCardId} onChange={(event) => setRelatedCardId(event.target.value)}><option value="">选择一张卡片</option>{workspace.cards.filter((card) => card.id !== selectedCard.id && !cardLinks.some((link) => link.cardId === card.id && link.relatedCardId === selectedCard.id || link.relatedCardId === card.id && link.cardId === selectedCard.id)).map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select><button className="button" disabled={busy || !relatedCardId} type="button" onClick={addCardLink}>添加关联</button></div>}
+          </details>}
           <div className="section-title detail-section-title"><div><p className="eyebrow">现有记录</p><h3>关键指标</h3></div><span className="muted">{selectedCard.metrics.length} 项</span></div>
           <div className="metric-list">{selectedCard.metrics.slice(0, 2).map(renderCardMetric)}{selectedCard.metrics.length === 0 && <p className="empty">这张卡片还没有指标记录。</p>}</div>
           {selectedCard.metrics.length > 2 && <details className="card-detail-fold card-more-metrics"><summary>更多指标 <span className="muted">{selectedCard.metrics.length - 2} 项</span></summary><div className="metric-list">{selectedCard.metrics.slice(2).map(renderCardMetric)}</div></details>}

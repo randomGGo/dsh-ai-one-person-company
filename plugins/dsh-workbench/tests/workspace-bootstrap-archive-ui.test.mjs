@@ -80,9 +80,22 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           window.reads.archive++;
           window['finish-' + name] = (bindingId) => resolve({ bindingId });
         }),
-        listCardLinks: async () => ({ links: [] }),
+        listCardLinks: async () => {
+          if (window.holdCardLinks) {
+            window.holdCardLinks = false;
+            return new Promise((resolve, reject) => {
+              window.finishCardLinks = resolve;
+              window.failCardLinks = () => reject(new Error('fixture links offline'));
+            });
+          }
+          return { links: [] };
+        },
         listArchiveCardSources: async (id) => {
           window.reads.sources.push([name, id]);
+          if (window.rejectCardSources) {
+            window.rejectCardSources = false;
+            throw new Error('fixture archive offline');
+          }
           return [{ label: '合成档案来源', relativePath: 'fixture.md' }];
         },
       }));
@@ -269,17 +282,48 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await trialSummary.click();
     await nav.getByRole('button', { name: /总览/ }).click();
     await page.getByRole('button', { name: '卡片列表', exact: true }).click();
+    await page.evaluate(() => { window.holdCardLinks = true; window.rejectCardSources = true; });
     await page.getByRole('button', { name: /合成业务卡/ }).first().click();
+    const links = page.locator('.card-links');
+    const linksSummary = links.locator('summary');
+    await linksSummary.click();
+    await links.getByRole('status').filter({ hasText: '正在读取关联卡片…' }).waitFor();
+    expect(await linksSummary.textContent()).toContain('读取中');
+    expect(await linksSummary.textContent()).not.toContain('0 条');
+    await page.evaluate(() => window.failCardLinks());
+    await links.getByRole('alert').waitFor();
+    expect(await linksSummary.textContent()).toContain('读取失败');
+    await page.evaluate(() => {
+      const setTimer = window.setTimeout;
+      window.setTimeout = (callback, delay, ...args) => setTimer(callback, delay === 15_000 ? 120 : delay, ...args);
+      window.restoreCardTimer = () => { window.setTimeout = setTimer; };
+      window.holdCardLinks = true;
+    });
+    await links.getByRole('button', { name: '重新读取关联卡片' }).press('Enter');
+    await links.getByRole('alert').filter({ hasText: '读取关联卡片超时' }).waitFor();
+    await page.evaluate(() => window.restoreCardTimer());
+    await links.getByRole('button', { name: '重新读取关联卡片' }).press('Enter');
+    await links.getByText('暂无关联卡片。', { exact: true }).waitFor();
+    await page.evaluate(() => window.finishCardLinks({ links: [{ cardId: 'card', relatedCardId: 'obsolete' }] }));
+    expect(await linksSummary.textContent()).toContain('0 条');
+    expect(await linksSummary.evaluate(el => el === document.activeElement)).toBe(true);
     const source = page.locator('.card-archive-sources');
-    await source.locator('summary').click();
-    await source.getByText('此业务卡片暂无档案来源。').waitFor();
+    const sourceSummary = source.locator('summary');
+    await sourceSummary.click();
+    await source.getByRole('status').filter({ hasText: '正在检查协作档案位置…' }).waitFor();
+    expect(await sourceSummary.textContent()).not.toContain('0 项');
     await page.evaluate(() => window['finish-first']('first-binding'));
+    await source.getByRole('alert').waitFor();
+    expect(await sourceSummary.textContent()).toContain('读取失败');
+    await source.getByRole('button', { name: '重新读取档案来源' }).press('Enter');
     await source.getByText('合成档案来源').waitFor();
-    expect(await page.evaluate(() => window.reads.sources)).toEqual([['first', 'card']]);
+    expect(await sourceSummary.textContent()).toContain('1 项');
+    expect(await sourceSummary.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await page.evaluate(() => window.reads.sources)).toEqual([['first', 'card'], ['first', 'card']]);
 
     await page.evaluate(() => window.mount(1));
     await page.waitForFunction(() => typeof window['finish-second'] === 'function');
-    await source.getByText('此业务卡片暂无档案来源。').waitFor();
+    await source.getByRole('status').filter({ hasText: '正在检查协作档案位置…' }).waitFor();
     await page.evaluate(() => window.mount());
     await page.waitForFunction(() => window.reads.archive === 3);
     const priorSources = await page.evaluate(() => window.reads.sources);
@@ -288,7 +332,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       window['finish-second']('obsolete-binding');
       return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
-    await source.getByText('此业务卡片暂无档案来源。').waitFor();
+    await source.getByText('未绑定协作档案。', { exact: true }).waitFor();
     expect(await page.evaluate(() => window.reads.sources)).toEqual(priorSources);
     expect(errors).toEqual([]);
 
