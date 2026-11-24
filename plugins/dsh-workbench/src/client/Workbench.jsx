@@ -271,8 +271,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const hasOverviewHandoffs = Array.isArray(workspace.overviewHandoffs);
   const hasPartialWorkspace = hasOverviewHandoffs || workspace.detailCardId !== undefined;
   const overviewHandoffs = workspace.overviewHandoffs ?? workspace.handoffs;
-  const todoHandoffs = useMemo(() => hasOverviewHandoffs && workspace.handoffs.length
-    ? mergeHandoffLists(overviewHandoffs, workspace.handoffs) : overviewHandoffs, [hasOverviewHandoffs, overviewHandoffs, workspace.handoffs]);
+  const todoHandoffs = useMemo(() => {
+    if (!hasOverviewHandoffs || !workspace.handoffs.length) return overviewHandoffs;
+    // Loading one task's details must preserve the order of the overview list.
+    const byId = new Map(overviewHandoffs.map((task) => [task.id, task]));
+    for (const task of workspace.handoffs) byId.set(task.id, task);
+    return [...byId.values()];
+  }, [hasOverviewHandoffs, overviewHandoffs, workspace.handoffs]);
   const completedWorkflowIds = useMemo(() => new Set(workspace.completedWorkflowHandoffIds), [workspace.completedWorkflowHandoffIds]);
   const completedDeliveryByTask = useMemo(() => new Map(workspace.completedWorkflowDeliverySummaries?.map(item => [item.handoffId, item])),
     [workspace.completedWorkflowDeliverySummaries]);

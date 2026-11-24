@@ -1805,9 +1805,14 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const unreadable = exactTask && unreadableHandoffs.some((item) => item.handoffId === taskNumber);
   const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
+  const allMatchedCount = !exactTask && filter !== 'all' && query.trim()
+    ? filterTodoGroups(handoffs, cards, 'all', query, activityById, allGroups).reduce((count, group) => count + group.items.length, 0)
+    : matchedCount;
+  const hasMatchesOutsideFilter = allMatchedCount > matchedCount;
+  const showAllTasks = () => { setFilter('all'); allTasksControl.current?.focus(); };
   const emptyTaskTitle = exactTask
     ? taskNumber === null ? '任务编号格式无效' : unreadable ? '此任务记录暂时无法读取' : '此工作台找不到该任务编号'
-    : query.trim() ? '没有匹配的任务' : '此状态暂无任务';
+    : hasMatchesOutsideFilter ? '当前筛选没有匹配的任务' : query.trim() ? '没有匹配的任务' : '此状态暂无任务';
   return <section className="workspace-page todo-page wb-ui-surface">
     <PageHeading title="待办" actions={onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
     <section className="daily-review-queues" hidden={decisionCount === 0} aria-label="需要你决定">
@@ -1895,7 +1900,11 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       </select></label>}
       <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目或成员" /></label>
     </div>
-    {(handoffs.length > 0 || query.trim()) && <p className="todo-task-result-count" role="status">{exactTask && '按编号查找 · '}匹配 {matchedCount} 条任务</p>}
+    {(handoffs.length > 0 || query.trim()) && <div className="todo-task-result-summary">
+      <p className="todo-task-result-count" role="status">{exactTask ? '按编号查找 · ' : hasMatchesOutsideFilter ? '当前筛选' : ''}匹配 {matchedCount} 条任务
+        {hasMatchesOutsideFilter && ` · 筛选外还有 ${allMatchedCount - matchedCount} 条`}</p>
+      {hasMatchesOutsideFilter && <button className="button" type="button" aria-controls="todo-task-results" onClick={showAllTasks}>查看全部 {allMatchedCount} 条匹配</button>}
+    </div>}
     <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
         onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} exactTask={exactTask} />
@@ -1906,7 +1915,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         : unreadable ? '可刷新工作台后再查找。' : '请检查编号，并确认正在使用原工作台。'}</span>}
       <div className="todo-empty-actions">
         {query.trim() && <button className="text-link" type="button" onClick={() => { setQuery(''); searchControl.current?.focus(); }}>清除搜索</button>}
-        {!exactTask && handoffs.length > 0 && filter !== 'all' && <button className="text-link" type="button" onClick={() => { setFilter('all'); allTasksControl.current?.focus(); }}>查看全部任务</button>}
+        {!query.trim() && handoffs.length > 0 && filter !== 'all' && <button className="text-link" type="button" onClick={showAllTasks}>查看全部任务</button>}
       </div>
     </div>}
     </section>

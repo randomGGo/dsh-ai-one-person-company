@@ -19,10 +19,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         execution: { status: compact && !window.refreshFixture ? 'interrupted' : 'pending' } };
       const { requestId, ...summary } = task;
       summary.snapshot = { card: { title: card.title, projectName: card.projectName }, agent: { name: '合成 Agent' } };
-      const overviewHandoffs = window.largeTodo ? [summary, ...Array.from({ length: 120 }, (_, index) => ({
-        ...summary, id: 'extra-' + index, goal: '合成分页任务 ' + String(index + 1).padStart(3, '0'),
-      }))] : [summary];
+      const largeHistory = window.largeTodo ? [
+        ...Array.from({ length: 120 }, (_, index) => ({
+          ...task, id: 'extra-' + index, goal: '合成分页任务 ' + String(index + 1).padStart(3, '0'),
+        })),
+        { ...task, id: '902deb22-e31d-48ce-9036-fc492c869ff2', goal: '合成分页任务 120 · 已完成旧版本', execution: { status: 'completed' } },
+      ] : [];
+      const overviewHandoffs = [summary, ...largeHistory.map(({ id, goal, execution }) => ({ ...summary, id, goal, execution }))];
       const common = { cards: [card], agents: [], archiveWorkspaceCapability: true, todoOverviewCapability: compact, sharedWorkspace: compact };
+      const scopedHistory = (cardId, ids) => ({
+        ...common, detailCardId: cardId, detailHandoffIds: ids, overviewHandoffs,
+        handoffs: [task, ...largeHistory].filter((item) => ids.includes(item.id)),
+      });
+      if (window.largeTodo) Object.assign(common, { taskDetailScopeCapability: true, taskHistoryBodyScopeCapability: true });
       const reportReviews = [
         { id: 'independent', handoffId: 'another-task', resultSummary: '合成独立复核', status: 'pending_review', risk: 'ordinary' },
         { id: 'older', handoffId: task.id, resultSummary: '已失效的合成回执', status: 'accepted', risk: 'important', resultBinding: 'stale' },
@@ -32,6 +41,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       window.todoReads = { overview: [], detail: [], fullRefresh: [] };
       window.modelTrialReads = [];
       const adapters = ['first', 'second'].map(name => ({
+        ...(window.largeTodo ? {
+          getWorkspaceDetail: async (cardId) => scopedHistory(cardId, []),
+          getWorkspaceTaskHistory: async (cardId, ids) => scopedHistory(cardId, ids),
+        } : {}),
         getModelTrialState: () => new Promise(resolve => window.modelTrialReads.push(resolve)),
         getWorkspaceOverview: async (revision) => {
           window.todoReads.overview.push(revision ?? null);
@@ -65,7 +78,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             window.failNextWorkspace = false;
             throw new Error('合成完整读取失败');
           }
-          return { ...common, ...(window.emptyOverview ? { cards: [], handoffs: [] } : { handoffs: [task] }), workspaceRevision: 'fixture-full' };
+          return { ...common, ...(window.emptyOverview ? { cards: [], handoffs: [] } : { handoffs: [task, ...largeHistory] }), workspaceRevision: 'fixture-full' };
         },
         getWorkspaceRefresh: async (revision) => {
           window.todoReads.fullRefresh.push(revision);
@@ -78,7 +91,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             window.holdTaskDetail = false;
             await new Promise(resolve => { window.finishTaskDetail = resolve; });
           }
-          return window.returnOnlySummary ? summary : task;
+          return window.returnOnlySummary ? summary : id === task.id ? task : largeHistory.find((item) => item.id === id);
         },
         getArchiveLocation: () => compact ? Promise.resolve({ bindingId: null }) : new Promise(resolve => {
           window.reads.archive++;
@@ -506,6 +519,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       return document.getElementById(row?.getAttribute('aria-labelledby'))?.textContent === '合成分页任务 050';
     });
     expect(await rows.count()).toBe(100);
+    const pagedAction = results.getByRole('button', { name: '核对原会话：合成分页任务 051', exact: true });
+    await pagedAction.press('Enter');
+    await large.getByRole('heading', { name: '合成分页任务 051', exact: true }).waitFor();
+    await large.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    await pagedAction.and(large.locator(':focus')).waitFor();
+    expect(await rows.count()).toBe(100);
+    expect(await rows.nth(51).getByRole('button').getAttribute('aria-label')).toBe('核对原会话：合成分页任务 051');
     const firstAction = results.getByRole('button', { name: '核对原会话：合成分页任务 001', exact: true });
     const secondAction = results.getByRole('button', { name: '核对原会话：合成分页任务 002', exact: true });
     await firstAction.waitFor();
@@ -517,6 +537,25 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await searchLarge.fill('合成分页任务 120');
     await results.getByText('合成分页任务 120', { exact: true }).waitFor();
     expect(await rows.count()).toBe(1);
+    const expandMatches = large.getByRole('button', { name: '查看全部 2 条匹配', exact: true });
+    await expandMatches.press('Enter');
+    await results.getByText('合成分页任务 120 · 已完成旧版本', { exact: true }).waitFor();
+    expect(await searchLarge.inputValue()).toBe('合成分页任务 120');
+    const filters = large.getByRole('navigation', { name: '常用任务筛选' });
+    const allFilter = filters.getByRole('button', { name: /^全部任务/ });
+    await allFilter.and(large.locator(':focus')).waitFor();
+    expect(await allFilter.getAttribute('aria-pressed')).toBe('true');
+    expect(await rows.count()).toBe(2);
+    const followUp = filters.getByRole('button', { name: /^需要你处理/ });
+    await followUp.press('Enter');
+    await searchLarge.fill('合成分页任务 120 · 已完成旧版本');
+    await large.getByText('当前筛选没有匹配的任务', { exact: true }).waitFor();
+    await large.getByRole('button', { name: '查看全部 1 条匹配', exact: true }).press('Enter');
+    await results.getByText('合成分页任务 120 · 已完成旧版本', { exact: true }).waitFor();
+    await followUp.press('Enter');
+    await searchLarge.fill('任务编号：902deb22-e31d-48ce-9036-fc492c869ff2');
+    await results.getByText('合成分页任务 120 · 已完成旧版本', { exact: true }).waitFor();
+    expect(await large.getByRole('button', { name: /查看全部 .* 条匹配/ }).count()).toBe(0);
     await searchLarge.fill('');
     await large.getByText('匹配 121 条任务', { exact: true }).waitFor();
     expect(await rows.count()).toBe(50);

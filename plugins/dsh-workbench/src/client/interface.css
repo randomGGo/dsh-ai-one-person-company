@@ -105,7 +105,8 @@
 .workbench .todo-page.wb-ui-surface .todo-quick-filter.is-current > span { color: #a5f1e8; }
 .workbench .todo-page.wb-ui-surface .todo-toolbar { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 440px); gap: 12px; align-items: end; margin: 0 0 20px; }
 .workbench .todo-page.wb-ui-surface .todo-filter, .workbench .todo-page.wb-ui-surface .todo-search { width: auto; min-width: 0; }
-.workbench .todo-page.wb-ui-surface .todo-task-result-count { margin: 0 0 12px; color: var(--ui-muted); font-size: 12px; }
+.workbench .todo-page.wb-ui-surface .todo-task-result-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-block-end: 12px; }
+.workbench .todo-page.wb-ui-surface .todo-task-result-count { margin: 0; color: var(--ui-muted); font-size: 12px; }
 .workbench .todo-page.wb-ui-surface .todo-empty-actions { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .workbench .todo-page.wb-ui-surface .todo-groups { gap: 20px; }
 .workbench .todo-page.wb-ui-surface .todo-group { min-width: 0; padding: 0; border: 0; background: transparent; }
