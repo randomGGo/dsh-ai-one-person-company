@@ -1,5 +1,4 @@
 export const todoSplitLayout = `
-.workbench.command-workbench:has(> .todo-task-deck) { container: todo-workbench / inline-size; }
 .workbench.command-workbench > .workbench-grid.todo-task-deck {
   display: grid;
   grid-template-columns: minmax(360px, min(42%, 640px)) minmax(0, 1fr);
@@ -49,7 +48,7 @@ export const todoSplitLayout = `
   max-inline-size: 72ch;
   overflow-wrap: anywhere;
 }
-@container todo-workbench (max-width: 1000px) {
+@container workbench-pane (max-width: 1000px) {
   .workbench.command-workbench > .workbench-grid.todo-task-deck {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -61,7 +60,7 @@ export const todoSplitLayout = `
   .workbench.command-workbench .workbench-grid.todo-task-route > .todo-page { display: none; }
 }
 
-@container todo-workbench (max-width: 540px) {
+@container workbench-pane (max-width: 540px) {
   .workbench.command-workbench .todo-task-route > .detail-panel { padding-inline: 10px; }
   .workbench.command-workbench .todo-task-route > .detail-panel :is(.detail-handoff-box, .goal-workflow) {
     padding-inline: 0;
@@ -95,7 +94,7 @@ export const todoSplitLayout = `
 }
 
 @media (max-height: 400px) {
-  @container todo-workbench (max-width: 1000px) {
+  @container workbench-pane (max-width: 1000px) {
     /* In a short single-pane view, let the toolbar scroll with the task. */
     .workbench.command-workbench > .workbench-grid.todo-task-deck {
       flex: 0 0 auto;

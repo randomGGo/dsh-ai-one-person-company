@@ -302,7 +302,8 @@
 .workbench .task-current-summary p { margin: 2px 0; }
 .workbench .execution-concurrency-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .workbench .execution-concurrency-actions input[type="number"] { width: min(120px, 100%); }
-.workbench .editor .card-extra-fields > label { display: grid; gap: 6px; margin-block: 8px; }
+.workbench .editor .card-extra-fields > label { display: grid; min-width: 0; gap: 6px; margin-block: 8px; }
+.workbench .editor .card-extra-fields textarea { min-width: 0; max-width: 100%; }
 .workbench .detail-panel .detail-head { scroll-margin-block: 8px; }
 .workbench .graph-tool-buttons .graph-reset-layout { margin-inline-start: 8px; }
 
@@ -480,6 +481,7 @@
 
 /* Command desk: page-specific actions, quiet framing, and an in-place work queue. */
 .workbench.command-workbench {
+  container: workbench-pane / inline-size;
   --wb-command-surface: #151e2a;
   --wb-command-raised: #1b2635;
   --wb-command-line: #354458;
@@ -1134,14 +1136,38 @@
 .workbench .card-delete-dialog .card-delete-failure { color: #ffc0b7; }
 .workbench .card-delete-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .workbench .detail-panel.wb-ui-surface .card-delete-dialog-actions .card-delete-action { border-color: #c27d75; background: #432a2d; }
-@media (max-width: 900px) {
-  .workbench.command-workbench .workbench-grid:has(> .detail-panel > .editor) > .overview-content {
+@container workbench-pane (max-width: 900px) {
+  .workbench.command-workbench > .workbench-grid.has-detail:has(> .overview-content):not(.todo-task-deck) {
+    grid-template: auto / minmax(0, 1fr);
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+  .workbench.command-workbench > .workbench-grid.has-detail:has(> .detail-panel):not(.todo-task-deck) > .overview-content {
     display: none;
   }
-  .workbench.command-workbench .workbench-grid:has(> .detail-panel > .editor) > .detail-panel {
-    grid-column: 1;
+  .workbench.command-workbench > .workbench-grid.has-detail:has(> .overview-content):not(.todo-task-deck) > .detail-panel {
+    grid-area: 1 / 1;
+    max-height: none;
+    overflow: visible;
+  }
+  .workbench.command-workbench > .workbench-grid.has-detail:has(> .overview-content):not(.todo-task-deck) > .detail-panel > .detail-head {
+    position: static;
   }
 }
+@container workbench-pane (max-width: 740px) {
+  .workbench .project-progress-fields { grid-template-columns: minmax(0, 1fr) auto; }
+  .workbench .project-progress-fields > label { min-width: 0; }
+}
+@container card-editor (max-width: 470px) {
+  .workbench .editor .metric-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workbench .editor .metric-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .workbench .editor .metric-row > small { grid-column: 1 / -1; }
+}
+@container card-editor (max-width: 340px) {
+  .workbench .editor :is(.metric-form, .agent-form, .form-grid) { grid-template-columns: minmax(0, 1fr); }
+  .workbench .editor .metric-row { grid-template-columns: minmax(0, 1fr); }
+}
+.workbench .handoff-composer-temporary > .note { overflow-wrap: anywhere; }
 @media (max-width: 880px) {
   .workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head {
     position: static;
