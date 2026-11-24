@@ -220,15 +220,25 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
 
 const taskReviewLabels = { pending_review: '待独立复核', pending_user: '待你决定', accepted: '已记录接受', rejected: '已记录驳回' };
 
+function clearStickyTaskHeader(target, panel) {
+  const header = panel?.querySelector(':scope > .todo-sticky-detail-head');
+  if (!header || header.contains(target) || getComputedStyle(header).position !== 'sticky') return;
+  const offset = target.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 8;
+  if (offset < 0) panel.scrollBy({ top: offset, behavior: 'instant' });
+}
+
+function keepTaskKeyboardFocusVisible({ target, currentTarget: panel }) {
+  if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return;
+  // Wait for the browser's own focus scroll before checking the pinned header.
+  requestAnimationFrame(() => {
+    if (target.ownerDocument.activeElement === target) clearStickyTaskHeader(target, panel);
+  });
+}
+
 function revealTaskControl(target, panel, block) {
   if (!target) return;
   target.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
-  const header = panel?.querySelector(':scope > .todo-sticky-detail-head');
-  if (header && getComputedStyle(header).position === 'sticky') {
-    const availableTop = header.getBoundingClientRect().bottom + 8;
-    const offset = target.getBoundingClientRect().top - availableTop;
-    if (offset < 0) panel.scrollBy({ top: offset, behavior: 'instant' });
-  }
+  clearStickyTaskHeader(target, panel);
   target.focus({ preventScroll: true });
 }
 
@@ -3333,7 +3343,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               ? () => openTeamProposal(workflow, item.goal) : undefined} />}{item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}{item.attributionHandoffId && <small>CEO归属任务：{attributionHandoff ? `${executionStatusText(attributionHandoff.execution?.status)} · ${item.attributionHandoffId}` : item.attributionHandoffId}</small>}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls"><label>关联业务卡片<select aria-label={`关联业务卡片：${item.goal}`} disabled={todoBusy} value={selectedCardId} onChange={(event) => setUnassignedTargetCardDrafts((old) => ({ ...old, [item.id]: { cardId: event.target.value || null, expectedCardId: old[item.id] ? old[item.id].expectedCardId : item.cardId ?? null } }))}><option value="">待归属</option>{workspace.cards.map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}</select></label><button className="button" type="button" disabled={todoBusy || !cardDraft || cardDraft.cardId === (item.cardId ?? null)} onClick={() => saveUnassignedTargetCard(item)}>保存关联</button>{cardDraft && <button className="button" type="button" disabled={todoBusy} onClick={() => setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[item.id]; return next; })}>取消修改</button>}{item.attributionHandoffId ? attributionHandoff ? <button className="button" type="button" disabled={todoBusy} onClick={() => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true })}>打开 CEO 归属任务</button> : <span>CEO归属任务尚未读回</span> : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className="button" type="button" disabled={todoBusy || typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'} onClick={() => createAttributionHandoffForTarget(item)}>交由 CEO 判断归属</button>}{workspace.unassignedTargetHandoffCapability === true && (item.handoffId ? linkedHandoff ? <button className="button" type="button" disabled={todoBusy} onClick={() => viewOverviewHandoff(linkedHandoff, { preserveSameCardDraft: true })}>打开既有交办</button> : <span>既有交办尚未读回</span> : <button className="button" type="button" disabled={todoBusy || !item.cardId || !targetCard?.responsibleAgentId} title={item.cardId ? targetCard?.responsibleAgentId ? '' : '请先为归属卡片指定负责人' : '请先保存卡片关联'} onClick={() => createHandoffFromUnassignedTarget(item)}>创建交办</button>)}</div></li>;
         })}</ul></section>}
       </TodoPage>}
-      {!needsFullWorkspace && (showTaskDetail || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label={standaloneQuestion ? '问答详情' : '业务卡片详情'}>
+      {!needsFullWorkspace && (showTaskDetail || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef}
+        aria-label={standaloneQuestion ? '问答详情' : '业务卡片详情'} onFocusCapture={activeTab === 'todo' && !editingCard ? keepTaskKeyboardFocusVisible : undefined}>
         <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${selectedCard ? draft.title || '业务卡片' : '普通问题'}` : selectedCard ? `业务卡片详情${starterCardIds.has(selectedCard.id) ? ' · 预置卡片' : ''}` : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <div className="task-detail-navigation">
           {todoTaskHeading && returnLink && <button className="button" disabled={busy} type="button"
             aria-label={`返回上一个任务：${taskGoalPreview(returnLink.task.goal)}`}
@@ -3737,7 +3748,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </section>}
       </aside>}
     {archivedTodoDetail
-      && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情">
+      && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情"
+        onFocusCapture={keepTaskKeyboardFocusVisible}>
       <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedHandoff.goal)}</h2></div>
         <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
       </div>

@@ -1226,8 +1226,8 @@
   .workbench .editor .metric-row { grid-template-columns: minmax(0, 1fr); }
 }
 .workbench .handoff-composer-temporary > .note { overflow-wrap: anywhere; }
-@media (max-width: 880px) {
-  .workbench.command-workbench .todo-task-route > .detail-panel > .todo-sticky-detail-head {
+@container workbench-pane (max-width: 840px) {
+  .workbench.command-workbench .todo-task-route > :is(.detail-panel, .archived-handoff-detail) > .todo-sticky-detail-head {
     position: static;
     margin-block-start: 0;
   }
