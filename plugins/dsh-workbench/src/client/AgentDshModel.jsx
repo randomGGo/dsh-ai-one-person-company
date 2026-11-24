@@ -65,7 +65,8 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
     const popup = pickerRef.current;
     if (!popup || !pickerOpen) return;
     const trigger = triggerRef.current.getBoundingClientRect();
-    const width = Math.min(360, window.innerWidth - 24);
+    const textSize = Number.parseFloat(window.getComputedStyle(popup).fontSize);
+    const width = Math.min(Math.max(360, Math.round(textSize * 22)), window.innerWidth - 24);
     const below = window.innerHeight - trigger.bottom - 12;
     Object.assign(popup.style, { width: `${width}px`, left: `${Math.max(12, Math.min(trigger.left, window.innerWidth - width - 12))}px`,
       maxHeight: `${Math.min(420, Math.max(below, trigger.top - 12))}px`, top: '0px' });
@@ -182,14 +183,16 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
       {catalog?.available && models.length === 0 && <p>DSH 当前没有可选模型。</p>}
       <div className="agent-model-selection"><span>此 Agent 使用</span>
         <button ref={triggerRef} className="button agent-model-trigger" type="button" disabled={busy || saving || refreshing}
-          aria-label={`此 Agent 使用：${draftLabel}`} aria-haspopup="listbox" aria-expanded={pickerOpen} aria-controls={pickerId}
+          aria-label={`此 Agent 使用：${draftLabel}`} aria-haspopup="dialog" aria-expanded={pickerOpen} aria-controls={pickerId}
           onClick={() => { setSearch(''); setPickerOpen(!pickerOpen); }}>
           <span>{draftLabel}</span><span aria-hidden="true">⌄</span>
         </button>
       </div>
-      <div ref={pickerRef} id={pickerId} popover="auto" className="agent-model-popup" onKeyDown={navigatePicker}>
+      <div ref={pickerRef} id={pickerId} popover="auto" role="dialog" aria-label="选择 DSH 大模型" className="agent-model-popup" onKeyDown={navigatePicker}>
         <input ref={searchRef} className="agent-model-search" type="search" aria-label="搜索大模型" placeholder="搜索模型…"
           value={search} onChange={(event) => setSearch(event.target.value)} />
+        <p className="agent-model-search-status" role="status">{searchTerms.length > 0 && (matchingKeys.size
+          ? `找到 ${matchingKeys.size} 个匹配模型。` : '没有匹配的模型，请换个名称或清空搜索。')}</p>
         <div className="agent-model-options" role="listbox" aria-label="DSH 大模型">
           <button type="button" role="option" aria-selected={!draftKey} onClick={() => choose('')}>
             <span>跟随 DSH 默认</span><span aria-hidden="true">{!draftKey ? '✓' : ''}</span>
@@ -204,7 +207,6 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
               </button>;
             })}
           </div>)}
-          {searchTerms.length > 0 && <p className="agent-model-search-status" role="status">{matchingKeys.size ? `找到 ${matchingKeys.size} 个匹配模型。` : '没有匹配的模型，请换个名称或清空搜索。'}</p>}
         </div>
       </div>
       {staleSelection && <p role="alert">已保存的模型已不在 DSH 当前目录中。请重新选择可用模型，或改为跟随 DSH 默认。</p>}

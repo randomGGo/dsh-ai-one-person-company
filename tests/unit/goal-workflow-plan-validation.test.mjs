@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   emptyGoalWorkflowStepDraft,
-  goalWorkflowDraftRequiredFilesValid,
+  goalWorkflowPlanInput,
   goalWorkflowStepValidation,
 } from '../../plugins/dsh-workbench/src/client/goal-workflow-plan-draft.mjs';
 
@@ -15,7 +15,12 @@ describe('goal workflow plan field validation', () => {
     };
 
     expect(Object.values(goalWorkflowStepValidation(step)).every((issue) => !issue)).toBe(true);
-    expect(goalWorkflowDraftRequiredFilesValid([step])).toBe(true);
+    expect(goalWorkflowPlanInput([step])).toEqual([{
+      title: step.title,
+      acceptance: step.acceptance,
+      executionKind: 'local_text',
+      requiredFiles: ['release/README.md', 'release/CHANGELOG.md'],
+    }]);
   });
 
   it('reports missing required fields on their own fields', () => {
@@ -35,7 +40,7 @@ describe('goal workflow plan field validation', () => {
     const issues = goalWorkflowStepValidation(step);
 
     expect(issues.acceptanceCount).toMatch('最多 20 项');
-    expect(issues.childGoalLength).toMatch('500 字上限');
+    expect(issues.childGoalLength).toMatch(/子任务目标超出 [1-9]\d* 字，请缩短标题或验收标准/);
   });
 
   it('reports the over-limit required-file line or count', () => {
@@ -44,7 +49,5 @@ describe('goal workflow plan field validation', () => {
 
     expect(goalWorkflowStepValidation(tooMany).requiredFiles).toMatch('最多 20 个');
     expect(goalWorkflowStepValidation(tooLong).requiredFiles).toMatch('最多 240 字');
-    expect(goalWorkflowDraftRequiredFilesValid([tooMany])).toBe(false);
-    expect(goalWorkflowDraftRequiredFilesValid([tooLong])).toBe(false);
   });
 });

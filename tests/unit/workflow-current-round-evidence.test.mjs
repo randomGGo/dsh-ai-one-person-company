@@ -3,7 +3,7 @@ import { currentWorkflowReview } from '../../plugins/dsh-workbench/src/client/ta
 import { workflowAttemptHistory } from '../../plugins/dsh-workbench/src/client/workflow-attempt-history.mjs';
 import { pendingWorkflowDeliveryAcceptances } from '../../plugins/dsh-workbench/src/shared/workflow-delivery-acceptance.mjs';
 
-const digest = (char: string) => char.repeat(64);
+const digest = (char) => char.repeat(64);
 
 describe('current workflow round evidence', () => {
   it('keeps a prior round inspectable while only exposing the current review', () => {

@@ -267,17 +267,18 @@
 .workbench .card-reference-editor input { min-width: 0; width: 100%; box-sizing: border-box; }
 .workbench .agent-model-selection { display: grid; gap: 6px; margin: 12px 0; }
 .workbench .agent-model-trigger { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; text-align: left; }
-.workbench .agent-model-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workbench .agent-model-trigger > span:first-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .workbench .agent-model-popup { position: fixed; inset: auto; margin: 0; padding: 7px; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; border: 1px solid #454545; border-radius: 12px; color: #ededed; background: #303030; box-shadow: 0 12px 36px #0007; font: 13px/1.4 "Segoe UI", sans-serif; }
 .workbench .agent-model-popup:not(:popover-open) { display: none; }
-.workbench .wb-ui-surface .agent-model-popup input.agent-model-search { flex: 0 0 auto; width: 100%; height: 34px; min-height: 34px; padding: 6px 8px; border: 0; border-radius: 6px; color: #ededed; background: transparent; font-size: 13px; box-shadow: none; }
-.workbench .agent-model-popup .agent-model-options { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #666 transparent; }
-.workbench .agent-model-popup .agent-model-provider { position: sticky; top: 0; z-index: 1; padding: 5px 8px 2px; color: #b1b1b1; background: #303030; font-size: 11px; }
+.workbench .wb-ui-surface .agent-model-popup input.agent-model-search { flex: 0 0 auto; width: 100%; height: auto; min-height: 34px; padding: 6px 8px; border: 0; border-radius: 6px; line-height: 1.4; color: #ededed; background: transparent; font-size: 13px; box-shadow: none; }
+.workbench .agent-model-popup .agent-model-options { min-height: 0; overflow-y: auto; scroll-padding-block-start: 2em; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #666 transparent; }
+.workbench .agent-model-popup .agent-model-provider { overflow-wrap: anywhere; position: sticky; top: 0; z-index: 1; padding: 5px 8px 2px; color: #b1b1b1; background: #303030; font-size: 11px; }
 .workbench .agent-model-popup button[role="option"] { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 30px; padding: 6px 9px; border: 0; border-radius: 6px; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
-.workbench .agent-model-popup button[role="option"] > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workbench .agent-model-popup button[role="option"] > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .workbench .agent-model-popup button[role="option"]:is(:hover, :focus-visible), .workbench .agent-model-popup button[aria-selected="true"] { background: #484848; }
 .workbench .agent-model-popup button[role="option"]:focus-visible { outline: 1px solid #aaa; outline-offset: -1px; }
-.workbench .agent-model-popup .agent-model-search-status { margin: 8px; color: #b1b1b1; font-size: 12px; }
+.workbench .agent-model-popup .agent-model-search-status { margin: 0; padding: 4px 8px 8px; color: #b1b1b1; font-size: 12px; }
+.workbench .agent-model-popup .agent-model-search-status:empty { padding: 0; }
 /* Forms grow only until they are comfortable to read. The canvas and card grids
    deliberately remain fluid; browser zoom still scales controls for accessibility. */
 .workbench .wb-ui-surface .button { justify-self: start; flex-grow: 0; overflow-wrap: anywhere; }
