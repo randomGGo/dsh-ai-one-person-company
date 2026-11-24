@@ -35,7 +35,7 @@ export const deliveryReviewLayout = `
 .workbench .delivery-review :is(h5,h6) { margin: 0; color: #e7f0f6; font-size: 13px; }
 .workbench .delivery-review :is(.delivery-review-evidence,.delivery-review-decision) > h6 { margin-block-end: 6px; }
 .workbench .delivery-review .delivery-result-preview > details > summary { cursor: pointer; padding-block: 4px; }
-.workbench .delivery-review .delivery-result-preview > details > summary > small { margin-inline-start: 6px; color: #a9bfce; }
+.workbench .delivery-review .delivery-result-preview > details > summary > small { display: inline; margin-inline-start: 6px; color: #a9bfce; }
 .workbench .delivery-review .delivery-result-preview > details[open] > summary > small,
 .workbench .delivery-review .delivery-result-preview > details[open] + p { display: none; }
 .workbench .delivery-review .delivery-result-preview > p {
