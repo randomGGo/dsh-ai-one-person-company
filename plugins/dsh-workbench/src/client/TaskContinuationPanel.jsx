@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { NativeTextAuthorizationPanel } from './NativeSessionPanels.jsx';
 import { buildTaskContinuationEvidence } from './task-continuation.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 
 export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, sessionReadbackLabel }) {
   const [review, setReview] = useState(null);
@@ -10,6 +11,8 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
   const [reviewedOriginalEvidenceKey, setReviewedOriginalEvidenceKey] = useState(null);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState('');
+  const [inspection, setInspection] = useState(null);
+  const heading = useRef(null);
   const blocked = busy || working;
   const receiptEvidenceMatches = review?.existingReceipt !== receiptId || review?.existingReceiptEvidenceMatches === true;
   const authorizationReady = authorization?.status === 'active' && authorization.modelRequests < authorization.maxModelRequests;
@@ -46,8 +49,24 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       return null;
     } finally { setWorking(false); }
   };
-  const inspect = async () => {
-    const result = await runAction(() => adapter.inspectTaskContinuation(handoff.id));
+  const inspect = async (event) => {
+    const origin = event?.currentTarget;
+    const restoreFocus = origin && origin.ownerDocument.activeElement === origin;
+    setInspection('loading');
+    const result = await runAction(async () => {
+      let checked;
+      try {
+        checked = await readWithDeadline(() => adapter.inspectTaskContinuation(handoff.id));
+      } catch (error) {
+        if (error?.name === 'TimeoutError') throw new Error('task-continuation-inspect-timeout');
+        throw error;
+      }
+      if (checked?.outcomeUnknown === true || checked?.status === 'blocked'
+        || (checked?.status === 'reviewable' && checked.review?.checkpoint)
+        || (checked?.status === 'original_result_found' && checked.originalResult)) return checked;
+      throw new Error('task-continuation-inspect-incomplete');
+    });
+    setInspection(result ? null : 'failed');
     if (result) {
       setReview(result);
       if (result.existingReceiptStatus === 'approved') {
@@ -55,6 +74,9 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
         setContinuationSessionMode(result.existingReceiptSessionMode === 'governed-new-session' ? 'governed-new-session' : 'same-session');
       } else setReceiptId(null);
       setConfirmOriginalResultReviewed(false);
+      if (restoreFocus) requestAnimationFrame(() => {
+        if (!origin.isConnected && origin.ownerDocument.activeElement === origin.ownerDocument.body) heading.current?.focus();
+      });
       if (result.status === 'original_result_found') await onRefresh?.();
     }
     return result;
@@ -86,14 +108,20 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
     clearReview();
   };
   return <section id={`task-continuation-${handoff.id}`} className="handoff-box" aria-label="人工核对并续作">
-    <div className="section-title"><div><p className="eyebrow">Owner 核对</p><h4>续作中断任务</h4></div></div>
+    <div className="section-title"><div><p className="eyebrow">Owner 核对</p><h4 ref={heading} tabIndex={-1}>续作中断任务</h4></div></div>
     <p className="execution-isolation-note">只为同一任务建立新请求。继续前会重新核对权限、模型路由和资料范围；未知执行结果不会自动重发。</p>
     {(!authorization || authorization.status !== 'active' || authorization.modelRequests >= authorization.maxModelRequests
       || controlledRecovery && controlledRecovery.nativeRenewed !== true)
       && <p className="execution-error">{controlledRecovery
         ? '受控续作必须先完成原结果核对，再显式更新同一 occurrence 的 Native 授权；更新不会启动任务。'
         : '当前任务没有可用的未过期 Native 授权或授权余额已用完。请先检查原结果；完成核对后可在下方明确签发同一任务的新授权。'}</p>}
-    {(!review || (review.status === 'blocked' && !receiptId)) && <button className="button" type="button" disabled={blocked} onClick={inspect}>检查原会话与续作条件</button>}
+    {(!review || (review.status === 'blocked' && !receiptId)) && <div className="history-read-feedback">
+      <button className="button" type="button" aria-disabled={blocked} onClick={blocked ? undefined : inspect}>
+        {inspection === 'failed' ? '重新检查续作条件' : '检查原会话与续作条件'}
+      </button>
+      {inspection === 'loading' && <p role="status">正在检查原会话与续作条件…</p>}
+      {inspection === 'failed' && message && <p className="execution-error" role="alert">{message}</p>}
+    </div>}
     {review?.status === 'original_result_found' && <div className="execution-isolation-note">
       <b>原请求已完成，未发送新请求</b><p>{review.originalResult.result?.summary ?? '已从原 Session 收回结构化结果。'}</p>
       <small>收据：<code>{review.originalResult.receiptId}</code> · 结果摘要：<code>{review.originalResult.sourceEvidenceDigest}</code></small>
@@ -152,7 +180,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
         <button className="button" type="button" disabled={blocked} onClick={cancel}>撤回批准</button>
       </div>
     </>}
-    {message && <p role="status">{message}</p>}
+    {message && inspection !== 'failed' && <p role="status">{message}</p>}
   </section>;
 }
 
@@ -162,6 +190,8 @@ function continuationReasonLabel(reason) {
 }
 
 function continuationErrorMessage(code) {
+  if (code === 'task-continuation-inspect-timeout') return '检查续作条件超过 15 秒。可以在原处重新检查。';
+  if (code === 'task-continuation-inspect-incomplete') return '续作条件返回不完整。请重新检查后再决定。';
   const message = ({
     'task-continuation-owner-required': '只允许已认证的 DSH Owner 操作。',
     'task-continuation-owner-changed': '当前 Owner 身份与批准时不同；请重新检查并批准。',

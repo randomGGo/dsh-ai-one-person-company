@@ -147,6 +147,46 @@ afterEach(() => {
 });
 
 describe('Owner task continuation panel interactions', () => {
+  it('retries a timed-out evidence check in place and ignores its late result', async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseLateCheck;
+      const adapter = {
+        inspectTaskContinuation: vi.fn().mockImplementationOnce(() => new Promise(resolve => { releaseLateCheck = resolve; }))
+          .mockResolvedValueOnce({ status: 'reviewable' }).mockResolvedValueOnce(review),
+        approveTaskContinuation: vi.fn(),
+        continueTaskContinuation: vi.fn(),
+      };
+      const onRefresh = vi.fn();
+      const props = { adapter, handoff, authorization, busy: false, onRefresh };
+      const pending = button(render(props), '检查原会话与续作条件').props.onClick();
+      await vi.advanceTimersByTimeAsync(1);
+      let tree = render(props);
+      expect(textContent(tree)).toContain('正在检查原会话与续作条件');
+      expect(button(tree, '检查原会话与续作条件').props['aria-disabled']).toBe(true);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await pending;
+      tree = render(props);
+      expect(textContent(tree)).toContain('检查续作条件超过 15 秒');
+      expect(button(tree, '重新检查续作条件').props['aria-disabled']).toBe(false);
+      await button(tree, '重新检查续作条件').props.onClick();
+      tree = render(props);
+      expect(textContent(tree)).toContain('续作条件返回不完整');
+      expect(textContent(tree)).not.toContain('批准这次续作');
+      await button(tree, '重新检查续作条件').props.onClick();
+      expect(textContent(render(props))).toContain('回合已停止');
+      releaseLateCheck({ status: 'original_result_found', originalResult: { result: { summary: '迟到的合成原结果' } } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(textContent(render(props))).not.toContain('迟到的合成原结果');
+      expect(adapter.inspectTaskContinuation.mock.calls).toEqual([[handoff.id], [handoff.id], [handoff.id]]);
+      expect(onRefresh).not.toHaveBeenCalled();
+      expect(adapter.approveTaskContinuation).not.toHaveBeenCalled();
+      expect(adapter.continueTaskContinuation).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('uses explicit minute precision for a controlled continuation with under one hour of mother TTL', async () => {
     const motherExpiresAt = Date.now() + 30 * 60_000;
     let issued;
