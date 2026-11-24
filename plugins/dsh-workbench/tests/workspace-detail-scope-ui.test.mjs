@@ -873,7 +873,21 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       value: { writeText: async (text) => { window.copiedTaskNumber = text; } } }));
     await page.getByRole('button', { name: '复制任务编号' }).press('Enter');
     await expect.poll(() => page.evaluate(() => window.copiedTaskNumber)).toBe('任务编号：query-two');
-    await page.getByRole('button', { name: '返回待办' }).click();
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+      value: { writeText: () => new Promise((_, reject) => { window.rejectClip = () => reject(new Error('denied')); }) } }));
+    const copyNumber = page.getByRole('button', { name: '复制任务编号' });
+    const returnToTodo = page.getByRole('button', { name: '返回待办' });
+    await copyNumber.press('Enter');
+    await returnToTodo.focus();
+    await page.evaluate(() => window.rejectClip());
+    const manualNumber = page.getByRole('textbox', { name: '任务编号', exact: true });
+    expect(await manualNumber.inputValue()).toBe('任务编号：query-two');
+    expect(await returnToTodo.evaluate(el => el === document.activeElement)).toBe(true);
+
+    await copyNumber.press('Enter');
+    await page.evaluate(() => window.rejectClip());
+    await expect.poll(() => manualNumber.evaluate(el => el === document.activeElement && el.selectionStart === 0 && el.selectionEnd === el.value.length)).toBe(true);
+    await returnToTodo.click();
     const search = page.getByRole('searchbox', { name: '搜索任务' });
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /系统排队/ }).click();
     await search.fill('任务编号：query-two');

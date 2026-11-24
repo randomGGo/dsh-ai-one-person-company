@@ -54,17 +54,26 @@ export function SupportDiagnostic({ payload, label, description, filename }) {
   const text = JSON.stringify(payload, null, 2);
   const [feedback, setFeedback] = useState(null);
   const preview = useRef(null);
-  const copy = async () => {
+  const action = useRef(0);
+  const copy = async ({ currentTarget: trigger }) => {
+    const attempt = ++action.current;
+    const field = preview.current;
+    const isCurrent = () => attempt === action.current && field?.isConnected && field.value === text;
     try {
       await navigator.clipboard.writeText(text);
-      setFeedback({ text, message: '已复制到本机剪贴板。' });
+      if (isCurrent()) setFeedback({ text, message: '已复制到本机剪贴板。' });
     } catch {
-      preview.current?.focus();
-      preview.current?.select();
-      setFeedback({ text, message: '复制失败。已选中预览，可手动复制或下载 JSON。' });
+      if (!isCurrent()) return;
+      if (document.activeElement === trigger) {
+        field.focus();
+        field.select();
+      }
+      const selected = document.activeElement === field && field.selectionStart === 0 && field.selectionEnd === text.length;
+      setFeedback({ text, message: selected ? '复制失败。已选中预览，可手动复制或下载 JSON。' : '复制失败。可从预览手动复制或下载 JSON。' });
     }
   };
   const download = () => {
+    action.current += 1;
     const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;

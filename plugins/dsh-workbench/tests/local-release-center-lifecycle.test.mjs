@@ -646,6 +646,26 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await diagnostic.getByRole('button', { name: '复制诊断' }).press('Enter');
       await expectText(diagnostic.getByRole('status'), '已复制到本机剪贴板。');
       expect(await page.evaluate(() => window.copiedDiagnostic)).toBe(text);
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: () => new Promise((_, reject) => { window.rejectClip = () => reject(new Error('denied')); }) },
+        configurable: true,
+      }));
+      const copy = diagnostic.getByRole('button', { name: '复制诊断' });
+      await copy.press('Enter');
+      await notesAction.focus();
+      await page.evaluate(() => window.rejectClip());
+      await expectText(diagnostic.getByRole('status'), '复制失败。');
+      expect(await notesAction.evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await diagnostic.getByRole('status').textContent()).toContain('可从预览手动复制或下载 JSON。');
+
+      await copy.press('Enter');
+      const nextDownload = page.waitForEvent('download');
+      const save = diagnostic.getByRole('button', { name: '下载 JSON' });
+      await save.press('Enter');
+      await nextDownload;
+      await page.evaluate(() => window.rejectClip());
+      await expectText(diagnostic.getByRole('status'), '已请求下载本机诊断文件。');
+      expect(await save.evaluate(el => el === document.activeElement)).toBe(true);
       expect(calls.get('with-host')).toBe(1);
 
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('legacy-host')));
