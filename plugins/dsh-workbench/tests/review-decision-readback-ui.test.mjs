@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 
-it('reconciles unconfirmed review requests and Owner decisions before allowing an exact retry', async () => {
+it('reconciles unconfirmed review submissions before allowing an exact retry', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
@@ -13,7 +13,11 @@ it('reconciles unconfirmed review requests and Owner decisions before allowing a
     const taskId = 'fixture-handoff-completed-user-review';
     window.decisions = [];
     window.creates = [];
+    window.signatures = [];
     const createMode = window.reviewMode.startsWith('create-');
+    const signMode = window.reviewMode.startsWith('sign-');
+    const escalateMode = window.reviewMode.startsWith('escalate-');
+    let signed = null;
     window.commitOtherRequest = () => fixture.createReviewRequest({ handoffId: taskId, risk: 'irreversible', rationale: '合成：另一窗口的请求' });
     window.readSavedRequests = async () => (await fixture.getWorkspace()).reviewRequests;
     const adapter = {
@@ -21,6 +25,7 @@ it('reconciles unconfirmed review requests and Owner decisions before allowing a
       getWorkspace: async () => {
         if (window.readMode === 'offline') throw Error('synthetic read unavailable');
         const state = await fixture.getWorkspace();
+        if (signed) state.reviewRequests = [structuredClone(signed)];
         if (window.readMode === 'wrong-binding') state.reviewRequests = state.reviewRequests.map(record => ({
           ...record, sessionId: 'unrelated-session',
         }));
@@ -35,11 +40,29 @@ it('reconciles unconfirmed review requests and Owner decisions before allowing a
       createReviewRequest: async (input) => {
         window.creates.push(input);
         if (window.creates.length === 1) {
-          const saved = window.reviewMode === 'create-recorded' ? await fixture.createReviewRequest(input) : null;
+          const recorded = ['create-recorded', 'escalate-recorded'].includes(window.reviewMode);
+          const saved = recorded ? await fixture.createReviewRequest(input) : null;
           await new Promise(resolve => { window.releaseCreate = resolve; });
           if (saved) return saved;
         }
         return fixture.createReviewRequest(input);
+      },
+      submitIndependentReview: async input => {
+        window.signatures.push(input);
+        if (window.reviewMode === 'sign-rejected') throw Error('invalid-review-signature');
+        const original = (await fixture.getWorkspace()).reviewRequests[0];
+        const saved = { ...original, status: 'accepted', decidedAt: '2026-11-24T00:00:00Z',
+          decidedBy: 'independent', reviewerId: input.reviewerId, reason: input.evidence, reviewEvidence: input.evidence,
+          reviewSignature: input.signature, reviewerKeyFingerprint: 'a'.repeat(64) };
+        if (window.signatures.length === 1 && window.reviewMode === 'sign-wrong-receipt') {
+          return { ...saved, reviewSignature: 'B'.repeat(86) };
+        }
+        if (window.reviewMode === 'sign-competing') return new Promise(resolve => { window.releaseSignature = resolve; });
+        signed = saved;
+        if (window.reviewMode === 'sign-recorded') {
+          return new Promise(resolve => { window.releaseSignature = () => resolve(saved); });
+        }
+        return saved;
       },
       decideReviewRequest: async (input) => {
         window.decisions.push(input);
@@ -52,9 +75,16 @@ it('reconciles unconfirmed review requests and Owner decisions before allowing a
       },
     };
     const request = createMode || window.reviewMode === 'unrequested' ? Promise.resolve(null)
+      : signMode || escalateMode ? fixture.createReviewRequest({ handoffId: taskId, risk: 'ordinary',
+        rationale: '合成独立复核请求', authorizationRef: 'Synthetic Authorization' })
       : fixture.createReviewRequest({ handoffId: taskId, risk: 'important', rationale: '合成待验收请求' });
     request.then((request) => {
-      if (request) window.commitOtherDecision = () => fixture.decideReviewRequest({ id: request.id, decision: 'reject', reason: '合成：另一窗口决定' });
+      if (request) {
+        window.commitOtherDecision = () => fixture.decideReviewRequest({ id: request.id, decision: 'reject', reason: '合成：另一窗口决定' });
+        window.requestId = request.id;
+        window.escalateElsewhere = () => fixture.createReviewRequest({ handoffId: taskId,
+          escalateRequestId: request.id, risk: 'important', rationale: '合成：另一窗口转交' });
+      }
       createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
     });
   `, resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx' }, bundle: true,
@@ -65,7 +95,8 @@ it('reconciles unconfirmed review requests and Owner decisions before allowing a
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server'] });
   try {
     for (const mode of ['recorded', 'pending', 'changed', 'unrequested', 'stale',
-      'create-recorded', 'create-pending', 'create-competing', 'create-replaced']) {
+      'create-recorded', 'create-pending', 'create-competing', 'create-replaced',
+      'escalate-recorded', 'escalate-pending', 'sign-recorded', 'sign-wrong-receipt', 'sign-rejected', 'sign-competing']) {
       const width = mode === 'unrequested' || mode === 'stale' ? 800 : 1040;
       const page = await browser.newPage({ viewport: { width, height: 720 }, serviceWorkers: 'block' });
       const url = 'http://127.0.0.1/review-decision-fixture';
@@ -85,6 +116,60 @@ it('reconciles unconfirmed review requests and Owner decisions before allowing a
       await nav.getByRole('button', { name: /^待办/u }).press('Enter');
       const progress = page.getByRole('region', { name: '当前任务进展', exact: true });
       const review = page.getByRole('region', { name: '结果复核与用户决策', exact: true });
+      if (/^(?:sign|escalate)-/.test(mode)) {
+        const signing = mode.startsWith('sign-');
+        await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
+        await page.getByRole('button', { name: '查看复核要求：复核内容互动记录', exact: true }).press('Enter');
+        await progress.getByRole('button', { name: '查看验收请求', exact: true }).press('Enter');
+        const form = review.getByRole('textbox', { name: signing ? '粘贴独立签名复核凭证 JSON' : '升级原因', exact: true });
+        const input = signing ? JSON.stringify({ id: await page.evaluate(() => window.requestId),
+          reviewerId: 'synthetic.reviewer', decision: 'accept', evidence: '合成签名证据', signature: 'A'.repeat(86) })
+          : '合成：需用户检查成果风险';
+        await form.fill(input);
+        const submit = review.getByRole('button', { name: signing ? '提交并由 Host 验签' : '转交用户决定', exact: true });
+        await submit.press('Enter');
+        const check = review.getByRole('button', { name: signing ? '核对本次验签回执' : '核对本次转交回执', exact: true });
+        const retry = review.getByRole('button', { name: signing ? '按原凭证重试' : '按原转交内容重试', exact: true });
+        if (mode === 'sign-rejected') {
+          await review.getByText(/Host 未通过签名验证/).waitFor();
+          expect(await form.inputValue()).toBe(input);
+          expect(await form.isEnabled()).toBe(true);
+          expect(await check.count()).toBe(0);
+          await page.close();
+          continue;
+        }
+        if (mode !== 'sign-wrong-receipt') {
+          await page.waitForFunction(sign => sign ? window.releaseSignature : window.releaseCreate, signing);
+          await page.clock.fastForward(15_100);
+        }
+        await check.waitFor();
+        expect(await form.inputValue()).toBe(input);
+        expect(await form.isDisabled()).toBe(true);
+        expect(await check.evaluate(el => document.activeElement === el)).toBe(true);
+        expect(await retry.count()).toBe(0);
+        if (mode === 'sign-competing') await page.evaluate(() => window.escalateElsewhere());
+        await check.press('Enter');
+        const savedMessage = signing ? 'Host 已验签并记录独立复核。' : '已转交用户决定。';
+        if (mode === 'escalate-pending' || mode === 'sign-wrong-receipt') {
+          await review.getByText(/本次操作尚未记录/).waitFor();
+          await retry.press('Enter');
+          const calls = await page.evaluate(sign => sign ? window.signatures : window.creates, signing);
+          expect(calls).toHaveLength(2);
+          expect(calls[0]).toEqual(calls[1]);
+          await review.getByText(savedMessage, { exact: true }).waitFor();
+        } else if (mode === 'sign-competing') {
+          await review.getByText(/验收记录已更新/).waitFor();
+          await review.getByText(/合成：另一窗口转交/).waitFor();
+          expect(await review.getByText(savedMessage, { exact: true }).count()).toBe(0);
+        } else {
+          await review.getByText(savedMessage, { exact: true }).waitFor();
+          expect(await page.evaluate(sign => sign ? window.signatures.length : window.creates.length, signing)).toBe(1);
+        }
+        await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+        await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
+        await page.close();
+        continue;
+      }
       if (mode.startsWith('create-')) {
         await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
         await page.getByRole('button', { name: '查看结果：复核内容互动记录', exact: true }).press('Enter');
@@ -228,4 +313,4 @@ it('reconciles unconfirmed review requests and Owner decisions before allowing a
       await page.close();
     }
   } finally { await browser.close(); }
-}, 32_000);
+}, 45_000);

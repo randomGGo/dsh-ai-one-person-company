@@ -1265,26 +1265,33 @@ export function TopicExplorationPanel({
   </div>}
 </section>;
 }
+const REVIEW_SUBMISSIONS = {
+  create: { saving: "正在提交验收请求…", checking: "正在核对本次验收请求…", check: "核对本次验收请求",
+    retry: "按原请求重试", saved: "验收请求已保存。", unknown: "本次请求尚未确认。请先核对回执。" },
+  escalate: { saving: "正在转交用户决定…", checking: "正在核对转交回执…", check: "核对本次转交回执",
+    retry: "按原转交内容重试", saved: "已转交用户决定。", unknown: "转交结果尚未确认。请先核对回执。" },
+  sign: { saving: "Host 正在验签…", checking: "正在核对验签回执…", check: "核对本次验签回执",
+    retry: "按原凭证重试", saved: "Host 已验签并记录独立复核。", unknown: "验签结果尚未确认。请先核对回执。" },
+};
+
 export function HandoffReviewPanel({
   handoff,
   reviewRequests = [],
   busy,
   preview,
   formatDate: formatDate2,
-  onCreate,
   onSaveRequest,
   onDecide,
   onCheckDecision,
-  onSubmitIndependentReview,
   onBackToTask,
   onDraftDirtyChange = () => {}
 }) {
   const [risk, setRisk] = useState("ordinary");
   const [rationale, setRationale] = useState("");
   const [authorizationRef, setAuthorizationRef] = useState("");
-  const [createPhase, setCreatePhase] = useState(null);
-  const [pendingCreate, setPendingCreate] = useState(null);
-  const [createMessage, setCreateMessage] = useState("");
+  const [submissionPhase, setSubmissionPhase] = useState(null);
+  const [pendingSubmission, setPendingSubmission] = useState(null);
+  const [submissionMessage, setSubmissionMessage] = useState("");
   const [decisionReason, setDecisionReason] = useState("");
   const [decisionPhase, setDecisionPhase] = useState(null);
   const [pendingDecision, setPendingDecision] = useState(null);
@@ -1292,11 +1299,12 @@ export function HandoffReviewPanel({
   const reviewRegion = useRef(null);
   const checkDecisionButton = useRef(null);
   const decisionOrigin = useRef(null);
-  const checkCreateButton = useRef(null);
-  const createOrigin = useRef(null);
-  const createRunning = useRef(false);
+  const checkSubmissionButton = useRef(null);
+  const submissionOrigin = useRef(null);
+  const submissionRunning = useRef(false);
   const [escalationRisk, setEscalationRisk] = useState("important");
   const [escalationReason, setEscalationReason] = useState("");
+  const [signatureDraft, setSignatureDraft] = useState("");
   const [draftDirty, setDraftDirty] = useState({});
   const draftDirtyRef = useRef({});
   const updateDraftDirty = (key, value) => {
@@ -1315,7 +1323,7 @@ export function HandoffReviewPanel({
   const resultChanged = handoffRequests.some(item => item.resultBinding === "stale" || item.sessionId !== execution.sessionId) || handoffRequests.length > 0 && !hasResult;
   const canSubmit = Boolean(rationale.trim()) && (risk !== "ordinary" || Boolean(authorizationRef.trim()));
   const setCreateDraft = next => {
-    setCreateMessage("");
+    setSubmissionMessage("");
     const value = {
       risk,
       rationale,
@@ -1333,46 +1341,64 @@ export function HandoffReviewPanel({
     setAuthorizationRef("");
     updateDraftDirty("panel", false);
   };
-  const submitCreate = async (event, attempt, checking = false) => {
+  const setSignatureText = value => {
+    setSignatureDraft(value);
+    updateDraftDirty("independent", Boolean(value.trim()));
+  };
+  const clearEscalation = () => {
+    setEscalationReason("");
+    setEscalationRisk("important");
+    updateDraftDirty("escalation", false);
+  };
+  const clearSubmission = kind => {
+    if (kind === "escalate") clearEscalation();
+    else if (kind === "sign") setSignatureText("");
+    else cancelDraft();
+  };
+  const submitReview = async (event, attempt, checking = false) => {
     event.preventDefault();
-    if (busy || createRunning.current || (!attempt && (!canSubmit || !hasResult || resultChanged || pendingCreate))) return;
+    if (busy || submissionRunning.current || (!attempt && (!canSubmit || !hasResult || resultChanged || pendingSubmission))) return;
+    const kind = attempt?.kind ?? "create";
     const button = event.nativeEvent.submitter ?? event.currentTarget;
-    createOrigin.current = document.activeElement === button ? button : null;
-    createRunning.current = true;
-    setCreatePhase(checking ? "checking" : "saving");
-    setCreateMessage("");
+    submissionOrigin.current = document.activeElement === button ? button : null;
+    submissionRunning.current = true;
+    setSubmissionPhase({ kind, operation: checking ? "checking" : "saving" });
+    setSubmissionMessage("");
     try {
       if (!attempt) {
         const sessionId = execution.sessionId;
         const expectedResultDigest = await digestReviewResultInBrowser(handoff.id, sessionId, execution.result);
-        attempt = { sessionId, input: { handoffId: handoff.id, risk, rationale: rationale.trim(),
+        attempt = { kind, sessionId, input: { handoffId: handoff.id, risk, rationale: rationale.trim(),
           authorizationRef: authorizationRef.trim() || null, expectedResultDigest } };
       }
       const outcome = await onSaveRequest(attempt, checking);
       if (outcome.status === "saved" || outcome.status === "changed") {
-        setPendingCreate(null);
-        cancelDraft();
-        setCreateMessage(outcome.message ?? "验收请求已保存。");
+        setPendingSubmission(null);
+        clearSubmission(kind);
+        setSubmissionMessage(outcome.message ?? REVIEW_SUBMISSIONS[kind].saved);
+      } else if (outcome.status === "rejected") {
+        setPendingSubmission(null);
+        setSubmissionMessage(outcome.message);
       } else {
-        setPendingCreate({ ...attempt, canRetry: outcome.status === "pending" });
-        setCreateMessage(outcome.message ?? "本次请求尚未确认。请先核对回执。");
+        setPendingSubmission({ ...attempt, canRetry: outcome.status === "pending" });
+        setSubmissionMessage(outcome.message ?? REVIEW_SUBMISSIONS[kind].unknown);
       }
     } catch {
-      setCreateMessage("暂时无法准备或核对请求。草稿已保留。");
+      setSubmissionMessage("暂时无法准备或核对请求。草稿已保留。");
     } finally {
-      createRunning.current = false;
-      setCreatePhase(null);
+      submissionRunning.current = false;
+      setSubmissionPhase(null);
     }
   };
-  const createBlocked = busy || Boolean(createPhase) || Boolean(pendingCreate);
+  const submissionBlocked = busy || Boolean(submissionPhase) || Boolean(pendingSubmission);
   useEffect(() => {
-    if (createPhase || !createOrigin.current) return;
-    const origin = createOrigin.current;
-    createOrigin.current = null;
+    if (submissionPhase || !submissionOrigin.current) return;
+    const origin = submissionOrigin.current;
+    submissionOrigin.current = null;
     if (document.activeElement === origin || document.activeElement === document.body) {
-      (checkCreateButton.current ?? reviewRegion.current)?.focus();
+      (checkSubmissionButton.current ?? reviewRegion.current)?.focus();
     }
-  }, [createPhase]);
+  }, [submissionPhase]);
   const clearDecisionDraft = () => {
     setDecisionReason("");
     updateDraftDirty("decision", false);
@@ -1396,7 +1422,7 @@ export function HandoffReviewPanel({
       }
     } finally { setDecisionPhase(null); }
   };
-  const decisionBlocked = createBlocked || Boolean(decisionPhase) || Boolean(pendingDecision);
+  const decisionBlocked = submissionBlocked || Boolean(decisionPhase) || Boolean(pendingDecision);
   useEffect(() => {
     const origin = decisionOrigin.current;
     if (!origin || decisionPhase) return;
@@ -1411,14 +1437,14 @@ export function HandoffReviewPanel({
     <h4>结果复核与用户决策</h4>
     {onBackToTask && <button className="button" type="button" onClick={onBackToTask}>返回任务进展</button>}
   </div>
-  {(createPhase || createMessage) && <p role="status">{createPhase === "saving" ? "正在提交验收请求…" : createPhase === "checking" ? "正在核对本次验收请求…" : createMessage}</p>}
-  {pendingCreate && <div className="button-row">
-    <button ref={checkCreateButton} className="button" type="button" disabled={busy || Boolean(createPhase)} onClick={event => { void submitCreate(event, pendingCreate, true); }}>核对本次验收请求</button>
-    {pendingCreate.canRetry && <button className="button" type="button" disabled={busy || Boolean(createPhase)} onClick={event => { void submitCreate(event, pendingCreate); }}>按原请求重试</button>}
-    <button className="button" type="button" disabled={busy || Boolean(createPhase)} onClick={() => {
-      setPendingCreate(null);
-      cancelDraft();
-      setCreateMessage("已放弃本地草稿。此前提交可能已保存，可重新打开任务查看。");
+  {(submissionPhase || submissionMessage) && <p role="status">{submissionPhase ? REVIEW_SUBMISSIONS[submissionPhase.kind][submissionPhase.operation] : submissionMessage}</p>}
+  {pendingSubmission && <div className="button-row">
+    <button ref={checkSubmissionButton} className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={event => { void submitReview(event, pendingSubmission, true); }}>{REVIEW_SUBMISSIONS[pendingSubmission.kind].check}</button>
+    {pendingSubmission.canRetry && <button className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={event => { void submitReview(event, pendingSubmission); }}>{REVIEW_SUBMISSIONS[pendingSubmission.kind].retry}</button>}
+    <button className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={() => {
+      clearSubmission(pendingSubmission.kind);
+      setPendingSubmission(null);
+      setSubmissionMessage("已放弃本地草稿。此前提交可能已保存，可重新打开任务查看。");
       reviewRegion.current?.focus();
     }}>停止核对并放弃草稿</button>
   </div>}
@@ -1450,42 +1476,38 @@ export function HandoffReviewPanel({
       </details>}
       {stale && <p className="review-request-warning">历史状态：{reviewStatusLabel(request.status)}。关联成果已变化；原申请与既有凭证保留，此请求不可操作。</p>}
       {!stale && request.status === "pending_review" && <p className="review-request-note">等待独立复核。本工作台不提供手工冒充独立验收的入口。</p>}
-      {!stale && request.status === "pending_review" && <IndependentReviewImport request={request} busy={createBlocked} preview={preview} blocked={Boolean(draftDirty.escalation)} onSubmit={onSubmitIndependentReview} onDraftDirtyChange={value => updateDraftDirty("independent", value)} />}
-      {!stale && request.status === "pending_review" && <form className="review-escalation-form" onSubmit={async event => {
+      {!stale && request.status === "pending_review" && <IndependentReviewImport request={request} busy={submissionBlocked} preview={preview} blocked={Boolean(draftDirty.escalation)} payloadText={signatureDraft}
+        onPayloadTextChange={value => { setSubmissionMessage(""); setSignatureText(value); }}
+        onSubmit={(event, input) => submitReview(event, { kind: "sign", request, input })} />}
+      {!stale && request.status === "pending_review" && <form className="review-escalation-form" onSubmit={event => {
             event.preventDefault();
-            if (createBlocked || !escalationReason.trim()) return;
-            const saved = await onCreate({
+            if (submissionBlocked || !escalationReason.trim() || draftDirty.independent) return;
+            void submitReview(event, { kind: "escalate", request, input: {
               handoffId: request.handoffId,
               risk: escalationRisk,
               rationale: escalationReason.trim(),
-              escalateRequestId: request.id
-            });
-            if (saved) {
-              setEscalationReason("");
-              updateDraftDirty("escalation", false);
-              updateDraftDirty("independent", false);
-            }
+              escalateRequestId: request.id,
+              expectedResultDigest: request.resultDigest
+            } });
           }}>
         {<p>如复核发现成果涉及重要、不可逆或超出授权范围，可转交用户决定。升级保留原请求及成果绑定，撤销旧签名路径；原授权引用仅作历史记录。</p>}
-        {<label>升级风险{<select disabled={createBlocked} value={escalationRisk} onChange={event => {
+        {<label>升级风险{<select disabled={submissionBlocked} value={escalationRisk} onChange={event => {
                 setEscalationRisk(event.target.value);
-                updateDraftDirty("escalation", true);
+                setSubmissionMessage("");
+                updateDraftDirty("escalation", Boolean(escalationReason.trim()) || event.target.value !== "important");
               }}>
             {<option value="important">重要：需用户决定</option>}
             {<option value="irreversible">不可逆：需用户决定</option>}
             {<option value="outside_scope">超出明确授权：需用户决定</option>}
           </select>}</label>}
-        {<label>升级原因{<textarea maxLength={1e3} disabled={createBlocked} value={escalationReason} onChange={event => {
+        {<label>升级原因{<textarea maxLength={1e3} disabled={submissionBlocked} value={escalationReason} onChange={event => {
                 setEscalationReason(event.target.value);
-                updateDraftDirty("escalation", Boolean(event.target.value.trim()));
+                setSubmissionMessage("");
+                updateDraftDirty("escalation", Boolean(event.target.value.trim()) || escalationRisk !== "important");
               }} placeholder="说明为什么应转由用户决定" />}</label>}
         {<div>
-          {<button className="button" disabled={createBlocked || !escalationReason.trim() || Boolean(draftDirty.independent)} type="submit">转交用户决定</button>}
-          {(escalationReason || escalationRisk !== "important") && <button className="button" disabled={busy} type="button" onClick={() => {
-                setEscalationReason("");
-                setEscalationRisk("important");
-                updateDraftDirty("escalation", false);
-              }}>取消升级草稿</button>}
+          {<button className="button" disabled={submissionBlocked || !escalationReason.trim() || Boolean(draftDirty.independent)} type="submit">转交用户决定</button>}
+          {(escalationReason || escalationRisk !== "important") && <button className="button" disabled={submissionBlocked} type="button" onClick={() => { clearEscalation(); setSubmissionMessage(""); }}>取消升级草稿</button>}
         </div>}
       </form>}
       {!stale && request.status === "pending_user" && <div className="review-decision-form">
@@ -1521,9 +1543,9 @@ export function HandoffReviewPanel({
       })}</div> : hasResult && !resultChanged ? <>
     {<p className="review-request-note">提交验收请求只记录待复核或待用户决策状态，不会启动任务、授予权限或写入正式业务档案。</p>}
     {<form className="review-request-form" onSubmit={event => {
-        void submitCreate(event);
+        void submitReview(event);
       }}>
-      {<label>风险类型{<select disabled={createBlocked} value={risk} onChange={event => setCreateDraft({
+      {<label>风险类型{<select disabled={submissionBlocked} value={risk} onChange={event => setCreateDraft({
             risk: event.target.value
           })}>
           {<option value="ordinary">普通：已有授权范围内</option>}
@@ -1531,16 +1553,16 @@ export function HandoffReviewPanel({
           {<option value="irreversible">不可逆：需用户决定</option>}
           {<option value="outside_scope">超出明确授权：需用户决定</option>}
         </select>}</label>}
-      {<label>提出理由{<textarea maxLength={1e3} disabled={createBlocked} value={rationale} onChange={event => setCreateDraft({
+      {<label>提出理由{<textarea maxLength={1e3} disabled={submissionBlocked} value={rationale} onChange={event => setCreateDraft({
             rationale: event.target.value
           })} placeholder="说明要验收的结果和原因" />}</label>}
-      {<label>现有授权依据{risk === "ordinary" ? "（必填）" : "（可选）"}{<input maxLength={240} disabled={createBlocked} value={authorizationRef} onChange={event => setCreateDraft({
+      {<label>现有授权依据{risk === "ordinary" ? "（必填）" : "（可选）"}{<input maxLength={240} disabled={submissionBlocked} value={authorizationRef} onChange={event => setCreateDraft({
             authorizationRef: event.target.value
           })} placeholder="仅引用已有授权，不会增加权限" />}</label>}
       {<p>{risk === "ordinary" ? "普通结果会进入待独立复核；此页不能把它直接标为通过。" : "该风险类型会进入待用户决策；验收记录不会授权或执行具体操作。"}</p>}
       {<div>
-        {<button className="button button-primary" disabled={createBlocked || !canSubmit} type="submit">提交验收请求</button>}
-        {(rationale || authorizationRef || risk !== "ordinary") && <button className="button" disabled={createBlocked} type="button" onClick={() => { cancelDraft(); setCreateMessage(""); }}>取消草稿</button>}
+        {<button className="button button-primary" disabled={submissionBlocked || !canSubmit} type="submit">提交验收请求</button>}
+        {(rationale || authorizationRef || risk !== "ordinary") && <button className="button" disabled={submissionBlocked} type="button" onClick={() => { cancelDraft(); setSubmissionMessage(""); }}>取消草稿</button>}
       </div>}
     </form>}
   </> : !resultChanged ? <p className="review-request-note">只有已有完成结果和执行会话的任务可提交验收请求。</p> : null}
@@ -1778,8 +1800,7 @@ function permissionSideEffectLabel(value) {
   return ({ read_only: '只读（不写入、不外发）', write_project_files: '写入项目文件', contact_external_service: '联系外部服务', publish_or_send: '发布或发送内容', purchase_or_payment: '购买或付款' })[value] ?? value;
 }
 
-function IndependentReviewImport({ request, busy, preview, blocked = false, onSubmit, onDraftDirtyChange }) {
-  const [payloadText, setPayloadText] = useState('');
+function IndependentReviewImport({ request, busy, preview, blocked = false, onSubmit, payloadText, onPayloadTextChange }) {
   const [importError, setImportError] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
   const binding = {
@@ -1799,11 +1820,11 @@ function IndependentReviewImport({ request, busy, preview, blocked = false, onSu
     }
   };
   const cancel = () => {
-    setPayloadText(''); setImportError(''); setCopyStatus('');
-    onDraftDirtyChange(false);
+    onPayloadTextChange(''); setImportError(''); setCopyStatus('');
   };
-  const submit = async (event) => {
+  const submit = (event) => {
     event.preventDefault();
+    if (busy || blocked) return;
     setImportError('');
     let parsed;
     try { parsed = JSON.parse(payloadText); }
@@ -1817,21 +1838,18 @@ function IndependentReviewImport({ request, busy, preview, blocked = false, onSu
       || typeof parsed.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(parsed.signature)) {
       setImportError('凭证字段不完整或格式错误；需 reviewerId、decision、evidence 和 Ed25519 签名；输入已保留。'); return;
     }
-    const result = await onSubmit({
+    void onSubmit(event, {
       id: request.id,
       reviewerId: parsed.reviewerId,
       decision: parsed.decision,
-      evidence: parsed.evidence,
+      evidence: parsed.evidence.trim(),
       signature: parsed.signature,
     });
-    if (!result?.ok) { setImportError(`${result?.error || 'Host 未验收该凭证'}；输入已保留。`); return; }
-    setPayloadText(''); setImportError(''); setCopyStatus('');
-    onDraftDirtyChange(false);
   };
   return <div className="independent-review-import">
     <details className="review-binding-details"><summary>查看并复制独立复核绑定字段</summary><pre>{JSON.stringify(binding, null, 2)}</pre><button className="button" disabled={busy} type="button" onClick={() => { void copyBinding(); }}>复制绑定字段</button>{copyStatus && <small role="status">{copyStatus}</small>}</details>
     <form onSubmit={(event) => { void submit(event); }}>
-      <label>粘贴独立签名复核凭证 JSON<textarea maxLength={5000} disabled={busy} value={payloadText} onChange={(event) => { setPayloadText(event.target.value); setImportError(''); onDraftDirtyChange(Boolean(event.target.value)); }} placeholder={'{"id":"…","reviewerId":"…","decision":"accept","evidence":"…","signature":"…"}'} /></label>
+      <label>粘贴独立签名复核凭证 JSON<textarea maxLength={5000} disabled={busy} value={payloadText} onChange={(event) => { onPayloadTextChange(event.target.value); setImportError(''); }} placeholder={'{"id":"…","reviewerId":"…","decision":"accept","evidence":"…","signature":"…"}'} /></label>
       <p>只读取 id、reviewerId、decision、evidence、signature；不会导入公钥或私钥。Host 验签失败时会保留原输入。</p>
       {importError && <p className="review-import-error" role="alert">{importError}</p>}
       {preview && <p className="review-preview-note">合成预览不会验签或登记独立通过，真实验签由 Host 完成。</p>}

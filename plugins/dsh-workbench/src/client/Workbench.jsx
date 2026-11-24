@@ -1115,49 +1115,58 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setScheduleSave({ adapter, status: 'saved' });
   }, undefined, () => setScheduleSave({ adapter, status: 'unknown' }));
 
-  const createReviewRequest = (input) => run(async () => {
-    const saved = await adapter.createReviewRequest(input);
-    const expectedStatus = input.risk === 'ordinary' ? 'pending_review' : 'pending_user';
-    if (!saved?.id || saved.handoffId !== input.handoffId || saved.status !== expectedStatus) throw new Error('复核请求未返回有效的持久化回执');
-    setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
-    updateReviewDraftDirty(saved.handoffId, false);
-  }, input.risk === 'ordinary' ? '普通授权内成果已提交独立复核请求' : '待用户决策记录已提交；未执行任务或增加权限');
-
   const checkOrSaveReviewRequest = async (attempt, checking) => {
-    const { input, sessionId } = attempt;
-    let outcome = { status: 'unconfirmed', message: checking ? '暂时无法核对本次验收请求。可在此重新读取。' : undefined };
+    const { input, request, kind } = attempt;
+    const handoffId = request?.handoffId ?? input.handoffId;
+    const sessionId = request?.sessionId ?? attempt.sessionId;
+    const resultDigest = request?.resultDigest ?? input.expectedResultDigest;
+    const subject = kind === 'sign' ? '签名验签回执' : kind === 'escalate' ? '转交用户决定的回执' : '本次验收请求';
+    let outcome = { status: 'unconfirmed', message: checking ? `暂时无法核对${subject}。可在此重新读取。` : undefined };
     await run(async () => {
       if (!checking) {
-        const saved = await readWithDeadline(() => adapter.createReviewRequest(input));
-        if (!reviewRequestBindsResult(saved, attempt) || !matchesNewReviewRequest(saved, input)) {
-          outcome = { status: 'unconfirmed' };
+        let saved;
+        try {
+          saved = await readWithDeadline(() => kind === 'sign' ? adapter.submitIndependentReview(input) : adapter.createReviewRequest(input));
+        } catch (reason) {
+          const message = messageOf(reason);
+          if (kind === 'sign' && (/\b(?:invalid-review-signature|reviewer-not-trusted)\b/u.test(message) || message.includes('预览不执行签名验真'))) {
+            outcome = { status: 'rejected', message: message.includes('reviewer-not-trusted')
+              ? 'Host 未信任此复核者。请核对复核者 ID 和已配置的公钥。'
+              : message.includes('invalid-review-signature')
+                ? 'Host 未通过签名验证。请核对凭证和本次成果。' : '合成预览不登记独立验签。' };
+          }
           return;
         }
+        if (!reviewSubmissionBindsResult(saved, attempt) || !matchesReviewSubmission(saved, attempt)) return;
         setWorkspace(old => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
         outcome = { status: 'saved' };
         return;
       }
-      const current = await readWithDeadline(() => readCurrentTaskWorkspace(input.handoffId));
-      const task = current.handoffs.find(item => item.id === input.handoffId);
+      const current = await readWithDeadline(() => readCurrentTaskWorkspace(handoffId));
+      const task = current.handoffs.find(item => item.id === handoffId);
       if (!task || !Array.isArray(current.reviewRequests)) return;
       const execution = task.execution;
       if (execution?.status !== 'completed' || execution.sessionId !== sessionId || !execution.result
-        || await digestReviewResultInBrowser(task.id, sessionId, execution.result) !== input.expectedResultDigest) {
+        || await digestReviewResultInBrowser(task.id, sessionId, execution.result) !== resultDigest) {
         outcome = { status: 'unconfirmed', message: '原成果已变化。请停止核对，重新打开任务查看当前成果。' };
         return;
       }
-      const saved = current.reviewRequests.find(item => item.handoffId === input.handoffId);
-      if (!saved) {
+      const saved = current.reviewRequests.find(item => item.handoffId === handoffId);
+      if (!saved && !request) {
         outcome = { status: 'pending', message: '本次请求尚未记录。可继续核对，或按原内容重试。' };
         return;
       }
-      if (!reviewRequestBindsResult(saved, attempt)) {
+      if (!reviewSubmissionBindsResult(saved, attempt)) {
         outcome = { status: 'unconfirmed', message: '已有请求与本次成果不一致。请核对原任务后重试读取。' };
         return;
       }
+      if (request && saved.status === 'pending_review' && saved.risk === 'ordinary' && !saved.escalatedAt && !saved.decidedAt && !saved.decidedBy) {
+        outcome = { status: 'pending', message: '本次操作尚未记录。可继续核对，或按原内容重试。' };
+        return;
+      }
       setWorkspace(old => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
-      outcome = matchesNewReviewRequest(saved, input) ? { status: 'saved' }
-        : { status: 'changed', message: '已读取另一份验收请求。请查看下方实际记录。' };
+      outcome = matchesReviewSubmission(saved, attempt) ? { status: 'saved' }
+        : { status: 'changed', message: request ? '验收记录已更新。请查看下方实际回执。' : '已读取另一份验收请求。请查看下方实际记录。' };
     }, undefined, () => {});
     return outcome;
   };
@@ -1206,24 +1215,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         : { status: 'changed', message: '已读取当前决定，其内容与本次提交不同。请查看下方回执。' };
     }, undefined, () => {});
     return outcome;
-  };
-
-  const submitIndependentReview = (input) => {
-    let failure = null;
-    return run(async () => {
-      try {
-        const saved = await adapter.submitIndependentReview(input);
-        if (!saved?.id || saved.decidedBy !== 'independent' || !['accepted', 'rejected'].includes(saved.status)) throw new Error('Host未返回有效的独立复核验签回执');
-        setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
-        updateReviewDraftDirty(saved.handoffId, false);
-      } catch (reason) {
-        failure = reason;
-        throw reason;
-      }
-    }, 'Host已验签并记录独立复核；未执行任务或增加权限').then((ok) => ({
-      ok,
-      error: ok ? null : failure ? messageOf(failure) : '操作处理中，请完成后重试',
-    }));
   };
 
   const addCard = (event) => {
@@ -3851,7 +3842,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
                 busy={busy} onRefresh={() => refreshHandoff(item.id)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
-              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
+              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
                 onBackToTask={hasFirstActions && selectedTaskReviewAction
                   ? () => {
                     detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
@@ -4235,13 +4226,27 @@ function formatExecutionStatus(status, handoff) {
   return ({ pending: '待手动执行', queued: '排队等待', queued_paused: '排队已暂停', cancelled: '已撤回', starting: '创建会话中', running: '执行中', completed: '已完成', failed: '失败', interrupted: '中断，可刷新' })[status] ?? status;
 }
 
-function reviewRequestBindsResult(saved, { input, sessionId }) {
-  return Boolean(saved?.id && saved.createdAt) && saved.handoffId === input.handoffId
-    && saved.sessionId === sessionId && saved.resultDigest === input.expectedResultDigest
-    && saved.resultBinding !== 'stale' && ['pending_review', 'pending_user', 'accepted', 'rejected'].includes(saved.status);
+function reviewSubmissionBindsResult(saved, { input, sessionId, request }) {
+  if (!saved?.id || !saved.createdAt || saved.resultBinding === 'stale'
+    || !['pending_review', 'pending_user', 'accepted', 'rejected'].includes(saved.status)) return false;
+  if (request) {
+    return reviewDecisionBindingMatches(saved, request) && saved.rationale === request.rationale
+      && (saved.authorizationRef ?? null) === (request.authorizationRef ?? null);
+  }
+  return saved.handoffId === input.handoffId && saved.sessionId === sessionId && saved.resultDigest === input.expectedResultDigest;
 }
 
-function matchesNewReviewRequest(saved, input) {
+function matchesReviewSubmission(saved, { kind, input }) {
+  if (kind === 'escalate') {
+    return saved.originalRisk === 'ordinary' && Boolean(saved.escalatedAt) && saved.risk === input.risk
+      && saved.escalationReason === input.rationale && ['pending_user', 'accepted', 'rejected'].includes(saved.status);
+  }
+  if (kind === 'sign') {
+    return saved.risk === 'ordinary' && saved.decidedBy === 'independent' && Boolean(saved.decidedAt)
+      && saved.status === (input.decision === 'accept' ? 'accepted' : 'rejected') && saved.reviewerId === input.reviewerId
+      && saved.reviewEvidence === input.evidence && saved.reviewSignature === input.signature
+      && /^[a-f0-9]{64}$/u.test(saved.reviewerKeyFingerprint ?? '');
+  }
   return (saved.originalRisk ?? saved.risk) === input.risk && saved.rationale === input.rationale
     && (saved.authorizationRef ?? null) === input.authorizationRef;
 }
