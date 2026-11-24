@@ -150,9 +150,13 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   }, [initialTeamProposal]);
   const [teamDraftNotice, setTeamDraftNotice] = useState('');
   const [catalogDraft, setCatalogDraft] = useState(null);
+  const [catalogSaving, setCatalogSaving] = useState(false);
+  const [catalogSaveError, setCatalogSaveError] = useState('');
   const [skillSearch, setSkillSearch] = useState('');
   const [skillStatus, setSkillStatus] = useState('');
   const organizationCatalogRef = useRef(null);
+  const catalogNameField = useRef(null);
+  const catalogOpeningControl = useRef(null);
   const [readingSkillFile, setReadingSkillFile] = useState(false);
   const [skillError, setSkillError] = useState('');
   const [presetImport, setPresetImport] = useState(null);
@@ -206,21 +210,49 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     }).catch(() => { if (active) setPublicSkillSources([]); });
     return () => { active = false; };
   }, [onListPublicSkillSources]);
-  useEffect(() => { onCatalogDraftDirtyChange?.(Boolean(catalogDraft)); }, [catalogDraft, onCatalogDraftDirtyChange]);
+  const catalogEditorOpen = Boolean(catalogDraft);
+  useEffect(() => {
+    if (catalogEditorOpen) {
+      catalogNameField.current?.focus();
+    } else if (catalogOpeningControl.current) {
+      const source = catalogOpeningControl.current;
+      const collapsed = source.closest('details:not([open])');
+      const fallback = organizationCatalogRef.current?.querySelector('summary');
+      const target = source.isConnected ? (collapsed?.querySelector('summary') ?? source) : fallback;
+      (target?.disabled ? fallback : target)?.focus();
+      catalogOpeningControl.current = null;
+    }
+  }, [catalogEditorOpen]);
+  useEffect(() => { onCatalogDraftDirtyChange?.(catalogEditorOpen); }, [catalogEditorOpen, onCatalogDraftDirtyChange]);
   useEffect(() => () => { onCatalogDraftDirtyChange?.(false); }, [onCatalogDraftDirtyChange]);
 
-  const openCatalogDraft = (next) => {
+  const openCatalogDraft = (next, control) => {
     if (catalogDraft) return;
+    catalogOpeningControl.current = control;
+    setCatalogSaveError('');
     setCatalogDraft(next);
   };
 
+  const closeCatalogDraft = () => {
+    const editor = catalogNameField.current?.closest('fieldset');
+    const active = editor?.ownerDocument.activeElement;
+    if (editor && active !== editor.ownerDocument.body && !editor.contains(active)) catalogOpeningControl.current = null;
+    setCatalogDraft(null);
+  };
+
   const saveCatalogDraft = async () => {
-    if (!catalogDraft?.name?.trim()) return;
+    if (busy || !catalogDraft?.name?.trim()) return;
     const save = catalogDraft.kind === 'position' ? onSavePosition : onSaveSkill;
     if (typeof save !== 'function') return;
     const { kind, ...input } = catalogDraft;
-    const saved = await save({ ...input, name: input.name.trim(), description: input.description ?? '', isTemplate: input.isTemplate === true });
-    if (saved === true) setCatalogDraft(null);
+    setCatalogSaveError('');
+    setCatalogSaving(true);
+    try {
+      const saved = await save({ ...input, name: input.name.trim(), description: input.description ?? '', isTemplate: input.isTemplate === true }, setCatalogSaveError);
+      if (saved === true) closeCatalogDraft();
+    } finally {
+      setCatalogSaving(false);
+    }
   };
 
   const importSkill = async (event) => {
@@ -379,7 +411,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => {
             if (onStartCreate(publicSkillPreview.draft)) { setPublicSkillPreview(null); setCreationOpen(false); setAssistantOpen(false); }
           }}>填入可编辑的 Agent 草稿</button>
-          {canEditCatalog && <button className="button" type="button" disabled={busy || Boolean(catalogDraft)} onClick={() => {
+          {canEditCatalog && <button className="button" type="button" disabled={busy || catalogEditorOpen} onClick={(event) => {
             const { draft: source, sourceUrl, normalizedUrl, fingerprint } = publicSkillPreview;
             const revision = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/([a-f0-9]{40})\//i.exec(normalizedUrl)?.[1];
             openCatalogDraft(skillCatalogDraft({
@@ -389,12 +421,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
                 ...(revision ? { version: revision } : {}),
                 ...(source.license ? { license: source.license } : {}),
               },
-            }));
-            const catalog = organizationCatalogRef.current;
-            if (catalog) {
-              catalog.open = true;
-              catalog.querySelector('summary')?.focus();
-            }
+            }), event.currentTarget);
+            if (organizationCatalogRef.current) organizationCatalogRef.current.open = true;
           }}>登记为技能目录草稿</button>}
         </section>}
       </details>}
@@ -465,12 +493,12 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       <p>岗位和技能仅是任务说明，不授予模型、工具、档案或其他资料权限。样例只进入草稿，保存后才加入可选项。</p>
       <div className="agent-organization-catalog-grid">
         <section aria-label="岗位配置"><h4>岗位</h4>
-          <button className="button agent-organization-sample" type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft({ kind: 'position', id: null, name: '', description: '', isTemplate: false })}>新建岗位</button>
-          {(organizationCatalog.positions ?? []).map((item) => <div className="agent-organization-catalog-row" key={item.id}><span><b>{item.name}</b><small>{item.description || '未填写说明'}{item.isTemplate ? ' · 模板' : ''}</small></span><button className="button" type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft({ kind: 'position', id: item.id, name: item.name, description: item.description, isTemplate: item.isTemplate })}>编辑</button></div>)}
-          {(organizationCatalog.samplePositions ?? []).filter((item) => !(organizationCatalog.positions ?? []).some((saved) => saved.name === item.name)).map((item, index) => <button className="button agent-organization-sample" key={`position-${index}`} type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft({ kind: 'position', id: null, name: item.name, description: item.description, isTemplate: true })}>岗位样例草稿：{item.name}</button>)}
+          <button className="button agent-organization-sample" type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={(event) => openCatalogDraft({ kind: 'position', id: null, name: '', description: '', isTemplate: false }, event.currentTarget)}>新建岗位</button>
+          {(organizationCatalog.positions ?? []).map((item) => <div className="agent-organization-catalog-row" key={item.id}><span><b>{item.name}</b><small>{item.description || '未填写说明'}{item.isTemplate ? ' · 模板' : ''}</small></span><button className="button" type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} aria-label={`编辑岗位 ${item.name}`} onClick={(event) => openCatalogDraft({ kind: 'position', id: item.id, name: item.name, description: item.description, isTemplate: item.isTemplate }, event.currentTarget)}>编辑</button></div>)}
+          {(organizationCatalog.samplePositions ?? []).filter((item) => !(organizationCatalog.positions ?? []).some((saved) => saved.name === item.name)).map((item, index) => <button className="button agent-organization-sample" key={`position-${index}`} type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={(event) => openCatalogDraft({ kind: 'position', id: null, name: item.name, description: item.description, isTemplate: true }, event.currentTarget)}>岗位样例草稿：{item.name}</button>)}
         </section>
         <section aria-label="技能配置"><h4>技能</h4>
-          <button className="button agent-organization-sample" type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft(skillCatalogDraft())}>新建技能</button>
+          <button className="button agent-organization-sample" type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={(event) => openCatalogDraft(skillCatalogDraft(), event.currentTarget)}>新建技能</button>
           {catalogSkills.length > 0 && <>
             <label>搜索已保存技能<input type="search" placeholder="名称、适用场景或来源" value={skillSearch} onChange={(event) => setSkillSearch(event.target.value)} /></label>
             <label>目录状态<select value={skillStatus} onChange={(event) => setSkillStatus(event.target.value)}>
@@ -484,17 +512,22 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
               <SkillCatalogSummary skill={item} />
               <SkillCatalogDetails skill={item} />
             </div>
-            <button className="button" type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} aria-label={`编辑技能 ${item.name}`} onClick={() => openCatalogDraft(skillCatalogDraft(item))}>编辑</button>
+            <button className="button" type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} aria-label={`编辑技能 ${item.name}`} onClick={(event) => openCatalogDraft(skillCatalogDraft(item), event.currentTarget)}>编辑</button>
           </div>)}
-          {(organizationCatalog.sampleSkills ?? []).filter((item) => !catalogSkills.some((saved) => saved.name === item.name)).map((item) => <button className="button agent-organization-sample" key={item.name} type="button" disabled={busy || Boolean(catalogDraft)} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={() => openCatalogDraft(skillCatalogDraft({ ...item, id: null, isTemplate: true, catalog: { sourceKind: 'sample' } }))}>技能样例草稿：{item.name}</button>)}
+          {(organizationCatalog.sampleSkills ?? []).filter((item) => !catalogSkills.some((saved) => saved.name === item.name)).map((item) => <button className="button agent-organization-sample" key={item.name} type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={(event) => openCatalogDraft(skillCatalogDraft({ ...item, id: null, isTemplate: true, catalog: { sourceKind: 'sample' } }), event.currentTarget)}>技能样例草稿：{item.name}</button>)}
         </section>
       </div>
       {catalogDraft && <fieldset className="agent-organization-catalog-editor"><legend>{catalogDraft.id ? '编辑' : '新建'}{catalogDraft.kind === 'position' ? '岗位' : '技能'}草稿</legend>
         <p>保存或放弃草稿后，才能编辑其他项目。</p>
-        <label>名称<input disabled={busy} maxLength={80} value={catalogDraft.name} onChange={(event) => setCatalogDraft({ ...catalogDraft, name: event.target.value })} /></label>
+        <label>名称<input ref={catalogNameField} disabled={busy} maxLength={80} value={catalogDraft.name} onChange={(event) => setCatalogDraft({ ...catalogDraft, name: event.target.value })} /></label>
         <label>工作说明<textarea disabled={busy} maxLength={600} rows={3} value={catalogDraft.description} onChange={(event) => setCatalogDraft({ ...catalogDraft, description: event.target.value })} /></label>
         {catalogDraft.kind === 'skill' && <SkillCatalogEditor value={catalogDraft.catalog} disabled={busy} onChange={(catalog) => setCatalogDraft({ ...catalogDraft, catalog })} />}
-        <div className="agent-management-actions"><button className="button button-primary" type="button" disabled={busy || !catalogDraft.name.trim()} onClick={() => { void saveCatalogDraft(); }}>保存配置</button><button className="button" type="button" disabled={busy} onClick={() => setCatalogDraft(null)}>放弃草稿</button></div>
+        {catalogSaveError && <p className="notice notice-error" role="alert">保存未确认，草稿已保留。{catalogSaveError}</p>}
+        <div className="agent-management-actions">
+          <button className="button button-primary" type="button" disabled={!catalogDraft.name.trim()} aria-disabled={busy || undefined} onClick={() => { void saveCatalogDraft(); }}>保存配置</button>
+          <button className="button" type="button" disabled={busy} onClick={closeCatalogDraft}>放弃草稿</button>
+          <span role="status">{catalogSaving ? '正在保存配置…' : ''}</span>
+        </div>
       </fieldset>}
     </details>}
     </section>

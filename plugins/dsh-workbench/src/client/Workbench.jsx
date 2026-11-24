@@ -1537,7 +1537,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       : 'Agent 配置已更新；已有交办快照保持不变');
   };
 
-  const saveOrganizationRecord = (kind, input) => run(async () => {
+  const saveOrganizationRecord = (kind, input, reportError) => run(async () => {
     const isPosition = kind === 'position';
     const saved = input.id
       ? await (isPosition ? adapter.updatePosition(input) : adapter.updateSkill(input))
@@ -1550,7 +1550,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         ? records.map((item) => item.id === saved.id ? saved : item)
         : [...records, saved] } };
     });
-  }, `${kind === 'position' ? '岗位' : '技能'}配置已保存；未授予权限`);
+  }, `${kind === 'position' ? '岗位' : '技能'}配置已保存；未授予权限`, reportError);
 
   const previewAgentRetirement = async (agentId) => {
     const agent = workspace.agents.find((item) => item.id === agentId);
@@ -3259,7 +3259,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
         adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId} onOpenArchiveSettings={openAgentArchiveSettings} retirementBlocked={hasUnsavedDraft}
         agents={workspace.agents} teamProposalAgents={workspace.teamProposalAgents} cards={workspace.cards} organizationCatalog={workspace.organizationCatalog} busy={busy} onSelectCard={selectCard}
-        onSavePosition={(input) => saveOrganizationRecord('position', input)} onSaveSkill={(input) => saveOrganizationRecord('skill', input)}
+        onSavePosition={(input, reportError) => saveOrganizationRecord('position', input, reportError)}
+        onSaveSkill={(input, reportError) => saveOrganizationRecord('skill', input, reportError)}
         agentManagementDraft={agentManagementDraft} onAgentDraftChange={setAgentManagementDraft}
         onStartAgentCreate={(initial) => startAgentManagementDraft(null, initial)} onStartAgentEdit={startAgentManagementDraft}
         onCancelAgentDraft={cancelAgentManagementDraft} onSaveAgentDraft={saveAgentManagementDraft}

@@ -12,10 +12,16 @@ it('reads the editable organization catalog on entering Agent settings, with a s
       import { Workbench } from './Workbench.jsx';
       const skill = { id: 'fixture-skill', name: '合成停用技能', description: '完整技能说明',
         isTemplate: false, catalog: { status: 'disabled', sourceKind: 'manual', applicability: '合成场景' } };
-      const organizationCatalog = { positions: [], skills: [skill], samplePositions: [], sampleSkills: [] };
+      const positions = [
+        { id: 'fixture-position-1', name: '合成项目管理', description: '计划与交付' },
+        { id: 'fixture-position-2', name: '合成质量复核', description: '独立复核' },
+      ];
+      const organizationCatalog = { positions, skills: [skill], samplePositions: [], sampleSkills: [] };
       window.overviewReads = [];
       window.catalogReads = 0;
       window.skillWrites = [];
+      window.rejectNextSkillSave = true;
+      window.skillSaveAttempts = 0;
       const adapter = {
         scopedOrganizationCatalog: true,
         getWorkspaceOverview: async (revision, includeCatalog = true) => {
@@ -30,6 +36,13 @@ it('reads the editable organization catalog on entering Agent settings, with a s
         },
         async getWorkspace() { throw new Error('Unexpected full workspace read'); },
         async updateSkill(input) {
+          window.skillSaveAttempts += 1;
+          if (window.rejectNextSkillSave) {
+            window.rejectNextSkillSave = false;
+            return new Promise((resolve, reject) => {
+              window.rejectPendingSkillSave = () => reject(new Error('合成保存失败'));
+            });
+          }
           window.skillWrites.push(input);
           const saved = { ...skill, ...input };
           organizationCatalog.skills = [saved];
@@ -58,13 +71,33 @@ it('reads the editable organization catalog on entering Agent settings, with a s
     await page.getByText(/读取工作区失败：合成目录暂不可用/).waitFor();
     await page.getByRole('button', { name: '重新读取', exact: true }).click();
     await page.getByText('岗位与技能配置', { exact: true }).click();
-    await page.getByRole('button', { name: '编辑技能 合成停用技能' }).click();
+    const position = page.getByRole('button', { name: '编辑岗位 合成项目管理', exact: true });
+    expect(await page.getByRole('button', { name: '编辑岗位 合成质量复核', exact: true }).count()).toBe(1);
+    await position.press('Enter');
+    const positionEditor = page.getByRole('group', { name: '编辑岗位草稿' });
+    await expect.poll(() => positionEditor.getByLabel('名称', { exact: true }).evaluate(node => node === document.activeElement)).toBe(true);
+    await positionEditor.getByRole('button', { name: '放弃草稿' }).press('Enter');
+    await expect.poll(() => position.evaluate(node => node === document.activeElement)).toBe(true);
+    const skillButton = page.getByRole('button', { name: '编辑技能 合成停用技能' });
+    await skillButton.press('Enter');
     const editor = page.getByRole('group', { name: '编辑技能草稿' });
+    await expect.poll(() => editor.getByLabel('名称', { exact: true }).evaluate(node => node === document.activeElement)).toBe(true);
     expect(await editor.getByLabel('工作说明').inputValue()).toBe('完整技能说明');
     expect(await editor.getByLabel('目录状态').inputValue()).toBe('disabled');
     await editor.getByLabel('工作说明').fill('已编辑合成技能');
-    await editor.getByRole('button', { name: /保存/ }).click();
+    const save = editor.getByRole('button', { name: '保存配置', exact: true });
+    await save.press('Enter');
+    await editor.getByRole('status').filter({ hasText: '正在保存配置' }).waitFor();
+    expect(await save.getAttribute('aria-disabled')).toBe('true');
+    await save.press('Enter');
+    expect(await page.evaluate(() => window.skillSaveAttempts)).toBe(1);
+    await page.evaluate(() => window.rejectPendingSkillSave());
+    await editor.getByRole('alert').filter({ hasText: '合成保存失败' }).waitFor();
+    expect(await editor.getByLabel('工作说明').inputValue()).toBe('已编辑合成技能');
+    await expect.poll(() => save.evaluate(node => node === document.activeElement)).toBe(true);
+    await save.press('Enter');
     await page.getByText('技能配置已保存；未授予权限', { exact: true }).waitFor();
+    await expect.poll(() => skillButton.evaluate(node => node === document.activeElement)).toBe(true);
     expect(await page.evaluate(() => window.skillWrites)).toMatchObject([{ id: 'fixture-skill', description: '已编辑合成技能' }]);
     expect(await reads()).toEqual([false]);
     expect(await page.evaluate(() => window.catalogReads)).toBe(2);

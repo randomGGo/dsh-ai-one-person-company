@@ -793,6 +793,9 @@
 }
 .workbench .agent-management .agent-canvas-return .button { width: max-content; min-height: 34px; padding: 4px 10px; }
 .workbench .agent-management .agent-canvas-return .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
+.workbench .agent-organization-catalog > .agent-organization-catalog-editor { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); }
+.workbench .agent-organization-catalog-editor :is(input:not([type="checkbox"], [type="radio"]), textarea, select) { box-sizing: border-box; max-inline-size: 100%; min-inline-size: 0; }
+.workbench .agent-organization-catalog-editor .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 
 
 /* Desktop spacing: a common panel inset; compact rhythm within one group. */

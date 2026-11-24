@@ -84,8 +84,9 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await empty.textContent()).toContain('创建任务后');
     expect(await report.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible');
     expect((await empty.boundingBox()).height).toBeLessThan(100);
-    const fields = await support.locator('.ceo-patrol-fields').all();
-    expect(fields.length).toBe(2);
+    const patrolFields = support.locator('.ceo-patrol-fields');
+    await expect.poll(() => patrolFields.count()).toBe(2);
+    const fields = await patrolFields.all();
     for (const [width, columns] of [[2560, 3], [1040, 2], [780, 1]]) {
       await page.setViewportSize({ width, height: 1080 });
       expect((await support.boundingBox()).width).toBeLessThanOrEqual(1216);
