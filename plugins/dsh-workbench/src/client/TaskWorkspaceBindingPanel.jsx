@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const messages = {
   'workspace-binding-owner-required': '只能由工作台用户绑定工作区。',
@@ -13,7 +14,8 @@ const messages = {
 export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], onBindingChanged = () => {}, onViewHandoff, formatDate }) {
   const [opened, setOpened] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [operationLabel, setOperationLabel] = useState('');
+  const busy = Boolean(operationLabel);
   const [root, setRoot] = useState('');
   const [scope, setScope] = useState('');
   const [inspection, setInspection] = useState(null);
@@ -23,27 +25,30 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
   const available = ['getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace']
     .every((method) => typeof adapter?.[method] === 'function');
 
-  const act = async (operation) => {
+  const act = async (label, operation) => {
     if (pending.current) return;
-    pending.current = true; setBusy(true); setError('');
+    pending.current = true; setOperationLabel(label); setError('');
     try { await operation(); }
-    catch (reason) { setError(messages[reason?.message] ?? '工作区检查未通过，请核对目录、Git 分支和修改范围。'); }
-    finally { pending.current = false; setBusy(false); }
+    catch (reason) {
+      setError(reason?.name === 'TimeoutError' ? `${label}超时。请先核对当前状态，再重试。`
+        : messages[reason?.message] ?? `${label}失败。请重试。`);
+    }
+    finally { pending.current = false; setOperationLabel(''); }
   };
-  const load = () => act(async () => {
-    const binding = await adapter.getTaskWorkspaceBinding(handoffId);
+  const load = () => act('读取已保存绑定', async () => {
+    const binding = await readWithDeadline(() => adapter.getTaskWorkspaceBinding(handoffId));
     setRoot(binding?.workspaceRoot ?? ''); setScope((binding?.declaredScope ?? []).join('\n'));
     setInspection(binding ? { status: 'unchecked', binding, conflicts: [] } : null);
     setCandidate(null); setLoaded(true);
   });
-  const check = () => act(async () => {
+  const check = () => act('检查目录与范围', async () => {
     setCandidate(null);
-    const result = await adapter.previewTaskWorkspaceBinding({ handoffId, workspaceRoot: root.trim(),
-      declaredScope: scope.split(/\r?\n/).map((value) => value.trim()).filter(Boolean) });
+    const result = await readWithDeadline(() => adapter.previewTaskWorkspaceBinding({ handoffId, workspaceRoot: root.trim(),
+      declaredScope: scope.split(/\r?\n/).map((value) => value.trim()).filter(Boolean) }));
     if (result?.status !== 'ready' || !result.input) throw new Error('workspace-binding-preview-unavailable');
     setCandidate(result);
   });
-  const bind = () => act(async () => {
+  const bind = () => act('关联工作区', async () => {
     if (!candidate) return;
     const result = await adapter.bindTaskWorkspace(candidate.input);
     setInspection(result); setCandidate(null);
@@ -73,16 +78,16 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
           <WorkspaceConflicts conflicts={inspection.conflicts} handoffs={handoffs} onViewHandoff={onViewHandoff} />
           {inspection.coordinationIncomplete && <p>部分改动路径或子模块未能核对，请补查后再安排并行。</p>}
           {inspection.status === 'verified' && !inspection.coordinationIncomplete && !inspection.conflicts?.length && <p>已登记的同仓库任务中，未发现交叉路径或共用目录。</p>}
-          <button className="button" type="button" disabled={busy} onClick={() => void act(async () => {
-            setInspection(await adapter.inspectTaskWorkspaceBinding(handoffId));
+          <button className="button" type="button" aria-disabled={busy} onClick={() => void act('核对当前工作区', async () => {
+            setInspection(await readWithDeadline(() => adapter.inspectTaskWorkspaceBinding(handoffId)));
           })}>核对当前工作区</button>
         </div>}
         <label>已有代码目录<input value={root} maxLength={2000} disabled={busy || !loaded}
           placeholder="填写此任务独立 Git 工作区的完整路径" onChange={(event) => change(() => setRoot(event.target.value))} /></label>
         <label>计划修改的文件或目录（每行一项）<textarea value={scope} rows={3} maxLength={50000} disabled={busy || !loaded}
           placeholder={'src/features\ntests/features.test.mjs'} onChange={(event) => change(() => setScope(event.target.value))} /></label>
-        <button className="button" type="button" disabled={busy || !loaded || !root.trim() || !scope.trim()} onClick={() => void check()}>检查目录与范围</button>
-        <button className="button" type="button" disabled={busy} onClick={() => void load()}>重新载入已保存绑定</button>
+        <button className="button" type="button" disabled={!loaded || !root.trim() || !scope.trim()} aria-disabled={busy} onClick={() => void check()}>检查目录与范围</button>
+        <button className="button" type="button" aria-disabled={busy} onClick={() => void load()}>重新载入已保存绑定</button>
         {candidate && <div className="task-workspace-facts">
           <p>待确认：<code>{candidate.input.workspaceRoot}</code> · 分支 <code>{candidate.input.branch}</code> · 基线 {candidate.input.baseCommit.slice(0, 8)} · 当前提交 {candidate.input.currentCommit.slice(0, 8)}</p>
           <p>修改范围：{candidate.input.declaredScope.join('、')}</p>
@@ -91,7 +96,7 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
           {candidate.coordinationIncomplete && <p>部分改动路径或子模块未能核对，请补查后再安排并行。</p>}
           <button className="button button-primary" type="button" disabled={busy} onClick={() => void bind()}>确认关联此任务</button>
         </div>}
-        {busy && <p role="status">正在核对工作区…</p>}
+        {busy && <p role="status">正在{operationLabel}…</p>}
         {error && <p role="alert">{error}</p>}
         {currentTask && <TaskRunOverlap key={handoffId} currentTask={currentTask} handoffs={handoffs} formatDate={formatDate} />}
       </>}

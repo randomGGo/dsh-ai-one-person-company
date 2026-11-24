@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { buildTaskRecoveryModel } from './task-recovery-model.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const hostEvidence = {
   same_instance: '原执行 Host 仍是当前实例。',
@@ -35,22 +36,24 @@ export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = fa
 
   useEffect(() => {
     if (!opened) return undefined;
+    const controller = new AbortController();
     let live = true;
     void Promise.allSettled([
-      checkpointAvailable ? Promise.resolve().then(() => adapter.getContextGovernance(handoffId)) : null,
-      bindingAvailable ? Promise.resolve().then(() => inspectWorkspace
-        ? adapter.inspectTaskWorkspaceBinding(handoffId) : adapter.getTaskWorkspaceBinding(handoffId)) : null,
-      sessionInspectionAvailable ? Promise.resolve().then(() => adapter.inspectTaskRecoverySession(handoffId)) : null,
+      checkpointAvailable ? readWithDeadline(() => adapter.getContextGovernance(handoffId), controller) : null,
+      bindingAvailable ? readWithDeadline(() => inspectWorkspace
+        ? adapter.inspectTaskWorkspaceBinding(handoffId) : adapter.getTaskWorkspaceBinding(handoffId), controller) : null,
+      sessionInspectionAvailable ? readWithDeadline(() => adapter.inspectTaskRecoverySession(handoffId), controller) : null,
     ]).then(([checkpoint, binding, session]) => {
       if (live) setRead({ key, adapter, checkpoint, binding, session });
     });
-    return () => { live = false; };
+    return () => { live = false; controller.abort(); };
   }, [opened, key, adapter, handoffId, checkpointAvailable, bindingAvailable, inspectWorkspace, sessionInspectionAvailable]);
 
   const checkpointLoaded = checkpointAvailable && current?.checkpoint.status === 'fulfilled';
   const bindingLoaded = bindingAvailable && current?.binding.status === 'fulfilled';
   const bindingValue = current?.binding.value;
-  const readError = current && [current.checkpoint, current.binding, current.session].some(result => result.status === 'rejected');
+  const readFailures = current ? [current.checkpoint, current.binding, current.session].filter(result => result.status === 'rejected') : [];
+  const readTimedOut = readFailures.some(result => result.reason?.name === 'TimeoutError');
   const model = buildTaskRecoveryModel({ handoff, checkpoint: current?.checkpoint.value, checkpointLoaded,
     workspaceBinding: inspectWorkspace ? bindingValue?.binding : bindingValue,
     workspaceBindingLoaded: bindingLoaded, workspaceInspection: inspectWorkspace ? bindingValue : null,
@@ -67,7 +70,7 @@ export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = fa
     {opened && <>
       <p>任务状态、DSH 会话连接和代码文件版本是三类不同证据；本区只读展示现有凭证，不执行恢复。</p>
       {loading && <p role="status">正在读取恢复凭证…</p>}
-      {readError && <p role="status">部分凭证读取失败；该层恢复范围未核实。可刷新或重新展开后重试。</p>}
+      {readFailures.length > 0 && <p role="status">部分凭证读取{readTimedOut ? '超时' : '失败'}。相关恢复范围尚未核实，可刷新重试。</p>}
       <button className="button" type="button" disabled={loading} onClick={() => setRefresh(value => value + 1)}>
         {loading ? '正在读取恢复凭证…' : workspaceInspectionAvailable ? '刷新恢复凭证并核对当前工作区' : '刷新恢复凭证'}
       </button>

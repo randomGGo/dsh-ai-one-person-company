@@ -5,6 +5,7 @@ import { buildTaskReviewEvidenceDraft, deliveryAcceptanceId } from './task-revie
 import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
 import { WorkflowLocalTestEvidence, WorkflowRunReproduction } from './WorkflowRunReproduction.jsx';
 import { workflowRunChecks } from '../shared/workflow-run-reproduction.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const statusLabel = {
   pending_review: '待独立复核',
@@ -37,6 +38,7 @@ const artifactReasonLabel = {
   'file-not-in-workspace-evidence': '未在绑定仓库中找到该文件',
   'registered-test-evidence-digest-mismatch': '当前本地报告与登记指纹不一致，请查回原始报告',
   'git-inspection-failed': 'Git 只读检查失败',
+  'inspection-timeout': '工作区读取超过 15 秒，请重试',
   'inspection-failed': '文件与差异检查失败',
 };
 
@@ -520,15 +522,16 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
     setFileResult(null);
     if (listing) setListResult(null);
     try {
-      const result = await onInspectArtifacts(taskId, listing ? { listOnly: true } : file);
+      const result = await readWithDeadline(() => onInspectArtifacts(taskId, listing ? { listOnly: true } : file));
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
         if (!listing && (result.status === 'changed' || (result.binding && list?.binding
           && (result.binding.id !== list.binding.id || result.binding.revision !== list.binding.revision)))) setListResult(null);
         setResult({ ...result, file, checkedAt: new Date().toISOString(), taskSnapshot: capturedTaskSnapshot });
       }
-    } catch {
+    } catch (reason) {
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
-        setResult({ status: 'unavailable', reason: 'inspection-failed', file, taskSnapshot: capturedTaskSnapshot });
+        setResult({ status: 'unavailable', reason: reason?.name === 'TimeoutError' ? 'inspection-timeout' : 'inspection-failed',
+          file, taskSnapshot: capturedTaskSnapshot });
       }
     } finally {
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) setLoading(false);

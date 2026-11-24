@@ -96,3 +96,59 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
     }
   }
 }, 30000);
+
+it('lets the user retry a failed workspace evidence read', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
+        const handoff = { id: 'synthetic-retry-task', goal: '合成重试任务', execution: { status: 'completed' } };
+        window.calls = 0;
+        const inspect = async () => {
+          window.calls++;
+          if (window.calls === 1) return new Promise(() => {});
+          return { status: 'verified', binding: { id: 'synthetic-binding', revision: 1, branch: 'fixture',
+            baseCommit: '1'.repeat(40), currentCommit: '1'.repeat(40) }, artifacts: [] };
+        };
+        const root = createRoot(document.getElementById('root'));
+        root.render(
+          <TaskDeliverablesPanel handoff={handoff} onInspectArtifacts={inspect} />
+        );
+      `,
+      resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  let ownedPids = [];
+  try {
+    const record = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+      `Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid} AND Name='msedge.exe'" | Where-Object CommandLine -Like '*--remote-debugging-pipe*' | Select-Object ProcessId,ParentProcessId,CreationDate | ConvertTo-Json -Compress`],
+    { encoding: 'utf8', windowsHide: true }).trim();
+    const processes = record ? [JSON.parse(record)].flat() : [];
+    ownedPids = processes.map(child => child.ProcessId);
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.getByText('成果、审阅与履历', { exact: true }).click();
+    const section = page.getByRole('region', { name: '工作区成果文件与差异' });
+    const inspectButton = section.getByRole('button', { name: '查看变更文件' });
+    await inspectButton.click();
+    await section.getByText(/工作区证据未核验：工作区读取超过 15 秒/u).waitFor({ timeout: 20000 });
+    expect(await page.evaluate(() => window.calls)).toBe(1);
+    await section.getByRole('button', { name: '刷新变更列表' }).click();
+    await section.getByText(/没有发现变更文件/u).waitFor();
+    expect(await page.evaluate(() => window.calls)).toBe(2);
+  } finally {
+    await browser.close();
+    if (ownedPids.length) {
+      const remaining = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+        `Get-Process -Id ${ownedPids.join(',')} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id; exit 0`],
+      { encoding: 'utf8', windowsHide: true }).trim();
+      expect(remaining).toBe('');
+    }
+  }
+}, 30000);

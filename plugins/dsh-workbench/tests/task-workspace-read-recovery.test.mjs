@@ -1,0 +1,142 @@
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { beforeAll, afterAll, expect, it } from 'vitest';
+
+let browser;
+let script;
+
+beforeAll(async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const bundle = await build({
+    stdin: { resolveDir: client, loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
+      import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
+      createRoot(document.getElementById('root')).render(<>
+        <TaskWorkspaceBindingPanel adapter={window.adapter} handoffId="synthetic-task" />
+        <TaskRecoveryPanel adapter={window.adapter} handoff={window.handoff} />
+      </>);
+    ` },
+    bundle: true, platform: 'browser', write: false,
+  });
+  script = bundle.outputFiles[0].text;
+  browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'],
+  });
+});
+
+afterAll(async () => { await browser?.close(); });
+
+async function fixture() {
+  const page = await browser.newPage({ viewport: { width: 880, height: 540 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(2500);
+  await page.route('**/*', route => route.abort());
+  await page.clock.install();
+  await page.setContent('<!doctype html><html lang="zh"><div id="root"></div>');
+  await page.evaluate(() => {
+    window.requests = { load: [], check: [], inspect: [], session: [] };
+    const deferRead = name => (...args) => new Promise(resolve => window.requests[name].push({ args, resolve }));
+    window.handoff = { id: 'synthetic-task', execution: { status: 'failed', sessionId: 'synthetic-session' } };
+    window.adapter = {
+      getTaskWorkspaceBinding: deferRead('load'),
+      previewTaskWorkspaceBinding: deferRead('check'),
+      inspectTaskWorkspaceBinding: deferRead('inspect'),
+      inspectTaskRecoverySession: deferRead('session'),
+      bindTaskWorkspace: () => { throw new Error('Fixture does not write bindings'); },
+    };
+    window.binding = {
+      handoffId: 'synthetic-task', workspaceRoot: 'C:/synthetic/current', branch: 'synthetic',
+      baseCommit: 'a'.repeat(40), currentCommit: 'b'.repeat(40), declaredScope: ['src'], revision: 1,
+    };
+  });
+  await page.addScriptTag({ content: script });
+  return page;
+}
+
+async function waitForRequest(page, name, count) {
+  await expect.poll(() => page.evaluate(key => window.requests[key].length, name)).toBe(count);
+}
+
+it('recovers stalled binding reads and checks without losing the draft or accepting late results', async () => {
+  const page = await fixture();
+  try {
+    const panel = page.locator('.task-workspace-binding');
+    await panel.getByText('代码工作区与修改范围', { exact: true }).press('Enter');
+    await waitForRequest(page, 'load', 1);
+    await page.clock.fastForward(15_100);
+    await panel.getByRole('alert').getByText(/读取已保存绑定超时/).waitFor();
+    const reload = panel.getByRole('button', { name: '重新载入已保存绑定' });
+    await reload.press('Enter');
+    await waitForRequest(page, 'load', 2);
+    await page.evaluate(() => window.requests.load[1].resolve(window.binding));
+    const root = panel.getByRole('textbox', { name: '已有代码目录' });
+    await expect.poll(() => root.inputValue()).toBe('C:/synthetic/current');
+    await page.evaluate(() => window.requests.load[0].resolve({ ...window.binding, workspaceRoot: 'C:/synthetic/old' }));
+    const inspect = panel.getByRole('button', { name: '核对当前工作区' });
+    await inspect.press('Enter');
+    await waitForRequest(page, 'inspect', 1);
+    await page.clock.fastForward(15_100);
+    await panel.getByRole('alert').getByText(/核对当前工作区超时/).waitFor();
+    await inspect.press('Enter');
+    await waitForRequest(page, 'inspect', 2);
+    await page.evaluate(() => window.requests.inspect[1].resolve({ status: 'verified', binding: window.binding }));
+    await panel.getByText('目录与提交身份已核验', { exact: true }).waitFor();
+    await page.evaluate(() => window.requests.inspect[0].resolve({ status: 'changed', binding: window.binding }));
+    await root.fill('C:/synthetic/replacement');
+    const scope = panel.getByRole('textbox', { name: /计划修改的文件或目录/ });
+    await scope.fill('src/ui\r\ntests/ui');
+    const check = panel.getByRole('button', { name: '检查目录与范围' });
+    await check.press('Enter');
+    await waitForRequest(page, 'check', 1);
+    await page.clock.fastForward(15_100);
+    await panel.getByRole('alert').getByText(/检查目录与范围超时/).waitFor();
+    expect(await root.inputValue()).toBe('C:/synthetic/replacement');
+    expect(await scope.inputValue()).toBe('src/ui\ntests/ui');
+    expect(await panel.getByRole('button', { name: '确认关联此任务' }).count()).toBe(0);
+    await check.press('Enter');
+    await waitForRequest(page, 'check', 2);
+    await page.evaluate(() => window.requests.check[1].resolve({ status: 'ready', input: {
+      ...window.binding, ...window.requests.check[1].args[0],
+    } }));
+    await panel.getByText('待确认：', { exact: false }).waitFor();
+    await page.evaluate(() => window.requests.check[0].resolve({ status: 'ready', input: {
+      ...window.binding, workspaceRoot: 'C:/synthetic/late-candidate',
+    } }));
+    expect(await panel.getByText('C:/synthetic/late-candidate', { exact: true }).count()).toBe(0);
+    expect(await panel.getByText('目录与提交身份已核验', { exact: true }).count()).toBe(1);
+    expect(await panel.getByText('C:/synthetic/replacement', { exact: true }).count()).toBe(1);
+  } finally {
+    await page.close();
+  }
+});
+
+it('keeps successful recovery evidence visible when another read stalls and allows a bounded retry', async () => {
+  const page = await fixture();
+  try {
+    const panel = page.locator('.task-recovery-panel');
+    await panel.getByText('分层恢复范围', { exact: true }).press('Enter');
+    await waitForRequest(page, 'load', 1);
+    await waitForRequest(page, 'session', 1);
+    await page.evaluate(() => window.requests.load[0].resolve(window.binding));
+    await page.clock.fastForward(15_100);
+    await panel.getByRole('status').getByText(/部分凭证读取超时/).waitFor();
+    const refresh = panel.getByRole('button', { name: '刷新恢复凭证并核对当前工作区' });
+    expect(await refresh.isEnabled()).toBe(true);
+    expect(await panel.getByText(/登记分支 synthetic/).count()).toBe(1);
+    await refresh.press('Enter');
+    await waitForRequest(page, 'inspect', 1);
+    await waitForRequest(page, 'session', 2);
+    await page.evaluate(() => {
+      window.requests.inspect[0].resolve({ status: 'verified', binding: window.binding });
+      window.requests.session[1].resolve(null);
+    });
+    await expect.poll(() => refresh.isEnabled()).toBe(true);
+    expect(await panel.getByText('当前目录、分支与登记版本一致。', { exact: true }).count()).toBe(1);
+    expect(await panel.getByText(/部分凭证读取超时/).count()).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
