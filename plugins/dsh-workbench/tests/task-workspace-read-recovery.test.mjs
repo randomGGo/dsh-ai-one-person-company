@@ -64,16 +64,25 @@ it('recovers stalled binding reads and checks without losing the draft or accept
   const page = await fixture();
   try {
     const panel = page.locator('.task-workspace-binding');
-    await panel.getByText('代码工作区与修改范围', { exact: true }).press('Enter');
+    const summary = panel.getByText('代码工作区与修改范围', { exact: true });
+    await summary.press('Enter');
     await waitForRequest(page, 'load', 1);
+    await panel.getByRole('status').getByText('正在读取已保存的工作区登记…', { exact: true }).waitFor();
+    expect(await panel.getByRole('textbox').count()).toBe(0);
+    expect(await panel.getByText('此任务尚未关联代码工作区。', { exact: true }).count()).toBe(0);
     await page.clock.fastForward(15_100);
     await panel.getByRole('alert').getByText(/读取已保存绑定超时/).waitFor();
-    const reload = panel.getByRole('button', { name: '重新载入已保存绑定' });
-    await reload.press('Enter');
+    const retry = panel.getByRole('button', { name: '重试读取工作区登记' });
+    await page.keyboard.press('Tab');
+    expect(await retry.evaluate(el => document.activeElement === el)).toBe(true);
+    await page.keyboard.press('Enter');
+    await waitForRequest(page, 'load', 2);
+    await page.keyboard.press('Space');
     await waitForRequest(page, 'load', 2);
     await page.evaluate(() => window.requests.load[1].resolve(window.binding));
     const root = panel.getByRole('textbox', { name: '已有代码目录' });
     await expect.poll(() => root.inputValue()).toBe('C:/synthetic/current');
+    expect(await summary.evaluate(el => document.activeElement === el)).toBe(true);
     await page.evaluate(() => window.requests.load[0].resolve({ ...window.binding, workspaceRoot: 'C:/synthetic/old' }));
     const inspect = panel.getByRole('button', { name: '核对当前工作区' });
     await inspect.press('Enter');
@@ -108,6 +117,15 @@ it('recovers stalled binding reads and checks without losing the draft or accept
     expect(await panel.getByText('C:/synthetic/late-candidate', { exact: true }).count()).toBe(0);
     expect(await panel.getByText('目录与提交身份已核验', { exact: true }).count()).toBe(1);
     expect(await panel.getByText('C:/synthetic/replacement', { exact: true }).count()).toBe(1);
+    await panel.getByRole('button', { name: '重新载入已保存绑定' }).press('Enter');
+    await waitForRequest(page, 'load', 3);
+    await page.evaluate(() => window.requests.load[2].resolve({
+      ...window.binding, workspaceRoot: 'C:/synthetic/updated', declaredScope: ['docs'], revision: 2,
+    }));
+    await panel.getByText('C:/synthetic/updated', { exact: true }).waitFor();
+    expect(await root.inputValue()).toBe('C:/synthetic/replacement');
+    expect(await scope.inputValue()).toBe('src/ui\ntests/ui');
+    expect(await panel.getByRole('button', { name: '确认关联此任务' }).count()).toBe(0);
   } finally {
     await page.close();
   }
