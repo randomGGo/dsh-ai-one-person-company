@@ -461,7 +461,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
           snapshot: { version: 1, card, agent } };
         const review = { decision: 'accept', reviewedAt: '2026-11-20T00:00:00.000Z', checks: [],
           note: '本轮合成核对说明。'.repeat(24) };
-        const result = { summary: '合成交付结果。'.repeat(24) };
+        const result = { summary: '合成交付结果。'.repeat(24) + '\\n原始结果末尾' };
         const attempt = { attempt: 3, resultDigest: 'a'.repeat(64), result, review };
         const firstResult = '1'.repeat(64);
         const reportDigest = 'b'.repeat(64);
@@ -751,7 +751,21 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await narrowSummary.getByText(/审核结论.*验收通过/).count()).toBe(1);
     expect(await acceptanceJump.evaluate(button => button.getBoundingClientRect().bottom
       - button.closest('header').getBoundingClientRect().top)).toBeLessThanOrEqual(224);
-    expect(await acceptanceJump.evaluate(button => button.nextElementSibling.textContent.startsWith('交付结果'))).toBe(true);
+    expect(await acceptanceJump.evaluate(button => button.nextElementSibling.textContent.trimStart().startsWith('交付结果'))).toBe(true);
+    const result = narrowSummary.locator('.delivery-result-preview');
+    const resultToggle = result.locator('summary');
+    const resultPreview = result.locator(':scope > p');
+    const fullResult = result.locator('details > p');
+    expect(await fullResult.isVisible()).toBe(false);
+    expect(await resultPreview.innerText()).toBe('合成交付结果。'.repeat(12) + '合成交付结果' + '…');
+    expect(await resultPreview.evaluate(element =>
+      element.getBoundingClientRect().height <= parseFloat(getComputedStyle(element).lineHeight) * 3 + 1)).toBe(true);
+    await resultToggle.press('Enter');
+    expect(await fullResult.innerText()).toBe('合成交付结果。'.repeat(24) + '\n原始结果末尾');
+    expect(await resultPreview.isVisible()).toBe(false);
+    await resultToggle.press('Enter');
+    expect(await fullResult.isVisible()).toBe(false);
+    expect(await resultToggle.evaluate(element => element === document.activeElement)).toBe(true);
     const narrowEvidence = narrowDelivery.getByRole('region', { name: '核对本轮证据' });
     await narrowEvidence.getByText(/^本轮审核 ·/).press('Enter');
     const reviewExplanation = narrowEvidence.getByText(/本轮合成核对说明/);

@@ -454,7 +454,16 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     : review?.decision === 'pending_verification' ? '复核有待核验项'
     : review?.decision === 'check_failed' ? '复核检查失败'
     : step.result ? '本轮复核待确认' : '尚无交付';
-  const result = step.result && <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>;
+  const resultText = step.result?.summary || '已提交';
+  const resultPreview = [...resultText.replace(/\s+/gu, ' ').trim()];
+  const longResult = resultPreview.length > 90 || resultText.trim().split(/\r?\n/u).length > 3;
+  const result = step.result && (longResult ? <div className="delivery-result-preview">
+    <details>
+      <summary><b>交付结果</b> <small>展开全文</small></summary>
+      <p>{resultText}</p>
+    </details>
+    <p>{resultPreview.slice(0, 90).join('')}{resultPreview.length > 90 && '…'}</p>
+  </div> : <p><b>交付结果</b> · {resultText}</p>);
   const decisionLabel = accepted ? '终验回执' : '终验决定';
   const decision = reviewed && <section key="decision" className="delivery-review-decision" aria-label={decisionLabel}>
     <h6>{decisionLabel}</h6>
