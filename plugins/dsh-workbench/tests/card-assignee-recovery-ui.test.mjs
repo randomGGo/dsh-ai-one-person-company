@@ -1,0 +1,160 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { beforeAll, expect, it } from 'vitest';
+
+const client = new URL('../src/client/', import.meta.url);
+const styles = ['workbench.css', 'interface.css'].map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
+const fixture = `
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { Workbench } from './Workbench.jsx';
+  import { createFixtureAdapter } from '../preview/fixture.mjs';
+  const adapter = createFixtureAdapter();
+  const project = '合成项目';
+  const card = (id, title, responsibleAgentId = null, projectName = project) => ({
+    id, title, responsibleAgentId, projectName, groupName: null, description: '', metrics: [], updatedAt: '2026-11-25T01:00:00Z'
+  });
+  const agent = (id, name, projectName, status = 'enabled') => ({id, name, projectName, status});
+  const cards = [card('empty', '未分配卡'), card('lost', '成员缺失卡', 'missing'),
+    card('disabled', '成员停用卡', 'inactive'), card('mismatch', '成员跨项目卡', 'other'),
+    card('healthy', '负责人可用卡', 'ready'), card('new-owner', '无候选成员卡', null, '独立项目')];
+  const agents = [agent('ready', '本项目成员', project), agent('other', '其他项目成员', '其他项目')];
+  const inactive = agent('inactive', '原项目成员', project, 'disabled');
+  const base = adapter.getWorkspace();
+  const writes = window.writes = { cards: [], agents: [], handoffs: [], starts: 0 };
+  const receipts = new Map();
+  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs: [], teamProposalAgents: [inactive]});
+  adapter.getCard = async id => structuredClone(cards.find(item => item.id === id));
+  adapter.saveCard = async input => {
+    writes.cards.push(input);
+    const saved = cards.find(item => item.id === input.id);
+    saved.responsibleAgentId = input.responsibleAgentId;
+    return structuredClone(saved);
+  };
+  adapter.createAgent = async input => {
+    writes.agents.push(input);
+    const saved = agent('created', input.name, input.projectName);
+    agents.push(saved);
+    receipts.set(input.requestId, saved);
+    if (window.loseAgentReceipt) throw Error('合成成员回执丢失');
+    return saved;
+  };
+  adapter.getAgentCreateReceipt = async ({requestId}) => receipts.get(requestId) ?? null;
+  adapter.createHandoff = async input => { writes.handoffs.push(input); throw Error('交办测试到达保存入口'); };
+  adapter.executeHandoff = async () => { writes.starts++; throw Error('不应执行合成交办'); };
+  createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
+`;
+
+let bundle;
+beforeAll(async () => {
+  bundle = (await build({ stdin: { contents: fixture, resolveDir: fileURLToPath(client), loader: 'jsx' },
+    bundle: true, write: false, format: 'iife', platform: 'browser', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+});
+
+async function withWorkbench(test) {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 640 }, serviceWorkers: 'block' });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(3500);
+    await page.route('**/*', route => route.request().url() === 'https://workbench.test/'
+      ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>' })
+      : route.abort());
+    await page.goto('https://workbench.test/');
+    await page.addStyleTag({ content: styles });
+    await page.addScriptTag({ content: bundle });
+    await test(page);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}
+
+const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
+
+it('finds every unavailable owner in the card list and goes straight to reassignment from the card', () => withWorkbench(async page => {
+  await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+  await page.getByLabel('卡片范围').selectOption('unassigned');
+  const cards = page.locator('.overview-card-list .workspace-card-main');
+  await expect.poll(() => cards.count()).toBe(5);
+  const card = title => cards.filter({ hasText: title });
+  expect(await card('未分配卡').textContent()).toContain('待分配 Agent');
+  expect(await card('成员缺失卡').textContent()).toContain('原负责人不可用');
+  expect(await card('成员停用卡').textContent()).toContain('原项目成员（已停用）');
+  expect(await card('成员跨项目卡').textContent()).toContain('其他项目成员（不属于本项目）');
+  expect(await card('负责人可用卡').count()).toBe(0);
+  await card('成员停用卡').press('Enter');
+  const detail = page.getByRole('complementary', { name: '业务卡片详情' });
+  await detail.getByText('原项目成员（已停用）', { exact: true }).waitFor();
+  await detail.getByRole('button', { name: '选择负责人并交办' }).press('Enter');
+  const owner = detail.getByLabel('负责 Agent');
+  await checkFocus(owner);
+  expect(await owner.inputValue()).toBe('');
+  expect(await owner.locator('option').allTextContents()).toEqual(['选择已启用的负责人', '本项目成员']);
+  await owner.selectOption('ready');
+  await detail.getByRole('button', { name: '保存负责人并返回交办' }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  await checkFocus(composer.getByLabel('交办目标'));
+  await composer.getByText('卡片默认负责人：本项目成员', { exact: true }).waitFor();
+  expect(await page.evaluate(() => [writes.cards[0].id, writes.cards[0].responsibleAgentId, writes.handoffs.length, writes.starts])).toEqual(['disabled', 'ready', 0, 0]);
+}));
+
+it.each([false, true])('creates an eligible member from the empty assignment form with lost receipt %s', lostReceipt => withWorkbench(async page => {
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  const goal = composer.getByLabel('交办目标');
+  await composer.getByLabel('关联业务卡片').selectOption('new-owner');
+  await goal.fill('保留这条独立项目的合成交办目标');
+  const assign = composer.getByRole('button', { name: '设置卡片负责人' });
+  await assign.press('Enter');
+  const editor = page.getByRole('region', { name: '卡片编辑' });
+  const name = editor.getByLabel('名称', { exact: true });
+  await checkFocus(name);
+  await name.fill('暂不保存的合成成员');
+  await editor.getByRole('button', { name: '取消编辑' }).press('Enter');
+  await editor.getByRole('button', { name: '放弃未保存修改' }).press('Enter');
+  await checkFocus(assign);
+  expect(await goal.inputValue()).toBe('保留这条独立项目的合成交办目标');
+  await assign.press('Enter');
+  await name.fill('新建合成成员');
+  await page.evaluate(flag => { window.loseAgentReceipt = flag; }, lostReceipt);
+  await editor.getByRole('button', { name: '新增 Agent 并选为负责人' }).press('Enter');
+  if (lostReceipt) {
+    const refresh = editor.getByRole('button', { name: '只刷新保存结果' });
+    await refresh.waitFor();
+    expect(await editor.getByRole('button', { name: '新增 Agent 并选为负责人' }).isDisabled()).toBe(true);
+    await refresh.press('Enter');
+  }
+  const owner = editor.getByLabel('负责 Agent');
+  await checkFocus(owner);
+  expect(await owner.inputValue()).toBe('created');
+  expect(await page.evaluate(() => [writes.agents.map(agent => agent.projectName), writes.cards.length, writes.handoffs.length])).toEqual([['独立项目'], 0, 0]);
+  await editor.getByRole('button', { name: '保存负责人并返回交办' }).press('Enter');
+  await checkFocus(goal);
+  expect(await goal.inputValue()).toBe('保留这条独立项目的合成交办目标');
+  expect(await page.evaluate(() => [writes.cards[0].responsibleAgentId, writes.handoffs.length, writes.starts])).toEqual(['created', 0, 0]);
+  expect(await composer.getByRole('button', { name: '保存交办', exact: true }).isEnabled()).toBe(true);
+}));
+
+it('still allows a temporary same-project assignment without saving a new card owner', () => withWorkbench(async page => {
+  await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '成员停用卡', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '选择负责人并交办' }).press('Enter');
+  await page.getByRole('button', { name: '取消编辑', exact: true }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  await composer.getByLabel('交办目标').fill('只安排一次的合成任务');
+  await composer.getByText('本次临时改派（可选）', { exact: true }).press('Enter');
+  const executor = composer.getByLabel('临时执行者');
+  expect(await executor.locator('option').allTextContents()).toEqual(['使用卡片默认负责人', '本项目成员']);
+  await executor.selectOption('ready');
+  await composer.getByLabel('临时职责 / 原因').fill('仅负责一次整理');
+  await composer.getByRole('button', { name: '保存交办', exact: true }).press('Enter');
+  await expect.poll(() => page.evaluate(() => writes.handoffs.length)).toBe(1);
+  expect(await page.evaluate(() => writes.handoffs[0])).toMatchObject({cardId: 'disabled', agentId: 'ready', temporaryReason: '仅负责一次整理'});
+  expect(await page.evaluate(() => [writes.cards.length, writes.starts])).toEqual([0, 0]);
+}));

@@ -53,13 +53,24 @@ export function taskGoalPreview(goal) {
   return firstLine === goal && characters.length <= limit ? goal : `${characters.slice(0, limit).join('').trimEnd()}…`;
 }
 
+export function canAssignCardAgent(agent, projectName) {
+  return agent?.status === 'enabled' && (agent.projectName == null || agent.projectName === (projectName || null));
+}
+
+export function describeCardAssignee(card, agent) {
+  if (!card.responsibleAgentId) return { state: 'unassigned', label: '待分配 Agent' };
+  if (!agent) return { state: 'missing', label: '原负责人不可用' };
+  if (agent.status !== 'enabled') return { state: 'disabled', label: `${agent.name}（已停用）` };
+  if (!canAssignCardAgent(agent, card.projectName)) return { state: 'outside-project', label: `${agent.name}（不属于本项目）` };
+  return { state: 'assigned', label: agent.name };
+}
+
 export function cardsForSearch(cards, agents, query = '') {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return [...cards];
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));
   return cards.filter((card) => {
-    const owner = agentById.get(card.responsibleAgentId)?.name
-      ?? (card.responsibleAgentId ? '负责 Agent 不存在' : '待分配 Agent');
+    const { label: owner } = describeCardAssignee(card, agentById.get(card.responsibleAgentId));
     return `${card.title ?? ''} ${card.projectName || '未归属项目'} ${card.groupName ?? ''} ${owner}`.toLocaleLowerCase().includes(needle);
   });
 }

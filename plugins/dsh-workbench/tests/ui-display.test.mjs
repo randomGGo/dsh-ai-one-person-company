@@ -95,7 +95,7 @@ describe('workbench execution display helpers', () => {
       selectedCardId: 'card-1', goal: '整理本周数据', busy: false, onGoalChange() {}, onCardChange() {}, onSubmit() {}, onCancelDraft() {}, onCreateCard() {}, onOpenCard() {},
     };
     const markup = renderToStaticMarkup(React.createElement(HandoffComposer, props));
-    expect(markup).toContain('尚未设置或不可用');
+    expect(markup).toContain('不匹配的 Agent（不属于本项目）');
     expect(markup).toContain('取消交办草稿');
     expect(markup).toContain('disabled=""');
 

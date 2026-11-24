@@ -1,5 +1,5 @@
 import { handoffsForCard } from './actions.mjs';
-import { describeTodoActivity, taskDisplayStatus, TODO_STATUSES } from './workspace-navigation.mjs';
+import { describeCardAssignee, describeTodoActivity, taskDisplayStatus, TODO_STATUSES } from './workspace-navigation.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
 import { BOUND_ARCHIVE_CARD_DESCRIPTION, DEFAULT_ARCHIVE_CARD_ID, DEFAULT_CARDS } from '../shared/default-organization.mjs';
 
@@ -69,7 +69,7 @@ export function groupCardsByProject(cards, agents, handoffs, statusForTask = tas
     ...project,
     cards: project.cards.map((card) => {
       const agent = card.responsibleAgentId ? agentById.get(card.responsibleAgentId) ?? null : null;
-      return { card, agent, agentState: !card.responsibleAgentId ? 'unassigned' : !agent ? 'missing' : agent.status !== 'enabled' ? 'disabled' : 'assigned' };
+      return { card, agent, agentState: describeCardAssignee(card, agent).state };
     }),
   }));
 }

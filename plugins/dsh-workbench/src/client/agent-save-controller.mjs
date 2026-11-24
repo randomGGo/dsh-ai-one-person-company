@@ -4,10 +4,10 @@ export function createAgentSaveController({ intent, waitMs = 30000, onState = ()
   const publish=state=>{if(!disposed)onState(state);};
   const stop=()=>{if(active){const reject=active.reject;generation+=1;active=null;publish('unknown');reject(Error('成员保存结果尚未确认；仅停止本地等待，服务端请求未被取消。请先刷新保存结果。'));}};
   return {
-    async run(adapter,{mode='create',input,origin,readWorkspace=()=>adapter.getWorkspace()}={}) {
+    async run(adapter,{mode='create',input,origin,cardId,readWorkspace=()=>adapter.getWorkspace()}={}) {
       if(disposed||active)throw Error('成员保存正在核对，请勿重复操作。');
-      const payload=mode==='create'?intent.prepare(input,origin):null;
-      const sourceOrigin=intent.origin(),token=++generation;let timer;
+      const payload=mode==='create'?intent.prepare(input,origin,cardId):null;
+      const sourceOrigin=intent.origin(),sourceCardId=intent.cardId(),token=++generation;let timer;
       const current=()=>!disposed&&generation===token;
       const check=()=>{if(!current())throw Error('agent-save-response-superseded');};
       const stopped=new Promise((_,reject)=>{active={reject};timer=setTimeout(stop,waitMs);});
@@ -25,7 +25,7 @@ export function createAgentSaveController({ intent, waitMs = 30000, onState = ()
         const workspace=await readWorkspace();check();
         if(!workspace||!Array.isArray(workspace.agents))throw Error('成员当前状态读取失败，请重新刷新保存结果。');
         const agent=workspace.agents.find(item=>item.id===saved.id&&item.status==='enabled')??null;
-        return {workspace,agent,origin:sourceOrigin,savedId:saved.id};
+        return {workspace,agent,origin:sourceOrigin,cardId:sourceCardId,savedId:saved.id};
       })();
       try {
         const result=await Promise.race([operation,stopped]);check();

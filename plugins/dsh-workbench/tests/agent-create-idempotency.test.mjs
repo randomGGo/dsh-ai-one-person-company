@@ -99,12 +99,22 @@ describe('reload-safe request identity',()=>{
   expect(restored.prepare({name:'重新填写'},'management').requestId).toBe(payload.requestId);
   restored.complete();expect(map.size).toBe(0);
  });
+ it('restores an assignment request only for its originating card without storing the Agent draft',()=>{
+  const map=new Map(),storage={getItem:key=>map.get(key),setItem:(key,value)=>map.set(key,value),removeItem:key=>map.delete(key)};
+  const first=createAgentSaveIntent(()=> 'synthetic-assignment-reload',storage);
+  const original=first.prepare({name:'合成角色草稿'},'assignment','card-original');
+  expect([...map.values()].join()).not.toContain('合成角色草稿');
+  const restored=createAgentSaveIntent(()=> 'never-new-request',storage);
+  expect(restored.cardId()).toBe('card-original');
+  expect(()=>restored.prepare({name:'同项目另一张卡'},'assignment','card-other')).toThrow('尚未确认');
+  expect(restored.prepare({name:'合成角色草稿'},'assignment','card-original').requestId).toBe(original.requestId);
+ });
 });
 
 describe('client creation integration guards',()=>{
- it('shares one intent across both entries, provides explicit recovery and preserves unsaved management edits',()=>{
+ it('shares one intent across creation entries, provides explicit recovery and preserves unsaved management edits',()=>{
   const source=fs.readFileSync(new URL('../src/client/Workbench.jsx',import.meta.url),'utf8');
-  expect(source).toContain("origin:'inline'");expect(source).toContain("origin:'management'");
+  expect(source).toContain("origin:cardAssignmentOnly ? 'assignment' : 'inline'");expect(source).toContain("origin:'management'");
   expect(source).toContain('核对并重试原保存');expect(source).toContain("retryAgentSave('refresh')");expect(source).toContain('停止等待');
   expect(source).toContain('old?.id===null?{...old,id:agent.id}:old');
   expect(source).toContain('setWorkspace(workspaceWithDefaults(result.workspace))');expect(source).not.toContain('[...old.agents, saved]');

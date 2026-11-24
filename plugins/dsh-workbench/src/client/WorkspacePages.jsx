@@ -8,7 +8,7 @@ import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
 import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
 import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
-import { cardsForSearch, completedTaskSummaryMatches, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { canAssignCardAgent, cardsForSearch, completedTaskSummaryMatches, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
 import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
@@ -96,7 +96,10 @@ export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy
   const activeScope = ownerId ? '' : scope;
   let scopedCards = cards;
   if (ownerId) scopedCards = cards.filter((card) => card.responsibleAgentId === ownerId);
-  else if (activeScope === 'unassigned') scopedCards = cards.filter((card) => !card.responsibleAgentId);
+  else if (activeScope === 'unassigned') {
+    const agentById = new Map(agents.map((agent) => [agent.id, agent]));
+    scopedCards = cards.filter((card) => !canAssignCardAgent(agentById.get(card.responsibleAgentId), card.projectName));
+  }
   else if (activeScope === 'unlinked') scopedCards = cards.filter((card) => !card.projectName);
   useEffect(() => {
     if (ownerId) heading.current?.focus({ preventScroll: true });
@@ -346,7 +349,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
       {project.name !== null && <ProjectCycleView project={project} today={today} progress={progressByName.get(project.name)}
         view={cycleViews[project.key]} onViewChange={changes => onCycleViewChange(project.key, changes)}
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
-      <div className="business-card-grid">{project.cards.map(({ card, agentState }) => <BusinessCard key={card.id} card={card} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} agentState={agentState} inProject />)}</div>
+      <div className="business-card-grid">{project.cards.map(({ card }) => <BusinessCard key={card.id} card={card} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} inProject />)}</div>
     </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
   </section>;
 }
@@ -2199,9 +2202,10 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   </section>;
 }
 
-function BusinessCard({ card, starter, agents, handoff, busy, onSelect, executionStatus, statusForTask = taskDisplayStatus, agentState, inProject = false }) {
+function BusinessCard({ card, starter, agents, handoff, busy, onSelect, executionStatus, statusForTask = taskDisplayStatus, inProject = false }) {
   const contextId = useId();
   const agent = agents.find((item) => item.id === card.responsibleAgentId);
+  const { label: ownerLabel } = describeCardAssignee(card, agent);
   const summary = card.description?.trim();
   const metric = overviewMetric(card);
   const result = completedResultForHandoff(handoff);
@@ -2216,7 +2220,7 @@ function BusinessCard({ card, starter, agents, handoff, busy, onSelect, executio
     <button className="workspace-card-main" type="button" disabled={busy} aria-label={card.title} aria-describedby={context}
       onClick={(event) => onSelect(card, event.currentTarget)}>
       <span className="workspace-card-title">{card.title}</span>
-      <span id={`${contextId}-owner`} className="workspace-card-project">{starter && '预置卡片 · '}{!inProject && `${card.projectName || '未归属项目'} · `}{agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? (card.responsibleAgentId ? '负责 Agent 不存在' : '待分配 Agent')}</span>
+      <span id={`${contextId}-owner`} className="workspace-card-project">{starter && '预置卡片 · '}{!inProject && `${card.projectName || '未归属项目'} · `}{ownerLabel}</span>
       {metric?.value != null && <span id={`${contextId}-metric`} className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
       {handoff && <span id={`${contextId}-status`} className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(handoff.execution?.status, handoff)}</span>}
       {summary && <span className="workspace-card-summary">{summary}</span>}

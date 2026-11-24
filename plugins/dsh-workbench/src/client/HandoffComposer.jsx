@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { describeCardAssignee } from './workspace-navigation.mjs';
 
 export function suggestHandoffIntent(goal) {
   const text = typeof goal === 'string' ? goal : '';
@@ -50,12 +51,15 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     ? cards.filter((item) => item.title === goal.trim())
     : [];
   const suggestedIntent = intentOverride ?? suggestHandoffIntent(goal);
-  const responsibleAgent = agents.find((item) => item.id === card?.responsibleAgentId && item.status === 'enabled' && (item.projectName == null || item.projectName === (card?.projectName || null)));
+  const assignedAgent = agents.find((item) => item.id === card?.responsibleAgentId);
+  const assignee = card ? describeCardAssignee(card, assignedAgent) : null;
+  const responsibleAgent = assignee?.state === 'assigned' ? assignedAgent : null;
   const hasNamedProject = typeof card?.projectName === 'string' && Boolean(card.projectName.trim());
   const temporaryCandidates = hasNamedProject
     ? agents.filter((item) => item.status === 'enabled' && item.projectName === card.projectName && item.id !== card.responsibleAgentId)
     : [];
   const temporaryAgent = temporaryCandidates.find((item) => item.id === temporaryAgentId);
+  const temporaryAgentUnavailable = Boolean(temporaryAgentId && !temporaryAgent);
   const ready = Boolean(card && goal.trim() && (temporaryAgentId ? temporaryAgent && temporaryReason.trim() : responsibleAgent));
   const canAskDirectly = typeof (card ? onDirectQuery : onDirectQuestion) === 'function';
   let saveHint;
@@ -75,7 +79,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
         <option value="">选择已有卡片</option>
         {cards.map((item) => <option key={item.id} value={item.id}>{item.title}{item.projectName ? ` · ${item.projectName}` : ''}{starterCardIds?.has(item.id) && ' · 预置卡片'}</option>)}
       </select></label>}
-      {card && <p className="handoff-composer-agent">卡片默认负责人：{responsibleAgent?.name ?? '尚未设置或不可用'}</p>}
+      {assignee && <p className="handoff-composer-agent">卡片默认负责人：{assignee.label}</p>}
       {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建归属卡片</button>}
     </div>
     {goalIntakeEnabled && <div className="handoff-composer-preview-guidance">
@@ -96,8 +100,12 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     </div>}
     {card && <details className="handoff-composer-temporary" open={Boolean(temporaryAgentId)}>
       <summary>本次临时改派（可选）</summary>
+      {temporaryAgentUnavailable && <div className="handoff-composer-shortcuts"><span>上次选择的临时执行者已不可用。清除后会保留交办目标。</span><button className="button" disabled={fieldsLocked} type="button" onClick={() => {
+        onTemporaryChange({ agentId: '', reason: '' });
+        goalField.current?.focus();
+      }}>清除临时改派</button></div>}
       {hasNamedProject ? temporaryCandidates.length ? <>
-        <label>临时执行者<select disabled={fieldsLocked} value={temporaryAgentId} onChange={(event) => onTemporaryChange({ agentId: event.target.value, reason: event.target.value ? temporaryReason : '' })}>
+        <label>临时执行者<select disabled={fieldsLocked} value={temporaryAgent?.id ?? ''} onChange={(event) => onTemporaryChange({ agentId: event.target.value, reason: event.target.value ? temporaryReason : '' })}>
           <option value="">使用卡片默认负责人</option>
           {temporaryCandidates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select><small>只影响本次任务，不会修改卡片负责人。</small></label>
@@ -152,7 +160,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     {canAskDirectly && <details className="handoff-composer-query handoff-help">
       <summary>向 Agent 提问</summary>
       <div className="handoff-composer-controls">
-        {card ? <p className="handoff-composer-agent">上方输入将作为问题，交给此卡片的默认负责人：{responsibleAgent?.name ?? '尚未设置或不可用'}。</p> : <>
+        {card ? <p className="handoff-composer-agent">{responsibleAgent ? `上方输入将作为问题，交给此卡片的默认负责人：${responsibleAgent.name}。` : '设置可用负责人后，即可把上方输入作为问题提交。'}</p> : <>
           <label>回答问题的 Agent<select disabled={fieldsLocked || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
             <option value="">选择已启用的全局 Agent</option>
             {globalAgents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
