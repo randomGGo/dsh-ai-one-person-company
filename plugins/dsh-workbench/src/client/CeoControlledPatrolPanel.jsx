@@ -121,7 +121,9 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const [maxDispatches, setMaxDispatches] = useState('');
   const [maxModelRequests, setMaxModelRequests] = useState('');
   const [reviewed, setReviewed] = useState(null);
+  const [scheduleProjectOverride, setScheduleProjectOverride] = useState(null);
   const [scheduleGrantId, setScheduleGrantId] = useState('');
+  const [lifecycleProjectOverride, setLifecycleProjectOverride] = useState(null);
   const [lifecycleEnabled, setLifecycleEnabled] = useState(false);
   const [lifecycleIntervalMinutes, setLifecycleIntervalMinutes] = useState(60);
   const [lifecycleGrantId, setLifecycleGrantId] = useState('');
@@ -139,7 +141,13 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
     .map((card) => card?.projectName).filter((name) => typeof name === 'string' && name.trim()))].sort(), [cards]);
   const projectCards = useMemo(() => (Array.isArray(cards) ? cards : [])
     .filter((card) => card?.projectName === projectName && typeof card.id === 'string'), [cards, projectName]);
-  const scopedGrants = state.grants.filter((grant) => grant.projectName === projectName);
+  const scheduleProject = scheduleProjectOverride ?? projectName;
+  const lifecycleProject = lifecycleProjectOverride ?? projectName;
+  const lifecycleProjectNames = lifecycleProject && !projectNames.includes(lifecycleProject)
+    ? [...projectNames, lifecycleProject] : projectNames;
+  const activeGrants = state.grants.filter(grant => !grant.revokedAt && grant.status === 'active');
+  const scheduleGrants = activeGrants.filter(grant => grant.projectName === scheduleProject);
+  const lifecycleGrants = activeGrants.filter(grant => grant.projectName === lifecycleProject);
   const recordProject = recordProjectOverride || projectName;
   const recordProjectNames = [...new Set([
     ...projectNames, ...state.grants.map(grant => grant.projectName),
@@ -156,8 +164,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
     && (cadence === 'interval' ? everySeconds !== '' && Number.isSafeInteger(Number(everySeconds)) && Number(everySeconds) >= 60 && Number(everySeconds) <= 604800
       : cadence === 'daily' && /^\d{2}:\d{2}$/u.test(dailyTime) && Boolean(timeZone.trim()));
   const scheduleBinding = state.scheduleBinding ?? { enabled: false };
-  const scheduleGrant = scopedGrants.find((grant) => grant.grantId === scheduleGrantId
-    && !grant.revokedAt && grant.status === 'active');
+  const scheduleGrant = scheduleGrants.find(grant => grant.grantId === scheduleGrantId);
 
   const refresh = async ({ controller, accept = () => true } = {}) => {
     const sequence = ++readSequence.current;
@@ -171,7 +178,9 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       if (lifecycleDraft.current) return next;
       setLifecycleEnabled(next.lifecyclePatrol?.enabled === true);
       setLifecycleIntervalMinutes(next.lifecyclePatrol?.intervalMinutes === 30 ? 30 : 60);
-      setLifecycleGrantId(next.lifecyclePatrol?.grantId ?? '');
+      const grantId = next.lifecyclePatrol?.grantId ?? '';
+      setLifecycleGrantId(grantId);
+      setLifecycleProjectOverride(next.grants.find(grant => grant.grantId === grantId)?.projectName ?? null);
       return next;
     } catch (reason) {
       if (isCurrent()) setPatrolRead(previous => ({ ...previous, status: 'failed', timedOut: reason?.name === 'TimeoutError', detail: reason?.message }));
@@ -225,8 +234,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
     : '受控计划结果为阻止或未知；请人工核对状态，不要重复创建。');
   const disableSchedule = () => run(() => adapter.disableCeoSchedule(), '已请求停用计划；请核对读回状态。');
   const lifecycleBinding = state.lifecyclePatrol ?? { enabled: false, intervalMinutes: 60, grantId: null, running: false };
-  const lifecycleGrant = scopedGrants.find((grant) => grant.grantId === lifecycleGrantId
-    && !grant.revokedAt && grant.status === 'active');
+  const lifecycleGrant = lifecycleGrants.find(grant => grant.grantId === lifecycleGrantId);
   const saveLifecyclePatrol = () => run(async () => {
     const result = await configureCeoLifecyclePatrol(adapter, lifecycleEnabled, lifecycleIntervalMinutes, lifecycleGrantId);
     lifecycleDraft.current = false;
@@ -257,7 +265,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       <h4>签发受控巡查授权</h4>
       <div className="ceo-patrol-fields">
         <label>项目<select value={projectName} disabled={working} onChange={(event) => {
-          setProjectName(event.target.value); setCardId(''); setReviewed(null); setScheduleGrantId('');
+          setProjectName(event.target.value); setCardId(''); setReviewed(null);
         }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
         <label>项目任务卡<select value={cardId} disabled={!projectName || working} onChange={(event) => invalidate(setCardId, event.target.value)}>
           <option value="">选择此项目的任务卡</option>{projectCards.map((card) => <option key={card.id} value={card.id}>{card.title || card.id}</option>)}
@@ -290,15 +298,17 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       </div>}
     </section>
 
-    <section className="ceo-patrol-card">
+    <section className="ceo-patrol-card" aria-label="受控计划">
       <h4>受控计划</h4>
       <p>计划频率由 Owner 明确指定；留空时不创建。不会自动补跑错过的时段，也不会因签发授权而启动。</p>
       <div className="ceo-patrol-fields">
-        <label>使用项目<select value={projectName} disabled={!projectNames.length || working} onChange={(event) => {
-          setProjectName(event.target.value); setCardId(''); setReviewed(null); setScheduleGrantId('');
+        <label>计划项目<select value={scheduleProject} disabled={!projectNames.length || working} onChange={(event) => {
+          setScheduleProjectOverride(event.target.value); setScheduleGrantId('');
         }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
-        <label>授权<select value={scheduleGrantId} disabled={!projectName || working} onChange={(event) => setScheduleGrantId(event.target.value)}>
-          <option value="">选择此项目已签发且有效的授权</option>{scopedGrants.filter((grant) => !grant.revokedAt && grant.status === 'active')
+        <label>授权<select value={scheduleGrant ? scheduleGrantId : ''} disabled={!scheduleProject || working} onChange={(event) => {
+          setScheduleProjectOverride(scheduleProject); setScheduleGrantId(event.target.value);
+        }}>
+          <option value="">选择此项目已签发且有效的授权</option>{scheduleGrants
             .map((grant) => <option key={grant.grantId} value={grant.grantId}>{grant.grantId} · {grantLabel(grant)}</option>)}
         </select></label>
         <label>频率<select value={cadence} disabled={working} onChange={(event) => setCadence(event.target.value)}>
@@ -312,6 +322,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         <label>最多计划次数<input type="number" min="1" max={MAX_COUNT} step="1" value={maxOccurrences} disabled={working}
           onChange={(event) => setMaxOccurrences(event.target.value)} /></label>
       </div>
+      {readReady && scheduleGrantId && !scheduleGrant && <p role="status">原选计划授权已不可用，请重新选择。</p>}
       <button type="button" className="button button-primary" disabled={!readReady || working || !scheduleGrant || !validSchedule}
         onClick={() => void createSchedule()}>创建并启用受控计划</button>
       {scheduleBinding.enabled === true && typeof scheduleBinding.scheduleId === 'string' && scheduleBinding.scheduleId
@@ -335,15 +346,16 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       <details className="ceo-lifecycle-settings">
         <summary>生命周期设置</summary>
         <p>默认关闭。启用后插件运行期间按间隔检查；下次插件启动时也检查一次。业务状态变化会尝试创建受控分析任务，可能消耗所选授权的巡查和模型额度，范围仍限于该授权。不创建 DSH Schedule。关闭插件时记录停止状态，不新启动任务。</p>
-        <label>使用项目<select value={projectName} disabled={!projectNames.length || working} onChange={(event) => {
-        lifecycleDraft.current = true;
-        setProjectName(event.target.value); setCardId(''); setReviewed(null); setScheduleGrantId(''); setLifecycleGrantId('');
-        }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
-        <label>生命周期巡查授权<select value={lifecycleGrantId} disabled={!projectName || working}
-        onChange={(event) => { lifecycleDraft.current = true; setLifecycleGrantId(event.target.value); }}>
-        <option value="">选择此项目已签发且有效的授权</option>{scopedGrants.filter((grant) => !grant.revokedAt && grant.status === 'active')
+        <label>生命周期项目<select value={lifecycleProject} disabled={!lifecycleProjectNames.length || working} onChange={(event) => {
+          lifecycleDraft.current = true;
+          setLifecycleProjectOverride(event.target.value); setLifecycleGrantId('');
+        }}><option value="">先选择项目</option>{lifecycleProjectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
+        <label>生命周期巡查授权<select value={lifecycleGrant ? lifecycleGrantId : ''} disabled={!lifecycleProject || working}
+          onChange={(event) => { lifecycleDraft.current = true; setLifecycleProjectOverride(lifecycleProject); setLifecycleGrantId(event.target.value); }}>
+        <option value="">选择此项目已签发且有效的授权</option>{lifecycleGrants
           .map((grant) => <option key={grant.grantId} value={grant.grantId}>{grant.grantId} · {grantLabel(grant)}</option>)}
         </select></label>
+        {readReady && lifecycleGrantId && !lifecycleGrant && <p role="status">原选生命周期授权已不可用，请重新选择。</p>}
         <label>运行间隔<select value={lifecycleIntervalMinutes} disabled={working}
         onChange={(event) => { lifecycleDraft.current = true; setLifecycleIntervalMinutes(Number(event.target.value)); }}>
         <option value={60}>60 分钟（默认）</option><option value={30}>30 分钟</option>
@@ -361,7 +373,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         <h4>授权与任务记录</h4>
         <label>记录项目<select value={recordProjectOverride} disabled={!recordProjectNames.length}
           onChange={(event) => setRecordProjectOverride(event.target.value)}>
-          <option value="">{projectName ? `跟随表单 · ${projectName}` : '选择项目'}</option>
+          <option value="">{projectName ? `跟随授权表单 · ${projectName}` : '选择项目'}</option>
           {recordProjectNames.map(name => <option key={name} value={name}>{name}</option>)}
         </select></label>
       </div>

@@ -116,10 +116,15 @@ it('reads the controlled patrol only while open and recovers without treating an
       window.patrolReads = () => patrolReads;
       window.patrolWrites = 0;
       const card = { id: 'synthetic-card', title: '合成巡查卡', projectName: '合成项目', metrics: [] };
+      const planCard = { ...card, id: 'synthetic-plan-card', projectName: '合成计划项目' };
+      const lifecycleCard = { ...card, id: 'synthetic-lifecycle-card', projectName: '合成生命周期项目' };
+      const archivedGrant = { grantId: 'synthetic-archived-grant', projectName: '仅有授权记录的项目', status: 'expired',
+        expiresAt: '2026-11-22T18:30:00.000Z', patrols: 1, maxPatrols: 3, dispatches: 0, maxDispatches: 1, modelRequests: 1, maxModelRequests: 2 };
+      const activeGrant = (grantId, projectName) => ({ ...archivedGrant, grantId, projectName, status: 'active', expiresAt: '2099-11-22T18:30:00.000Z' });
       const task = { id: 'synthetic-patrol-task', requestId: 'synthetic-request', cardId: 'synthetic-retired-card',
         goal: '合成巡查任务：核对归档回执', createdAt: '2026-11-21T10:00:00.000Z', execution: { status: 'completed' },
         snapshot: { card: { title: '合成历史卡' }, agent: { name: '合成巡查员' } } };
-      const overview = { cards: [card], agents: [], handoffs: [], overviewHandoffs: [task],
+      const overview = { cards: [card, planCard, lifecycleCard], agents: [], handoffs: [], overviewHandoffs: [task],
         ceoControlledPatrolCapability: true, todoOverviewCapability: true, taskDetailScopeCapability: true };
       const adapter = {
         sharedBridge: true,
@@ -131,12 +136,13 @@ it('reads the controlled patrol only while open and recovers without treating an
           const attempt = ++patrolReads;
           if (attempt === 1) await new Promise((resolve, reject) => { window.finishFirstPatrolRead = () => reject(new Error('合成记录读取失败')); });
           if (attempt === 4) await new Promise(resolve => { window.finishLatePatrolRead = resolve; });
-          return { grants: attempt < 5 ? [{ grantId: 'synthetic-archived-grant', projectName: '仅有授权记录的项目', status: 'expired',
-            expiresAt: '2026-11-22T18:30:00.000Z', patrols: 1, maxPatrols: 3, dispatches: 0, maxDispatches: 1, modelRequests: 1, maxModelRequests: 2 }] : [],
+          return { grants: attempt < 5 ? [archivedGrant, activeGrant('synthetic-plan-grant', planCard.projectName),
+            activeGrant('synthetic-lifecycle-grant', lifecycleCard.projectName)] : [],
             occurrences: attempt < 5 || window.showPatrolHistory ? [{ occurrenceId: 'synthetic-occurrence', status: 'outcome_unknown',
             projectName: '读回状态 ' + attempt, handoffId: 'synthetic-missing-task' }, { occurrenceId: 'synthetic-completed', status: 'completed',
             projectName: '仅有历史记录的项目', handoffId: task.id, triggerSource: 'plugin-lifecycle', scheduledAt: '2026-11-21T10:00:00.000Z' }] : [], lifecyclePatrol: {
-            enabled: false, running: false, intervalMinutes: 60, lastCheckAt: '2026-11-22T18:00:00.000Z', stoppedAt: '2026-11-22T18:30:00.000Z',
+            enabled: false, running: false, intervalMinutes: 60, grantId: 'synthetic-lifecycle-grant',
+            lastCheckAt: '2026-11-22T18:00:00.000Z', stoppedAt: '2026-11-22T18:30:00.000Z',
           } };
         },
       };
@@ -189,8 +195,26 @@ it('reads the controlled patrol only while open and recovers without treating an
     await card.selectOption('synthetic-card');
     const patrolLimit = panel.getByRole('spinbutton', { name: '最多巡查次数', exact: true });
     await patrolLimit.fill('3');
+    const schedule = panel.getByRole('region', { name: '受控计划', exact: true });
+    const scheduleProject = schedule.getByRole('combobox', { name: '计划项目', exact: true });
+    const scheduleGrant = schedule.getByRole('combobox', { name: '授权', exact: true });
+    await scheduleProject.selectOption('合成计划项目');
+    await scheduleGrant.selectOption('synthetic-plan-grant');
+    await schedule.getByRole('combobox', { name: '频率', exact: true }).selectOption('interval');
+    await schedule.getByRole('spinbutton', { name: '间隔秒数', exact: true }).fill('900');
+    await schedule.getByRole('spinbutton', { name: '最多计划次数', exact: true }).fill('2');
     await panel.getByText('生命周期设置', { exact: true }).click();
+    const lifecycleProject = panel.getByRole('combobox', { name: '生命周期项目', exact: true });
+    const lifecycleGrant = panel.getByRole('combobox', { name: '生命周期巡查授权', exact: true });
+    expect(await lifecycleProject.inputValue()).toBe('合成生命周期项目');
+    expect(await lifecycleGrant.inputValue()).toBe('synthetic-lifecycle-grant');
+    await lifecycleProject.selectOption('合成计划项目');
+    await lifecycleProject.selectOption('合成生命周期项目');
+    await lifecycleGrant.selectOption('synthetic-lifecycle-grant');
     await interval.selectOption('30');
+    expect(await scheduleProject.inputValue()).toBe('合成计划项目');
+    expect(await scheduleGrant.inputValue()).toBe('synthetic-plan-grant');
+    expect(await schedule.getByRole('button', { name: '创建并启用受控计划' }).isEnabled()).toBe(true);
     const records = panel.getByRole('region', { name: '授权与任务记录', exact: true });
     const recordProject = records.getByRole('combobox', { name: '记录项目', exact: true });
     await records.getByText('此项目暂无授权或任务记录。', { exact: true }).waitFor();
@@ -209,6 +233,8 @@ it('reads the controlled patrol only while open and recovers without treating an
     expect(await project.inputValue()).toBe('合成项目');
     expect(await card.inputValue()).toBe('synthetic-card');
     expect(await patrolLimit.inputValue()).toBe('3');
+    expect(await lifecycleProject.inputValue()).toBe('合成生命周期项目');
+    expect(await lifecycleGrant.inputValue()).toBe('synthetic-lifecycle-grant');
     expect(await interval.inputValue()).toBe('30');
     expect(await reads()).toBe(2);
     await summary.click();
@@ -231,6 +257,9 @@ it('reads the controlled patrol only while open and recovers without treating an
     expect(await panel.getByRole('button', { name: '创建并启用受控计划' }).isDisabled()).toBe(true);
     await refresh.press('Enter');
     await records.getByText('此项目暂无授权或任务记录。', { exact: true }).waitFor();
+    await schedule.getByRole('status').filter({ hasText: '原选计划授权已不可用' }).waitFor();
+    await panel.getByRole('status').filter({ hasText: '原选生命周期授权已不可用' }).waitFor();
+    expect(await schedule.getByRole('spinbutton', { name: '间隔秒数', exact: true }).inputValue()).toBe('900');
     expect(await recordProject.inputValue()).toBe('仅有历史记录的项目');
     expect(await refresh.evaluate(node => document.activeElement === node)).toBe(true);
     await recordProject.focus();
