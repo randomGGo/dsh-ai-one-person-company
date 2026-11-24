@@ -519,7 +519,7 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
     <div className="desktop-settings-content" ref={content}>
       <div className="desktop-settings-panel is-wide" id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
         {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
-          ? <ArchiveWorkspace adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} />
+          ? <ArchiveWorkspace active={section === 'archive'} adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} />
           : <section className="desktop-settings-unavailable" aria-label="协作档案">
             <h3>协作档案</h3>
             <p className="note">{preview ? '此预览不连接协作档案。请到桌面 DSH 的工作台设置绑定或查看档案。' : '当前 DSH 没有提供协作档案接口，无法在此设置档案位置。请检查工作台插件是否已启用。'}</p>

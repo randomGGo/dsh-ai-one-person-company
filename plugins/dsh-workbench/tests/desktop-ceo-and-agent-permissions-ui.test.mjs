@@ -34,7 +34,10 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
               archiveGrants: [{ path: '02-项目档案/合成项目', archiveBindingId: 'synthetic', operations: ['read'] }] }),
             archiveBindingId: 'synthetic' };
         },
-        getArchiveLocation: async () => ({ root: 'synthetic-root', bindingId: 'synthetic', identityValid: !location.hash }),
+        getArchiveLocation: async () => {
+          if (window.holdArchiveLocation) await new Promise((resolve, reject) => { window.archiveLocationRead = { resolve, reject }; });
+          return { root: 'synthetic-root', bindingId: 'synthetic', identityValid: !location.hash };
+        },
         getArchiveOverview: async () => ({ suggestedLocation: null, sections: [] }),
         listArchiveEntries: async () => [],
         getCeoControlledPatrolState: async () => ({ grants: [], occurrences: [], scheduleBinding: { enabled: false },
@@ -120,6 +123,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await group.getByRole('textbox', { name: '档案子目录' }).count()).toBe(2);
     await editor.getByRole('button', { name: '取消', exact: true }).press('Enter');
     await editor.getByRole('button', { name: '放弃未保存修改' }).press('Enter');
+    await page.setViewportSize({ width: 1040, height: 660 });
     await page.evaluate(() => { location.hash = '#unavailable'; });
     await page.getByRole('button', { name: '总览', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
@@ -135,7 +139,28 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await group.getByText('请先保存或放弃当前修改，再打开档案设置。', { exact: true }).waitFor();
     await agentName.fill('合成权限成员');
     expect(await goToArchive.isEnabled()).toBe(true);
+    await page.evaluate(() => { window.holdArchiveLocation = true; });
     await goToArchive.press('Enter');
+    const archive = page.getByRole('region', { name: '协作档案', exact: true });
+    const archiveHeading = archive.getByRole('heading', { name: '协作档案', exact: true });
+    await archive.getByRole('status').filter({ hasText: '正在检查档案位置' }).waitFor();
+    await expect.poll(() => archiveHeading.evaluate(el => document.activeElement === el)).toBe(true);
+    await page.waitForFunction(() => window.archiveLocationRead);
+    await page.evaluate(() => {
+      window.archiveLocationRead.reject(new Error('synthetic read failure'));
+      window.archiveLocationRead = null;
+    });
+    const retryArchive = archive.getByRole('button', { name: '重新读取档案', exact: true });
+    await retryArchive.waitFor();
+    await expect.poll(() => retryArchive.evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await retryArchive.evaluate(el => document.getElementById(el.getAttribute('aria-describedby'))?.textContent)).toContain('读取档案位置失败');
+    await retryArchive.press('Enter');
+    await page.waitForFunction(() => window.archiveLocationRead);
+    await page.evaluate(() => {
+      window.archiveLocationRead.resolve();
+      window.archiveLocationRead = null;
+      window.holdArchiveLocation = false;
+    });
     const archiveLocation = page.locator('details.archive-settings > summary');
     await archiveLocation.waitFor();
     await expect.poll(() => archiveLocation.evaluate(node => ({
@@ -143,6 +168,46 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       active: document.activeElement?.tagName,
       ownsFocus: node === document.activeElement,
     }))).toMatchObject({ opened: true, ownsFocus: true });
+    const recheck = archive.getByRole('button', { name: '重新检查档案位置', exact: true });
+    await page.evaluate(() => { window.holdArchiveLocation = true; });
+    await recheck.press('Enter');
+    await page.waitForFunction(() => window.archiveLocationRead);
+    await page.evaluate(() => {
+      window.archiveLocationRead.reject(new Error('synthetic recheck failure'));
+      window.archiveLocationRead = null;
+    });
+    await retryArchive.waitFor();
+    expect(await recheck.count()).toBe(0);
+    await expect.poll(() => retryArchive.evaluate(el => document.activeElement === el)).toBe(true);
+    await retryArchive.press('Enter');
+    await page.waitForFunction(() => window.archiveLocationRead);
+    await page.evaluate(() => {
+      window.holdArchiveLocation = false;
+      window.archiveLocationRead.resolve();
+      window.archiveLocationRead = null;
+    });
+    await recheck.waitFor();
+    await expect.poll(() => recheck.evaluate(el => document.activeElement === el)).toBe(true);
+    await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
+    if (!await editor.isVisible()) await page.getByRole('button', { name: '编辑成员：合成权限成员' }).press('Enter');
+    if (!await group.isVisible()) await permissions.press('Enter');
+    await page.evaluate(() => { window.holdArchiveLocation = true; });
+    await goToArchive.press('Enter');
+    await archive.getByRole('status').filter({ hasText: '正在检查档案位置' }).waitFor();
+    const settingsTabs = page.getByRole('navigation', { name: '工作台设置页面' });
+    const versionTab = settingsTabs.getByRole('button', { name: /^版本与更新/ });
+    await versionTab.press('Enter');
+    await page.waitForFunction(() => window.archiveLocationRead);
+    await page.evaluate(() => { window.archiveLocationRead.resolve(); });
+    await archiveLocation.waitFor({ state: 'attached' });
+    expect(await archiveLocation.isVisible()).toBe(false);
+    expect(await versionTab.getAttribute('aria-pressed')).toBe('true');
+    expect(await versionTab.evaluate(el => document.activeElement === el)).toBe(true);
+    const archiveTab = settingsTabs.getByRole('button', { name: /^协作档案/ });
+    await archiveTab.press('Enter');
+    await archiveLocation.waitFor();
+    expect(await archiveLocation.evaluate(el => el.parentElement.open)).toBe(true);
+    expect(await archiveTab.evaluate(el => document.activeElement === el)).toBe(true);
     expect(await page.evaluate(() => window.writes)).toEqual([]);
 
     const historical = await browser.newPage({ viewport: { width: 720, height: 660 }, serviceWorkers: 'block' });

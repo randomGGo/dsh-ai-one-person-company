@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import './archive-workspace.css';
 import { OfflineSemanticSearchPanel } from './OfflineSemanticSearchPanel.jsx';
 import { ArchiveMarkdownPreview } from './ArchiveMarkdownPreview.jsx';
@@ -53,7 +53,7 @@ function directoryReadFailure(cause, phase, folder) {
   return { message, folder, accessDenied: cause?.message === 'archive-filesystem-access-denied' };
 }
 
-export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved }) {
+export function ArchiveWorkspace({ active = true, adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved }) {
   const [location, setLocation] = useState(null);
   const [overview, setOverview] = useState({ suggestedLocation: null, sections: [] });
   const [pathDraft, setPathDraft] = useState('');
@@ -62,6 +62,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const loadingEntries = directoryReadPhase !== null;
   const [slowDirectoryRead, setSlowDirectoryRead] = useState(false);
   const [directoryError, setDirectoryError] = useState(null);
+  const directoryErrorId = useId();
   const [folder, setFolder] = useState('');
   const [activeSection, setActiveSection] = useState('');
   const [selected, setSelected] = useState(null);
@@ -85,6 +86,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const archiveHeadingRef = useRef(null);
   const archiveSettingsRef = useRef(null);
   const directoryRetryControl = useRef(null);
+  const archiveLocationRecheck = useRef(null);
   const directoryRetryOrigin = useRef(null);
   const searchInputRef = useRef(null);
   const previewHeadingRef = useRef(null);
@@ -125,7 +127,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     if (!origin || loadingEntries) return;
     directoryRetryOrigin.current = null;
     if (document.activeElement === origin || document.activeElement === document.body) {
-      (directoryRetryControl.current ?? archiveHeadingRef.current)?.focus();
+      (directoryRetryControl.current ?? archiveLocationRecheck.current ?? archiveHeadingRef.current)?.focus();
     }
   }, [loadingEntries, directoryError]);
   useEffect(() => {
@@ -222,16 +224,22 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     return () => { listSequence.current += 1; searchSequence.current += 1; previewSequence.current += 1; };
   }, [adapter]);
   useEffect(() => {
-    if (!openRequest || !location) return;
-    if (openRequest.openSettings) {
-      const settings = archiveSettingsRef.current;
-      if (settings) {
-        settings.open = true;
-        settings.querySelector(':scope > summary')?.focus();
-      }
-      onOpenRequestHandled(openRequest.key);
+    if (!active || !openRequest?.openSettings) return;
+    const heading = archiveHeadingRef.current;
+    const canMoveFocus = document.activeElement === document.body || document.activeElement === heading;
+    if (!location) {
+      if (canMoveFocus) (directoryRetryControl.current ?? heading)?.focus();
       return;
     }
+    const settings = archiveSettingsRef.current;
+    if (settings) {
+      settings.open = true;
+      if (canMoveFocus) settings.querySelector(':scope > summary')?.focus();
+    }
+    onOpenRequestHandled(openRequest.key);
+  }, [active, openRequest?.key, location, directoryError]);
+  useEffect(() => {
+    if (!openRequest || openRequest.openSettings || !location) return;
     if (!openRequest.relativePath) return;
     if (!location.root) {
       setError('请先绑定包含该来源的协作档案。');
@@ -271,12 +279,9 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   };
 
   const recheckArchiveLocation = async (event) => {
-    const trigger = event.currentTarget;
+    directoryRetryOrigin.current = event.currentTarget;
     setBindingMessage('');
-    if (await refresh()) {
-      setBindingMessage('档案已恢复读取。');
-      if (document.activeElement === trigger || document.activeElement === document.body) archiveHeadingRef.current?.focus();
-    }
+    if (await refresh()) setBindingMessage('档案已恢复读取。');
   };
 
   const bind = async (moved = false, requestedPath = pathDraft) => {
@@ -516,16 +521,16 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     {syncRefreshError && <p className="notice notice-error" role="alert">{syncRefreshError}</p>}
     {loadingEntries && <p className="archive-loading" role="status">{directoryReadPhase === 'location' ? '正在检查档案位置…' : '正在读取目录…'}{slowDirectoryRead && ' 本机读取耗时较长，可先处理其他事项。'}</p>}
     {readNotice && <div className="notice notice-error">
-      <p role="alert">{readNotice}</p>
-      <button ref={directoryRetryControl} className="button" type="button" disabled={busy || loadingEntries}
+      <p id={directoryErrorId} role="alert">{readNotice}</p>
+      <button ref={directoryRetryControl} className="button" type="button" aria-describedby={directoryErrorId} disabled={busy || loadingEntries}
         onClick={(event) => {
           directoryRetryOrigin.current = event.currentTarget;
           void refresh({ nextFolder: directoryError?.folder ?? folder });
         }}>重新读取档案</button>
     </div>}
-    {archiveUnavailable && <div className="notice notice-error">
-      <p role="alert">{locationProblem.message}</p>
-      <button className="button" type="button" disabled={busy || loadingEntries} onClick={recheckArchiveLocation}>重新检查档案位置</button>
+    {archiveUnavailable && !directoryError && <div className="notice notice-error">
+      <p id={`${directoryErrorId}-binding`} role="alert">{locationProblem.message}</p>
+      <button ref={archiveLocationRecheck} className="button" type="button" aria-describedby={`${directoryErrorId}-binding`} disabled={busy || loadingEntries} onClick={recheckArchiveLocation}>重新检查档案位置</button>
     </div>}
     {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
       <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
