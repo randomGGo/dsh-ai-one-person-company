@@ -20,18 +20,18 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
   const [scope, setScope] = useState('');
   const [inspection, setInspection] = useState(null);
   const [candidate, setCandidate] = useState(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
   const pending = useRef(false);
   const available = ['getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace']
     .every((method) => typeof adapter?.[method] === 'function');
 
   const act = async (label, operation) => {
     if (pending.current) return;
-    pending.current = true; setOperationLabel(label); setError('');
+    pending.current = true; setOperationLabel(label); setError(null);
     try { await operation(); }
     catch (reason) {
-      setError(reason?.name === 'TimeoutError' ? `${label}超时。请先核对当前状态，再重试。`
-        : messages[reason?.message] ?? `${label}失败。请重试。`);
+      setError({ label, message: reason?.name === 'TimeoutError' ? `${label}超时。请先核对当前状态，再重试。`
+        : messages[reason?.message] ?? `${label}失败。请重试。` });
     }
     finally { pending.current = false; setOperationLabel(''); }
   };
@@ -55,8 +55,11 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
     setRoot(result.binding.workspaceRoot); setScope(result.binding.declaredScope.join('\n'));
     onBindingChanged();
   });
-  const change = (update) => { update(); setCandidate(null); setError(''); };
+  const change = (update) => { update(); setCandidate(null); setError(null); };
   const binding = inspection?.binding;
+  const inspectLabel = '核对当前工作区';
+  const inspectionFeedback = binding && (operationLabel === inspectLabel || error?.label === inspectLabel);
+  const feedback = busy ? <p role="status">正在{operationLabel}…</p> : error ? <p role="alert">{error.message}</p> : null;
   const currentTask = handoffs.find((item) => item.id === handoffId);
 
   return <details className="task-workspace-binding" onToggle={(event) => {
@@ -78,10 +81,11 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
           <WorkspaceConflicts conflicts={inspection.conflicts} handoffs={handoffs} onViewHandoff={onViewHandoff} />
           {inspection.coordinationIncomplete && <p>部分改动路径或子模块未能核对，请补查后再安排并行。</p>}
           {inspection.status === 'verified' && !inspection.coordinationIncomplete && !inspection.conflicts?.length && <p>已登记的同仓库任务中，未发现交叉路径或共用目录。</p>}
-          <button className="button" type="button" aria-disabled={busy} onClick={() => void act('核对当前工作区', async () => {
+          <button className="button" type="button" aria-disabled={busy} onClick={() => void act(inspectLabel, async () => {
             setInspection({ status: 'unchecked', binding, conflicts: [] });
             setInspection(await readWithDeadline(() => adapter.inspectTaskWorkspaceBinding(handoffId)));
-          })}>核对当前工作区</button>
+          })}>{inspectLabel}</button>
+          {inspectionFeedback && feedback}
         </div>}
         {loaded && !binding && !candidate && <p>此任务尚未关联代码工作区。</p>}
         <label>已有代码目录<input value={root} maxLength={2000} disabled={busy || !loaded}
@@ -98,8 +102,7 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
           {candidate.coordinationIncomplete && <p>部分改动路径或子模块未能核对，请补查后再安排并行。</p>}
           <button className="button button-primary" type="button" disabled={busy} onClick={() => void bind()}>确认关联此任务</button>
         </div>}
-        {busy && <p role="status">正在{operationLabel}…</p>}
-        {error && <p role="alert">{error}</p>}
+        {!inspectionFeedback && feedback}
         {currentTask && <TaskRunOverlap key={handoffId} currentTask={currentTask} handoffs={handoffs} formatDate={formatDate} />}
       </>}
     </>}

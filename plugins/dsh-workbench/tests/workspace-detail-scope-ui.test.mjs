@@ -612,7 +612,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       const inspect = binding.getByRole('button', { name: '核对当前工作区', exact: true });
       await page.evaluate(() => { window.failBindingInspection = true; });
       await inspect.press('Enter');
-      await binding.getByRole('alert').filter({ hasText: '核对当前工作区失败' }).waitFor();
+      await binding.locator('.task-workspace-facts').getByRole('alert').filter({ hasText: '核对当前工作区失败' }).waitFor();
       expect(await binding.getByText('目录与提交身份已核验', { exact: true }).count()).toBe(0);
       expect(await binding.getByText('F:/synthetic', { exact: true }).isVisible()).toBe(true);
       expect(await conflict.count()).toBe(0);
