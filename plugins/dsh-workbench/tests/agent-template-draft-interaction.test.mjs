@@ -62,6 +62,30 @@ function fixture() {
 const preview = view => nodes(view).find(node => node.props?.['aria-label'] === 'Agent 配置包预览');
 
 describe('Agent template preview to editable draft', () => {
+  it('keeps a known good preview on invalid import and shows only the latest selected file', async () => {
+    const props = fixture();
+    const choose = (file) => nodes(render(props)).find(node => node.props?.accept === '.json,application/json')
+      .props.onChange({ currentTarget: { files: [file], value: file.name } });
+    const json = (name) => JSON.stringify({ schemaVersion: 1, type: 'agent-preset', profile: { ...profile, name } });
+    await choose({ name: 'broken.json', size: 1, text: async () => '{' });
+    expect(text(preview(render(props)))).toContain(profile.name);
+    const importDisclosure = nodes(render(props)).find(node => node.type === 'details' && text(node.props.children[0]) === '导入已有配置');
+    expect(text(nodes(importDisclosure).find(node => node.props?.role === 'alert'))).toContain('上一次预览仍可使用');
+
+    let resolveOlder;
+    const older = choose({ name: 'older.json', size: 50, text: () => new Promise(resolve => { resolveOlder = resolve; }) });
+    await Promise.resolve();
+    expect(text(nodes(render(props)).find(node => node.props?.role === 'status'))).toContain('正在读取配置包');
+    expect(button(preview(render(props)), '填入可编辑的 Agent 草稿').props.disabled).toBe(true);
+    await choose({ name: 'newer.json', size: 50, text: async () => json('最新选择') });
+    resolveOlder(json('过时选择'));
+    await older;
+    expect(text(preview(render(props)))).toContain('最新选择');
+    expect(text(preview(render(props)))).not.toContain('过时选择');
+    expect(props.onStartCreate).not.toHaveBeenCalled();
+    expect(props.onSave).not.toHaveBeenCalled();
+  });
+
   it('exposes host-enabled public skill preview only inside the creation tools, with safety copy', () => {
     const props = { agents: [], cards: [], draft: null, busy: false, previewHierarchy: true, onStartCreate: vi.fn() };
     button(render(props), '新增 Agent').props.onClick();

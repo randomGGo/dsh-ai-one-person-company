@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BUILTIN_AGENT_PRESETS } from '../shared/agent-preset-catalog.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
+
+const readFailure = (action, error) => error?.name === 'TimeoutError'
+  ? `${action}超过 15 秒，已有内容已保留。可以在原处重试。`
+  : `${action}失败，未改变已有预览或查询结果。${templateError(error)}`;
 
 const templateError = (error) => ({
   'agent-template-version-conflict': '这个版本已有不同内容。请增加版本号，旧模板不会被覆盖。',
@@ -24,59 +29,97 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
   const [query, setQuery] = useState('');
   const [source, setSource] = useState('all');
   const [appliedFilter, setAppliedFilter] = useState({ query: '', source: 'all' });
-  const [failed, setFailed] = useState(false);
   const openedOnce = useRef(false);
   const operationBusy = useRef(false);
-  const [notice, setNotice] = useState('');
+  const focusSource = useRef(null);
+  const restoreFocus = useRef(false);
+  const [feedback, setFeedback] = useState(null);
   const [templateKey, setTemplateKey] = useState('');
   const [version, setVersion] = useState('1');
   const sequence = useRef(0);
   const available = typeof api?.listAgentTemplates === 'function' && typeof api?.previewAgentTemplate === 'function';
-  useEffect(() => () => { sequence.current += 1; onBusyChange?.(false); }, [onBusyChange]);
-  const run = async (action) => {
+  useEffect(() => () => {
+    sequence.current += 1;
+    focusSource.current = null;
+    restoreFocus.current = false;
+    onBusyChange?.(false);
+  }, [onBusyChange]);
+  useEffect(() => {
+    if (pending || busy || !focusSource.current) return;
+    const source = focusSource.current;
+    focusSource.current = null;
+    const shouldRestore = restoreFocus.current;
+    restoreFocus.current = false;
+    if (shouldRestore && source.isConnected && !source.disabled && typeof document !== 'undefined'
+      && (document.activeElement === document.body || document.activeElement === source)) {
+      source.focus({ preventScroll: true });
+    }
+  }, [busy, pending]);
+  const run = async (action, area, restoreOnSuccess = true) => {
     if (operationBusy.current || busy) return;
     operationBusy.current = true;
     const current = ++sequence.current;
-    setPending(true); onBusyChange?.(true); setNotice(''); setFailed(false);
-    try { await action(() => current === sequence.current); }
-    catch (error) { if (current === sequence.current) { setNotice(templateError(error)); setFailed(true); } }
+    focusSource.current = typeof document === 'undefined' ? null : document.activeElement;
+    restoreFocus.current = false;
+    setPending(true); onBusyChange?.(true);
+    setFeedback({ area, state: 'pending', text: '正在处理模板，请稍候…' });
+    try {
+      const result = await action(() => current === sequence.current);
+      if (current === sequence.current) {
+        restoreFocus.current = restoreOnSuccess;
+        setFeedback(result ? { area, state: 'success', text: result } : null);
+      }
+    }
+    catch (error) {
+      if (current === sequence.current) {
+        restoreFocus.current = true;
+        setFeedback({ area, state: 'error', text: templateError(error) });
+      }
+    }
     finally { if (current === sequence.current) { operationBusy.current = false; setPending(false); onBusyChange?.(false); } }
   };
   const load = (append = false, filter = append ? appliedFilter : { query: query.trim(), source }) => run(async (active) => {
     let result;
-    try { result = await api.listAgentTemplates({ afterId: append ? nextAfterId : '', limit: 50, ...filter }); }
-    catch (error) { throw new Error(`读取模板失败，未改变已有预览或查询结果。${templateError(error)}`); }
+    try { result = await readWithDeadline(() => api.listAgentTemplates({ afterId: append ? nextAfterId : '', limit: 50, ...filter })); }
+    catch (error) { throw new Error(readFailure('读取模板', error)); }
     if (active()) {
       setItems((old) => append ? [...old, ...result.items] : result.items);
       setNextAfterId(result.nextAfterId); setAppliedFilter(filter); setLoaded(true);
     }
-  });
+  }, append ? 'more' : 'directory');
   const clearFilter = () => {
     setQuery(''); setSource('all'); void load(false, { query: '', source: 'all' });
   };
+  const templateArea = (templateId) => `template:${templateId}`;
   const select = (item) => run(async (active) => {
-    const result = item.preset ? item : await api.previewAgentTemplate({
+    const result = item.preset ? item : await readWithDeadline(() => api.previewAgentTemplate({
       templateId: item.templateId, version: item.version, expectedDigest: item.digest,
-    });
+    })).catch((error) => { throw new Error(readFailure('读取模板预览', error)); });
     if (!item.preset && (result.templateId !== item.templateId || result.version !== item.version || result.digest !== item.digest)) {
       throw new Error('agent-template-preview-stale');
     }
     if (active()) onPreview(result.preset.profile, { kind: result.source?.kind ?? item.source?.kind,
       templateId: item.templateId, version: item.version, digest: result.digest ?? null });
-  });
+  }, templateArea(item.templateId), false);
   const loadHistory = (templateId, beforeVersion) => run(async (active) => {
-    const result = await api.listAgentTemplateVersions({ templateId, ...(beforeVersion ? { beforeVersion } : {}), limit: 20 });
+    let result;
+    try { result = await readWithDeadline(() => api.listAgentTemplateVersions({ templateId, ...(beforeVersion ? { beforeVersion } : {}), limit: 20 })); }
+    catch (error) { throw new Error(readFailure('读取模板版本记录', error)); }
     if (active()) setHistory((old) => ({ templateId,
       items: beforeVersion && old?.templateId === templateId ? [...old.items, ...result.items] : result.items,
       nextBeforeVersion: result.nextBeforeVersion }));
-  });
+  }, templateArea(templateId));
   const register = () => run(async (active) => {
     const saved = await api.registerAgentTemplate({ templateId: `local:${templateKey.trim()}`, version: Number(version),
       preset: { schemaVersion: 1, type: 'agent-preset', profile } });
     if (!active()) return;
     // Registration is already durable. Do not disguise a later refresh failure as a failed save.
-    setNotice(`已保存 ${saved.templateId} v${saved.version}。此操作只保存模板，不创建成员；可刷新目录查看。`);
-  });
+    return `已保存 ${saved.templateId} v${saved.version}。此操作只保存模板，不创建成员；可刷新目录查看。`;
+  }, 'save');
+  const feedbackFor = (area) => {
+    if (feedback?.area !== area) return null;
+    return <p role={feedback.state === 'error' ? 'alert' : 'status'}>{feedback.text}</p>;
+  };
   return <details className="agent-skill-public-catalog agent-recommendation agent-template-catalog" aria-label="Agent 模板目录" onToggle={(event) => {
     if (event.currentTarget.open && available && !openedOnce.current && !busy && !operationBusy.current) {
       openedOnce.current = true; void load();
@@ -95,10 +138,10 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
       <div className="agent-management-actions agent-template-search-actions"><button className="button button-primary" type="submit" disabled={busy || pending}>查找模板</button>
         <button className="button" type="button" disabled={busy || pending} onClick={clearFilter}>清空筛选</button></div>
     </form>}
-    {pending && <p role="status">正在处理模板，请稍候…</p>}
+    {feedbackFor('directory')}
     {available && loaded && <p aria-label="当前模板筛选">当前结果：{appliedFilter.query ? `“${appliedFilter.query}”` : '所有名称和用途'} · {{ all: '全部来源', builtin: '内置模板', local: '我的模板' }[appliedFilter.source]} · 已显示 {items.length} 个模板{nextAfterId ? '，还有更多' : ''}。</p>}
     {available && loaded && items.length === 0 && <p>没有找到匹配的模板。可以换个关键词或清空筛选；已选预览不会被清除。</p>}
-    {available && !loaded && !pending && !failed && <p>展开时读取本机模板，也可点击刷新；不会联网或调用模型。</p>}
+    {available && !loaded && !pending && feedback?.state !== 'error' && <p>展开时读取本机模板，也可点击刷新；不会联网或调用模型。</p>}
     {items.map((item) => <div className="agent-organization-catalog-row agent-template-result" key={item.templateId}>
       <span><b>{item.name}</b><small>{item.description}</small><small>{item.source.kind === 'builtin' ? '内置' : '本机自定义'} · v{item.version}</small></span>
       <button className="button" type="button" aria-label={`预览模板：${item.name}`} disabled={busy || pending} onClick={() => { void select(item); }}>预览模板</button>
@@ -115,8 +158,12 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
         {history.nextBeforeVersion && <button className="button" type="button" disabled={busy || pending}
           onClick={() => { void loadHistory(item.templateId, history.nextBeforeVersion); }}>查看更早版本</button>}
       </section>}
+      {feedback?.area === templateArea(item.templateId) && <div className="agent-template-feedback" style={{ flex: '1 0 100%', minWidth: 0 }}>
+        {feedbackFor(templateArea(item.templateId))}
+      </div>}
     </div>)}
     {nextAfterId && <button className="button" type="button" disabled={busy || pending} onClick={() => { void load(true); }}>加载更多模板</button>}
+    {feedbackFor('more')}
     {profile && typeof api?.registerAgentTemplate === 'function' && <details className="agent-template-save">
       <summary>保存为我的模板（可选）</summary>
       <fieldset className="agent-organization-catalog-editor">
@@ -125,9 +172,9 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
       <label>模板编号（英文/数字）<input value={templateKey} maxLength={74} disabled={busy || pending} placeholder="例如 software-review" onChange={(event) => setTemplateKey(event.target.value)} /></label>
       <label>模板版本<input type="number" min="1" max="1000000" step="1" value={version} disabled={busy || pending} onChange={(event) => setVersion(event.target.value)} /></label>
       <button className="button" type="button" disabled={busy || pending || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(templateKey.trim()) || !Number.isSafeInteger(Number(version)) || Number(version) < 1 || Number(version) > 1000000} onClick={() => { void register(); }}>保存到模板库</button>
+      {feedbackFor('save')}
     </fieldset>
     </details>}
-    {notice && <p role={failed ? 'alert' : 'status'}>{notice}</p>}
     {typeof api?.registerAgentTemplate === 'function' && <p>想添加自己的模板？导入 Agent 配置包并预览，再点“保存为我的模板”。</p>}
   </details>;
 }

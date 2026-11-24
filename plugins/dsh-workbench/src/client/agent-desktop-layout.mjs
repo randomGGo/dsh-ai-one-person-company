@@ -39,6 +39,8 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-desktop-member-actions .agent-management-cards { grid-column: 1; min-inline-size: 0; }
 .workbench .agent-desktop-member-actions .button { grid-column: 2; justify-self: end; inline-size: auto; }
 .workbench .agent-desktop-create .agent-desktop-skill-import { grid-column: 1 / -1; }
+.workbench .agent-preset-import > p { margin-block: var(--wb-space-group, 8px) 0; }
+.workbench .agent-preset-import > p:empty { margin: 0; }
 .workbench .agent-desktop-organization-fields { display: grid; gap: 12px; padding-block-start: 12px; }
 .workbench .agent-desktop-organization-fields > label { display: grid; gap: 4px; }
 .workbench .agent-management-editor .agent-management-form > .agent-management-duty textarea { min-block-size: 4lh; resize: vertical; }

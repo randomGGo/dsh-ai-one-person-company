@@ -103,6 +103,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const creationHeading = useRef(null);
   const returnControl = useRef(null);
   const previewControl = useRef(null);
+  const templatePreviewControl = useRef(null);
   const previewHeading = useRef(null);
   const editorRegion = useRef(null);
   const editorWasOpen = useRef(false);
@@ -132,7 +133,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const cancelPreview = () => {
     setPresetSelection(null);
     const source = previewControl.current;
-    (source?.isConnected ? source : createControl.current)?.focus();
+    const collapsed = source?.isConnected ? source.closest('details:not([open])') : null;
+    (collapsed?.querySelector('summary') ?? (source?.isConnected ? source : createControl.current))?.focus();
   };
   const teamCardProjectNames = [...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort();
   const proposalRoster = [...teamProposalAgents.filter((agent) => agent.status !== 'enabled' && !agents.some((live) => live.id === agent.id)), ...agents];
@@ -151,8 +153,12 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const [skillSearch, setSkillSearch] = useState('');
   const [skillStatus, setSkillStatus] = useState('');
   const organizationCatalogRef = useRef(null);
-  const [importingSkill, setImportingSkill] = useState(false);
+  const [readingSkillFile, setReadingSkillFile] = useState(false);
   const [skillError, setSkillError] = useState('');
+  const [presetImport, setPresetImport] = useState(null);
+  const presetReading = presetImport?.status === 'reading';
+  const importingSkill = readingSkillFile || presetReading;
+  const presetReadController = useRef(null);
   const [presetSelection, setPresetSelection] = useState(null);
   const [draftPresetOrigin, setDraftPresetOrigin] = useState(null);
   const presetPreview = presetSelection?.profile;
@@ -170,7 +176,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const catalogSkills = organizationCatalog?.skills ?? [];
   const visibleCatalogSkills = catalogSkills.filter((skill) => matchesSkillCatalog(skill, skillSearch, skillStatus));
   useEffect(() => {
-    if (presetSelection) previewHeading.current?.focus();
+    if (presetSelection && presetSelection.focusPreview !== false) previewHeading.current?.focus();
   }, [presetSelection]);
   useEffect(() => {
     if (creationOpen && !draft) creationHeading.current?.focus();
@@ -192,6 +198,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     if (!draft || draft.id) setDraftPresetOrigin(null);
   }, [draft?.id]);
   useEffect(() => () => { skillImportSequence.current += 1; }, []);
+  useEffect(() => () => { presetReadController.current?.abort(); presetReadController.current = null; }, []);
   useEffect(() => {
     let active = true;
     if (typeof onListPublicSkillSources === 'function') onListPublicSkillSources().then((items) => {
@@ -223,7 +230,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     setSkillError('');
     if (file.size > 100_000) { setSkillError('请选择小于 100 KB 的技能文件。'); return; }
     const sequence = ++skillImportSequence.current;
-    setImportingSkill(true);
+    setReadingSkillFile(true);
     try {
       const { agentDraftFromSkillFile } = await import('./agent-skill-file.mjs');
       const imported = agentDraftFromSkillFile(await file.text());
@@ -236,7 +243,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     } catch (error) {
       if (sequence === skillImportSequence.current) setSkillError(error.message || '读取技能文件失败。');
     } finally {
-      if (sequence === skillImportSequence.current) setImportingSkill(false);
+      if (sequence === skillImportSequence.current) setReadingSkillFile(false);
     }
   };
   const previewPublicSkill = async (url = publicSkillUrl) => {
@@ -251,22 +258,33 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     finally { setPublicSkillBusy(false); }
   };
   const importPreset = async (event) => {
-    const file = event.currentTarget.files?.[0];
-    previewControl.current = event.currentTarget;
-    event.currentTarget.value = '';
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
     if (!file) return;
-    setSkillError(''); setPresetSelection(null);
-    if (file.size > 64 * 1024) { setSkillError('请选择不超过 64 KiB 的 Agent 配置包。'); return; }
-    const sequence = ++skillImportSequence.current;
-    setImportingSkill(true);
+    presetReadController.current?.abort();
+    presetReadController.current = null;
+    if (file.size > 64 * 1024) {
+      setPresetImport({ status: 'error', message: '配置包超过 64 KiB。请选择大小符合要求的 JSON 文件。' });
+      return;
+    }
+    const controller = new AbortController();
+    presetReadController.current = controller;
+    setPresetImport({ status: 'reading' });
     try {
-      const text = await file.text();
-      if (sequence !== skillImportSequence.current) return;
-      setPresetSelection({ profile: agentPresetProfileFromFile(text), origin: { kind: 'file', filename: file.name } });
+      const text = await readWithDeadline(() => file.text(), controller).catch((error) => {
+        if (error.name === 'TimeoutError') throw new Error('读取配置包超过 15 秒。请重新选择文件。');
+        throw new Error('无法读取配置包。请确认文件仍可访问后重新选择。');
+      });
+      if (presetReadController.current !== controller) return;
+      const profile = agentPresetProfileFromFile(text);
+      previewControl.current = input;
+      setPresetSelection({ profile, origin: { kind: 'file', filename: file.name }, focusPreview: input.ownerDocument?.activeElement === input });
+      setPresetImport(null);
     } catch (error) {
-      if (sequence === skillImportSequence.current) setSkillError(error.message || '读取配置包失败。');
+      if (presetReadController.current === controller) setPresetImport({ status: 'error', message: error.message });
     } finally {
-      if (sequence === skillImportSequence.current) setImportingSkill(false);
+      if (presetReadController.current === controller) presetReadController.current = null;
     }
   };
   // Resolve skills against the current catalogue again before creating a draft.
@@ -278,7 +296,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   }
   return <section className="agent-management" aria-label="Agent 管理">
     <style>{AGENT_DESKTOP_LAYOUT_CSS}</style>
-    <div className="section-title agent-desktop-heading"><div><h3>Agent 列表</h3><p className="agent-desk-context">查看成员的岗位、工作范围和卡片分工。岗位和归属不等于任务权限。</p></div><span className="agent-desk-count">{agents.length} 位成员</span>{!draft && <button ref={createControl} className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} aria-controls={previewHierarchy ? 'agent-desktop-create' : undefined} onClick={() => { rememberCreate(); if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); if (creationOpen) setPresetSelection(null); } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
+    <div className="section-title agent-desktop-heading"><div><h3>Agent 列表</h3><p className="agent-desk-context">查看成员的岗位、工作范围和卡片分工。岗位和归属不等于任务权限。</p></div><span className="agent-desk-count">{agents.length} 位成员</span>{!draft && <button ref={createControl} className="button button-primary" type="button" aria-expanded={previewHierarchy ? creationOpen : undefined} aria-controls={previewHierarchy ? 'agent-desktop-create' : undefined} onClick={() => { rememberCreate(); if (previewHierarchy) { setAssistantOpen(false); setCreationOpen(!creationOpen); if (creationOpen) { setPresetSelection(null); setPresetImport(null); } } else onStartCreate(); }} disabled={busy || importingSkill || templateBusy}>新增 Agent</button>}</div>
     {!draft && canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
     {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
       {canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
@@ -291,7 +309,10 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} archiveLocation={archiveLocation} archiveIdentityValid={archiveIdentityValid} onOpenArchiveSettings={onOpenArchiveSettings} />}
       {draft.id && renderExistingAgentSettings?.(draft)}
     </section>}
-    {!draft && previewHierarchy && creationOpen && <div id="agent-desktop-create" className="agent-creation-options agent-desktop-create" aria-label="选择 Agent 创建方式" onClickCapture={(event) => { if (event.target.closest('button')?.getAttribute('aria-label')?.startsWith('预览模板：') || event.target.closest('button')?.textContent?.trim().startsWith('预览 v')) previewControl.current = event.target.closest('button'); }}>
+    {!draft && previewHierarchy && creationOpen && <div id="agent-desktop-create" className="agent-creation-options agent-desktop-create" aria-label="选择 Agent 创建方式" onClickCapture={(event) => {
+      const button = event.target.closest('button');
+      if (button?.getAttribute('aria-label')?.startsWith('预览模板：') || button?.textContent?.trim().startsWith('预览 v')) templatePreviewControl.current = button;
+    }}>
       <header className="agent-desk-create-heading"><h4 ref={creationHeading} tabIndex={-1}>选择创建方式</h4><p>从空白、模板或配置包开始。预览与草稿都不会授予权限。</p></header>
       <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => { rememberCreate(); onStartCreate(); }}>空白创建</button>
       <StaffingProposalPanel api={agentTemplateApi} skills={organizationCatalog?.skills} busy={busy || importingSkill || templateBusy} onDraft={(proposal) => {
@@ -304,13 +325,22 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       }} />
       <AgentTemplateCatalog api={agentTemplateApi} profile={presetPreview} busy={busy || importingSkill} onBusyChange={setTemplateBusy} onPreview={(profile, origin) => {
         setSkillError('');
+        setPresetImport(null);
         const previewProfile = agentPresetProfileFromFile(JSON.stringify({ schemaVersion: 1, type: 'agent-preset', profile }));
-        setPresetSelection((previous) => ({ profile: previewProfile, origin,
+        const source = templatePreviewControl.current;
+        previewControl.current = source;
+        const owner = source?.ownerDocument;
+        const focusPreview = !owner || owner.activeElement === source || owner.activeElement === owner.body;
+        setPresetSelection((previous) => ({ profile: previewProfile, origin, focusPreview,
           comparedWith: origin?.templateId && previous?.origin?.templateId === origin.templateId && previous.origin.version !== origin.version
             ? { version: previous.origin.version, profile: previous.profile } : null }));
         setAssistantOpen(false);
       }} />
-      <details className="agent-desktop-skill-import"><summary>导入已有配置</summary><label className="agent-skill-import">选择 Agent 配置包<input type="file" accept=".json,application/json" disabled={busy || importingSkill || templateBusy} onChange={importPreset} /></label></details>
+      <details className="agent-desktop-skill-import agent-preset-import"><summary>导入已有配置</summary>
+        <label className="agent-skill-import">选择 Agent 配置包<input type="file" accept=".json,application/json" disabled={busy || readingSkillFile || templateBusy} onChange={importPreset} /></label>
+        <p role="status">{presetReading ? '正在读取配置包…可以重新选择文件。' : ''}</p>
+        {presetImport?.status === 'error' && <p className="notice notice-error" role="alert">{presetImport.message}{presetPreview && ' 上一次预览仍可使用。'}</p>}
+      </details>
       {skillError && <p className="notice notice-error" role="alert">{skillError}</p>}
       {presetPreview && <section className="agent-recommendation" aria-label="Agent 配置包预览">
         <h4 ref={previewHeading} tabIndex={-1}>{presetPreview.name}</h4><p>{presetPreview.description}</p>
@@ -326,7 +356,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           rememberCreate();
           if (onStartCreate(presetDraftPreview.draft)) {
             setDraftPresetOrigin({ ...presetSelection.origin, pendingSkills: presetDraftPreview.unresolvedSkills });
-            setPresetSelection(null); setCreationOpen(false); setAssistantOpen(false);
+            setPresetSelection(null); setPresetImport(null); setCreationOpen(false); setAssistantOpen(false);
           }
         }}>填入可编辑的 Agent 草稿</button>
         <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={cancelPreview}>取消预览</button>
