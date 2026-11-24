@@ -552,6 +552,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
             const firstArchive = window.fixture.archives.length === 1;
             if (acceptanceScenario === 'archive-unsent' && firstArchive) throw new Error('fixture archive did not save');
             savedWorkflow = { ...savedWorkflow, status: 'archived', archivedAt: '2026-11-20T00:02:00.000Z' };
+            if (acceptanceScenario === 'archive-held') {
+              return new Promise(resolve => { window.finishHeldArchive = () => resolve(savedWorkflow); });
+            }
             if (acceptanceScenario === 'archive-lost') throw new Error('fixture archive reply lost');
             if (acceptanceScenario === 'archive-wrong-workflow') return { ...savedWorkflow, handoffId: 'other-fixture-task' };
             return savedWorkflow;
@@ -792,6 +795,33 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       expect(await recovery.evaluate(() => window.fixture.archives.length)).toBe(scenario === 'archive-unsent' ? 2 : 1);
       await recovery.close();
     }
+    const slowArchive = await openTask('archive-held');
+    const archiveFlow = slowArchive.getByRole('region', { name: '目标工作流' });
+    await slowArchive.setViewportSize({ width: 720, height: 680 });
+    await slowArchive.clock.install();
+    await archiveFlow.getByText('归档工作流', { exact: true }).press('Enter');
+    await archiveFlow.getByRole('button', { name: '仍要归档', exact: true }).press('Enter');
+    await archiveFlow.getByRole('status').filter({ hasText: '正在归档工作流' }).waitFor();
+    await expect.poll(() => slowArchive.evaluate(() => typeof window.finishHeldArchive)).toBe('function');
+    await slowArchive.clock.fastForward(15_100);
+    await archiveFlow.getByRole('alert').filter({ hasText: '归档超过 15 秒仍未确认' }).waitFor();
+    const archiveCheck = archiveFlow.getByRole('button', { name: '核对归档状态', exact: true });
+    await expectFocusInView(archiveCheck);
+    expect(await archiveFlow.getByRole('button', { name: '接受此版本', exact: true }).count()).toBe(0);
+    await slowArchive.evaluate(() => { window.holdNextWorkflowRead = true; });
+    await archiveCheck.press('Enter');
+    await archiveFlow.getByRole('status').filter({ hasText: '正在核对归档状态' }).waitFor();
+    await expect.poll(() => slowArchive.evaluate(() => typeof window.finishHeldWorkflow)).toBe('function');
+    await slowArchive.clock.fastForward(15_100);
+    await archiveFlow.getByText('当前归档状态读取失败，请重试。', { exact: true }).waitFor();
+    await expectFocusInView(archiveCheck);
+    await archiveCheck.press('Enter');
+    const archived = archiveFlow.getByText(/^状态：已归档/u);
+    await expectFocusInView(archived);
+    await slowArchive.evaluate(() => { window.finishHeldArchive(); window.finishHeldWorkflow(); });
+    expect(await slowArchive.evaluate(() => window.fixture.archives.length)).toBe(1);
+    expect(await slowArchive.evaluate(() => window.deliveryWrites())).toBe(0);
+    await slowArchive.close();
 
     for (const scenario of ['lost', 'missing']) {
       const recovery = await openTask(scenario);

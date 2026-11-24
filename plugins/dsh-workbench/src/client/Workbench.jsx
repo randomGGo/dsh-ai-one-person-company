@@ -1939,7 +1939,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             throw new Error('goal-workflow-delivery-acceptance-unconfirmed');
           }
         } else if (archiving) {
-          saved = recheckingArchive ? await adapter.getGoalWorkflow(input.handoffId) : await adapter.updateGoalWorkflow(input);
+          saved = await readWithDeadline(() => recheckingArchive
+            ? adapter.getGoalWorkflow(input.handoffId) : adapter.updateGoalWorkflow(input));
           const archived = saved?.status === 'archived' && typeof saved.archivedAt === 'string' && Number.isFinite(Date.parse(saved.archivedAt));
           if (saved?.handoffId !== input.handoffId || !Array.isArray(saved.steps)
             || !(archived || (recheckingArchive && saved.status === 'complete'))) {
