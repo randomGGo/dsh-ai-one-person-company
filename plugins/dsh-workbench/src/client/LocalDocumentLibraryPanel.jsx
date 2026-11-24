@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DownloadImportedSource, ImportedDocumentText, sourceLocationLabel } from './ImportedDocumentText.jsx';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const ocrErrors = {
   'import-owner-required': '只有工作台 Owner 可以修改本机 OCR 配置。',
@@ -18,6 +19,9 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
   const [importPreview, setImportPreview] = useState(null);
   const [importedDocument, setImportedDocument] = useState(null);
   const [importSearch, setImportSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [listReading, setListReading] = useState('');
+  const [listError, setListError] = useState('');
   const [importMessage, setImportMessage] = useState('');
   const [importError, setImportError] = useState('');
   const [importBusy, setImportBusy] = useState(false);
@@ -27,7 +31,11 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
   const [pdfOcrMode, setPdfOcrMode] = useState('auto');
   const [ocrLanguageDraft, setOcrLanguageDraft] = useState('eng');
   const [tessdataDirDraft, setTessdataDirDraft] = useState('');
-  const [loadedAdapter, setLoadedAdapter] = useState(null);
+  const [libraryRead, setLibraryRead] = useState(null);
+  const [libraryAttempt, setLibraryAttempt] = useState(0);
+  const libraryRetryRef = useRef(null);
+  const searchRef = useRef(null);
+  const restoreSearchFocus = useRef(false);
   const importOperationRef = useRef(null);
   const importGenerationRef = useRef(0);
 
@@ -36,10 +44,16 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
     setImportPreview(null);
     setImportedDocument(null);
     setImportSearch('');
+    setAppliedSearch('');
+    setListReading('');
+    setListError('');
     setImportMessage('');
+    setImportError('');
     setImportPreviewRunning(false);
     setImportCancelling(false);
     setImportOperationId(null);
+    setLibraryRead(null);
+    restoreSearchFocus.current = false;
     return () => {
       importGenerationRef.current++;
       const operationId = importOperationRef.current;
@@ -53,24 +67,36 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
   useEffect(() => () => onDraftDirtyChange(false), [onDraftDirtyChange]);
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const load = async () => {
       const [configuration, listing] = await Promise.allSettled([
-        Promise.resolve().then(() => adapter.getImportedDocumentLibrary()),
-        Promise.resolve().then(() => adapter.listImportedDocuments()),
+        readWithDeadline(() => adapter.getImportedDocumentLibrary(), controller),
+        readWithDeadline(() => adapter.listImportedDocuments(), controller),
       ]);
       if (!active) return;
-      const library = configuration.status === 'fulfilled' ? configuration.value : null;
-      setImportLibrary(library);
-      setOcrLanguageDraft(library?.ocrLanguage ?? 'eng');
-      setTessdataDirDraft(library?.tessdataDir ?? '');
-      setImportedDocuments(listing.status === 'fulfilled' ? listing.value : []);
-      const failure = configuration.status === 'rejected' ? configuration : listing;
-      setImportError(failure.status === 'rejected' ? failure.reason?.message ?? '本机资料库暂不可用。' : '');
-      setLoadedAdapter(adapter);
+      if (configuration.status === 'fulfilled' && listing.status === 'fulfilled') {
+        const library = configuration.value;
+        setImportLibrary(library);
+        setOcrLanguageDraft(library?.ocrLanguage ?? 'eng');
+        setTessdataDirDraft(library?.tessdataDir ?? '');
+        setImportedDocuments(listing.value);
+        restoreSearchFocus.current = libraryRetryRef.current !== null && document.activeElement === libraryRetryRef.current;
+        setLibraryRead({ adapter, attempt: libraryAttempt, error: '' });
+      } else {
+        const timedOut = controller.signal.reason?.name === 'TimeoutError';
+        setLibraryRead({ adapter, attempt: libraryAttempt, error: timedOut
+          ? '本机资料库读取超时。请重新读取。'
+          : '本机资料库读取失败。请重新读取。' });
+      }
     };
     void load();
-    return () => { active = false; };
-  }, [adapter]);
+    return () => { active = false; controller.abort(); };
+  }, [adapter, libraryAttempt]);
+  useEffect(() => {
+    if (!restoreSearchFocus.current) return;
+    restoreSearchFocus.current = false;
+    searchRef.current?.focus();
+  }, [libraryRead]);
 
   const previewImportFile = async (file) => {
     if (!file || importBusy) return;
@@ -163,28 +189,56 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
     if (importOperationRef.current === operationId) setImportCancelling(false);
   };
 
+  const refreshDocumentList = async (query, afterSave = false) => {
+    const generation = importGenerationRef.current;
+    setListError('');
+    setListReading(query ? '正在检索本机资料…' : '正在读取资料清单…');
+    try {
+      const documents = await readWithDeadline(() => query
+        ? adapter.searchImportedDocuments(query)
+        : adapter.listImportedDocuments());
+      if (generation !== importGenerationRef.current) return;
+      setImportedDocuments(documents);
+      setAppliedSearch(query);
+    } catch (cause) {
+      if (generation !== importGenerationRef.current) return;
+      const action = afterSave ? '资料清单刷新' : query ? '本机资料检索' : '资料清单读取';
+      const result = cause?.name === 'TimeoutError' ? '超时' : '失败';
+      setListError(`${action}${result}。保留上次结果，可${query ? '再次检索' : '点击「显示全部」重试'}。`);
+    } finally {
+      if (generation === importGenerationRef.current) setListReading('');
+    }
+  };
+
   const confirmImport = async () => {
     if (!importPreview || importBusy) return;
+    const generation = importGenerationRef.current;
     setImportBusy(true);
     setImportError('');
     setImportMessage('');
     try {
       const result = await adapter.confirmImportedDocument(importPreview.token);
+      if (generation !== importGenerationRef.current) return;
       setImportPreview(null);
       setImportMessage(`已保存 ${result.name}，副本 SHA-256 ${result.sha256.slice(0, 16)}…`);
       setImportSearch('');
-      setImportedDocuments(await adapter.listImportedDocuments());
-    } catch (cause) { setImportError(cause?.message === 'import-copy-integrity-check-failed' ? '副本完整性核对失败，未确认保存。' : '保存失败，请重新预览并确认。'); }
-    finally { setImportBusy(false); }
+      await refreshDocumentList('', true);
+    } catch (cause) {
+      if (generation === importGenerationRef.current) setImportError(cause?.message === 'import-copy-integrity-check-failed'
+        ? '副本完整性核对失败，未确认保存。' : '保存失败，请重新预览并确认。');
+    } finally {
+      if (generation === importGenerationRef.current) setImportBusy(false);
+    }
   };
 
-  const searchImports = async () => {
-    if (importBusy || typeof adapter.searchImportedDocuments !== 'function') return;
+  const searchImports = async (query, clear = false) => {
+    if (importBusy || (query && typeof adapter.searchImportedDocuments !== 'function')) return;
+    const generation = importGenerationRef.current;
+    if (clear) setImportSearch('');
     setImportBusy(true);
     setImportError('');
-    try { setImportedDocuments(await adapter.searchImportedDocuments(importSearch)); }
-    catch { setImportError('本机资料检索失败。'); }
-    finally { setImportBusy(false); }
+    try { await refreshDocumentList(query); }
+    finally { if (generation === importGenerationRef.current) setImportBusy(false); }
   };
 
   const saveOcrConfiguration = async (event) => {
@@ -226,10 +280,24 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
     finally { setImportBusy(false); }
   };
 
-  if (loadedAdapter !== adapter) return <p className="archive-loading" role="status">正在读取本机资料库…</p>;
+  const lastRead = libraryRead?.adapter === adapter ? libraryRead : null;
+  const loading = lastRead?.attempt !== libraryAttempt;
+  if (loading || lastRead?.error) return <div className="archive-import-body">
+    {loading ? <p className="archive-loading" role="status">正在读取本机资料库…</p>
+      : <p className="archive-import-error" role="alert">{lastRead.error}</p>}
+    {lastRead?.error && <div><button ref={libraryRetryRef} className="button" type="button" aria-disabled={loading}
+      onClick={() => { if (!loading) setLibraryAttempt(libraryAttempt + 1); }}>重新读取本机资料库</button></div>}
+  </div>;
+
+  let listStatus = listReading;
+  if (!listStatus && !listError) {
+    if (appliedSearch) listStatus = importedDocuments.length
+      ? `检索「${appliedSearch}」匹配 ${importedDocuments.length} 份资料。` : '没有匹配的本机资料。';
+    else if (!importedDocuments.length) listStatus = '本机资料库暂无资料。可选择文件预览后保存。';
+  }
 
   return <div className="archive-import-body">
-  <div className="archive-import-actions"><label>PDF识别方式 <select aria-label="PDF识别方式" value={pdfOcrMode} disabled={importBusy} onChange={(event) => setPdfOcrMode(event.target.value)}><option value="auto">自动：含图片或无文字页整页 OCR</option><option value="page-ocr">全部页面 OCR</option></select></label><label className="button archive-import-file">选择一个文件<input type="file" accept=".docx,.pdf,.txt,.png,.jpg,.jpeg" disabled={importBusy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void previewImportFile(file); }} /></label>{importBusy && <span role="status">{importCancelling ? '正在等待本机处理停止…' : '正在本机处理…'}</span>}{importPreviewRunning && importOperationId && <button className="button" type="button" disabled={importCancelling || typeof adapter.cancelImportedDocumentPreview !== 'function'} onClick={() => void cancelImportPreview()}>取消预览</button>}</div>
+  <div className="archive-import-actions"><label>PDF识别方式 <select aria-label="PDF识别方式" value={pdfOcrMode} disabled={importBusy} onChange={(event) => setPdfOcrMode(event.target.value)}><option value="auto">自动：含图片或无文字页整页 OCR</option><option value="page-ocr">全部页面 OCR</option></select></label><label className="button archive-import-file">选择一个文件<input type="file" accept=".docx,.pdf,.txt,.png,.jpg,.jpeg" disabled={importBusy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void previewImportFile(file); }} /></label>{importBusy && !listReading && <span role="status">{importCancelling ? '正在等待本机处理停止…' : '正在本机处理…'}</span>}{importPreviewRunning && importOperationId && <button className="button" type="button" disabled={importCancelling || typeof adapter.cancelImportedDocumentPreview !== 'function'} onClick={() => void cancelImportPreview()}>取消预览</button>}</div>
   <p className="archive-import-boundary">支持 DOCX、PDF、TXT 和扫描图片。核对预览后才保存到本机资料库；原件保留，不写入协作档案，也不会自动开放给 Agent。</p>
   {importLibrary?.ocrSettingsInvalid && <p className="archive-import-error" role="alert">本机 OCR 配置文件无效，当前沿用旧环境设置或英文默认值；重新选择并保存可修复配置。</p>}
   {importPreview && <div className="archive-import-review">
@@ -242,9 +310,14 @@ export function LocalDocumentLibraryPanel({ adapter, onDraftDirtyChange }) {
   </div>}
   {importMessage && <p className="archive-import-status" role="status">{importMessage}</p>}
   {importError && <p className="archive-import-error" role="alert">{importError}</p>}
-  <form className="archive-import-search" onSubmit={(event) => { event.preventDefault(); void searchImports(); }}><input aria-label="检索本机资料" value={importSearch} onChange={(event) => setImportSearch(event.target.value)} placeholder="按文件名或提取文本检索" maxLength={120} /><button className="button" type="submit" disabled={importBusy}>检索</button><button className="button" type="button" disabled={importBusy} onClick={async () => { setImportSearch(''); setImportError(''); try { setImportedDocuments(await adapter.listImportedDocuments()); } catch { setImportError('本机资料读取失败。'); } }}>显示全部</button></form>
+  <form className="archive-import-search" onSubmit={(event) => { event.preventDefault(); void searchImports(importSearch.trim()); }}>
+    <input ref={searchRef} type="search" aria-label="检索本机资料" value={importSearch} onChange={(event) => setImportSearch(event.target.value)} placeholder="按文件名或提取文本检索" maxLength={120} />
+    <button className="button" type="submit" aria-disabled={importBusy}>检索</button>
+    <button className="button" type="button" aria-disabled={importBusy} onClick={() => void searchImports('', true)}>显示全部</button>
+  </form>
+  {listError && <p className="archive-import-error" role="alert">{listError}</p>}
+  <p className="archive-import-status archive-import-results-status" role="status">{listStatus}</p>
   {importedDocuments.length > 0 && <ul className="archive-import-list">{importedDocuments.map((item) => <li key={item.id}><button type="button" onClick={() => void readImport(item)} disabled={importBusy}><b>{item.name}</b><small>{item.size.toLocaleString()} 字节 · 原文件修改 {new Date(item.sourceModifiedAt).toLocaleString()} · {importExtractionLabel(item.extraction)}</small>{item.match?.locator && <small>{sourceLocationLabel(item.match.locator)}</small>}{item.matches?.length > 1 && <small>可查看 {item.matches.length} 处命中</small>}{item.snippet && <small>{item.snippet}</small>}</button><code>{item.sha256.slice(0, 12)}</code></li>)}</ul>}
-  {importedDocuments.length === 0 && <p className="archive-import-empty">本机资料库为空，或当前检索无匹配结果。</p>}
   {importedDocument && <div className="archive-import-read"><div><b>{importedDocument.name}</b><small>{importedDocument.size.toLocaleString()} 字节 · 原文件修改时间：{new Date(importedDocument.sourceModifiedAt).toLocaleString()}</small><small>来源 SHA-256：{importedDocument.sha256}</small><div className="archive-import-actions">
     {typeof adapter.readImportedDocumentSource === 'function' && <DownloadImportedSource adapter={adapter} document={importedDocument} busy={importBusy} />}
     <button className="button" type="button" onClick={() => setImportedDocument(null)}>关闭</button>

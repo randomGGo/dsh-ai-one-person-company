@@ -186,5 +186,8 @@
 .archive-import-read > div { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .archive-import-read > div small { grid-column: 1 / -1; }
 .archive-import-status { margin: 0; color: #a9e2c7; font-size: 11px; }
+.archive-import-results-status { color: #b6c8d2; }
+.archive-import-results-status:empty { position: absolute; }
+.archive-import-body .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 .archive-import-error { margin: 0; border-left: 2px solid #bd7065; padding-left: 8px; color: #ffc7bd; font-size: 11px; }
 @media (max-width: 680px) { .archive-import-panel > summary { flex-wrap: wrap; gap: 4px 12px; } .archive-import-list li { align-items: flex-start; } }
