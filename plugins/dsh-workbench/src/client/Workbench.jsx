@@ -411,6 +411,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const ceoRequestId = useRef(null);
   const detailRef = useRef(null);
   const cardDetailHeadingRef = useRef(null);
+  const reviewShortcutRef = useRef(null);
   const cardFocusTarget = useRef(null);
   const inlineAgentReturnFocus = useRef(false);
   const keepEditingCardRef = useRef(null);
@@ -3010,7 +3011,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const returnLink = lastLinkedTask?.destinationId === selectedHandoffId ? lastLinkedTask : null;
   const deliveryPlanningAvailable = workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
   const selectedTaskWorkflowAvailable = Boolean(selectedTask && selectedTask.snapshot?.purpose !== 'query' && deliveryPlanningAvailable);
-  const selectedTaskReview = (workspace.reviewRequests ?? []).find((request) => request.handoffId === selectedTask?.id && request.resultBinding !== 'stale');
+  const selectedTaskReviews = (workspace.reviewRequests ?? []).filter((request) => request.handoffId === selectedTask?.id);
+  const selectedTaskReview = selectedTaskReviews.find((request) => request.resultBinding !== 'stale');
   const selectedTaskDecision = selectedTask && pendingWorkflowDecisions(workspace.workflowDecisions ?? [])
     .find((decision) => workflowDecisionAppliesToTask(decision, selectedTask));
   const selectedTaskResult = completedResultForHandoff(selectedTask);
@@ -3046,11 +3048,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const checkSession = nativeStartup && !selectedQuestion && selectedAuthorizationActive && supportsManagedSessionChoice(adapter);
   const selectedTaskHandler = selectedTaskActivity?.responsible;
   const selectedTaskReviewPending = Boolean(selectedTaskReview && ['pending_review', 'pending_user'].includes(selectedTaskReview.status));
+  const selectedTaskReviewAction = selectedQuestion ? null
+    : selectedTaskReviewPending ? '查看验收请求'
+      : selectedTaskReview ? '查看验收回执'
+        : selectedTaskReviews.length ? '查看历史验收'
+          : !selectedWorkflow?.activity && typeof selectedTaskResult?.summary === 'string'
+            && selectedTaskResult.summary.trim() && selectedTask.execution.sessionId ? '发起成果验收' : null;
   const selectedTaskReviewSummary = selectedWorkflow?.completedDelivery && selectedTaskActivity?.acceptanceLabel
     ? selectedTaskActivity.acceptanceLabel : selectedTaskReview && !selectedTaskReviewPending
     ? (taskReviewLabels[selectedTaskReview.status] ?? '验收状态待核对')
     : selectedTaskPhase === 'completed' && !selectedQuestion && !selectedTaskReview && !selectedWorkflow?.activity
-      ? (workspace.reviewRequests ?? []).some(request => request.handoffId === selectedTask.id)
+      ? selectedTaskReviews.length
         ? '旧验收不适用于当前成果' : '尚未记录验收'
       : null;
   const selectedTaskNext = selectedQuestion && checkAuthorization ? '先查看本次问答范围，再决定是否授权并回答。'
@@ -3467,8 +3475,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={() => focusTaskSection('failure')}>查看故障记录</button>}
             {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : '查看执行授权'}</button>}
             {checkSession && <button className="button" type="button" onClick={() => focusTaskSection('session')}>核对会话与权限</button>}
-            {selectedTaskReviewPending && !selectedQuestion && <button className="button" type="button" onClick={() => focusTaskSection('review')}>查看验收请求</button>}
             {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>查看成果</button>}
+            {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
+              onClick={() => focusTaskSection('review')}>{selectedTaskReviewAction}</button>}
             {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : canSetDeliveryPlan ? '设置交付与验收' : '查看交付与验收'}</button>}
           </>}
         </section>}
@@ -3802,7 +3811,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
                 busy={busy} onRefresh={() => refreshHandoff(item.id)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
-              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)} />}
+              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
+                onBackToTask={hasFirstActions && selectedTaskReviewAction
+                  ? () => revealTaskControl(reviewShortcutRef.current, detailRef.current, 'nearest') : undefined} />}
               {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
                 adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
               {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}

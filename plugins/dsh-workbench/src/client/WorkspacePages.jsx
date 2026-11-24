@@ -1274,6 +1274,7 @@ export function HandoffReviewPanel({
   onDecide,
   onCheckDecision,
   onSubmitIndependentReview,
+  onBackToTask,
   onDraftDirtyChange = () => {}
 }) {
   const [risk, setRisk] = useState("ordinary");
@@ -1371,7 +1372,10 @@ export function HandoffReviewPanel({
   }, [decisionPhase]);
   useEffect(() => () => onDraftDirtyChange(false), [handoff.id]);
   return <section ref={reviewRegion} id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="结果复核与用户决策">
-  {<h4>结果复核与用户决策</h4>}
+  <div className="review-request-heading">
+    <h4>结果复核与用户决策</h4>
+    {onBackToTask && <button className="button" type="button" onClick={onBackToTask}>返回任务进展</button>}
+  </div>
   {(decisionPhase || decisionMessage) && <p role="status">{decisionPhase === "saving" ? "正在保存验收决定…" : decisionPhase === "checking" ? "正在核对本次验收回执…" : decisionMessage}</p>}
   {pendingDecision && <div className="button-row">
     <button ref={checkDecisionButton} className="button" type="button" disabled={busy || Boolean(decisionPhase)} onClick={event => { void updateDecision(event, pendingDecision, true); }}>核对本次验收决定</button>
