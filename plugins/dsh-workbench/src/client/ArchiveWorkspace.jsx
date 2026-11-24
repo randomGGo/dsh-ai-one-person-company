@@ -15,20 +15,22 @@ function archiveError(cause) {
     'archive-template-initialization-failed': '档案模板未能完整生成，请检查默认文档目录和写入权限后重试。',
     'archive-rebind-requires-moved-archive-intent': '已有卡片引用。请确认这是同一档案移动后的新位置。',
     'archive-switch-requires-explicit-confirmation': '请确认要切换到另一档案目录。',
-    'archive-move-missing-linked-paths': cause.missing?.length
+    'archive-move-missing-linked-paths': cause?.missing?.length
       ? `新位置缺少现有卡片引用：${cause.missing.join('、')}` : '新位置缺少现有卡片引用。请核对是否选了完整档案目录。',
     'archive-folder-unavailable': '此文件夹已移走或暂不可用。请恢复后重试，或返回档案根目录。',
     'archive-document-read-denied': '该目录或文件默认不开放正文读取。',
+    'archive-entry-preview-denied': '此文件当前不开放预览。',
     'archive-root-identity-changed': '档案目录对象已变化，请重新确认并绑定位置。',
     'archive-root-pin-missing': '此位置尚未完成安全确认，请重新绑定并确认档案身份。',
     'archive-binding-changed-before-read': '此引用来自另一份绑定档案，未打开同名文件。',
+    'archive-binding-changed-during-preview': '预览期间档案绑定已变化，请核对档案位置。',
     'archive-content-search-restricted': '受限档案区域不能搜索正文。',
     'archive-search-options-invalid': '正文搜索范围无效，请重新选择目录后重试。',
     'archive-folder-picker-failed': '目录选择器未能打开，请使用绝对路径输入。',
     'archive-folder-picker-unavailable': '目录选择器暂不可用，请使用绝对路径输入。',
     'archive-workspace-not-bound': '请先绑定协作档案位置。',
   };
-  return messages[cause.message] ?? '操作未完成，请检查档案目录后重试。';
+  return messages[cause?.message] ?? '操作未完成，请检查档案目录后重试。';
 }
 
 const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif']);
@@ -52,16 +54,13 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const [activeSection, setActiveSection] = useState('');
   const [selected, setSelected] = useState(null);
   const [preview, setPreview] = useState(null);
-  const [previewError, setPreviewError] = useState('');
+  const [previewIssue, setPreviewIssue] = useState(null);
   const [cardId, setCardId] = useState('');
   const [links, setLinks] = useState([]);
   const [query, setQuery] = useState('');
   const [searchContent, setSearchContent] = useState(false);
   const [searchCurrentFolder, setSearchCurrentFolder] = useState(true);
-  const [searchResults, setSearchResults] = useState(null);
-  const [searchTruncated, setSearchTruncated] = useState(false);
-  const [searchSkippedOversize, setSearchSkippedOversize] = useState(false);
-  const [searchSkippedUnreadable, setSearchSkippedUnreadable] = useState(false);
+  const [searchRead, setSearchRead] = useState(null);
   const [error, setError] = useState('');
   const [movedArchive, setMovedArchive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -75,6 +74,12 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const archiveSettingsRef = useRef(null);
   const directoryRetryControl = useRef(null);
   const directoryRetryOrigin = useRef(null);
+  const searchInputRef = useRef(null);
+  const previewHeadingRef = useRef(null);
+  const searchOrigin = useRef(null);
+  const previewOrigin = useRef(null);
+  const searchFeedback = useRef(null);
+  const previewFeedback = useRef(null);
   const listSequence = useRef(0);
   const previewSequence = useRef(0);
   const searchSequence = useRef(0);
@@ -106,6 +111,16 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       (directoryRetryControl.current ?? archiveHeadingRef.current)?.focus();
     }
   }, [loadingEntries, directoryError]);
+  useEffect(() => {
+    if (searchRead?.status === 'failed' && searchOrigin.current === document.activeElement) {
+      searchFeedback.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [searchRead]);
+  useEffect(() => {
+    if (previewIssue && previewOrigin.current === document.activeElement) {
+      previewFeedback.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [previewIssue]);
 
   const loadFolder = async (nextFolder = '') => {
     const sequence = ++listSequence.current;
@@ -116,12 +131,9 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setActiveSection('');
     setSelected(null);
     setPreview(null);
-    setPreviewError('');
+    setPreviewIssue(null);
     setEntries([]);
-    setSearchResults(null);
-    setSearchTruncated(false);
-    setSearchSkippedOversize(false);
-    setSearchSkippedUnreadable(false);
+    setSearchRead(null);
     setError('');
     setDirectoryError(null);
     setDirectoryReadPhase('entries');
@@ -145,7 +157,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setSelected(null);
     setPreview(null);
     setEntries([]);
-    setSearchResults(null);
+    setSearchRead(null);
     setError('');
     setDirectoryError(null);
     let phase = 'location';
@@ -170,10 +182,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       setPathDraft((current) => resetPathDraft || !location || current.trim() === savedPath ? found.root ?? found.defaultLocation ?? '' : current);
       setSelected(null);
       setPreview(null);
-      setSearchResults(null);
-      setSearchTruncated(false);
-      setSearchSkippedOversize(false);
-      setSearchSkippedUnreadable(false);
+      setSearchRead(null);
       setFolder(found.identityValid === false ? '' : nextFolder);
       setActiveSection('');
       if (found.identityValid === false) {
@@ -200,7 +209,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
 
   useEffect(() => {
     void refresh();
-    return () => { listSequence.current += 1; };
+    return () => { listSequence.current += 1; searchSequence.current += 1; previewSequence.current += 1; };
   }, [adapter]);
   useEffect(() => {
     if (!openRequest || !location) return;
@@ -272,10 +281,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     ++listSequence.current;
     setSelected(null);
     setPreview(null);
-    setSearchResults(null);
-    setSearchTruncated(false);
-    setSearchSkippedOversize(false);
-    setSearchSkippedUnreadable(false);
+    setSearchRead(null);
     setEntries([]);
     setBusy(true);
     setError('');
@@ -304,10 +310,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     ++listSequence.current;
     setSelected(null);
     setPreview(null);
-    setSearchResults(null);
-    setSearchTruncated(false);
-    setSearchSkippedOversize(false);
-    setSearchSkippedUnreadable(false);
+    setSearchRead(null);
     setEntries([]);
     setBusy(true);
     setError('');
@@ -335,13 +338,10 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     ++listSequence.current;
     ++previewSequence.current;
     ++searchSequence.current;
-    setSearchResults(null);
-    setSearchTruncated(false);
-    setSearchSkippedOversize(false);
-    setSearchSkippedUnreadable(false);
+    setSearchRead(null);
     setSelected(null);
     setPreview(null);
-    setPreviewError('');
+    setPreviewIssue(null);
     setActiveSection(section.id);
     setFolder(section.relativePath);
     setEntries(section.items);
@@ -354,18 +354,25 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     if (entry.type === 'directory') { await loadFolder(entry.relativePath); return; }
     const sequence = ++previewSequence.current;
     const bindingId = bindingRef.current;
+    const previewBindingId = expectedBindingId ?? bindingId;
+    previewOrigin.current = document.activeElement;
     setSelected(entry);
     setPreview(null);
-    setPreviewError('');
+    setPreviewIssue(null);
     if (!entry.readAllowed || !['markdown', 'text', 'image'].includes(entry.type)) return;
     try {
-      const result = expectedBindingId
-        ? await adapter.previewArchiveEntry(entry.relativePath, expectedBindingId)
-        : await adapter.previewArchiveEntry(entry.relativePath);
+      const result = await readWithDeadline(() => previewBindingId
+        ? adapter.previewArchiveEntry(entry.relativePath, previewBindingId)
+        : adapter.previewArchiveEntry(entry.relativePath));
       if (sequence !== previewSequence.current || bindingId !== bindingRef.current) return;
+      if (result?.relativePath !== entry.relativePath || typeof result.type !== 'string') throw new Error('archive-preview-incomplete');
       setPreview(passage ? { ...result, passage } : result);
     } catch (cause) {
-      if (sequence === previewSequence.current && bindingId === bindingRef.current) setPreviewError(archiveError(cause));
+      if (sequence !== previewSequence.current || bindingId !== bindingRef.current) return;
+      const message = cause?.name === 'TimeoutError' ? '读取预览超时。' : `无法读取预览。${archiveError(cause)}`;
+      const canRetry = !['archive-document-read-denied', 'archive-entry-preview-denied', 'archive-root-identity-changed',
+        'archive-binding-changed-before-read', 'archive-binding-changed-during-preview'].includes(cause?.message);
+      setPreviewIssue({ message, canRetry, passage, expectedBindingId: previewBindingId });
     }
   };
 
@@ -379,10 +386,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     const parts = request.relativePath.split('/').filter(Boolean);
     const leaf = parts.pop();
     const parent = parts.join('/');
-    setSearchResults(null);
-    setSearchTruncated(false);
-    setSearchSkippedOversize(false);
-    setSearchSkippedUnreadable(false);
+    setSearchRead(null);
     setSelected(null);
     setPreview(null);
     setEntries([]);
@@ -401,6 +405,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       const result = await readWithDeadline(() => adapter.listArchiveEntries(parent));
       if (sequence !== listSequence.current || bindingId !== bindingRef.current || openRequestKeyRef.current !== request.key) return;
       setEntries(result);
+      setDirectoryReadPhase(null);
       const entry = result.find((item) => item.relativePath === request.relativePath || !expectedBindingId && item.name === leaf);
       if (!entry) {
         setError('此来源已不在当前绑定档案中，可能位置已经变化。');
@@ -425,44 +430,44 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     }
   };
 
-  const search = async (event) => {
-    event.preventDefault();
-    const text = query.trim();
-    if (!text || busy) return;
+  const runSearch = async (request) => {
     const sequence = ++searchSequence.current;
     ++previewSequence.current;
     const bindingId = bindingRef.current;
+    searchOrigin.current = document.activeElement;
     setError('');
     setSelected(null);
     setPreview(null);
-    setSearchResults([]);
-    setSearchTruncated(false);
-    setSearchSkippedOversize(false);
-    setSearchSkippedUnreadable(false);
+    setSearchRead({ status: 'loading', request });
     try {
-      const result = searchContent
-        ? await adapter.searchArchiveEntries(text, { searchContent: true, relativePath: searchCurrentFolder ? folder : '' })
-        : await adapter.searchArchiveEntries(text);
+      const result = await readWithDeadline(() => request.options
+        ? adapter.searchArchiveEntries(request.text, request.options)
+        : adapter.searchArchiveEntries(request.text));
       if (sequence !== searchSequence.current || bindingId !== bindingRef.current) return;
-      setSearchResults(result.entries);
-      setSearchTruncated(result.truncated === true);
-      setSearchSkippedOversize(result.skippedOversize === true);
-      setSearchSkippedUnreadable(result.skippedUnreadable === true);
+      if (!Array.isArray(result?.entries)) throw new Error('archive-search-incomplete');
+      setSearchRead({ status: 'loaded', request, result });
     } catch (cause) {
-      if (sequence === searchSequence.current && bindingId === bindingRef.current) setError(archiveError(cause));
+      if (sequence !== searchSequence.current || bindingId !== bindingRef.current) return;
+      const message = cause?.name === 'TimeoutError' ? '档案搜索超时。可重试，或缩小搜索范围。' : `档案搜索失败。${archiveError(cause)}`;
+      setSearchRead({ status: 'failed', request, message });
     }
+  };
+
+  const search = (event) => {
+    event.preventDefault();
+    const text = query.trim();
+    if (!text || busy) return;
+    const options = searchContent ? { searchContent: true, relativePath: searchCurrentFolder ? folder : '' } : null;
+    void runSearch({ text, options });
   };
 
   const changeSearchMode = (update) => {
     ++searchSequence.current;
     ++previewSequence.current;
-    setSearchResults(null);
-    setSearchTruncated(false);
-    setSearchSkippedOversize(false);
-    setSearchSkippedUnreadable(false);
+    setSearchRead(null);
     setSelected(null);
     setPreview(null);
-    setPreviewError('');
+    setPreviewIssue(null);
     setError('');
     update();
   };
@@ -471,12 +476,10 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     ++searchSequence.current;
     ++previewSequence.current;
     setQuery('');
-    setSearchResults(null);
-    setSearchTruncated(false);
-    setSearchSkippedOversize(false);
-    setSearchSkippedUnreadable(false);
+    setSearchRead(null);
     setSelected(null);
     setPreview(null);
+    searchInputRef.current?.focus();
   };
 
   const link = async () => {
@@ -498,7 +501,8 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   };
 
   const crumbs = folder ? folder.split('/').filter(Boolean) : [];
-  const visibleEntries = searchResults ?? entries;
+  const searchResult = searchRead?.status === 'loaded' ? searchRead.result : null;
+  const visibleEntries = searchRead ? searchResult?.entries ?? [] : entries;
   const currentCardLinks = links;
 
   return <section className="archive-workspace wb-ui-surface" aria-label="协作档案">
@@ -554,7 +558,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     {location?.root && location.identityValid !== false && <div className="archive-explorer">
       <nav className="archive-sidebar" aria-label="档案快捷视图和目录">
         <div className="archive-sidebar-section"><h3>快捷视图</h3>
-          <button type="button" disabled={busy} className={!activeSection && !folder && !searchResults ? 'is-active' : ''} onClick={() => void loadFolder('')}>完整目录</button>
+          <button type="button" disabled={busy} className={!activeSection && !folder && !searchRead ? 'is-active' : ''} onClick={() => void loadFolder('')}>完整目录</button>
           {overview.sections.map((section) => <button key={section.id} type="button" disabled={busy} className={activeSection === section.id ? 'is-active' : ''} onClick={() => useSection(section)}>{section.label}</button>)}
         </div>
         <div className="archive-sidebar-section archive-tree"><h3>当前位置</h3>
@@ -565,9 +569,9 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
 
       <section className="archive-center" aria-label="档案条目">
         <form className="archive-search" onSubmit={search}>
-          <label>{searchContent ? '搜索正文' : '搜索名称或路径'}<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={searchContent ? '输入 Markdown 或文本中的词语' : '搜索整个档案'} /></label>
+          <label>{searchContent ? '搜索正文' : '搜索名称或路径'}<input ref={searchInputRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={searchContent ? '输入 Markdown 或文本中的词语' : '搜索整个档案'} /></label>
           <button className="button" type="submit" disabled={busy || !query.trim()}>搜索</button>
-          {searchResults !== null && <button className="text-link" type="button" onClick={clearSearch}>返回目录</button>}
+          {searchRead && <button className="text-link" type="button" onClick={clearSearch}>返回目录</button>}
           <div className="archive-search-options">
             <label><input type="checkbox" checked={searchContent} onChange={(event) => changeSearchMode(() => setSearchContent(event.target.checked))} />搜索 Markdown/纯文本正文</label>
             {searchContent && <label><input type="checkbox" checked={searchCurrentFolder} onChange={(event) => changeSearchMode(() => setSearchCurrentFolder(event.target.checked))} />仅当前目录及其子目录</label>}
@@ -580,32 +584,50 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
             const path = crumbs.slice(0, index + 1).join('/');
             return <React.Fragment key={path}><span>/</span><button type="button" disabled={busy} onClick={() => void loadFolder(path)}>{crumb}</button></React.Fragment>;
           })}
-          {searchResults !== null && <b>搜索结果</b>}
+          {searchRead && <b>搜索结果</b>}
         </div>
-        {searchTruncated && <p className="archive-truncated">结果未完整显示，请缩小搜索范围。</p>}
-        {searchSkippedOversize && <p className="archive-truncated">部分文件超过单文件读取上限，已跳过这些文件；其他可读文件仍已搜索。</p>}
-        {searchSkippedUnreadable && <p className="archive-truncated">部分文件不是有效纯文本或编码无法读取，已跳过这些文件。</p>}
+        <p className="archive-search-status" role="status">{searchRead?.status === 'loading' ? '正在搜索档案…'
+          : searchResult?.entries.length ? `显示 ${searchResult.entries.length} 条匹配`
+            : searchResult ? '没有匹配项。可修改关键词，或返回目录。' : null}</p>
+        {searchRead?.status === 'failed' && <div ref={searchFeedback} className="notice notice-error archive-search-error">
+          <p role="alert">{searchRead.message}</p>
+          <button className="button" type="button" disabled={busy} onClick={() => {
+            searchInputRef.current?.focus();
+            setQuery(searchRead.request.text);
+            void runSearch(searchRead.request);
+          }}>重试搜索</button>
+        </div>}
+        {searchResult?.truncated === true && <p className="archive-truncated">结果未完整显示，请缩小搜索范围。</p>}
+        {searchResult?.skippedOversize === true && <p className="archive-truncated">部分文件超过单文件读取上限，已跳过这些文件；其他可读文件仍已搜索。</p>}
+        {searchResult?.skippedUnreadable === true && <p className="archive-truncated">部分文件不是有效纯文本或编码无法读取，已跳过这些文件。</p>}
         <ul className="archive-entry-list">
           {visibleEntries.map((entry) => <li key={entry.relativePath}>
-            <button type="button" disabled={busy} className={`archive-entry${selected?.relativePath === entry.relativePath ? ' is-selected' : ''}`} onClick={() => void selectEntry(entry)}>
+            <button type="button" disabled={busy} aria-current={selected?.relativePath === entry.relativePath ? 'true' : undefined}
+              className={`archive-entry${selected?.relativePath === entry.relativePath ? ' is-selected' : ''}`} onClick={() => void selectEntry(entry)}>
               <span className="archive-entry-icon" aria-hidden="true">{entry.type === 'directory' ? '▰' : entry.type === 'markdown' ? '¶' : entry.type === 'image' ? '▧' : entry.type === 'text' ? '≡' : '▪'}</span>
               <span className="archive-entry-copy"><b>{entry.name}</b><small>{entry.relativePath}</small>{entry.matchLine && <small className="archive-match-snippet">第 {entry.matchLine} 行 · {entry.snippet}</small>}</span>
               <span className={`archive-type-badge${entry.restricted ? ' is-restricted' : ''}`}>{entry.restricted ? '仅登记' : typeLabel(entry)}</span>
             </button>
           </li>)}
-          {!visibleEntries.length && !loadingEntries && !directoryError && <li className="archive-empty">{searchResults !== null ? '没有匹配项。可修改关键词，或返回目录。' : '此处没有可显示的条目。'}</li>}
+          {!searchRead && !visibleEntries.length && !loadingEntries && !directoryError && <li className="archive-empty">此处没有可显示的条目。</li>}
         </ul>
       </section>
 
       <aside className="archive-inspector" aria-label="档案预览与卡片关联">
         {selected ? <>
-          <div className="archive-inspector-heading"><span className="eyebrow">{typeLabel(selected)}</span><h3>{selected.name}</h3><code>{selected.relativePath}</code></div>
+          <div className="archive-inspector-heading"><span className="eyebrow">{typeLabel(selected)}</span><h3 ref={previewHeadingRef} tabIndex={-1}>{selected.name}</h3><code>{selected.relativePath}</code></div>
           {selected.size != null && <small className="archive-file-size">{formatSize(selected.size)}</small>}
           {selected.restricted
             ? <p className="archive-restricted-note">此位置属于受限区域，仅登记名称与位置；不能读取正文或关联业务卡片。</p>
             : !selected.readAllowed && <p className="archive-meta-only">此文件类型不支持预览；仅显示名称、位置和文件属性。</p>}
-          {previewError && <p className="notice notice-error" role="alert">{previewError}</p>}
-          {!preview && !previewError && selected.readAllowed && ['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only" role="status">正在读取内容…</p>}
+          {previewIssue && <div ref={previewFeedback} className="notice notice-error">
+            <p role="alert">{previewIssue.message}</p>
+            {previewIssue.canRetry && <button className="button" type="button" disabled={busy} onClick={() => {
+              previewHeadingRef.current?.focus();
+              void selectEntry(selected, previewIssue.passage, previewIssue.expectedBindingId);
+            }}>重新读取预览</button>}
+          </div>}
+          {!preview && !previewIssue && selected.readAllowed && ['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only" role="status">正在读取内容…</p>}
         </> : <p className="archive-inspector-empty">选择一个条目查看其正文或属性。</p>}
         <section className="archive-card-links">
           <h4>业务卡片关联</h4>
@@ -621,7 +643,8 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
             : preview?.type === 'image' && IMAGE_MIME_TYPES.has(preview.mimeType)
               ? <img className="archive-image-preview" src={`data:${preview.mimeType};base64,${preview.base64}`} alt={selected.name} />
               : preview?.previewAllowed === false
-                ? <p className="archive-meta-only">图片超过预览大小上限；未加载图片内容。</p>
+                ? <p className="archive-meta-only">{preview.type === 'image' && preview.readAllowed !== false
+                  ? '图片超过预览大小上限；未加载图片内容。' : '此文件当前不开放预览。'}</p>
                 : selected.readAllowed && !['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only">此附件不支持预览，可查看文件类型与位置。</p>}
         </>}
         {currentCardLinks.length > 0 && <section className="archive-card-links" aria-label="已关联条目">

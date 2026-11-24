@@ -99,7 +99,7 @@ describe('archive workspace overview and safe preview', () => {
         import { createRoot } from 'react-dom/client';
         import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
         const adapter = Object.fromEntries(['getArchiveLocation', 'getArchiveOverview', 'listArchiveEntries', 'listCardArchiveLinks',
-          'previewArchiveEntry', 'bindArchiveLocation', 'syncArchiveCards'].map(method => [method, (...args) => window.archiveFixture(method, args)]));
+          'previewArchiveEntry', 'searchArchiveEntries', 'bindArchiveLocation', 'syncArchiveCards'].map(method => [method, (...args) => window.archiveFixture(method, args)]));
         createRoot(document.getElementById('root')).render(<ArchiveWorkspace adapter={adapter}
           cards={[{ id: 'card-synthetic', title: '合成卡片' }]} />);
       ` },
@@ -115,14 +115,18 @@ describe('archive workspace overview and safe preview', () => {
       await page.route('**/*', route => route.abort());
       let holdRead = 'getArchiveLocation';
       let releaseRead;
+      const searchCalls = [];
+      const previewCalls = [];
       await page.exposeFunction('archiveFixture', (method, args) => {
+        if (method === 'searchArchiveEntries') searchCalls.push(args);
+        if (method === 'previewArchiveEntry') previewCalls.push(args);
         if (method === holdRead) {
           holdRead = null;
           return new Promise((resolve) => { releaseRead = resolve; });
         }
         if (method === 'syncArchiveCards') { syncs++; return {}; }
         if (!['getArchiveLocation', 'getArchiveOverview', 'listArchiveEntries', 'listCardArchiveLinks',
-          'previewArchiveEntry', 'bindArchiveLocation'].includes(method)) throw Error('Unexpected fixture operation');
+          'previewArchiveEntry', 'searchArchiveEntries', 'bindArchiveLocation'].includes(method)) throw Error('Unexpected fixture operation');
         return adapter[method](...args);
       });
       await page.setContent('<html lang="zh"><main id="root"></main></html>');
@@ -160,6 +164,51 @@ describe('archive workspace overview and safe preview', () => {
       releaseRead([]);
       await page.clock.runFor(100);
       expect(await entries.getByRole('button', { name: /README\.md/ }).count()).toBe(1);
+
+      const documentEntry = entries.getByRole('button', { name: /README\.md/ });
+      const noMatches = entries.getByText('没有匹配项。可修改关键词，或返回目录。', { exact: true });
+      await entries.getByRole('checkbox', { name: '搜索 Markdown/纯文本正文', exact: true }).check();
+      const searchBox = entries.getByRole('searchbox', { name: '搜索正文', exact: true });
+      await searchBox.fill('body-only-token');
+      holdRead = 'searchArchiveEntries';
+      await searchBox.press('Enter');
+      await entries.getByRole('status').getByText('正在搜索档案…').waitFor();
+      expect(await noMatches.count()).toBe(0);
+      await page.clock.runFor(15_000);
+      await entries.getByRole('alert').getByText('档案搜索超时。可重试，或缩小搜索范围。').waitFor();
+      expect(await noMatches.count()).toBe(0);
+      await entries.getByRole('button', { name: '重试搜索' }).press('Enter');
+      await documentEntry.waitFor();
+      expect(await searchBox.inputValue()).toBe('body-only-token');
+      expect(await searchBox.and(page.locator(':focus')).count()).toBe(1);
+      const searchArgs = ['body-only-token', { searchContent: true, relativePath: '00-入口' }];
+      expect(searchCalls).toEqual([searchArgs, searchArgs]);
+      releaseRead({ entries: [], truncated: false });
+      await page.clock.runFor(100);
+      expect(await documentEntry.count()).toBe(1);
+
+      const inspector = page.getByRole('complementary', { name: '档案预览与卡片关联' });
+      holdRead = 'previewArchiveEntry';
+      await documentEntry.press('Enter');
+      await inspector.getByRole('status').getByText('正在读取内容…').waitFor();
+      await page.clock.runFor(15_000);
+      await inspector.getByRole('alert').getByText('读取预览超时。').waitFor();
+      expect(await documentEntry.getAttribute('aria-current')).toBe('true');
+      await inspector.getByRole('button', { name: '重新读取预览' }).press('Enter');
+      const markdown = page.getByLabel('Markdown 原文');
+      await markdown.filter({ hasText: '正文仅供预览测试 body-only-token' }).waitFor();
+      expect(await inspector.getByRole('heading', { name: 'README.md', exact: true }).and(page.locator(':focus')).count()).toBe(1);
+      const previewArgs = ['00-入口/README.md', originalBinding.bindingId];
+      expect(previewCalls).toEqual([previewArgs, previewArgs]);
+      releaseRead({ relativePath: '00-入口/README.md', type: 'markdown', text: '迟到的旧版本' });
+      await page.clock.runFor(100);
+      expect(await markdown.filter({ hasText: '迟到的旧版本' }).count()).toBe(0);
+
+      await searchBox.fill('SYN-absent-search-document');
+      await searchBox.press('Enter');
+      await noMatches.waitFor();
+      await entries.getByRole('button', { name: '返回目录', exact: true }).press('Enter');
+      await documentEntry.waitFor();
 
       await page.getByRole('button', { name: '档案根目录', exact: true }).press('Enter');
       await entryFolder.waitFor();

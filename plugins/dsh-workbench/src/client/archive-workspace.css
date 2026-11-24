@@ -70,6 +70,9 @@
 .workbench .archive-breadcrumbs button { min-height: 28px; border: 0; padding: 2px; color: #a6c5cf; background: transparent; font: inherit; cursor: pointer; }
 .workbench .archive-breadcrumbs b { color: #e4f2f5; }
 .workbench .archive-truncated { margin: 0; padding: 8px 10px; color: #edcf9c; font-size: 11px; }
+.workbench .archive-search-status { margin: 0; color: #a9bdc8; font-size: 13px; }
+.workbench .archive-search-status:not(:empty) { padding: 8px 10px; }
+.workbench .archive-search-error { margin: 8px 10px; }
 .workbench .archive-entry-list { display: grid; align-content: start; gap: 3px; margin: 0; padding: 6px; list-style: none; }
 .workbench .archive-entry { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 44px; border: 1px solid transparent; border-radius: 8px; padding: 8px; color: #cad9e1; background: transparent; text-align: left; cursor: pointer; }
 .workbench .archive-entry:hover { border-color: #3d6773; background: #162d36; }
