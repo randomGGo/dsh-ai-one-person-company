@@ -8,6 +8,15 @@ const GROUPS = [
 
 const sameGroup = (left, right, fields) => fields.every((field) => left[field] === right[field]);
 
+export function emptyProjectProgress(projectName) {
+  return { projectName, checkDate: null, lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '', updatedAt: null };
+}
+
+export function sameProjectProgress(left, right) {
+  if (!left || !right) return left === right;
+  return left.projectName === right.projectName && GROUPS.every((fields) => sameGroup(left, right, fields));
+}
+
 export function projectProgressFact(progress) {
   if (!progress) return null;
   const today = localDateKey(new Date().toISOString());
@@ -17,15 +26,20 @@ export function projectProgressFact(progress) {
     businessStatus: progress.businessStatus, statusReason: progress.statusReason };
 }
 
-export function mergeProjectProgress(baseline, current, desired) {
-  const merged = { ...current };
+export function reviewProjectProgressEdit(baseline, current, desired, keepConflicts = false) {
+  const draft = { ...current };
+  const conflicts = [];
   for (const fields of GROUPS) {
     if (sameGroup(desired, baseline, fields)) continue;
-    if (sameGroup(current, baseline, fields) || sameGroup(current, desired, fields)) {
-      for (const field of fields) merged[field] = desired[field];
-      continue;
-    }
-    throw new Error('project-progress-conflict');
+    const conflicting = !sameGroup(current, baseline, fields) && !sameGroup(current, desired, fields);
+    if (conflicting) conflicts.push(fields[0]);
+    if (!conflicting || keepConflicts) for (const field of fields) draft[field] = desired[field];
   }
-  return merged;
+  return { draft, conflicts };
+}
+
+export function mergeProjectProgress(baseline, current, desired) {
+  const { draft, conflicts } = reviewProjectProgressEdit(baseline, current, desired);
+  if (conflicts.length) throw new Error('project-progress-conflict');
+  return draft;
 }

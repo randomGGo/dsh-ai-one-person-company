@@ -123,7 +123,11 @@
 .workbench .project-progress-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-top: 12px; }
 .workbench .project-progress-note { grid-column: 1 / -1; }
 .workbench .project-progress-hint { margin: 8px 0; color: #91a7b4; font-size: 11px; }
-.workbench .project-progress-discard { margin: 12px 0 0; }
+.workbench :is(.project-progress-discard, .project-progress-save-feedback) { margin: 12px 0 0; }
+.workbench .project-progress-save-feedback :is(p, dl) { margin: 0 0 8px; }
+.workbench .project-progress-save-feedback dl { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.workbench .project-progress-save-feedback dt { font-weight: 600; }
+.workbench .project-progress-save-feedback dd { margin-inline-start: 0; }
 @media (max-width: 900px) { .workbench .workbench-grid { grid-template-columns: 1fr; } .workbench .metric-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 620px) { .workbench .workbench-head { align-items: flex-start; flex-direction: column; } .workbench .form-grid, .workbench .agent-form { grid-template-columns: 1fr; } .workbench .wide-field { grid-column: auto; } .workbench .metric-row { grid-template-columns: 1fr auto; gap: 8px; } .workbench .metric-row > small { grid-column: 1 / -1; } .workbench .handoff-row > summary { grid-template-columns: 1fr; } .workbench .project-progress-fields { grid-template-columns: 1fr auto; } .workbench .project-progress-note { grid-column: 1 / -1; } .workbench .overview-project-progress { align-items: flex-start; flex-direction: column; } }
 

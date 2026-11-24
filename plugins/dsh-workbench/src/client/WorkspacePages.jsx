@@ -11,6 +11,7 @@ import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, ov
 import { cardsForSearch, completedTaskSummaryMatches, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
+import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { explainExecutionPermissionDecision } from '../shared/execution-permission-explanation.mjs';
@@ -164,6 +165,15 @@ function useLocalToday() {
   return today;
 }
 
+const PROJECT_PROGRESS_GROUP_LABELS = { checkDate: '检查日', lastProgressDate: '最近进展', businessStatus: '业务状态' };
+const PROJECT_BUSINESS_STATUS_LABELS = { normal: '正常', paused: '暂停', blocked: '阻塞', waiting_input: '等待输入' };
+
+function projectProgressGroupText(progress, field) {
+  if (field === 'checkDate') return progress.checkDate ?? '未设置';
+  if (field === 'lastProgressDate') return [progress.lastProgressDate, progress.lastProgressNote].filter(Boolean).join(' · ') || '未记录';
+  return [PROJECT_BUSINESS_STATUS_LABELS[progress.businessStatus], progress.statusReason].filter(Boolean).join(' · ');
+}
+
 export function ProjectOverview({ cards, starterCardIds, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask, formatDate, query, onQueryChange }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
   const [confirmProjectDiscard, setConfirmProjectDiscard] = useState(false);
@@ -171,10 +181,22 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
   const projectEditorFirst = useRef(null);
   const projectEditorOrigin = useRef(null);
   const projectDiscardContinue = useRef(null);
+  const saveControl = useRef(null);
+  const recoveryControl = useRef(null);
+  const moveToRecovery = useRef(false);
   useEffect(() => { if (editingProjectName) projectEditorFirst.current?.focus(); }, [editingProjectName]);
   useEffect(() => { if (confirmProjectDiscard) projectDiscardContinue.current?.focus(); }, [confirmProjectDiscard]);
   const [projectDraft, setProjectDraft] = useState(null);
   const [projectBaseline, setProjectBaseline] = useState(null);
+  const [projectSave, setProjectSave] = useState(null);
+  const saveStatus = projectSave?.status;
+  const recoveryAvailable = Boolean(saveStatus && !['saving', 'checking', 'rejected'].includes(saveStatus));
+  const locked = busy || Boolean(saveStatus && saveStatus !== 'rejected');
+  useEffect(() => {
+    if (busy || !recoveryAvailable || !moveToRecovery.current) return;
+    moveToRecovery.current = false;
+    if (document.activeElement === saveControl.current || document.activeElement === document.body) recoveryControl.current?.focus();
+  }, [busy, recoveryAvailable]);
   const today = useLocalToday();
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
   const projects = groupCardsByProject(cards, agents, handoffs, statusForTask);
@@ -194,18 +216,22 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
     setEditingProjectName(projectName);
     setProjectBaseline(baseline);
     setProjectDraft({ ...baseline });
+    setProjectSave(null);
     onProjectProgressDraftDirtyChange(false);
   };
   const updateProjectDraft = (field, value) => {
     const changes = typeof field === 'string' ? { [field]: value } : field;
     const next = { ...projectDraft, ...changes };
     setProjectDraft(next);
+    setProjectSave(null);
     onProjectProgressDraftDirtyChange(!sameProjectProgress(next, projectBaseline));
   };
   const closeProjectEdit = () => {
     setEditingProjectName(null);
     setProjectDraft(null);
     setProjectBaseline(null);
+    setProjectSave(null);
+    moveToRecovery.current = false;
     setConfirmProjectDiscard(false);
     onProjectProgressDraftDirtyChange(false);
     const origin = projectEditorOrigin.current;
@@ -223,18 +249,32 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
     setConfirmProjectDiscard(false);
     requestAnimationFrame(() => projectEditorFirst.current?.focus());
   };
-  const saveProjectEdit = async () => {
-    const input = {
+  const saveProjectEdit = async (checking = false) => {
+    const input = (saveStatus === 'rejected' ? null : projectSave?.input) ?? {
       projectName: projectDraft.projectName,
       checkDate: projectDraft.checkDate,
       lastProgressDate: projectDraft.lastProgressDate,
-      lastProgressNote: projectDraft.lastProgressNote,
+      lastProgressNote: (projectDraft.lastProgressNote ?? '').trim(),
       businessStatus: projectDraft.businessStatus,
-      statusReason: projectDraft.statusReason,
+      statusReason: (projectDraft.statusReason ?? '').trim(),
       baseline: { checkDate: projectBaseline.checkDate, lastProgressDate: projectBaseline.lastProgressDate, lastProgressNote: projectBaseline.lastProgressNote, businessStatus: projectBaseline.businessStatus, statusReason: projectBaseline.statusReason },
     };
-    if (!await onSaveProjectProgress(input)) return;
-    closeProjectEdit();
+    const unconfirmed = Boolean(projectSave?.unconfirmed);
+    moveToRecovery.current = !checking;
+    setProjectSave({ input, status: checking ? 'checking' : 'saving', unconfirmed });
+    const result = await onSaveProjectProgress(input, checking);
+    if (result?.status === 'saved') closeProjectEdit();
+    else if (result) setProjectSave({ input, ...result, unconfirmed: unconfirmed || result.status === 'unknown' });
+    else setProjectSave(projectSave);
+  };
+  const continueWithCurrent = (keepConflicts) => {
+    const { input, current } = projectSave;
+    const { draft } = reviewProjectProgressEdit(input.baseline, current, input, keepConflicts);
+    setProjectBaseline(current);
+    setProjectDraft(draft);
+    setProjectSave(null);
+    onProjectProgressDraftDirtyChange(!sameProjectProgress(draft, current));
+    requestAnimationFrame(() => projectEditorFirst.current?.focus());
   };
   return <section className="graph-overview overview-project-list">
       <header className="graph-heading overview-card-heading">
@@ -249,21 +289,43 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
       if (confirmProjectDiscard) continueProjectEdit();
       else cancelProjectEdit();
     }}>
-      <header><div><p className="eyebrow">项目记录</p><h3>{editingProjectName}</h3></div><div className="project-progress-actions"><button className="button button-primary" disabled={busy || confirmProjectDiscard || !projectDraftDirty} type="button" onClick={() => { void saveProjectEdit(); }}>保存记录</button><button className="button" disabled={busy} type="button" aria-expanded={confirmProjectDiscard} onClick={confirmProjectDiscard ? continueProjectEdit : cancelProjectEdit}>取消编辑</button></div></header>
+      <header><div><p className="eyebrow">项目记录</p><h3>{editingProjectName}</h3></div><div className="project-progress-actions"><button ref={saveControl} className="button button-primary" disabled={locked || confirmProjectDiscard || !projectDraftDirty} type="button" onClick={() => { void saveProjectEdit(); }}>保存记录</button><button className="button" disabled={busy} type="button" aria-expanded={confirmProjectDiscard} onClick={confirmProjectDiscard ? continueProjectEdit : cancelProjectEdit}>取消编辑</button></div></header>
+      {projectSave && <div className="notice project-progress-save-feedback">
+        <p role="status">{{ saving: '正在保存项目记录…', checking: '正在读取此项目的当前进展…',
+          unknown: '保存结果待核对，草稿已保留。', conflict: '此项目已有更新。本次未保存，草稿已保留。',
+          'read-failed': '暂时无法读取此项目的进展。草稿已保留，可以重试。', unavailable: '此项目当前不可用，草稿已保留。可以重新读取。',
+          retry: '当前记录尚未包含本次修改。可以再次核对，或重试原保存。',
+          rejected: '保存未通过。请核对项目、日期和当前业务状态后再试。',
+          resolve: '部分内容在另一处也改过。请选择带回表单的值。',
+        }[saveStatus]}</p>
+        {saveStatus === 'resolve' && <dl>{projectSave.conflicts.map((field) => <div key={field}>
+          <dt>{PROJECT_PROGRESS_GROUP_LABELS[field]}</dt>
+          <dd>当前 · {projectProgressGroupText(projectSave.current, field)}</dd>
+          <dd>草稿 · {projectProgressGroupText(projectSave.input, field)}</dd>
+        </div>)}</dl>}
+        {(recoveryAvailable || saveStatus === 'checking') && <div className="project-progress-actions">
+          <button ref={recoveryControl} className="button" type="button" aria-disabled={busy || confirmProjectDiscard || saveStatus === 'checking'}
+            onClick={() => { if (!busy && !confirmProjectDiscard && saveStatus !== 'checking') saveStatus === 'resolve' ? continueWithCurrent(false) : void saveProjectEdit(true); }}>
+            {saveStatus === 'resolve' ? '采用当前值' : saveStatus === 'conflict' || saveStatus === 'unavailable' ? '读取当前进展' : '核对保存结果'}
+          </button>
+          {saveStatus === 'resolve' && <button className="button" type="button" disabled={busy || confirmProjectDiscard} onClick={() => continueWithCurrent(true)}>保留草稿值</button>}
+          {saveStatus === 'retry' && <button className="button" type="button" disabled={busy || confirmProjectDiscard} onClick={() => { void saveProjectEdit(); }}>重试原保存</button>}
+        </div>}
+      </div>}
       <div className="project-progress-fields">
-        <label>检查日<input ref={projectEditorFirst} type="date" disabled={busy} value={projectDraft.checkDate ?? ''} onChange={(event) => updateProjectDraft('checkDate', event.target.value || null)} /></label>
-        <button className="button" disabled={busy || !projectDraft.checkDate} type="button" onClick={() => updateProjectDraft('checkDate', null)}>清除检查日</button>
-        <label>最近业务进展日期<input type="date" disabled={busy} value={projectDraft.lastProgressDate ?? ''} onChange={(event) => updateProjectDraft(event.target.value ? { lastProgressDate: event.target.value } : { lastProgressDate: null, lastProgressNote: '' })} /></label>
-        <button className="button" disabled={busy || !projectDraft.lastProgressDate} type="button" onClick={() => updateProjectDraft({ lastProgressDate: null, lastProgressNote: '' })}>清除进展记录</button>
-        <label className="project-progress-note">进展说明（可选）<input maxLength={240} disabled={busy || !projectDraft.lastProgressDate} value={projectDraft.lastProgressNote} onChange={(event) => updateProjectDraft('lastProgressNote', event.target.value)} placeholder="简短记录本次业务变化" /></label>
-        <label>当前业务状态<select disabled={busy} value={projectDraft.businessStatus} onChange={(event) => updateProjectDraft({ businessStatus: event.target.value, ...(event.target.value === 'normal' ? { statusReason: '' } : {}) })}><option value="normal">正常</option><option value="paused">暂停</option><option value="blocked">阻塞</option><option value="waiting_input">等待输入</option></select></label>
-        {projectDraft.businessStatus !== 'normal' && <label className="project-progress-note">状态原因（可选）<input maxLength={400} disabled={busy} value={projectDraft.statusReason} onChange={(event) => updateProjectDraft('statusReason', event.target.value)} placeholder="说明暂停、阻塞或等待输入的原因" /></label>}
+        <label>检查日<input ref={projectEditorFirst} type="date" disabled={locked} value={projectDraft.checkDate ?? ''} onChange={(event) => updateProjectDraft('checkDate', event.target.value || null)} /></label>
+        <button className="button" disabled={locked || !projectDraft.checkDate} type="button" onClick={() => updateProjectDraft('checkDate', null)}>清除检查日</button>
+        <label>最近业务进展日期<input type="date" disabled={locked} value={projectDraft.lastProgressDate ?? ''} onChange={(event) => updateProjectDraft(event.target.value ? { lastProgressDate: event.target.value } : { lastProgressDate: null, lastProgressNote: '' })} /></label>
+        <button className="button" disabled={locked || !projectDraft.lastProgressDate} type="button" onClick={() => updateProjectDraft({ lastProgressDate: null, lastProgressNote: '' })}>清除进展记录</button>
+        <label className="project-progress-note">进展说明（可选）<input maxLength={240} disabled={locked || !projectDraft.lastProgressDate} value={projectDraft.lastProgressNote} onChange={(event) => updateProjectDraft('lastProgressNote', event.target.value)} placeholder="简短记录本次业务变化" /></label>
+        <label>当前业务状态<select disabled={locked} value={projectDraft.businessStatus} onChange={(event) => updateProjectDraft({ businessStatus: event.target.value, ...(event.target.value === 'normal' ? { statusReason: '' } : {}) })}><option value="normal">正常</option><option value="paused">暂停</option><option value="blocked">阻塞</option><option value="waiting_input">等待输入</option></select></label>
+        {projectDraft.businessStatus !== 'normal' && <label className="project-progress-note">状态原因（可选）<input maxLength={400} disabled={locked} value={projectDraft.statusReason} onChange={(event) => updateProjectDraft('statusReason', event.target.value)} placeholder="说明暂停、阻塞或等待输入的原因" /></label>}
       </div>
       {confirmProjectDiscard && <div className="notice project-progress-discard" role="group" aria-label="放弃未保存的项目进展">
-        <p>项目进展有未保存的修改。继续编辑可保留这些字段；放弃后将清除本次修改。</p>
+        <p>{projectSave?.unconfirmed ? '保存结果仍待确认。放弃会清除本地草稿，已经发出的请求仍可能完成。' : '项目进展有未保存的修改。继续编辑可保留这些字段；放弃后将清除本次修改。'}</p>
         <div className="project-progress-actions"><button ref={projectDiscardContinue} className="button" disabled={busy} type="button" onClick={continueProjectEdit}>继续编辑</button><button className="button button-danger" disabled={busy} type="button" onClick={closeProjectEdit}>放弃未保存进展</button></div>
       </div>}
-      <p className="project-progress-hint">{projectDraftDirty ? '有未保存的进展。先保存记录或取消编辑，再切换视图。' : '日期按本地日历保存。清除操作会随“保存记录”一并写入。'}</p>
+      {!projectSave && <p className="project-progress-hint">{projectDraftDirty ? '有未保存的进展。先保存记录或取消编辑，再切换视图。' : '日期按本地日历保存。清除操作会随“保存记录”一并写入。'}</p>}
     </section>}
     {visible.length ? <div className="overview-project-scroll">{visible.map((project) => <section className="overview-project" key={project.key ?? 'unassigned'}>
         <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{project.cards.length} 张卡片</small></div>
@@ -292,13 +354,14 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
 const PROJECT_CYCLE_PAGE_SIZE = 12;
 
 function ProjectCycleView({ project, today, progress, view, onViewChange, busy, executionStatus, formatDate, onViewHandoff }) {
+  const cycleSummary = useRef(null);
   const { open = false, days = 7, limit = PROJECT_CYCLE_PAGE_SIZE } = view ?? {};
   const cycle = open ? projectCycle(project.handoffs, progress, today, days) : null;
   const titles = new Map(project.cards.map(({ card }) => [card.id, card.title]));
   return <details className="overview-project-cycle" open={open} onToggle={(event) => {
     if (event.currentTarget.open !== open) onViewChange({ open: event.currentTarget.open });
   }}>
-    <summary>项目周期</summary>
+    <summary ref={cycleSummary}>项目周期</summary>
     {cycle && <div className="overview-project-cycle-body">
       <label>记录范围<select value={days} onChange={(event) => onViewChange({ days: Number(event.target.value), limit: PROJECT_CYCLE_PAGE_SIZE })}>
         <option value={7}>最近 7 天</option><option value={30}>最近 30 天</option><option value={90}>最近 90 天</option>
@@ -313,7 +376,7 @@ function ProjectCycleView({ project, today, progress, view, onViewChange, busy, 
             <b>{handoff.goal}</b>
             <span className="workspace-task-status">{executionStatus(handoff.execution?.status, handoff)}</span>
           </div><small>{titles.get(handoff.cardId) ?? handoff.snapshot?.card?.title ?? '业务卡片'} · 最近任务记录 {formatDate?.(recordedAt) ?? recordedAt}</small></div>
-          {onViewHandoff && <button className="button" type="button" disabled={busy} aria-label={`查看交办：${handoff.goal}`} onClick={() => onViewHandoff(handoff)}>查看交办</button>}
+          {onViewHandoff && <button className="button" type="button" disabled={busy} aria-label={`查看交办：${handoff.goal}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'project', overviewTaskFallback: cycleSummary.current })}>查看交办</button>}
         </li>)}
       </ul>}
       {cycle.activities.length > limit && <button className="button" type="button" onClick={() => onViewChange({ limit: limit + PROJECT_CYCLE_PAGE_SIZE })}>再显示 {PROJECT_CYCLE_PAGE_SIZE} 条（共 {cycle.activities.length} 条）</button>}
@@ -322,27 +385,16 @@ function ProjectCycleView({ project, today, progress, view, onViewChange, busy, 
 }
 
 function ProjectProgressSummary({ projectName, today, progress, editing, editBlocked, busy, onEdit }) {
-  const statusLabels = { normal: '正常', paused: '暂停', blocked: '阻塞', waiting_input: '等待输入' };
   const status = progress?.businessStatus;
   return <div className="overview-project-progress">
     <div className="overview-project-progress-copy">
       {progress?.lastProgressDate && <span className="project-progress-latest">最近进展 · {progress.lastProgressDate}{progress.lastProgressNote ? ` · ${progress.lastProgressNote}` : ''}</span>}
       {progress?.checkDate && <span className={progress.checkDate <= today ? 'project-progress-check is-overdue' : 'project-progress-check'}>{progress.checkDate <= today ? `到期需核对 · ${progress.checkDate}` : `检查日 · ${progress.checkDate}`}</span>}
-      <span className={`project-state${status ? ` is-${status}` : ' is-unrecorded'}`}>业务状态：{status ? statusLabels[status] : '未记录'}</span>
+      <span className={`project-state${status ? ` is-${status}` : ' is-unrecorded'}`}>业务状态：{status ? PROJECT_BUSINESS_STATUS_LABELS[status] : '未记录'}</span>
       {status && status !== 'normal' && progress?.statusReason && <small>{progress.statusReason}</small>}
     </div>
     <button className="button" aria-label={`编辑项目记录：${projectName}`} disabled={busy || editing || editBlocked} type="button" onClick={onEdit}>{editing ? '正在编辑' : '记录进展'}</button>
   </div>;
-}
-
-function emptyProjectProgress(projectName) {
-  return { projectName, checkDate: null, lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '', updatedAt: null };
-}
-
-function sameProjectProgress(left, right) {
-  if (!left || !right) return true;
-  return ['projectName', 'checkDate', 'lastProgressDate', 'lastProgressNote', 'businessStatus', 'statusReason']
-    .every((field) => (left[field] ?? '') === (right[field] ?? ''));
 }
 
 export function AgentSettingsPage({ adapter, initialTeamProposal, preview = false, companyHierarchyCapability = false, localTextExecutionCapability = false, dshAgentModelsCapability = false, agentAssistantCapability = false, archiveBindingId = null, onOpenArchiveSettings, agents, teamProposalAgents = agents, cards, organizationCatalog, busy, retirementBlocked = false, onSelectCard, agentManagementDraft, agentEditSaveStatus, agentEditConflictFields, onCheckAgentEdit, onAgentDraftChange, onStartAgentCreate, onStartAgentEdit, onCancelAgentDraft, onSaveAgentDraft, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, canvasReturn }) {

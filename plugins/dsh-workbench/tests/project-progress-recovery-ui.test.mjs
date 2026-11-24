@@ -1,0 +1,162 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { beforeAll, expect, it } from 'vitest';
+
+const client = new URL('../src/client/', import.meta.url);
+const styles = ['workbench.css', 'interface.css'].map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
+const fixtures = `
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { Workbench } from './Workbench.jsx';
+  import { createFixtureAdapter } from '../preview/fixture.mjs';
+  const adapter = createFixtureAdapter();
+  const read = adapter.getWorkspace;
+  const save = adapter.saveProjectProgress;
+  window.progressWrites = [];
+  window.changeProgressElsewhere = async (patch) => {
+    const current = (await read()).projectProgress.find(item => item.projectName === '内容运营试验');
+    return save({ ...current, ...patch });
+  };
+  adapter.getWorkspace = async () => {
+    if (window.progressReadOffline) throw Error('fixture read failed');
+    return read();
+  };
+  adapter.saveProjectProgress = async input => {
+    window.progressWrites.push(input);
+    if (!window.progressHold) return save(input);
+    const saved = window.progressHold === 'committed' ? await save(input) : undefined;
+    return new Promise(resolve => { window.releaseProgressReply = () => resolve(saved); });
+  };
+  createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
+`;
+let bundle;
+beforeAll(async () => {
+  bundle = (await build({ stdin: { contents: fixtures, resolveDir: fileURLToPath(client), loader: 'jsx' },
+    bundle: true, write: false, format: 'iife', platform: 'browser', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+});
+
+async function withProjectView(test) {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 640 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(3000);
+    await page.route('**/*', route => route.abort());
+    await page.clock.install();
+    await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>');
+    await page.addStyleTag({ content: styles });
+    await page.addScriptTag({ content: bundle });
+    await page.getByRole('group', { name: '总览视图' }).getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+    await test(page);
+  } finally { await browser.close(); }
+}
+
+function withProjectEditor(test) {
+  return withProjectView(async (page) => {
+    const trigger = page.getByRole('button', { name: '编辑项目记录：内容运营试验', exact: true });
+    await trigger.press('Enter');
+    const form = page.getByRole('region', { name: '编辑项目进展', exact: true });
+    const checkDate = form.getByLabel('检查日', { exact: true });
+    const submit = form.getByRole('button', { name: '保存记录', exact: true });
+    await test({ page, trigger, form, checkDate, submit });
+  });
+}
+
+it('ends the wait, retains the project draft through a read fault, and reconciles one committed save', () => withProjectEditor(async ({ page, trigger, form, checkDate, submit }) => {
+  await checkDate.fill('2026-12-02');
+  await page.evaluate(() => { window.progressHold = 'committed'; });
+  await submit.press('Enter');
+  await page.waitForFunction(() => typeof window.releaseProgressReply === 'function');
+  await page.clock.fastForward(15_100);
+  const verify = form.getByRole('button', { name: '核对保存结果', exact: true });
+  await verify.waitFor();
+  await expect.poll(() => verify.evaluate(el => el === document.activeElement)).toBe(true);
+  expect(await checkDate.inputValue()).toBe('2026-12-02');
+  expect(await submit.isDisabled()).toBe(true);
+
+  await page.evaluate(() => { window.progressReadOffline = true; });
+  await verify.press('Enter');
+  await form.getByText('暂时无法读取此项目的进展。草稿已保留，可以重试。', { exact: true }).waitFor();
+  expect(await checkDate.inputValue()).toBe('2026-12-02');
+  await page.evaluate(async () => { window.progressReadOffline = false; await window.changeProgressElsewhere({ businessStatus: 'paused', statusReason: '独立状态更新' }); });
+  await verify.press('Enter');
+  await form.waitFor({ state: 'hidden' });
+  await expect.poll(() => trigger.evaluate(el => el === document.activeElement)).toBe(true);
+  await page.evaluate(() => window.releaseProgressReply());
+  expect(await page.evaluate(() => window.progressWrites.length)).toBe(1);
+  await page.getByText('独立状态更新', { exact: true }).waitFor();
+}), 20_000);
+
+it('explicitly retries the original project input after a read finds no matching write', () => withProjectEditor(async ({ page, form, checkDate, submit }) => {
+  await checkDate.fill('2026-12-03');
+  await page.evaluate(() => { window.progressHold = 'not-committed'; });
+  await submit.press('Enter');
+  await page.waitForFunction(() => typeof window.releaseProgressReply === 'function');
+  await page.clock.fastForward(15_100);
+  await form.getByRole('button', { name: '核对保存结果', exact: true }).press('Enter');
+  const retry = form.getByRole('button', { name: '重试原保存', exact: true });
+  await retry.waitFor();
+  expect(await checkDate.inputValue()).toBe('2026-12-03');
+  expect(await page.evaluate(() => window.progressWrites.length)).toBe(1);
+  await page.evaluate(() => { window.progressHold = undefined; });
+  await retry.press('Enter');
+  await form.waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.releaseProgressReply());
+  const writes = await page.evaluate(() => window.progressWrites);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+}), 20_000);
+
+it.each([
+  ['采用当前值', 'blocked', '较新的阻塞原因'],
+  ['保留草稿值', 'paused', '草稿中的暂停原因'],
+])('resolves project conflict through %s while keeping an independent date', (choice, status, reason) => withProjectEditor(async ({ page, form, checkDate, submit }) => {
+  await checkDate.fill('2026-12-04');
+  const stateField = form.getByLabel('当前业务状态');
+  const reasonField = form.getByLabel('状态原因（可选）');
+  await stateField.selectOption('paused');
+  await reasonField.fill('草稿中的暂停原因');
+  await page.evaluate(() => window.changeProgressElsewhere({ businessStatus: 'blocked', statusReason: '较新的阻塞原因' }));
+  await submit.press('Enter');
+  const read = form.getByRole('button', { name: '读取当前进展', exact: true });
+  await read.waitFor();
+  await expect.poll(() => read.evaluate(el => el === document.activeElement)).toBe(true);
+  expect(await reasonField.inputValue()).toBe('草稿中的暂停原因');
+  await read.press('Enter');
+  await form.getByText('当前 · 阻塞 · 较新的阻塞原因', { exact: true }).waitFor();
+  await form.getByText('草稿 · 暂停 · 草稿中的暂停原因', { exact: true }).waitFor();
+  await form.getByRole('button', { name: choice, exact: true }).press('Enter');
+  await expect.poll(() => checkDate.evaluate(el => el === document.activeElement)).toBe(true);
+  expect(await checkDate.inputValue()).toBe('2026-12-04');
+  expect(await stateField.inputValue()).toBe(status);
+  expect(await reasonField.inputValue()).toBe(reason);
+  expect(await page.evaluate(() => window.progressWrites.length)).toBe(1);
+  await submit.press('Enter');
+  await form.waitFor({ state: 'hidden' });
+  const writes = await page.evaluate(() => window.progressWrites);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toMatchObject({ checkDate: '2026-12-04', businessStatus: status, statusReason: reason,
+    baseline: { businessStatus: 'blocked', statusReason: '较新的阻塞原因' } });
+}), 20_000);
+
+it('returns a project-cycle task to its original control and keeps the search and date range', () => withProjectView(async (page) => {
+  const search = page.getByRole('searchbox', { name: '查找项目', exact: true });
+  await search.fill('内容运营试验');
+  const project = page.locator('.overview-project').filter({ has: page.getByRole('heading', { name: '内容运营试验', exact: true }) });
+  const cycle = project.locator('.overview-project-cycle');
+  await cycle.locator('summary').press('Enter');
+  await expect.poll(() => cycle.evaluate(el => el.open)).toBe(true);
+  const range = cycle.getByRole('combobox', { name: /记录范围/u });
+  await range.selectOption('30');
+  const activity = project.getByRole('button', { name: '查看交办：复核内容互动记录', exact: true });
+  await activity.press('Enter');
+  const back = page.getByRole('button', { name: '返回项目周期', exact: true });
+  await back.press('Enter');
+  await expect.poll(() => activity.evaluate(el => el === document.activeElement)).toBe(true);
+  expect(await range.inputValue()).toBe('30');
+  expect(await search.inputValue()).toBe('内容运营试验');
+}), 20_000);

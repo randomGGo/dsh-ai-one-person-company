@@ -45,6 +45,7 @@ import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
 import { ArchiveMaintenancePanel as ArchiveMaintenanceProposalPanel } from './ArchiveMaintenancePanel.jsx';
 import { CeoControlledPatrolSection } from './CeoControlledPatrolPanel.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
+import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 
 const emptyCard = () => ({ title: '', projectName: '', groupName: '', responsibleAgentId: null, description: '', metrics: [] });
@@ -547,11 +548,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [overviewScopedSearch, setOverviewScopedSearch] = useState('');
   const [overviewCardJourney, setOverviewCardJourney] = useState(null);
   const overviewGraphControl = useRef(null);
+  const overviewProjectControl = useRef(null);
   const overviewSupportRef = useRef(null);
   const overviewSupportId = useId();
   const [cardHistoryOrigin, setCardHistoryOrigin] = useState(null);
   const [overviewTaskOrigin, setOverviewTaskOrigin] = useState(null);
-  const overviewTaskReturnLabel = overviewTaskOrigin?.section === 'patrol' ? '返回巡查记录' : '返回 CEO 日报';
+  const overviewTaskReturnLabel = { patrol: '返回巡查记录', project: '返回项目周期' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
   useEffect(() => {
     if (activeTab !== 'todo' && overviewTaskOrigin) setOverviewTaskOrigin(null);
   }, [activeTab, overviewTaskOrigin]);
@@ -1112,15 +1114,50 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     startRecordSave({ adapter, kind: 'card', cardId: input.id, input }, 'saving', event.currentTarget);
   };
 
-  const saveProjectProgress = (input) => run(async () => {
-    let saved;
-    try { saved = await adapter.saveProjectProgress(input); }
-    catch (reason) {
-      if (messageOf(reason).includes('project-progress-conflict')) throw new Error('项目进度已被其他编辑更新；本次未保存。草稿已保留，请核对最新记录后再编辑。');
-      throw reason;
-    }
-    setWorkspace((old) => ({ ...old, projectProgress: [...(old.projectProgress ?? []).filter((item) => item.projectName !== saved.projectName), saved].sort((a, b) => a.projectName.localeCompare(b.projectName)) }));
-  }, '项目记录已保存');
+  const saveProjectProgress = async (input, checking) => {
+    let result;
+    await run(async () => {
+      try {
+        let current;
+        if (checking) {
+          const latest = await readWithDeadline(readVisibleWorkspace);
+          if (!Array.isArray(latest?.cards) || !Array.isArray(latest.projectProgress)) throw new Error('project-progress-unavailable');
+          if (!latest.cards.some((card) => card.projectName === input.projectName)) {
+            result = { status: 'unavailable' };
+            return;
+          }
+          current = latest.projectProgress.find((record) => record.projectName === input.projectName) ?? emptyProjectProgress(input.projectName);
+        } else {
+          current = await readWithDeadline(() => adapter.saveProjectProgress(input));
+          if (current?.projectName !== input.projectName || !current.updatedAt) {
+            result = { status: 'unknown' };
+            return;
+          }
+        }
+        const { draft, conflicts } = reviewProjectProgressEdit(input.baseline, current, input);
+        const saved = !conflicts.length && sameProjectProgress(current, draft);
+        if (checking || saved) {
+          setWorkspace((old) => {
+            const progress = (old.projectProgress ?? []).filter((item) => item.projectName !== current.projectName);
+            if (current.updatedAt) progress.push(current);
+            return { ...old, projectProgress: progress.sort((a, b) => a.projectName.localeCompare(b.projectName)) };
+          });
+        }
+        if (saved) setMessage(checking ? '已核对项目记录' : '项目记录已保存');
+        result = saved ? { status: 'saved' } : checking
+          ? { status: conflicts.length ? 'resolve' : 'retry', current, conflicts }
+          : { status: 'unknown' };
+      } catch (reason) {
+        const code = messageOf(reason);
+        if (checking) result = { status: 'read-failed' };
+        else if (code === 'project-not-found') result = { status: 'unavailable' };
+        else if (code === 'project-progress-conflict') result = { status: 'conflict' };
+        else if (['invalid-check-date', 'invalid-last-progress-date', 'invalid-business-status', 'invalid-project-name', 'owner-required'].includes(code)) result = { status: 'rejected' };
+        else result = { status: 'unknown' };
+      }
+    });
+    return result;
+  };
 
   const updateExecutionConcurrency = (maxConcurrent) => run(async () => {
     setScheduleSave({ adapter, status: 'saving' });
@@ -1283,8 +1320,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!overviewTaskOrigin) return false;
     setOverviewTaskOrigin(null);
     setActiveTab('overview');
-    const selector = overviewTaskOrigin.section === 'patrol' ? '.ceo-controlled-overview > summary' : '.daily-report > summary';
-    restoreDetailOrigin(overviewTaskOrigin.location, () => overviewSupportRef.current?.querySelector(selector)?.focus());
+    const { section, location, fallback } = overviewTaskOrigin;
+    if (section === 'project') {
+      restoreDetailOrigin(location, () => (fallback?.isConnected ? fallback : overviewProjectControl.current)?.focus());
+    } else {
+      const selector = section === 'patrol' ? '.ceo-controlled-overview > summary' : '.daily-report > summary';
+      restoreDetailOrigin(location, () => overviewSupportRef.current?.querySelector(selector)?.focus());
+    }
     return true;
   };
 
@@ -2089,7 +2131,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       } else if (opened && options.returnOrigin?.element.closest('.todo-page')) {
         setCardHistoryOrigin(null);
       }
-      if (opened && options.overviewTaskSource) setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin });
+      if (opened && options.overviewTaskSource) setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin, fallback: options.overviewTaskFallback });
       else if (opened && options.returnOrigin?.element.closest('.todo-page')) setOverviewTaskOrigin(null);
       return opened;
     };
@@ -3487,7 +3529,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('graph')}>关系画布</button>
               <button className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'}
                 aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('list')}>卡片列表</button>
-              <button className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
+              <button ref={overviewProjectControl} className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
             </div>
             <button className="button overview-support-jump" type="button" aria-controls={overviewSupportId} onClick={() => {
               const target = overviewSupportRef.current?.querySelector(':scope > details > summary');
