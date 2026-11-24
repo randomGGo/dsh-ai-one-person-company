@@ -16,7 +16,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const card = { id: 'card', title: '合成业务卡', projectName: '合成项目', metrics: [] };
       const task = { id: 'task', requestId: 'creation-request', cardId: card.id, agentId: 'agent', goal: window.taskGoal ?? '合成交办', createdAt: '2026-11-20T00:00:00Z',
         snapshot: { card: { ...card, description: '合成冻结说明' }, agent: { name: '合成 Agent' } },
-        execution: { status: compact ? 'interrupted' : 'pending' } };
+        execution: { status: compact && !window.refreshFixture ? 'interrupted' : 'pending' } };
       const { requestId, ...summary } = task;
       summary.snapshot = { card: { title: card.title, projectName: card.projectName }, agent: { name: '合成 Agent' } };
       const overviewHandoffs = window.largeTodo ? [summary, ...Array.from({ length: 120 }, (_, index) => ({
@@ -35,6 +35,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         getModelTrialState: () => new Promise(resolve => window.modelTrialReads.push(resolve)),
         getWorkspaceOverview: async (revision) => {
           window.todoReads.overview.push(revision ?? null);
+          if (window.holdManualRefresh) {
+            window.holdManualRefresh = false;
+            await new Promise(resolve => { window.finishLateRefresh = resolve; });
+            return { ...common, cards: [], handoffs: [], overviewHandoffs: [], workspaceRevision: 'late-empty' };
+          }
+          if (window.failManualRefresh) {
+            window.failManualRefresh = false;
+            throw new Error('合成宿主离线');
+          }
+          if (window.partialManualRefresh) {
+            window.partialManualRefresh = false;
+            return { cards: [] };
+          }
           if (window.failFirstOverview) {
             window.failFirstOverview = false;
             throw new Error('合成启动读取失败');
@@ -164,6 +177,64 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstUse.getByRole('button', { name: '新建业务卡片' }).waitFor();
       await firstUse.evaluate(() => window['finish-first'](null));
     } finally { await firstUse.close(); }
+    const refreshPage = await browser.newPage({ viewport: { width: 720, height: 500 }, serviceWorkers: 'block' });
+    try {
+      refreshPage.setDefaultTimeout(5000);
+      await refreshPage.route('**/*', route => route.abort());
+      await refreshPage.setContent('<div id="root"></div>');
+      await refreshPage.clock.install({ time: new Date('2026-11-24T01:00:00Z') });
+      await refreshPage.evaluate(() => { window.compactTodo = true; window.refreshFixture = true; });
+      await refreshPage.addScriptTag({ content: bundle });
+      await refreshPage.evaluate(() => window.mount());
+      const refresh = refreshPage.getByRole('button', { name: '刷新工作台', exact: true });
+      await refreshPage.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+      const taskList = refreshPage.getByRole('region', { name: '任务筛选结果' });
+      await taskList.getByText('合成交办').waitFor();
+      const search = refreshPage.getByRole('searchbox', { name: '搜索任务' });
+      await search.fill('合成交办');
+      const feedback = refreshPage.locator('.workspace-refresh-feedback[role="status"]');
+
+      await refreshPage.evaluate(() => { window.holdManualRefresh = true; });
+      await refresh.press('Enter');
+      await feedback.getByText(/正在刷新工作台/).waitFor();
+      const firstRead = await feedback.locator('time').getAttribute('datetime');
+      expect(new Date(firstRead).toISOString()).toBe(firstRead);
+      expect(await refresh.isDisabled()).toBe(true);
+      await refreshPage.clock.runFor(500);
+      expect(await feedback.textContent()).toContain('正在刷新工作台');
+      await refreshPage.clock.runFor(4500);
+      await feedback.getByText(/仍在从 DSH 读取/).waitFor();
+      expect(await taskList.getByText('合成交办').isVisible()).toBe(true);
+      await refreshPage.clock.runFor(10_000);
+      await feedback.getByText(/本次刷新失败/).waitFor();
+      expect(await feedback.locator('time').getAttribute('datetime')).toBe(firstRead);
+      expect(await refresh.isEnabled()).toBe(true);
+      await refreshPage.getByText('查看刷新错误', { exact: true }).press('Enter');
+      await refreshPage.getByText('读取超过 15 秒', { exact: true }).waitFor();
+      expect(await search.inputValue()).toBe('合成交办');
+
+      await refreshPage.evaluate(() => { window.failManualRefresh = true; });
+      await refresh.press('Enter');
+      await feedback.getByText(/本次刷新失败/).waitFor();
+      expect(await feedback.locator('time').getAttribute('datetime')).toBe(firstRead);
+      const refreshError = refreshPage.getByText('查看刷新错误', { exact: true });
+      if ((await refreshError.locator('..').getAttribute('open')) === null) await refreshError.press('Enter');
+      await refreshPage.getByText('合成宿主离线', { exact: true }).waitFor();
+      await refresh.press('Enter');
+      await refreshPage.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+      expect(await feedback.textContent()).toBe('');
+      await refreshPage.evaluate(() => window.finishLateRefresh());
+      await refreshPage.clock.runFor(1000);
+      expect(await taskList.getByText('合成交办').isVisible()).toBe(true);
+      expect(await search.inputValue()).toBe('合成交办');
+
+      await refreshPage.evaluate(() => { window.partialManualRefresh = true; });
+      await refresh.press('Enter');
+      await feedback.getByText(/本次刷新失败/).waitFor();
+      expect(Date.parse(await feedback.locator('time').getAttribute('datetime'))).toBeGreaterThan(Date.parse(firstRead));
+      expect(await taskList.getByText('合成交办').isVisible()).toBe(true);
+      expect(await search.inputValue()).toBe('合成交办');
+    } finally { await refreshPage.close(); }
     await page.evaluate(() => { window.holdInitialOverview = true; window.mount(); });
 
     await page.getByText('正在读取工作台…', { exact: true }).waitFor();

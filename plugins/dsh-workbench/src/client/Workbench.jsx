@@ -47,6 +47,8 @@ import { CeoControlledPatrolSection } from './CeoControlledPatrolPanel.jsx';
 
 const emptyCard = () => ({ title: '', projectName: '', groupName: '', responsibleAgentId: null, description: '', metrics: [] });
 const HANDOFF_HISTORY_BATCH_SIZE = 50;
+const WORKSPACE_READ_SLOW_MS = 5000;
+const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
 const workbenchDateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -358,6 +360,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedIdRef = useRef(selectedId);
   const autoRefreshRef = useRef(null);
   const [refreshStatus, setRefreshStatus] = useState(null);
+  const latestWorkspaceRead = useRef(null);
+  const [manualRefresh, setManualRefresh] = useState(null);
   const [pageVisible, setPageVisible] = useState(pageIsVisible);
   const wasPageVisible = useRef(pageVisible);
   useEffect(() => {
@@ -544,13 +548,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const reload = async (keepSelection = true, read = () => adapter.getWorkspace(), isCurrent = () => true, deferArchiveWhile = null) => {
     const archiveSequence = ++archiveBindingSequence.current;
     const next = await read();
-    if (!isCurrent()) return;
+    if (!isCurrent()) return false;
+    if (!Array.isArray(next?.cards) || !Array.isArray(next?.agents) || !Array.isArray(next?.handoffs)) {
+      throw new Error('工作台返回的记录不完整。');
+    }
     const readArchiveBindingId = async () => {
       if (next.projectPilotCapability || typeof adapter.getArchiveLocation !== 'function') return null;
       try { return (await adapter.getArchiveLocation())?.bindingId ?? null; } catch { return null; }
     };
     const archiveBindingId = deferArchiveWhile ? null : await readArchiveBindingId();
-    if (!isCurrent()) return;
+    if (!isCurrent()) return false;
     setWorkspace((old) => workspaceWithDefaults({
       ...next, archiveBindingId: archiveSequence === archiveBindingSequence.current ? archiveBindingId : old.archiveBindingId,
     }));
@@ -563,6 +570,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setWorkspace((old) => deferArchiveWhile() && archiveSequence === archiveBindingSequence.current && old.archiveBindingId !== bindingId
         ? { ...old, archiveBindingId: bindingId } : old);
     });
+    return true;
   };
 
   useEffect(() => {
@@ -572,9 +580,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setWorkspaceBootPending(true);
     setWorkspaceBootError('');
     setWorkspaceBootSlow(false);
-    const slow = setTimeout(() => { if (isCurrent()) setWorkspaceBootSlow(true); }, 5000);
+    latestWorkspaceRead.current = null;
+    setRefreshStatus(null);
+    setManualRefresh(null);
+    const slow = setTimeout(() => { if (isCurrent()) setWorkspaceBootSlow(true); }, WORKSPACE_READ_SLOW_MS);
     const read = () => useOverviewRead ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current) : adapter.getWorkspace();
     reload(true, read, isCurrent, () => active)
+      .then((applied) => { if (applied && isCurrent()) latestWorkspaceRead.current = new Date(); })
       .catch((reason) => { if (isCurrent()) setWorkspaceBootError(messageOf(reason) || '暂时无法连接工作台'); })
       .finally(() => { clearTimeout(slow); if (active) setWorkspaceBootPending(false); });
     return () => { active = false; clearTimeout(slow); };
@@ -658,8 +670,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           return Array.isArray(current.overviewHandoffs) || useOverviewForTabRef.current;
         };
         if (!canApply(workspaceRef.current)) return;
-        if (next?.unchanged === true) {
+        const confirmRead = () => {
+          latestWorkspaceRead.current = new Date();
           setRefreshStatus(null);
+          setManualRefresh((old) => old?.status === 'failed' ? null : old);
+        };
+        if (next?.unchanged === true) {
+          confirmRead();
           return;
         }
         const merged = mergeAutoRefresh(
@@ -674,9 +691,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           { selectedId: selectedIdRef.current, draft: old },
           next,
         ).draft);
-        setRefreshStatus(null);
+        confirmRead();
       },
-      onError: (text) => setRefreshStatus(text),
+      onError: (text) => setRefreshStatus({ text, lastRead: latestWorkspaceRead.current }),
     });
     autoRefreshRef.current = controller;
     return () => {
@@ -2444,7 +2461,25 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setTeamProposalRequest({ templateId: workflow.id, projectName: workflow.projectName, goal });
   };
   const refreshWorkbench = () => run(async () => {
-    await reload(true, readVisibleWorkspace);
+    setManualRefresh({ status: 'loading', lastRead: latestWorkspaceRead.current });
+    let active = true;
+    const readEpoch = writeEpochRef.current;
+    const slow = setTimeout(() => setManualRefresh((old) => ({ ...old, status: 'slow' })), WORKSPACE_READ_SLOW_MS);
+    let timer;
+    try {
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('读取超过 15 秒')), MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS);
+      });
+      const applied = await Promise.race([reload(true, readVisibleWorkspace, () => active && writeEpochRef.current === readEpoch), deadline]);
+      if (!applied) throw new Error('工作区已变化，请重新读取。');
+      latestWorkspaceRead.current = new Date();
+      setRefreshStatus(null);
+      setManualRefresh(null);
+    } finally {
+      active = false;
+      clearTimeout(timer);
+      clearTimeout(slow);
+    }
     const pending = workspaceRef.current.handoffs.filter((item) => item.execution?.status === 'pending' && item.snapshot?.purpose !== 'query')
       .map(({ id }) => ({ id, open: handoffRefs.current.get(id)?.open === true }));
     if (pending.length) setManagedSessionChoices((old) => {
@@ -2458,7 +2493,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }
       return next;
     });
-  }, '已从 DSH 刷新工作台数据');
+  }, '已从 DSH 刷新工作台数据', (reason) => setManualRefresh({
+    status: 'failed', reason, lastRead: latestWorkspaceRead.current,
+  }));
 
   const reloadAfterArchiveSync = async () => {
     await reload(true, readVisibleWorkspace);
@@ -2565,6 +2602,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <button className="button" type="button" onClick={discardEdits}>放弃未保存修改</button>
     </div>
   </div>;
+  const refreshFeedback = manualRefresh ?? refreshStatus;
+  const manualRefreshFailed = manualRefresh?.status === 'failed';
+  const refreshFeedbackText = manualRefreshFailed ? '本次刷新失败。已保留当前页面，可再次刷新工作台。'
+    : manualRefresh?.status === 'slow' ? '仍在从 DSH 读取，当前页面保留。'
+    : manualRefresh ? '正在刷新工作台…' : refreshStatus?.text;
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -2583,7 +2625,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </nav>
       <div className="workbench-head-actions">
         {preview && !adapter.persistentPreview && <span className="command-preview-label" title="刷新后重置，不读取正式资料。">合成预览</span>}
-        {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
+        {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || workspaceBootPending || Boolean(workspaceBootError) || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
         {activeTab === 'overview' && <button ref={overviewCreateButton} className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace && !workspace.cards.length ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
         <WorkbenchBuildMeta pageVisible={pageVisible} />
         <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
@@ -2610,7 +2652,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </details>}
     {agentSaveState==='waiting' && <div className="notice" role="status">正在保存并核对成员状态…<button className="button" onClick={()=>agentSaveController.current.stop()}>停止等待</button><span>仅结束本地等待，不取消服务端请求。</span></div>}
     {agentSaveIntent.current.pending() && !busy && <div className="notice" role="status">上次成员保存结果尚未确认。<button className="button" onClick={()=>retryAgentSave('refresh')}>只刷新保存结果</button><button className="button" onClick={()=>retryAgentSave()}>核对并重试原保存</button><span>先查保存回执；尚未保存时才重试，不新增第二个成员。</span></div>}
-    {refreshStatus && <p className="note refresh-status" role="status">{refreshStatus}</p>}
+    <div className={refreshFeedback ? `notice${manualRefreshFailed ? ' notice-error' : ''}` : ''}>
+      <div className="workspace-refresh-feedback" role="status">{refreshFeedbackText}
+        {refreshFeedback?.lastRead && <> 上次读取 <time dateTime={refreshFeedback.lastRead.toISOString()}>
+          {workbenchDateTime.format(refreshFeedback.lastRead)}</time>。</>}
+      </div>
+      {manualRefresh?.reason && <details><summary>查看刷新错误</summary><p>{manualRefresh.reason}</p></details>}
+    </div>
     {todoSplit && <style>{todoSplitLayout}</style>}
     <div className={`workbench-grid ${(showTaskDetail || editingCard) && showCardDetail ? 'has-detail' : ''}${todoSplit ? ' todo-task-deck' : ''}${todoDetailActive ? ' todo-task-route' : ''}`}>
       {needsFullWorkspace && <p className="notice" role="status">{workspaceReadError ? <>
