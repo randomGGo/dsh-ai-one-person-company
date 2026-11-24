@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { readWithDeadline } from './workspace-read.mjs';
 import './TaskMemoryManifest.css';
 
 const stateLabels = {
@@ -21,11 +22,28 @@ function ReceiptEvidence({ adapter, handoffId, receipt, busy, onOpenArchive }) {
   const [checked, setChecked] = useState(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
+  const pending = useRef(null);
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
   const check = async () => {
+    if (busy || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setChecking(true); setChecked(null); setError('');
-    try { setChecked(await adapter.inspectTaskMemorySource({ handoffId, receiptId: receipt.receiptId })); }
-    catch { setError('回查失败，请刷新清单后重试。'); }
-    finally { setChecking(false); }
+    try {
+      const result = await readWithDeadline(() => adapter.inspectTaskMemorySource({ handoffId, receiptId: receipt.receiptId }), controller);
+      if (pending.current === controller) setChecked(result);
+    } catch (reason) {
+      if (pending.current === controller) setError(reason?.name === 'TimeoutError'
+        ? '核对来源超过 15 秒。可在此重试。' : '核对来源失败。可在此重试。');
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setChecking(false);
+      }
+    }
   };
   const partialReasons = [
     receipt.sourceTruncated && '源文件读取已截断',
@@ -40,8 +58,10 @@ function ReceiptEvidence({ adapter, handoffId, receipt, busy, onOpenArchive }) {
       {receipt.excerptSha256 && <small>片段 SHA-256 <code>{receipt.excerptSha256}</code></small>}
     </details>}
     {receipt.receiptId && typeof adapter.inspectTaskMemorySource === 'function' && <div className="task-memory-source">
-      <button className="button" type="button" disabled={busy || checking} onClick={() => void check()}>{checking ? '正在核对…' : '核对来源和片段'}</button>
-      {error && <p role="alert">{error}</p>}
+      <button className="button" type="button" disabled={busy} aria-disabled={checking || undefined}
+        onClick={() => void check()}>核对来源和片段</button>
+      {checking && <p role="status">正在核对档案来源和片段…</p>}
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
       {checked && <>
         <p role="status">{verificationLabels[checked.status] ?? '当前片段无法核验。'}</p>
         {checked.excerpt && <pre aria-label="核验过的读取片段" tabIndex={0}>{checked.excerpt}</pre>}
@@ -89,38 +109,55 @@ function matchesRequest(execution, requestId, sessionId) {
 export function TaskMemoryManifest({ adapter, handoffId, requestId, sessionId, archiveBindingId, busy, onOpenArchive, onTaskRead }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState(null);
-  const sequence = useRef(0);
+  const pending = useRef(null);
+  const cancelRead = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
   const context = JSON.stringify([handoffId, sessionId, requestId, archiveBindingId]);
   const refresh = useCallback(async () => {
-    const current = ++sequence.current;
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setView({ context, adapter, loading: true });
     try {
-      const next = await adapter.getTaskMemoryManifest(handoffId);
-      if (current !== sequence.current) return;
+      const next = await readWithDeadline(() => adapter.getTaskMemoryManifest(handoffId), controller);
+      if (pending.current !== controller) return;
       if (!next?.current || (next.handoffId != null && next.handoffId !== handoffId)) throw new Error('task-memory-manifest-scope-invalid');
       setView(matchesRequest(next.current, requestId, sessionId)
         ? { context, adapter, manifest: next } : { context, adapter, taskChanged: true });
-    } catch {
-      if (current === sequence.current) setView({ context, adapter, error: '读取清单失败，当前结果无法核验。' });
+    } catch (reason) {
+      if (pending.current === controller) setView({ context, adapter, error: reason?.name === 'TimeoutError'
+        ? '读取资料清单超过 15 秒。可在此重试。' : '资料清单读取失败。可在此重试。' });
+    } finally {
+      if (pending.current === controller) pending.current = null;
     }
   }, [adapter, handoffId, context, requestId, sessionId]);
   useEffect(() => {
     if (!open) return;
     void refresh();
-    return () => { sequence.current += 1; };
-  }, [open, refresh]);
+    return cancelRead;
+  }, [open, refresh, cancelRead]);
 
   const readCurrentTask = async () => {
-    const current = ++sequence.current;
+    if (busy || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setView({ context, adapter, loading: true, taskChanged: true });
     try {
-      const task = await adapter.getHandoff(handoffId);
-      if (current !== sequence.current) return;
+      const task = await readWithDeadline(() => adapter.getHandoff(handoffId), controller);
+      if (pending.current !== controller) return;
       if (task?.id !== handoffId) throw new Error('task-memory-task-scope-invalid');
       onTaskRead(task);
-      if (matchesRequest(task.execution, requestId, sessionId)) await refresh();
-    } catch {
-      if (current === sequence.current) setView({ context, adapter, taskChanged: true, error: '当前任务记录读取失败，请重试。' });
+      if (matchesRequest(task.execution, requestId, sessionId)) {
+        pending.current = null;
+        await refresh();
+      }
+    } catch (reason) {
+      if (pending.current === controller) setView({ context, adapter, taskChanged: true, error: reason?.name === 'TimeoutError'
+        ? '读取当前任务超过 15 秒。可在此重试。' : '当前任务记录读取失败。可在此重试。' });
+    } finally {
+      if (pending.current === controller) pending.current = null;
     }
   };
   const { manifest, error, taskChanged, loading = false } = open && view?.context === context && view.adapter === adapter ? view : {};
@@ -130,10 +167,10 @@ export function TaskMemoryManifest({ adapter, handoffId, requestId, sessionId, a
   const documents = [...(current?.documents ?? []), ...history.flatMap((group) => group.documents)];
   const sourceProps = { adapter, handoffId, busy, onOpenArchive };
   return <section className="task-memory-manifest">
-    <details aria-busy={loading} onToggle={(event) => {
+    <details onToggle={(event) => {
       if (event.target !== event.currentTarget) return;
       if (!event.currentTarget.open) {
-        sequence.current += 1;
+        cancelRead();
         setView(null);
       }
       setOpen(event.currentTarget.open);
@@ -141,13 +178,14 @@ export function TaskMemoryManifest({ adapter, handoffId, requestId, sessionId, a
       <summary>本轮读取了哪些资料</summary>
       <header><p>候选来自当时的任务授权范围。已纳入结果的片段仍需以执行回执核对是否送达。</p>
         {taskChanged && canReadTask
-          ? <button className="text-link" type="button" disabled={busy || loading}
-            onClick={() => void readCurrentTask()}>{loading ? '正在读取任务…' : '读取当前任务记录'}</button>
-          : <button className="text-link" type="button" disabled={loading} onClick={() => void refresh()}>{loading ? '正在读取…' : '刷新'}</button>}
+          ? <button className="text-link" type="button" disabled={busy} aria-disabled={loading || undefined}
+            onClick={() => void readCurrentTask()}>读取当前任务记录</button>
+          : <button className="text-link" type="button" aria-disabled={loading || undefined} onClick={() => void refresh()}>重新读取资料清单</button>}
       </header>
-      {taskChanged && <p role="status">{canReadTask ? '任务执行请求已变化。请读取当前任务记录，再核对资料清单。'
+      {loading && <p role="status">{taskChanged ? '正在读取当前任务记录…' : '正在读取资料清单…'}</p>}
+      {taskChanged && !loading && !error && <p role="status">{canReadTask ? '任务执行请求已变化。请读取当前任务记录，再核对资料清单。'
         : '任务执行请求已变化。请刷新工作台后重新查看资料清单。'}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
       {!error && manifest?.status === 'no-records' && <p>暂无可核验的档案读取记录。工作台没有记录的读取无法判断。</p>}
       {manifest?.truncated && <p role="status">记录超过展示上限，部分来源或读取回执未显示。</p>}
       {documents.some((item) => item.listingTruncated) && <p role="status">候选清单达到上限，其余候选未显示。</p>}

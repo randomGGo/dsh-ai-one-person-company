@@ -33,6 +33,10 @@
   margin-block: 0.5rem;
 }
 
+.task-memory-manifest .notice {
+  margin-block: 0.5rem;
+}
+
 .task-memory-manifest .task-memory-source pre {
   max-height: 15rem;
   overflow: auto;
