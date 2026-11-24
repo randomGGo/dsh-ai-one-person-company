@@ -469,7 +469,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
           evidence: '已登记原始报告', method: 'run', fileVersion: 'f'.repeat(40),
           runEvidence: { status: 'failed', reference: 'round-one.json', logDigest: reportDigest } };
         const historyChild = { ...task, id: 'fixture-history-child', requestId: 'fixture-history-child-request', goal: '第一轮合成子任务' };
-        const first = { attempt: 1, resultDigest: firstResult, status: 'rework', result: { summary: '第一轮成果' },
+        const first = { attempt: 1, resultDigest: firstResult, status: 'rework', result: { summary: '第一轮成果。'.repeat(20) + '\\n第一轮原文末尾' },
           ...(acceptanceScenario === 'dispatch-lost' ? { childHandoffId: historyChild.id } : {}),
           review: { attempt: 1, resultDigest: firstResult, decision: 'rework', checks: [], history: [
             { attempt: 1, resultDigest: firstResult, decision: 'rework', checks: [check] },
@@ -477,7 +477,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
               checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: 'mismatched.json' } }] },
           ] } };
         const second = { attempt: 2, resultDigest: '2'.repeat(64), status: 'rework',
-          result: { summary: '第二轮成果' }, review: { decision: 'rework', checks: [] } };
+          result: { summary: '第二轮成果。'.repeat(20) + '\\n第二轮原文末尾' }, review: { decision: 'rework', checks: [] } };
         const reviewScenario = acceptanceScenario?.startsWith('review-');
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
@@ -820,6 +820,17 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await diagnostics.getByText('各步骤的验收与返工轮次', { exact: true }).click();
     await diagnostics.getByText('核对交付 · 已验收 · 第 3 次执行', { exact: true }).waitFor();
     expect(await page.evaluate(() => window.fixture.reads)).toBe(1);
+    const comparisonDisclosure = workflowPanel.getByText('对照返工前后', { exact: true }).locator('..');
+    await comparisonDisclosure.press('Enter');
+    const priorResult = workflowPanel.getByRole('region', { name: '第 2 轮成果记录' }).locator('.delivery-result-preview');
+    const currentResult = workflowPanel.getByRole('region', { name: '第 3 轮成果记录' }).locator('.delivery-result-preview');
+    const priorFull = priorResult.locator('details > p');
+    expect(await priorFull.isVisible()).toBe(false);
+    await priorResult.locator('summary').press('Enter');
+    expect(await priorFull.innerText()).toBe('第二轮成果。'.repeat(20) + '\n第二轮原文末尾');
+    expect(await currentResult.locator('details > p').isVisible()).toBe(false);
+    await priorResult.locator('summary').press('Enter');
+    await comparisonDisclosure.press('Enter');
     const historyTitle = page.getByText('派发与返工历史（3 次）', { exact: true });
     await historyTitle.click();
     const history = historyTitle.locator('..');
@@ -827,6 +838,14 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await selector.inputValue()).toBe('');
     await selector.selectOption('1');
     const first = history.locator(':scope > .workflow-attempt-entry');
+    const historicalResult = first.locator('.delivery-result-preview');
+    const historicalToggle = historicalResult.locator('summary');
+    const historicalFull = historicalResult.locator('details > p');
+    expect(await historicalFull.isVisible()).toBe(false);
+    await historicalToggle.press('Enter');
+    expect(await historicalFull.innerText()).toBe('第一轮成果。'.repeat(20) + '\n第一轮原文末尾');
+    await historicalToggle.press('Enter');
+    expect(await historicalFull.isVisible()).toBe(false);
     const reviews = first.getByText(/^此前复核：/u);
     await reviews.nth(0).click();
     await reviews.nth(0).locator('..').getByText('第 1 轮真实运行记录', { exact: true }).click();

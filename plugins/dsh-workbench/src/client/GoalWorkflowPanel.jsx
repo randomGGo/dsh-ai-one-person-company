@@ -5,7 +5,7 @@ import { GoalWorkflowContinuationPanel } from './GoalWorkflowContinuationPanel.j
 import { RecoveredReviewReworkPanel } from './RecoveredReviewReworkPanel.jsx';
 import { workflowAttemptHistory } from './workflow-attempt-history.mjs';
 import { createInitialReworkReader } from './rework-ui-model.mjs';
-import { focusDeliveryAcceptance, WorkflowCheckScenario, WorkflowDeliveryDetail, WorkflowHistoricalReview, WorkflowRoleGuideSnapshot } from './TaskDeliverablesPanel.jsx';
+import { focusDeliveryAcceptance, WorkflowCheckScenario, WorkflowDeliveryDetail, WorkflowHistoricalReview, WorkflowResultPreview, WorkflowRoleGuideSnapshot } from './TaskDeliverablesPanel.jsx';
 import { WorkflowRunReproductionDraft, workflowRunReproductionFromDraft } from './WorkflowRunReproduction.jsx';
 import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
@@ -80,7 +80,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
         <button className="button" type="button"
           onClick={event => onViewHandoff(priorChild, { preserveSameCardDraft: true, trigger: event.currentTarget })}>查看子任务详情</button>
       </> : attempt.childHandoffId}</p>}
-      {attempt.result?.summary && <p>交付：{attempt.result.summary}</p>}
+      {attempt.result?.summary && <WorkflowResultPreview text={attempt.result.summary} />}
       <WorkflowHistoricalReview key={attempt.resultDigest} attempt={attempt} current={attempt.attempt === step.attempt}
         acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewAttemptFile={inspectAttemptFile} />
     </Entry>;

@@ -252,6 +252,21 @@ function ReworkCheckResult({ check, runCheck, attempt, statusText, onPreviewFile
   </section>;
 }
 
+export function WorkflowResultPreview({ text }) {
+  const resultText = text || '已提交';
+  const preview = [...resultText.replace(/\s+/gu, ' ').trim()];
+  if (preview.length <= 90 && resultText.trim().split(/\r?\n/u).length <= 3) {
+    return <p><b>交付结果</b> · {resultText}</p>;
+  }
+  return <div className="delivery-result-preview">
+    <details>
+      <summary><b>交付结果</b> <small>展开全文</small></summary>
+      <p>{resultText}</p>
+    </details>
+    <p>{preview.slice(0, 90).join('')}{preview.length > 90 && '…'}</p>
+  </div>;
+}
+
 function WorkflowReworkComparison({ step, statusText, onPreviewFile, onPreviewHistoricalFile }) {
   const prior = step.attempts?.find(attempt => attempt.attempt === step.attempt - 1);
   const current = step.attempts?.at(-1);
@@ -269,9 +284,9 @@ function WorkflowReworkComparison({ step, statusText, onPreviewFile, onPreviewHi
     <div className="workflow-rework-comparison">
       {[prior, current].map(attempt => <section key={attempt.attempt} aria-label={`第 ${attempt.attempt} 轮成果记录`}>
         <h6>第 {attempt.attempt} 轮 · {attempt === prior ? '退回返工' : currentState}</h6>
-        {(attempt.result || attempt.resultDigest) && <p>{attempt.result?.summary || '已提交'}</p>}
+        {attempt === current && attempt.review?.note && <p><b>复核说明</b> · {attempt.review.note}</p>}
+        {(attempt.result || attempt.resultDigest) && <WorkflowResultPreview text={attempt.result?.summary} />}
         {attempt.review && <>
-          {attempt === current && attempt.review.note && <p>{attempt.review.note}</p>}
           {!items.length && <WorkflowReviewChecks review={attempt.review} acceptanceItems={step.acceptanceItems} statusText={statusText} />}
         </>}
         {attempt.resultDigest && <details>
@@ -454,16 +469,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     : review?.decision === 'pending_verification' ? '复核有待核验项'
     : review?.decision === 'check_failed' ? '复核检查失败'
     : step.result ? '本轮复核待确认' : '尚无交付';
-  const resultText = step.result?.summary || '已提交';
-  const resultPreview = [...resultText.replace(/\s+/gu, ' ').trim()];
-  const longResult = resultPreview.length > 90 || resultText.trim().split(/\r?\n/u).length > 3;
-  const result = step.result && (longResult ? <div className="delivery-result-preview">
-    <details>
-      <summary><b>交付结果</b> <small>展开全文</small></summary>
-      <p>{resultText}</p>
-    </details>
-    <p>{resultPreview.slice(0, 90).join('')}{resultPreview.length > 90 && '…'}</p>
-  </div> : <p><b>交付结果</b> · {resultText}</p>);
+  const result = step.result && <WorkflowResultPreview text={step.result.summary} />;
   const decisionLabel = accepted ? '终验回执' : '终验决定';
   const decision = reviewed && <section key="decision" className="delivery-review-decision" aria-label={decisionLabel}>
     <h6>{decisionLabel}</h6>
