@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { taskGoalPreview } from './workspace-navigation.mjs';
 
 const statusText = {
   active: '授权有效，按计划推进', paused: '已暂停', complete: '计划阶段已完成', cancelled: '已取消', revoked: '已撤回',
@@ -15,9 +16,35 @@ function defaultAssignments(workflow, handoff) {
   };
 }
 
-function workflowDecisionEffectLabel(effect) {
+export function workflowDecisionEffectLabel(effect) {
   return effect === 'continue' ? '答复后继续现有授权范围内的工作流'
     : effect === 'stay_paused' ? '答复后保持暂停，不自动推进' : 'Host 未提供确定的答复后动作';
+}
+
+export function workflowDecisionWaitMessage(decision) {
+  return {
+    'waiting-finalization': '本轮正在收尾，结束后可答复。',
+    'waiting-user': decision.answerReady === true ? '本轮已可靠完成，可以答复。' : '等待宿主确认原任务结果，当前不能答复。',
+    'waiting-external': '等待你核实外部条件；Host 不会自动检查外部系统。',
+    'result-unknown': '本轮结果未知，请先核对原任务结果。',
+    failed: '本轮执行失败，请先核对原任务。',
+    cancelled: '本轮已取消，请先核对原任务。',
+  }[decision.waitState];
+}
+
+export function WorkflowDecisionResult({ summary }) {
+  const text = typeof summary === 'string' ? summary.trim() : '';
+  if (!text) return null;
+  const compact = text.replace(/\s+/gu, ' ');
+  const preview = taskGoalPreview(compact);
+  if (preview === text) return <small>当前结果：{summary}</small>;
+  return <>
+    <small className="workflow-decision-result-preview">当前结果：{preview}</small>
+    <details className="workflow-decision-result">
+      <summary>查看完整结果</summary>
+      <p>{summary}</p>
+    </details>
+  </>;
 }
 
 function externalWaitReceipt(decision) {
@@ -299,14 +326,6 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
 }
 
 export function WorkflowDecisionCards({ decisions, rootHandoffId, answers, decisionCapability, busy, answeringDecision, continuationError, onRefresh, onViewHandoff, onAnswerChange, onAnswer }) {
-  const waitMessages = {
-    'waiting-finalization': '本轮正在收尾，结束后可答复。',
-    'waiting-user': '本轮已可靠完成，可以答复。',
-    'waiting-external': '等待你核实外部条件；Host 不会自动检查外部系统。',
-    'result-unknown': '本轮结果未知，请先核对原任务结果。',
-    failed: '本轮执行失败，请先核对原任务。',
-    cancelled: '本轮已取消，请先核对原任务。',
-  };
   return <section className="daily-review-queues" aria-label="工作流待决策">
     <h4>工作流待决策</h4>
     <p>回答绑定到根任务、决策版本和原执行请求；答复不会签发费用、工具或写入授权。</p>
@@ -318,30 +337,24 @@ export function WorkflowDecisionCards({ decisions, rootHandoffId, answers, decis
       const pending = decision.status === 'pending_user';
       const answerReady = decision.answerReady === true;
       const selectedOptionId = answers[decision.decisionId]?.version === decision.version ? answers[decision.decisionId].optionId : null;
-      const waitMessage = waitMessages[decision.waitState];
+      const waitMessage = workflowDecisionWaitMessage(decision);
       const conditionReceipt = externalWaitReceipt(decision);
       return <article className="review-queue-row" key={decision.decisionId}>
         <div>
           <b>{decision.question}</b>
           <small>决策版本 {decision.version}</small>
-          <details><summary>绑定记录</summary><small>
-            根任务 {rootHandoffId} · 决策 {decision.decisionId} · 来源 {decision.handoffId ?? '—'}
-            {decision.stepId ? ` · 阶段 ${decision.stepId}` : ''}{decision.attempt ? ` · 第 ${decision.attempt} 轮` : ''}
-            {` · 工作流请求 ${decision.taskRequestId ?? '—'} · 执行请求 ${decision.requestId ?? '—'}`}
-            {decision.sessionId ? ` · Session ${decision.sessionId}` : ''}
-          </small></details>
-          {decision.resultSummary && <small>当前结果：{decision.resultSummary}</small>}
-          {decision.blockedReason && <small>阻塞问题：{decision.blockedReason}</small>}
-          {decision.controlledWaitSourceValid === true && <small role="note">原Native收尾请求已到受控限额边界并返回失败终态；未保存为业务完成。请核对来源任务终态、检查点和剩余步骤，再按当前授权明确续作。</small>}
-          {(decision.completedSteps ?? []).length > 0 && <small>已完成：{decision.completedSteps.map((step) => `${step.title ?? step.stepId}${step.resultSummary ? `（${step.resultSummary}）` : ''}`).join('；')}</small>}
-          {(decision.remainingSteps ?? []).length > 0 && <small>答复后剩余动作：{decision.remainingSteps.map((step) => `${step.title ?? step.stepId}${step.status ? ` · ${statusText[step.status] ?? step.status}` : ''}`).join('；')}</small>}
-          {recommended && <small>推荐：{recommended.label} · 影响：{recommended.impact} · {workflowDecisionEffectLabel(recommended.effect)}</small>}
           {!pending && <p role="status">{decision.status === 'answered' ? `已答复：${chosen?.label ?? decision.answer?.optionId ?? decision.answer ?? '记录已保存'}` : '此决策已过期，不能按旧版本答复。'}</p>}
           {pending && !answerReady && <p role="note">{waitMessage ?? 'Host 尚未确认本轮可以答复，请刷新状态后再试。'}</p>}
           {pending && answerReady && waitMessage && <p role="status">{waitMessage}</p>}
           {pending && conditionReceipt && <p role="status">
             已记录外部条件尚未满足 · {new Date(conditionReceipt.checkedAt).toLocaleString()}
           </p>}
+          {decision.blockedReason && <small>阻塞问题：{decision.blockedReason}</small>}
+          {decision.controlledWaitSourceValid === true && <small role="note">原Native收尾请求已到受控限额边界并返回失败终态；未保存为业务完成。请核对来源任务终态、检查点和剩余步骤，再按当前授权明确续作。</small>}
+          {!pending && recommended && <small>推荐：{recommended.label} · 影响：{recommended.impact} · {workflowDecisionEffectLabel(recommended.effect)}</small>}
+          <WorkflowDecisionResult key={decision.version} summary={decision.resultSummary} />
+          {(decision.completedSteps ?? []).length > 0 && <small>已完成：{decision.completedSteps.map((step) => `${step.title ?? step.stepId}${step.resultSummary ? `（${step.resultSummary}）` : ''}`).join('；')}</small>}
+          {(decision.remainingSteps ?? []).length > 0 && <small>答复后剩余动作：{decision.remainingSteps.map((step) => `${step.title ?? step.stepId}${step.status ? ` · ${statusText[step.status] ?? step.status}` : ''}`).join('；')}</small>}
           {pending && <fieldset>
             <legend>选择一项</legend>
             {(decision.options ?? []).map((option) => <label key={option.id}>
@@ -351,6 +364,12 @@ export function WorkflowDecisionCards({ decisions, rootHandoffId, answers, decis
               {option.id === decision.recommendedOptionId && '（推荐）'}
             </label>)}
           </fieldset>}
+          <details><summary>绑定记录</summary><small>
+            根任务 {rootHandoffId} · 决策 {decision.decisionId} · 来源 {decision.handoffId ?? '—'}
+            {decision.stepId ? ` · 阶段 ${decision.stepId}` : ''}{decision.attempt ? ` · 第 ${decision.attempt} 轮` : ''}
+            {` · 工作流请求 ${decision.taskRequestId ?? '—'} · 执行请求 ${decision.requestId ?? '—'}`}
+            {decision.sessionId ? ` · Session ${decision.sessionId}` : ''}
+          </small></details>
         </div>
         {decision.controlledWaitSourceValid === true && <button className="button" type="button" disabled={busy || typeof onViewHandoff !== 'function'}
           onClick={() => onViewHandoff?.(decision.handoffId)}>打开来源任务并核对续作</button>}

@@ -38,10 +38,13 @@ describe('goal workflow decision UI', () => {
     expect(markup).toContain('已完成：收集材料（已核对两份材料）');
     expect(markup).toContain('阻塞问题：等待确认外部来源是否纳入');
     expect(markup).toContain('答复后剩余动作：整理结论');
-    expect(markup).toContain('推荐：继续整理 · 影响：完成余下一个阶段 · 答复后继续现有授权范围内的工作流');
+    expect(markup).toMatch(/继续整理.*影响：完成余下一个阶段.*答复后继续现有授权范围内的工作流.*（推荐）/u);
+    expect(markup.split('完成余下一个阶段')).toHaveLength(2);
     expect(markup).toContain('决策 decision-1 · 来源 child-1');
     expect(markup).toContain('决策版本 4');
     expect(markup).toContain('答复不会签发费用、工具或写入授权');
+    expect(markup).toContain('<small>当前结果：已完成本地核对</small>');
+    expect(markup).not.toContain('查看完整结果');
     expect(markup).toContain('type="radio"');
 
     const controlledWait = renderToStaticMarkup(React.createElement(WorkflowDecisionCards, {
@@ -175,5 +178,32 @@ describe('goal workflow decision UI', () => {
       executionStatus: (status) => status, formatDate: () => '',
     }));
     expect(notReadyTodo).toContain('<small role="note">等待宿主确认原任务结果，当前不能答复。</small>');
+    const notReadyDetail = renderToStaticMarkup(React.createElement(WorkflowDecisionCards, {
+      decisions: [{ ...decision, answerReady: undefined, waitState: 'waiting-user' }],
+      rootHandoffId: root.id, answers: {}, decisionCapability: true, busy: false,
+    }));
+    expect(notReadyDetail).toContain('<p role="note">等待宿主确认原任务结果，当前不能答复。</p>');
+  });
+
+  it('keeps decision state and blocker before a compact result with access to the exact original', () => {
+    const root = { id: 'root-1', goal: '推进季度报告', cardId: 'card-1', execution: { status: 'completed' } };
+    const resultSummary = '已完成本地核对\n' + '复核了合成材料。'.repeat(40) + '\n原文末段';
+    const longDecision = { ...decision, resultSummary, waitState: 'result-unknown', answerReady: false };
+    const todoMarkup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs: [root], cards: [{ id: 'card-1', title: '经营分析' }], workflowDecisions: [longDecision],
+      goalWorkflowDecisionCapability: true, busy: false, onViewHandoff() {},
+      executionStatus: (status) => status, formatDate: () => '',
+    }));
+    const detailMarkup = renderToStaticMarkup(React.createElement(WorkflowDecisionCards, {
+      decisions: [longDecision], rootHandoffId: root.id, answers: {}, decisionCapability: true, busy: false,
+    }));
+    for (const markup of [todoMarkup, detailMarkup]) {
+      const preview = markup.indexOf('当前结果：');
+      expect(preview).toBeGreaterThan(markup.indexOf('本轮结果未知，请先核对原任务结果。'));
+      expect(preview).toBeGreaterThan(markup.indexOf('阻塞问题：等待确认外部来源是否纳入'));
+      expect(markup).toMatch(/<small[^>]*>当前结果：已完成本地核对[^<]+…<\/small>/u);
+      expect(markup).toContain('<summary>查看完整结果</summary>');
+      expect(markup.split(resultSummary)).toHaveLength(2);
+    }
   });
 });

@@ -124,13 +124,16 @@
 .workbench .todo-page.wb-ui-surface .workspace-task-row.is-waiting .workspace-task-status { border-color: #79683c; color: #f1d29c; background: #392f1d; }
 .workbench .wb-ui-surface .workspace-task-copy > span { color: var(--ui-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .workbench .wb-ui-surface .workspace-task-copy > small { color: #8fa9bb; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.workbench .todo-page .task-result-preview {
+.workbench .todo-page .task-result-preview,
+.workbench .workflow-decision-result-preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.workbench .workflow-decision-result > summary { cursor: pointer; }
+.workbench .workflow-decision-result > p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workbench .wb-ui-surface .workspace-task-row > .button { flex: 0 0 auto; min-width: 88px; }
 .workbench .todo-page.wb-ui-surface .todo-tools { display: grid; gap: 12px; margin-top: 28px; padding-top: 20px; border-top: 1px solid #2a4051; }
 .workbench .todo-page.wb-ui-surface .todo-tools > h3 { margin: 0; color: #b2cbd9; font-size: 14px; }

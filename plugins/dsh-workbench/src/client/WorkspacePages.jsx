@@ -16,6 +16,7 @@ import { explainExecutionPermissionDecision } from '../shared/execution-permissi
 import { MODEL_TRIAL_PROMPT, MODEL_TRIAL_PROMPT_ID } from '../shared/model-trial.mjs';
 import { PublicTopicSearchAuthorizationPanel } from './PublicTopicSearchAuthorizationPanel.jsx';
 import { MobileSharingPreview } from './MobileSharingPreview.jsx';
+import { WorkflowDecisionResult, workflowDecisionEffectLabel, workflowDecisionWaitMessage } from './GoalWorkflowContinuationPanel.jsx';
 import './desktop-settings.css';
 export { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, nativeTextAuthorizationErrorMessage } from './NativeSessionPanels.jsx';
 
@@ -1880,29 +1881,22 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         const action = describeTodoActivity(handoff ?? { id: decision.rootHandoffId }, { decision }).nextAction;
         const target = handoffById.get(action.handoffId);
         const recommended = decision.options?.find((option) => option.id === decision.recommendedOptionId);
-        const recommendedEffect = recommended?.effect === 'continue' ? '答复后继续现有授权范围内的工作流'
-          : recommended?.effect === 'stay_paused' ? '答复后保持暂停，不自动推进' : 'Host 未提供确定的答复后动作';
         return <article className="review-queue-row" key={decision.decisionId}>
           <div><b>{decision.question}</b>
             <small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联根任务不可用'} · {handoff ? taskGoalPreview(handoff.goal) : '根任务尚未读回'}</small>
             <small>决策版本 {decision.version}</small>
-            {decision.waitState && <small role={decision.answerReady === true ? 'status' : 'note'}>{({
-              'waiting-finalization': '本轮正在收尾，结束后可答复。', 'waiting-user': decision.answerReady === true ? '本轮已可靠完成，可以答复。' : '等待宿主确认原任务结果，当前不能答复。',
-              'waiting-external': '等待你核实外部条件；Host 不会自动检查外部系统。',
-              'result-unknown': '本轮结果未知，请先核对原任务结果。', failed: '本轮执行失败，请先核对原任务。',
-              cancelled: '本轮已取消，请先核对原任务。',
-            })[decision.waitState] ?? '工作流决策当前等待核对。'}</small>}
+            {decision.waitState && <small role={decision.answerReady === true ? 'status' : 'note'}>{workflowDecisionWaitMessage(decision) ?? '工作流决策当前等待核对。'}</small>}
             {decision.conditionReceipt?.outcome === 'condition-not-satisfied' && <small>已记录外部条件尚未满足 · {formatDate(decision.conditionReceipt.checkedAt)}</small>}
             {decision.controlledWaitSourceValid === true && <small role="note">原收尾请求在受控额度边界后失败；请核对来源任务原终态和续作包，不能把该失败当作业务完成。</small>}
-            {decision.resultSummary && <small>当前结果：{decision.resultSummary}</small>}
             {decision.blockedReason && <small>阻塞问题：{decision.blockedReason}</small>}
+            {recommended && <small>推荐：{recommended.label} · 影响：{recommended.impact} · {workflowDecisionEffectLabel(recommended.effect)}</small>}
+            <WorkflowDecisionResult key={decision.version} summary={decision.resultSummary} />
             {(decision.completedSteps ?? []).length > 0 && <small>已完成：{decision.completedSteps.map((step) => step.title ?? step.stepId).join('、')}</small>}
             {(decision.remainingSteps ?? []).length > 0 && <small>答复后剩余动作：{decision.remainingSteps.map((step) => step.title ?? step.stepId).join('、')}</small>}
-            {recommended && <small>推荐：{recommended.label} · 影响：{recommended.impact} · {recommendedEffect}</small>}
             <details><summary>绑定记录</summary><small>根任务 {decision.rootHandoffId} · 决策 {decision.decisionId} · 来源子任务 {decision.handoffId ?? '—'} · 工作流请求 {decision.taskRequestId ?? '—'} · 执行请求 {decision.requestId ?? '—'} · Session {decision.sessionId ?? '—'}</small></details>
             {!goalWorkflowDecisionCapability && <small role="note">当前 Host 未提供工作流决策处理能力；可打开根任务查看绑定状态。</small>}
           </div>
-          {todoActionMatchesTask(action, target) ? <button className="button" disabled={busy} type="button" aria-label={`${action.label}：${taskGoalPreview(target.goal)}`} onClick={() => onViewHandoff(target, { preserveSameCardDraft: true })}>{action.label}</button>
+          {todoActionMatchesTask(action, target) ? <button className="button" disabled={busy} type="button" aria-label={`${action.label}：${taskGoalPreview(target.goal)}`} onClick={() => onViewHandoff(target, { preserveSameCardDraft: true, openWorkflow: action.section === 'workflow' })}>{action.label}</button>
             : <small>关联任务或来源记录待核对，当前无法打开处理入口。</small>}
           {handoff && target?.id !== handoff.id && <button className="button" disabled={busy} type="button" aria-label={`查看根任务：${taskGoalPreview(handoff.goal)}`}
             onClick={() => onViewHandoff(handoff, { preserveSameCardDraft: true })}>查看根任务</button>}
