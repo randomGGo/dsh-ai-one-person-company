@@ -3424,10 +3424,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="overview-intake-body">
           <form onSubmit={(event) => { event.preventDefault(); saveCeoGoal(); }}>
             <label htmlFor="ceo-goal-input">交办目标</label>
-            <textarea id="ceo-goal-input" rows={2} value={ceoGoal} maxLength={500} disabled={busy} placeholder="直接写下你希望推进的目标" onChange={(event) => setCeoGoal(event.target.value)} />
+            <textarea id="ceo-goal-input" aria-describedby={`${overviewSupportId}-goal-hint`} rows={2} value={ceoGoal} maxLength={500} disabled={busy} placeholder="直接写下你希望推进的目标" onChange={(event) => setCeoGoal(event.target.value)} />
             <button className="button button-primary" type="submit" disabled={busy || !ceoGoal.trim() || ceoGoal.trim().length > 500}>保存目标</button>
           </form>
-          <p>保存后在待办查看。</p>
+          <p id={`${overviewSupportId}-goal-hint`}>保存后可在待办查看。</p>
           {ceoSavedTargetId && <div role="status"><span>目标已记录。</span><button className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button></div>}
           </div>
         </details>}
