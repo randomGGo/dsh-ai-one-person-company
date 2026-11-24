@@ -106,7 +106,7 @@ it('reads the editable organization catalog on entering Agent settings, with a s
   }
 }, 30_000);
 
-it('loads one controlled patrol snapshot only while the overview panel is open', async () => {
+it('reads the controlled patrol only while open and recovers without treating an outage as empty', async () => {
   const bundle = (await build({
     stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
       import React from 'react';
@@ -121,9 +121,11 @@ it('loads one controlled patrol snapshot only while the overview panel is open',
           ceoControlledPatrolCapability: true, todoOverviewCapability: true }),
         listCardLinks: async () => ({ links: [] }),
         getCeoControlledPatrolState: async () => {
-          patrolReads += 1;
-          return { grants: [], occurrences: [{ occurrenceId: 'synthetic-occurrence', status: 'outcome_unknown',
-            projectName: '读回状态 ' + patrolReads }], lifecyclePatrol: {
+          const attempt = ++patrolReads;
+          if (attempt === 1) await new Promise((resolve, reject) => { window.finishFirstPatrolRead = () => reject(new Error('合成记录读取失败')); });
+          if (attempt === 4) await new Promise(resolve => { window.finishLatePatrolRead = resolve; });
+          return { grants: [], occurrences: attempt < 5 ? [{ occurrenceId: 'synthetic-occurrence', status: 'outcome_unknown',
+            projectName: '读回状态 ' + attempt }] : [], lifecyclePatrol: {
             enabled: false, running: false, intervalMinutes: 60, lastCheckAt: '2026-11-22T18:00:00.000Z', stoppedAt: '2026-11-22T18:30:00.000Z',
           } };
         },
@@ -143,6 +145,7 @@ it('loads one controlled patrol snapshot only while the overview panel is open',
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => route.abort());
+    await page.clock.install();
     await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
     await page.addStyleTag({ content: ['workbench.css', 'interface.css', 'CeoControlledPatrolPanel.css']
       .map(file => readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8')).join('\n') });
@@ -156,8 +159,15 @@ it('loads one controlled patrol snapshot only while the overview panel is open',
     await summary.waitFor();
     expect(await reads()).toBe(0);
     await summary.click();
-    await recovery.getByText('读回状态 1', { exact: true }).waitFor();
-    expect(await reads()).toBe(1);
+    await panel.getByRole('status').filter({ hasText: '正在读取巡查记录' }).waitFor();
+    expect(await panel.getByText('此项目暂无授权。', { exact: true }).count()).toBe(0);
+    await page.waitForFunction(() => typeof window.finishFirstPatrolRead === 'function');
+    await page.evaluate(() => window.finishFirstPatrolRead());
+    await panel.getByRole('alert').filter({ hasText: '巡查记录读取失败' }).waitFor();
+    const refresh = panel.getByRole('button', { name: '刷新巡查记录', exact: true });
+    await refresh.press('Enter');
+    await recovery.getByText('读回状态 2', { exact: true }).waitFor();
+    expect(await reads()).toBe(2);
     for (const iso of ['2026-11-22T18:00:00.000Z', '2026-11-22T18:30:00.000Z']) {
       const stamp = panel.locator(`time[datetime="${iso}"]`);
       expect(await stamp.getAttribute('title')).toBe(iso);
@@ -170,12 +180,26 @@ it('loads one controlled patrol snapshot only while the overview panel is open',
     await summary.click();
     await page.getByRole('button', { name: '刷新工作台', exact: true }).click();
     await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
-    expect(await reads()).toBe(1);
-    await summary.click();
-    await recovery.getByText('读回状态 2', { exact: true }).waitFor();
     expect(await reads()).toBe(2);
+    await summary.click();
+    await recovery.getByText('读回状态 3', { exact: true }).waitFor();
+    expect(await reads()).toBe(3);
     expect(await project.inputValue()).toBe('合成项目');
     expect(await interval.inputValue()).toBe('30');
+    await refresh.press('Enter');
+    await page.waitForFunction(() => typeof window.finishLatePatrolRead === 'function');
+    expect(await refresh.getAttribute('aria-disabled')).toBe('true');
+    await page.clock.fastForward(15_100);
+    await panel.getByRole('alert').filter({ hasText: '巡查记录读取超时' }).waitFor();
+    expect(await recovery.getByText('读回状态 3', { exact: true }).isVisible()).toBe(true);
+    expect(await panel.getByRole('button', { name: '关闭并保存生命周期巡查' }).isEnabled()).toBe(true);
+    expect(await panel.getByRole('button', { name: '创建并启用受控计划' }).isDisabled()).toBe(true);
+    await refresh.press('Enter');
+    await panel.getByText('此项目暂无授权。', { exact: true }).waitFor();
+    await page.evaluate(() => window.finishLatePatrolRead());
+    expect(await recovery.count()).toBe(0);
+    expect(await interval.inputValue()).toBe('30');
+    expect(await refresh.evaluate(node => document.activeElement === node)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

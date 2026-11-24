@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './CeoControlledPatrolPanel.css';
 import { CeoControlledRecoveryActions } from './CeoControlledRecoveryActions.jsx';
 import { LocalDateTime } from './LocalDateTime.jsx';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const MAX_COUNT = 1000;
 const EMPTY_CARDS = Object.freeze([]);
+const EMPTY_PATROL = { grants: [], occurrences: [] };
 const toPositiveInteger = (value, minimum = 1) => {
   const number = Number(value);
   return Number.isSafeInteger(number) && number >= minimum && number <= MAX_COUNT ? number : null;
@@ -103,7 +105,12 @@ export function CeoControlledPatrolSection(props) {
 export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoffs = EMPTY_CARDS, busy = false, active = true, onUpdated, onViewHandoff }) {
   const ready = adapterReady(adapter);
   const lifecycleReady = typeof adapter?.configureCeoLifecyclePatrol === 'function';
-  const [state, setState] = useState({ grants: [], occurrences: [], scheduleBinding: { enabled: false } });
+  const [patrolRead, setPatrolRead] = useState(null);
+  const currentRead = patrolRead?.adapter === adapter ? patrolRead : null;
+  const snapshot = currentRead?.snapshot;
+  const state = snapshot ?? EMPTY_PATROL;
+  const reading = !currentRead || currentRead.status === 'loading';
+  const readReady = currentRead?.status === 'ready';
   const [projectName, setProjectName] = useState('');
   const [cardId, setCardId] = useState('');
   const [allowArchiveExcerpts, setAllowArchiveExcerpts] = useState(false);
@@ -142,26 +149,31 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const scheduleGrant = scopedGrants.find((grant) => grant.grantId === scheduleGrantId
     && !grant.revokedAt && grant.status === 'active');
 
-  const refresh = async ({ syncSettings = true, accept = () => true } = {}) => {
+  const refresh = async ({ controller, accept = () => true } = {}) => {
     const sequence = ++readSequence.current;
-    const next = await adapter.getCeoControlledPatrolState();
-    if (!next || !Array.isArray(next.grants) || !Array.isArray(next.occurrences)) throw new Error('受控巡查状态读回无效');
-    if (sequence !== readSequence.current || !accept()) return next;
-    setState(next);
-    if (syncSettings && !lifecycleDraft.current) {
+    const isCurrent = () => sequence === readSequence.current && accept();
+    setPatrolRead(previous => ({ adapter, status: 'loading', snapshot: previous?.adapter === adapter ? previous.snapshot : null }));
+    try {
+      const next = await readWithDeadline(() => adapter.getCeoControlledPatrolState(), controller);
+      if (!next || !Array.isArray(next.grants) || !Array.isArray(next.occurrences)) throw new Error('受控巡查状态读回无效');
+      if (!isCurrent()) return next;
+      setPatrolRead({ adapter, status: 'ready', snapshot: next });
+      if (lifecycleDraft.current) return next;
       setLifecycleEnabled(next.lifecyclePatrol?.enabled === true);
       setLifecycleIntervalMinutes(next.lifecyclePatrol?.intervalMinutes === 30 ? 30 : 60);
       setLifecycleGrantId(next.lifecyclePatrol?.grantId ?? '');
+      return next;
+    } catch (reason) {
+      if (isCurrent()) setPatrolRead(previous => ({ ...previous, status: 'failed', timedOut: reason?.name === 'TimeoutError', detail: reason?.message }));
+      throw reason;
     }
-    return next;
   };
   useEffect(() => {
-    let current = true;
     if (!ready || !active) return;
-    refresh({ accept: () => current }).catch((reason) => {
-      if (current) setError(reason?.message ?? '读取受控巡查状态失败');
-    });
-    return () => { current = false; };
+    const controller = new AbortController();
+    let current = true;
+    void refresh({ controller, accept: () => current }).catch(() => {});
+    return () => { current = false; controller.abort(); };
   }, [adapter, cards, handoffs, ready, active]);
 
   const invalidate = (setter, value) => { setter(value); setReviewed(null); setNotice(''); };
@@ -216,14 +228,18 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   if (!ready) return null;
   return <><section className="ceo-controlled-patrol wb-ui-surface" aria-label="CEO 受控巡查">
     <header><div><h3>CEO 受控巡查</h3><p>默认关闭。授权、计划和任务运行分别确认；本面板不会自动启动巡查。</p></div>
-      <button type="button" className="button" disabled={working} onClick={() => {
-        setWorking(true);
+      <button type="button" className="button" aria-disabled={reading || working || undefined} onClick={() => {
+        if (reading || working) return;
         setError('');
-        void refresh({ syncSettings: false }).catch((reason) => setError(reason?.message ?? '读取巡查记录失败'))
-          .finally(() => setWorking(false));
+        void refresh().catch(() => {});
       }}>刷新巡查记录</button>
     </header>
-    {(busy || working) && <p role="status">正在读取或更新状态…</p>}
+    {working && <p role="status">正在更新巡查状态…</p>}
+    {reading && <p role="status">正在读取巡查记录…{snapshot && '下方保留上次读取的记录。'}</p>}
+    {currentRead?.status === 'failed' && <div className="notice notice-error">
+      <p role="alert">巡查记录读取{currentRead.timedOut ? '超时' : '失败'}。{snapshot && '下方保留上次读取的记录。'}请刷新巡查记录后，再签发授权或启动计划。</p>
+      {!currentRead.timedOut && currentRead.detail && <details><summary>查看读取错误</summary><p>{currentRead.detail}</p></details>}
+    </div>}
     {error && <p role="alert">{error} 未知结果请人工核对，不要重复发起。</p>}
     {notice && <p role="status">{notice}</p>}
 
@@ -248,7 +264,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       <label className="ceo-patrol-check"><input type="checkbox" checked={allowArchiveExcerpts} disabled={!projectName || working}
         onChange={(event) => invalidate(setAllowArchiveExcerpts, event.target.checked)} />允许受限档案正文读取（默认关闭）</label>
       <p>次数只限制对应巡查、派发或模型请求数量，不是 Token 或金额硬上限。定时接收和状态回执的开销不含在母模型预算中。</p>
-      <button type="button" className="button button-primary" disabled={working || !validGrantInput}
+      <button type="button" className="button button-primary" disabled={!readReady || working || !validGrantInput}
         onClick={() => void preview()}>预览授权范围</button>
       {reviewed && <div className="ceo-patrol-preview">
         <h5>本次冻结预览</h5>
@@ -259,7 +275,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         <p>关联路径（卡片关联）：</p><PathList paths={reviewed.result.archiveScopeMetadata?.linkedPaths} empty="无" />
         <p>读取授权路径（当前授权范围）：</p><PathList paths={reviewed.result.archiveScopeMetadata?.readGrantPaths} empty="无" />
         <details><summary>查看授权摘要</summary><code>{reviewed.previewDigest}</code></details>
-        <button type="button" className="button button-primary" disabled={working}
+        <button type="button" className="button button-primary" disabled={!readReady || working}
           onClick={() => void issue()}>签发授权（不启动计划）</button>
       </div>}
     </section>
@@ -286,7 +302,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         <label>最多计划次数<input type="number" min="1" max={MAX_COUNT} step="1" value={maxOccurrences} disabled={working}
           onChange={(event) => setMaxOccurrences(event.target.value)} /></label>
       </div>
-      <button type="button" className="button button-primary" disabled={working || !scheduleGrant || !validSchedule}
+      <button type="button" className="button button-primary" disabled={!readReady || working || !scheduleGrant || !validSchedule}
         onClick={() => void createSchedule()}>创建并启用受控计划</button>
       {scheduleBinding.enabled === true && typeof scheduleBinding.scheduleId === 'string' && scheduleBinding.scheduleId
         && <div className="ceo-patrol-binding"><b>计划已登记为启用</b>；这不代表任务已运行。
@@ -294,18 +310,18 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         <details><summary>计划绑定详情</summary><code>{scheduleBinding.scheduleId}</code><p>{JSON.stringify(scheduleBinding.selector)}</p></details>
         <button type="button" className="button" disabled={working} onClick={() => void disableSchedule()}>停用受控计划</button>
       </div>}
-      <PatrolCheckHistory checks={scheduleBinding.recentIntakeReceipts} title="DSH 计划收件记录"
-        empty="当前收件会话暂无可核对的回执。" occurrences={state.occurrences} handoffs={handoffs} onViewHandoff={onViewHandoff} />
+      {snapshot && <PatrolCheckHistory checks={scheduleBinding.recentIntakeReceipts} title="DSH 计划收件记录"
+        empty={readReady ? '当前收件会话暂无可核对的回执。' : '上次读取时暂无回执。'} occurrences={state.occurrences} handoffs={handoffs} onViewHandoff={onViewHandoff} />}
     </section>
 
     {lifecycleReady && <section className="ceo-patrol-card">
       <h4>插件生命周期巡查</h4>
-      <p>状态：{lifecycleBinding.enabled ? '已启用' : '关闭'} · {lifecycleBinding.intervalMinutes ?? 60} 分钟 · {lifecycleBinding.running ? '插件运行中' : '插件未运行'} · 上次检查 {lifecycleBinding.lastCheckAt
-        ? <LocalDateTime value={lifecycleBinding.lastCheckAt} /> : '无'}</p>
+      {snapshot && <p>{readReady ? '状态' : '上次读取状态'}：{lifecycleBinding.enabled ? '已启用' : '关闭'} · {lifecycleBinding.intervalMinutes ?? 60} 分钟 · {lifecycleBinding.running ? '插件运行中' : '插件未运行'} · 上次检查 {lifecycleBinding.lastCheckAt
+        ? <LocalDateTime value={lifecycleBinding.lastCheckAt} /> : '无'}</p>}
       {lifecycleBinding.lastOutcome && <p>上次结果：{checkLabel(lifecycleBinding.lastOutcome)}</p>}
       {lifecycleBinding.stoppedAt && <p>最近记录的停止时间 <LocalDateTime value={lifecycleBinding.stoppedAt} />。停止期间不做间隔巡查。</p>}
-      <PatrolCheckHistory checks={lifecycleBinding.recentChecks} title="所选授权的近期启动与间隔检查"
-        empty="此授权暂无可回查的触发来源。" occurrences={state.occurrences} handoffs={handoffs} onViewHandoff={onViewHandoff} />
+      {snapshot && <PatrolCheckHistory checks={lifecycleBinding.recentChecks} title="所选授权的近期启动与间隔检查"
+        empty={readReady ? '此授权暂无可回查的触发来源。' : '上次读取时暂无触发记录。'} occurrences={state.occurrences} handoffs={handoffs} onViewHandoff={onViewHandoff} />}
       <details className="ceo-lifecycle-settings">
         <summary>生命周期设置</summary>
         <p>默认关闭。启用后插件运行期间按间隔检查；下次插件启动时也检查一次。业务状态变化会尝试创建受控分析任务，可能消耗所选授权的巡查和模型额度，范围仍限于该授权。不创建 DSH Schedule。关闭插件时记录停止状态，不新启动任务。</p>
@@ -324,7 +340,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         </select></label>
         <label className="ceo-patrol-check"><input type="checkbox" checked={lifecycleEnabled} disabled={working}
         onChange={(event) => { lifecycleDraft.current = true; setLifecycleEnabled(event.target.checked); }} />启用插件启动与运行间隔巡查</label>
-        <button type="button" className="button button-primary" disabled={working || (lifecycleEnabled && !lifecycleGrant)}
+        <button type="button" className="button button-primary" disabled={!snapshot || working || (lifecycleEnabled && (!readReady || !lifecycleGrant))}
         onClick={() => void saveLifecyclePatrol()}>{lifecycleEnabled ? '保存并启用生命周期巡查' : '关闭并保存生命周期巡查'}</button>
         {lifecycleBinding.lastReason && <details><summary>查看上次错误详情</summary><code>{lifecycleBinding.lastReason}</code></details>}
       </details>
@@ -332,7 +348,8 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
 
     <section className="ceo-patrol-card"><h4>授权与任务记录</h4>
       <p>若结果为阻止或未知，请由 Owner 人工核对来源和实际状态；本面板不会自动恢复、重试或关闭任务。</p>
-      {scopedGrants.length === 0 && <p>此项目暂无授权。</p>}
+      {!projectName && <p>选择项目后查看授权与任务记录。</p>}
+      {projectName && readReady && scopedGrants.length === 0 && <p>此项目暂无授权。</p>}
       {scopedGrants.map((grant) => <article className="ceo-patrol-record" key={grant.grantId}>
         <b>{grantLabel(grant)}</b> · 到期 {new Date(grant.expiresAt).toLocaleString()}
         <p>巡查 {grant.patrols}/{grant.maxPatrols} · 派发 {grant.dispatches}/{grant.maxDispatches} · 模型请求 {grant.modelRequests}/{grant.maxModelRequests}</p>
@@ -352,9 +369,9 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       </article>)}
     </section>
   </section>
-    <CeoControlledRecoveryActions adapter={adapter} occurrences={state.occurrences} handoffs={handoffs} busy={busy}
+    <CeoControlledRecoveryActions adapter={adapter} occurrences={state.occurrences} handoffs={handoffs} busy={busy || working} canResume={readReady}
       onUpdated={async () => {
-        await refresh({ syncSettings: false });
+        await refresh();
         await onUpdated?.();
       }} />
   </>;

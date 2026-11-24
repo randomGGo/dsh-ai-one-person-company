@@ -70,6 +70,8 @@
 .workbench .ceo-controlled-patrol.wb-ui-surface > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--ui-border); }
 .workbench .ceo-controlled-patrol.wb-ui-surface > header h3 { margin: 0; color: var(--ui-text); font-size: 18px; }
 .workbench .ceo-controlled-patrol.wb-ui-surface > header p { margin: 0; color: var(--ui-muted); font-size: 12px; }
+.workbench .ceo-controlled-patrol.wb-ui-surface > header .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
+.workbench .ceo-controlled-patrol.wb-ui-surface > .notice p { color: inherit; overflow-wrap: anywhere; }
 .workbench .ceo-controlled-patrol.wb-ui-surface h4 { margin: 0; color: var(--ui-text); font-size: 15px; }
 .workbench .ceo-controlled-patrol.wb-ui-surface h5 { margin: 0; color: #c4e9e4; font-size: 13px; }
 .workbench .ceo-controlled-patrol.wb-ui-surface .ceo-patrol-card { gap: 10px; padding: 16px; border-radius: 10px; background: linear-gradient(145deg, #14232f, #101b26); }

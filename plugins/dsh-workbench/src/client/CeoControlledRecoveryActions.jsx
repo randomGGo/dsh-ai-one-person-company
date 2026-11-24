@@ -4,7 +4,7 @@ const occurrenceLabel = (status) => ({ queued: '已排队', blocked: '已阻止'
   running: '正在运行', completed: '已完成', cancelled: '已取消', reserved: '已登记' }[status] ?? '状态未知');
 const EMPTY_HANDOFFS = [];
 
-export function CeoControlledRecoveryActions({ adapter, occurrences, handoffs = EMPTY_HANDOFFS, busy = false, onUpdated }) {
+export function CeoControlledRecoveryActions({ adapter, occurrences, handoffs = EMPTY_HANDOFFS, busy = false, canResume = true, onUpdated }) {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
 
@@ -45,7 +45,7 @@ export function CeoControlledRecoveryActions({ adapter, occurrences, handoffs = 
         {handoff?.goal && <p>{handoff.goal}</p>}
         {item.reason && <details><summary>技术详情</summary><code style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.reason}</code></details>}
         {(pendingUnstarted || knownBlockedUnstarted) && <div className="button-row">
-          {pendingUnstarted && <button type="button" className="button button-primary" disabled={busy || working}
+          {pendingUnstarted && <button type="button" className="button button-primary" disabled={busy || working || !canResume}
             onClick={() => run(() => adapter.resumeCeoControlledPendingOccurrence({ occurrenceId: item.occurrenceId }))}>继续启动已排队任务</button>}
           <button type="button" className="button" disabled={busy || working}
             onClick={() => run(() => adapter.closeCeoControlledUnstartedOccurrence({ occurrenceId: item.occurrenceId }))}>取消未启动任务</button>
