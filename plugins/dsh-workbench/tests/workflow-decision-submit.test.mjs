@@ -80,6 +80,9 @@ describe('goal workflow decision submission', () => {
     await button('预览授权范围').props.onClick();
     expect(adapter.previewGoalWorkflowContinuation).toHaveBeenCalledWith({ handoffId: 'renew-plan',
       assigneeAgentIds: { already: 'past-worker', next: 'worker' }, reviewerAgentIds: { already: 'past-reviewer', next: 'reviewer' } });
+    button('返回当前授权状态').props.onClick();
+    expect(button('预览授权范围')).toBeUndefined();
+    expect(textContent(content())).toContain('阶段 1 · 合成验收 · 独立复核 · 已完成');
   });
 
   it('shows one pending preview, retries after the deadline, and preserves edits made during the read', async () => {

@@ -1060,7 +1060,8 @@
 .workbench .workflow-plan-step > .button { justify-self: start; }
 .workbench .workflow-plan-actions { margin-block: 8px; }
 .workbench .workflow-plan-file-help { margin-block-start: 10px; }
-.workbench .workflow-continuation-config > summary { font-size: 13px; font-weight: 600; }
+.workbench .workflow-continuation-config > summary { padding-block: 4px; font-size: 13px; font-weight: 600; }
+.workbench .workflow-continuation-config[open] > summary { margin-block-end: 10px; }
 .workbench .goal-workflow-continuation .workflow-continuation-participants {
   --wb-control-width: 100%;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));

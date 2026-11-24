@@ -134,6 +134,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const stageRequest = useRef(null);
   const [error, setError] = useState('');
   const [renewing, setRenewing] = useState(false);
+  const statusRefreshControl = useRef(null);
+  const restoreStatusFocus = useRef(false);
   const [refreshingGrant, setRefreshingGrant] = useState(false);
   const [decisionAnswers, setDecisionAnswers] = useState({});
   const [answeringDecision, setAnsweringDecision] = useState(null);
@@ -437,16 +439,26 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     const control = fileWorkspaceControl.current;
     if (control && control.ownerDocument.activeElement === control.ownerDocument.body) control.focus();
   }, [busy, fileChoicesAvailable]);
+  useLayoutEffect(() => {
+    if (renewing || !restoreStatusFocus.current) return;
+    restoreStatusFocus.current = false;
+    statusRefreshControl.current?.focus();
+  }, [renewing]);
   return <section className="goal-workflow-continuation" aria-label="工作流连续推进授权">
     <h4>连续推进授权</h4>
     {loading && <p role="status">正在读取授权状态…</p>}
     {readError && <p role="alert">{readError}{grant !== undefined ? '下方保留上次读取状态。请重试后再操作。' : '请重试读取当前任务的授权状态。'}</p>}
     {!loading && !readError && grant === null && !issueLocked && <p role="status">尚未授权。</p>}
     {!renewing && <div className="button-row">
-      <button className="button" type="button" aria-disabled={stageBusy} onClick={() => {
+      <button ref={statusRefreshControl} className="button" type="button" aria-disabled={stageBusy} onClick={() => {
         if (!stageBusy) return refreshStatus();
       }}>{readError ? '重试读取阶段状态' : '刷新阶段状态'}</button>
     </div>}
+    {renewing && <button className="button" type="button" disabled={formBusy} onClick={() => {
+      restoreStatusFocus.current = true;
+      invalidatePreview();
+      setRenewing(false);
+    }}>返回当前授权状态</button>}
     {grant === undefined ? null : grant && !renewing ? <>
       {refreshingGrant ? <p role="status">正在读取续签前最新授权和累计用量…</p>
         : <p>状态：{statusText[grant.status] ?? grant.status} · 已派发 {grant.dispatches}/{grant.maxDispatches} · 已用模型请求 {grant.modelRequests}/{grant.maxModelRequests}</p>}

@@ -53,7 +53,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
             { id: 'external-step', title: '另一个窗口的计划', acceptance: '有记录', status: 'planned', attempt: 0 },
           ] };
           if (storedPlan?.handoffId === id) return storedPlan;
-          if (id === 'role-picker') return { handoffId: id, status: 'active', steps: [roleStep] };
+          if (id === 'role-picker' || id === 'role-picker-renew') return { handoffId: id, status: 'active', steps: [roleStep] };
           if (id === 'role-picker-started') return { handoffId: id, status: 'active', steps: [{ ...roleStep, status: 'submitted' }] };
           if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
           if (id === 'deadline-plan' && !window.finishDeadlinePlan) return new Promise(resolve => {
@@ -69,7 +69,10 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           ] };
           return null;
         },
-        async getGoalWorkflowContinuation() { return null; },
+        async getGoalWorkflowContinuation(id) {
+          return id === 'role-picker-renew' ? { handoffId: id, grantId: 'synthetic-grant', status: 'paused',
+            dispatches: 1, maxDispatches: 2, modelRequests: 1, maxModelRequests: 2 } : null;
+        },
         async previewGoalWorkflowContinuation(input) {
           window.continuationPreviewCalls.push(input);
           return { previewDigest: 'preview-synthetic', maxDispatches: 2, participants: {} };
@@ -316,6 +319,11 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await continuation.getByRole('status').filter({ hasText: '请在对应工作流步骤中继续处理' }).waitFor();
     expect(await configure.count()).toBe(0);
     expect(await page.getByRole('combobox', { name: '独立复核 Agent · 步骤 1', exact: true }).count()).toBe(1);
+    await page.evaluate(() => window.openWorkflow('role-picker-renew'));
+    await continuation.getByRole('button', { name: '预览并重新授权剩余阶段', exact: true }).press('Enter');
+    await continuation.getByRole('button', { name: '返回当前授权状态', exact: true }).press('Enter');
+    await continuation.getByRole('button', { name: '刷新阶段状态', exact: true }).and(page.locator(':focus')).waitFor();
+    expect(await continuation.getByText('重新配置剩余阶段', { exact: true }).count()).toBe(0);
 
     await page.evaluate(() => window.openWorkflow('control-stale'));
     await page.waitForFunction(() => typeof window.finishStaleControlRead === 'function');
