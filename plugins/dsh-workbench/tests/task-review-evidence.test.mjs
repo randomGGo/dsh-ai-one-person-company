@@ -104,9 +104,9 @@ describe('task review evidence draft', () => {
     const props = { step, review, source: { id: 'child', goal: '生成文本', execution: { status: 'completed' } },
       agents: [{ id: 'reviewer', name: '审核员' }], statusText: String, onViewDeliverables: () => {} };
     const html = renderToStaticMarkup(React.createElement(WorkflowDeliveryDetail, props));
-    expect(html).toContain('审核员处理独立审核');
+    expect(html).toContain('由 审核员 完成独立复核');
     expect(html).toContain('证据与审核');
-    expect(html).toContain('尚未通过本轮审核');
+    expect(html).toContain('独立复核进行中');
     expect(html).not.toContain('前往终验确认');
     expect(html).not.toContain('接受此版本');
     expect(html).toContain('新版内容');
@@ -119,8 +119,8 @@ describe('task review evidence draft', () => {
       ...props, source: { ...props.source, id: 'other' }, review: null,
       step: { ...step, reviewAssignment: { ...step.reviewAssignment, attempt: 1 } },
     }));
-    expect(stale).toContain('负责人安排独立审核');
-    expect(stale).not.toContain('审核员处理独立审核');
+    expect(stale).toContain('负责人安排独立复核');
+    expect(stale).not.toContain('由 审核员 完成独立复核');
     expect(stale).not.toContain('打开执行任务的成果与差异');
   });
 

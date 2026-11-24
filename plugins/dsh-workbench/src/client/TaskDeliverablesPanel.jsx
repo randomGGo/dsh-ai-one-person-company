@@ -429,13 +429,14 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       : ['failed', 'interrupted', 'cancelled'].includes(source?.execution?.status) ? '负责人核对执行记录'
       : step.assigneeId ? `${agentName(step.assigneeId)}处理交付` : '负责人核对执行任务';
   }
+  const reviewerWorking = currentReviewer && ['pending', 'starting', 'running', 'queued'].includes(currentReviewer.status);
   if (step.status === 'submitted') {
-    next = currentReviewer && ['pending', 'starting', 'running', 'queued'].includes(currentReviewer.status)
-      ? `${agentName(currentReviewer.reviewerAgentId)}处理独立审核`
-      : currentReviewer || review ? '负责人核对审核与待核验项' : '负责人安排独立审核';
+    next = reviewerWorking ? `由 ${agentName(currentReviewer.reviewerAgentId)} 完成独立复核`
+      : currentReviewer || review ? '负责人核对复核记录与待核验项' : '负责人安排独立复核';
   }
   if (step.status === 'accepted') {
-    next = canConfirm ? (filesReady ? '确认是否接受本轮成果' : '预览必交文件后，再确认是否接受') : '本步骤审核结束';
+    next = canConfirm ? (filesReady ? '确认是否接受本轮成果' : '预览必交文件后，再确认是否接受')
+      : reviewed ? null : '核对当前复核记录和成果轮次';
   }
   const checks = review?.checks ?? [];
   const runChecks = attempt ? workflowRunChecks(review, attempt) : [];
@@ -446,8 +447,13 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     return count ? [`${label} ${count} 项`] : [];
   });
 
-  const reviewState = accepted ? `已接受第 ${step.attempt} 轮` : reviewed ? (onAccept ? '待你终验' : '审核完成 · 当前只读')
-    : step.status === 'rework' ? '待返工' : step.result ? '尚未通过本轮审核' : '尚无交付';
+  const reviewState = accepted ? `已接受第 ${step.attempt} 轮` : reviewed ? (onAccept ? '待你终验' : '终验未登记 · 当前只读')
+    : step.status === 'accepted' ? '复核与成果待核对'
+    : step.status === 'rework' ? '待返工'
+    : reviewerWorking ? '独立复核进行中'
+    : review?.decision === 'pending_verification' ? '复核有待核验项'
+    : review?.decision === 'check_failed' ? '复核检查失败'
+    : step.result ? '本轮复核待确认' : '尚无交付';
   const result = step.result && <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>;
   const decisionLabel = accepted ? '终验回执' : '终验决定';
   const decision = reviewed && <section key="decision" className="delivery-review-decision" aria-label={decisionLabel}>
@@ -504,7 +510,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       <span className="delivery-review-state">{reviewState}</span>
       {reviewed && <p><b>{review?.reviewTask ? '独立审核结论' : '审核结论'}</b> · {statusText(review.decision)}</p>}
       {step.result && !artifactAttempt && <p>当前成果的指纹待核对。</p>}
-      {!accepted && <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>}
+      {!accepted && next && <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>}
       {(canConfirm || accepted) && <button className={canConfirm ? 'button button-primary' : 'button'} type="button"
         aria-controls={canConfirm && !filesReady ? filesId : acceptanceId} onClick={openAcceptance}>
         {accepted ? '查看终验回执' : filesReady ? '前往终验确认' : '先核对必交文件'}</button>}

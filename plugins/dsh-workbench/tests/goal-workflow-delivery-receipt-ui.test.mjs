@@ -240,7 +240,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.evaluate(() => window.openWorkflow('separate-plan'));
     await expect.poll(() => title.inputValue()).toBe('');
     await page.evaluate(() => { window.publishDifferentPlan = true; window.openWorkflow('externally-planned'); });
-    await page.getByText('另一个窗口的计划', { exact: true }).waitFor();
+    await page.getByRole('heading', { name: '步骤 1 · 另一个窗口的计划', exact: true }).waitFor();
     await page.getByText('查看保留的计划草稿', { exact: true }).press('Enter');
     const previousDraft = page.getByLabel('原计划草稿');
     expect(await previousDraft.inputValue()).toContain('自己的步骤草稿');
@@ -318,7 +318,22 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.evaluate(() => window.openWorkflow('role-picker-started'));
     await continuation.getByRole('status').filter({ hasText: '请在对应工作流步骤中继续处理' }).waitFor();
     expect(await configure.count()).toBe(0);
-    expect(await page.getByRole('combobox', { name: '独立复核 Agent · 步骤 1', exact: true }).count()).toBe(1);
+    const review = page.getByRole('region', { name: '独立复核 · 步骤 1', exact: true });
+    expect(await review.getByRole('combobox', { name: '独立复核人 · 步骤 1', exact: true }).count()).toBe(1);
+    const step = review.locator('..');
+    expect(await step.getByRole('heading', { name: /^步骤 1 · / }).count()).toBe(1);
+    const ownerReview = step.getByText('记录 Owner 人工复核', { exact: true });
+    const note = step.getByRole('textbox', { name: '复核说明', exact: true });
+    expect(await note.isVisible()).toBe(false);
+    expect(await ownerReview.evaluate(summary => summary.parentElement.previousElementSibling.getAttribute('aria-label')))
+      .toBe('独立复核 · 步骤 1');
+    await ownerReview.press('Enter');
+    await note.fill('当前轮次的复核草稿');
+    await ownerReview.press('Enter');
+    expect(await note.isVisible()).toBe(false);
+    await ownerReview.press('Enter');
+    expect(await note.inputValue()).toBe('当前轮次的复核草稿');
+    expect(await step.getByRole('button', { name: '前往终验确认' }).count()).toBe(0);
     await page.evaluate(() => window.openWorkflow('role-picker-renew'));
     await continuation.getByRole('button', { name: '预览并重新授权剩余阶段', exact: true }).press('Enter');
     await continuation.getByRole('button', { name: '返回当前授权状态', exact: true }).press('Enter');
@@ -1223,7 +1238,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         .getByRole('button', { name: /^查看任务：/ });
       await row.click();
       const panel = current.getByRole('region', { name: '目标工作流' });
-      const reviewer = panel.getByLabel('独立复核 Agent');
+      const reviewer = panel.getByLabel('独立复核人');
       await reviewer.selectOption('fixture-reviewer');
       if (scenario === 'review-direct') {
         await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
@@ -1333,7 +1348,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
         .getByRole('button', { name: /^查看任务：/ }).press('Enter');
       const panel = current.getByRole('region', { name: '目标工作流' });
-      if (isReview) await panel.getByLabel('独立复核 Agent').selectOption('fixture-reviewer');
+      if (isReview) await panel.getByLabel('独立复核人').selectOption('fixture-reviewer');
       const submit = panel.getByRole('button', { name: isReview ? '创建独立复核任务' : '派发子任务', exact: true });
       const check = panel.getByRole('button', { name: isReview ? '核对复核分配' : '核对派发状态', exact: true });
       await current.clock.install();

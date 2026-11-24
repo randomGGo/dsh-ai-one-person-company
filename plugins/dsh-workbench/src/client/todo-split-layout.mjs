@@ -78,7 +78,8 @@ export const todoSplitLayout = `
     white-space: normal;
   }
   .workbench.command-workbench .todo-task-route > .detail-panel .goal-workflow { font-size: 13px; }
-  .workbench.command-workbench .todo-task-route > .detail-panel .goal-workflow > ol { padding-inline-start: 16px; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .goal-workflow > .workflow-steps { padding-inline-start: 0; }
+  .workbench.command-workbench .todo-task-route > .detail-panel .workflow-steps > li { padding-inline: 2px; border-inline: 0; }
   .workbench.command-workbench .todo-task-route > .detail-panel .delivery-review :is(.delivery-review-summary, .delivery-review-evidence, .delivery-review-decision) {
     padding-inline: 8px;
   }

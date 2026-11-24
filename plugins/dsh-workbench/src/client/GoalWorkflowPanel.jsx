@@ -612,7 +612,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         状态：{statusText(workflow.status)}{workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}
       </p>
       {workflow.status === 'active' && handoff.execution?.status === 'completed' && <p className="execution-isolation-note">当前 CEO / 协调回合已结束，目标工作流仍在进行；子任务必须逐项完成并手动创建结果收集任务，不会因回合结束而自动标记目标完成。</p>}
-      <ol>{workflow.steps.map((step, index) => {
+      <ol className="workflow-steps" role="list">{workflow.steps.map((step, index) => {
         const child = handoffs.find((item) => item.id === step.childHandoffId);
         const result = child ? completedResultForHandoff(child) : null;
         const canSubmitRecoveredFiles = child?.execution?.status === 'failed' && step.attempt > 1 && step.requiredFiles?.length > 0
@@ -656,32 +656,25 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const dispatchAgent = eligibleAgents.find(agent => agent.id === dispatchSelection);
         const reviewerAgent = eligibleReviewers.find(agent => agent.id === reviewerSelection);
         return <li key={step.id} data-workflow-step={step.id}>
-          <b>{step.title}</b> <span className="status-pill">{statusText(step.status)}</span>
-          <p><b>执行类型：</b>{executionKindLabel(step.executionKind ?? 'local_text')}</p>
-          <p><b>验收：</b>{step.acceptance}</p>
-          {step.acceptanceItems?.filter((item) => item.roleGuide).map((item) => <WorkflowRoleGuideSnapshot key={item.id} guide={item.roleGuide} />)}
-          {step.acceptanceItems?.some((item) => item.scenario) && <details><summary>派发前已保存的验收场景</summary>
-            <ol>{step.acceptanceItems.filter((item) => item.scenario).map((item) => <li key={item.id}>
-              <b>{item.criterion}</b><WorkflowCheckScenario scenario={item.scenario} />
-            </li>)}</ol>
-          </details>}
-          {step.assigneeId && <p>执行 Agent：{agents.find((agent) => agent.id === step.assigneeId)?.name ?? step.assigneeId}</p>}
-          <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
-            source={child} agents={agents} statusText={statusText} busy={busy}
-            onPreviewFile={step.result && resultDigest && child && inspectAttemptFile
-              ? (file, logDigest) => inspectAttemptFile({ attempt: step.attempt, resultDigest, file, ...(logDigest ? { logDigest } : {}) })
-              : undefined}
-            onPreviewHistoricalFile={inspectAttemptFile}
-            onAccept={canAcceptDelivery
-              ? (input, control) => act({ ...input, action: 'accept-delivery' }, control) : undefined}
-            acceptanceNote={acceptanceNotes.get(deliveryDraftKey) ?? ''}
-            onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
-            onRefresh={control => refreshDelivery(step.id, control)}
-            onFocusReceipt={onFocusDeliveryReceipt}
-            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true, trigger })} />
-          {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
-            workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}
-            inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}
+          <header className="workflow-step-heading">
+            <h5><span>步骤 {index + 1} · </span><span>{step.title}</span></h5>
+            <div>
+              {step.status !== 'accepted' && <span className="status-pill">{statusText(step.status)}</span>}
+              <span>{executionKindLabel(step.executionKind ?? 'local_text')}</span>
+              {step.attempt > 0 && step.status !== 'accepted' && <span>第 {step.attempt} 轮</span>}
+            </div>
+          </header>
+          <details className="workflow-step-criteria" open={step.status === 'planned' || undefined}>
+            <summary>验收标准</summary>
+            <p>{step.acceptance}</p>
+            {step.acceptanceItems?.filter((item) => item.roleGuide).map((item) => <WorkflowRoleGuideSnapshot key={item.id} guide={item.roleGuide} />)}
+            {step.acceptanceItems?.some((item) => item.scenario) && <details><summary>派发前已保存的验收场景</summary>
+              <ol>{step.acceptanceItems.filter((item) => item.scenario).map((item) => <li key={item.id}>
+                <b>{item.criterion}</b><WorkflowCheckScenario scenario={item.scenario} />
+              </li>)}</ol>
+            </details>}
+          </details>
+          {step.assigneeId && <p>执行人 · {agents.find((agent) => agent.id === step.assigneeId)?.name ?? step.assigneeId}</p>}
           {assignment && <p className="execution-isolation-note">独立复核任务：{assignment.handoffId} · {executionStatusText(assignment.status)} · 复核人 {agents.find((agent) => agent.id === assignment.reviewerAgentId)?.name ?? assignment.reviewerAgentId}{reviewTask ? <> <button className="button" type="button" disabled={busy} data-workflow-action-focus="review" onClick={() => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId })}>查看复核任务</button></> : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <> <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
             onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button></>}</p>}
           {step.collectionAssignment && <p className="execution-isolation-note">CEO 结果收集任务：{step.collectionAssignment.handoffId} · {executionStatusText(step.collectionAssignment.status)}{handoffs.find((item) => item.id === step.collectionAssignment.handoffId) && <> <button className="button" type="button" onClick={() => onViewHandoff(handoffs.find((item) => item.id === step.collectionAssignment.handoffId), { preserveSameCardDraft: true })}>查看收集任务</button></>}</p>}
@@ -745,98 +738,127 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               })}>提交结果供复核</button>
             </>}
           </div>}
-          {step.status === 'submitted' && <div>
-            <p className="execution-isolation-note">此处由 Owner 记录人工复核，不构成 Agent 独立复核。需要独立复核时，先创建另一名员工的原生任务并在该会话中提交审核。</p>
-            <div className="button-row"><label>独立复核 Agent<select aria-label={`独立复核 Agent · 步骤 ${index + 1}`} disabled={busy || Boolean(pendingReview) || Boolean(assignment) || !eligibleReviewers.length} value={reviewerAgent?.id ?? ''} onChange={(event) => writeAssignment(reviewerKey, { agentId: event.target.value })}><option value="">选择与执行者不同的复核 Agent</option>{eligibleReviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label><button className="button" type="button" data-workflow-action-focus="review"
-              disabled={busy || !reviewerAgent || Boolean(assignment) || !resultDigest || Boolean(pendingReview)}
-              onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: reviewerAgent.id, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
-              {pendingReview && !assignment && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
-                onClick={event => act({ ...pendingReview, action: 'read-review-assignment' }, event.currentTarget)}>核对复核分配</button>}</div>
-            {pendingReview && !assignment && !assignmentProgress && <p role="status">上次复核分配尚未核对。请先核对本轮成果。</p>}
-            {!assignment && !pendingReview && !eligibleReviewers.length && <p className="note">此步骤暂无可用的独立复核 Agent。</p>}
-            {!assignment && !pendingReview && eligibleReviewers.length > 0 && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
-            {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}
-            {step.acceptanceItems?.length > 0 ? <fieldset className="workflow-review-checks"><legend>本轮逐项验收 · 第 {step.attempt} 轮</legend>{step.acceptanceItems.map((item) => {
-              const check = checkFor(item.id);
-              const observed = check.status === 'passed' || check.status === 'rework';
-              const mayRecordRun = observed || check.status === 'pending_verification';
-              const recordedReproduction = workflowRunReproductionFromDraft(check);
-              return <div className="workflow-review-check" key={item.id}>
-                <b>{item.criterion}</b>
-                <WorkflowCheckScenario scenario={item.scenario} />
-                <label>结果<select disabled={busy} value={check.status} onChange={(event) => editCheck(item.id, 'status', event.target.value)}>
-                  {[['passed', '通过'], ['rework', '返工'], ['pending_verification', '待核验'], ['check_failed', '检查失败']]
-                    .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          {step.status === 'submitted' && <>
+            <section className="workflow-step-actions" aria-label={`独立复核 · 步骤 ${index + 1}`}>
+              <h6>安排独立复核</h6>
+              <div className="button-row">
+                <label>独立复核人<select aria-label={`独立复核人 · 步骤 ${index + 1}`}
+                  disabled={busy || Boolean(pendingReview) || Boolean(assignment) || !eligibleReviewers.length}
+                  value={reviewerAgent?.id ?? ''} onChange={(event) => writeAssignment(reviewerKey, { agentId: event.target.value })}>
+                  <option value="">选择与执行者不同的 Agent</option>{eligibleReviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </select></label>
-                {mayRecordRun && <label>检查方式<select disabled={busy} value={check.method ?? ''} onChange={(event) => editCheck(item.id, 'method', event.target.value)}>
-                  <option value="">未登记</option><option value="static">静态审阅</option><option value="run">登记实际运行</option>
-                </select></label>}
-                {mayRecordRun && check.method && <label>受查文件版本{check.method === 'run' ? '（必填）' : '（可选）'}
-                  <input disabled={busy} maxLength={64} value={check.fileVersion ?? ''} onChange={(event) => editCheck(item.id, 'fileVersion', event.target.value)} placeholder="Git 提交号或文件 SHA-256 指纹" />
-                </label>}
-                <label>运行状态<select disabled={busy} value={check.runStatus ?? check.runEvidence?.status ?? ''}
-                  onChange={(event) => editCheck(item.id, 'runStatus', event.target.value)}>
-                  <option value="">未登记</option>
-                  {mayRecordRun && check.method === 'run'
-                    ? <><option value="passed">通过</option><option value="failed">失败</option></>
-                    : <><option value="skipped">跳过</option><option value="not_run">未运行</option></>}
-                </select></label>
-                {mayRecordRun && check.method === 'run' && <>
-                  <label>运行环境<input disabled={busy} maxLength={240} value={check.runEnvironment ?? check.runEvidence?.environment ?? ''}
-                    onChange={(event) => editCheck(item.id, 'runEnvironment', event.target.value)} /></label>
-                  <label>运行记录位置<input disabled={busy} maxLength={500} value={check.runReference ?? check.runEvidence?.reference ?? ''}
-                    onChange={(event) => editCheck(item.id, 'runReference', event.target.value)} placeholder="例如 logs/check.txt，可在绑定工作区预览" /></label>
-                  <label>原始运行日志指纹（可选）<input disabled={busy} maxLength={64} value={check.runLogDigest ?? check.runEvidence?.logDigest ?? ''}
-                    onChange={(event) => editCheck(item.id, 'runLogDigest', event.target.value)} placeholder="日志当时记录的 SHA-256，用于核对后来读取的文件" /></label>
-                  <small>供独立复核的工作台运行报告使用报告中的 Git 提交号。运行日志的 SHA-256 填入上方日志指纹栏。</small>
-                  <WorkflowRunReproductionDraft value={recordedReproduction} disabled={busy}
-                    onChange={(value) => editCheck(item.id, 'runReproduction', value)} />
-                  {check.status === 'passed' && recordedReproduction && !workflowRunScopeMatches(recordedReproduction)
-                    && <small>实际检查范围缺失或有差异时，请记录为待核验。</small>}
-                  {(check.runStatus ?? check.runEvidence?.status) === 'failed' && check.status === 'passed'
-                    && <small>运行失败时，请将该项结果改为返工。</small>}
-                </>}
-                <label>证据或待核验原因<textarea disabled={busy} maxLength={2000} rows={2} value={check.evidence ?? ''}
-                  onChange={(event) => editCheck(item.id, 'evidence', event.target.value)} placeholder="检查过程、实际结果及可复查的证据位置" /></label>
-              </div>;
-            })}</fieldset> : <p>旧工作流未保存逐项标准，继续使用原复核方式。</p>}
-            <label>复核说明<textarea disabled={busy} maxLength={1000} rows={2} value={reviewDraft.note ?? ''} onChange={(event) => changeDraft(reviewKey, 'note', event.target.value)} /></label>
-            {(() => {
-              const checkValues = (step.acceptanceItems ?? []).map((item) => {
+                <button className={assignment || pendingReview ? 'button' : 'button button-primary'} type="button" data-workflow-action-focus="review"
+                  disabled={busy || !reviewerAgent || Boolean(assignment) || !resultDigest || Boolean(pendingReview)}
+                  onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: reviewerAgent.id, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
+                {pendingReview && !assignment && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
+                  onClick={event => act({ ...pendingReview, action: 'read-review-assignment' }, event.currentTarget)}>核对复核分配</button>}
+              </div>
+              {pendingReview && !assignment && !assignmentProgress && <p role="status">上次复核分配尚未核对。请先核对本轮成果。</p>}
+              {!assignment && !pendingReview && !eligibleReviewers.length && <p className="note">此步骤暂无可用的独立复核 Agent。</p>}
+              {!assignment && !pendingReview && eligibleReviewers.length > 0 && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
+              {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}
+            </section>
+            <details key={reviewKey} className="workflow-owner-review">
+              <summary>记录 Owner 人工复核</summary>
+              <p>人工复核保存在本步骤。需要 Agent 独立意见时，请先创建独立复核任务。</p>
+              {step.acceptanceItems?.length > 0 ? <fieldset className="workflow-review-checks"><legend>本轮逐项复核 · 第 {step.attempt} 轮</legend>{step.acceptanceItems.map((item) => {
                 const check = checkFor(item.id);
-                const method = ['passed', 'rework', 'pending_verification'].includes(check.status) ? check.method : null;
-                const fileVersion = method ? check.fileVersion?.trim() : null;
-                const runStatus = check.runStatus ?? check.runEvidence?.status;
-                const logDigest = (check.runLogDigest ?? check.runEvidence?.logDigest)?.trim();
-                const reproduction = workflowRunReproductionFromDraft(check);
-                const runEvidence = method === 'run'
-                  ? ['passed', 'failed'].includes(runStatus) && {
-                    status: runStatus, environment: (check.runEnvironment ?? check.runEvidence?.environment)?.trim(),
-                    reference: (check.runReference ?? check.runEvidence?.reference)?.trim(),
-                    ...(logDigest ? { logDigest } : {}),
-                    ...(reproduction ? { reproduction } : {}),
-                  }
-                  : ['skipped', 'not_run'].includes(runStatus) && { status: runStatus };
-                return { itemId: item.id, status: check.status, evidence: check.evidence?.trim(),
-                  ...(method ? { method } : {}), ...(fileVersion ? { fileVersion } : {}),
-                  ...(runEvidence ? { runEvidence } : {}) };
-              });
-              const checksReady = checkValues.every((check) => check.evidence
-                && (check.method !== 'run' || (check.runEvidence?.environment && check.runEvidence.reference))
-                && (!check.runEvidence?.logDigest || /^[a-f0-9]{64}$/i.test(check.runEvidence.logDigest))
-                && (!check.runEvidence?.reproduction || workflowRunReproductionValid(check.runEvidence.reproduction))
-                && (check.status !== 'passed' || !check.runEvidence?.reproduction || workflowRunScopeMatches(check.runEvidence.reproduction))
-                && !(check.status === 'passed' && check.runEvidence?.status === 'failed')
-                && (check.method !== 'run' && !check.fileVersion || /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(check.fileVersion ?? '')));
-              const review = (decision) => ({ action: 'review', stepId: step.id, decision, note: reviewDraft.note.trim(),
-                ...(checkValues.length ? { attempt: step.attempt, resultDigest, checks: checkValues } : {}) });
-              const canRecordPending = checkValues.some((check) => check.status === 'pending_verification') && !checkValues.some((check) => check.status === 'check_failed');
-              const canRecordFailure = checkValues.some((check) => check.status === 'check_failed');
-              const canRework = checkValues.some((check) => check.status === 'rework') && !checkValues.some((check) => ['pending_verification', 'check_failed'].includes(check.status));
-              const canAccept = checkValues.length > 0 && checkValues.every((check) => check.status === 'passed');
-              return <div className="button-row"><button className="button button-primary" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || (step.acceptanceItems?.length && !canAccept)} onClick={() => act(review('accept'))}>验收通过</button><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || (step.acceptanceItems?.length && !canRework)} onClick={() => act(review('rework'))}>退回返工</button>{step.acceptanceItems?.length > 0 && <><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || !canRecordPending} onClick={() => act(review('pending_verification'))}>记录待核验</button><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || !canRecordFailure} onClick={() => act(review('check_failed'))}>记录检查失败</button></>}</div>;
-            })()}
-          </div>}
+                const observed = check.status === 'passed' || check.status === 'rework';
+                const mayRecordRun = observed || check.status === 'pending_verification';
+                const recordedReproduction = workflowRunReproductionFromDraft(check);
+                return <div className="workflow-review-check" key={item.id}>
+                  <b>{item.criterion}</b>
+                  <WorkflowCheckScenario scenario={item.scenario} />
+                  <label>结果<select disabled={busy} value={check.status} onChange={(event) => editCheck(item.id, 'status', event.target.value)}>
+                    {[['passed', '通过'], ['rework', '返工'], ['pending_verification', '待核验'], ['check_failed', '检查失败']]
+                      .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select></label>
+                  {mayRecordRun && <label>检查方式<select disabled={busy} value={check.method ?? ''} onChange={(event) => editCheck(item.id, 'method', event.target.value)}>
+                    <option value="">未登记</option><option value="static">静态审阅</option><option value="run">登记实际运行</option>
+                  </select></label>}
+                  {mayRecordRun && check.method && <label>受查文件版本{check.method === 'run' ? '（必填）' : '（可选）'}
+                    <input disabled={busy} maxLength={64} value={check.fileVersion ?? ''} onChange={(event) => editCheck(item.id, 'fileVersion', event.target.value)} placeholder="Git 提交号或文件 SHA-256 指纹" />
+                  </label>}
+                  <label>运行状态<select disabled={busy} value={check.runStatus ?? check.runEvidence?.status ?? ''}
+                    onChange={(event) => editCheck(item.id, 'runStatus', event.target.value)}>
+                    <option value="">未登记</option>
+                    {mayRecordRun && check.method === 'run'
+                      ? <><option value="passed">通过</option><option value="failed">失败</option></>
+                      : <><option value="skipped">跳过</option><option value="not_run">未运行</option></>}
+                  </select></label>
+                  {mayRecordRun && check.method === 'run' && <>
+                    <label>运行环境<input disabled={busy} maxLength={240} value={check.runEnvironment ?? check.runEvidence?.environment ?? ''}
+                      onChange={(event) => editCheck(item.id, 'runEnvironment', event.target.value)} /></label>
+                    <label>运行记录位置<input disabled={busy} maxLength={500} value={check.runReference ?? check.runEvidence?.reference ?? ''}
+                      onChange={(event) => editCheck(item.id, 'runReference', event.target.value)} placeholder="例如 logs/check.txt，可在绑定工作区预览" /></label>
+                    <label>原始运行日志指纹（可选）<input disabled={busy} maxLength={64} value={check.runLogDigest ?? check.runEvidence?.logDigest ?? ''}
+                      onChange={(event) => editCheck(item.id, 'runLogDigest', event.target.value)} placeholder="日志当时记录的 SHA-256，用于核对后来读取的文件" /></label>
+                    <small>供独立复核的工作台运行报告使用报告中的 Git 提交号。运行日志的 SHA-256 填入上方日志指纹栏。</small>
+                    <WorkflowRunReproductionDraft value={recordedReproduction} disabled={busy}
+                      onChange={(value) => editCheck(item.id, 'runReproduction', value)} />
+                    {check.status === 'passed' && recordedReproduction && !workflowRunScopeMatches(recordedReproduction)
+                      && <small>实际检查范围缺失或有差异时，请记录为待核验。</small>}
+                    {(check.runStatus ?? check.runEvidence?.status) === 'failed' && check.status === 'passed'
+                      && <small>运行失败时，请将该项结果改为返工。</small>}
+                  </>}
+                  <label>证据或待核验原因<textarea disabled={busy} maxLength={2000} rows={2} value={check.evidence ?? ''}
+                    onChange={(event) => editCheck(item.id, 'evidence', event.target.value)} placeholder="检查过程、实际结果及可复查的证据位置" /></label>
+                </div>;
+              })}</fieldset> : <p>旧工作流未保存逐项标准，继续使用原复核方式。</p>}
+              <label>复核说明<textarea disabled={busy} maxLength={1000} rows={2} value={reviewDraft.note ?? ''} onChange={(event) => changeDraft(reviewKey, 'note', event.target.value)} /></label>
+              {(() => {
+                const checkValues = (step.acceptanceItems ?? []).map((item) => {
+                  const check = checkFor(item.id);
+                  const method = ['passed', 'rework', 'pending_verification'].includes(check.status) ? check.method : null;
+                  const fileVersion = method ? check.fileVersion?.trim() : null;
+                  const runStatus = check.runStatus ?? check.runEvidence?.status;
+                  const logDigest = (check.runLogDigest ?? check.runEvidence?.logDigest)?.trim();
+                  const reproduction = workflowRunReproductionFromDraft(check);
+                  const runEvidence = method === 'run'
+                    ? ['passed', 'failed'].includes(runStatus) && {
+                      status: runStatus, environment: (check.runEnvironment ?? check.runEvidence?.environment)?.trim(),
+                      reference: (check.runReference ?? check.runEvidence?.reference)?.trim(),
+                      ...(logDigest ? { logDigest } : {}),
+                      ...(reproduction ? { reproduction } : {}),
+                    }
+                    : ['skipped', 'not_run'].includes(runStatus) && { status: runStatus };
+                  return { itemId: item.id, status: check.status, evidence: check.evidence?.trim(),
+                    ...(method ? { method } : {}), ...(fileVersion ? { fileVersion } : {}),
+                    ...(runEvidence ? { runEvidence } : {}) };
+                });
+                const checksReady = checkValues.every((check) => check.evidence
+                  && (check.method !== 'run' || (check.runEvidence?.environment && check.runEvidence.reference))
+                  && (!check.runEvidence?.logDigest || /^[a-f0-9]{64}$/i.test(check.runEvidence.logDigest))
+                  && (!check.runEvidence?.reproduction || workflowRunReproductionValid(check.runEvidence.reproduction))
+                  && (check.status !== 'passed' || !check.runEvidence?.reproduction || workflowRunScopeMatches(check.runEvidence.reproduction))
+                  && !(check.status === 'passed' && check.runEvidence?.status === 'failed')
+                  && (check.method !== 'run' && !check.fileVersion || /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(check.fileVersion ?? '')));
+                const review = (decision) => ({ action: 'review', stepId: step.id, decision, note: reviewDraft.note.trim(),
+                  ...(checkValues.length ? { attempt: step.attempt, resultDigest, checks: checkValues } : {}) });
+                const canRecordPending = checkValues.some((check) => check.status === 'pending_verification') && !checkValues.some((check) => check.status === 'check_failed');
+                const canRecordFailure = checkValues.some((check) => check.status === 'check_failed');
+                const canRework = checkValues.some((check) => check.status === 'rework') && !checkValues.some((check) => ['pending_verification', 'check_failed'].includes(check.status));
+                const canAccept = checkValues.length > 0 && checkValues.every((check) => check.status === 'passed');
+                return <div className="button-row"><button className="button button-primary" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || (step.acceptanceItems?.length && !canAccept)} onClick={() => act(review('accept'))}>记录复核通过</button><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || (step.acceptanceItems?.length && !canRework)} onClick={() => act(review('rework'))}>记录返工</button>{step.acceptanceItems?.length > 0 && <><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || !canRecordPending} onClick={() => act(review('pending_verification'))}>记录待核验</button><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || !canRecordFailure} onClick={() => act(review('check_failed'))}>记录检查失败</button></>}</div>;
+              })()}
+            </details>
+          </>}
+          <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
+            source={child} agents={agents} statusText={statusText} busy={busy}
+            onPreviewFile={step.result && resultDigest && child && inspectAttemptFile
+              ? (file, logDigest) => inspectAttemptFile({ attempt: step.attempt, resultDigest, file, ...(logDigest ? { logDigest } : {}) })
+              : undefined}
+            onPreviewHistoricalFile={inspectAttemptFile}
+            onAccept={canAcceptDelivery
+              ? (input, control) => act({ ...input, action: 'accept-delivery' }, control) : undefined}
+            acceptanceNote={acceptanceNotes.get(deliveryDraftKey) ?? ''}
+            onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
+            onRefresh={control => refreshDelivery(step.id, control)}
+            onFocusReceipt={onFocusDeliveryReceipt}
+            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true, trigger })} />
+          {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
+            workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}
+            inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}
         </li>;
       })}</ol>
       {workflow.steps.map(step => <RecoveredReviewReworkPanel key={`${handoff.id}:${step.id}`}

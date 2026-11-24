@@ -82,6 +82,19 @@
 .workbench .native-text-authorization-panel label.context-governance-confirm { display: flex; min-width: 0; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
 .workbench .native-text-authorization-panel label.context-governance-confirm input[type="checkbox"] { box-sizing: border-box; flex: 0 0 16px; width: 16px; min-width: 16px; max-width: 16px; height: 16px; margin: 2px 0 0; padding: 0; }
 .workbench .native-text-authorization-panel code { overflow-wrap: anywhere; word-break: break-word; }
+.workbench .goal-workflow > .workflow-steps { display: grid; gap: 12px; margin: 12px 0; padding: 0; list-style: none; }
+.workbench .goal-workflow .workflow-steps > li { min-width: 0; margin: 0; padding: 10px; border: 1px solid #31434e; border-radius: 8px; overflow-wrap: anywhere; }
+.workbench .workflow-step-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding-bottom: 8px; border-bottom: 1px solid #31434e; }
+.workbench .workflow-step-heading h5 { flex: 1 1 200px; min-width: 0; margin: 0; color: #e4edf2; font-size: 14px; }
+.workbench .workflow-step-heading > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.workbench .workflow-step-criteria,
+.workbench .workflow-owner-review { margin-block: 8px; }
+.workbench :is(.workflow-step-criteria, .workflow-owner-review) > summary { padding: 4px 2px; }
+.workbench .workflow-step-actions { margin-block: 8px; padding: 8px; border: 1px solid #31434e; border-radius: 6px; background: #16262e; }
+.workbench .workflow-step-actions h6 { margin: 0 0 4px; color: #e4edf2; font-size: inherit; }
+.workbench .workflow-steps .workflow-step-actions .button-row { align-items: end; }
+.workbench .workflow-step-actions .button-row > label { flex: 1 1 150px; min-width: 0; }
+.workbench .workflow-step-actions .button-row > label > select { display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; }
 .workbench .workflow-review-checks { display: grid; gap: 8px; margin: 8px 0; border: 1px solid #31434e; border-radius: 8px; padding: 8px; }
 .workbench .workflow-review-check { display: grid; gap: 6px; border-bottom: 1px solid #263943; padding: 6px 0; }
 .workbench .execution-error { color: #ffb1a5; }
