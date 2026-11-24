@@ -113,6 +113,54 @@ describe('goal workflow decision submission', () => {
     expect(confirmation().props.disabled).toBe(false);
   });
 
+  it('submits once and only clears an uncertain authorization after reading the exact new grant', async () => {
+    vi.useFakeTimers();
+    try {
+      let delayedReceipt;
+      const adapter = { getGoalWorkflowContinuation: vi.fn(async () => null),
+        previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'decision-preview', maxDispatches: 2, participants: {} })),
+        issueGoalWorkflowContinuation: vi.fn(() => new Promise(resolve => { delayedReceipt = resolve; })) };
+      const onUpdated = vi.fn(async () => {});
+      const props = { adapter, onUpdated, handoff: { id: 'root-issue', agentId: 'worker', snapshot: { card: {} } },
+        workflow: { steps: [{ id: 'one', status: 'planned', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: [] };
+      const content = () => elements(renderComponent(props));
+      const button = label => content().find(item => item.type === 'button' && item.props.children[0] === label);
+      renderComponent(props);
+      await vi.advanceTimersByTimeAsync(0);
+      await button('预览授权范围').props.onClick();
+      content().filter(item => item.type === 'input' && item.props.type === 'number')[1].props.onChange({ target: { value: '3' } });
+      const confirm = () => button('确认一次性授权并启动');
+      const first = confirm().props.onClick();
+      const duplicate = confirm().props.onClick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(adapter.issueGoalWorkflowContinuation).toHaveBeenCalledTimes(1);
+      expect(confirm().props['aria-disabled']).toBe(true);
+      expect(textContent(content())).toContain('正在提交授权');
+      await vi.advanceTimersByTimeAsync(15_001);
+      await Promise.all([first, duplicate]);
+      expect(textContent(content())).toContain('授权结果待核对');
+      const input = adapter.issueGoalWorkflowContinuation.mock.calls[0][0];
+      const receipt = { grantId: 'saved-grant', handoffId: input.handoffId, status: 'active', expiresAt: input.expiresAt,
+        maxDispatches: input.maxDispatches, maxModelRequests: input.maxModelRequests, policy: { previewDigest: input.expectedPreviewDigest },
+        dispatches: 0, modelRequests: 0, tasks: [], decisions: [] };
+      const check = () => button('核对本次授权');
+      await check().props.onClick();
+      expect(textContent(content())).toContain('暂未查到本次授权');
+      adapter.getGoalWorkflowContinuation.mockResolvedValueOnce({ ...receipt, policy: { previewDigest: 'other' } });
+      await check().props.onClick();
+      expect(textContent(content())).toContain('暂未查到本次授权');
+      expect(content().filter(item => item.type === 'input' && item.props.type === 'number')[1].props.value).toBe('3');
+      adapter.getGoalWorkflowContinuation.mockResolvedValueOnce(receipt);
+      await check().props.onClick();
+      expect(textContent(content())).toContain('已核对本次授权已记录');
+      expect(check()).toBeUndefined();
+      delayedReceipt(receipt);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onUpdated).toHaveBeenCalledTimes(1);
+      expect(adapter.issueGoalWorkflowContinuation).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('keeps an unread grant distinct from no grant and retries without applying a late reply', async () => {
     vi.useFakeTimers();
     try {

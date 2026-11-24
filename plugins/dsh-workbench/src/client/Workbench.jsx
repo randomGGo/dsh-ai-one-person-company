@@ -255,6 +255,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
   const acceptanceDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
+  const continuationIssueAttempts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
+  const [, refreshContinuationIssues] = useState(0);
+  const onContinuationIssueChange = useCallback(() => refreshContinuationIssues((value) => value + 1), []);
   const [scheduleDraft, setScheduleDraft] = useState(null);
   const hasOverviewHandoffs = Array.isArray(workspace.overviewHandoffs);
   const hasPartialWorkspace = hasOverviewHandoffs || workspace.detailCardId !== undefined;
@@ -3615,6 +3618,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                     ? () => openTeamProposal(teamWorkflow, item.goal) : undefined} />;
               })()}
               {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
+                issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
                 decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}
                 onFocusPlanInput={hasFirstActions && canSetDeliveryPlan ? focusPlanControl : undefined}
                 onRefreshWorkspace={refreshGoalWorkflowWorkspace} onDeliveryRead={syncWorkflowTodo} refreshToken={goalWorkflowRefreshNonce}

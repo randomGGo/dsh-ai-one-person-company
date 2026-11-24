@@ -90,7 +90,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   </details>;
 }
 
-export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
   onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
@@ -741,6 +741,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, handoff, agents, 
       </details> : <button className="button" type="button" disabled={busy} data-workflow-action-focus="archive"
         onClick={event => act({ action: 'archive' }, event.currentTarget)}>归档工作流</button>)}
       {workflow.status === 'active' && adapter.getGoalWorkflowContinuation && <GoalWorkflowContinuationPanel adapter={adapter} handoff={handoff}
+        issueAttempts={issueAttempts} onIssueChange={onIssueChange}
         workflow={workflow} agents={agents} decisionCapability={decisionCapability === true} busy={busy} onViewHandoff={(sourceId) => openWorkflowSourceHandoff(sourceId, handoffs, onViewHandoff,
           () => setError('受控等待来源任务不可用，不能打开恢复面板。'))} onUpdated={async () => {
           const updated = await adapter.getGoalWorkflow(handoff.id);
