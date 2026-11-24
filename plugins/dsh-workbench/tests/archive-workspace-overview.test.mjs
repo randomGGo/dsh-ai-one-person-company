@@ -263,8 +263,19 @@ describe('archive workspace overview and safe preview', () => {
       expect(await sync.count()).toBe(0);
       expect(await entries.count()).toBe(0);
       expect(await adapter.getArchiveLocation()).toMatchObject({
-        root: original, bindingId: originalBinding.bindingId, identityValid: false, linkedPathCount: 1,
+        root: original, bindingId: originalBinding.bindingId, identityValid: false, unavailableReason: 'missing', linkedPathCount: 1,
       });
+      expect(await page.getByRole('alert').innerText()).toContain('重新连接原磁盘或挂载位置');
+      await expect(adapter.listArchiveEntries()).rejects.toThrow('archive-root-location-missing');
+      await fs.mkdir(original);
+      await recheck.press('Enter');
+      await page.getByRole('alert').filter({ hasText: '这个位置现在指向不同的文件夹' }).waitFor();
+      expect(await entries.count()).toBe(0);
+      expect(await adapter.getArchiveLocation()).toMatchObject({
+        root: original, bindingId: originalBinding.bindingId, identityValid: false, unavailableReason: 'identity-changed', linkedPathCount: 1,
+      });
+      await expect(adapter.listArchiveEntries()).rejects.toThrow('archive-root-identity-changed');
+      await fs.rmdir(original);
       await move(moved, original);
       await recheck.press('Enter');
       await entryFolder.waitFor();

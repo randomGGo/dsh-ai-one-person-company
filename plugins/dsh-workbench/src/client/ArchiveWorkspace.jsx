@@ -6,6 +6,12 @@ import { LocalDocumentLibraryPanel } from './LocalDocumentLibraryPanel.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 
 const ARCHIVE_PERMISSION_MESSAGE = '系统拒绝访问。请恢复当前账号对该目录或文件的读取权限，再重试。';
+const ARCHIVE_LOCATION_PROBLEMS = {
+  permission: { label: '目录读取权限不足', message: '系统拒绝访问原档案目录。请恢复当前账号的读取权限，再重新检查档案位置。原绑定和关联保留。' },
+  missing: { label: '暂时找不到原目录', message: '找不到原档案目录。请恢复原目录或重新连接原磁盘或挂载位置，再重新检查。原绑定和关联保留。' },
+  'identity-changed': { label: '此路径指向不同的文件夹', message: '这个位置现在指向不同的文件夹。请恢复原档案后重新检查。确认档案已迁移时，可在下方重新绑定。' },
+  unknown: { label: '暂时无法确认目录', message: '暂时无法确认原档案目录，请重新检查。如果档案已移到新位置，请选择新路径并确认绑定。' },
+};
 
 function archiveError(cause) {
   const messages = {
@@ -23,7 +29,8 @@ function archiveError(cause) {
     'archive-filesystem-access-denied': ARCHIVE_PERMISSION_MESSAGE,
     'archive-document-read-denied': '该目录或文件默认不开放正文读取。',
     'archive-entry-preview-denied': '此文件当前不开放预览。',
-    'archive-root-identity-changed': '档案目录对象已变化，请重新确认并绑定位置。',
+    'archive-root-location-missing': ARCHIVE_LOCATION_PROBLEMS.missing.message,
+    'archive-root-identity-changed': ARCHIVE_LOCATION_PROBLEMS['identity-changed'].message,
     'archive-root-pin-missing': '此位置尚未完成安全确认，请重新绑定并确认档案身份。',
     'archive-binding-changed-before-read': '此引用来自另一份绑定档案，未打开同名文件。',
     'archive-binding-changed-during-preview': '预览期间档案绑定已变化，请核对档案位置。',
@@ -91,6 +98,8 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   openRequestKeyRef.current = openRequest?.key ?? null;
   const savedPath = location?.root ?? location?.defaultLocation ?? '';
   const archiveUnavailable = location?.identityValid === false;
+  const locationProblem = ARCHIVE_LOCATION_PROBLEMS[location?.accessDenied ? 'permission' : location?.unavailableReason]
+    ?? ARCHIVE_LOCATION_PROBLEMS.unknown;
   const needsLocationConfirmation = Boolean(location?.root) && (archiveUnavailable || pathDraft.trim() !== location.root);
   const [semanticDraftDirty, setSemanticDraftDirty] = useState(false);
   const locationPathDirty = Boolean(location) && pathDraft.trim() !== savedPath;
@@ -514,8 +523,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
         }}>重新读取档案</button>
     </div>}
     {archiveUnavailable && <div className="notice notice-error">
-      <p role="alert">{location.accessDenied ? '系统拒绝访问原档案目录。请恢复当前账号的读取权限，再重新检查档案位置。原绑定和关联保留。'
-        : '原档案目录暂时无法访问，或该位置的文件夹已变化。请恢复原目录后重新检查。如果档案已移到新位置，请在下方选择或填写新路径，确认后再绑定。'}</p>
+      <p role="alert">{locationProblem.message}</p>
       <button className="button" type="button" disabled={busy || loadingEntries} onClick={recheckArchiveLocation}>重新检查档案位置</button>
     </div>}
     {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
@@ -535,7 +543,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
           if (!location?.root) void bind(false, overview.suggestedLocation);
           else { setPathDraft(overview.suggestedLocation); setMovedArchive(false); }
         }}>使用此档案</button></div>}
-        {location?.root && <p className="archive-current-path">当前绑定：<code>{location.root}</code>{location.identityValid === false && <b>{location.accessDenied ? '目录读取权限不足' : '目录对象已变化，读取已锁定'}</b>}</p>}
+        {location?.root && <p className="archive-current-path">当前绑定：<code>{location.root}</code> {archiveUnavailable && <b>{locationProblem.label}</b>}</p>}
         {locationPathDirty && <div className="archive-path-draft-note"><p>新位置尚未保存。</p><button className="button" type="button" disabled={busy} onClick={() => { setPathDraft(savedPath); setMovedArchive(false); setError(''); }}>恢复原位置</button></div>}
         {needsLocationConfirmation && <label className="archive-move-confirm"><input type="checkbox" checked={movedArchive} onChange={(event) => setMovedArchive(event.target.checked)} />{location.linkedPathCount ? '确认这是同一档案移动后的新位置；将检查现有卡片引用' : '确认明确切换档案工作区'}</label>}
         <div className="archive-setting-actions">

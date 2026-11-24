@@ -317,14 +317,20 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
   };
 
   const getRoot = () => db.prepare('SELECT root FROM archive_workspace_location WHERE id=1').get()?.root ?? null;
-  const requireRoot = async () => {
-    const row = db.prepare('SELECT root,root_dev,root_ino,binding_id FROM archive_workspace_location WHERE id=1').get();
+  const readLocation = db.prepare('SELECT root,root_dev,root_ino,binding_id FROM archive_workspace_location WHERE id=1');
+  const requireRoot = async (row = readLocation.get()) => {
     const root = row?.root;
     if (!root) throw new Error('archive-workspace-not-bound');
     if (!row.root_dev || !row.root_ino || !row.binding_id) throw new Error('archive-root-pin-missing');
     const checked = checkedLocation(root);
-    await assertSafeRoot(checked);
-    const stat = await fs.lstat(checked, { bigint: true });
+    let stat;
+    try {
+      await assertSafeRoot(checked);
+      stat = await fs.lstat(checked, { bigint: true });
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') throw new Error('archive-root-location-missing', { cause: error });
+      throw error;
+    }
     if (!stat.isDirectory() || stat.isSymbolicLink() || (row.root_dev && String(stat.dev) !== row.root_dev) || (row.root_ino && String(stat.ino) !== row.root_ino)) throw new Error('archive-root-identity-changed');
     return { root: checked, bindingId: row.binding_id || null, identity: { dev: String(stat.dev), ino: String(stat.ino) } };
   };
@@ -381,17 +387,25 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
 
   return {
     async getArchiveLocation() {
-      const row = db.prepare('SELECT root,binding_id,root_dev,root_ino FROM archive_workspace_location WHERE id=1').get();
+      const row = readLocation.get();
       let identityValid = !row;
       let accessDenied = false;
+      let unavailableReason;
       if (row) {
-        try { await assertSafeRoot(row.root); const stat = await fs.lstat(row.root, { bigint: true }); identityValid = stat.isDirectory() && !stat.isSymbolicLink() && String(stat.dev) === row.root_dev && String(stat.ino) === row.root_ino; }
-        catch (error) { accessDenied = isArchivePermissionDenied(error); }
+        try {
+          await requireRoot(row);
+          identityValid = true;
+        } catch (error) {
+          accessDenied = isArchivePermissionDenied(error);
+          if (error?.message === 'archive-root-location-missing') unavailableReason = 'missing';
+          else if (error?.message === 'archive-root-identity-changed') unavailableReason = 'identity-changed';
+        }
       }
       let defaultLocation = null;
       try { defaultLocation = path.join(await resolveDocumentsDir(documentsDir), ACTIVE_PROJECT_NAME, '协作档案'); }
       catch (error) { if (error.message !== 'archive-documents-folder-unavailable') throw error; }
       return { root: row?.root ?? null, bindingId: row?.binding_id || null, identityValid, ...(accessDenied ? { accessDenied } : {}),
+        ...(unavailableReason ? { unavailableReason } : {}),
         linkedPathCount: db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_links').get().count, defaultLocation, directoryPickerAvailable: directoryPickerAvailable() };
     },
     async getArchiveOverview() {
