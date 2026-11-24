@@ -751,7 +751,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await todo.locator('.todo-completed .workspace-task-row.is-completed').getByText('工作流已完成', { exact: true }).waitFor();
     await todo.locator('.todo-completed .workspace-task-row.is-completed').getByText('验收 · 已接受第 3 轮', { exact: true }).waitFor();
-    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /需要你处理/ }).click();
+    await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /执行待跟进/ }).click();
     expect(await todo.getByText('合成交付任务', { exact: true }).count()).toBe(0);
     expect(await page.evaluate(() => window.fixture)).toEqual({ reads: 1, accepted: {
       handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64), note: '保留本轮回执',

@@ -55,6 +55,8 @@ describe('built DSH client registrations', () => {
     const sidebar = registered.find(({ slot }) => slot === 'sidebar.panellist');
     expect(main.options).toMatchObject({ name: 'main', key: 'dsh-workbench' });
     expect(main.options).not.toHaveProperty('id');
-    expect(sidebar.options).toMatchObject({ name: 'sidebar.panellist', id: 'dsh-workbench' });
+    expect(sidebar.options).toMatchObject({ name: 'sidebar.panellist', id: 'dsh-workbench', label: 'AI一人公司' });
+    expect(sidebar.component({}).props).toMatchObject({ 'aria-hidden': true });
+    expect(sidebar.component({}).props).not.toHaveProperty('aria-label');
   });
 });

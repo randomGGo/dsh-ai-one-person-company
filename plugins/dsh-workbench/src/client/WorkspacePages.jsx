@@ -1820,7 +1820,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const recentCount = Math.min(8, handoffs.length);
   const allTasksControl = useRef(null);
   const quickFilters = [
-    { id: 'followUp', label: '需要你处理', count: followUpCount },
+    { id: 'followUp', label: '执行待跟进', count: followUpCount },
     { id: 'failed', label: '失败', count: failedCount },
     { id: 'active', label: '正在执行', count: activeCount },
     { id: 'queued', label: '系统排队', count: queuedCount },
@@ -1840,7 +1840,8 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const showAllTasks = () => { setFilter('all'); allTasksControl.current?.focus(); };
   const emptyTaskTitle = exactTask
     ? taskNumber === null ? '任务编号格式无效' : unreadable ? '此任务记录暂时无法读取' : '此工作台找不到该任务编号'
-    : hasMatchesOutsideFilter ? '当前筛选没有匹配的任务' : query.trim() ? '没有匹配的任务' : '此状态暂无任务';
+    : hasMatchesOutsideFilter ? '当前筛选没有匹配的任务' : query.trim() ? '没有匹配的任务'
+      : filter === 'followUp' ? '没有待跟进的执行任务' : '此状态暂无任务';
   return <section className="workspace-page todo-page wb-ui-surface">
     <PageHeading title="待办" actions={onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
     <section className="daily-review-queues" hidden={decisionCount === 0} aria-label="需要你决定">
@@ -1923,7 +1924,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       </select></label>}
       <label className="todo-search">搜索任务<input ref={searchControl} type="search" aria-controls="todo-task-results" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="任务、编号、卡片、项目、成员或成果" /></label>
     </div>
-    {(handoffs.length > 0 || query.trim()) && <div className="todo-task-result-summary">
+    {(matchedCount > 0 || query.trim()) && <div className="todo-task-result-summary">
       <p className="todo-task-result-count" role="status">{exactTask ? '按编号查找 · ' : hasMatchesOutsideFilter ? '当前筛选' : ''}匹配 {matchedCount} 条任务
         {hasMatchesOutsideFilter && ` · 筛选外还有 ${allMatchedCount - matchedCount} 条`}</p>
       {hasMatchesOutsideFilter && <button className="button" type="button" aria-controls="todo-task-results" onClick={showAllTasks}>查看全部 {allMatchedCount} 条匹配</button>}

@@ -340,7 +340,7 @@ export async function apply(ctx) {
 
 function PanelIcon({ size = 18, active = false }) {
   return React.createElement('span', {
-    role: 'img', 'aria-label': ACTIVE_PROJECT_NAME,
+    'aria-hidden': true,
     style: { display: 'grid', placeItems: 'center', width: size, height: size, color: active ? '#8ed5d1' : 'currentColor', fontSize: Math.max(12, size - 3), fontWeight: 800 },
   }, '工');
 }

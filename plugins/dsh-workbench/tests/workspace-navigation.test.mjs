@@ -246,7 +246,7 @@ describe('workspace navigation data views', () => {
     expect(markup).toContain('新建交办');
     expect(markup).toContain('其他状态');
     expect((markup.match(/class="todo-quick-filter(?: is-current)?"/g) ?? []).length).toBe(5);
-    expect(markup).toContain('需要你处理');
+    expect(markup).toContain('aria-label="执行待跟进，2 条任务"');
     expect(markup).toContain('失败');
     expect(markup).toContain('系统排队');
     expect(markup).toContain('value="waiting"');
@@ -296,6 +296,17 @@ describe('workspace navigation data views', () => {
     const deliveries = [delivery, { ...delivery, stepId: 'report', stepTitle: '确认运行报告' }];
     expect(describeTodoActivity(handoff, { deliveries })).toMatchObject({ reason: '2 个步骤待终验', nextAction: { deliveries } });
     expect(todoBadgeCount([handoff], [], [], deliveries, completedWorkflowIds)).toBe(1);
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs: [{ ...handoff, cardId: 'delivery-card' }],
+      cards: [{ id: 'delivery-card', title: '交付卡片' }],
+      pendingDeliveryAcceptances: [{ ...deliveries[0], attempt: 2 }], completedWorkflowIds,
+      busy: false, onViewHandoff() {}, executionStatus: String, formatDate: String,
+    }));
+    expect(markup).toContain('需要你决定');
+    expect(markup).toContain('第 2 轮审核通过，等你确认');
+    expect(markup).toContain('aria-label="执行待跟进，0 条任务"');
+    expect(markup).toContain('没有待跟进的执行任务');
+    expect(markup).not.toContain('匹配 0 条任务');
     expect(describeTodoActivity(handoff, { completedWorkflowIds, completedDelivery, deliveries }).acceptanceLabel).toBeUndefined();
   });
 

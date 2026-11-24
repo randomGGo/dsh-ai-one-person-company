@@ -591,7 +591,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await allFilter.and(large.locator(':focus')).waitFor();
     expect(await allFilter.getAttribute('aria-pressed')).toBe('true');
     expect(await rows.count()).toBe(2);
-    const followUp = filters.getByRole('button', { name: /^需要你处理/ });
+    const followUp = filters.getByRole('button', { name: /^执行待跟进/ });
     await followUp.press('Enter');
     await searchLarge.fill('合成分页任务 120 · 已完成旧版本');
     await large.getByText('当前筛选没有匹配的任务', { exact: true }).waitFor();
