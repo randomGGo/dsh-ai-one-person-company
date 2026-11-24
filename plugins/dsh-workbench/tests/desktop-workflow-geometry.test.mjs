@@ -291,7 +291,17 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await createOwnerCard.press('Enter');
         expect(await page.getByRole('button', { name: '收起交办表单', exact: true }).isDisabled()).toBe(true);
         await title.fill('新建的合成归属卡片');
-        await page.getByRole('button', { name: '保存卡片并继续交办' }).press('Enter');
+        const editor = page.getByRole('region', { name: '卡片编辑', exact: true });
+        await editor.locator('summary').filter({ hasText: /^指标编辑与记录/ }).click();
+        const metricName = editor.getByRole('textbox', { name: '指标名称', exact: true });
+        await metricName.fill('保留到卡片保存后');
+        await editor.getByRole('button', { name: '保存卡片', exact: true }).press('Enter');
+        await expect.poll(() => metricName.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await metricName.inputValue()).toBe('保留到卡片保存后');
+        const continueHandoff = editor.getByRole('button', { name: '继续交办', exact: true });
+        expect(await continueHandoff.isDisabled()).toBe(true);
+        await editor.getByRole('button', { name: '取消指标编辑', exact: true }).press('Enter');
+        await continueHandoff.press('Enter');
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
         expect(await goal.inputValue()).toBe('用新卡片继续这条合成交办');
         expect(await cardSelect.locator('option:checked').textContent()).toBe('新建的合成归属卡片');

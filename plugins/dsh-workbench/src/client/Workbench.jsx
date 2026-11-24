@@ -300,6 +300,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [composerFixedCard, setComposerFixedCard] = useState(false);
   const cardEditorOrigin = useRef(null);
   const [cardAssignmentOnly, setCardAssignmentOnly] = useState(false);
+  const [creatingComposerCard, setCreatingComposerCard] = useState(false);
   const [cardCancelConfirm, setCardCancelConfirm] = useState(false);
   const detailOrigin = useRef(null);
   const pendingDouyinDraftRef = useRef(null);
@@ -521,7 +522,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   useEffect(() => {
     const target = cardFocusTarget.current;
-    if (!target || busy || editingCard || needsFullWorkspace || (target === 'composer' && todoBusy)) return;
+    if (!target || busy || needsFullWorkspace || (target === 'composer' && todoBusy)) return;
+    if (editingCard) {
+      const selector = { metric: '.metric-form input', agent: '.agent-edit input', newAgent: '.agent-form input' }[target];
+      const field = selector && detailRef.current?.querySelector(selector);
+      if (field?.getClientRects().length) {
+        cardFocusTarget.current = null;
+        revealTaskControl(field, detailRef.current, 'nearest');
+      }
+      return;
+    }
     if (target === 'composer' && (!composerOpen || activeTab !== 'todo')) {
       cardFocusTarget.current = null;
       return;
@@ -530,7 +540,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!control || control.disabled) return;
     cardFocusTarget.current = null;
     control.focus();
-  }, [activeTab, composerOpen, busy, todoBusy, editingCard, needsFullWorkspace, selectedId]);
+  }, [activeTab, composerOpen, busy, todoBusy, editingCard, needsFullWorkspace, selectedId, draft, metricOpen, agentOpen]);
 
   useEffect(() => {
     if (activeTab !== 'todo' || !ceoSavedTargetId) return;
@@ -807,6 +817,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const editingAgent = workspace.agents.find((agent) => agent.id === editingAgentId);
   const agentEditDirty = Boolean(editingAgent && (editingAgentDraft.name !== editingAgent.name || editingAgentDraft.description !== (editingAgent.description ?? '')));
   const agentDraftDirty = Boolean(agentDraft.name || agentDraft.description);
+  const cardAgentDraftDirty = agentEditDirty || agentDraftDirty;
+  const cardHasRelatedDraft = metricDirty || cardAgentDraftDirty;
+  const cardNeedsSave = !selectedCard || cardDirty;
   const managedAgentDirty = agentManagementDraftDirty(agentManagementDraft, workspace.agents);
   const reviewDraftDirty = reviewDraftHandoffIds.size > 0;
   const executionPermissionDraftDirty = executionPermissionDraftHandoffIds.size > 0;
@@ -882,7 +895,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     finally { busyRef.current = false; setBusy(false); }
   };
 
-  const creatingComposerCard = activeTab === 'todo' && composerOpen && !selectedId;
+  const finishCardEditing = (card) => {
+    const returnToComposer = cardAssignmentOnly || creatingComposerCard;
+    const nextSelectedId = returnToComposer ? null : card.id;
+    setSelectedId(nextSelectedId); selectedIdRef.current = nextSelectedId;
+    setComposerCardId(card.id);
+    setDraft(returnToComposer ? emptyCard() : card);
+    setEditingCard(false);
+    setCardCancelConfirm(false);
+    cardEditorOrigin.current = null;
+    setCardAssignmentOnly(false);
+    setCreatingComposerCard(false);
+    setEditingAgentId(null);
+    cardFocusTarget.current = returnToComposer ? 'composer' : 'card';
+  };
+
   const saveCard = () => run(async () => {
     const saved = await adapter.saveCard(buildCardInput(draft));
     setWorkspace((old) => ({
@@ -891,16 +918,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         ? old.cards.map((card) => card.id === saved.id ? saved : card)
         : [...old.cards, saved],
     }));
-    const returnToComposer = cardAssignmentOnly || creatingComposerCard;
-    const nextSelectedId = returnToComposer ? null : saved.id;
-    setSelectedId(nextSelectedId); selectedIdRef.current = nextSelectedId;
-    setComposerCardId(saved.id);
-    setDraft(returnToComposer ? emptyCard() : saved);
-    setEditingCard(false);
-    setCardCancelConfirm(false);
-    cardEditorOrigin.current = null;
-    setCardAssignmentOnly(false);
-    cardFocusTarget.current = returnToComposer ? 'composer' : 'card';
+    if (cardHasRelatedDraft && !cardAssignmentOnly) {
+      setSelectedId(saved.id); selectedIdRef.current = saved.id;
+      setComposerCardId(saved.id);
+      setDraft(saved);
+      setCardCancelConfirm(false);
+      if (metricDirty) setMetricOpen(true);
+      if (cardAgentDraftDirty) setAgentOpen(true);
+      cardFocusTarget.current = metricDirty ? 'metric' : agentEditDirty ? 'agent' : 'newAgent';
+    } else finishCardEditing(saved);
   }, '卡片已保存');
 
   const saveProjectProgress = (input) => run(async () => {
@@ -960,6 +986,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     cardEditorOrigin.current = trigger;
     if (activeTab !== 'todo') detailOrigin.current = captureDetailOrigin(trigger);
     setCardCancelConfirm(false); setCardAssignmentOnly(false);
+    setCreatingComposerCard(activeTab === 'todo' && composerOpen);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
     if (activeTab !== 'todo') setActiveTab('overview');
@@ -1026,11 +1053,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const discardEdits = () => {
     setCardCancelConfirm(false);
-    if (cardAssignmentOnly) {
+    const returnToComposer = cardAssignmentOnly || creatingComposerCard;
+    if (returnToComposer) {
       setCardAssignmentOnly(false);
+      setCreatingComposerCard(false);
       setSelectedId(null); selectedIdRef.current = null;
     }
-    setDraft(cardAssignmentOnly ? emptyCard() : selectedCard ?? emptyCard());
+    setDraft(returnToComposer ? emptyCard() : selectedCard ?? emptyCard());
     setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' });
     setMetricConflict(null);
     metricCreateRequest.current = null;
@@ -1926,6 +1955,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   );
 
   const openCardSettings = (card, { assignmentOnly = false } = {}) => {
+    if (editingCard) {
+      setError('请先完成当前卡片编辑，再设置负责人。');
+      return false;
+    }
     if (cardReferenceDirty) { setError('请先保存或清空资料引用草稿'); return false; }
     cardEditorOrigin.current = globalThis.document?.activeElement;
     if (card.id !== selectedId) {
@@ -1933,7 +1966,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false);
       } else if (!selectCard(card)) return false;
     }
-    setCardAssignmentOnly(assignmentOnly); setCardCancelConfirm(false);
+    setCardAssignmentOnly(assignmentOnly); setCreatingComposerCard(false); setCardCancelConfirm(false);
     setEditingCard(true);
     return true;
   };
@@ -2604,7 +2637,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     revealTaskControl(summary ?? region, detailRef.current, 'start');
   };
   const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
-    <p>放弃这次卡片编辑？已保存的内容以及交办目标不变。</p>
+    <p>放弃卡片编辑中尚未保存的内容？已保存的内容和交办目标会保留。</p>
     <div className="card-edit-actions">
       <button ref={keepEditingCardRef} className="button" type="button" onClick={() => {
         setCardCancelConfirm(false);
@@ -2981,7 +3014,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {cardDiscardPrompt}
         </> : <>
 
-          {creatingComposerCard && <p className="note">保存后回到交办表单，新卡片会自动选中，已填的交办目标会保留。</p>}
+          {creatingComposerCard && <p className="note">完成卡片编辑后会回到交办表单，新卡片会自动选中，已填的目标会保留。</p>}
         <div className="form-grid">
           <label className="card-title-field">卡片标题<input data-card-editor-focus disabled={busy} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：整理下一版发布说明" /></label>
           <label>归属项目<input disabled={busy} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
@@ -2990,11 +3023,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <label>卡片分组<input disabled={busy} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
           <label className="wide-field">资料说明 / 指标口径<textarea disabled={busy} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>
         </div>
-        <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">{creatingComposerCard ? '保存卡片并继续交办' : '保存卡片'}</button><button className="button" disabled={busy} onClick={() => cardDirty || metricDirty || agentEditDirty || agentDraftDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
+        <div className="card-edit-actions">
+          {cardNeedsSave
+            ? <button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">{creatingComposerCard && !cardHasRelatedDraft ? '保存卡片并继续交办' : '保存卡片'}</button>
+            : <button className="button button-primary" disabled={busy || cardHasRelatedDraft} onClick={() => finishCardEditing(selectedCard)} type="button">{creatingComposerCard ? '继续交办' : '完成编辑'}</button>}
+          <button className="button" disabled={busy} onClick={() => cardDirty || cardHasRelatedDraft ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button>
+        </div>
+        {cardHasRelatedDraft && <p className="note">{metricDirty && cardAgentDraftDirty ? '指标和 Agent 草稿' : metricDirty ? '指标草稿' : 'Agent 草稿'}待处理。{cardNeedsSave ? '保存卡片后可继续处理。' : '请保存或取消这些草稿，再完成编辑。'}</p>}
         {cardDiscardPrompt}
 
         <details className="editor-fold" open={metricOpen} onToggle={(event) => setMetricOpen(event.currentTarget.open)}>
-        <summary>指标编辑与记录 <span>{selectedCard?.metrics.length ?? 0} 项</span></summary>
+        <summary>指标编辑与记录 <span>{selectedCard?.metrics.length ?? 0} 项{metricDirty && ' · 草稿待保存'}</span></summary>
         <div className="section-title metric-title"><div><p className="eyebrow">手动记录</p><h3>指标</h3></div><span className="muted">没有观测值 = 暂无数据，不按 0 处理</span></div>
       <div className="metric-list">{(selectedCard?.metrics ?? []).map((metric) => <button key={metric.id} disabled={busy} className="metric-row" onClick={() => editMetric(metric)} type="button"><span><b>{metric.name}</b><small>{metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</small></span><strong>{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`}</strong><small>记录更新 {formatDate(metric.updatedAt)}</small></button>)}{selectedCard?.metrics.length === 0 && <p className="empty">这张卡片还没有指标记录。</p>}</div>
         <div className="metric-form">
@@ -3004,6 +3043,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <label>统计日期 / 期间<input disabled={busy} maxLength={120} value={metricDraft.period} onChange={(event) => setMetricDraft({ ...metricDraft, period: event.target.value })} placeholder="例如：2026-11-03" /></label>
           <label>来源说明<input disabled={busy} maxLength={120} value={metricDraft.sourceLabel} onChange={(event) => setMetricDraft({ ...metricDraft, sourceLabel: event.target.value })} placeholder="手动记录来源" /></label>
           <button className="button" disabled={busy || !selectedCard || cardDirty || !metricDraft.name.trim() || Boolean(activeMetricConflict)} onClick={saveMetric} type="button">保存指标</button>
+          {metricDirty && cardNeedsSave && <p className="note">先保存卡片资料，再保存指标。</p>}
           {metricDirty && <button className="button" disabled={busy} onClick={() => { setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null); metricCreateRequest.current = null; }} type="button">取消指标编辑</button>}
         </div>
         {activeMetricConflict && <div className="notice notice-error metric-conflict" role="alert">
@@ -3017,10 +3057,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </details>
 
         <details className="editor-fold" open={agentOpen} onToggle={(event) => setAgentOpen(event.currentTarget.open)}>
-        <summary>Agent 配置 <span>名称、职责与新建 Agent</span></summary>
+        <summary>Agent 配置 <span>{cardAgentDraftDirty ? '草稿待保存' : '名称、职责与新建 Agent'}</span></summary>
         <div className="section-title agent-title"><div><p className="eyebrow">Agent 配置</p><h3>Agent 名称与职责</h3></div></div>
-        {workspace.agents.some((agent) => agent.id === draft.responsibleAgentId) && <div className="agent-edit">
-          {editingAgentId === draft.responsibleAgentId ? <>
+        {(editingAgent || workspace.agents.some((agent) => agent.id === draft.responsibleAgentId)) && <div className="agent-edit">
+          {editingAgent ? <>
+            {editingAgent.id !== draft.responsibleAgentId && <p className="note">正在编辑原负责人「{editingAgent.name}」的 Agent 草稿。</p>}
             <label>名称<input disabled={busy} maxLength={80} value={editingAgentDraft.name} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, name: event.target.value })} /></label>
             <label>职责说明<input disabled={busy} maxLength={600} value={editingAgentDraft.description} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, description: event.target.value })} /></label>
             <button className="button button-primary" disabled={busy || !editingAgentDraft.name.trim()} onClick={saveAgent} type="button">保存 Agent 信息</button>
