@@ -20,9 +20,11 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       yesterday.setDate(yesterday.getDate() - 1);
       yesterday.setHours(12, 0, 0, 0);
       window.writes = [];
+      window.manualPatrolCalls = 0;
       const recordWrite = name => async () => { window.writes.push(name); throw Error('unexpected action'); };
       const adapter = { ...fixture,
         getWorkspace: async () => {
+          if (window.manualPatrolReadFailure) throw Error('synthetic refresh failed');
           const data = await fixture.getWorkspace();
           const hasHistory = location.hash === '#report-events';
           const handoffs = hasHistory ? data.handoffs.slice(0, 2).map((item, index) => ({
@@ -35,10 +37,10 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
             reviewRequests: hasHistory ? [{ id: 'synthetic-review', handoffId: handoffs[0].id, status: 'pending_user', risk: 'important', resultSummary: '合成验收请求摘要' }] : [],
             pendingDeliveryAcceptances: hasHistory ? [{ handoffId: handoffs[1].id, stepId: 'synthetic-step', attempt: 1, stepTitle: '合成终验环节' }] : [],
             ceoManualReviewHandoff: hasHistory ? handoffs[2] : null,
-            ceoManualPatrol: hasHistory ? { generatedAt: yesterday.toISOString(), items: [
+            ceoManualPatrol: window.savedManualPatrol ?? (hasHistory ? { generatedAt: yesterday.toISOString(), items: [
               { type: 'failed_handoff', handoffId: 'fixture-handoff-failed', goal: '合成快照中可打开的任务' },
               { type: 'failed_handoff', handoffId: 'fixture-handoff-unavailable', goal: '合成快照中无法读取的任务' },
-            ] } : null,
+            ] } : null),
             agents: data.agents.map((item, i) => i ? item : { ...item, name: '合成权限成员',
               archiveGrants: [{ path: '02-项目档案/合成项目', archiveBindingId: 'synthetic', operations: ['read'] }] }),
             archiveBindingId: 'synthetic' };
@@ -49,6 +51,18 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
         },
         getArchiveOverview: async () => ({ suggestedLocation: null, sections: [] }),
         listArchiveEntries: async () => [],
+        runCeoManualPatrol: async () => {
+          window.manualPatrolCalls += 1;
+          return new Promise((resolve, reject) => {
+            window.finishManualPatrol = ({ rejectReceipt = false, failRefresh = false } = {}) => {
+              window.savedManualPatrol = { id: 'synthetic-patrol-' + window.manualPatrolCalls, generatedAt: new Date().toISOString(),
+                items: [{ type: 'failed_handoff', handoffId: 'fixture-handoff-failed', goal: '合成巡查确认结果' }], analysisHandoffId: 'fixture-handoff-failed' };
+              window.manualPatrolReadFailure = failRefresh;
+              if (rejectReceipt) reject(Error('synthetic receipt lost'));
+              else resolve(window.savedManualPatrol);
+            };
+          });
+        },
         getCeoControlledPatrolState: async () => ({ grants: [], occurrences: [], scheduleBinding: { enabled: false },
           lifecyclePatrol: { enabled: false, intervalMinutes: 60 } }),
         previewCeoControlledPatrolGrant: recordWrite('preview'),
@@ -303,5 +317,34 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await unavailable.getByText('关联任务暂不可查看。', { exact: true }).isVisible()).toBe(true);
     expect(await unavailable.getByRole('button').count()).toBe(0);
     expect(await historical.evaluate(() => window.writes)).toEqual([]);
+    const manualPatrol = history.getByRole('region', { name: '手动状态巡查' });
+    expect(await manualPatrol.getByText(/CEO 分析任务 · 失败/).isVisible()).toBe(true);
+    const runPatrol = manualPatrol.getByRole('button', { name: '立即巡查', exact: true });
+    const retryPatrolRead = manualPatrol.getByRole('button', { name: '重新读取巡查状态', exact: true });
+    await runPatrol.press('Enter');
+    await manualPatrol.getByRole('status').filter({ hasText: '正在保存巡查快照' }).waitFor({ timeout: 2000 });
+    expect(await runPatrol.isDisabled()).toBe(true);
+    await historical.evaluate(() => window.finishManualPatrol({ failRefresh: true }));
+    await manualPatrol.getByRole('status').filter({ hasText: '快照已保存，巡查状态暂未刷新' }).waitFor();
+    expect(await history.getByText('失败任务：合成巡查确认结果', { exact: true }).isVisible()).toBe(true);
+    expect(await runPatrol.isDisabled()).toBe(true);
+    await historical.evaluate(() => { window.manualPatrolReadFailure = false; });
+    await retryPatrolRead.press('Enter');
+    await manualPatrol.getByRole('status').filter({ hasText: '巡查状态已更新' }).waitFor();
+    expect(await runPatrol.evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await historical.evaluate(() => window.manualPatrolCalls)).toBe(1);
+    await runPatrol.press('Enter');
+    await historical.waitForFunction(() => window.manualPatrolCalls === 2);
+    await historical.evaluate(() => window.finishManualPatrol({ rejectReceipt: true }));
+    await manualPatrol.getByRole('alert').filter({ hasText: '未能确认本次巡查是否完成' }).waitFor();
+    expect(await runPatrol.isDisabled()).toBe(true);
+    await retryPatrolRead.press('Enter');
+    await manualPatrol.getByRole('status').filter({ hasText: '最近巡查状态已读取，本次巡查仍未确认' }).waitFor();
+    expect(await historical.evaluate(() => window.manualPatrolCalls)).toBe(2);
+    expect(await date.inputValue()).toBe(originalDate);
+    await runPatrol.press('Enter');
+    await historical.waitForFunction(() => window.manualPatrolCalls === 3);
+    await historical.evaluate(() => window.finishManualPatrol());
+    await manualPatrol.getByRole('status').filter({ hasText: '巡查快照已保存。' }).waitFor();
   } finally { await browser.close(); }
 }, 20000);

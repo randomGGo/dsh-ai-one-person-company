@@ -364,7 +364,7 @@ export function AgentSettingsPage({ adapter, initialTeamProposal, preview = fals
   </section>;
 }
 
-export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onViewHandoff, executionStatus, statusForTask, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, onRunManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule }) {
+export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onViewHandoff, executionStatus, statusForTask, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, manualPatrolFeedback, onRunManualPatrol, onRefreshManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule }) {
   const [reportExpanded, setReportExpanded] = useState(false);
   const [selectedReportDate, setSelectedReportDate] = useState(null);
   const [scheduleCadence, setScheduleCadence] = useState('daily');
@@ -372,6 +372,8 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   const [scheduleTimeZone, setScheduleTimeZone] = useState('');
   const [scheduleInterval, setScheduleInterval] = useState('');
   const [scheduleMaxOccurrences, setScheduleMaxOccurrences] = useState('');
+  const patrolButton = useRef(null);
+  const returnFromPatrolRead = useRef(false);
   const today = useLocalToday();
   const { dates, undated, countEvents } = useMemo(() => dailyReportDates(handoffs), [handoffs, today]);
   const otherDates = dates.filter((date) => date !== today);
@@ -384,6 +386,20 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   const pendingUserReviews = pendingUserDecisionRequests(reviewRequests).length;
   const snapshotTasks = useMemo(() => ceoManualPatrol ? new Map(handoffs.map((item) => [item.id, item])) : null, [ceoManualPatrol, handoffs]);
   const openReportTask = (handoff, { trigger } = {}) => onViewHandoff(handoff, { overviewTaskSource: 'report', trigger });
+  const patrolNeedsRead = manualPatrolFeedback?.status === 'needs-read';
+  const patrolRetryVisible = patrolNeedsRead || (manualPatrolFeedback?.status === 'reading' && manualPatrolFeedback.retried);
+  useLayoutEffect(() => {
+    if (manualPatrolFeedback?.status !== 'ready' || !returnFromPatrolRead.current) return;
+    returnFromPatrolRead.current = false;
+    if (document.activeElement === document.body) patrolButton.current?.focus();
+  }, [manualPatrolFeedback]);
+  const patrolMessage = !manualPatrolFeedback ? null : {
+    saving: '正在保存巡查快照…',
+    reading: manualPatrolFeedback.confirmed ? '快照已保存，正在更新巡查状态…' : '正在重新读取巡查状态…',
+    'needs-read': manualPatrolFeedback.confirmed ? '快照已保存，巡查状态暂未刷新。'
+      : manualPatrolFeedback.retried ? '仍无法读取巡查状态，本次巡查未确认。' : '未能确认本次巡查是否完成，请先重新读取巡查状态。',
+    ready: manualPatrolFeedback.confirmed ? (manualPatrolFeedback.retried ? '巡查状态已更新。' : '巡查快照已保存。') : '最近巡查状态已读取，本次巡查仍未确认。',
+  }[manualPatrolFeedback.status];
   return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
       <summary><span className="overview-support-copy"><b>CEO 日报</b>
         <small className="overview-report-counts">
@@ -396,13 +412,22 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
       <div className="daily-report-body" role="region" aria-label="CEO 日报内容">
         <section className="daily-report-current daily-report-manual" aria-label="手动状态巡查">
           <h4>CEO 手动巡查</h4>
-          {typeof onRunManualPatrol === 'function' && <button className="button" type="button" disabled={busy} onClick={onRunManualPatrol}>立即巡查</button>}
-          <p>程序巡查提醒会保存状态快照并创建待分析的 CEO 任务；需要手动启动任务后才会进行语义分析。当前状态汇总不调用模型、不联网。</p>
+          {typeof onRunManualPatrol === 'function' && <button className="button" type="button" ref={patrolButton} aria-disabled={busy || patrolNeedsRead}
+            onClick={busy || patrolNeedsRead ? undefined : onRunManualPatrol}>立即巡查</button>}
+          {patrolMessage && <div className="daily-report-patrol-feedback">
+            <span role={patrolNeedsRead && !manualPatrolFeedback.confirmed ? 'alert' : 'status'}>{patrolMessage}</span>
+            {patrolRetryVisible && <button className="button" type="button" aria-disabled={busy} onClick={(event) => {
+              if (busy) return;
+              returnFromPatrolRead.current = document.activeElement === event.currentTarget;
+              void onRefreshManualPatrol();
+            }}>重新读取巡查状态</button>}
+          </div>}
+          <p>保存状态快照并准备 CEO 分析任务。手动启动分析任务后才会调用模型。</p>
           {ceoManualReviewHandoff
-            ? <p>已创建待手动启动的 CEO 任务：{executionStatus(ceoManualReviewHandoff.execution?.status, ceoManualReviewHandoff)} <button className="button" type="button" disabled={busy} onClick={(event) => openReportTask(ceoManualReviewHandoff, { trigger: event.currentTarget })}>打开 CEO 分析任务</button></p>
+            ? <p>CEO 分析任务 · {executionStatus(ceoManualReviewHandoff.execution?.status, ceoManualReviewHandoff)} <button className="button" type="button" disabled={busy} onClick={(event) => openReportTask(ceoManualReviewHandoff, { trigger: event.currentTarget })}>打开 CEO 分析任务</button></p>
             : ceoManualPatrol?.analysisHandoffId
               ? <p>已关联的 CEO 分析任务记录无法读取。</p>
-              : ceoManualPatrol && typeof onCreateCEOReview === 'function' && <button className="button button-primary" type="button" disabled={busy} onClick={onCreateCEOReview}>创建 CEO 分析任务</button>}
+              : ceoManualPatrol && typeof onCreateCEOReview === 'function' && <button className="button button-primary" type="button" disabled={busy || patrolNeedsRead} onClick={onCreateCEOReview}>创建 CEO 分析任务</button>}
           {ceoManualPatrol && <details className="daily-report-current"><summary>最近巡查快照 · {ceoManualPatrol.items?.length ?? 0} 项待关注</summary><p>最近快照：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `扫描到 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项，可能更多）' : ''}` : '不可用'}。</p>
             {(ceoManualPatrol.items ?? []).map((item) => {
               const handoff = snapshotTasks?.get(item.handoffId);

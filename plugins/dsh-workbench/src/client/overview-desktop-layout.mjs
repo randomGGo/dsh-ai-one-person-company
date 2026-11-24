@@ -174,7 +174,17 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-support .daily-report-body > .daily-report-empty { min-height: 0; padding: 12px; }
 .workbench .overview-command-support .daily-report-manual { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; }
 .workbench .overview-command-support .daily-report-manual h4 { margin: 0; }
+.workbench .overview-command-support .daily-report-manual .button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }
 .workbench .overview-command-support .daily-report-manual > :is(p, details) { grid-column: 1 / -1; }
+.workbench .overview-command-support .daily-report-patrol-feedback {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--overview-copy);
+  font-size: 13px;
+}
 .workbench .overview-command-support .daily-report-snapshot-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; overflow-wrap: anywhere; }
 .workbench .overview-command-support .daily-report-date { flex-wrap: wrap; }
 .workbench .overview-command-support .daily-report-date select { inline-size: min(100%, 24rem); }

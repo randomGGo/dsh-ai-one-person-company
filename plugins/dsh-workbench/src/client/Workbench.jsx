@@ -308,6 +308,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [workspaceReadRetry, setWorkspaceReadRetry] = useState(0);
   const [workspaceReadError, setWorkspaceReadError] = useState(null);
   const [taskOpenFeedback, setTaskOpenFeedback] = useState(null);
+  const [manualPatrolFeedback, setManualPatrolFeedback] = useState(null);
   const taskOpenAttempt = useRef(null);
   const taskOpenNotice = useRef(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -2330,15 +2331,46 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return ok ? saved : null;
   };
 
-  const runCeoManualPatrol = async () => {
-    let snapshot = null;
-    await run(async () => {
-      snapshot = await adapter.runCeoManualPatrol();
-      const latest = await adapter.getWorkspace();
-      setWorkspace(workspaceWithDefaults(latest));
-    }, '已完成手动状态巡查');
-    return snapshot;
+  const readManualPatrolWorkspace = async () => {
+    const latest = await readWithDeadline(() => adapter.getWorkspace());
+    if (!Array.isArray(latest?.cards) || !Array.isArray(latest?.agents) || !Array.isArray(latest?.handoffs)) {
+      throw new Error('工作台返回的记录不完整。');
+    }
+    setWorkspace(workspaceWithDefaults(latest));
   };
+
+  const runCeoManualPatrol = () => run(async () => {
+    setManualPatrolFeedback({ status: 'saving' });
+    let snapshot;
+    try {
+      snapshot = await readWithDeadline(() => adapter.runCeoManualPatrol());
+      if (!snapshot?.id) throw new Error('巡查回执缺失');
+    } catch {
+      setManualPatrolFeedback({ status: 'needs-read', confirmed: false });
+      return;
+    }
+    setWorkspace((old) => ({ ...old, ceoManualPatrol: snapshot,
+      ceoManualReviewHandoff: old.ceoManualReviewHandoff?.id === snapshot.analysisHandoffId ? old.ceoManualReviewHandoff : null,
+    }));
+    setManualPatrolFeedback({ status: 'reading', confirmed: true });
+    try {
+      await readManualPatrolWorkspace();
+      setManualPatrolFeedback({ status: 'ready', confirmed: true });
+    } catch {
+      setManualPatrolFeedback({ status: 'needs-read', confirmed: true });
+    }
+  });
+
+  const refreshCeoManualPatrol = () => run(async () => {
+    const confirmed = manualPatrolFeedback?.confirmed;
+    setManualPatrolFeedback({ status: 'reading', confirmed, retried: true });
+    try {
+      await readManualPatrolWorkspace();
+      setManualPatrolFeedback({ status: 'ready', confirmed, retried: true });
+    } catch {
+      setManualPatrolFeedback({ status: 'needs-read', confirmed, retried: true });
+    }
+  });
 
   const createCeoManualReviewHandoff = async () => {
     let handoff = null;
@@ -3349,7 +3381,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {ceoSavedTargetId && <div role="status"><span>目标已记录。</span><button className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button></div>}
           </div>
         </details>}
-        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics} onRunManualPatrol={runCeoManualPatrol} onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
+        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics}
+          manualPatrolFeedback={manualPatrolFeedback} onRunManualPatrol={typeof adapter.runCeoManualPatrol === 'function' ? runCeoManualPatrol : undefined} onRefreshManualPatrol={refreshCeoManualPatrol}
+          onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
         {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
           visible={activeTab === 'overview'} adapter={adapter} cards={workspace.cards} handoffs={overviewHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
           onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
