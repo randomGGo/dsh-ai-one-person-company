@@ -279,6 +279,7 @@
 .workbench .editor .card-title-field { grid-column: 1 / -1; }
 .workbench .todo-primary-composer { margin-block: 0 14px; }
 .workbench .todo-primary-composer[hidden] { display: none; }
+.workbench .todo-composer-toolbar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .workbench .editor :is(.form-grid, .card-edit-actions) { margin-block: 12px; }
 .workbench .editor .card-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .workbench .detail-panel .detail-head { position: sticky; top: 0; z-index: 3; background: var(--ui-surface, #14232d); }

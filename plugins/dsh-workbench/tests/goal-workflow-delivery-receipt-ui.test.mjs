@@ -591,6 +591,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await expectFocusInView(narrowGoal);
     await compactPage.keyboard.type('synthetic draft');
     await compactPage.getByRole('button', { name: '取消交办草稿' }).press('Enter');
+    await compactPage.getByRole('button', { name: '放弃交办草稿' }).press('Enter');
     await expectFocusInView(narrowGoal);
     expect(await narrowGoal.inputValue()).toBe('');
     await compactPage.close();

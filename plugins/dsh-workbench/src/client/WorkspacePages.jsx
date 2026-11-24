@@ -1735,7 +1735,7 @@ function reviewActorLabel(actor, preview = false) {
 
 const EMPTY_TODO_RECORDS = [];
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const updateSearch = onSearchStateChange ?? setLocalSearchState;
@@ -1809,7 +1809,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     ? taskNumber === null ? '任务编号格式无效' : unreadable ? '此任务记录暂时无法读取' : '此工作台找不到该任务编号'
     : query.trim() ? '没有匹配的任务' : '此状态暂无任务';
   return <section className="workspace-page todo-page wb-ui-surface">
-    <PageHeading title="待办" actions={onCompose && <button className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : "新建交办"}</button>} />
+    <PageHeading title="待办" actions={onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
     <section className="daily-review-queues" hidden={decisionCount === 0} aria-label="需要你决定">
       {decisionCount === 0 ? null : <>
       <h3>需要你决定 <small>{decisionCount} 项</small></h3>
@@ -1900,7 +1900,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
         onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} exactTask={exactTask} />
     )}</div>
-    {!handoffs.length && !query.trim() && !composerOpen && <p className="workspace-empty"><b>还没有交办记录</b><span>点「新建交办」写下目标。{cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}</span></p>}
+    {!handoffs.length && !query.trim() && !composerOpen && <p className="workspace-empty"><b>还没有交办记录</b><span>{composerHasDraft ? '点「继续交办草稿」回到已填写的内容。' : `点「新建交办」写下目标。${cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}`}</span></p>}
     {(handoffs.length > 0 || query.trim()) && !matchedCount && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
       {exactTask && <span>{taskNumber === null ? '请粘贴从任务详情复制的完整编号。'
         : unreadable ? '可刷新工作台后再查找。' : '请检查编号，并确认正在使用原工作台。'}</span>}

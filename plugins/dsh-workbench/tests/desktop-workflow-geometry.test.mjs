@@ -146,7 +146,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const goal = page.getByRole('textbox', { name: '交办目标' });
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
         await goal.fill('合成目标，返回后仍在');
-        await page.getByText(/交办草稿未提交，仅保留在当前工作台/).waitFor();
+        await page.getByText(/收起表单会保留草稿/).waitFor();
         const createOwnerCard = page.getByRole('button', { name: '新建归属卡片', exact: true });
         await createOwnerCard.press('Enter');
         const title = page.getByRole('textbox', { name: '卡片标题' });
@@ -282,7 +282,14 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
 
         await primary.press('Enter');
         await goal.fill('用新卡片继续这条合成交办');
+        await page.getByRole('button', { name: '收起交办表单', exact: true }).press('Enter');
+        const resume = page.getByRole('button', { name: '继续交办草稿', exact: true });
+        await expect.poll(() => resume.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await goal.isVisible()).toBe(false);
+        await resume.press('Enter');
+        expect(await goal.inputValue()).toBe('用新卡片继续这条合成交办');
         await createOwnerCard.press('Enter');
+        expect(await page.getByRole('button', { name: '收起交办表单', exact: true }).isDisabled()).toBe(true);
         await title.fill('新建的合成归属卡片');
         await page.getByRole('button', { name: '保存卡片并继续交办' }).press('Enter');
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
@@ -299,6 +306,12 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
         expect(await save.isEnabled()).toBe(true);
         await page.getByRole('button', { name: '取消交办草稿' }).press('Enter');
+        const keepDraft = page.getByRole('button', { name: '继续编辑', exact: true });
+        await expect.poll(() => keepDraft.evaluate(e => document.activeElement === e)).toBe(true);
+        await keepDraft.press('Enter');
+        expect(await goal.inputValue()).toBe('用新卡片继续这条合成交办');
+        await page.getByRole('button', { name: '取消交办草稿' }).press('Enter');
+        await page.getByRole('button', { name: '放弃交办草稿' }).press('Enter');
         expect(await goal.inputValue()).toBe('');
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
         await goal.fill('新卡片已配置，保存合成交办');

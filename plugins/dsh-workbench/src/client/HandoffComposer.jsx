@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 
 export function suggestHandoffIntent(goal) {
   const text = typeof goal === 'string' ? goal : '';
@@ -14,8 +14,19 @@ export function suggestHandoffIntent(goal) {
 export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId, goal, onGoalChange, onIntentChange = () => {}, busy, canSubmit = true, deliveryPlanningAvailable = false, onCardChange, onSubmit, onDirectQuery, directQuestionAgentId = '', onDirectQuestionAgentChange = () => {}, onDirectQuestion, queryReceipt = null, onSaveUnassigned, onCreateCard, onOpenCard, onCancelDraft, temporaryAgentId = '', temporaryReason = '', onTemporaryChange = () => {}, compact = false, fixedCard = false, preview = false, persistentPreview = false, goalIntakeEnabled = persistentPreview }) {
   const [intentOverride, setIntentOverride] = useState(null);
   const [saveError, setSaveError] = useState('');
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const saveHintId = useId();
   const saveErrorId = useId();
+  const discardPromptId = useId();
+  const goalField = useRef(null);
+  const keepDraftButton = useRef(null);
+  const hasDraft = Boolean(goal.trim() || temporaryAgentId || temporaryReason);
+  useEffect(() => {
+    if (!hasDraft) setConfirmDiscard(false);
+  }, [hasDraft]);
+  useEffect(() => {
+    if (confirmDiscard) keepDraftButton.current?.focus();
+  }, [confirmDiscard]);
   useEffect(() => {
     if (!goal.trim()) { setIntentOverride(null); setSaveError(''); onIntentChange(null); }
   }, [goal, onIntentChange]);
@@ -44,8 +55,8 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   else if (preview) saveHint = '可在待办查看已保存目标，之后手动选择归属。';
   else saveHint = '标题完全相同且唯一时自动关联已有卡片，否则请明确选择归属。保存后仍需交办。';
   return <section className={`handoff-composer${compact ? ' is-compact' : ''}`} aria-label="新建交办">
-    <label>交办目标<textarea required disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
-    {(goal.length > 0 || temporaryAgentId || temporaryReason) && <p className="note">交办草稿未提交，仅保留在当前工作台；刷新或退出会丢失。</p>}
+    <label>交办目标<textarea ref={goalField} required disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
+    {hasDraft && <p className="note">收起表单会保留草稿。重新载入或关闭工作台会清除草稿。</p>}
     <div className="handoff-composer-controls">
       {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={busy} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={busy || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
         <option value="">选择已有卡片</option>
@@ -96,9 +107,16 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
           } : onSaveUnassigned}>
           {card ? '保存交办' : goalIntakeEnabled ? '保存目标' : '保存为待归属'}
         </button>
-        {(goal.trim() || temporaryAgentId || temporaryReason) && <button className="button" type="button" disabled={busy} onClick={onCancelDraft}>取消交办草稿</button>}
+        {hasDraft && <button className="button" type="button" disabled={busy} aria-expanded={confirmDiscard} aria-controls={confirmDiscard ? discardPromptId : undefined} onClick={() => setConfirmDiscard(true)}>取消交办草稿</button>}
       </div>
       <span id={saveHintId}>{saveHint}</span>
+      {hasDraft && confirmDiscard && <div className="notice" role="group" aria-label="确认放弃交办草稿" id={discardPromptId}>
+        <p>放弃后会清除本次填写的目标和临时改派。</p>
+        <div className="button-row">
+          <button className="button" type="button" ref={keepDraftButton} disabled={busy} onClick={() => { setConfirmDiscard(false); goalField.current?.focus(); }}>继续编辑</button>
+          <button className="button button-danger" type="button" disabled={busy} onClick={() => { setConfirmDiscard(false); onCancelDraft(); }}>放弃交办草稿</button>
+        </div>
+      </div>}
       {card && saveError && <p className="notice notice-error" role="alert" id={saveErrorId}>
         保存未确认，草稿已保留。可保留原内容重试。{saveError}
       </p>}

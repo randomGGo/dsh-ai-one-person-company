@@ -296,6 +296,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [directQuestionAgentId, setDirectQuestionAgentId] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
   const composerRef = useRef(null);
+  const composerTriggerRef = useRef(null);
   const [composerFixedCard, setComposerFixedCard] = useState(false);
   const cardEditorOrigin = useRef(null);
   const [cardAssignmentOnly, setCardAssignmentOnly] = useState(false);
@@ -810,10 +811,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const reviewDraftDirty = reviewDraftHandoffIds.size > 0;
   const executionPermissionDraftDirty = executionPermissionDraftHandoffIds.size > 0;
   const temporaryAssignmentDirty = Boolean(temporaryAssignmentDraft.agentId || temporaryAssignmentDraft.reason);
+  const composerHasDraft = Boolean(goal.trim()) || temporaryAssignmentDirty;
   const modelTrialDraftDirty = Object.values(modelTrialDraft).some(Boolean);
   const hasOtherDraft = cardDirty || cardReferenceDirty || metricDirty || agentEditDirty || agentDraftDirty || managedAgentDirty || catalogDraftDirty || projectProgressDraftDirty || reviewDraftDirty || executionPermissionDraftDirty || modelTrialDraftDirty;
   const hasNonGoalDraft = hasOtherDraft || temporaryAssignmentDirty;
-  const hasUnsavedDraft = hasNonGoalDraft || Boolean(goal.trim());
+  const hasUnsavedDraft = hasOtherDraft || composerHasDraft;
   const canSaveUnassignedTarget = typeof adapter.saveUnassignedTarget === 'function'
     && ((!preview && workspace.unassignedTargetHandoffCapability === true) || (preview && adapter.persistentPreview === true));
   const companyHierarchyEnabled = preview || workspace.companyRolesCapability === true;
@@ -1226,6 +1228,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false);
     setSelectedHandoffId(null); setComposerCardId(card.id); setGoal(taskGoal);
     setTemporaryAssignmentDraft({ cardId: card.id, agentId: agent.id, reason: taskReason });
+    setComposerFixedCard(true);
+    setComposerOpen(true);
     requestId.current = null;
     setActiveTab('todo'); setError(''); setMessage('临时任务已带入草稿；尚未保存或启动，请在待办中核对后手动保存。');
     return true;
@@ -2802,8 +2806,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       />}
       {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
         if (!composerOpen) {
-          if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
-          if (!goal.trim() && !temporaryAssignmentDirty) {
+          if (hasOtherDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
+          if (!composerHasDraft) {
             detailOrigin.current = captureDetailOrigin();
             selectedIdRef.current = null;
             setSelectedId(null);
@@ -2814,6 +2818,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             setComposerFixedCard(false);
           }
           setComposerOpen(true);
+          setError('');
         }
         requestAnimationFrame(() => {
           const goalControl = composerRef.current?.querySelector('textarea');
@@ -2821,9 +2826,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           goalControl?.scrollIntoView({ block: 'nearest' });
         }); }}
         composerOpen={composerOpen}
+        composerHasDraft={composerHasDraft}
+        composerTriggerRef={composerTriggerRef}
         primaryComposer={<>
-        <details className="todo-handoff-fold todo-primary-composer" id="todo-primary-composer" hidden={!composerOpen} ref={composerRef} open={composerOpen} onToggle={(event) => setComposerOpen(event.currentTarget.open)}>
-          <summary>交办表单</summary>
+        <div className="todo-handoff-fold todo-primary-composer" id="todo-primary-composer" hidden={!composerOpen} ref={composerRef}>
+          <div className="todo-composer-toolbar">
+            <button className="button" type="button" disabled={todoBusy || editingCard} onClick={() => {
+              setComposerOpen(false);
+              requestAnimationFrame(() => composerTriggerRef.current?.focus());
+            }}>收起交办表单</button>
+          </div>
           <HandoffComposer cards={workspace.cards} starterCardIds={starterCardIds} agents={workspace.agents} selectedCardId={composerCardId} fixedCard={composerFixedCard} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} deliveryPlanningAvailable={deliveryPlanningAvailable} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
             directQuestionAgentId={directQuestionAgentId} onDirectQuestionAgentChange={setDirectQuestionAgentId}
             temporaryAgentId={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.agentId : ''}
@@ -2835,7 +2847,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             onDirectQuery={canSaveQuestion ? () => createDirectQuery(composerCardId) : undefined}
             onDirectQuestion={canSaveQuestion && !composerCardId ? createDirectQuestion : undefined}
             onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={(card) => openCardSettings(card, { assignmentOnly: true })} onCancelDraft={cancelHandoffDraft} />
-        </details>
+        </div>
         </>}
         previewArchiveSummary={workspace.previewArchiveSummary} previewArchiveSummaryCapability={workspace.previewArchiveSummaryCapability}
         onRunArchiveSummary={adapter.persistentPreview === true ? runArchiveSummarySample : undefined} onRefreshArchiveSummary={adapter.persistentPreview === true ? refreshArchiveSummarySample : undefined}
