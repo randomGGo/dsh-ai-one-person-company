@@ -60,6 +60,20 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await page.addStyleTag({ content: styles });
     await page.addScriptTag({ content: bundle });
     const support = page.locator('.overview-command-support');
+    const summaries = support.locator(':scope > details > summary');
+    await summaries.last().waitFor();
+    const geometry = await summaries.evaluateAll(items => items.map(item => {
+      const { y, height } = item.getBoundingClientRect();
+      return { y, height, titleY: item.querySelector('b')?.getBoundingClientRect().y };
+    }));
+    expect(geometry.length).toBe(3);
+    expect(new Set(geometry.map(({ y, height, titleY }) => JSON.stringify([y, height, titleY]))).size, JSON.stringify(geometry)).toBe(1);
+    expect(geometry[0].height).toBeLessThanOrEqual(72);
+    for (const width of [1040, 780]) {
+      await page.setViewportSize({ width, height: 1080 });
+      expect(await support.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 2560, height: 1080 });
     await support.locator('.ceo-goal-intake > summary').press('Enter');
     await support.locator('.daily-report > summary').press('Enter');
     await support.locator('.ceo-controlled-overview > summary').press('Enter');
@@ -122,19 +136,26 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await history.getByText('可切换到有记录的日期查看创建、开始或结束事件。').waitFor();
     await date.selectOption({ index: 1 });
     const reportEvents = history.locator('.daily-report-events');
-    const task = reportEvents.getByRole('button', { name: /^查看任务：合成日报任务 2 .* · 执行结束$/u });
+    const task = reportEvents.getByRole('button', { name: /^查看任务：合成日报任务 2 .* · 执行结束 · .+/u });
     await task.waitFor();
-    expect(await reportEvents.getByRole('button', { name: /^查看任务：合成日报任务 1 .* · 任务创建$/u }).count()).toBe(1);
+    expect(await reportEvents.getByRole('button', { name: /^查看任务：合成日报任务 1 .* · 任务创建 · .+/u }).count()).toBe(1);
     expect(await reportEvents.locator('article').count()).toBe(4);
     expect(await reportEvents.getByText('任务正文末尾', { exact: false }).count()).toBe(0);
     expect(await reportEvents.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const originalDate = await date.inputValue();
     await task.press('Enter');
-    await historical.getByRole('button', { name: '返回待办', exact: true }).waitFor();
+    const back = historical.getByRole('button', { name: '返回 CEO 日报', exact: true });
+    await back.waitFor();
     const fullGoal = historical.getByText('完整任务目标', { exact: true });
     await fullGoal.press('Enter');
     const original = fullGoal.locator('..').locator('p');
     await original.waitFor();
     expect(await original.textContent()).toMatch(/^合成日报任务 2 .*任务正文末尾$/su);
+    await back.press('Enter');
+    await history.waitFor();
+    expect(await date.inputValue()).toBe(originalDate);
+    await historical.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('合成日报任务 2'));
+    expect(await task.evaluate(el => document.activeElement === el)).toBe(true);
     expect(await historical.evaluate(() => window.writes)).toEqual([]);
   } finally { await browser.close(); }
 }, 20000);

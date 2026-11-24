@@ -381,7 +381,9 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   const { followUp, awaitingAcceptance, failed } = currentDailyFollowUp(handoffs, statusForTask);
   const pendingUserReviews = pendingUserDecisionRequests(reviewRequests).length;
   return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
-      <summary><span><b>CEO 日报</b><small>按任务实际记录时间汇总</small></span><small>{countEvents(reportDate)} 条当日记录 · {followUp.length} 条待跟进{awaitingAcceptance.length > 0 && ` · ${awaitingAcceptance.length} 项待终验`} · {pendingUserReviews} 条待用户决策</small></summary>
+      <summary><span className="overview-support-copy"><b>CEO 日报</b>
+        <small>{reportDate === today ? '今日' : reportDate} {countEvents(reportDate)} 条记录{followUp.length > 0 && ` · 待跟进 ${followUp.length}`}{awaitingAcceptance.length > 0 && ` · 待终验 ${awaitingAcceptance.length}`}{pendingUserReviews > 0 && ` · 待决策 ${pendingUserReviews}`}</small>
+      </span></summary>
       <div className="daily-report-body" role="region" aria-label="CEO 日报内容">
         <section className="daily-report-current daily-report-manual" aria-label="手动状态巡查">
           <h4>CEO 手动巡查</h4>
@@ -409,14 +411,15 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
         {reportExpanded && (events.length ? <div className="daily-report-events">{events.map(({ handoff, kind, time }, index) => {
           const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
           const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
+          const timestamp = formatDate(time);
           const goal = taskGoalPreview(handoff.goal?.trim() || '未记录任务目标');
           const card = handoff.snapshot?.card?.title ?? cards.find((item) => item.id === handoff.cardId)?.title ?? '卡片已不存在';
           return <article key={`${handoff.id}-${kind}-${index}`}>
-            <span>{label} · {formatDate(time)}</span>
+            <span>{label} · {timestamp}</span>
             <div><b>{goal}</b><small>{card} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>
               <TaskResultPreview summary={result?.summary} /></div>
-            <button className="button" disabled={busy} type="button" aria-label={`查看任务：${goal} · ${label}`}
-              onClick={() => onViewHandoff(handoff)}>查看任务</button>
+            <button className="button" disabled={busy} type="button" aria-label={`查看任务：${goal} · ${label} · ${timestamp}`}
+              onClick={(event) => onViewHandoff(handoff, { returnToDailyReport: true, trigger: event.currentTarget })}>查看任务</button>
           </article>;
         })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b>
           <span>{otherDates.length ? '可切换到有记录的日期查看创建、开始或结束事件。' : '创建任务后，这里会按日期显示任务记录。'}</span></div>)}

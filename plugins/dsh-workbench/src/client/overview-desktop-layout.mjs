@@ -94,7 +94,7 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-deck .overview-card-search input { min-height: 34px; width: min(330px, 42vw); }
 .workbench .overview-command-support {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   flex-wrap: wrap;
   gap: var(--wb-space-group, 8px);
   padding-block-start: 4px;
@@ -104,7 +104,8 @@ export const overviewDesktopLayout = `
   justify-self: center;
 }
 .workbench .overview-command-support > details {
-  flex: 1 1 min(260px, 100%);
+  display: block;
+  flex: 1 1 min(220px, 100%);
   min-inline-size: 0;
   margin: 0;
   padding: 0;
@@ -112,22 +113,23 @@ export const overviewDesktopLayout = `
   border-radius: 8px;
   background: var(--overview-pane);
 }
-.workbench .overview-command-support > details > summary {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 3px 10px;
-  min-height: 38px;
+.workbench .overview-command-support > details.wb-ui-surface > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
   box-sizing: border-box;
-  padding: 9px 11px;
+  padding: 10px 12px;
+  border-radius: inherit;
   color: var(--overview-copy);
   cursor: pointer;
 }
-.workbench .overview-command-support > details > summary > b,
-.workbench .overview-command-support > details > summary > span { white-space: nowrap; }
-.workbench .overview-command-support > details > summary > small { color: var(--overview-muted); }
-.workbench .overview-command-support > details > summary::after { content: '⌄'; opacity: .75; margin-inline-start: auto; }
+.workbench .overview-command-support > details:not([open]) > summary { height: 100%; }
+.workbench .overview-command-support .overview-support-copy { display: grid; gap: 2px; align-self: start; min-inline-size: 0; }
+.workbench .overview-command-support .overview-support-copy b { font-size: 14px; line-height: 1.35; }
+.workbench .overview-command-support .overview-support-copy small { color: var(--overview-muted); font-size: 12px; line-height: 1.4; }
+.workbench .overview-command-support > details > summary::after { content: '⌄'; opacity: .75; }
 .workbench .overview-command-support > details[open] > summary::after { content: '⌃'; }
 .workbench .overview-command-support > details[open] { flex-basis: 100%; }
 .workbench .overview-command-support .overview-intake-body { display: grid; gap: 8px; padding: 12px 16px 14px; }

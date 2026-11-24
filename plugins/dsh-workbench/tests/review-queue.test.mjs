@@ -325,7 +325,7 @@ describe('host review request queue', () => {
       cards, handoffs, reviewRequests: requests, busy: false,
       executionStatus: (status) => status, formatDate: (value) => String(value), onViewHandoff() {},
     }));
-    expect(report).toContain('0 条待用户决策');
+    expect(report).not.toContain('待决策');
     expect(report).not.toContain('class="review-queue-row"');
   });
 

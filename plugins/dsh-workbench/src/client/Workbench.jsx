@@ -532,6 +532,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [overviewScopedSearch, setOverviewScopedSearch] = useState('');
   const [overviewCardJourney, setOverviewCardJourney] = useState(null);
   const overviewGraphControl = useRef(null);
+  const overviewSupportRef = useRef(null);
+  const [dailyReportOrigin, setDailyReportOrigin] = useState(null);
+  useEffect(() => {
+    if (activeTab !== 'todo' && dailyReportOrigin) setDailyReportOrigin(null);
+  }, [activeTab, dailyReportOrigin]);
   const [graphAgentJourney, setGraphAgentJourney] = useState(null);
   useEffect(() => {
     if (activeTab !== 'agentSettings' && graphAgentJourney) setGraphAgentJourney(null);
@@ -1186,6 +1191,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     else if (!editingCard) cardDetailHeadingRef.current?.focus();
   };
 
+  const returnToDailyReport = () => {
+    if (!dailyReportOrigin) return false;
+    setDailyReportOrigin(null);
+    setActiveTab('overview');
+    restoreDetailOrigin(dailyReportOrigin, () => overviewSupportRef.current?.querySelector('.daily-report > summary')?.focus());
+    return true;
+  };
+
   const closeDetails = ({ restoreFocus = true } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再关闭详情'); return; }
     setTaskOpenFeedback(null);
@@ -1198,6 +1211,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const origin = detailOrigin.current;
     detailOrigin.current = null;
     if (!restoreFocus) return;
+    if (returnToDailyReport()) return;
     if (origin || activeTab === 'todo') restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
     else overviewRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
   };
@@ -1899,15 +1913,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
   const viewOverviewHandoff = async (summary, options) => {
     if (busyRef.current || workspaceBootPending) return false;
-    options = { returnOrigin: captureDetailOrigin(), ...options };
+    options = { returnOrigin: captureDetailOrigin(options?.trigger), ...options };
+    const open = (handoff, cards) => {
+      const opened = viewHandoff(handoff, options, cards);
+      if (opened && options.returnToDailyReport) setDailyReportOrigin(options.returnOrigin);
+      else if (opened && options.returnOrigin?.element.closest('.todo-page')) setDailyReportOrigin(null);
+      return opened;
+    };
     setTaskOpenFeedback(null);
     const expectedAgentId = options.expectedAgentId;
     const matchesBinding = (task) => !expectedAgentId || (task.cardId === summary.cardId && task.agentId === expectedAgentId);
-    if (!hasPartialWorkspace && !expectedAgentId) return viewHandoff(summary, options);
+    if (!hasPartialWorkspace && !expectedAgentId) return open(summary);
     if (!hasPartialWorkspace || (detailCardId !== undefined && workspace.detailCardId === detailCardId)) {
       const saved = workspace.handoffs.find((task) => task.id === summary.id
         && (!hasPartialWorkspace || task.cardId === workspace.detailCardId));
-      if (saved && matchesBinding(saved)) return viewHandoff(saved, options);
+      if (saved && matchesBinding(saved)) return open(saved);
     }
     const controller = new AbortController();
     taskOpenAttempt.current = controller;
@@ -1951,7 +1971,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     setTaskOpenFeedback(null);
     const { handoff, detailWorkspace } = result;
-    const opened = viewHandoff(handoff, options, detailWorkspace?.cards ?? workspace.cards);
+    const opened = open(handoff, detailWorkspace?.cards ?? workspace.cards);
     if (opened && detailWorkspace) setWorkspace((old) => workspaceWithDefaults({
       ...detailWorkspace, archiveBindingId: detailWorkspace.archiveBindingId ?? old.archiveBindingId,
     }));
@@ -2040,6 +2060,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const origin = archivedHandoffOriginRef.current;
     archivedHandoffOriginRef.current = null;
     setArchivedHandoff(null);
+    if (returnToDailyReport()) return;
     restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
   };
 
@@ -3121,7 +3142,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {needsFullWorkspace && <p className="notice" role="status">{workspaceReadError ? <>
         读取工作区失败：{workspaceReadError} <button className="button" type="button" onClick={() => setWorkspaceReadRetry((old) => old + 1)}>重新读取</button>
       </> : needsAgentCatalog ? '正在读取岗位与技能目录…' : '正在读取完整任务记录…'}</p>}
-      {(activeTab === 'overview' || activeTab === 'agentSettings' && graphAgentJourney) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
+      {(activeTab === 'overview' || activeTab === 'agentSettings' && graphAgentJourney || activeTab === 'todo' && dailyReportOrigin) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
         <style>{overviewDesktopLayout}</style>
         <header className="overview-command-header">
           <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
@@ -3192,9 +3213,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           }))}
           executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
         /></div>}
-        <div className="overview-command-support">
+        <div className="overview-command-support" ref={overviewSupportRef}>
         {canSaveUnassignedTarget && <details className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
-          <summary><b>给 CEO 交办</b><small>记录待推进的目标</small></summary>
+          <summary><span className="overview-support-copy"><b>给 CEO 交办</b><small>记录待推进的目标</small></span></summary>
           <div className="overview-intake-body">
           <form onSubmit={(event) => { event.preventDefault(); saveCeoGoal(); }}>
             <label htmlFor="ceo-goal-input">交办目标</label>
@@ -3350,7 +3371,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             aria-label={`返回上一个任务：${taskGoalPreview(returnLink.task.goal)}`}
             onClick={() => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink })}>返回上一个任务</button>}
           {todoTaskHeading && selectedTask && <TaskNumberControl key={selectedTask.id} id={selectedTask.id} />}
-          <button className="button" disabled={busy} onClick={closeDetails} type="button">{todoTaskHeading ? '返回待办' : '关闭详情'}</button>
+          <button className="button" disabled={busy} onClick={closeDetails} type="button">{dailyReportOrigin ? '返回 CEO 日报' : todoTaskHeading ? '返回待办' : '关闭详情'}</button>
         </div>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
           {selectedTaskStartUnconfirmed ? <>
@@ -3751,7 +3772,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情"
         onFocusCapture={keepTaskKeyboardFocusVisible}>
       <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedHandoff.goal)}</h2></div>
-        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>返回任务列表</button></div>
+        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>{dailyReportOrigin ? '返回 CEO 日报' : '返回任务列表'}</button></div>
       </div>
       <p className="status-pill">{archivedWorkflow?.activity?.label ?? executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
       {taskGoalPreview(archivedHandoff.goal) !== archivedHandoff.goal && <FullTaskGoal key={archivedHandoff.id} goal={archivedHandoff.goal} />}

@@ -94,7 +94,7 @@ export function CeoControlledPatrolSection(props) {
     if (event.currentTarget.open) setOpen(true);
     else setOpen((previous) => previous === null ? null : false);
   }}>
-    <summary>CEO受控巡查与恢复</summary>
+    <summary><span className="overview-support-copy"><b>CEO受控巡查与恢复</b><small>管理授权、计划和巡查记录</small></span></summary>
     {open !== null && <CeoControlledPatrolPanel {...props} active={open} />}
   </details>;
 }
