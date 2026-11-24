@@ -67,6 +67,18 @@ function rect(locator) {
   });
 }
 
+function contrast(first, second) {
+  function luminance(color) {
+    const [red, green, blue] = color.match(/\d+/g).slice(0, 3).map(channel => {
+      const value = Number(channel) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  }
+  const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 it('bounds one, two and many Todo cards; a short window exposes decisions and returns from long detail by keyboard', async () => {
   const bundle = (await build({
     stdin: { contents: fixture, resolveDir: fileURLToPath(client), loader: 'jsx' },
@@ -177,6 +189,31 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(await detail.locator('.todo-task-heading').textContent()).toMatch(/长标题/);
         expect(panes.separate).toBe(true);
         expect(await origin.locator('..').getAttribute('aria-current')).toBe('true');
+        const selectedRow = origin.locator('..');
+        for (const [control, surface] of [[todo, '.workbench'], [filter, '.todo-page'], [selectedRow, '.todo-page']]) {
+          const paint = await control.evaluate((element, selector) => {
+            const css = getComputedStyle(element);
+            return { border: css.borderBottomColor, fill: css.backgroundColor, outside: getComputedStyle(element.closest(selector)).backgroundColor };
+          }, surface);
+          expect(contrast(paint.border, paint.fill)).toBeGreaterThanOrEqual(3);
+          expect(contrast(paint.border, paint.outside)).toBeGreaterThanOrEqual(3);
+        }
+        const rowText = await selectedRow.evaluate(element => {
+          const background = getComputedStyle(element).backgroundColor;
+          return [...element.querySelectorAll('.workspace-task-status, .workspace-task-copy > small')].map(item => [getComputedStyle(item).color, background]);
+        });
+        expect(rowText.length).toBeGreaterThan(3);
+        for (const [foreground, background] of rowText) expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
+
+        await page.emulateMedia({ forcedColors: 'active', colorScheme: 'dark' });
+        expect(await todo.evaluate(el => getComputedStyle(el).borderBlockEndWidth)).toBe('3px');
+        expect(await overview.evaluate(el => getComputedStyle(el).borderBlockEndWidth)).toBe('1px');
+        expect(await filter.evaluate(el => getComputedStyle(el).borderBlockEndWidth)).toBe('3px');
+        expect(await selectedRow.evaluate(el => getComputedStyle(el).borderInlineStartWidth)).toBe('3px');
+        await filter.focus();
+        expect(await filter.evaluate(el => getComputedStyle(el).outlineWidth)).toBe('2px');
+        await page.emulateMedia({ forcedColors: 'none', colorScheme: 'no-preference' });
+        await detail.locator('.todo-task-heading').focus();
         const previous = page.locator('#todo-task-results .workspace-task-row').nth(-2).getByRole('button').first();
         await previous.focus();
         const scrollBefore = await queue.evaluate(el => el.scrollTop);
