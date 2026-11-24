@@ -34,6 +34,7 @@ export const deliveryReviewLayout = `
 .workbench .delivery-review .delivery-review-summary > .workflow-delivery-next { margin-block: 4px 0; }
 .workbench .delivery-review :is(h5,h6) { margin: 0; color: #e7f0f6; font-size: 13px; }
 .workbench .delivery-review :is(.delivery-review-evidence,.delivery-review-decision) > h6 { margin-block-end: 6px; }
+.workbench .delivery-review .delivery-receipt-note { white-space: pre-wrap; }
 .workbench .delivery-review :is(.delivery-review-evidence,.delivery-review-decision) summary { cursor: pointer; padding-block: 4px; }
 .workbench .delivery-review .delivery-receipt-files { display: grid; gap: 8px; margin-block: 6px 0; padding: 0; list-style: none; }
 .workbench .delivery-review .delivery-receipt-files > li { min-inline-size: 0; padding-block-start: 6px; border-block-start: 1px solid #2a3e51; }

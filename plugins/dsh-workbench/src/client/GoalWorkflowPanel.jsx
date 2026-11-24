@@ -91,7 +91,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
 }
 
 export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
-  onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
+  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
   const [retryRevision, setRetryRevision] = useState(0);
@@ -226,7 +226,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
   }, [scope]);
   const openDeliveryAcceptance = (stepId) => {
     const target = document.getElementById(deliveryAcceptanceId(stepId));
-    return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target));
+    return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target, onFocusDeliveryReceipt));
   };
   useEffect(() => {
     const pending = deliveryActionFocus.current;
@@ -570,6 +570,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
             acceptanceNote={acceptanceNotes.get(deliveryDraftKey) ?? ''}
             onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
             onRefresh={control => refreshDelivery(step.id, control)}
+            onFocusReceipt={onFocusDeliveryReceipt}
             onViewDeliverables={source => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true })} />
           {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
             workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}

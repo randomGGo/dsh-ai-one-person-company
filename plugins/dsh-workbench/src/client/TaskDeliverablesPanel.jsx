@@ -301,13 +301,18 @@ function WorkflowReworkComparison({ step, statusText, onPreviewFile, onPreviewHi
   </details>;
 }
 
-export function focusDeliveryAcceptance(acceptance) {
+export function focusDeliveryAcceptance(acceptance, onFocusReceipt) {
   if (!acceptance) return false;
   const filesId = acceptance.dataset.deliveryFiles;
   const target = filesId ? acceptance.ownerDocument.getElementById(filesId) : acceptance;
   if (!target) return false;
   if (target.tagName === 'DETAILS') target.open = true;
   const control = target.tagName === 'DETAILS' ? target.querySelector(':scope > summary') : target;
+  const receipt = target.tagName === 'DIV' ? target.closest('.delivery-review-decision') : null;
+  if (receipt && onFocusReceipt) {
+    onFocusReceipt(control, receipt);
+    return true;
+  }
   control?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
   control?.focus({ preventScroll: true });
   return Boolean(control);
@@ -354,7 +359,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, filesId,
   if (receipt) return <div ref={acceptanceRef} id={deliveryAcceptanceId(step.id)} tabIndex={-1}>
     <p><b>用户接受</b> · 已确认第 {attempt.attempt} 轮交付</p>
     <p>确认时间 <LocalDateTime value={receipt.acceptedAt} /></p>
-    {receipt.note && <p>交付小结 · {receipt.note}</p>}
+    {receipt.note && <p className="delivery-receipt-note">交付小结 · {receipt.note}</p>}
     {receipt.fileVersion && <p>历史手工登记版本 <code>{receipt.fileVersion}</code></p>}
     {receipt.fileEvidence && <details><summary>终验时核对的文件指纹</summary>
       <ul className="delivery-receipt-files">{receipt.fileEvidence.files.map(file =>
@@ -389,10 +394,10 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, filesId,
 }
 
 export function WorkflowDeliveryDetail({ step, review, source, agents, statusText, onViewDeliverables, onAccept, onPreviewFile,
-  onPreviewHistoricalFile, onRefresh, acceptanceNote = '', onAcceptanceNoteChange, busy = false }) {
+  onPreviewHistoricalFile, onRefresh, onFocusReceipt, acceptanceNote = '', onAcceptanceNoteChange, busy = false }) {
   const [fileObservations, setFileObservations] = useState(() => new Map());
   const acceptanceRef = useRef(null);
-  const openAcceptance = () => focusDeliveryAcceptance(acceptanceRef.current);
+  const openAcceptance = () => focusDeliveryAcceptance(acceptanceRef.current, onFocusReceipt);
   const observeFile = (file, observation) => setFileObservations(old => new Map(old).set(file, observation));
   const attempt = step.attempts?.at(-1);
   const artifactAttempt = step.result && Number.isInteger(step.attempt) && step.attempt > 0 &&

@@ -975,9 +975,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await stale.close();
 
     const twoFiles = await openTask('two-file-acceptance');
-    for (const file of ['workbench.css', 'interface.css']) {
-      await twoFiles.addStyleTag({ content: readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8') });
-    }
+    await applyWorkspaceStyles(twoFiles);
     await twoFiles.setViewportSize({ width: 720, height: 520 });
     const twoFileDelivery = twoFiles.getByRole('region', { name: '交付详情', exact: true });
     const requiredFiles = twoFileDelivery.getByRole('region', { name: '必交文件', exact: true });
@@ -1015,19 +1013,36 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await requiredFiles.getByText(/文件来自同一工作区版本/).waitFor();
     await requiredFiles.getByRole('button', { name: '继续终验', exact: true }).press('Enter');
     await expectFocusInView(twoFileDelivery.getByText('确认接受本轮交付', { exact: true }));
+    const notes = Array.from({ length: 18 }, (_, index) => `第 ${index + 1} 条交付核对记录。`).join('\n');
+    await twoFileDelivery.getByLabel('交付小结（可选）').fill(notes);
     await twoFileDelivery.getByRole('button', { name: '接受此版本', exact: true }).press('Enter');
     await twoFileDelivery.getByText('已确认第 3 轮交付', { exact: false }).waitFor();
     expect(await twoFiles.evaluate(() => window.fixture.accepted.fileEvidence)).toEqual({
       revision: 2, files: [{ path: 'delivery.txt', digest: '2'.repeat(64) }, { path: 'report.txt', digest: '2'.repeat(64) }],
     });
     const receipt = twoFileDelivery.getByRole('region', { name: '终验回执', exact: true });
+    const receiptBody = twoFiles.locator('#workflow-delivery-acceptance-fixture-step');
+    const expectReceiptStartInView = () => expect.poll(() => receipt.evaluate(section => {
+      const heading = section.querySelector('h6');
+      const confirmation = section.querySelector('time');
+      const visibility = element => {
+        const rect = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(rect.left + 3, rect.top + rect.height / 2));
+      };
+      return { focus: section.contains(document.activeElement), heading: visibility(heading), time: visibility(confirmation) };
+    })).toEqual({ focus: true, heading: true, time: true });
+    await expectReceiptStartInView();
+    const acceptedNote = receipt.getByText('交付小结 · 第 1 条', { exact: false });
+    expect(await acceptedNote.evaluate(element => getComputedStyle(element).whiteSpace)).toBe('pre-wrap');
+    expect(await acceptedNote.textContent()).toBe('交付小结 · ' + notes);
     const order = await twoFileDelivery.getByRole('region').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
     expect(order.indexOf('终验回执')).toBeGreaterThanOrEqual(0);
     expect(order.indexOf('终验回执')).toBeLessThan(order.indexOf('核对本轮证据'));
     expect(await twoFileDelivery.locator('.delivery-review-summary').getByText('交付结果', { exact: true }).count()).toBe(0);
     expect(await receipt.getByText('确认时间', { exact: false }).count()).toBe(1);
     await twoFileDelivery.getByRole('button', { name: '查看终验回执', exact: true }).press('Enter');
-    await expectFocusInView(twoFiles.locator('#workflow-delivery-acceptance-fixture-step'));
+    await receiptBody.and(twoFiles.locator(':focus')).waitFor();
+    await expectReceiptStartInView();
     await receipt.getByText('终验时核对的文件指纹', { exact: true }).press('Enter');
     const files = receipt.getByRole('listitem');
     expect(await files.count()).toBe(2);
