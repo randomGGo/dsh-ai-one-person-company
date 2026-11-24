@@ -3,6 +3,7 @@ import './archive-workspace.css';
 import { OfflineSemanticSearchPanel } from './OfflineSemanticSearchPanel.jsx';
 import { ArchiveMarkdownPreview } from './ArchiveMarkdownPreview.jsx';
 import { LocalDocumentLibraryPanel } from './LocalDocumentLibraryPanel.jsx';
+import { readWithDeadline } from './workspace-read.mjs';
 
 function archiveError(cause) {
   const messages = {
@@ -32,12 +33,19 @@ function archiveError(cause) {
 
 const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif']);
 
+function directoryReadFailure(cause, phase, folder) {
+  const target = phase === 'location' ? '档案位置' : '档案目录';
+  const message = cause?.name === 'TimeoutError' ? `读取${target}超时。可在此处重试。` : `读取${target}失败。${archiveError(cause)}`;
+  return { message, folder };
+}
+
 export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved }) {
   const [location, setLocation] = useState(null);
   const [overview, setOverview] = useState({ suggestedLocation: null, sections: [] });
   const [pathDraft, setPathDraft] = useState('');
   const [entries, setEntries] = useState([]);
-  const [loadingEntries, setLoadingEntries] = useState(true);
+  const [directoryReadPhase, setDirectoryReadPhase] = useState('location');
+  const loadingEntries = directoryReadPhase !== null;
   const [slowDirectoryRead, setSlowDirectoryRead] = useState(false);
   const [directoryError, setDirectoryError] = useState(null);
   const [folder, setFolder] = useState('');
@@ -65,6 +73,8 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const bindingRef = useRef(null);
   const archiveHeadingRef = useRef(null);
   const archiveSettingsRef = useRef(null);
+  const directoryRetryControl = useRef(null);
+  const directoryRetryOrigin = useRef(null);
   const listSequence = useRef(0);
   const previewSequence = useRef(0);
   const searchSequence = useRef(0);
@@ -83,13 +93,19 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   useEffect(() => { onPathDirtyChange?.(pathDirty); }, [onPathDirtyChange, pathDirty]);
   useEffect(() => () => onPathDirtyChange?.(false), [onPathDirtyChange]);
   useEffect(() => {
-    if (!loadingEntries) {
-      setSlowDirectoryRead(false);
-      return;
-    }
+    setSlowDirectoryRead(false);
+    if (directoryReadPhase === null) return;
     const timer = setTimeout(() => setSlowDirectoryRead(true), 5000);
     return () => clearTimeout(timer);
-  }, [loadingEntries]);
+  }, [directoryReadPhase]);
+  useEffect(() => {
+    const origin = directoryRetryOrigin.current;
+    if (!origin || loadingEntries) return;
+    directoryRetryOrigin.current = null;
+    if (document.activeElement === origin || document.activeElement === document.body) {
+      (directoryRetryControl.current ?? archiveHeadingRef.current)?.focus();
+    }
+  }, [loadingEntries, directoryError]);
 
   const loadFolder = async (nextFolder = '') => {
     const sequence = ++listSequence.current;
@@ -108,17 +124,17 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setSearchSkippedUnreadable(false);
     setError('');
     setDirectoryError(null);
-    setLoadingEntries(true);
+    setDirectoryReadPhase('entries');
     try {
-      const result = await adapter.listArchiveEntries(nextFolder);
+      const result = await readWithDeadline(() => adapter.listArchiveEntries(nextFolder));
       if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
       setEntries(result);
     } catch (cause) {
       if (sequence === listSequence.current && bindingId === bindingRef.current) {
-        setDirectoryError({ message: archiveError(cause), folder: nextFolder });
+        setDirectoryError(directoryReadFailure(cause, 'entries', nextFolder));
       }
     } finally {
-      if (sequence === listSequence.current && bindingId === bindingRef.current) setLoadingEntries(false);
+      if (sequence === listSequence.current && bindingId === bindingRef.current) setDirectoryReadPhase(null);
     }
   };
 
@@ -132,9 +148,10 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setSearchResults(null);
     setError('');
     setDirectoryError(null);
-    setLoadingEntries(true);
+    let phase = 'location';
+    setDirectoryReadPhase(phase);
     try {
-      const found = await adapter.getArchiveLocation();
+      const found = await readWithDeadline(() => adapter.getArchiveLocation());
       if (sequence !== listSequence.current) return;
       const bindingId = found.bindingId ?? null;
       if (lastBindingId.current !== bindingId) {
@@ -163,28 +180,28 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
         setOverview({ suggestedLocation: null, sections: [] });
         return false;
       }
-      if (!found.root) {
-        const nextOverview = await adapter.getArchiveOverview();
-        if (sequence === listSequence.current && bindingId === bindingRef.current) setOverview(nextOverview);
-        return false;
-      }
-      const [nextOverview, nextEntries] = await Promise.all([
+      phase = 'entries';
+      setDirectoryReadPhase(phase);
+      const [nextOverview, nextEntries] = await readWithDeadline(() => Promise.all([
         adapter.getArchiveOverview(),
-        adapter.listArchiveEntries(nextFolder),
-      ]);
+        found.root ? adapter.listArchiveEntries(nextFolder) : [],
+      ]));
       if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
       setOverview(nextOverview);
       setEntries(nextEntries);
-      return true;
+      return Boolean(found.root);
     } catch (cause) {
-      if (sequence === listSequence.current) setDirectoryError({ message: archiveError(cause), folder: nextFolder });
+      if (sequence === listSequence.current) setDirectoryError(directoryReadFailure(cause, phase, nextFolder));
       return false;
     } finally {
-      if (sequence === listSequence.current) setLoadingEntries(false);
+      if (sequence === listSequence.current) setDirectoryReadPhase(null);
     }
   };
 
-  useEffect(() => { void refresh(); }, [adapter]);
+  useEffect(() => {
+    void refresh();
+    return () => { listSequence.current += 1; };
+  }, [adapter]);
   useEffect(() => {
     if (!openRequest || !location) return;
     if (openRequest.openSettings) {
@@ -329,6 +346,8 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setFolder(section.relativePath);
     setEntries(section.items);
     setError('');
+    setDirectoryError(null);
+    setDirectoryReadPhase(null);
   };
 
   const selectEntry = async (entry, passage = null, expectedBindingId = null) => {
@@ -373,13 +392,13 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     setDirectoryError(null);
     if (expectedBindingId && expectedBindingId !== bindingId) {
       setError('此来源属于此前绑定的档案，请核对档案位置。');
-      setLoadingEntries(false);
+      setDirectoryReadPhase(null);
       onOpenRequestHandled(request.key);
       return;
     }
-    setLoadingEntries(true);
+    setDirectoryReadPhase('entries');
     try {
-      const result = await adapter.listArchiveEntries(parent);
+      const result = await readWithDeadline(() => adapter.listArchiveEntries(parent));
       if (sequence !== listSequence.current || bindingId !== bindingRef.current || openRequestKeyRef.current !== request.key) return;
       setEntries(result);
       const entry = result.find((item) => item.relativePath === request.relativePath || !expectedBindingId && item.name === leaf);
@@ -398,11 +417,11 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       if (openRequestKeyRef.current === request.key) onOpenRequestHandled(request.key);
     } catch (cause) {
       if (sequence === listSequence.current && bindingId === bindingRef.current && openRequestKeyRef.current === request.key) {
-        setError(archiveError(cause));
+        setDirectoryError(directoryReadFailure(cause, 'entries', parent));
         onOpenRequestHandled(request.key);
       }
     } finally {
-      if (sequence === listSequence.current && bindingId === bindingRef.current) setLoadingEntries(false);
+      if (sequence === listSequence.current && bindingId === bindingRef.current) setDirectoryReadPhase(null);
     }
   };
 
@@ -490,11 +509,14 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     {syncMessage && <p className="notice notice-success" role="status">{syncMessage}</p>}
     {syncError && <p className="notice notice-error" role="alert">卡片匹配失败：{syncError}</p>}
     {syncRefreshError && <p className="notice notice-error" role="alert">{syncRefreshError}</p>}
-    {loadingEntries && <p className="archive-loading" role="status">{location?.root ? '正在读取目录…' : '正在读取档案设置…'}{slowDirectoryRead && ' 本机读取耗时较长，可先处理其他事项。'}</p>}
+    {loadingEntries && <p className="archive-loading" role="status">{directoryReadPhase === 'location' ? '正在检查档案位置…' : '正在读取目录…'}{slowDirectoryRead && ' 本机读取耗时较长，可先处理其他事项。'}</p>}
     {directoryError && <div className="notice notice-error">
-      <p role="alert">档案读取失败。{directoryError.message}</p>
-      <button className="button" type="button" disabled={busy || loadingEntries}
-        onClick={() => void refresh({ nextFolder: directoryError.folder ?? '' })}>重新读取档案</button>
+      <p role="alert">{directoryError.message}</p>
+      <button ref={directoryRetryControl} className="button" type="button" disabled={busy || loadingEntries}
+        onClick={(event) => {
+          directoryRetryOrigin.current = event.currentTarget;
+          void refresh({ nextFolder: directoryError.folder });
+        }}>重新读取档案</button>
     </div>}
     {archiveUnavailable && <div className="notice notice-error">
       <p role="alert">原档案目录暂时无法访问，或该位置的文件夹已变化。请恢复原目录后重新检查。如果档案已移到新位置，请在下方选择或填写新路径，确认后再绑定。</p>
@@ -536,7 +558,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
           {overview.sections.map((section) => <button key={section.id} type="button" disabled={busy} className={activeSection === section.id ? 'is-active' : ''} onClick={() => useSection(section)}>{section.label}</button>)}
         </div>
         <div className="archive-sidebar-section archive-tree"><h3>当前位置</h3>
-          {loadingEntries ? <small>正在读取目录…</small> : entries.filter((entry) => entry.type === 'directory').map((entry) => <button key={entry.relativePath} type="button" disabled={busy} onClick={() => void loadFolder(entry.relativePath)}>{entry.name}/</button>)}
+          {!loadingEntries && entries.filter((entry) => entry.type === 'directory').map((entry) => <button key={entry.relativePath} type="button" disabled={busy} onClick={() => void loadFolder(entry.relativePath)}>{entry.name}/</button>)}
           {!loadingEntries && !directoryError && !entries.some((entry) => entry.type === 'directory') && <small>此处没有子目录</small>}
         </div>
       </nav>

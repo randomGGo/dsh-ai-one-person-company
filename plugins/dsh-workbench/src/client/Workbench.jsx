@@ -44,13 +44,13 @@ import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
 import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
 import { ArchiveMaintenancePanel as ArchiveMaintenanceProposalPanel } from './ArchiveMaintenancePanel.jsx';
 import { CeoControlledPatrolSection } from './CeoControlledPatrolPanel.jsx';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const emptyCard = () => ({ title: '', projectName: '', groupName: '', responsibleAgentId: null, description: '', metrics: [] });
 const HANDOFF_HISTORY_BATCH_SIZE = 50;
 const WORKSPACE_READ_SLOW_MS = 5000;
 const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
 const CARD_DETAIL_READ_TIMEOUT_MS = 15_000;
-const WORKSPACE_READ_TIMEOUT_MS = 15_000;
 const workbenchDateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -241,26 +241,6 @@ function readCardDetail(read, apply) {
     finished = true;
     clearTimeout(deadline);
   };
-}
-
-async function readWithDeadline(read, controller) {
-  const { signal } = controller;
-  const timer = setTimeout(() => controller.abort(new DOMException('读取超过 15 秒', 'TimeoutError')), WORKSPACE_READ_TIMEOUT_MS);
-  let abort;
-  try {
-    const interrupted = new Promise((_, reject) => {
-      abort = () => reject(signal.reason);
-      if (signal.aborted) abort();
-      else signal.addEventListener('abort', abort, { once: true });
-    });
-    return await Promise.race([
-      interrupted,
-      Promise.resolve().then(() => { signal.throwIfAborted(); return read(signal); }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', abort);
-  }
 }
 
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
@@ -621,7 +601,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       let status = 'loaded';
       try {
         if (!next.projectPilotCapability && typeof adapter.getArchiveLocation === 'function') {
-          bindingId = (await readWithDeadline(() => adapter.getArchiveLocation(), new AbortController()))?.bindingId ?? null;
+          bindingId = (await readWithDeadline(() => adapter.getArchiveLocation()))?.bindingId ?? null;
         }
       } catch (reason) {
         status = reason?.name === 'TimeoutError' ? 'timeout' : 'failed';

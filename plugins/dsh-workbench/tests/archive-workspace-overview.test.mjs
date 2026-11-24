@@ -113,19 +113,67 @@ describe('archive workspace overview and safe preview', () => {
       const page = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
       page.setDefaultTimeout(4000);
       await page.route('**/*', route => route.abort());
+      let holdRead = 'getArchiveLocation';
+      let releaseRead;
       await page.exposeFunction('archiveFixture', (method, args) => {
+        if (method === holdRead) {
+          holdRead = null;
+          return new Promise((resolve) => { releaseRead = resolve; });
+        }
         if (method === 'syncArchiveCards') { syncs++; return {}; }
         if (!['getArchiveLocation', 'getArchiveOverview', 'listArchiveEntries', 'listCardArchiveLinks',
           'previewArchiveEntry', 'bindArchiveLocation'].includes(method)) throw Error('Unexpected fixture operation');
         return adapter[method](...args);
       });
       await page.setContent('<html lang="zh"><main id="root"></main></html>');
+      await page.clock.install({ time: new Date('2026-11-24T02:00:00Z') });
       await page.addScriptTag({ content: outputFiles[0].text });
       const entries = page.getByRole('region', { name: '档案条目' });
       const entryFolder = entries.getByRole('button', { name: /00-入口/ });
       const recheck = page.getByRole('button', { name: '重新检查档案位置' });
       const retry = page.getByRole('button', { name: '重新读取档案' });
       const sync = page.getByRole('button', { name: '刷新档案并匹配总览卡片' });
+      const loading = page.locator('.archive-loading');
+      const alert = page.getByRole('alert');
+      const heading = page.getByRole('heading', { name: '协作档案', exact: true });
+      await loading.getByText('正在检查档案位置…', { exact: true }).waitFor();
+      await page.clock.runFor(5000);
+      await loading.getByText('本机读取耗时较长', { exact: false }).waitFor();
+      await page.clock.runFor(10_000);
+      await alert.getByText('读取档案位置超时。可在此处重试。').waitFor();
+      expect(await page.getByRole('button', { name: '绑定此档案位置' }).count()).toBe(0);
+      await retry.press('Enter');
+      await entryFolder.waitFor();
+      expect(await heading.and(page.locator(':focus')).count()).toBe(1);
+      releaseRead({ root: null, bindingId: null, sections: [] });
+      await page.clock.runFor(100);
+      expect(await entryFolder.count()).toBe(1);
+
+      holdRead = 'listArchiveEntries';
+      await entryFolder.press('Enter');
+      await loading.getByText('正在读取目录…', { exact: true }).waitFor();
+      await page.clock.runFor(15_000);
+      await alert.getByText('读取档案目录超时。可在此处重试。').waitFor();
+      expect(await entries.getByText('此处没有可显示的条目。').count()).toBe(0);
+      await retry.press('Enter');
+      await entries.getByRole('button', { name: /README\.md/ }).waitFor();
+      releaseRead([]);
+      await page.clock.runFor(100);
+      expect(await entries.getByRole('button', { name: /README\.md/ }).count()).toBe(1);
+
+      await page.getByRole('button', { name: '档案根目录', exact: true }).press('Enter');
+      await entryFolder.waitFor();
+      holdRead = 'listArchiveEntries';
+      await entryFolder.press('Enter');
+      await loading.getByText('正在读取目录…', { exact: true }).waitFor();
+      await page.getByRole('navigation', { name: '档案快捷视图和目录' }).getByRole('button', { name: '入口', exact: true }).press('Enter');
+      await loading.waitFor({ state: 'hidden' });
+      await entries.getByRole('button', { name: /README\.md/ }).waitFor();
+      releaseRead([]);
+      await page.clock.runFor(100);
+      expect(await entries.getByRole('button', { name: /README\.md/ }).count()).toBe(1);
+
+      await page.getByRole('button', { name: '档案根目录', exact: true }).press('Enter');
       await entryFolder.waitFor();
       await move(original, moved);
       await entryFolder.click();
