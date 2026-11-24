@@ -236,10 +236,10 @@ function keepTaskKeyboardFocusVisible({ target, currentTarget: panel }) {
   });
 }
 
-function revealTaskControl(target, panel, block) {
-  if (!target) return;
-  target.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
-  clearStickyTaskHeader(target, panel);
+function revealTaskControl(target, panel, block, anchor = target) {
+  if (!target || !anchor) return;
+  anchor.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
+  clearStickyTaskHeader(anchor, panel);
   target.focus({ preventScroll: true });
 }
 
@@ -3105,6 +3105,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const historyLabel = selectedCard ? '同卡交办记录' : '普通问答记录';
   const CardContext = todoTaskHeading ? 'details' : 'div';
   const focusPlanControl = useCallback((field) => revealTaskControl(field, detailRef.current, 'nearest'), []);
+  const focusReviewControl = useCallback((target, region) => revealTaskControl(target, detailRef.current, 'start', region), []);
   const focusTaskOverview = () => {
     detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
     cardDetailHeadingRef.current?.focus({ preventScroll: true });
@@ -3843,6 +3844,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 busy={busy} onRefresh={() => refreshHandoff(item.id)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
               {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
+                onFocusReview={focusReviewControl}
                 onBackToTask={hasFirstActions && selectedTaskReviewAction
                   ? () => {
                     detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });

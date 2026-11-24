@@ -1284,6 +1284,7 @@ export function HandoffReviewPanel({
   onDecide,
   onCheckDecision,
   onBackToTask,
+  onFocusReview = target => target?.focus(),
   onDraftDirtyChange = () => {}
 }) {
   const [risk, setRisk] = useState("ordinary");
@@ -1391,14 +1392,14 @@ export function HandoffReviewPanel({
     }
   };
   const submissionBlocked = busy || Boolean(submissionPhase) || Boolean(pendingSubmission);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (submissionPhase || !submissionOrigin.current) return;
     const origin = submissionOrigin.current;
     submissionOrigin.current = null;
     if (document.activeElement === origin || document.activeElement === document.body) {
-      (checkSubmissionButton.current ?? reviewRegion.current)?.focus();
+      onFocusReview(checkSubmissionButton.current ?? reviewRegion.current, reviewRegion.current);
     }
-  }, [submissionPhase]);
+  }, [submissionPhase, submissionMessage, onFocusReview]);
   const clearDecisionDraft = () => {
     setDecisionReason("");
     updateDraftDirty("decision", false);
@@ -1423,14 +1424,14 @@ export function HandoffReviewPanel({
     } finally { setDecisionPhase(null); }
   };
   const decisionBlocked = submissionBlocked || Boolean(decisionPhase) || Boolean(pendingDecision);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const origin = decisionOrigin.current;
     if (!origin || decisionPhase) return;
     decisionOrigin.current = null;
     if (document.activeElement === origin || document.activeElement === document.body) {
-      (checkDecisionButton.current ?? reviewRegion.current)?.focus();
+      onFocusReview(checkDecisionButton.current ?? reviewRegion.current, reviewRegion.current);
     }
-  }, [decisionPhase]);
+  }, [decisionPhase, onFocusReview]);
   useEffect(() => () => onDraftDirtyChange(false), [handoff.id]);
   return <section ref={reviewRegion} id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="结果复核与用户决策">
   <div className="review-request-heading">
@@ -1441,11 +1442,11 @@ export function HandoffReviewPanel({
   {pendingSubmission && <div className="button-row">
     <button ref={checkSubmissionButton} className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={event => { void submitReview(event, pendingSubmission, true); }}>{REVIEW_SUBMISSIONS[pendingSubmission.kind].check}</button>
     {pendingSubmission.canRetry && <button className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={event => { void submitReview(event, pendingSubmission); }}>{REVIEW_SUBMISSIONS[pendingSubmission.kind].retry}</button>}
-    <button className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={() => {
+    <button className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={event => {
+      submissionOrigin.current = event.currentTarget;
       clearSubmission(pendingSubmission.kind);
       setPendingSubmission(null);
       setSubmissionMessage("已放弃本地草稿。此前提交可能已保存，可重新打开任务查看。");
-      reviewRegion.current?.focus();
     }}>停止核对并放弃草稿</button>
   </div>}
   {(decisionPhase || decisionMessage) && <p role="status">{decisionPhase === "saving" ? "正在保存验收决定…" : decisionPhase === "checking" ? "正在核对本次验收回执…" : decisionMessage}</p>}

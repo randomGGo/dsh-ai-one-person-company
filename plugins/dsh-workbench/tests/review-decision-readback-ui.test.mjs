@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
+
+const css = ['workbench.css', 'interface.css'].map(file =>
+  readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8')).join('\n');
 
 it('reconciles unconfirmed review submissions before allowing an exact retry', async () => {
   const bundle = (await build({ stdin: { contents: `
@@ -25,6 +29,8 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       getWorkspace: async () => {
         if (window.readMode === 'offline') throw Error('synthetic read unavailable');
         const state = await fixture.getWorkspace();
+        if (['sign-recorded', 'sign-direct'].includes(window.reviewMode)) state.handoffs.find(task => task.id === taskId).goal =
+          '复核内容互动记录：' + '在桌面分屏和文字放大后仍需看见回执、任务状态及原返回入口。'.repeat(8);
         if (signed) state.reviewRequests = [structuredClone(signed)];
         if (window.readMode === 'wrong-binding') state.reviewRequests = state.reviewRequests.map(record => ({
           ...record, sessionId: 'unrelated-session',
@@ -96,16 +102,19 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
   try {
     for (const mode of ['recorded', 'pending', 'changed', 'unrequested', 'stale',
       'create-recorded', 'create-pending', 'create-competing', 'create-replaced',
-      'escalate-recorded', 'escalate-pending', 'sign-recorded', 'sign-wrong-receipt', 'sign-rejected', 'sign-competing']) {
-      const width = mode === 'unrequested' || mode === 'stale' ? 800 : 1040;
-      const page = await browser.newPage({ viewport: { width, height: 720 }, serviceWorkers: 'block' });
+      'escalate-recorded', 'escalate-pending', 'sign-recorded', 'sign-wrong-receipt', 'sign-rejected', 'sign-competing', 'sign-direct']) {
+      const styled = ['sign-recorded', 'sign-direct'].includes(mode);
+      const width = styled ? 960 : mode === 'unrequested' || mode === 'stale' ? 800 : 1040;
+      const page = await browser.newPage({ viewport: { width, height: styled ? 672 : 720 },
+        deviceScaleFactor: styled ? 1.25 : 1, serviceWorkers: 'block' });
       const url = 'http://127.0.0.1/review-decision-fixture';
       page.setDefaultTimeout(3300);
       await page.route('**/*', route => route.request().url() === url ? route.fulfill({
-        body: '<!doctype html><html lang="zh"><div id="root"></div></html>',
+        body: '<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div></html>',
         contentType: 'text/html; charset=utf-8',
       }) : route.abort());
       await page.goto(url);
+      if (styled) await page.addStyleTag({ content: css });
       await page.clock.install();
       await page.evaluate(mode => {
         window.reviewMode = mode;
@@ -119,7 +128,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       if (/^(?:sign|escalate)-/.test(mode)) {
         const signing = mode.startsWith('sign-');
         await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
-        await page.getByRole('button', { name: '查看复核要求：复核内容互动记录', exact: true }).press('Enter');
+        await page.getByRole('button', { name: /^查看复核要求：复核内容互动记录/u }).press('Enter');
         await progress.getByRole('button', { name: '查看验收请求', exact: true }).press('Enter');
         const form = review.getByRole('textbox', { name: signing ? '粘贴独立签名复核凭证 JSON' : '升级原因', exact: true });
         const input = signing ? JSON.stringify({ id: await page.evaluate(() => window.requestId),
@@ -127,6 +136,33 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
           : '合成：需用户检查成果风险';
         await form.fill(input);
         const submit = review.getByRole('button', { name: signing ? '提交并由 Host 验签' : '转交用户决定', exact: true });
+        const back = review.getByRole('button', { name: '返回任务进展', exact: true });
+        const title = review.getByRole('heading', { name: '结果复核与用户决策', exact: true });
+        const assertReceiptVisible = async () => {
+          const sticky = page.locator('.todo-sticky-detail-head');
+          expect(await sticky.evaluate(el => getComputedStyle(el).position)).toBe('sticky');
+          const belowSticky = locator => locator.evaluate(el => {
+            const box = el.getBoundingClientRect();
+            const panel = el.closest('aside');
+            const head = panel.querySelector(':scope > .todo-sticky-detail-head').getBoundingClientRect();
+            const hit = el.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return box.top >= head.bottom && box.bottom <= panel.getBoundingClientRect().bottom && el.contains(hit);
+          });
+          await expect.poll(() => belowSticky(title)).toBe(true);
+          expect(await belowSticky(back)).toBe(true);
+        };
+        if (mode === 'sign-direct') {
+          await submit.evaluate(el => el.scrollIntoView({ block: 'start' }));
+          await submit.click();
+          await review.getByText('Host 已验签并记录独立复核。', { exact: true }).waitFor();
+          await assertReceiptVisible();
+          expect(await review.evaluate(el => document.activeElement === el)).toBe(true);
+          await back.press('Enter');
+          const receipt = progress.getByRole('button', { name: '查看验收回执', exact: true });
+          expect(await receipt.evaluate(el => document.activeElement === el)).toBe(true);
+          await page.close();
+          continue;
+        }
         await submit.press('Enter');
         const check = review.getByRole('button', { name: signing ? '核对本次验签回执' : '核对本次转交回执', exact: true });
         const retry = review.getByRole('button', { name: signing ? '按原凭证重试' : '按原转交内容重试', exact: true });
@@ -140,15 +176,19 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         }
         if (mode !== 'sign-wrong-receipt') {
           await page.waitForFunction(sign => sign ? window.releaseSignature : window.releaseCreate, signing);
+          if (mode === 'sign-competing') await back.focus();
           await page.clock.fastForward(15_100);
         }
         await check.waitFor();
         expect(await form.inputValue()).toBe(input);
         expect(await form.isDisabled()).toBe(true);
-        expect(await check.evaluate(el => document.activeElement === el)).toBe(true);
+        const expectedFocus = mode === 'sign-competing' ? back : check;
+        expect(await expectedFocus.evaluate(el => document.activeElement === el)).toBe(true);
+        if (styled) await assertReceiptVisible();
         expect(await retry.count()).toBe(0);
         if (mode === 'sign-competing') await page.evaluate(() => window.escalateElsewhere());
-        await check.press('Enter');
+        if (styled) await check.click();
+        else await check.press('Enter');
         const savedMessage = signing ? 'Host 已验签并记录独立复核。' : '已转交用户决定。';
         if (mode === 'escalate-pending' || mode === 'sign-wrong-receipt') {
           await review.getByText(/本次操作尚未记录/).waitFor();
@@ -164,6 +204,13 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         } else {
           await review.getByText(savedMessage, { exact: true }).waitFor();
           expect(await page.evaluate(sign => sign ? window.signatures.length : window.creates.length, signing)).toBe(1);
+        }
+        if (styled) {
+          await assertReceiptVisible();
+          expect(await review.evaluate(el => document.activeElement === el)).toBe(true);
+          await back.press('Enter');
+          const receipt = progress.getByRole('button', { name: '查看验收回执', exact: true });
+          expect(await receipt.evaluate(el => document.activeElement === el)).toBe(true);
         }
         await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
         await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
