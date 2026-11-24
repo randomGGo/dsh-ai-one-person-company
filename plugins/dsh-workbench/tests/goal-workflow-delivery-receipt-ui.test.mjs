@@ -785,6 +785,12 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await compactPage.close();
 
     const page = await openTask();
+    const workflowPanel = page.getByRole('region', { name: '目标工作流', exact: true });
+    await workflowPanel.getByText('状态：步骤复核已完成 · 1 个步骤待终验', { exact: true }).waitFor();
+    const pendingStep = workflowPanel.getByRole('button', { name: '前往待终验步骤', exact: true });
+    await pendingStep.press('Enter');
+    await workflowPanel.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
+    expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
     const progress = page.getByRole('region', { name: '当前任务进展' });
     expect(await progress.getByRole('status').innerText()).toBe('待用户终验 · 下一步由 你 处理');
     expect(await progress.innerText()).toContain('打开交付详情核对并确认');
@@ -853,6 +859,8 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor({ timeout: 4000 });
     await delivery.getByRole('button', { name: '查看终验回执', exact: true }).press('Enter');
     await page.locator('#workflow-delivery-acceptance-fixture-step:focus').waitFor();
+    await workflowPanel.getByText('状态：已全部终验', { exact: true }).waitFor();
+    expect(await pendingStep.count()).toBe(0);
     const confirmation = '2026-11-20T00:01:00.000Z';
     const stamp = delivery.locator(`time[datetime="${confirmation}"]`);
     expect(await stamp.getAttribute('title')).toBe(confirmation);
@@ -893,7 +901,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await unboundDiagnostics.getByText('各步骤的验收与返工轮次').count()).toBe(0);
     await unboundDiagnostics.getByRole('button', { name: '重读归属' }).click();
     await unboundDiagnostics.getByText('各步骤的验收与返工轮次', { exact: true }).waitFor();
-    await unboundWorkflow.getByRole('region', { name: '目标工作流' }).getByText('状态：已完成', { exact: true }).waitFor();
+    await unboundWorkflow.getByRole('region', { name: '目标工作流' }).getByText('状态：步骤复核已完成 · 1 个步骤待终验', { exact: true }).waitFor();
     expect(await unboundWorkflow.evaluate(() => window.fixture.reads)).toBe(2);
     await unboundDiagnostics.getByRole('button', { name: '重读归属' }).click();
     await unboundDiagnostics.getByText('各步骤的验收与返工轮次', { exact: true }).waitFor();
@@ -925,7 +933,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         await recheck.click();
       }
       if (scenario === 'archive-unsent') {
-        await flow.getByText('状态：已完成', { exact: true }).waitFor();
+        await flow.getByText('状态：步骤复核已完成 · 1 个步骤待终验', { exact: true }).waitFor();
         await recheck.waitFor({ state: 'hidden' });
         expect(await recovery.evaluate(() => window.fixture.archives.length)).toBe(1);
         await flow.getByText('归档工作流', { exact: true }).click();
@@ -1204,6 +1212,12 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await firstDecision.getByRole('button', { name: /^查看待终验任务：/ }).click();
     await multiple.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
     expect(await multiple.locator('#workflow-delivery-acceptance-other-step[open]').count()).toBe(0);
+    const multipleFlow = multiple.getByRole('region', { name: '目标工作流', exact: true });
+    await multipleFlow.getByText('状态：步骤复核已完成 · 2 个步骤待终验', { exact: true }).waitFor();
+    const pendingSteps = multipleFlow.getByText('选择待终验步骤', { exact: true });
+    await pendingSteps.press('Enter');
+    await pendingSteps.locator('..').getByRole('button', { name: '核对另一份成果', exact: true }).press('Enter');
+    await otherAcceptance.locator('summary:focus').waitFor();
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step').getByLabel('交付小结（可选）').inputValue()).toBe('');
     expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 3, writes: 0 });
     await multiple.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
@@ -1241,6 +1255,17 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       const reviewer = panel.getByLabel('独立复核人');
       await reviewer.selectOption('fixture-reviewer');
       if (scenario === 'review-direct') {
+        await applyWorkspaceStyles(current);
+        await current.setViewportSize({ width: 2100, height: 960 });
+        const geometry = await reviewer.evaluate(select => {
+          const action = select.closest('.button-row').querySelector('button');
+          const field = select.getBoundingClientRect();
+          const button = action.getBoundingClientRect();
+          return { gap: button.left - field.right, bottomDifference: Math.abs(button.bottom - field.bottom) };
+        });
+        expect(geometry.gap).toBeGreaterThanOrEqual(0);
+        expect(geometry.gap).toBeLessThanOrEqual(12);
+        expect(geometry.bottomDifference).toBeLessThanOrEqual(10);
         await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
         await row.press('Enter');
         await reviewer.waitFor();

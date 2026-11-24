@@ -9,7 +9,7 @@ import { focusDeliveryAcceptance, WorkflowCheckScenario, WorkflowDeliveryDetail,
 import { WorkflowRunReproductionDraft, workflowRunReproductionFromDraft } from './WorkflowRunReproduction.jsx';
 import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
-import { pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { openWorkflowSourceHandoff } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
@@ -503,7 +503,11 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const archiveUnconfirmed = archiveRecovery?.handoffId === handoff.id && workflow?.status === 'complete';
   const archiveProgress = actionActivity?.scope === scope && actionActivity.kind === 'archive' && !actionActivity.finished;
   const canAcceptDelivery = !archiveUnconfirmed && workflow?.status !== 'archived' && typeof adapter.recordGoalWorkflowDeliveryAcceptance === 'function';
-  const unconfirmedDeliveries = workflow?.status === 'complete' ? pendingWorkflowDeliveryAcceptances(workflow) : [];
+  const unconfirmedDeliveries = pendingWorkflowDeliveryAcceptances(workflow);
+  const completedDelivery = workflow?.status === 'complete' ? completedWorkflowDeliverySummary(workflow) : null;
+  const completedStatus = completedDelivery && completedDelivery.acceptedSteps === completedDelivery.totalSteps
+    ? '已全部终验' : '步骤复核已完成';
+  const pendingCount = unconfirmedDeliveries.length;
   return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流"
     onFocus={(event) => {
       if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
@@ -608,9 +612,22 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         <p>保存计划会记录文件路径。手工派发有必交文件的步骤时，需另行授权文件工具。为执行者新建「工作区内修改」会话，为独立复核者新建同工作区的「仅可查看」会话。</p>
       </details>
     </> : workflow.status === 'child' || workflow.parentHandoffId ? <p className="execution-isolation-note">这是工作流子任务，不能再创建嵌套工作流。{workflow.parentHandoffId ? ` 所属父任务：${workflow.parentHandoffId}` : ''}</p> : <>
-      <p data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>
-        状态：{statusText(workflow.status)}{workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}
-      </p>
+      <div className="workflow-status-summary">
+        <p aria-live="polite" data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>
+          状态：{archiveUnconfirmed ? '归档结果待核对' : workflow.status === 'complete' ? completedStatus : statusText(workflow.status)}
+          {!archiveUnconfirmed && pendingCount > 0 && ` · ${pendingCount} 个步骤待终验`}
+          {workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}
+        </p>
+        {canAcceptDelivery && pendingCount === 1 && <button className="button" type="button" disabled={busy}
+          onClick={() => openDeliveryAcceptance(unconfirmedDeliveries[0].stepId)}>前往待终验步骤</button>}
+        {canAcceptDelivery && pendingCount > 1 && <details>
+          <summary>选择待终验步骤</summary>
+          <ul>{unconfirmedDeliveries.map(({ stepId, stepTitle }) => <li key={stepId}>
+            <button className="button" type="button" disabled={busy}
+              onClick={() => openDeliveryAcceptance(stepId)}>{stepTitle}</button>
+          </li>)}</ul>
+        </details>}
+      </div>
       {workflow.status === 'active' && handoff.execution?.status === 'completed' && <p className="execution-isolation-note">当前 CEO / 协调回合已结束，目标工作流仍在进行；子任务必须逐项完成并手动创建结果收集任务，不会因回合结束而自动标记目标完成。</p>}
       <ol className="workflow-steps" role="list">{workflow.steps.map((step, index) => {
         const child = handoffs.find((item) => item.id === step.childHandoffId);
