@@ -27,7 +27,7 @@ export const skillInput = () => z.strictObject({ name: z.string().trim().min(1).
   }).optional() });
 export const updateSkillInput = () => z.strictObject({ id: id(), ...skillInput().shape });
 export const agentInput = () => z.strictObject({ requestId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/).optional(), name: z.string().trim().min(1).max(80), description: z.string().max(600).optional(), projectName: z.string().max(120).nullable().optional(), managerId: id().nullable().optional(), ...agentOrganizationFields(), ...agentProfileFields() });
-export const updateAgentInput = () => z.strictObject({ id: id(), name: z.string().trim().min(1).max(80), description: z.string().max(600), projectName: z.string().max(120).nullable().optional(), managerId: id().nullable().optional(), ...agentOrganizationFields(), ...agentProfileFields() });
+export const updateAgentInput = () => z.strictObject({ id: id(), name: z.string().trim().min(1).max(80), description: z.string().max(600), projectName: z.string().max(120).nullable().optional(), managerId: id().nullable().optional(), expectedEditRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(), ...agentOrganizationFields(), ...agentProfileFields() });
 const cardBaselineInput = () => z.strictObject({
   title: z.string().min(1).max(120), projectName: z.string().max(120).nullable(), groupName: z.string().max(80).nullable(),
   responsibleAgentId: id().nullable(), description: z.string().max(4000), updatedAt: z.string().min(1).max(100),

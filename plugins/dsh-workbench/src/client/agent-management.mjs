@@ -2,6 +2,30 @@ import { agentBranchIds } from './workspace-navigation.mjs';
 import { DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
 import { normalizeAgentProfile } from '../shared/agent-profile.mjs';
 
+export function agentManagementDraftFromProfile(agent) {
+  return {
+    id: agent.id, name: agent.name, description: displayAgentDescription(agent), managerId: agent.managerId ?? null,
+    projectName: agent.projectName ?? null, positionId: agent.positionId ?? null, skillIds: agent.skillIds ?? [],
+    deliverables: agent.deliverables ?? '', color: agent.color ?? null, cardIds: agent.cardIds ?? [],
+    archiveGrants: agent.archiveGrants ?? [], instructions: agent.instructions ?? '',
+  };
+}
+
+export function rebaseAgentManagementDraft(baseline, draft, current, keepConflicts = false) {
+  const next = { ...current };
+  const conflicts = [];
+  for (const [field, value] of Object.entries(draft)) {
+    if (field === 'id') continue;
+    const original = JSON.stringify(baseline[field]);
+    const mine = JSON.stringify(value);
+    const theirs = JSON.stringify(current[field]);
+    if (mine === original || mine === theirs) continue;
+    if (theirs === original || keepConflicts) next[field] = value;
+    if (theirs !== original) conflicts.push(field);
+  }
+  return { draft: next, conflicts };
+}
+
 export function agentEditMatchesConfiguration(input, agent) {
   if (!agent || input.id !== agent.id || agent.status !== 'enabled') return false;
   const comparable = (value) => {

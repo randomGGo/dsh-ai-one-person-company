@@ -445,7 +445,7 @@ export class OrgConfigService {
    * Node 的 SQLite 调用是同步的，事务块内不会与另一个 async 调用交错，
    * 因此第二个提交必然看到第一个的结果 —— 这正是"对当前关系重新校验"。
    */
-  async updateAgent(input: UpdateAgentInput, afterSave?: (agent: AgentConfig) => void): Promise<AgentConfig> {
+  async updateAgent(input: UpdateAgentInput, afterSave?: (agent: AgentConfig) => void, beforeSave?: (agent: AgentConfig) => void): Promise<AgentConfig> {
     this.writeGuard();
     const id = requireText(input?.id, ORG_LIMITS.maxIdLength, 'id');
     this.getAgent(id);
@@ -454,6 +454,7 @@ export class OrgConfigService {
     const at = nowIso();
 
     this.tx(() => {
+      if (beforeSave) beforeSave(this.getAgent(id));
       // 关键：事务内基于**当前**关系重新校验，而不是复用事务外的判断
       this.assertManagerEdgeValid(id, prepared.managerId);
 

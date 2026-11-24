@@ -1740,7 +1740,7 @@ export class WorkbenchStore {
   }
   listAgents(agents = this.org.listAgents()) {
     const enabled = agents.filter((agent) => agent.status === 'enabled');
-    if (enabled.length < 2) return enabled.map((agent) => this.agentProfile(agent));
+    if (enabled.length < 2) return enabled.map((agent) => this.agentProfile(agent, { forEditing: true }));
 
     const scope = JSON.stringify(enabled.map(({ id }) => id));
     const profileRows = this.db.prepare(`SELECT agent_id,config_json,instructions_relative_path FROM workbench_agent_profiles
@@ -1751,7 +1751,7 @@ export class WorkbenchStore {
       AND responsible_agent_id IN (SELECT value FROM json_each(?)) ORDER BY id`).all(scope)) {
       cardIds.get(row.responsible_agent_id).push(row.id);
     }
-    return enabled.map((agent) => this.agentProfile(agent, { row: profiles.get(agent.id) ?? null, cardIds: cardIds.get(agent.id) }));
+    return enabled.map((agent) => this.agentProfile(agent, { row: profiles.get(agent.id) ?? null, cardIds: cardIds.get(agent.id), forEditing: true }));
   }
 
   getWorkspaceOrganization(includeCatalog) {
@@ -1818,6 +1818,7 @@ export class WorkbenchStore {
   agentProfile(agent, {
     row = this.db.prepare('SELECT config_json,instructions_relative_path FROM workbench_agent_profiles WHERE agent_id=?').get(agent.id),
     cardIds,
+    forEditing = false,
   } = {}) {
     const profile = row ? JSON.parse(row.config_json) : normalizeAgentProfile(agent);
     const instructionsPath = row?.instructions_relative_path ?? agentInstructionsRelativePath(agent.id);
@@ -1841,7 +1842,15 @@ export class WorkbenchStore {
     }
     const assignedCardIds = cardIds ?? this.db.prepare('SELECT id FROM workbench_cards WHERE responsible_agent_id=? AND deleted_at IS NULL ORDER BY id')
       .all(agent.id).map((item) => item.id);
-    return { ...profile, ...agent, cardIds: assignedCardIds, instructionsPath };
+    const result = { ...profile, ...agent, cardIds: assignedCardIds, instructionsPath };
+    if (forEditing) {
+      result.editRevision = createHash('sha256').update(JSON.stringify([
+        result.id, result.status, result.updatedAt, result.instructionsPath, result.name, result.description, result.roleLabel,
+        result.managerId, result.projectName, result.positionId, result.skillIds, result.deliverables, result.color,
+        result.cardIds, result.archiveGrants, result.instructions,
+      ])).digest('hex');
+    }
+    return result;
   }
 
   listAgentProfileVersions(agentId) {
@@ -2040,15 +2049,19 @@ export class WorkbenchStore {
 
   updateAgent(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['id', 'name', 'description', 'managerId', 'projectName', 'positionId', 'skillIds', 'deliverables', 'color', 'cardIds', 'archiveGrants', 'instructions'].includes(key))) {
+      || Object.keys(input).some((key) => !['id', 'name', 'description', 'managerId', 'projectName', 'positionId', 'skillIds', 'deliverables', 'color', 'cardIds', 'archiveGrants', 'instructions', 'expectedEditRevision'].includes(key))) {
       throw new Error('invalid-agent-update-input');
     }
+    const expected = input.expectedEditRevision;
+    if (expected !== undefined && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected))) throw new Error('invalid-agent-update-input');
     const id = requiredText(input.id, 'agent-id', 80);
     const existing = this.org.getAgent(id);
-    const existingProfile = this.agentProfile(existing);
+    const existingProfile = this.agentProfile(existing, { forEditing: true });
+    if (expected !== undefined && (existing.status !== 'enabled' || existingProfile.editRevision !== expected)) throw new Error('agent-edit-conflict');
     const profile = normalizeAgentProfile(input, existingProfile);
     profile.managerId = this.companyAgentManagerId(id, profile.managerId);
     const generatedFiles = [];
+    let saved;
     return this.org.updateAgent({
       id,
       name: profile.name,
@@ -2058,8 +2071,13 @@ export class WorkbenchStore {
       skillIds: Object.hasOwn(input, 'skillIds') ? input.skillIds : existing.skillIds,
       managerId: profile.managerId,
       roleLabel: existing.roleLabel,
-    }, (agent) => this.saveAgentProfile(agent, profile, generatedFiles, { recordVersion: true })).then(
-      (agent) => this.agentProfile(agent),
+    }, (agent) => {
+      this.saveAgentProfile(agent, profile, generatedFiles, { recordVersion: true });
+      saved = this.agentProfile(agent, { forEditing: true });
+    }, (current) => {
+      if (this.agentProfile(current, { forEditing: true }).editRevision !== existingProfile.editRevision) throw new Error('agent-edit-conflict');
+    }).then(
+      () => saved,
       (error) => {
         for (const file of generatedFiles) fs.rmSync(file, { force: true });
         throw error;

@@ -198,4 +198,43 @@ describe('Agent profile normalization and persistence', () => {
       })).rejects.toThrow('agent-archive-grant-binding-stale');
     } finally { store.close(); }
   });
+
+  it('rejects a stale edit inside the transaction before changing permissions or saving a version', async () => {
+    const { store, stateDir } = createStore();
+    try {
+      store.db.exec("CREATE TABLE archive_workspace_location (id INTEGER PRIMARY KEY, binding_id TEXT NOT NULL); INSERT INTO archive_workspace_location VALUES (1,'fixture-binding')");
+      const archiveGrants = [{ path: 'fixture-docs', archiveBindingId: 'fixture-binding', operations: ['read'] }];
+      const agent = await store.createAgent({ name: 'Fixture Agent', archiveGrants });
+      const { editRevision } = store.listAgents().find((item) => item.id === agent.id);
+      const outgoing = { id: agent.id, expectedEditRevision: editRevision };
+
+      const [revocation, staleEdit] = await Promise.allSettled([
+        store.updateAgent({ ...outgoing, archiveGrants: [] }),
+        store.updateAgent({ ...outgoing, name: 'Stale draft', archiveGrants }),
+      ]);
+
+      expect(revocation.status).toBe('fulfilled');
+      expect(staleEdit).toMatchObject({ status: 'rejected', reason: { message: 'agent-edit-conflict' } });
+      expect(editRevision).toMatch(/^[a-f0-9]{64}$/);
+      expect(revocation.value.editRevision).not.toBe(editRevision);
+      expect(store.listAgents().find((item) => item.id === agent.id)).toMatchObject({
+        name: agent.name, archiveGrants: [], editRevision: revocation.value.editRevision,
+      });
+      expect(store.listAgentProfileVersions(agent.id).map((version) => version.versionNumber)).toEqual([2, 1]);
+      expect(fs.readdirSync(path.join(stateDir, 'agent-profiles', agent.id))).toHaveLength(2);
+    } finally { store.close(); }
+  });
+
+  it('blocks an in-flight guarded edit when the Agent is disabled before its transaction', async () => {
+    const { store } = createStore();
+    try {
+      const agent = await store.createAgent({ name: 'Fixture Agent' });
+      const { editRevision } = store.listAgents().find((item) => item.id === agent.id);
+      const pending = store.updateAgent({ id: agent.id, name: 'Stale name', expectedEditRevision: editRevision });
+      store.org.setAgentStatus(agent.id, 'disabled');
+      await expect(pending).rejects.toThrow('agent-edit-conflict');
+      expect(store.org.getAgent(agent.id)).toMatchObject({ name: agent.name, status: 'disabled' });
+      expect(store.listAgentProfileVersions(agent.id)).toHaveLength(1);
+    } finally { store.close(); }
+  });
 });

@@ -14,10 +14,19 @@ const source = [
   "const adapter = createFixtureAdapter();",
   "const read = adapter.getWorkspace;",
   "const save = adapter.updateAgent;",
+  "let revision = 'a'.repeat(64);",
+  "let grants = [{ path: 'fixture-docs', archiveBindingId: 'fixture-binding', operations: ['read'] }];",
+  "window.saveOtherWindow = (path) => { revision = 'b'.repeat(64); grants = path ? [{ ...grants[0], path }] : []; };",
   "let previous;",
   "window.editWrites = [];",
   "adapter.getWorkspace = async () => {",
   "  if (window.agentRead === 'offline') throw new Error('fixture read unavailable');",
+  "  if (window.testConflict) {",
+  "    const result = await read();",
+  "    const agent = result.agents.find(item => item.id === 'fixture-agent-2');",
+  "    Object.assign(agent, { editRevision: revision, archiveGrants: structuredClone(grants) });",
+  "    return result;",
+  "  }",
   "  if (window.agentRead === 'before') return previous;",
   "  if (window.agentRead === 'permission-mismatch') {",
   "    const result = await read();",
@@ -28,6 +37,13 @@ const source = [
   "  return read();",
   "};",
   "adapter.updateAgent = async input => {",
+  "  if (window.testConflict) {",
+  "    window.editWrites.push(input);",
+  "    if (input.expectedEditRevision !== revision) throw new Error('agent-edit-conflict');",
+  "    const result = await save(input);",
+  "    grants = structuredClone(input.archiveGrants); revision = 'c'.repeat(64);",
+  "    return { ...result, archiveGrants: grants, editRevision: revision };",
+  "  }",
   "  window.editWrites.push(input.id);",
   "  previous = await read();",
   "  const result = await save(input);",
@@ -36,7 +52,7 @@ const source = [
   "createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);",
 ].join('\n');
 
-it('keeps an Agent draft until the current configuration confirms a delayed edit', async () => {
+async function withAgentEditor(options, test) {
   const bundle = (await build({ stdin: { contents: source, resolveDir: fileURLToPath(client), loader: 'jsx' },
     bundle: true, write: false, format: 'iife', platform: 'browser', loader: { '.css': 'empty' },
     define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
@@ -47,17 +63,23 @@ it('keeps an Agent draft until the current configuration confirms a delayed edit
     const page = await browser.newPage({ viewport: { width: 1000, height: 640 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(2500);
     await page.route('**/*', route => route.abort());
-    await page.clock.install();
+    if (options.clock) await page.clock.install();
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content: styles });
+    if (options.conflict) await page.evaluate(() => { window.testConflict = true; });
     await page.addScriptTag({ content: bundle });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).press('Enter');
     const edit = page.getByRole('button', { name: '编辑成员：资料整理员' });
     await edit.press('Enter');
     const form = page.locator('.agent-management-editor');
     const name = form.getByRole('textbox', { name: '名称', exact: true });
-    await name.fill('资料整理员 合成更新');
     const submit = form.getByRole('button', { name: '保存', exact: true });
+    await test({ page, form, name, submit });
+  } finally { await browser.close(); }
+}
+
+it('keeps an Agent draft until the current configuration confirms a delayed edit', () => withAgentEditor({ clock: true }, async ({ page, form, name, submit }) => {
+    await name.fill('资料整理员 合成更新');
     await submit.press('Enter');
     await page.waitForFunction(() => typeof window.finishEditReply === 'function');
     await page.clock.fastForward(15_100);
@@ -94,5 +116,54 @@ it('keeps an Agent draft until the current configuration confirms a delayed edit
     await page.evaluate(() => window.finishEditReply());
     expect(await form.count()).toBe(0);
     expect(await page.evaluate(() => window.editWrites.length)).toBe(1);
-  } finally { await browser.close(); }
-}, 20_000);
+}), 20_000);
+
+it.each([
+  ['retains the other window’s revocation', null, null, null],
+  ['accepts the current value for an overlapping field', '采用当前字段值', 'other-window', 'other-window'],
+  ['restores an explicitly selected draft value', '保留我的字段值', 'other-window', 'my-draft'],
+])('%s while keeping an independent edit in the Agent draft', (_scenario, resolution, freshPath, expectedPath) => withAgentEditor({ conflict: true }, async ({ page, form, name, submit }) => {
+  const permission = form.locator('.agent-permission-disclosure');
+  await permission.locator('summary').press('Enter');
+  const path = permission.getByPlaceholder('例如：02-项目档案/项目名');
+  expect(await path.inputValue()).toBe('fixture-docs');
+  await name.fill('资料整理员 草稿');
+  if (resolution) await path.fill('my-draft');
+  await page.evaluate(path => window.saveOtherWindow(path), freshPath);
+  await submit.press('Enter');
+
+  const readCurrent = form.getByRole('button', { name: '读取当前配置', exact: true });
+  await readCurrent.waitFor();
+  const feedbackWidth = await form.locator('.agent-edit-save-feedback').evaluate(el => el.getBoundingClientRect().width);
+  const actionsWidth = await form.locator('.agent-desktop-draft-actions').evaluate(el => el.getBoundingClientRect().width);
+  expect(feedbackWidth).toBeCloseTo(actionsWidth, 0);
+  await expect.poll(() => readCurrent.evaluate(el => el === document.activeElement)).toBe(true);
+  expect(await submit.isDisabled()).toBe(true);
+  expect(await name.inputValue()).toBe('资料整理员 草稿');
+  expect(await path.inputValue()).toBe(resolution ? 'my-draft' : 'fixture-docs');
+
+  if (!resolution) {
+    await page.evaluate(() => { window.agentRead = 'offline'; });
+    await readCurrent.press('Enter');
+    await form.getByText('暂时无法读取可编辑的当前配置。草稿已保留，可以重试。', { exact: true }).waitFor();
+    await page.evaluate(() => { window.agentRead = undefined; });
+  }
+  await readCurrent.press('Enter');
+  if (resolution) {
+    await form.getByText(/以下字段被双方修改：档案目录权限/).waitFor();
+    await form.getByRole('button', { name: resolution, exact: true }).press('Enter');
+  }
+  await expect.poll(() => name.evaluate(el => el === document.activeElement)).toBe(true);
+  expect(await name.inputValue()).toBe('资料整理员 草稿');
+  if (expectedPath) expect(await path.inputValue()).toBe(expectedPath);
+  else expect(await path.count()).toBe(0);
+  expect(await page.evaluate(() => window.editWrites.length)).toBe(1);
+
+  await submit.press('Enter');
+  const updated = page.getByRole('button', { name: '编辑成员：资料整理员 草稿' });
+  await updated.waitFor();
+  expect(await page.evaluate(() => window.editWrites.map(({ expectedEditRevision, archiveGrants }) => [expectedEditRevision, archiveGrants.map(grant => grant.path)]))).toEqual([
+    ['a'.repeat(64), [resolution ? 'my-draft' : 'fixture-docs']],
+    ['b'.repeat(64), expectedPath ? [expectedPath] : []],
+  ]);
+}), 20_000);

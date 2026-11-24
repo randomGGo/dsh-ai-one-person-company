@@ -22,7 +22,7 @@ import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
 import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
-import { agentEditMatchesConfiguration, agentManagementDraftDirty } from './agent-management.mjs';
+import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
 import { canInspectTaskContinuation, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
@@ -38,7 +38,7 @@ import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
 import { ContextGovernancePanel } from './ContextGovernancePanel.jsx';
 import { updateHandoffNativeTextAuthorization } from './task-continuation.mjs';
-import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
+import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { teamWorkflowForGoal } from '../shared/team-workflows.mjs';
 import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
 import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
@@ -327,6 +327,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [editingAgentId, setEditingAgentId] = useState(null);
   const [editingAgentDraft, setEditingAgentDraft] = useState({ name: '', description: '' });
   const [agentManagementDraft, setAgentManagementDraft] = useState(null);
+  const agentEditBaseline = useRef(null);
   const [agentEditSave, setAgentEditSave] = useState(null);
   const currentAgentEditSave = agentEditSave && agentEditSave.adapter === adapter && agentEditSave.input.id === agentManagementDraft?.id ? agentEditSave : null;
   const [catalogDraftDirty, setCatalogDraftDirty] = useState(false);
@@ -1515,8 +1516,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const retryAgentSave = (mode='retry') => run(async()=>{
     const result=await agentSaveController.current.run(adapter,{mode,readWorkspace:readVisibleWorkspace});
     const agent=reconcileAgentSave(result);
-    if(result.origin==='management')setAgentManagementDraft(old=>old?.id===null?{...old,id:agent.id}:old);
-    else {setEditingAgentId(agent.id);setEditingAgentDraft(agentDraft.name.trim()?{...agentDraft}:{name:agent.name,description:agent.description??''});setAgentDraft({name:'',description:''});}
+    if (result.origin === 'management') {
+      if (agentManagementDraft?.id === null) {
+        agentEditBaseline.current = { adapter, draft: agentManagementDraftFromProfile(agent), revision: agent.editRevision };
+        setAgentManagementDraft(old=>old?.id===null?{...old,id:agent.id}:old);
+      }
+    } else {setEditingAgentId(agent.id);setEditingAgentDraft(agentDraft.name.trim()?{...agentDraft}:{name:agent.name,description:agent.description??''});setAgentDraft({name:'',description:''});}
   }, '原成员保存已确认；未重复添加。请核对现有成员后继续编辑。');
 
   const beginEditAgent = () => {
@@ -1546,8 +1551,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const otherDraft = cardDirty || metricDirty || agentEditDirty || agentDraftDirty || catalogDraftDirty || Boolean(goal.trim()) || temporaryAssignmentDirty;
     const switchingDirtyAgent = managedAgentDirty && (agentManagementDraft?.id !== (agent?.id ?? null) || (companyHierarchyEnabled && agent?.id == null));
     if (otherDraft || switchingDirtyAgent) { setError('当前有未保存草稿；保存或放弃后再切换 Agent 编辑'); return false; }
-    setAgentManagementDraft(agent
-      ? { id: agent.id, name: agent.name, description: displayAgentDescription(agent), managerId: agent.managerId ?? null, projectName: agent.projectName ?? null, positionId: agent.positionId ?? null, skillIds: Array.isArray(initial.skillIds) ? initial.skillIds : agent.skillIds ?? [], deliverables: agent.deliverables ?? '', color: agent.color ?? null, cardIds: agent.cardIds ?? [], archiveGrants: agent.archiveGrants ?? [], instructions: agent.instructions ?? '' }
+    const baseline = agent ? agentManagementDraftFromProfile(agent) : null;
+    agentEditBaseline.current = baseline ? { adapter, draft: baseline, revision: agent.editRevision } : null;
+    setAgentManagementDraft(baseline
+      ? { ...baseline, skillIds: Array.isArray(initial.skillIds) ? initial.skillIds : baseline.skillIds }
       : { id: null, name: initial.name ?? '', description: initial.description ?? '', managerId: initial.managerId ?? null, projectName: initial.projectName ?? null, positionId: initial.positionId ?? null, skillIds: initial.skillIds ?? [], deliverables: initial.deliverables ?? '', color: initial.color ?? null, cardIds: initial.cardIds ?? [], archiveGrants: initial.archiveGrants ?? [], instructions: initial.instructions ?? '' });
     setError(''); setMessage('');
     return true;
@@ -1603,27 +1610,54 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const cancelAgentManagementDraft = () => { setAgentManagementDraft(null); setAgentEditSave(null); setError(''); };
+  const cancelAgentManagementDraft = () => {
+    agentEditBaseline.current = null;
+    setAgentManagementDraft(null); setAgentEditSave(null); setError('');
+  };
 
   const finishAgentManagementEdit = (saved, cards) => {
     setWorkspace(old => ({ ...old, agents: old.agents.map(agent => agent.id === saved.id ? saved : agent), ...(Array.isArray(cards) ? { cards } : {}) }));
+    agentEditBaseline.current = null;
     setAgentEditSave(null);
     setAgentManagementDraft(null);
     setMessage('Agent 配置已更新；已有交办快照保持不变');
   };
 
-  const checkAgentManagementEdit = () => run(async () => {
+  const applyCurrentAgentEdit = (agent, current, draft) => {
+    agentEditBaseline.current = { adapter, draft: agentManagementDraftFromProfile(agent), revision: agent.editRevision };
+    setWorkspace(old => ({ ...old, agents: current.agents, ...(Array.isArray(current.cards) ? { cards: current.cards } : {}) }));
+    setAgentManagementDraft(draft);
+    setAgentEditSave(null);
+    setMessage('已载入当前配置。请核对草稿后保存。');
+  };
+
+  const checkAgentManagementEdit = (choice) => run(async () => {
     if (!currentAgentEditSave) return;
     const attempt = currentAgentEditSave;
-    setAgentEditSave({ ...attempt, status: 'checking' });
+    const baseline = agentEditBaseline.current?.draft;
+    if (attempt.status === 'resolve-conflict') {
+      const { agent, current } = attempt.latest;
+      const { draft } = rebaseAgentManagementDraft(baseline, agentManagementDraft, agentManagementDraftFromProfile(agent), choice === 'mine');
+      applyCurrentAgentEdit(agent, current, draft);
+      return;
+    }
+    const conflict = attempt.status.startsWith('conflict');
+    setAgentEditSave({ ...attempt, status: conflict ? 'checking-conflict' : 'checking' });
     try {
       const current = await readWithDeadline(readVisibleWorkspace);
       const agent = current?.agents?.find(item => item.id === attempt.input.id);
       if (!agent) throw new Error('agent-edit-current-unavailable');
+      if (conflict) {
+        if (!baseline || agent.status !== 'enabled' || !agent.editRevision) throw new Error('agent-edit-current-unavailable');
+        const { draft, conflicts } = rebaseAgentManagementDraft(baseline, agentManagementDraft, agentManagementDraftFromProfile(agent));
+        if (conflicts.length) setAgentEditSave({ ...attempt, status: 'resolve-conflict', conflicts, latest: { agent, current } });
+        else applyCurrentAgentEdit(agent, current, draft);
+        return;
+      }
       if (agentEditMatchesConfiguration(attempt.input, agent)) finishAgentManagementEdit(agent, current.cards);
       else setAgentEditSave({ ...attempt, status: 'different' });
     } catch {
-      setAgentEditSave({ ...attempt, status: 'read-failed' });
+      setAgentEditSave({ ...attempt, status: conflict ? 'conflict-read-failed' : 'read-failed' });
     }
   });
 
@@ -1637,7 +1671,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if(input.id===null){
         reconcileAgentSave(await agentSaveController.current.run(adapter,{input:{...createInput,managerId},origin:'management',readWorkspace:readVisibleWorkspace}));
       } else {
-        const attempt = { adapter, input: { ...input, managerId } };
+        const baseline = agentEditBaseline.current;
+        const expectedEditRevision = baseline?.adapter === adapter && baseline.draft.id === input.id ? baseline.revision : undefined;
+        const attempt = { adapter, input: { ...input, managerId, ...(expectedEditRevision ? { expectedEditRevision } : {}) } };
         setAgentEditSave({ ...attempt, status: 'saving' });
         try {
           const saved = await readWithDeadline(() => adapter.updateAgent(attempt.input));
@@ -1645,6 +1681,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           else setAgentEditSave({ ...attempt, status: 'unconfirmed' });
         } catch (error) {
           if (error?.name === 'TimeoutError') setAgentEditSave({ ...attempt, status: 'unconfirmed' });
+          else if (messageOf(error) === 'agent-edit-conflict' && expectedEditRevision) setAgentEditSave({ ...attempt, status: 'conflict' });
           else { setAgentEditSave(null); throw error; }
         }
         return;
@@ -3548,7 +3585,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onSavePosition={(input, reportError) => saveOrganizationRecord('position', input, reportError)}
         onSaveSkill={(input, reportError) => saveOrganizationRecord('skill', input, reportError)}
         agentManagementDraft={agentManagementDraft} onAgentDraftChange={setAgentManagementDraft}
-        agentEditSaveStatus={currentAgentEditSave?.status} onCheckAgentEdit={checkAgentManagementEdit}
+        agentEditSaveStatus={currentAgentEditSave?.status} agentEditConflictFields={currentAgentEditSave?.conflicts} onCheckAgentEdit={checkAgentManagementEdit}
         onStartAgentCreate={(initial) => startAgentManagementDraft(null, initial)} onStartAgentEdit={startAgentManagementDraft}
         onCancelAgentDraft={cancelAgentManagementDraft} onSaveAgentDraft={saveAgentManagementDraft}
         onCatalogDraftDirtyChange={setCatalogDraftDirty}
