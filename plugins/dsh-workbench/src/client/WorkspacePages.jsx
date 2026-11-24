@@ -463,7 +463,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   </details>;
 }
 
-export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState }) {
+export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, executionSaveStatus, onRefreshExecutionSettings, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState }) {
   const [section, setSection] = useState(() => releaseOpenRequest ? 'release' : archiveOpenRequest ? 'archive' : rememberedSection?.current ?? 'archive');
   const [releaseMetadataRequest, requestReleaseMetadata] = useState(0);
   const content = useRef(null);
@@ -514,7 +514,8 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
         <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} onUpdateState={onReleaseUpdateState} metadataRequest={releaseMetadataRequest} />
       </div>
       <div className="desktop-settings-panel" id="ai-workspace-execution" hidden={section !== 'execution'} aria-labelledby="ai-workspace-tab-execution">
-        <ExecutionConcurrencySettings adapter={adapter} busy={busy} settings={executionSettings} draftValue={executionLimitDraft} onDraftChange={onExecutionLimitDraftChange} onSave={onSetExecutionConcurrency} />
+        <ExecutionConcurrencySettings adapter={adapter} busy={busy} settings={executionSettings} draftValue={executionLimitDraft}
+          onDraftChange={onExecutionLimitDraftChange} onSave={onSetExecutionConcurrency} saveStatus={executionSaveStatus} onRefresh={onRefreshExecutionSettings} />
       </div>
       <div className="desktop-settings-panel" id="ai-workspace-mobile-sharing" hidden={section !== 'mobile-sharing'} aria-labelledby="ai-workspace-tab-mobile-sharing">
         <MobileSharingPreview adapter={adapter} />
@@ -523,33 +524,48 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
   </section>;
 }
 
-export function ExecutionConcurrencySettings({ adapter, busy = false, settings, draftValue, onDraftChange, onSave }) {
-  const maxConcurrent = Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0 ? settings.maxConcurrent : 1;
+export function ExecutionConcurrencySettings({ adapter, busy = false, settings, draftValue, onDraftChange, onSave, saveStatus, onRefresh }) {
+  const maxConcurrent = Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0 ? settings.maxConcurrent : null;
   const [localDraft, setLocalDraft] = useState(null);
+  const limitControl = useRef(null);
   const currentDraft = typeof onDraftChange === 'function' ? draftValue : localDraft;
   const setDraft = typeof onDraftChange === 'function' ? onDraftChange : setLocalDraft;
-  const draft = currentDraft ?? String(maxConcurrent);
+  const draft = currentDraft ?? String(maxConcurrent ?? '');
   useEffect(() => {
     if (currentDraft != null && currentDraft.trim() && Number(currentDraft) === maxConcurrent) setDraft(null);
   }, [currentDraft, maxConcurrent, setDraft]);
   const parsed = draft.trim() ? Number(draft) : NaN;
   const valid = Number.isSafeInteger(parsed) && parsed > 0;
   const supportsControl = typeof adapter?.setExecutionConcurrency === 'function' && typeof onSave === 'function';
-  const available = supportsControl && Number.isSafeInteger(settings?.maxConcurrent) && settings.maxConcurrent > 0;
+  const available = supportsControl && maxConcurrent !== null;
   const changed = valid && parsed !== maxConcurrent;
-  const canSave = available && !busy && changed;
+  const unconfirmed = saveStatus === 'unknown';
+  const canSave = available && !busy && !unconfirmed && changed;
+  const recheck = typeof onRefresh === 'function' && (unconfirmed || supportsControl && !available);
+  const refreshSettings = async (event) => {
+    if (busy) return;
+    const control = event.currentTarget;
+    if (await onRefresh() && (document.activeElement === control || !control.isConnected && document.activeElement === document.body)) {
+      limitControl.current?.focus();
+    }
+  };
   return <section className="workspace-page desktop-settings-schedule" aria-label="工作台任务并发">
     <PageHeading title="任务调度" description="调整后续任务可同时使用的运行名额。" />
     {available ? <form onSubmit={(event) => { event.preventDefault(); if (canSave) onSave(parsed); }}>
       <label htmlFor="workbench-execution-concurrency">最多同时跑几个任务</label>
       <div className="execution-concurrency-actions">
-        <input id="workbench-execution-concurrency" type="number" min="1" step="1" inputMode="numeric" value={draft} disabled={busy} aria-invalid={!valid} onChange={(event) => setDraft(event.target.value)} />
-        <button className="button button-primary" type="submit" disabled={!canSave}>保存调度设置</button>
+        <input ref={limitControl} id="workbench-execution-concurrency" type="number" min="1" step="1" inputMode="numeric" value={draft} readOnly={busy} aria-invalid={!valid} onChange={(event) => setDraft(event.target.value)} />
+        <button className="button button-primary" type="submit" aria-disabled={!canSave}>保存调度设置</button>
       </div>
-      {!valid ? <p className="note" role="status">请输入大于 0 的整数。已保存的设置未改变。</p>
-        : <p className="note">当前已保存：{maxConcurrent} 个。{changed ? '新上限尚未保存，只保留在当前工作台。' : '没有待保存的更改。'}</p>}
+      {!valid ? <p className="note" role="status">请输入大于 0 的整数。</p>
+        : unconfirmed || saveStatus === 'saving' ? <p className="note">最近读回的上限：{maxConcurrent} 个。</p>
+          : <p className="note">当前已保存：{maxConcurrent} 个。{changed ? '新上限尚未保存，只保留在当前工作台。' : '没有待保存的更改。'}</p>}
+      <p className="note" role="status">{saveStatus === 'saving' ? '正在保存调度设置，等待 DSH 回执。'
+        : saveStatus === 'saved' && valid && !changed ? '调度设置已保存。' : ''}</p>
       <p className="note">默认同时运行 1 个任务。改动只影响后续任务，已启动的任务不会中断。AI 每次仍只处理 1 个请求；这不是用量或费用上限。</p>
-    </form> : <p className="note">{supportsControl ? '当前没有可编辑的调度设置。尚未读取到已保存的任务数，请重新打开工作台再试。' : '当前环境不支持更改任务调度。若在预览中，请到桌面 DSH 的工作台设置调整。'}</p>}
+    </form> : <p className="note">{supportsControl ? '当前没有可编辑的调度设置。尚未读取到已保存的任务数。' : '当前环境不支持更改任务调度。若在预览中，请到桌面 DSH 的工作台设置调整。'}</p>}
+    {unconfirmed && <p className="note" role="alert">暂未确认本次保存。请重新读取工作台，核对当前调度设置。</p>}
+    {recheck && <button className="button" type="button" aria-disabled={busy} onClick={refreshSettings}>重新读取工作台</button>}
     {settings && <section className="desktop-settings-schedule-state" aria-label="运行名额">
       <dl><div><dt>已占用名额</dt><dd>{Number.isSafeInteger(settings.activeCount) ? settings.activeCount : '未知'}</dd></div>
         <div><dt>已让出名额、待处理</dt><dd>{Number.isSafeInteger(settings.parkedCount) ? settings.parkedCount : '未知'}</dd></div></dl>

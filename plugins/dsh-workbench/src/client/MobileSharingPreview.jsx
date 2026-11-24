@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { nativeObservedOutputRate } from '../shared/task-telemetry.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const TASK_STATUS_LABELS = {
   pending: '待启动',
@@ -121,36 +122,36 @@ export function MobileSharingPreviewSummary({ snapshot, coverage }) {
 }
 
 export function MobileSharingPreview({ adapter }) {
-  const [result, setResult] = useState(null);
-  const [failure, setFailure] = useState(null);
-  const [loadingOperation, setLoadingOperation] = useState(null);
-  const operationRef = useRef(0);
-  const adapterRef = useRef(adapter);
-  adapterRef.current = adapter;
+  const [readState, setReadState] = useState(null);
+  const request = useRef(null);
 
-  useEffect(() => () => { operationRef.current += 1; }, [adapter]);
+  useEffect(() => {
+    setReadState(null);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [adapter]);
 
   const available = typeof adapter?.getMobileSharingPreview === 'function';
-  const currentResult = result?.adapter === adapter && result.operationId === operationRef.current ? result.value : null;
-  const currentFailure = failure?.adapter === adapter && failure.operationId === operationRef.current;
-  const loading = loadingOperation?.adapter === adapter && loadingOperation.operationId === operationRef.current;
+  const current = readState?.adapter === adapter ? readState : null;
+  const result = current?.value;
+  const loading = current?.status === 'loading';
 
   const preview = async () => {
-    if (!available || loading) return;
-    const requestAdapter = adapter;
-    const operationId = ++operationRef.current;
-    setResult(null);
-    setFailure(null);
-    setLoadingOperation({ adapter: requestAdapter, operationId });
+    if (!available || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setReadState({ adapter, status: 'loading', value: result });
     try {
-      const value = await requestAdapter.getMobileSharingPreview();
-      if (operationRef.current !== operationId || adapterRef.current !== requestAdapter) return;
+      const value = await readWithDeadline(() => adapter.getMobileSharingPreview(), controller);
       if (!isPreviewPayload(value)) throw new Error('invalid-preview');
-      setResult({ adapter: requestAdapter, operationId, value });
-    } catch {
-      if (operationRef.current === operationId && adapterRef.current === requestAdapter) setFailure({ adapter: requestAdapter, operationId });
+      if (request.current === controller) setReadState({ adapter, status: 'loaded', value });
+    } catch (error) {
+      if (request.current === controller) setReadState({ adapter, status: 'failed', value: result,
+        message: error?.name === 'TimeoutError' ? '本机任务快照读取超时。' : '本次读取失败或返回格式不受支持。' });
     } finally {
-      if (operationRef.current === operationId && adapterRef.current === requestAdapter) setLoadingOperation(null);
+      if (request.current === controller) request.current = null;
     }
   };
 
@@ -162,13 +163,13 @@ export function MobileSharingPreview({ adapter }) {
     {!available
       ? <p className="note">当前 Host 未提供本机预览能力，无法读取任务快照；其他设置仍可使用。请在支持此功能的 DSH 宿主中查看。</p>
       : <>
-        <button className="button button-primary" type="button" disabled={loading} onClick={preview}>
-          {loading ? '正在读取本机快照…' : '读取本机快照'}
+        <button className="button button-primary" type="button" aria-disabled={loading} onClick={preview}>
+          {result ? '重新读取本机快照' : '读取本机快照'}
         </button>
         <p className="note">只在点击后读取一次，不自动刷新。</p>
-        <p className="note" role="status">{loading ? '正在读取本机任务记录。' : currentResult ? '本机任务快照已读取。' : ''}</p>
-        {currentFailure && <p className="note" role="alert">本次读取失败或返回格式不受支持，未展示数据。可再次点击“读取本机快照”重试。</p>}
-        {currentResult && <MobileSharingPreviewSummary snapshot={currentResult.snapshot} coverage={currentResult.coverage} />}
+        <p className="note" role="status">{loading ? '正在读取本机任务记录。' : current?.status === 'loaded' ? '本机任务快照已读取。' : ''}</p>
+        {current?.status === 'failed' && <p className="note" role="alert">{current.message}{result && '以下为上次读取的快照。'}可通过上方按钮重试。</p>}
+        {result && <MobileSharingPreviewSummary snapshot={result.snapshot} coverage={result.coverage} />}
       </>}
   </section>;
 }

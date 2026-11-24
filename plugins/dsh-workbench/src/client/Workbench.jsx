@@ -259,6 +259,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [, refreshContinuationIssues] = useState(0);
   const onContinuationIssueChange = useCallback(() => refreshContinuationIssues((value) => value + 1), []);
   const [scheduleDraft, setScheduleDraft] = useState(null);
+  const [scheduleSave, setScheduleSave] = useState(null);
   const hasOverviewHandoffs = Array.isArray(workspace.overviewHandoffs);
   const hasPartialWorkspace = hasOverviewHandoffs || workspace.detailCardId !== undefined;
   const overviewHandoffs = workspace.overviewHandoffs ?? workspace.handoffs;
@@ -1088,11 +1089,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, '项目记录已保存');
 
   const updateExecutionConcurrency = (maxConcurrent) => run(async () => {
+    setScheduleSave({ adapter, status: 'saving' });
     const settings = await adapter.setExecutionConcurrency({ maxConcurrent });
     if (settings?.maxConcurrent !== maxConcurrent) throw new Error('暂未读回相同的调度上限，草稿仍保留。');
     setScheduleDraft(draft => draft?.adapter === adapter && Number(draft.value) === maxConcurrent ? null : draft);
     setWorkspace((old) => ({ ...old, executionSettings: settings }));
-  }, '后续任务调度并发已更新；运行中任务未中断');
+    setScheduleSave({ adapter, status: 'saved' });
+  }, undefined, () => setScheduleSave({ adapter, status: 'unknown' }));
 
   const createReviewRequest = (input) => run(async () => {
     const saved = await adapter.createReviewRequest(input);
@@ -2845,6 +2848,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const applied = await Promise.race([reload(true, readVisibleWorkspace, () => active && writeEpochRef.current === readEpoch), deadline]);
       if (!applied) throw new Error('工作区已变化，请重新读取。');
       latestWorkspaceRead.current = new Date();
+      setScheduleSave(previous => previous?.adapter === adapter && previous.status === 'unknown' ? null : previous);
       setRefreshStatus(null);
       setManualRefresh(null);
     } finally {
@@ -3218,6 +3222,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection} releaseOpenRequest={settingsReleaseOpenRequest}
         onReleaseOpenRequestHandled={() => setSettingsReleaseOpenRequest(false)} onReleaseUpdateState={observeReleaseState}
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
+        executionSaveStatus={scheduleSave?.adapter === adapter ? scheduleSave.status : undefined} onRefreshExecutionSettings={refreshWorkbench}
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}
         onExecutionLimitDraftChange={value => setScheduleDraft(value === null ? null : { adapter, value })} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId) => {
           archiveBindingSequence.current += 1;
