@@ -421,7 +421,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
             <div><b>{goal}</b><small>{card} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>
               <TaskResultPreview summary={result?.summary} /></div>
             <button className="button" disabled={busy} type="button" aria-label={`查看任务：${goal} · ${label} · ${timestamp}`}
-              onClick={(event) => onViewHandoff(handoff, { returnToDailyReport: true, trigger: event.currentTarget })}>查看任务</button>
+              onClick={(event) => onViewHandoff(handoff, { overviewTaskSource: 'report', trigger: event.currentTarget })}>查看任务</button>
           </article>;
         })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b>
           <span>{otherDates.length ? '可切换到有记录的日期查看创建、开始或结束事件。' : '创建任务后，这里会按日期显示任务记录。'}</span></div>)}

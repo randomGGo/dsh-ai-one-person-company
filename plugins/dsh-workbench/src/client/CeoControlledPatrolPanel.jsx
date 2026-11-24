@@ -3,6 +3,7 @@ import './CeoControlledPatrolPanel.css';
 import { CeoControlledRecoveryActions } from './CeoControlledRecoveryActions.jsx';
 import { LocalDateTime } from './LocalDateTime.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
+import { taskGoalPreview } from './workspace-navigation.mjs';
 
 const MAX_COUNT = 1000;
 const EMPTY_CARDS = Object.freeze([]);
@@ -90,7 +91,7 @@ function grantLabel(grant) {
   return '已签发';
 }
 
-export function CeoControlledPatrolSection(props) {
+export function CeoControlledPatrolSection({ visible = true, ...props }) {
   const [open, setOpen] = useState(null);
   return <details className="ceo-controlled-overview wb-ui-surface" onToggle={(event) => {
     if (event.target !== event.currentTarget) return;
@@ -98,7 +99,7 @@ export function CeoControlledPatrolSection(props) {
     else setOpen((previous) => previous === null ? null : false);
   }}>
     <summary><span className="overview-support-copy"><b>CEO受控巡查与恢复</b><small>管理授权、计划和巡查记录</small></span></summary>
-    {open !== null && <CeoControlledPatrolPanel {...props} active={open} />}
+    {open !== null && <CeoControlledPatrolPanel {...props} active={open && visible} />}
   </details>;
 }
 
@@ -146,6 +147,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   ].filter(name => typeof name === 'string' && name.trim()))].sort();
   const recordGrants = recordProject ? state.grants.filter(grant => grant.projectName === recordProject) : [];
   const recordOccurrences = recordProject ? state.occurrences.filter(occurrence => occurrence.projectName === recordProject) : [];
+  const tasksById = useMemo(() => new Map(handoffs.map(task => [task.id, task])), [handoffs]);
   const selectedCard = projectCards.find((card) => card.id === cardId);
   const validGrantInput = selectedCard && expiresAt !== '' && Number.isFinite(Date.parse(expiresAt)) && Date.parse(expiresAt) > Date.now()
     && maxPatrols !== '' && toPositiveInteger(maxPatrols) !== null && maxDispatches !== ''
@@ -319,7 +321,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         <button type="button" className="button" disabled={working} onClick={() => void disableSchedule()}>停用受控计划</button>
       </div>}
       {snapshot && <PatrolCheckHistory checks={scheduleBinding.recentIntakeReceipts} title="DSH 计划收件记录"
-        empty={readReady ? '当前收件会话暂无可核对的回执。' : '上次读取时暂无回执。'} occurrences={state.occurrences} handoffs={handoffs} onViewHandoff={onViewHandoff} />}
+        empty={readReady ? '当前收件会话暂无可核对的回执。' : '上次读取时暂无回执。'} occurrences={state.occurrences} tasksById={tasksById} onViewHandoff={onViewHandoff} />}
     </section>
 
     {lifecycleReady && <section className="ceo-patrol-card">
@@ -329,7 +331,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       {lifecycleBinding.lastOutcome && <p>上次结果：{checkLabel(lifecycleBinding.lastOutcome)}</p>}
       {lifecycleBinding.stoppedAt && <p>最近记录的停止时间 <LocalDateTime value={lifecycleBinding.stoppedAt} />。停止期间不做间隔巡查。</p>}
       {snapshot && <PatrolCheckHistory checks={lifecycleBinding.recentChecks} title="所选授权的近期启动与间隔检查"
-        empty={readReady ? '此授权暂无可回查的触发来源。' : '上次读取时暂无触发记录。'} occurrences={state.occurrences} handoffs={handoffs} onViewHandoff={onViewHandoff} />}
+        empty={readReady ? '此授权暂无可回查的触发来源。' : '上次读取时暂无触发记录。'} occurrences={state.occurrences} tasksById={tasksById} onViewHandoff={onViewHandoff} />}
       <details className="ceo-lifecycle-settings">
         <summary>生命周期设置</summary>
         <p>默认关闭。启用后插件运行期间按间隔检查；下次插件启动时也检查一次。业务状态变化会尝试创建受控分析任务，可能消耗所选授权的巡查和模型额度，范围仍限于该授权。不创建 DSH Schedule。关闭插件时记录停止状态，不新启动任务。</p>
@@ -378,15 +380,15 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
           onClick={() => void revoke(grant)}>撤回授权</button>}
       </article>)}
       {recordOccurrences.map((occurrence) => <article className="ceo-patrol-record" key={occurrence.occurrenceId}>
+        <PatrolTask handoffId={occurrence.handoffId} tasksById={tasksById} onViewHandoff={onViewHandoff} />
         <div className="ceo-patrol-record-meta">
           <b>{occurrenceLabel(occurrence.status)}</b><span>{occurrence.triggerSource === 'plugin-lifecycle' ? '插件生命周期' : 'DSH Schedule'}</span>
           <span><LocalDateTime value={occurrence.scheduledAt} /></span>
         </div>
         {ceoOccurrenceNeedsOwnerReview(occurrence)
           && <p role="alert">需由 Owner 人工核对来源与实际结果。此处不会自动恢复、重试或关闭任务。</p>}
-        <details><summary>任务记录详情</summary><p>来源 {occurrence.triggerSource === 'plugin-lifecycle' ? '插件生命周期' : 'DSH Schedule'} · 巡查 {occurrence.occurrenceId} · 授权 {occurrence.grantId}</p>
-          <p>原因 {occurrence.reason || '无'}</p><code>{occurrence.handoffId || '尚无任务编号'}</code></details>
-        <PatrolTaskLink handoffId={occurrence.handoffId} handoffs={handoffs} onViewHandoff={onViewHandoff} />
+        <details><summary>任务记录详情</summary><p>巡查 {occurrence.occurrenceId} · 授权 {occurrence.grantId}</p>
+          <p>原因 {occurrence.reason || '无'}</p>{tasksById.has(occurrence.handoffId) && <code>{occurrence.handoffId}</code>}</details>
       </article>)}
     </section>
   </section>
@@ -398,17 +400,24 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   </>;
 }
 
-function PatrolTaskLink({ handoffId, handoffs, onViewHandoff }) {
-  const handoff = handoffs.find((entry) => entry.id === handoffId);
-  return handoff && typeof onViewHandoff === 'function' ? <button type="button" className="button"
-    onClick={() => onViewHandoff(handoff, { preserveSameCardDraft: true })}>查看关联任务</button> : null;
+function PatrolTask({ handoffId, tasksById, onViewHandoff }) {
+  if (!handoffId) return <p>尚未关联任务。</p>;
+  const handoff = tasksById.get(handoffId);
+  if (!handoff) return <p>当前未读到关联任务 · <code>{handoffId}</code></p>;
+  const goal = taskGoalPreview(handoff.goal?.trim() || `任务 ${handoffId}`);
+  return <div className="ceo-patrol-task">
+    <b>{goal}</b>
+    {typeof onViewHandoff === 'function' && <button type="button" className="button" aria-label={`查看关联任务：${goal}`}
+      onClick={(event) => onViewHandoff(handoff, { preserveSameCardDraft: true, overviewTaskSource: 'patrol', trigger: event.currentTarget })}>查看关联任务</button>}
+  </div>;
 }
 
-function PatrolCheckHistory({ checks, title, empty, occurrences, handoffs, onViewHandoff }) {
+function PatrolCheckHistory({ checks, title, empty, occurrences, tasksById, onViewHandoff }) {
   return <details><summary>{title}</summary>
     {checks?.length ? <ul>{checks.map((check) => {
       const occurrence = occurrences.find((entry) => entry.occurrenceId === check.relatedOccurrenceId);
       const occurrenceStatus = check.occurrenceStatus ?? occurrence?.status;
+      const handoffId = check.handoffId ?? occurrence?.handoffId;
       const source = check.trigger === 'startup' ? '插件启动' : check.trigger === 'interval' ? '运行期间定时' : 'DSH 计划收件';
       const unknown = check.admissionUnknown === 1 || check.reason === 'ceo-controlled-shared-outcome-unknown';
       return <li className="ceo-patrol-record" key={check.id}>
@@ -417,7 +426,7 @@ function PatrolCheckHistory({ checks, title, empty, occurrences, handoffs, onVie
         {check.reason && <p>{checkReason(check.reason)}</p>}
         {check.delayedIntervals > 0 && <p>本次定时回调延迟跨过 {check.delayedIntervals} 个间隔，未补跑。</p>}
         {occurrenceStatus && <p>关联任务现况 · {occurrenceLabel(occurrenceStatus)}</p>}
-        <PatrolTaskLink handoffId={check.handoffId ?? occurrence?.handoffId} handoffs={handoffs} onViewHandoff={onViewHandoff} />
+        {handoffId && <PatrolTask handoffId={handoffId} tasksById={tasksById} onViewHandoff={onViewHandoff} />}
       </li>;
     })}</ul> : <p>{empty}</p>}
   </details>;

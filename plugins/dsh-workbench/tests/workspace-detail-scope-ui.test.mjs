@@ -116,10 +116,16 @@ it('reads the controlled patrol only while open and recovers without treating an
       window.patrolReads = () => patrolReads;
       window.patrolWrites = 0;
       const card = { id: 'synthetic-card', title: '合成巡查卡', projectName: '合成项目', metrics: [] };
+      const task = { id: 'synthetic-patrol-task', requestId: 'synthetic-request', cardId: 'synthetic-retired-card',
+        goal: '合成巡查任务：核对归档回执', createdAt: '2026-11-21T10:00:00.000Z', execution: { status: 'completed' },
+        snapshot: { card: { title: '合成历史卡' }, agent: { name: '合成巡查员' } } };
+      const overview = { cards: [card], agents: [], handoffs: [], overviewHandoffs: [task],
+        ceoControlledPatrolCapability: true, todoOverviewCapability: true, taskDetailScopeCapability: true };
       const adapter = {
         sharedBridge: true,
-        getWorkspaceOverview: async () => ({ cards: [card], agents: [], handoffs: [], overviewHandoffs: [],
-          ceoControlledPatrolCapability: true, todoOverviewCapability: true }),
+        getWorkspaceOverview: async () => overview,
+        getWorkspaceDetail: async cardId => ({ ...overview, detailCardId: cardId, handoffs: cardId === task.cardId ? [task] : [] }),
+        getHandoff: async id => id === task.id ? task : null,
         listCardLinks: async () => ({ links: [] }),
         getCeoControlledPatrolState: async () => {
           const attempt = ++patrolReads;
@@ -127,9 +133,9 @@ it('reads the controlled patrol only while open and recovers without treating an
           if (attempt === 4) await new Promise(resolve => { window.finishLatePatrolRead = resolve; });
           return { grants: attempt < 5 ? [{ grantId: 'synthetic-archived-grant', projectName: '仅有授权记录的项目', status: 'expired',
             expiresAt: '2026-11-22T18:30:00.000Z', patrols: 1, maxPatrols: 3, dispatches: 0, maxDispatches: 1, modelRequests: 1, maxModelRequests: 2 }] : [],
-            occurrences: attempt < 5 ? [{ occurrenceId: 'synthetic-occurrence', status: 'outcome_unknown',
-            projectName: '读回状态 ' + attempt }, { occurrenceId: 'synthetic-completed', status: 'completed',
-            projectName: '仅有历史记录的项目', triggerSource: 'plugin-lifecycle', scheduledAt: '2026-11-21T10:00:00.000Z' }] : [], lifecyclePatrol: {
+            occurrences: attempt < 5 || window.showPatrolHistory ? [{ occurrenceId: 'synthetic-occurrence', status: 'outcome_unknown',
+            projectName: '读回状态 ' + attempt, handoffId: 'synthetic-missing-task' }, { occurrenceId: 'synthetic-completed', status: 'completed',
+            projectName: '仅有历史记录的项目', handoffId: task.id, triggerSource: 'plugin-lifecycle', scheduledAt: '2026-11-21T10:00:00.000Z' }] : [], lifecyclePatrol: {
             enabled: false, running: false, intervalMinutes: 60, lastCheckAt: '2026-11-22T18:00:00.000Z', stoppedAt: '2026-11-22T18:30:00.000Z',
           } };
         },
@@ -191,8 +197,12 @@ it('reads the controlled patrol only while open and recovers without treating an
     await recordProject.selectOption('仅有授权记录的项目');
     await records.getByText('已过期', { exact: true }).waitFor();
     await records.getByRole('status').filter({ hasText: '1 项授权 · 0 条任务记录' }).waitFor();
+    await recordProject.selectOption('读回状态 2');
+    await records.getByText('synthetic-missing-task', { exact: true }).waitFor();
+    expect(await records.getByRole('button', { name: /^查看关联任务/ }).count()).toBe(0);
     await recordProject.selectOption('仅有历史记录的项目');
     await records.getByText('已完成', { exact: true }).waitFor();
+    await records.getByText('合成巡查任务：核对归档回执', { exact: true }).waitFor();
     await records.getByRole('status').filter({ hasText: '0 项授权 · 1 条任务记录' }).waitFor();
     expect(await records.getByText('此项目暂无授权或任务记录。', { exact: true }).count()).toBe(0);
     expect(await records.getByRole('alert').count()).toBe(0);
@@ -230,6 +240,17 @@ it('reads the controlled patrol only while open and recovers without treating an
     expect(await recovery.count()).toBe(0);
     expect(await interval.inputValue()).toBe('30');
     expect(await recordProject.evaluate(node => document.activeElement === node)).toBe(true);
+    await page.evaluate(() => { window.showPatrolHistory = true; });
+    await refresh.press('Enter');
+    await recordProject.selectOption('仅有历史记录的项目');
+    const linkedTask = records.getByRole('button', { name: '查看关联任务：合成巡查任务：核对归档回执', exact: true });
+    await linkedTask.press('Enter');
+    await page.getByRole('heading', { name: '合成巡查任务：核对归档回执', exact: true }).waitFor();
+    await page.getByRole('button', { name: '返回巡查记录', exact: true }).press('Enter');
+    await expect.poll(() => linkedTask.evaluate(node => document.activeElement === node)).toBe(true);
+    expect(await recordProject.inputValue()).toBe('仅有历史记录的项目');
+    expect(await card.inputValue()).toBe('synthetic-card');
+    expect(await patrolLimit.inputValue()).toBe('3');
     expect(await page.evaluate(() => window.patrolWrites)).toBe(0);
     expect(errors).toEqual([]);
   } finally {

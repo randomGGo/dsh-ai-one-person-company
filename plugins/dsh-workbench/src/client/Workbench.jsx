@@ -538,10 +538,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const overviewSupportRef = useRef(null);
   const overviewSupportId = useId();
   const [cardHistoryOrigin, setCardHistoryOrigin] = useState(null);
-  const [dailyReportOrigin, setDailyReportOrigin] = useState(null);
+  const [overviewTaskOrigin, setOverviewTaskOrigin] = useState(null);
+  const overviewTaskReturnLabel = overviewTaskOrigin?.section === 'patrol' ? '返回巡查记录' : '返回 CEO 日报';
   useEffect(() => {
-    if (activeTab !== 'todo' && dailyReportOrigin) setDailyReportOrigin(null);
-  }, [activeTab, dailyReportOrigin]);
+    if (activeTab !== 'todo' && overviewTaskOrigin) setOverviewTaskOrigin(null);
+  }, [activeTab, overviewTaskOrigin]);
   const [graphAgentJourney, setGraphAgentJourney] = useState(null);
   useEffect(() => {
     if (activeTab !== 'agentSettings' && graphAgentJourney) setGraphAgentJourney(null);
@@ -1266,11 +1267,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     else if (!editingCard) cardDetailHeadingRef.current?.focus();
   };
 
-  const returnToDailyReport = () => {
-    if (!dailyReportOrigin) return false;
-    setDailyReportOrigin(null);
+  const returnToOverviewTaskSource = () => {
+    if (!overviewTaskOrigin) return false;
+    setOverviewTaskOrigin(null);
     setActiveTab('overview');
-    restoreDetailOrigin(dailyReportOrigin, () => overviewSupportRef.current?.querySelector('.daily-report > summary')?.focus());
+    const selector = overviewTaskOrigin.section === 'patrol' ? '.ceo-controlled-overview > summary' : '.daily-report > summary';
+    restoreDetailOrigin(overviewTaskOrigin.location, () => overviewSupportRef.current?.querySelector(selector)?.focus());
     return true;
   };
 
@@ -1295,7 +1297,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const origin = detailOrigin.current;
     detailOrigin.current = null;
     if (!restoreFocus) return;
-    if (returnToDailyReport()) return;
+    if (returnToOverviewTaskSource()) return;
     if (origin || activeTab === 'todo') restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
     else overviewRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
   };
@@ -2006,8 +2008,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       } else if (opened && options.returnOrigin?.element.closest('.todo-page')) {
         setCardHistoryOrigin(null);
       }
-      if (opened && options.returnToDailyReport) setDailyReportOrigin(options.returnOrigin);
-      else if (opened && options.returnOrigin?.element.closest('.todo-page')) setDailyReportOrigin(null);
+      if (opened && options.overviewTaskSource) setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin });
+      else if (opened && options.returnOrigin?.element.closest('.todo-page')) setOverviewTaskOrigin(null);
       return opened;
     };
     setTaskOpenFeedback(null);
@@ -2150,7 +2152,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const origin = archivedHandoffOriginRef.current;
     archivedHandoffOriginRef.current = null;
     setArchivedHandoff(null);
-    if (returnToDailyReport()) return;
+    if (returnToOverviewTaskSource()) return;
     restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
   };
 
@@ -3256,7 +3258,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         读取工作区失败：{workspaceReadError} <button className="button" type="button" onClick={() => setWorkspaceReadRetry((old) => old + 1)}>重新读取</button>
       </> : needsAgentCatalog ? '正在读取岗位与技能目录…' : '正在读取完整任务记录…'}</p>}
       {(activeTab === 'overview' || activeTab === 'agentSettings' && graphAgentJourney
-        || activeTab === 'todo' && (dailyReportOrigin || cardHistoryOrigin)) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
+        || activeTab === 'todo' && (overviewTaskOrigin || cardHistoryOrigin)) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
         <style>{overviewDesktopLayout}</style>
         <header className="overview-command-header">
           <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
@@ -3349,7 +3351,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </details>}
         <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics} onRunManualPatrol={runCeoManualPatrol} onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
         {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
-          adapter={adapter} cards={workspace.cards} handoffs={overviewHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
+          visible={activeTab === 'overview'} adapter={adapter} cards={workspace.cards} handoffs={overviewHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
           onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
         </section>
       </div>}
@@ -3496,7 +3498,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             onClick={() => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink })}>返回上一个任务</button>}
           {todoTaskHeading && selectedTask && <TaskNumberControl key={selectedTask.id} id={selectedTask.id} />}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">
-            {canReturnToCardHistory ? '返回卡片运行历史' : dailyReportOrigin ? '返回 CEO 日报' : todoTaskHeading ? '返回待办' : '关闭详情'}
+            {canReturnToCardHistory ? '返回卡片运行历史' : overviewTaskOrigin ? overviewTaskReturnLabel : todoTaskHeading ? '返回待办' : '关闭详情'}
           </button>
         </div>}</div>
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
@@ -3912,7 +3914,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情"
         onFocusCapture={keepTaskKeyboardFocusVisible}>
       <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedHandoff.goal)}</h2></div>
-        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>{dailyReportOrigin ? '返回 CEO 日报' : '返回任务列表'}</button></div>
+        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>{overviewTaskOrigin ? overviewTaskReturnLabel : '返回任务列表'}</button></div>
       </div>
       <p className="status-pill">{archivedWorkflow?.activity?.label ?? executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
       {taskGoalPreview(archivedHandoff.goal) !== archivedHandoff.goal && <FullTaskGoal key={archivedHandoff.id} goal={archivedHandoff.goal} />}
