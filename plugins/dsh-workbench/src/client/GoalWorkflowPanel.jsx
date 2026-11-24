@@ -73,7 +73,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
       {Number.isSafeInteger(attempt.attempt) && attempt.attempt > 0 ? `第 ${attempt.attempt} 次` : '尝试编号待核对'} · {statusText(attempt.status)}
       {attempt.childHandoffId && <p>子任务：{priorChild ? <><span>{priorChild.goal} · {executionStatusText(priorChild.execution?.status)}</span> <button className="button" type="button" onClick={() => onViewHandoff(priorChild, { preserveSameCardDraft: true })}>查看子任务详情</button></> : attempt.childHandoffId}</p>}
       {attempt.result?.summary && <p>交付：{attempt.result.summary}</p>}
-      <WorkflowHistoricalReview attempt={attempt} current={attempt.attempt === step.attempt}
+      <WorkflowHistoricalReview key={attempt.resultDigest} attempt={attempt} current={attempt.attempt === step.attempt}
         acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewAttemptFile={inspectAttemptFile} />
     </Entry>;
   };

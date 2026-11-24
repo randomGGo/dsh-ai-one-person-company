@@ -255,6 +255,7 @@
 .workbench :is(.workflow-delivery-files, .workflow-review-results) > li { min-width: 0; padding: 8px 10px; border: 1px solid #304b60; border-radius: 8px; }
 .workbench .workflow-review-results summary { cursor: pointer; line-height: 1.55; }
 .workbench .workflow-file-preview { min-width: 0; margin-top: 6px; }
+.workbench .workflow-file-preview .workflow-file-status:empty { margin: 0; }
 .workbench .workflow-rework-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 10px; }
 .workbench .workflow-rework-comparison > section { min-width: 0; padding: 10px; border: 1px solid #304b60; border-radius: 8px; }
 .workbench .overview-card-groups { display: grid; gap: 16px; min-width: 0; }

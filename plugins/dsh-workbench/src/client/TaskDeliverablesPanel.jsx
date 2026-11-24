@@ -57,40 +57,61 @@ function ReadOnlyArtifactText({ artifact, file, inline = false }) {
 function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acceptedDigest, reproduction, onObservation, disabled }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  const pending = useRef(null);
+  useEffect(() => () => {
+    const controller = pending.current;
+    pending.current = null;
+    controller?.abort();
+  }, []);
   const preview = async () => {
-    if (disabled || loading) return;
+    if (disabled || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setLoading(true);
     setResult(null);
     onObservation?.(file, null);
     try {
-      const observation = await onPreview(file);
+      const observation = await readWithDeadline(() => onPreview(file), controller);
+      if (pending.current !== controller) return;
       setResult(observation);
       if (observation.status === 'verified' && observation.file?.status === 'verified' && observation.file.digest && observation.version) {
         onObservation?.(file, { path: file, digest: observation.file.digest, revision: observation.version.revision });
       }
+    } catch (error) {
+      if (pending.current === controller) setResult({ status: 'unavailable',
+        reason: error?.name === 'TimeoutError' ? 'inspection-timeout' : 'inspection-failed' });
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setLoading(false);
+      }
     }
-    catch { setResult({ status: 'unavailable', reason: 'inspection-failed' }); }
-    finally { setLoading(false); }
   };
   const observed = result?.file;
   const digestMismatch = registeredLogDigest && observed?.status === 'verified' && observed.digest !== registeredLogDigest;
   const reason = digestMismatch ? 'registered-test-evidence-digest-mismatch' : observed?.reason ?? result?.reason;
-  return <div className="workflow-file-preview" aria-busy={loading}>
-    <button type="button" className="button" aria-label={`${label}：${file}`} disabled={disabled} aria-disabled={loading || undefined} onClick={preview}>{loading ? '正在读取工作区文件…' : label}</button>
-    {!digestMismatch && ['verified', 'deleted'].includes(observed?.status) ? <>
+  const canShowFile = !digestMismatch && ['verified', 'deleted'].includes(observed?.status);
+  let notice;
+  if (loading) notice = '正在读取工作区文件…';
+  else if (result && !canShowFile) notice = artifactReasonLabel[reason] ?? '当前无法预览该文件。';
+  else if (observed?.status === 'deleted') notice = '文件当前不存在。';
+  else if (registeredLogDigest && observed?.digest) notice = '当前日志与登记指纹一致。';
+  else if (acceptedDigest && observed?.digest) {
+    notice = acceptedDigest === observed.digest ? '本次预览与终验时的文件指纹一致。'
+      : <>本次预览与终验时的文件指纹不同。终验指纹 <code>{acceptedDigest}</code></>;
+  }
+  return <div className="workflow-file-preview">
+    <button type="button" className="button" aria-label={`${label}：${file}`} disabled={disabled} aria-disabled={loading || undefined} onClick={preview}>{label}</button>
+    <p className="workflow-file-status" role="status">{notice}</p>
+    {canShowFile && <>
       {result.version && <p>绑定版本 {result.version.revision} · {result.version.branch} · 基线 <code>{result.version.baseCommit}</code> · 登记提交 <code>{result.version.currentCommit}</code></p>}
       <ArtifactChangeSummary artifact={observed} />
       {observed.digest && <p>本次读取的文件指纹 <code>{observed.digest}</code></p>}
-      {registeredLogDigest && observed.digest && <p role="status">当前日志与登记指纹一致。</p>}
-      {acceptedDigest && observed.digest && <p role="status">{acceptedDigest === observed.digest
-        ? '本次预览与终验时的文件指纹一致。'
-        : <>本次预览与终验时的文件指纹不同。终验指纹 <code>{acceptedDigest}</code></>}</p>}
       {Object.hasOwn(observed, 'localTestEvidence') && registeredLogDigest === observed.digest &&
         <WorkflowLocalTestEvidence report={observed.localTestEvidence} reproduction={reproduction} />}
       <ReadOnlyArtifactText artifact={observed} file={file} inline />
-      {observed.status === 'deleted' && <p role="status">文件当前不存在。</p>}
       <ArtifactDiff artifact={observed} />
-    </> : result && <p role="status">{artifactReasonLabel[reason] ?? '当前无法预览该文件。'}</p>}
+    </>}
   </div>;
 }
 

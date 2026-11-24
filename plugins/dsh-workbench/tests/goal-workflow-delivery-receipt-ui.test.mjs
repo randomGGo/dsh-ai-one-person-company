@@ -483,8 +483,14 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
           },
           inspectGoalWorkflowDeliveryFile: async (input) => {
             window.fixture.inspected.push(input);
+            if (window.holdNextDeliveryFile) {
+              window.holdNextDeliveryFile = false;
+              return new Promise(resolve => { window.finishHeldDeliveryFile = () => resolve({ status: 'verified',
+                version: { revision: 99 }, file: { status: 'verified', digest: '9'.repeat(64), preview: '不应显示的迟到文件' } }); });
+            }
             if (hasTwoFiles) {
-              const revision = input.file === 'report.txt' || window.fixture.inspected.length > 2 ? 2 : 1;
+              const fileReads = window.fixture.inspected.filter(item => item.file === input.file).length;
+              const revision = input.file === 'report.txt' || fileReads > 2 ? 2 : 1;
               return { status: 'verified', version: { revision },
                 file: { status: 'verified', digest: String(revision).repeat(64), preview: '合成预览 ' + input.file } };
             }
@@ -689,8 +695,21 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const reviews = first.getByText(/^此前复核：/u);
     await reviews.nth(0).click();
     await reviews.nth(0).locator('..').getByText('第 1 轮真实运行记录', { exact: true }).click();
-    await first.getByRole('button', { name: '在绑定工作区预览运行记录：round-one.json', exact: true }).click({ timeout: 3500 });
+    const logPreview = first.getByRole('button', { name: '在绑定工作区预览运行记录：round-one.json', exact: true });
+    await page.clock.install();
+    await page.evaluate(() => { window.holdNextDeliveryFile = true; });
+    await logPreview.press('Enter');
+    await page.waitForFunction(() => typeof window.finishHeldDeliveryFile === 'function');
+    const logState = first.getByRole('status').filter({ hasText: '正在读取工作区文件' });
+    await logState.waitFor();
+    await page.clock.runFor(15_000);
+    await first.getByRole('status').filter({ hasText: '工作区读取超过 15 秒，请重试' }).waitFor();
+    expect(await logPreview.evaluate(el => el === document.activeElement)).toBe(true);
+    await logPreview.press('Enter');
     await first.getByText('第一轮原始报告内容', { exact: true }).waitFor();
+    await page.evaluate(() => window.finishHeldDeliveryFile());
+    await page.clock.runFor(50);
+    expect(await first.getByText('不应显示的迟到文件').count()).toBe(0);
     await reviews.nth(1).click();
     await reviews.nth(1).locator('..').getByText('第 1 轮真实运行记录', { exact: true }).click();
     expect(await first.getByRole('button', { name: '在绑定工作区预览运行记录：mismatched.json', exact: true }).count()).toBe(0);
@@ -736,10 +755,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await todo.getByText('合成交付任务', { exact: true }).count()).toBe(0);
     expect(await page.evaluate(() => window.fixture)).toEqual({ reads: 1, accepted: {
       handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64), note: '保留本轮回执',
-    }, inspected: [{
+    }, inspected: Array(2).fill({
       handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 1, resultDigest: '1'.repeat(64), file: 'round-one.json',
       logDigest: 'b'.repeat(64),
-    }], archives: [] });
+    }), archives: [] });
     expect(await page.getByRole('button', { name: '仍要归档', exact: true }).count()).toBe(0);
     await page.getByRole('button', { name: '归档工作流', exact: true }).click();
     await page.getByText(/^状态：已归档/u).waitFor({ timeout: 4000 });
@@ -955,13 +974,29 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const filesHeading = requiredFiles.getByRole('heading', { name: '必交文件（2）', exact: true });
     await twoFileDelivery.getByRole('button', { name: '先核对必交文件', exact: true }).press('Enter');
     await expectFocusInView(filesHeading);
-    expect(await requiredFiles.getByRole('status').innerText()).toMatch(/已预览 0 \/ 2/);
+    expect(await requiredFiles.getByRole('status').filter({ hasText: /已预览/ }).innerText()).toMatch(/已预览 0 \/ 2/);
     expect(await twoFiles.locator('#workflow-delivery-acceptance-fixture-step[open]').count()).toBe(0);
     const firstFile = requiredFiles.getByRole('button', { name: '预览此文件：delivery.txt', exact: true });
     await twoFiles.keyboard.press('Tab');
     await expectFocusInView(firstFile);
+    await twoFiles.clock.install();
+    await twoFiles.evaluate(() => { window.holdNextDeliveryFile = true; });
+    await twoFiles.keyboard.press('Enter');
+    await twoFiles.waitForFunction(() => typeof window.finishHeldDeliveryFile === 'function');
+    await twoFiles.keyboard.press('Space');
+    expect(await twoFiles.evaluate(() => window.fixture.inspected.length)).toBe(1);
+    expect(await firstFile.isDisabled()).toBe(true);
+    await twoFiles.clock.runFor(15_000);
+    expect(await firstFile.isEnabled()).toBe(true);
+    const fileState = firstFile.locator('..').getByRole('status');
+    await fileState.filter({ hasText: '工作区读取超过 15 秒，请重试' }).waitFor({ timeout: 3500 });
+    await expectFocusInView(firstFile);
+    expect(await twoFileDelivery.getByRole('button', { name: '继续终验', exact: true }).count()).toBe(0);
     await firstFile.press('Enter');
     await requiredFiles.getByText(/已预览 1 \/ 2/).waitFor();
+    await twoFiles.evaluate(() => window.finishHeldDeliveryFile());
+    await twoFiles.clock.runFor(50);
+    expect(await requiredFiles.getByText('不应显示的迟到文件').count()).toBe(0);
     await requiredFiles.getByRole('button', { name: '预览此文件：report.txt', exact: true }).press('Enter');
     await requiredFiles.getByText(/文件来自不同工作区版本/).waitFor();
     expect(await requiredFiles.getByRole('button', { name: '继续终验', exact: true }).count()).toBe(0);
