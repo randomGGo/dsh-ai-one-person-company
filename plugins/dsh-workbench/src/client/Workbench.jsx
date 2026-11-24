@@ -395,6 +395,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const detailRef = useRef(null);
   const cardDetailHeadingRef = useRef(null);
   const cardFocusTarget = useRef(null);
+  const inlineAgentReturnFocus = useRef(false);
   const keepEditingCardRef = useRef(null);
   const handoffRefs = useRef(new Map());
   const nextHistoryFocus = useRef(null);
@@ -588,7 +589,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!control || control.disabled) return;
     cardFocusTarget.current = null;
     control.focus();
-  }, [activeTab, composerOpen, busy, todoBusy, editingCard, needsFullWorkspace, selectedId, draft, metricOpen, agentOpen]);
+  }, [activeTab, composerOpen, busy, todoBusy, editingCard, needsFullWorkspace, selectedId, draft, metricOpen, agentOpen, editingAgentId]);
+
+  useEffect(() => {
+    if (!inlineAgentReturnFocus.current || editingAgentId) return;
+    inlineAgentReturnFocus.current = false;
+    const panel = detailRef.current;
+    const target = panel?.querySelector('[data-inline-agent-edit]') ?? panel?.querySelector('[data-inline-agent-section]');
+    revealTaskControl(target, panel, 'nearest');
+  }, [editingAgentId]);
 
   useEffect(() => {
     if (activeTab !== 'todo' || !ceoSavedTargetId) return;
@@ -1368,6 +1377,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const beginEditAgent = () => {
     const agent = workspace.agents.find((item) => item.id === draft.responsibleAgentId);
     if (!agent) return;
+    cardFocusTarget.current = 'agent';
     setEditingAgentId(agent.id);
     setEditingAgentDraft({ name: agent.name, description: agent.description ?? '' });
     setError(''); setMessage('');
@@ -3398,16 +3408,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </details>
 
         <details className="editor-fold" open={agentOpen} onToggle={(event) => setAgentOpen(event.currentTarget.open)}>
-        <summary>Agent 配置 <span>{cardAgentDraftDirty ? '草稿待保存' : '名称、职责与新建 Agent'}</span></summary>
+        <summary data-inline-agent-section>Agent 配置 <span>{cardAgentDraftDirty ? '草稿待保存' : '名称、职责与新建 Agent'}</span></summary>
         <div className="section-title agent-title"><div><p className="eyebrow">Agent 配置</p><h3>Agent 名称与职责</h3></div></div>
-        {(editingAgent || workspace.agents.some((agent) => agent.id === draft.responsibleAgentId)) && <div className="agent-edit">
-          {editingAgent ? <>
-            {editingAgent.id !== draft.responsibleAgentId && <p className="note">正在编辑原负责人「{editingAgent.name}」的 Agent 草稿。</p>}
-            <label>名称<input disabled={recordEditingLocked} maxLength={80} value={editingAgentDraft.name} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, name: event.target.value })} /></label>
-            <label>职责说明<input disabled={recordEditingLocked} maxLength={600} value={editingAgentDraft.description} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, description: event.target.value })} /></label>
-            <button className="button button-primary" disabled={recordEditingLocked || !editingAgentDraft.name.trim()} onClick={saveAgent} type="button">保存 Agent 信息</button>
-            <button className="button" disabled={recordEditingLocked} onClick={cancelEditAgent} type="button">取消</button>
-          </> : <button className="button" disabled={recordEditingLocked} onClick={beginEditAgent} type="button">编辑当前负责 Agent：{workspace.agents.find((agent) => agent.id === draft.responsibleAgentId)?.name}</button>}
+        {editingAgent ? <CardAgentEditor key={editingAgent.id} agent={editingAgent} draft={editingAgentDraft}
+            assigned={editingAgent.id === draft.responsibleAgentId} locked={recordEditingLocked} dirty={agentEditDirty}
+            onChange={setEditingAgentDraft} onSave={saveAgent} onCancel={() => {
+              inlineAgentReturnFocus.current = true;
+              cancelEditAgent();
+            }} /> : workspace.agents.some((agent) => agent.id === draft.responsibleAgentId) && <div className="agent-edit">
+          <button className="button" data-inline-agent-edit disabled={recordEditingLocked} onClick={beginEditAgent} type="button">编辑当前负责 Agent：{workspace.agents.find((agent) => agent.id === draft.responsibleAgentId)?.name}</button>
         </div>}
         <h3 className="agent-create-title">新增 Agent</h3>
         <div className="agent-form">
@@ -3655,6 +3664,45 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </section>}
     </div>
   </main>;
+}
+
+function CardAgentEditor({ agent, draft, assigned, locked, dirty, onChange, onSave, onCancel }) {
+  const [confirm, setConfirm] = useState(false);
+  const keepEditing = useRef(null);
+  const previousFocus = useRef(null);
+  const cancel = useRef(null);
+  const ask = () => {
+    if (!dirty) { onCancel(); return; }
+    previousFocus.current = document.activeElement;
+    setConfirm(true);
+  };
+  const resume = () => {
+    setConfirm(false);
+    (previousFocus.current?.isConnected ? previousFocus.current : cancel.current)?.focus();
+  };
+  useEffect(() => {
+    if (confirm) keepEditing.current?.focus();
+  }, [confirm]);
+  return <div className="agent-edit" role="group" aria-label={`编辑 ${agent.name} 的名称与职责`} onKeyDown={(event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || locked) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (confirm) resume();
+    else ask();
+  }}>
+    {!assigned && <p className="note">正在编辑原负责人「{agent.name}」的 Agent 草稿。</p>}
+    <label>名称<input disabled={locked} maxLength={80} value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
+    <label>职责说明<input disabled={locked} maxLength={600} value={draft.description} onChange={(event) => onChange({ ...draft, description: event.target.value })} /></label>
+    <button className="button button-primary" disabled={locked || confirm || !draft.name.trim()} onClick={onSave} type="button">保存 Agent 信息</button>
+    <button className="button" ref={cancel} disabled={locked} aria-expanded={confirm} onClick={confirm ? resume : ask} type="button">取消</button>
+    {confirm && <div className="notice agent-discard-draft" role="group" aria-label={`放弃 ${agent.name} 的草稿`}>
+      <p>名称或职责修改尚未保存。放弃后会回到上次保存的内容。</p>
+      <div className="agent-management-actions">
+        <button className="button" ref={keepEditing} type="button" onClick={resume}>继续编辑</button>
+        <button className="button button-danger" type="button" disabled={locked} onClick={onCancel}>放弃未保存修改</button>
+      </div>
+    </div>}
+  </div>;
 }
 
 function FullTaskGoal({ goal }) {

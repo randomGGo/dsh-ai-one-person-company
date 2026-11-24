@@ -8,6 +8,7 @@ import { teamProposalForTemplate } from '../shared/team-workflows.mjs';
 import { OrganizationSuggestionsPanel } from './OrganizationSuggestionsPanel.jsx';
 import { agentDraftPreviewFromPresetFile, agentPresetProfileFromFile, presetFileFromAgentDraft } from './agent-preset-file.mjs';
 import { AgentTemplateCatalog } from './AgentTemplateCatalog.jsx';
+import { readWithDeadline } from './workspace-read.mjs';
 import { matchesSkillCatalog, skillCatalogDraft, SkillCatalogDetails, SkillCatalogEditor, SkillCatalogSummary } from './SkillCatalogFields.jsx';
 
 function memberRosterSummary(agent, positions = []) {
@@ -559,15 +560,11 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
   const continueEditing = useRef(null);
   const saveControl = useRef(null);
   const cancelControl = useRef(null);
+  const nameControl = useRef(null);
   const beforeDiscard = useRef(null);
   const [downloadError, setDownloadError] = useState('');
   const [retirementPreview, setRetirementPreview] = useState(null);
   const [retirementSuccessorId, setRetirementSuccessorId] = useState('');
-  const [profileVersions, setProfileVersions] = useState(null);
-  const [selectedProfileVersionId, setSelectedProfileVersionId] = useState('');
-  const [loadedProfileVersion, setLoadedProfileVersion] = useState(null);
-  const [profileHistoryBusy, setProfileHistoryBusy] = useState(false);
-  const [profileHistoryError, setProfileHistoryError] = useState('');
   const managers = eligibleAgentManagers(draft.id, agents);
   const ceo = agents.find((agent) => agent.id === DEFAULT_CEO_AGENT_ID);
   const isCeo = draft.id === DEFAULT_CEO_AGENT_ID;
@@ -598,7 +595,6 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
   }, [confirmDiscard]);
   useEffect(() => {
     setRetirementPreview(null); setRetirementSuccessorId('');
-    setProfileVersions(null); setSelectedProfileVersionId(''); setLoadedProfileVersion(null); setProfileHistoryError('');
   }, [draft.id]);
   const updateGrant = (index, grant) => onDraftChange({ ...draft, archiveGrants: grants.map((item, itemIndex) => itemIndex === index ? grant : item) });
   const downloadSkill = async () => {
@@ -636,39 +632,6 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
       expectedPreviewDigest: retirementPreview?.previewDigest });
     if (completed) { setRetirementPreview(null); setRetirementSuccessorId(''); }
   };
-  const loadProfileVersions = async () => {
-    if (!draft.id || typeof onListAgentProfileVersions !== 'function' || retirementBlocked) return;
-    setProfileHistoryBusy(true); setProfileHistoryError(''); setLoadedProfileVersion(null);
-    try {
-      const result = await onListAgentProfileVersions(draft.id);
-      if (!Array.isArray(result)) throw new Error('版本列表暂时不可用。');
-      setProfileVersions(result);
-      setSelectedProfileVersionId(result[0]?.versionId ?? '');
-    } catch (error) {
-      setProfileHistoryError(error?.message || '读取版本列表失败；当前草稿未更改。');
-    } finally { setProfileHistoryBusy(false); }
-  };
-  const loadSelectedProfileVersion = async () => {
-    if (!draft.id || !selectedProfileVersionId || typeof onGetAgentProfileVersion !== 'function' || retirementBlocked) return;
-    setProfileHistoryBusy(true); setProfileHistoryError(''); setLoadedProfileVersion(null);
-    try {
-      setLoadedProfileVersion(await onGetAgentProfileVersion({ agentId: draft.id, versionId: selectedProfileVersionId }));
-    } catch (error) {
-      setProfileHistoryError(error?.message || '读取所选版本失败；当前草稿未更改。');
-    } finally { setProfileHistoryBusy(false); }
-  };
-  const restoreProfileVersion = () => {
-    if (!loadedProfileVersion || retirementBlocked || draftDirty) return;
-    try {
-      onDraftChange(applyAgentProfileVersionToDraft(draft, loadedProfileVersion, organizationCatalog));
-      setProfileHistoryError('');
-    } catch (error) {
-      const code = error?.message;
-      setProfileHistoryError(code === 'agent-profile-version-position-unavailable' || code === 'agent-profile-version-skill-unavailable'
-        ? '历史版本引用了当前未保存或不可用的岗位/技能；未带入草稿，请先核对配置。'
-        : '所选历史版本与当前 Agent 不匹配；草稿未更改。');
-    }
-  };
   return <div className="agent-management-form" onKeyDown={(event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || busy
       || event.target.closest('select,[role="dialog"]')) return;
@@ -689,7 +652,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
         <button className="button button-danger" type="button" onClick={onCancel}>放弃未保存修改</button>
       </div>
     </div>}
-    <label>名称<input data-member-name disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
+    <label>名称<input ref={nameControl} data-member-name disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
     <label>项目<select disabled={busy} value={draft.projectName ?? ''} onChange={(event) => onDraftChange({ ...draft, projectName: event.target.value || null })}>
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
@@ -752,29 +715,10 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadPreset}>导出 Agent 配置包</button>}
       {downloadError && <p className="notice notice-error" role="alert">{downloadError}</p>}
     </details>
-    {draft.id && typeof onListAgentProfileVersions === 'function' && typeof onGetAgentProfileVersion === 'function' && <details className="agent-profile-advanced agent-profile-history">
-      <summary>保存版本</summary>
-      <p>版本记录从你后续手动保存开始；更早的配置不会补录。带入只修改当前编辑草稿，不会保存、恢复权限或重新启用 Agent。</p>
-      <div className="agent-management-actions"><button className="button" type="button" disabled={busy || profileHistoryBusy || retirementBlocked || draftDirty} onClick={() => { void loadProfileVersions(); }}>查看保存版本</button></div>
-      {profileVersions && (profileVersions.length ? <>
-        <label>选择版本<select disabled={busy || profileHistoryBusy || retirementBlocked || draftDirty} value={selectedProfileVersionId} onChange={(event) => { setSelectedProfileVersionId(event.target.value); setLoadedProfileVersion(null); }}>
-          {profileVersions.map((version) => <option key={version.versionId} value={version.versionId}>第 {version.versionNumber} 版 · {version.name} · {version.createdAt}</option>)}
-        </select></label>
-        <div className="agent-management-actions"><button className="button" type="button" disabled={busy || profileHistoryBusy || retirementBlocked || draftDirty || !selectedProfileVersionId} onClick={() => { void loadSelectedProfileVersion(); }}>读取所选版本</button>
-          <button className="button" type="button" disabled={busy || profileHistoryBusy || retirementBlocked || draftDirty || !loadedProfileVersion} onClick={restoreProfileVersion}>带入编辑草稿</button></div>
-        {loadedProfileVersion && <section className="agent-profile-history-preview" aria-label="所选保存版本内容">
-          <h5>第 {loadedProfileVersion.versionNumber} 版：{loadedProfileVersion.profile.name}</h5>
-          <p>职责：{loadedProfileVersion.profile.description || '未填写'}</p>
-          <p>交付内容：{loadedProfileVersion.profile.deliverables || '未填写'}</p>
-          <p>岗位：{organizationCatalog?.positions?.find((item) => item.id === loadedProfileVersion.profile.positionId)?.name ?? (loadedProfileVersion.profile.positionId ? `当前不可用（${loadedProfileVersion.profile.positionId}）` : '未配置')}</p>
-          <p>技能：{loadedProfileVersion.profile.skillIds.map((id) => organizationCatalog?.skills?.find((item) => item.id === id)?.name ?? `当前不可用（${id}）`).join('、') || '未配置'}</p>
-          <details><summary>查看该版本的岗位指令</summary><pre>{loadedProfileVersion.instructions || '未填写'}</pre></details>
-          <p role="status">带入草稿后，使用编辑区上方的「保存」生成新版本。</p>
-        </section>}
-      </> : <p>尚无已记录版本；本次及后续手动保存会开始记录。</p>)}
-      {retirementBlocked && <p role="status">当前有未保存内容；保存或放弃草稿后再查看/带入历史版本。</p>}
-      {profileHistoryError && <p className="notice notice-error" role="alert">{profileHistoryError}</p>}
-    </details>}
+    {draft.id && typeof onListAgentProfileVersions === 'function' && typeof onGetAgentProfileVersion === 'function' && <AgentProfileHistory
+      key={draft.id} draft={draft} organizationCatalog={organizationCatalog} busy={busy} draftBlocked={retirementBlocked || draftDirty}
+      onDraftChange={(restoredDraft) => { onDraftChange(restoredDraft); nameControl.current?.focus(); }}
+      onList={onListAgentProfileVersions} onRead={onGetAgentProfileVersion} />}
     {previewHierarchy && isCeo && <p className="note">CEO 是固定组织根节点，不能停用或设置上级。</p>}
     <div className="agent-management-actions agent-desktop-retirement">{onPreviewAgentRetirement && onRetireAgent && !isCeo && draft.id && <button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty} onClick={() => { void previewRetirement(); }}>预览停用与交接</button>}</div>
     {retirementPreview && <section className="agent-retirement-preview" aria-label="Agent 停用与交接预览">
@@ -798,4 +742,99 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy, retireme
     {draftDirty && <button className="text-link agent-draft-return" type="button"
       onClick={() => (confirmDiscard ? continueEditing.current : saveControl.current?.disabled ? cancelControl.current : saveControl.current)?.focus()}>转到保存与取消</button>}
   </div>;
+}
+
+function AgentProfileHistory({ draft, organizationCatalog, busy, draftBlocked, onDraftChange, onList, onRead }) {
+  const [versions, setVersions] = useState(null);
+  const [selectedId, setSelectedId] = useState('');
+  const [loaded, setLoaded] = useState(null);
+  const [phase, setPhase] = useState('');
+  const [error, setError] = useState('');
+  const request = useRef(null);
+  const listButton = useRef(null);
+  const readButton = useRef(null);
+  const stopButton = useRef(null);
+  useEffect(() => () => {
+    const pending = request.current;
+    request.current = null;
+    pending?.abort();
+  }, []);
+
+  const readHistory = async (kind) => {
+    if (request.current || busy || draftBlocked) return;
+    const isList = kind === 'list';
+    if (!isList && !selectedId) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPhase(kind);
+    setError('');
+    if (!isList) setLoaded(null);
+    try {
+      if (isList) {
+        const list = await readWithDeadline(() => onList(draft.id), controller);
+        if (request.current !== controller) return;
+        if (!Array.isArray(list) || list.some((version) => version?.agentId !== draft.id || !version.versionId)) throw new Error('agent-profile-version-list-invalid');
+        const nextId = list.some((version) => version.versionId === selectedId) ? selectedId : list[0]?.versionId ?? '';
+        setVersions(list);
+        setSelectedId(nextId);
+        if (nextId !== selectedId) setLoaded(null);
+      } else {
+        const version = await readWithDeadline(() => onRead({ agentId: draft.id, versionId: selectedId }), controller);
+        if (request.current !== controller) return;
+        if (version?.agentId !== draft.id || version.versionId !== selectedId || !Array.isArray(version.profile?.skillIds)) {
+          throw new Error('agent-profile-version-mismatch');
+        }
+        setLoaded(version);
+      }
+    } catch (reason) {
+      if (request.current !== controller || reason?.name === 'AbortError') return;
+      const target = isList ? '版本列表' : '所选版本';
+      const action = isList ? '查看保存版本' : '读取所选版本';
+      setError(`${target}${reason?.name === 'TimeoutError' ? '读取超过 15 秒' : '读取失败'}。可在原处重新选择「${action}」。`);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        if (document.activeElement === stopButton.current) (isList ? listButton : readButton).current?.focus();
+        setPhase('');
+      }
+    }
+  };
+
+  const restore = () => {
+    if (!loaded || busy || request.current || draftBlocked) return;
+    try {
+      onDraftChange(applyAgentProfileVersionToDraft(draft, loaded, organizationCatalog));
+      setError('');
+    } catch (reason) {
+      const code = reason?.message;
+      setError(code === 'agent-profile-version-position-unavailable' || code === 'agent-profile-version-skill-unavailable'
+        ? '历史版本引用了当前不可用的岗位或技能。请先核对配置，当前草稿未更改。'
+        : '所选版本与当前 Agent 不匹配。当前草稿未更改。');
+    }
+  };
+
+  return <details className="agent-profile-advanced agent-profile-history">
+    <summary>已保存的版本</summary>
+    <p>版本记录从后续手动保存开始。选择「带入编辑草稿」后可先检查内容，再保存为新版。带入前后的权限和启用状态相同。</p>
+    <div className="agent-management-actions"><button ref={listButton} className="button" type="button" disabled={busy || draftBlocked} aria-disabled={Boolean(phase)} onClick={() => { void readHistory('list'); }}>查看保存版本</button></div>
+    {versions && (versions.length ? <>
+      <label>选择版本<select disabled={busy || Boolean(phase) || draftBlocked} value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setLoaded(null); setError(''); }}>
+        {versions.map((version) => <option key={version.versionId} value={version.versionId}>第 {version.versionNumber} 版 · {version.name} · {version.createdAt}</option>)}
+      </select></label>
+      <div className="agent-management-actions"><button ref={readButton} className="button" type="button" disabled={busy || draftBlocked || !selectedId} aria-disabled={Boolean(phase)} onClick={() => { void readHistory('version'); }}>读取所选版本</button>
+        <button className="button" type="button" disabled={busy || Boolean(phase) || draftBlocked || !loaded} onClick={restore}>带入编辑草稿</button></div>
+    </> : <p>还没有保存版本。手动保存后可在这里查看。</p>)}
+    <div role="status" aria-live="polite">{phase ? (phase === 'list' ? '正在读取版本列表…' : '正在读取所选版本…') : loaded ? `已读到第 ${loaded.versionNumber} 版。` : ''}</div>
+    {phase && <button ref={stopButton} className="button" type="button" onClick={() => request.current?.abort()}>停止等待</button>}
+    {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {draftBlocked && <p className="note">请先保存或放弃当前草稿，再使用已保存的版本。</p>}
+    {loaded && <section className="agent-profile-history-preview" aria-label="所选保存版本内容">
+      <h5>第 {loaded.versionNumber} 版：{loaded.profile.name}</h5>
+      <p>职责：{loaded.profile.description || '未填写'}</p>
+      <p>交付内容：{loaded.profile.deliverables || '未填写'}</p>
+      <p>岗位：{organizationCatalog?.positions?.find((item) => item.id === loaded.profile.positionId)?.name ?? (loaded.profile.positionId ? `当前不可用（${loaded.profile.positionId}）` : '未配置')}</p>
+      <p>技能：{loaded.profile.skillIds.map((id) => organizationCatalog?.skills?.find((item) => item.id === id)?.name ?? `当前不可用（${id}）`).join('、') || '未配置'}</p>
+      <details><summary>查看该版本的岗位指令</summary><pre>{loaded.instructions || '未填写'}</pre></details>
+    </section>}
+  </details>;
 }

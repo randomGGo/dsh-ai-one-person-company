@@ -17,6 +17,12 @@ const fixture = `
   const saveMetric = adapter.saveMetric;
   window.cardSaveCalls = [];
   window.metricSaveCalls = [];
+  window.agentEdits = [];
+  const updateAgent = adapter.updateAgent;
+  adapter.updateAgent = async input => {
+    window.agentEdits.push(input);
+    return updateAgent(input);
+  };
   adapter.saveCard = async input => {
     window.cardSaveCalls.push(input);
     if (window.changeCardBeforeSave) {
@@ -484,6 +490,41 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         } finally {
           await largeTextStyles.evaluate(el => el.remove());
         }
+
+        await overview.press('Enter');
+        await page.getByRole('button', { name: '卡片列表', exact: true }).click();
+        await page.getByRole('button', { name: '资料归档核对', exact: true }).press('Enter');
+        await page.getByRole('button', { name: '编辑卡片资料', exact: true }).press('Enter');
+        await editor.locator('summary').filter({ hasText: /^Agent 配置/ }).press('Enter');
+        const editAgent = editor.getByRole('button', { name: '编辑当前负责 Agent：资料整理员', exact: true });
+        const agentEditor = editor.getByRole('group', { name: '编辑 资料整理员 的名称与职责', exact: true });
+        const duty = agentEditor.getByRole('textbox', { name: '职责说明', exact: true });
+        const cancelAgent = agentEditor.getByRole('button', { name: '取消', exact: true });
+        const confirmation = agentEditor.getByRole('group', { name: '放弃 资料整理员 的草稿', exact: true });
+        const focused = locator => expect.poll(() => locator.evaluate(el => document.activeElement === el)).toBe(true);
+        await editAgent.press('Enter');
+        await focused(agentEditor.getByRole('textbox', { name: '名称', exact: true }));
+        await cancelAgent.press('Enter');
+        expect(await confirmation.count()).toBe(0);
+        await focused(editAgent);
+        await editAgent.press('Enter');
+        const originalDuty = await duty.inputValue();
+        const draftDuty = '合成：核对卡片负责人的职责草稿。'.repeat(12);
+        await duty.fill(draftDuty);
+        await duty.press('Escape');
+        const continueEditing = confirmation.getByRole('button', { name: '继续编辑', exact: true });
+        await focused(continueEditing);
+        expect((await rect(continueEditing)).visible).toBe(true);
+        expect(await agentEditor.getByRole('button', { name: '保存 Agent 信息' }).isDisabled()).toBe(true);
+        await continueEditing.press('Escape');
+        await focused(duty);
+        expect(await duty.inputValue()).toBe(draftDuty);
+        await cancelAgent.press('Enter');
+        await confirmation.getByRole('button', { name: '放弃未保存修改', exact: true }).press('Enter');
+        await focused(editAgent);
+        await editAgent.press('Enter');
+        expect(await duty.inputValue()).toBe(originalDuty);
+        expect(await page.evaluate(() => window.agentEdits)).toEqual([]);
       } finally {
         await page.close();
       }
