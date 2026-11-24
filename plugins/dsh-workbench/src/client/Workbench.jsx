@@ -808,12 +808,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (current.detailCardId !== undefined && current.detailCardId === detailCardIdRef.current) {
           if (Array.isArray(current.detailHandoffIds)) {
             const ids = current.handoffs.filter(task => task.cardId === current.detailCardId).map(task => task.id);
-            return adapter.getWorkspaceTaskHistory(current.detailCardId, ids, revision, includeCatalogRef.current);
+            return adapter.getWorkspaceTaskHistory(current.detailCardId, ids, revision, includeCatalogRef.current, current);
           }
           return adapter.getWorkspaceDetail(current.detailCardId, revision, includeCatalogRef.current);
         }
         if ((currentIsOverview || useOverviewForTabRef.current) && typeof adapter.getWorkspaceOverview === 'function') {
-          return adapter.getWorkspaceOverview(currentIsOverview && current.detailCardId === undefined ? revision : undefined, includeCatalogRef.current);
+          return adapter.getWorkspaceOverview(currentIsOverview && current.detailCardId === undefined ? revision : undefined, includeCatalogRef.current, current);
         }
         return revision && typeof adapter.getWorkspaceRefresh === 'function'
           ? adapter.getWorkspaceRefresh(revision) : adapter.getWorkspace();
@@ -2357,7 +2357,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return next;
   };
   const readVisibleWorkspace = () => useOverviewForTabRef.current
-    ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current) : readCurrentTaskWorkspace();
+    ? adapter.getWorkspaceOverview(undefined, includeCatalogRef.current, workspaceRef.current) : readCurrentTaskWorkspace();
   const runGoalWorkflowAction = async (input) => {
     let saved = null;
     let planError;

@@ -63,7 +63,7 @@ export async function apply(ctx) {
               overview ? 'getWorkspaceOverview' : detailHandoffIds ? 'getWorkspaceTaskHistory' : 'getWorkspaceDetail',
               ...(overview ? [] : [detailCardId]), ...(detailHandoffIds ? [detailHandoffIds] : []), options,
             );
-            const overviewHandoffsRevision = detailHandoffIds && Array.isArray(knownOverview?.overviewHandoffs)
+            const overviewHandoffsRevision = (overview || detailHandoffIds) && Array.isArray(knownOverview?.overviewHandoffs)
               ? knownOverview.overviewHandoffsRevision : undefined;
             workspace = await readScoped(overviewHandoffsRevision ? { ...scope, overviewHandoffsRevision } : scope).catch((error) => {
               if (overviewHandoffsRevision && error.code === 'gateway/internal' && error.message === 'invalid-workspace-revision') {
@@ -94,7 +94,8 @@ export async function apply(ctx) {
         scopedOrganizationCatalog: true,
         getOrganizationCatalog: () => productAction('getOrganizationCatalog'),
         getModelTrialState: () => productAction('getModelTrialState'),
-        getWorkspaceOverview: (revision, includeCatalog) => readWorkspace(revision, true, undefined, undefined, includeCatalog),
+        getWorkspaceOverview: (revision, includeCatalog, knownOverview) =>
+          readWorkspace(revision, true, undefined, undefined, includeCatalog, knownOverview),
         getWorkspaceDetail: (cardId, revision, includeCatalog) => readWorkspace(revision, false, cardId, undefined, includeCatalog),
         getWorkspaceTaskHistory: (cardId, handoffIds, revision, includeCatalog, knownOverview) =>
           readWorkspace(revision, false, cardId, handoffIds, includeCatalog, knownOverview),

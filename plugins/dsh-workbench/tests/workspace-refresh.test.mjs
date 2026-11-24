@@ -187,7 +187,29 @@ describe('conditional workspace refresh', () => {
     expect(afterRestart.overviewHandoffsRevision).not.toBe(refreshed.overviewHandoffsRevision);
     expect(afterRestart.overviewHandoffs).toEqual(refreshed.overviewHandoffs);
     await expect(history(remote, { overviewHandoffsRevision: 'invalid' })).rejects.toThrow('invalid-workspace-revision');
-    await expect(read(remote, 'getWorkspaceOverview', options)).rejects.toThrow('invalid-workspace-revision');
+    await expect(read(remote, 'getWorkspaceDetail', cardId, options)).rejects.toThrow('invalid-workspace-revision');
+  });
+
+  it('reuses overview summaries across refreshes while rechecking runtime state after expiry', async () => {
+    ensureDefaultOrganization(store);
+    const cardId = 'dsh-workbench-default-card-v1-workbench';
+    store.createHandoff({ goal: 'Report runtime refresh', cardId, agentId: DEFAULT_CEO_AGENT_ID, requestId: randomUUID() });
+    const overview = options => remote.invokeProductAction({ method: 'getWorkspaceOverview', args: [options] }).then(({ value }) => value);
+    const first = await overview();
+    expect(first.overviewHandoffs).toHaveLength(1);
+    const options = { overviewHandoffsRevision: first.overviewHandoffsRevision };
+    const refreshed = await overview(options);
+    expect(refreshed).not.toHaveProperty('overviewHandoffs');
+    expect(refreshed).toMatchObject({ ...options, overviewHandoffsReused: true, nativeTextExecutionReadiness: { ready: false } });
+    const conditional = { ...options, revision: refreshed.workspaceRevision };
+    expect(await overview(conditional)).toEqual({ unchanged: true });
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16_000);
+    remote.executor.nativeExecutionReadiness = () => ({ ready: true });
+    const live = await overview(conditional);
+    expect(live).not.toHaveProperty('overviewHandoffs');
+    expect(live).toMatchObject({ ...options, overviewHandoffsReused: true, nativeTextExecutionReadiness: { ready: true } });
+    expect(live.workspaceRevision).not.toBe(refreshed.workspaceRevision);
   });
 
   it('parses a reviewed result once on first overview and still returns complete scoped results', async () => {

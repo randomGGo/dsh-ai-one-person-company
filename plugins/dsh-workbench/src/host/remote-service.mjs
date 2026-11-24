@@ -363,7 +363,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       if (workspace.overviewHandoffsRevision) {
         // Only the summary array is reusable. Details, authorization and other live fields still come from this read.
         if (databaseVersion !== this.workspaceDatabaseVersion()) delete workspace.overviewHandoffsRevision;
-        else if (detailHandoffIds !== undefined && workspace.overviewHandoffsRevision === knownOverviewRevision) {
+        else if ((overview || detailHandoffIds !== undefined) && workspace.overviewHandoffsRevision === knownOverviewRevision) {
           delete workspace.overviewHandoffs;
           workspace.overviewHandoffsReused = true;
         }
@@ -483,8 +483,8 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
           if (!Array.isArray(input.args) || input.args.length > 1) {
             throw new Error('invalid-workspace-revision');
           }
-          const { revision, includeCatalog, includeModelTrial } = scopedWorkspaceOptions(input.args[0]);
-          return { value: this.readWorkspace(revision, true, undefined, undefined, includeCatalog, includeModelTrial) };
+          const { revision, includeCatalog, includeModelTrial, overviewHandoffsRevision } = scopedWorkspaceOptions(input.args[0], true);
+          return { value: this.readWorkspace(revision, true, undefined, undefined, includeCatalog, includeModelTrial, overviewHandoffsRevision) };
         }
         if (input.method === 'getOrganizationCatalog') {
           if (!Array.isArray(input.args) || input.args.length !== 0) throw new Error('invalid-organization-catalog-read');
