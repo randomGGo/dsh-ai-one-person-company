@@ -1033,12 +1033,32 @@
 .workbench.command-workbench .todo-task-route .current-task-record [id^="task-diagnostic-"] {
   scroll-margin-block-start: var(--wb-space-component);
 }
-.workbench .goal-workflow > fieldset { min-inline-size: 0; }
-.workbench .goal-workflow > fieldset textarea {
+.workbench .goal-workflow > .workflow-plan-step {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  margin: 12px 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--wb-quiet-line, var(--ui-border, #355165));
+  border-radius: 8px;
+}
+.workbench .workflow-plan-step > legend {
+  padding: 0 6px;
+  color: var(--wb-command-text, var(--ui-text, #e7f0f6));
+  font-size: 13px;
+  font-weight: 600;
+}
+.workbench .workflow-plan-step :is(input:not([type="checkbox"]), select, textarea) {
   box-sizing: border-box;
+  inline-size: 100%;
   min-inline-size: 0;
   max-inline-size: 100%;
 }
+.workbench .workflow-plan-step > small,
+.workbench .workflow-plan-file-help { font-size: 12px; color: var(--wb-command-muted, var(--ui-muted, #a4bac9)); }
+.workbench .workflow-plan-step > .button { justify-self: start; }
+.workbench .workflow-plan-actions { margin-block: 8px; }
+.workbench .workflow-plan-file-help { margin-block-start: 10px; }
 .workbench.command-workbench .detail-panel .task-current-summary {
   border: 0; border-inline-start: 2px solid #6d8179; background: var(--wb-command-raised);
 }

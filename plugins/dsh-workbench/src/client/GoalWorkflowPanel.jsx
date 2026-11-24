@@ -509,7 +509,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
       {planDraft && <p className="note">草稿会在本次打开工作台期间保留，可以切换任务后回来继续。</p>}
       {suggestionUnavailable && <p role="status">模板建议暂不可用，可以手动填写计划。</p>}
       {suggestion?.kind && <div className="workflow-suggestion"><p>已有{suggestion.kind === 'video' ? '视频制作' : '软件实现'}模板建议；载入后仍是未保存草稿。</p>{suggestion.agentIds?.length > 0 && <small>匹配的项目 Agent：{suggestion.agentIds.map((id) => agents.find((agent) => agent.id === id)?.name ?? id).join('、')}</small>}<button className="button" type="button" disabled={busy || planLocked || hasStepInput} onClick={() => setSteps(suggestion.steps.map(goalWorkflowStepDraft))}>载入模板建议</button>{hasStepInput && <small>当前已输入内容保留；清空后才可载入模板。</small>}</div>}
-      {steps.map((step, index) => <fieldset key={index} disabled={planLocked}>
+      {steps.map((step, index) => <fieldset className="workflow-plan-step" key={index} disabled={planLocked}>
         <legend>步骤 {index + 1}</legend>
         {(() => {
           const issues = { ...stepIssues[index] };
@@ -558,7 +558,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
             ? `${fieldId('files-help')} ${fieldId('files-error')}` : fieldId('files-help')}
           onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, requiredFilesText: event.target.value } : item))}
           placeholder={'每行一个相对路径，例如：\nrelease/README.md\nrelease/CHANGELOG.md'} /></label>
-        <small id={fieldId('files-help')}>{goalWorkflowDraftRequiredFiles(step).length}/20 个路径。每行最多 240 字；保存计划只记录路径。手工派发有必交文件的分步时，需另行授权文件工具，并为执行者新建「工作区内修改」会话，为独立复核者新建同工作区的「仅可查看」会话。</small>
+        <small id={fieldId('files-help')}>{goalWorkflowDraftRequiredFiles(step).length}/20 个路径。每行填写一个相对路径，最多 240 字。</small>
         {issues.requiredFiles && <p id={fieldId('files-error')} className="notice-error">{issues.requiredFiles}</p>}
           </>;
         })()}
@@ -572,7 +572,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
       {['unconfirmed', 'invalid'].includes(planStatus?.phase) && <p className="notice-error" role="alert">{planStatus.message}</p>}
       {planDraft?.needsReadback && !planStatus && <p role="status">上次保存结果尚未核对。请先读取当前任务的计划。</p>}
       {planStatus?.phase === 'empty' && <p role="status">{planStatus.message}</p>}
-      <div className="button-row">
+      <div className="workflow-plan-actions button-row">
         <button className="button" type="button" disabled={busy || planLocked || steps.length >= GOAL_WORKFLOW_MAX_STEPS}
           onClick={() => {
             planStepFocus.current = { scope, index: steps.length };
@@ -581,9 +581,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
         <button ref={savePlanControl} className={planLocked ? 'button' : 'button button-primary'} type="button" disabled={busy || planLocked} onClick={savePlan}>保存工作流计划</button>
         {planDraft?.needsReadback && <button ref={checkPlanControl} className="button button-primary" type="button" disabled={busy || ['saving', 'checking'].includes(planStatus?.phase)}
           onClick={event => void runPlanOperation(event.currentTarget, 'checking')}>核对当前计划</button>}
+        {discardPlan}
       </div>
-      {discardPlan}
       {steps.length >= GOAL_WORKFLOW_MAX_STEPS && <small>已达到 {GOAL_WORKFLOW_MAX_STEPS} 步上限。</small>}
+      <details className="workflow-plan-file-help"><summary>必交文件的派发要求</summary>
+        <p>保存计划会记录文件路径。手工派发有必交文件的步骤时，需另行授权文件工具。为执行者新建「工作区内修改」会话，为独立复核者新建同工作区的「仅可查看」会话。</p>
+      </details>
     </> : workflow.status === 'child' || workflow.parentHandoffId ? <p className="execution-isolation-note">这是工作流子任务，不能再创建嵌套工作流。{workflow.parentHandoffId ? ` 所属父任务：${workflow.parentHandoffId}` : ''}</p> : <>
       <p data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>
         状态：{statusText(workflow.status)}{workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}
