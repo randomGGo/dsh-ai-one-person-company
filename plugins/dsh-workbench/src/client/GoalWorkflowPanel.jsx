@@ -63,6 +63,10 @@ const workflowActionFeedback = {
   'read-archive': { kind: 'archive', label: '正在核对归档状态…' },
 };
 
+function assignmentDraftKey(handoffId, stepId, attempt, kind, resultDigest) {
+  return JSON.stringify([handoffId, stepId, attempt, kind, kind === 'review' ? resultDigest : null]);
+}
+
 export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, statusText, inspectAttemptFile, onViewHandoff }) {
   const [viewedNumber, setViewedNumber] = useState(null);
   const history = workflowAttemptHistory(workflow, handoffId, step.id, viewedNumber);
@@ -94,7 +98,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   </details>;
 }
 
-export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
   onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
@@ -116,6 +120,14 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
   const [suggestion, setSuggestion] = useState(null);
   const [suggestionUnavailable, setSuggestionUnavailable] = useState(false);
   const [drafts, setDrafts] = useState({});
+  const localAssignments = useMemo(() => new Map(), [adapter]);
+  const assignments = assignmentDrafts ?? localAssignments;
+  const [, repaintAssignments] = useState(0);
+  const writeAssignment = (key, change) => {
+    if (change) assignments.set(key, { ...assignments.get(key), ...change });
+    else assignments.delete(key);
+    repaintAssignments(revision => revision + 1);
+  };
   const [actionActivity, setActionActivity] = useState(null);
   const [, refreshAcceptanceDraft] = useState(0);
   const localAcceptanceDrafts = useRef(new Map());
@@ -300,6 +312,11 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
       actionOperation.current = operation;
       setActionActivity(operation);
     }
+    const assignmentKey = activity?.kind === 'dispatch' || activity?.kind === 'review'
+      ? assignmentDraftKey(handoff.id, input.stepId, input.attempt, activity.kind, input.resultDigest) : null;
+    if (input.action === 'dispatch' || input.action === 'assign-review') {
+      writeAssignment(assignmentKey, { agentId: input.agentId ?? input.reviewerAgentId, pending: input });
+    }
     setError('');
     try {
       const saved = await onAction({ handoffId: handoff.id, ...input });
@@ -311,16 +328,19 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
         }
       }
       if (archiving && !saved) throw new Error('goal-workflow-archive-unconfirmed');
-      if (request === sequence.current && (input.action === 'dispatch' || input.action === 'read-dispatch')) {
-        const step = saved?.steps.find(item => item.id === input.stepId);
-        if (step?.attempt > input.attempt) {
-          setDrafts((old) => { const next = { ...old }; delete next[input.stepId]; return next; });
-        } else {
-          changeDraft(input.stepId, 'pendingDispatch', saved ? null : input);
+      if (assignmentKey && request === sequence.current && matchesTaskWorkflow(saved, handoff.id) && assignments.has(assignmentKey)) {
+        const step = saved.steps.find(item => item.id === input.stepId);
+        if (activity.kind === 'dispatch' && step?.attempt > input.attempt) {
+          setDrafts(old => {
+            const next = { ...old };
+            delete next[input.stepId];
+            return next;
+          });
         }
-      }
-      if (request === sequence.current && (input.action === 'assign-review' || input.action === 'read-review-assignment')) {
-        changeDraft(input.stepId, 'pendingReview', saved ? null : input);
+        const stillChoosing = step?.attempt === input.attempt && (activity.kind === 'dispatch'
+          ? ['planned', 'rework'].includes(step.status) : step.status === 'submitted' && !step.reviewAssignment
+            && step.attempts?.at(-1)?.resultDigest === input.resultDigest);
+        writeAssignment(assignmentKey, stillChoosing ? { pending: null } : null);
       }
       if (saved && request === sequence.current) {
         if (archiving) setArchiveRecovery(null);
@@ -599,9 +619,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
           && ['native-text-model-request-not-authorized', 'native-text-model-request-budget-exhausted'].includes(child.execution.diagnostic?.internalNativeError);
         const draft = drafts[step.id] ?? {};
         const resultDigest = step.attempts?.at(-1)?.resultDigest;
-        const pendingDispatch = draft.pendingDispatch?.attempt === step.attempt ? draft.pendingDispatch : null;
-        const pendingReview = draft.pendingReview?.attempt === step.attempt && draft.pendingReview?.resultDigest === resultDigest
-          ? draft.pendingReview : null;
+        const dispatchKey = assignmentDraftKey(handoff.id, step.id, step.attempt, 'dispatch');
+        const reviewerKey = assignmentDraftKey(handoff.id, step.id, step.attempt, 'review', resultDigest);
+        const dispatchDraft = assignments.get(dispatchKey);
+        const reviewerDraft = assignments.get(reviewerKey);
+        const pendingDispatch = dispatchDraft?.pending;
+        const pendingReview = reviewerDraft?.pending;
         const assignment = step.reviewAssignment;
         const reviewTask = assignment && handoffs.find((item) => item.id === assignment.handoffId
           && item.agentId === assignment.reviewerAgentId && item.cardId === handoff.cardId);
@@ -626,6 +649,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
         const expiredAssignedControl = child && assignedControls?.find((item) => item.childHandoffId === child.id
           && item.status === 'authorized' && item.expiresAt <= Date.now());
         const eligibleAgents = agents.filter((agent) => agent.status === 'enabled' && (agent.id === handoff.snapshot.card.responsibleAgentId || agent.projectName === handoff.snapshot.card.projectName));
+        const eligibleReviewers = agents.filter((agent) => agent.status === 'enabled' && agent.id !== step.assigneeId
+          && (agent.projectName === null || agent.projectName === handoff.snapshot.card.projectName));
+        const dispatchSelection = dispatchDraft?.agentId ?? step.assigneeId ?? '';
+        const reviewerSelection = assignment?.reviewerAgentId ?? reviewerDraft?.agentId ?? '';
+        const dispatchAgent = eligibleAgents.find(agent => agent.id === dispatchSelection);
+        const reviewerAgent = eligibleReviewers.find(agent => agent.id === reviewerSelection);
         return <li key={step.id} data-workflow-step={step.id}>
           <b>{step.title}</b> <span className="status-pill">{statusText(step.status)}</span>
           <p><b>执行类型：</b>{executionKindLabel(step.executionKind ?? 'local_text')}</p>
@@ -656,14 +685,18 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
           {assignment && <p className="execution-isolation-note">独立复核任务：{assignment.handoffId} · {executionStatusText(assignment.status)} · 复核人 {agents.find((agent) => agent.id === assignment.reviewerAgentId)?.name ?? assignment.reviewerAgentId}{reviewTask ? <> <button className="button" type="button" disabled={busy} data-workflow-action-focus="review" onClick={() => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId })}>查看复核任务</button></> : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <> <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
             onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button></>}</p>}
           {step.collectionAssignment && <p className="execution-isolation-note">CEO 结果收集任务：{step.collectionAssignment.handoffId} · {executionStatusText(step.collectionAssignment.status)}{handoffs.find((item) => item.id === step.collectionAssignment.handoffId) && <> <button className="button" type="button" onClick={() => onViewHandoff(handoffs.find((item) => item.id === step.collectionAssignment.handoffId), { preserveSameCardDraft: true })}>查看收集任务</button></>}</p>}
-          {['planned', 'rework'].includes(step.status) && <div className="button-row">
-            <label>执行 Agent<select disabled={busy || Boolean(pendingDispatch)} value={draft.agentId ?? step.assigneeId ?? ''} onChange={(event) => changeDraft(step.id, 'agentId', event.target.value)}><option value="">选择执行 Agent</option>{eligibleAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
+          {['planned', 'rework'].includes(step.status) && <><div className="button-row">
+            <label>执行 Agent<select disabled={busy || Boolean(pendingDispatch) || !eligibleAgents.length} value={dispatchAgent?.id ?? ''} onChange={(event) => writeAssignment(dispatchKey, { agentId: event.target.value })}><option value="">选择执行 Agent</option>{eligibleAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
             <button className={pendingDispatch ? 'button' : 'button button-primary'} type="button" data-workflow-action-focus="dispatch"
-              disabled={busy || Boolean(pendingDispatch) || !(draft.agentId ?? step.assigneeId)}
-              onClick={event => act({ action: 'dispatch', stepId: step.id, attempt: step.attempt, agentId: draft.agentId || step.assigneeId }, event.currentTarget)}>派发子任务</button>
+              disabled={busy || Boolean(pendingDispatch) || !dispatchAgent}
+              onClick={event => act({ action: 'dispatch', stepId: step.id, attempt: step.attempt, agentId: dispatchAgent.id }, event.currentTarget)}>派发子任务</button>
             {pendingDispatch && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="dispatch"
               onClick={event => act({ ...pendingDispatch, action: 'read-dispatch' }, event.currentTarget)}>核对派发状态</button>}
-          </div>}
+          </div>
+            {pendingDispatch && !assignmentProgress && <p role="status">上次派发结果尚未核对。请先核对当前步骤。</p>}
+            {!pendingDispatch && !eligibleAgents.length && <p className="note">此步骤暂无可用的执行 Agent。</p>}
+            {!pendingDispatch && eligibleAgents.length > 0 && dispatchSelection && !dispatchAgent && <p className="note">此前选择的执行 Agent 已不可用，请重新选择。</p>}
+          </>}
           {assignmentProgress?.kind === 'dispatch' && <p role="status">{assignmentProgress.label}</p>}
           {step.status === 'dispatched' && <div>
             {step.childHandoffId && step.assigneeId && <button className="button" type="button" disabled={busy} data-workflow-action-focus="dispatch"
@@ -710,11 +743,14 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issue
           </div>}
           {step.status === 'submitted' && <div>
             <p className="execution-isolation-note">此处由 Owner 记录人工复核，不构成 Agent 独立复核。需要独立复核时，先创建另一名员工的原生任务并在该会话中提交审核。</p>
-            <div className="button-row"><label>独立复核 Agent<select disabled={busy || Boolean(pendingReview)} value={draft.reviewerAgentId ?? ''} onChange={(event) => changeDraft(step.id, 'reviewerAgentId', event.target.value)}><option value="">选择与执行者不同的复核 Agent</option>{agents.filter((agent) => agent.status === 'enabled' && agent.id !== step.assigneeId && (agent.projectName === null || agent.projectName === handoff.snapshot.card.projectName)).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label><button className="button" type="button" data-workflow-action-focus="review"
-              disabled={busy || !draft.reviewerAgentId || Boolean(step.reviewAssignment) || !resultDigest || Boolean(pendingReview)}
-              onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: draft.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
-              {pendingReview && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
+            <div className="button-row"><label>独立复核 Agent<select disabled={busy || Boolean(pendingReview) || Boolean(assignment) || !eligibleReviewers.length} value={reviewerAgent?.id ?? ''} onChange={(event) => writeAssignment(reviewerKey, { agentId: event.target.value })}><option value="">选择与执行者不同的复核 Agent</option>{eligibleReviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label><button className="button" type="button" data-workflow-action-focus="review"
+              disabled={busy || !reviewerAgent || Boolean(assignment) || !resultDigest || Boolean(pendingReview)}
+              onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: reviewerAgent.id, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
+              {pendingReview && !assignment && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
                 onClick={event => act({ ...pendingReview, action: 'read-review-assignment' }, event.currentTarget)}>核对复核分配</button>}</div>
+            {pendingReview && !assignment && !assignmentProgress && <p role="status">上次复核分配尚未核对。请先核对本轮成果。</p>}
+            {!assignment && !pendingReview && !eligibleReviewers.length && <p className="note">此步骤暂无可用的独立复核 Agent。</p>}
+            {!assignment && !pendingReview && eligibleReviewers.length > 0 && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
             {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}
             {step.acceptanceItems?.length > 0 ? <fieldset className="workflow-review-checks"><legend>本轮逐项验收 · 第 {step.attempt} 轮</legend>{step.acceptanceItems.map((item) => {
               const check = checkFor(item.id);

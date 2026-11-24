@@ -272,6 +272,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
   const acceptanceDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
   const workflowPlanDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
+  const workflowAssignmentDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
   const continuationIssueAttempts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
   const [, refreshContinuationIssues] = useState(0);
   const onContinuationIssueChange = useCallback(() => refreshContinuationIssues((value) => value + 1), []);
@@ -4139,7 +4140,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   onOpenStaffingProposal={activeTab !== 'agentSettings' && item.snapshot.card.projectName && (preview || workspace.companyRolesCapability === true)
                     ? () => openTeamProposal(teamWorkflow, item.goal) : undefined} />;
               })()}
-              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
+              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
                 issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
                 decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}
                 onFocusPlanInput={hasFirstActions && canSetDeliveryPlan ? focusPlanControl : undefined}

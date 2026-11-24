@@ -450,7 +450,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         window.workspaceReads = { overview: 0, full: 0, details: [], handoffs: [] };
         const compact = window.useCompactTodo;
         const tasks = hasDeliveryFile || reviewScenario ? [task, child] : acceptanceScenario === 'dispatch-lost' ? [task, historyChild] : [task];
-        const common = { cards: [card], agents: reviewScenario ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
+        const common = { cards: [card], agents: reviewScenario || acceptanceScenario === 'dispatch-not-saved' ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
           pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
           completedWorkflowHandoffIds: acceptanceScenario ? [] : [task.id],
           taskHistoryBodyScopeCapability: compact };
@@ -1168,10 +1168,18 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     ]) {
       const current = await openTodo(scenario);
       await current.getByLabel('其他状态').selectOption('recent');
-      await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
-        .getByRole('button', { name: /^查看任务：/ }).click();
+      const row = current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
+        .getByRole('button', { name: /^查看任务：/ });
+      await row.click();
       const panel = current.getByRole('region', { name: '目标工作流' });
-      await panel.getByLabel('独立复核 Agent').selectOption('fixture-reviewer');
+      const reviewer = panel.getByLabel('独立复核 Agent');
+      await reviewer.selectOption('fixture-reviewer');
+      if (scenario === 'review-direct') {
+        await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+        await row.press('Enter');
+        await reviewer.waitFor();
+        expect(await reviewer.inputValue()).toBe('fixture-reviewer');
+      }
       await panel.getByRole('button', { name: '创建独立复核任务' }).click();
       await current.getByText(message, { exact: true }).waitFor({ timeout: 3500 });
       expect(await current.evaluate(() => window.reviewWrites)).toEqual([{
@@ -1180,9 +1188,11 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       }]);
       const confirmed = scenario === 'review-direct' || scenario === 'review-lost';
       const detailOnly = scenario === 'review-detail';
-      expect(await current.evaluate(() => window.fixture.reads)).toBe(scenario === 'review-direct' || detailOnly ? 1 : 2);
-      expect(await current.evaluate(() => window.reviewDetailReads)).toEqual(confirmed || detailOnly
-        ? [['fixture-task'], ['fixture-task', 'fixture-review-task']] : [['fixture-task']]);
+      expect(await current.evaluate(() => window.fixture.reads)).toBe(detailOnly ? 1 : 2);
+      const detailReads = [['fixture-task']];
+      if (scenario === 'review-direct') detailReads.push(['fixture-task', 'fixture-task']);
+      if (confirmed || detailOnly) detailReads.push(['fixture-task', 'fixture-review-task']);
+      expect(await current.evaluate(() => window.reviewDetailReads)).toEqual(detailReads);
       const reviewDetails = panel.getByRole('button', { name: '查看复核任务' });
       expect(await reviewDetails.count()).toBe(confirmed ? 1 : 0);
       if (confirmed) {
@@ -1203,15 +1213,31 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     for (const scenario of ['dispatch-lost', 'dispatch-unavailable', 'dispatch-not-saved', 'dispatch-detail']) {
       const current = await openTodo(scenario);
       await current.getByLabel('其他状态').selectOption('recent');
-      await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
-        .getByRole('button', { name: /^查看任务：/ }).click();
+      const row = current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
+        .getByRole('button', { name: /^查看任务：/ });
+      await row.click();
       const panel = current.getByRole('region', { name: '目标工作流' });
       const dispatch = panel.getByRole('button', { name: '派发子任务' });
+      if (scenario === 'dispatch-not-saved') {
+        const executor = panel.getByLabel('执行 Agent');
+        await executor.selectOption('fixture-reviewer', { timeout: 3500 });
+        await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+        await row.press('Enter');
+        await executor.waitFor();
+        expect(await executor.inputValue()).toBe('fixture-reviewer');
+        await executor.selectOption('fixture-agent');
+      }
       await dispatch.click();
       const reconcile = panel.getByRole('button', { name: '核对派发状态' });
       if (scenario === 'dispatch-unavailable' || scenario === 'dispatch-not-saved') {
         await reconcile.waitFor({ timeout: 3500 });
         expect(await dispatch.isDisabled()).toBe(true);
+        if (scenario === 'dispatch-not-saved') {
+          await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+          await row.press('Enter');
+          await panel.getByText('上次派发结果尚未核对。请先核对当前步骤。', { exact: true }).waitFor();
+          expect(await dispatch.isDisabled()).toBe(true);
+        }
         await current.evaluate(() => { window.allowDispatchReadback = true; });
         await reconcile.click();
       }
@@ -1321,4 +1347,4 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
   } finally {
     await browser.close();
   }
-}, 45_000);
+}, 60_000);
