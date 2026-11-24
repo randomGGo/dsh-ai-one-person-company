@@ -13,15 +13,19 @@ const WORKSPACE_READ_ACTIONS = new Set([
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);
 
-function scopedWorkspaceOptions(value) {
+function scopedWorkspaceOptions(value, allowOverviewRevision = false) {
   if (value === undefined || validWorkspaceRevision(value)) return { revision: value, includeCatalog: true, includeModelTrial: true };
   const exclusions = ['includeOrganizationCatalog', 'includeModelTrial'];
-  if (!value || typeof value !== 'object' || Array.isArray(value)
-    || !exclusions.some((key) => Object.hasOwn(value, key))
-    || Reflect.ownKeys(value).some((key) => key !== 'revision' && (!exclusions.includes(key) || value[key] !== false))
-    || (Object.hasOwn(value, 'revision') && !validWorkspaceRevision(value.revision))) throw new Error('invalid-workspace-revision');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid-workspace-revision');
+  const hasOverviewRevision = Object.hasOwn(value, 'overviewHandoffsRevision');
+  if ((!hasOverviewRevision && !exclusions.some((key) => Object.hasOwn(value, key)))
+    || Reflect.ownKeys(value).some((key) => {
+      if (key === 'revision' || key === 'overviewHandoffsRevision' && allowOverviewRevision) return !validWorkspaceRevision(value[key]);
+      return !exclusions.includes(key) || value[key] !== false;
+    })) throw new Error('invalid-workspace-revision');
   return { revision: Object.hasOwn(value, 'revision') ? value.revision : undefined,
-    includeCatalog: !Object.hasOwn(value, 'includeOrganizationCatalog'), includeModelTrial: !Object.hasOwn(value, 'includeModelTrial') };
+    includeCatalog: !Object.hasOwn(value, 'includeOrganizationCatalog'), includeModelTrial: !Object.hasOwn(value, 'includeModelTrial'),
+    overviewHandoffsRevision: hasOverviewRevision ? value.overviewHandoffsRevision : undefined };
 }
 
 function overviewHandoff(handoff) {
@@ -186,7 +190,8 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         if (databaseVersion === this.workspaceDatabaseVersion()) {
           const history = deserialize(cached.metadata);
           const includeOverview = detailCardId === undefined || handoffs.length < history.handoffIds.length;
-          return { ...history, ...(includeOverview ? { overviewHandoffs: deserialize(cached.overview) } : {}),
+          return { ...history, ...(includeOverview
+            ? { overviewHandoffs: deserialize(cached.overview), overviewHandoffsRevision: cached.overviewHandoffsRevision } : {}),
             handoffs: detailCardId === undefined ? handoffs : this.store.attachNativeModelUsage(handoffs) };
         }
       }
@@ -215,7 +220,12 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         this.compactHistory = null;
         if (history.overviewHandoffs && databaseVersion === this.workspaceDatabaseVersion()) {
           const { overviewHandoffs, ...metadata } = history;
-          try { this.compactHistory = { databaseVersion, overview: serialize(overviewHandoffs), metadata: serialize(metadata) }; }
+          try {
+            const overviewHandoffsRevision = randomUUID();
+            this.compactHistory = { databaseVersion, overviewHandoffsRevision,
+              overview: serialize(overviewHandoffs), metadata: serialize(metadata) };
+            history.overviewHandoffsRevision = overviewHandoffsRevision;
+          }
           catch (error) {
             // A deeply nested legacy value can be readable but exceed the cache encoder limit.
             if (!(error instanceof RangeError)) throw error;
@@ -258,7 +268,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       // Populate verified summaries before a fresh overview history scan can reuse them.
       const earlyReviews = overview && !bridge && databaseVersion !== undefined && this.compactHistory?.databaseVersion !== databaseVersion
         ? this.store.listReviewRequests(reviewOptions) : null;
-      const { handoffs, overviewHandoffs, unreadableHandoffs, pendingDeliveryAcceptances, completedWorkflowHandoffIds,
+      const { handoffs, overviewHandoffs, overviewHandoffsRevision, unreadableHandoffs, pendingDeliveryAcceptances, completedWorkflowHandoffIds,
         completedWorkflowDeliverySummaries, handoffIds } =
         this.readWorkspaceHistory({ bridge, overview, detailCardId, detailHandoffIds, databaseVersion });
       const unreadableHandoffIds = new Set(unreadableHandoffs.map(({ handoffId }) => handoffId));
@@ -275,6 +285,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         cards: this.store.listCards(), ...this.store.getWorkspaceOrganization(includeCatalog),
         handoffs,
         ...(overviewHandoffs ? { overviewHandoffs } : {}),
+        ...(overviewHandoffsRevision ? { overviewHandoffsRevision } : {}),
         ...(detailCardId !== undefined ? { detailCardId } : {}),
         ...(detailHandoffIds !== undefined ? { detailHandoffIds } : {}),
         ...(!bridge ? { todoOverviewCapability: true, taskDetailScopeCapability: true, taskHistoryBodyScopeCapability: true,
@@ -322,7 +333,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       return `${changes}:${dataVersion}`;
     }
 
-    readWorkspace(previousRevision = null, overview = false, detailCardId, detailHandoffIds, includeCatalog = true, includeModelTrial = true) {
+    readWorkspace(previousRevision = null, overview = false, detailCardId, detailHandoffIds, includeCatalog = true, includeModelTrial = true, knownOverviewRevision) {
       const databaseVersion = this.store.db.isTransaction ? undefined : this.workspaceDatabaseVersion();
       const now = Date.now();
       const cacheKey = detailCardId !== undefined ? 'detailWorkspaceRefresh' : overview ? 'overviewWorkspaceRefresh' : 'workspaceRefresh';
@@ -348,6 +359,14 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       if (databaseVersion !== undefined) {
         this[cacheKey] = { databaseVersion, revision, detailCardId, historyScope, includeCatalog, includeModelTrial,
           observedAt: now, recheckAt: Math.min(recheckAt, fresh ? cached.recheckAt : Infinity) };
+      }
+      if (workspace.overviewHandoffsRevision) {
+        // Only the summary array is reusable. Details, authorization and other live fields still come from this read.
+        if (databaseVersion !== this.workspaceDatabaseVersion()) delete workspace.overviewHandoffsRevision;
+        else if (detailHandoffIds !== undefined && workspace.overviewHandoffsRevision === knownOverviewRevision) {
+          delete workspace.overviewHandoffs;
+          workspace.overviewHandoffsReused = true;
+        }
       }
       return { ...workspace, workspaceRevision: revision, workspaceAuthorizationExpiresAt: Number.isFinite(authorizationExpiresAt) ? authorizationExpiresAt : null };
     }
@@ -485,12 +504,12 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         if (input.method === 'getWorkspaceTaskHistory') {
           if (!Array.isArray(input.args) || input.args.length < 2 || input.args.length > 3) throw new Error('invalid-workspace-revision');
           const [cardId, handoffIds, options] = input.args;
-          const { revision, includeCatalog, includeModelTrial } = scopedWorkspaceOptions(options);
+          const { revision, includeCatalog, includeModelTrial, overviewHandoffsRevision } = scopedWorkspaceOptions(options, true);
           if (cardId !== null && (typeof cardId !== 'string' || !cardId.trim() || cardId.length > 80)) throw new Error('invalid-card-id');
           if (!Array.isArray(handoffIds) || handoffIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > 120)) {
             throw new Error('invalid-handoff-ids');
           }
-          return { value: this.readWorkspace(revision, false, cardId, [...new Set(handoffIds)].sort(), includeCatalog, includeModelTrial) };
+          return { value: this.readWorkspace(revision, false, cardId, [...new Set(handoffIds)].sort(), includeCatalog, includeModelTrial, overviewHandoffsRevision) };
         }
         if (input.method === 'getTaskHistoryEntry') {
           const handoffId = input.args?.[0];

@@ -94,7 +94,8 @@ describe('conditional workspace refresh', () => {
     }
     store.deleteCard('deleted-card');
 
-    const expected = store.org.listAgents().filter((item) => item.status === 'enabled').map((item) => store.agentProfile(item));
+    const expected = store.org.listAgents().filter((item) => item.status === 'enabled')
+      .map((item) => store.agentProfile(item, { forEditing: true }));
     const listAgents = vi.spyOn(store.org, 'listAgents');
     const prepare = vi.spyOn(store.db, 'prepare');
     const workspace = await remote.getWorkspace();
@@ -140,6 +141,55 @@ describe('conditional workspace refresh', () => {
     expect((await remote.getWorkspace()).organizationCatalog).toEqual(fullOverview.organizationCatalog);
     await expect(read('getWorkspaceOverview', { ...compact, extra: true })).rejects.toThrow('invalid-workspace-revision');
   });
+
+  it('reuses only the current overview summaries in opted-in task detail reads', async () => {
+    ensureDefaultOrganization(store);
+    const cardId = 'dsh-workbench-default-card-v1-workbench';
+    const task = store.createHandoff({ goal: 'Open this task', cardId, agentId: DEFAULT_CEO_AGENT_ID, requestId: randomUUID() });
+    const other = store.createHandoff({ goal: 'Other historical task', cardId, agentId: DEFAULT_CEO_AGENT_ID, requestId: randomUUID() });
+    const setGoal = 'UPDATE workbench_handoffs SET goal=? WHERE id=?';
+    const read = (service, method, ...args) => service.invokeProductAction({ method, args }).then(({ value }) => value);
+    const history = (service, options) => read(service, 'getWorkspaceTaskHistory', cardId, [task.id], options);
+    const overview = await read(remote, 'getWorkspaceOverview');
+    const options = { overviewHandoffsRevision: overview.overviewHandoffsRevision };
+
+    const legacy = await history(remote);
+    expect(legacy.overviewHandoffs).toEqual(overview.overviewHandoffs);
+    expect(legacy).not.toHaveProperty('overviewHandoffsReused');
+    remote.executor.nativeExecutionReadiness = () => ({ ready: true });
+    const reused = await history(remote, options);
+    expect(reused).not.toHaveProperty('overviewHandoffs');
+    expect(reused).toMatchObject({ ...options, overviewHandoffsReused: true, detailCardId: cardId, detailHandoffIds: [task.id] });
+    expect(reused.handoffs).toEqual([legacy.handoffs[0]]);
+    expect(reused.handoffs[0]).toMatchObject({ id: task.id, requestId: task.requestId });
+    expect(reused.nativeTextAuthorizations).toEqual(legacy.nativeTextAuthorizations);
+    expect(reused.executionPermissionRequests).toEqual(legacy.executionPermissionRequests);
+    expect(legacy.nativeTextExecutionReadiness).toEqual({ ready: false });
+    expect(reused.nativeTextExecutionReadiness).toEqual({ ready: true });
+
+    store.db.prepare(setGoal).run('Changed on the same connection', other.id);
+    const changed = await history(remote, options);
+    expect(changed).not.toHaveProperty('overviewHandoffsReused');
+    expect(changed.overviewHandoffsRevision).not.toBe(options.overviewHandoffsRevision);
+    expect(changed.overviewHandoffs).toContainEqual(expect.objectContaining({ id: other.id, goal: 'Changed on the same connection' }));
+
+    const writer = new DatabaseSync(store.databasePath);
+    try { writer.prepare(setGoal).run('Changed on a second connection', other.id); }
+    finally { writer.close(); }
+    const refreshed = await history(remote, { overviewHandoffsRevision: changed.overviewHandoffsRevision });
+    expect(refreshed).not.toHaveProperty('overviewHandoffsReused');
+    expect(refreshed.overviewHandoffsRevision).not.toBe(changed.overviewHandoffsRevision);
+    expect(refreshed.overviewHandoffs).toContainEqual(expect.objectContaining({ id: other.id, goal: 'Changed on a second connection' }));
+
+    const restarted = new RemoteService({ invocation: { peer: { principal: { kind: 'owner' } } } }, store, {});
+    const afterRestart = await history(restarted, { overviewHandoffsRevision: refreshed.overviewHandoffsRevision });
+    expect(afterRestart).not.toHaveProperty('overviewHandoffsReused');
+    expect(afterRestart.overviewHandoffsRevision).not.toBe(refreshed.overviewHandoffsRevision);
+    expect(afterRestart.overviewHandoffs).toEqual(refreshed.overviewHandoffs);
+    await expect(history(remote, { overviewHandoffsRevision: 'invalid' })).rejects.toThrow('invalid-workspace-revision');
+    await expect(read(remote, 'getWorkspaceOverview', options)).rejects.toThrow('invalid-workspace-revision');
+  });
+
   it('parses a reviewed result once on first overview and still returns complete scoped results', async () => {
     ensureDefaultOrganization(store);
     const cardId = 'dsh-workbench-default-card-v1-workbench';

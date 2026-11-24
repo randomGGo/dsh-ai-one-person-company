@@ -498,7 +498,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const canReadHistoryBodies = canUseTaskScope && workspace.taskHistoryBodyScopeCapability === true
     && typeof adapter.getWorkspaceTaskHistory === 'function';
   const readTaskHistory = useCallback((cardId, taskIds, revision) => canReadHistoryBodies
-    ? adapter.getWorkspaceTaskHistory(cardId, taskIds, revision, includeCatalogRef.current)
+    ? adapter.getWorkspaceTaskHistory(cardId, taskIds, revision, includeCatalogRef.current, workspaceRef.current)
     : adapter.getWorkspaceDetail(cardId, revision, includeCatalogRef.current), [adapter, canReadHistoryBodies]);
   const showTaskHistory = activeTab === 'todo' || (activeTab === 'agentSettings' && selectedId !== null);
   const detailCardId = canUseTaskScope && showTaskHistory

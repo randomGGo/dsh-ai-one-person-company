@@ -49,7 +49,7 @@ export async function apply(ctx) {
         if (!grant || !Number.isFinite(grant.remainingMs) || grant.remainingMs < 0) return metadata;
         return { ...metadata, grant: { ...grant, clientMonotonicDeadline: requestStartedAt + grant.remainingMs } };
       };
-      const readWorkspace = async (revision, overview = false, detailCardId, detailHandoffIds, includeCatalog = true) => {
+      const readWorkspace = async (revision, overview = false, detailCardId, detailHandoffIds, includeCatalog = true, knownOverview) => {
         const requestStartedAt = performance.now();
         const hasScope = overview || detailCardId !== undefined;
         const readFull = () => revision && !hasScope
@@ -59,10 +59,27 @@ export async function apply(ctx) {
           try {
             const scope = { includeModelTrial: false, ...(!includeCatalog ? { includeOrganizationCatalog: false } : {}),
               ...(revision ? { revision } : {}) };
-            workspace = await productAction(
+            const readScoped = (options) => productAction(
               overview ? 'getWorkspaceOverview' : detailHandoffIds ? 'getWorkspaceTaskHistory' : 'getWorkspaceDetail',
-              ...(overview ? [] : [detailCardId]), ...(detailHandoffIds ? [detailHandoffIds] : []), scope,
+              ...(overview ? [] : [detailCardId]), ...(detailHandoffIds ? [detailHandoffIds] : []), options,
             );
+            const overviewHandoffsRevision = detailHandoffIds && Array.isArray(knownOverview?.overviewHandoffs)
+              ? knownOverview.overviewHandoffsRevision : undefined;
+            workspace = await readScoped(overviewHandoffsRevision ? { ...scope, overviewHandoffsRevision } : scope).catch((error) => {
+              if (overviewHandoffsRevision && error.code === 'gateway/internal' && error.message === 'invalid-workspace-revision') {
+                return readScoped(scope);
+              }
+              throw error;
+            });
+            if (workspace?.overviewHandoffsReused === true) {
+              if (overviewHandoffsRevision && workspace.overviewHandoffsRevision === overviewHandoffsRevision) {
+                const { overviewHandoffsReused, ...fresh } = workspace;
+                workspace = { ...fresh, overviewHandoffs: knownOverview.overviewHandoffs };
+              } else {
+                const { revision: _revision, ...fullScope } = scope;
+                workspace = await readScoped(fullScope);
+              }
+            }
           } catch (error) {
             if (error.code !== 'gateway/internal' || error.message !== 'unknown-product-action') throw error;
             workspace = await readFull();
@@ -79,7 +96,8 @@ export async function apply(ctx) {
         getModelTrialState: () => productAction('getModelTrialState'),
         getWorkspaceOverview: (revision, includeCatalog) => readWorkspace(revision, true, undefined, undefined, includeCatalog),
         getWorkspaceDetail: (cardId, revision, includeCatalog) => readWorkspace(revision, false, cardId, undefined, includeCatalog),
-        getWorkspaceTaskHistory: (cardId, handoffIds, revision, includeCatalog) => readWorkspace(revision, false, cardId, handoffIds, includeCatalog),
+        getWorkspaceTaskHistory: (cardId, handoffIds, revision, includeCatalog, knownOverview) =>
+          readWorkspace(revision, false, cardId, handoffIds, includeCatalog, knownOverview),
         getTaskHistoryEntry: (handoffId) => productAction('getTaskHistoryEntry', handoffId),
         getUpdateState: readUpdateState,
         liveUpdate,
