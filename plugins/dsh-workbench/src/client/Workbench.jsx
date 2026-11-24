@@ -45,6 +45,7 @@ import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
 import { ArchiveMaintenancePanel as ArchiveMaintenanceProposalPanel } from './ArchiveMaintenancePanel.jsx';
 import { CeoControlledPatrolSection } from './CeoControlledPatrolPanel.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
+import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 
 const emptyCard = () => ({ title: '', projectName: '', groupName: '', responsibleAgentId: null, description: '', metrics: [] });
 const HANDOFF_HISTORY_BATCH_SIZE = 50;
@@ -1121,6 +1122,45 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setWorkspace((old) => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
     updateReviewDraftDirty(saved.handoffId, false);
   }, input.risk === 'ordinary' ? '普通授权内成果已提交独立复核请求' : '待用户决策记录已提交；未执行任务或增加权限');
+
+  const checkOrSaveReviewRequest = async (attempt, checking) => {
+    const { input, sessionId } = attempt;
+    let outcome = { status: 'unconfirmed', message: checking ? '暂时无法核对本次验收请求。可在此重新读取。' : undefined };
+    await run(async () => {
+      if (!checking) {
+        const saved = await readWithDeadline(() => adapter.createReviewRequest(input));
+        if (!reviewRequestBindsResult(saved, attempt) || !matchesNewReviewRequest(saved, input)) {
+          outcome = { status: 'unconfirmed' };
+          return;
+        }
+        setWorkspace(old => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
+        outcome = { status: 'saved' };
+        return;
+      }
+      const current = await readWithDeadline(() => readCurrentTaskWorkspace(input.handoffId));
+      const task = current.handoffs.find(item => item.id === input.handoffId);
+      if (!task || !Array.isArray(current.reviewRequests)) return;
+      const execution = task.execution;
+      if (execution?.status !== 'completed' || execution.sessionId !== sessionId || !execution.result
+        || await digestReviewResultInBrowser(task.id, sessionId, execution.result) !== input.expectedResultDigest) {
+        outcome = { status: 'unconfirmed', message: '原成果已变化。请停止核对，重新打开任务查看当前成果。' };
+        return;
+      }
+      const saved = current.reviewRequests.find(item => item.handoffId === input.handoffId);
+      if (!saved) {
+        outcome = { status: 'pending', message: '本次请求尚未记录。可继续核对，或按原内容重试。' };
+        return;
+      }
+      if (!reviewRequestBindsResult(saved, attempt)) {
+        outcome = { status: 'unconfirmed', message: '已有请求与本次成果不一致。请核对原任务后重试读取。' };
+        return;
+      }
+      setWorkspace(old => ({ ...old, reviewRequests: mergeReviewRequest(old.reviewRequests ?? [], saved) }));
+      outcome = matchesNewReviewRequest(saved, input) ? { status: 'saved' }
+        : { status: 'changed', message: '已读取另一份验收请求。请查看下方实际记录。' };
+    }, undefined, () => {});
+    return outcome;
+  };
 
   const decideReviewRequest = async (input, request) => {
     let outcome = { status: 'failed', message: '当前操作未提交。请稍后再试。' };
@@ -3811,9 +3851,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
                 busy={busy} onRefresh={() => refreshHandoff(item.id)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
-              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
+              {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onCreate={createReviewRequest} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onSubmitIndependentReview={submitIndependentReview} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
                 onBackToTask={hasFirstActions && selectedTaskReviewAction
-                  ? () => revealTaskControl(reviewShortcutRef.current, detailRef.current, 'nearest') : undefined} />}
+                  ? () => {
+                    detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+                    reviewShortcutRef.current?.focus({ preventScroll: true });
+                  } : undefined} />}
               {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
                 adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
               {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
@@ -4190,6 +4233,17 @@ function formatExecutionStatus(status, handoff) {
   if (handoff?.execution?.slotParkStatus === 'parked-awaiting-governance' || handoff?.execution?.slotPark?.status === 'parked') return '已让出执行槽，等待档案治理';
   if (status === 'interrupted') return '中断，状态待核实';
   return ({ pending: '待手动执行', queued: '排队等待', queued_paused: '排队已暂停', cancelled: '已撤回', starting: '创建会话中', running: '执行中', completed: '已完成', failed: '失败', interrupted: '中断，可刷新' })[status] ?? status;
+}
+
+function reviewRequestBindsResult(saved, { input, sessionId }) {
+  return Boolean(saved?.id && saved.createdAt) && saved.handoffId === input.handoffId
+    && saved.sessionId === sessionId && saved.resultDigest === input.expectedResultDigest
+    && saved.resultBinding !== 'stale' && ['pending_review', 'pending_user', 'accepted', 'rejected'].includes(saved.status);
+}
+
+function matchesNewReviewRequest(saved, input) {
+  return (saved.originalRisk ?? saved.risk) === input.risk && saved.rationale === input.rationale
+    && (saved.authorizationRef ?? null) === input.authorizationRef;
 }
 
 function reviewDecisionBindingMatches(saved, request) {

@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
-import { loadReviewerPublicKeys, independentReviewPayload } from '../src/host/review-verification.mjs';
+import { digestReviewResult, loadReviewerPublicKeys, independentReviewPayload } from '../src/host/review-verification.mjs';
 import { createReviewRequestInput, decideReviewRequestInput, independentReviewInput } from '../src/client/schemas.mjs';
 import { todoBadgeCount } from '../src/client/workspace-navigation.mjs';
 import { DailyReport, HandoffReviewPanel } from '../src/client/WorkspacePages.jsx';
@@ -53,6 +53,22 @@ function signReview(request, input, privateKey) {
 }
 
 describe('host review request queue', () => {
+  it('rejects an outdated result digest before creating a review and accepts the exact replay', async () => {
+    const { store } = openStore();
+    const { handoff, sessionId } = await createCompletedHandoff(store);
+    const expectedResultDigest = digestReviewResult(handoff.id, sessionId, handoff.execution.result);
+    const input = { handoffId: handoff.id, risk: 'important', rationale: 'Original result',
+      expectedResultDigest };
+    const update = store.db.prepare('UPDATE workbench_handoffs SET execution_result_json=? WHERE id=?');
+    update.run(JSON.stringify({ ...handoff.execution.result, summary: 'New result in the same session' }), handoff.id);
+    expect(() => store.createReviewRequest(input)).toThrow('review-result-stale');
+    expect(store.listReviewRequests()).toEqual([]);
+    update.run(JSON.stringify(handoff.execution.result), handoff.id);
+    const request = store.createReviewRequest(input);
+    expect(request.resultDigest).toBe(expectedResultDigest);
+    expect(store.createReviewRequest(input)).toEqual(request);
+  });
+
   it('reuses an unchanged result digest and rechecks the exact stored result on every summary read', async () => {
     const { store } = openStore();
     const { handoff } = await createCompletedHandoff(store);

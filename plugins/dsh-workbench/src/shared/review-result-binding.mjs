@@ -1,0 +1,11 @@
+import { stableJson } from './stable-json.mjs';
+
+export function reviewResultPayload(handoffId, sessionId, result) {
+  return JSON.stringify({ handoffId, sessionId, result: stableJson(result) });
+}
+
+export async function digestReviewResultInBrowser(handoffId, sessionId, result) {
+  const bytes = new TextEncoder().encode(reviewResultPayload(handoffId, sessionId, result));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}

@@ -6909,6 +6909,7 @@ export class WorkbenchStore {
     if (escalateRequestId && risk === 'ordinary') throw new Error('invalid-review-escalation');
     return this.transaction(() => {
       const current = this.readReviewableResult(handoffId);
+      if (input.expectedResultDigest !== undefined && input.expectedResultDigest !== current.resultDigest) throw new Error('review-result-stale');
       const existing = this.db.prepare('SELECT * FROM workbench_review_requests WHERE handoff_id=?').get(handoffId);
       if (escalateRequestId) {
         if (!existing || existing.id !== escalateRequestId) throw new Error('review-request-conflict');

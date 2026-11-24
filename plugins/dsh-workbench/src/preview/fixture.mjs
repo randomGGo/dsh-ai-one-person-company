@@ -5,6 +5,7 @@ import { executionPermissionScopeSignature, isUnstartedHandoffExecution, prepare
 import { createBlockedModelTrial, modelTrialSignature, prepareModelTrial } from '../shared/model-trial.mjs';
 import { SyntheticReadBroker } from '../shared/synthetic-read-grant.mjs';
 import { SyntheticOfflineTrialService } from '../host/synthetic-offline-trial.mjs';
+import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 import { normalizeLongTermModelContractDraft, longTermModelContractContentDigest, LONG_TERM_MODEL_CONTRACT_DIGEST_VERSION } from '../shared/long-term-model-contract.mjs';
 import { mergeProjectProgress } from '../shared/project-progress.mjs';
 import {
@@ -300,7 +301,7 @@ export function createFixtureAdapter() {
       return structuredClone(record);
     },
     async createReviewRequest(input) {
-      if (!input || Object.keys(input).some((key) => !['handoffId', 'risk', 'rationale', 'authorizationRef', 'escalateRequestId'].includes(key))) throw new Error('invalid-review-request');
+      if (!input || Object.keys(input).some((key) => !['handoffId', 'risk', 'rationale', 'authorizationRef', 'escalateRequestId', 'expectedResultDigest'].includes(key))) throw new Error('invalid-review-request');
       const handoff = workspace.handoffs.find((item) => item.id === input.handoffId);
       if (!handoff || handoff.execution?.status !== 'completed' || !handoff.execution.sessionId || !handoff.execution.result) throw new Error('review-result-unavailable');
       if (!['ordinary', 'important', 'irreversible', 'outside_scope'].includes(input.risk)) throw new Error('invalid-review-risk');
@@ -309,7 +310,8 @@ export function createFixtureAdapter() {
       const escalation = input.escalateRequestId != null;
       if (escalation && input.risk === 'ordinary') throw new Error('invalid-review-escalation');
       if (!escalation && input.risk === 'ordinary' && !authorizationRef) throw new Error('review-authorization-required');
-      const resultDigest = fixtureResultDigest(handoff.id, handoff.execution.sessionId, handoff.execution.result);
+      const resultDigest = await digestReviewResultInBrowser(handoff.id, handoff.execution.sessionId, handoff.execution.result);
+      if (input.expectedResultDigest !== undefined && input.expectedResultDigest !== resultDigest) throw new Error('review-result-stale');
       const existing = workspace.reviewRequests.find((item) => item.handoffId === handoff.id);
       if (escalation) {
         if (!existing || existing.id !== input.escalateRequestId) throw new Error('review-request-conflict');
@@ -339,7 +341,7 @@ export function createFixtureAdapter() {
       if (!['accept', 'reject'].includes(input.decision)) throw new Error('invalid-review-decision');
       if (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.length > 1000) throw new Error('invalid-review-reason');
       if (request.risk === 'ordinary' || request.status === 'pending_review') throw new Error('review-independent-review-required');
-      assertFixtureReviewCurrent(workspace, request);
+      await assertFixtureReviewCurrent(workspace, request);
       if (request.status !== 'pending_user') {
         const expectedStatus = input.decision === 'accept' ? 'accepted' : 'rejected';
         if (request.status !== expectedStatus || request.decidedBy !== 'owner' || request.reason !== input.reason.trim()) throw new Error('review-request-conflict');
@@ -352,7 +354,7 @@ export function createFixtureAdapter() {
       if (!input || Object.keys(input).some((key) => !['id', 'reviewerId', 'decision', 'evidence', 'signature'].includes(key))) throw new Error('invalid-independent-review');
       const request = workspace.reviewRequests.find((item) => item.id === input.id);
       if (!request || request.status !== 'pending_review') throw new Error('review-not-pending-review');
-      assertFixtureReviewCurrent(workspace, request);
+      await assertFixtureReviewCurrent(workspace, request);
       throw new Error('预览不执行签名验真；独立复核凭证只能由 Host 验签');
     },
     async saveProjectProgress(input) {
@@ -620,21 +622,8 @@ function validFixtureDate(value) {
   return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1];
 }
 
-function assertFixtureReviewCurrent(workspace, request) {
+async function assertFixtureReviewCurrent(workspace, request) {
   const handoff = workspace.handoffs.find((item) => item.id === request.handoffId);
   if (!handoff || handoff.execution?.sessionId !== request.sessionId
-    || fixtureResultDigest(handoff.id, handoff.execution.sessionId, handoff.execution.result) !== request.resultDigest) throw new Error('review-result-stale');
-}
-
-function fixtureResultDigest(handoffId, sessionId, result) {
-  const text = JSON.stringify({ handoffId, sessionId, result: stableFixtureJson(result) });
-  let hash = 0x811c9dc5;
-  for (const character of text) hash = Math.imul(hash ^ character.charCodeAt(0), 0x01000193);
-  return `preview-fnv1a-${(hash >>> 0).toString(16).padStart(8, '0')}`;
-}
-
-function stableFixtureJson(value) {
-  if (Array.isArray(value)) return value.map(stableFixtureJson);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableFixtureJson(value[key])]));
-  return value;
+    || await digestReviewResultInBrowser(handoff.id, handoff.execution.sessionId, handoff.execution.result) !== request.resultDigest) throw new Error('review-result-stale');
 }

@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { stableJson } from '../shared/stable-json.mjs';
+import { reviewResultPayload } from '../shared/review-result-binding.mjs';
 
 export { stableJson } from '../shared/stable-json.mjs';
 
@@ -7,7 +7,7 @@ const REVIEW_DOMAIN = 'dsh-workbench-independent-review';
 
 export function digestReviewResult(handoffId, sessionId, result) {
   return createHash('sha256')
-    .update(JSON.stringify({ handoffId, sessionId, result: stableJson(result) }), 'utf8')
+    .update(reviewResultPayload(handoffId, sessionId, result), 'utf8')
     .digest('hex');
 }
 

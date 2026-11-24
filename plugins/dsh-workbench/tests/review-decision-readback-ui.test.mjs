@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 
-it('recovers an unconfirmed Owner decision by reading its bound receipt without submitting twice', async () => {
+it('reconciles unconfirmed review requests and Owner decisions before allowing an exact retry', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
@@ -12,6 +12,10 @@ it('recovers an unconfirmed Owner decision by reading its bound receipt without 
     const fixture = createFixtureAdapter();
     const taskId = 'fixture-handoff-completed-user-review';
     window.decisions = [];
+    window.creates = [];
+    const createMode = window.reviewMode.startsWith('create-');
+    window.commitOtherRequest = () => fixture.createReviewRequest({ handoffId: taskId, risk: 'irreversible', rationale: '合成：另一窗口的请求' });
+    window.readSavedRequests = async () => (await fixture.getWorkspace()).reviewRequests;
     const adapter = {
       ...fixture,
       getWorkspace: async () => {
@@ -23,7 +27,19 @@ it('recovers an unconfirmed Owner decision by reading its bound receipt without 
         if (window.reviewMode === 'stale') state.reviewRequests = state.reviewRequests.map(record => ({
           ...record, resultBinding: 'stale',
         }));
+        if (window.readMode === 'changed-result') {
+          state.handoffs.find(task => task.id === taskId).execution.result.summary = '合成：同一会话的新成果';
+        }
         return state;
+      },
+      createReviewRequest: async (input) => {
+        window.creates.push(input);
+        if (window.creates.length === 1) {
+          const saved = window.reviewMode === 'create-recorded' ? await fixture.createReviewRequest(input) : null;
+          await new Promise(resolve => { window.releaseCreate = resolve; });
+          if (saved) return saved;
+        }
+        return fixture.createReviewRequest(input);
       },
       decideReviewRequest: async (input) => {
         window.decisions.push(input);
@@ -35,7 +51,7 @@ it('recovers an unconfirmed Owner decision by reading its bound receipt without 
         return new Promise(resolve => { window.releaseDecision = () => resolve(saved); });
       },
     };
-    const request = window.reviewMode === 'unrequested' ? Promise.resolve(null)
+    const request = createMode || window.reviewMode === 'unrequested' ? Promise.resolve(null)
       : fixture.createReviewRequest({ handoffId: taskId, risk: 'important', rationale: '合成待验收请求' });
     request.then((request) => {
       if (request) window.commitOtherDecision = () => fixture.decideReviewRequest({ id: request.id, decision: 'reject', reason: '合成：另一窗口决定' });
@@ -48,7 +64,8 @@ it('recovers an unconfirmed Owner decision by reading its bound receipt without 
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server'] });
   try {
-    for (const mode of ['recorded', 'pending', 'changed', 'unrequested', 'stale']) {
+    for (const mode of ['recorded', 'pending', 'changed', 'unrequested', 'stale',
+      'create-recorded', 'create-pending', 'create-competing', 'create-replaced']) {
       const width = mode === 'unrequested' || mode === 'stale' ? 800 : 1040;
       const page = await browser.newPage({ viewport: { width, height: 720 }, serviceWorkers: 'block' });
       const url = 'http://127.0.0.1/review-decision-fixture';
@@ -68,6 +85,65 @@ it('recovers an unconfirmed Owner decision by reading its bound receipt without 
       await nav.getByRole('button', { name: /^待办/u }).press('Enter');
       const progress = page.getByRole('region', { name: '当前任务进展', exact: true });
       const review = page.getByRole('region', { name: '结果复核与用户决策', exact: true });
+      if (mode.startsWith('create-')) {
+        await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
+        await page.getByRole('button', { name: '查看结果：复核内容互动记录', exact: true }).press('Enter');
+        await progress.getByRole('button', { name: '发起成果验收', exact: true }).press('Enter');
+        await review.getByRole('combobox', { name: '风险类型' }).selectOption('important');
+        const rationale = review.getByRole('textbox', { name: '提出理由', exact: true });
+        await rationale.fill('合成：申请验收当前成果');
+        await review.getByRole('button', { name: '提交验收请求', exact: true }).press('Enter');
+        await page.waitForFunction(() => window.releaseCreate);
+        await page.clock.fastForward(15_100);
+        const check = review.getByRole('button', { name: '核对本次验收请求', exact: true });
+        await check.waitFor();
+        expect(await rationale.inputValue()).toBe('合成：申请验收当前成果');
+        expect(await rationale.isDisabled()).toBe(true);
+        expect(await check.evaluate(el => document.activeElement === el)).toBe(true);
+        const retry = review.getByRole('button', { name: '按原请求重试', exact: true });
+        expect(await retry.count()).toBe(0);
+        if (mode === 'create-recorded') {
+          await page.evaluate(() => { window.readMode = 'offline'; });
+          await check.press('Enter');
+          await review.getByText(/暂时无法核对本次验收请求/).waitFor();
+          await page.evaluate(() => { window.readMode = 'wrong-binding'; });
+          await check.press('Enter');
+          await review.getByText(/已有请求与本次成果不一致/).waitFor();
+          expect(await retry.count()).toBe(0);
+          await page.evaluate(() => { window.readMode = 'matched'; });
+          await check.press('Enter');
+          await review.getByText('验收请求已保存。', { exact: true }).waitFor();
+        } else if (mode === 'create-pending') {
+          await check.press('Enter');
+          await review.getByText(/本次请求尚未记录/).waitFor();
+          await retry.press('Enter');
+          await review.getByText('验收请求已保存。', { exact: true }).waitFor();
+          const writes = await page.evaluate(() => window.creates);
+          expect(writes).toHaveLength(2);
+          expect(writes[1]).toEqual(writes[0]);
+          await page.evaluate(() => window.releaseCreate());
+        } else if (mode === 'create-competing') {
+          await page.evaluate(() => window.commitOtherRequest());
+          await check.press('Enter');
+          await review.getByText(/已读取另一份验收请求/).waitFor();
+          await review.getByText('提出理由：合成：另一窗口的请求', { exact: true }).waitFor();
+          expect(await review.getByText('验收请求已保存。', { exact: true }).count()).toBe(0);
+        } else {
+          await page.evaluate(() => { window.readMode = 'changed-result'; });
+          await check.press('Enter');
+          await review.getByText(/原成果已变化/).waitFor();
+          expect(await retry.count()).toBe(0);
+          await review.getByRole('button', { name: '停止核对并放弃草稿', exact: true }).press('Enter');
+          expect(await rationale.inputValue()).toBe('');
+        }
+        expect(await page.evaluate(() => window.creates.length)).toBe(mode === 'create-pending' ? 2 : 1);
+        const saved = await page.evaluate(() => window.readSavedRequests());
+        expect(saved).toHaveLength(mode === 'create-replaced' ? 0 : 1);
+        await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+        await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
+        await page.close();
+        continue;
+      }
       if (mode === 'unrequested' || mode === 'stale') {
         await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
         await page.getByRole('button', { name: '查看结果：复核内容互动记录', exact: true }).press('Enter');
@@ -142,6 +218,7 @@ it('recovers an unconfirmed Owner decision by reading its bound receipt without 
       const receipt = progress.getByRole('button', { name: '查看验收回执', exact: true });
       await review.getByRole('button', { name: '返回任务进展', exact: true }).press('Enter');
       expect(await receipt.evaluate(el => document.activeElement === el)).toBe(true);
+      expect(await progress.evaluate(el => el.closest('aside').scrollTop)).toBe(0);
       await receipt.press('Enter');
       expect(await review.evaluate(el => document.activeElement === el)).toBe(true);
       await page.evaluate(() => window.releaseDecision());
@@ -151,4 +228,4 @@ it('recovers an unconfirmed Owner decision by reading its bound receipt without 
       await page.close();
     }
   } finally { await browser.close(); }
-}, 20_000);
+}, 32_000);

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { DailyReport, HandoffReviewPanel } from '../src/client/WorkspacePages.jsx';
 import { createFixtureAdapter } from '../src/preview/fixture.mjs';
+import { digestReviewResult } from '../src/host/review-verification.mjs';
 
 const dateLabel = (value) => value == null ? '未知' : String(value);
 
@@ -31,12 +32,14 @@ describe('workbench review request UI and preview contract', () => {
     const workspace = await adapter.getWorkspace();
     expect(workspace.reviewRequests).toEqual([]);
     const handoff = workspace.handoffs.find((item) => item.id === 'fixture-handoff-completed');
-    const input = { handoffId: handoff.id, risk: 'ordinary', rationale: '核对已有授权内的指标结果', authorizationRef: 'AUTH-TEST-1' };
+    const expectedResultDigest = digestReviewResult(handoff.id, handoff.execution.sessionId, handoff.execution.result);
+    const input = { handoffId: handoff.id, risk: 'ordinary', rationale: '核对已有授权内的指标结果', authorizationRef: 'AUTH-TEST-1',
+      expectedResultDigest };
     const request = await adapter.createReviewRequest(input);
     expect(request).toMatchObject({
       handoffId: handoff.id, sessionId: handoff.execution.sessionId, risk: 'ordinary', authorizationRef: input.authorizationRef, status: 'pending_review',
     });
-    expect(request.resultDigest).toMatch(/^preview-fnv1a-/);
+    expect(request.resultDigest).toBe(expectedResultDigest);
     expect(await adapter.createReviewRequest(input)).toEqual(request);
     await expect(adapter.createReviewRequest({ ...input, authorizationRef: '' })).rejects.toThrow('review-authorization-required');
     await expect(adapter.decideReviewRequest({ id: request.id, decision: 'accept', reason: '不应接受普通复核' })).rejects.toThrow('review-independent-review-required');

@@ -64,6 +64,7 @@ export const createReviewRequestInput = () => z.strictObject({
   rationale: z.string().trim().min(1).max(1000),
   authorizationRef: z.string().trim().min(1).max(240).nullable().optional(),
   escalateRequestId: id().optional(),
+  expectedResultDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 export const decideReviewRequestInput = () => z.strictObject({ id: id(), decision: z.enum(['accept', 'reject']), reason: z.string().trim().min(1).max(1000) });
 export const independentReviewInput = () => z.strictObject({
