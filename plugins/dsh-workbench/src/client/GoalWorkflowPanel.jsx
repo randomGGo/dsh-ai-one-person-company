@@ -98,7 +98,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   </details>;
 }
 
-export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
   onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
@@ -872,6 +872,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
             onRefresh={control => refreshDelivery(step.id, control)}
             onFocusReceipt={onFocusDeliveryReceipt}
+            onViewWorkspace={workspaceBindingAvailable
+              ? (source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openWorkspace: true, trigger }) : undefined}
             onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true, trigger })} />
           {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
             workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}

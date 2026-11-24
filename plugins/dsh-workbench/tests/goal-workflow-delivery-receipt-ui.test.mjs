@@ -491,7 +491,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
         const hasTwoFiles = acceptanceScenario === 'two-file-acceptance';
-        const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file'].includes(acceptanceScenario);
+        const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file', 'no-file-preview'].includes(acceptanceScenario);
         const child = { ...task, id: 'fixture-child', goal: '合成交付文件', ...(dispatchScenario ? { execution: { status: 'pending' } } : {}) };
         const reviewer = { ...agent, id: 'fixture-reviewer', name: '合成复核者' };
         const reviewTask = { ...task, id: 'fixture-review-task', requestId: 'fixture-review-request', agentId: reviewer.id,
@@ -522,11 +522,13 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         window.dispatchWrites = [];
         window.reviewDetailReads = [];
         window.fixture = { reads: 0, accepted: null, inspected: [], archives: [] };
+        window.workspaceBindingReads = [];
         window.workspaceReads = { overview: 0, full: 0, details: [], handoffs: [] };
         const compact = window.useCompactTodo;
         const tasks = hasDeliveryFile || reviewScenario ? [task, child] : acceptanceScenario === 'dispatch-lost' ? [task, historyChild] : [task];
         const common = { cards: [card], agents: reviewScenario || acceptanceScenario === 'dispatch-not-saved' ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
           pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
+          taskWorkspaceBindingCapability: acceptanceScenario === 'unbound-file',
           completedWorkflowHandoffIds: acceptanceScenario ? [] : [task.id],
           taskHistoryBodyScopeCapability: compact };
         const overviewHandoffs = tasks.map(({ id, cardId, agentId, goal, execution, createdAt }) =>
@@ -605,7 +607,13 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
             if (window.fixture.accepted || window.fixture.archives.length) throw new Error('fixture workflow reread unavailable');
             return workflow;
           },
-          inspectGoalWorkflowDeliveryFile: async (input) => {
+          ...(acceptanceScenario === 'unbound-file' ? {
+            getTaskWorkspaceBinding: async (id) => { window.workspaceBindingReads.push(id); return null; },
+            inspectTaskWorkspaceBinding: async () => { throw new Error('Unexpected repository inspection'); },
+            previewTaskWorkspaceBinding: async () => { throw new Error('Unexpected binding preview'); },
+            bindTaskWorkspace: async () => { throw new Error('Unexpected binding write'); },
+          } : {}),
+          inspectGoalWorkflowDeliveryFile: acceptanceScenario === 'no-file-preview' ? undefined : async (input) => {
             window.fixture.inspected.push(input);
             if (window.holdNextDeliveryFile) {
               window.holdNextDeliveryFile = false;
@@ -721,8 +729,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const openTask = async (acceptanceScenario = null, compact = true) => {
       const page = await openTodo(acceptanceScenario, 1200, compact);
       await page.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }).click();
-      const focus = ['stale-file', 'unbound-file', 'two-file-acceptance'].includes(acceptanceScenario)
-        ? '#workflow-delivery-acceptance-fixture-step-files:focus' : '#workflow-delivery-acceptance-fixture-step[open] summary:focus';
+      const focus = acceptanceScenario === 'no-file-preview' ? '#workflow-delivery-acceptance-fixture-step-source[open] summary:focus'
+        : ['stale-file', 'unbound-file', 'two-file-acceptance'].includes(acceptanceScenario)
+          ? '#workflow-delivery-acceptance-fixture-step-files:focus' : '#workflow-delivery-acceptance-fixture-step[open] summary:focus';
       await page.locator(focus).waitFor();
       expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1,
         details: compact ? ['fixture-card'] : [], handoffs: [] });
@@ -1098,13 +1107,42 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await different.close();
 
     const unbound = await openTask('unbound-file');
+    await applyWorkspaceStyles(unbound);
+    await unbound.setViewportSize({ width: 720, height: 520 });
     const unboundDelivery = unbound.getByLabel('交付详情');
-    await unboundDelivery.getByRole('button', { name: '预览此文件：delivery.txt' }).click();
+    await unboundDelivery.getByRole('button', { name: '预览此文件：delivery.txt' }).press('Enter');
     await unboundDelivery.getByRole('status').filter({ hasText: '执行任务未登记独立 Git 工作区' }).waitFor({ timeout: 3000 });
+    const workspaceLink = unboundDelivery.getByRole('button', { name: '查看执行任务的工作区：delivery.txt' });
+    await unbound.keyboard.press('Tab');
+    await expectFocusInView(workspaceLink);
+    await unbound.keyboard.press('Enter');
+    await unbound.getByRole('heading', { name: '合成交付文件', exact: true }).waitFor();
+    const binding = unbound.locator('details.task-workspace-binding[open]');
+    await expectFocusInView(binding.getByText('代码工作区与修改范围', { exact: true }));
+    await binding.getByText('此任务尚未关联代码工作区。', { exact: true }).waitFor();
+    await unbound.getByRole('button', { name: '返回上一个任务：合成交付任务' }).press('Enter');
+    await expectFocusInView(workspaceLink);
+    expect(await unbound.evaluate(() => window.workspaceBindingReads)).toEqual(['fixture-child']);
     await unboundDelivery.getByText('确认接受本轮交付', { exact: true }).press('Enter');
     expect(await unboundDelivery.getByRole('button', { name: '接受此版本' }).isDisabled()).toBe(true);
     expect(await unbound.evaluate(() => window.deliveryWrites())).toBe(0);
     await unbound.close();
+
+    const unavailable = await openTask('no-file-preview');
+    const unavailableDelivery = unavailable.getByRole('region', { name: '交付详情', exact: true });
+    const fileSource = unavailableDelivery.getByText('文件登记与执行任务', { exact: true });
+    await expectFocusInView(fileSource);
+    await fileSource.press('Enter');
+    await unavailableDelivery.getByRole('button', { name: '核对文件来源', exact: true }).press('Enter');
+    await expectFocusInView(fileSource);
+    await unavailableDelivery.getByText('当前没有已绑定的只读预览入口。可在「文件登记与执行任务」核对交付来源。', { exact: true }).waitFor();
+    expect(await unavailableDelivery.getByText('请预览全部必交文件。', { exact: false }).count()).toBe(0);
+    expect(await unavailableDelivery.getByRole('button', { name: '继续终验', exact: true }).count()).toBe(0);
+    await unavailableDelivery.getByText('确认接受本轮交付', { exact: true }).press('Enter');
+    await unavailableDelivery.getByText('当前无法预览必交文件，暂不能终验。', { exact: false }).waitFor();
+    expect(await unavailableDelivery.getByRole('button', { name: '接受此版本' }).isDisabled()).toBe(true);
+    expect(await unavailable.evaluate(() => window.deliveryWrites())).toBe(0);
+    await unavailable.close();
 
     const stale = await openTask('stale-file');
     const deliveryFile = stale.getByLabel('交付详情');

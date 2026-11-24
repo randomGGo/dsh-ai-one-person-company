@@ -1027,7 +1027,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   useEffect(() => {
     if (!handoffFocusRequest || needsFullWorkspace) return;
-    const { handoffId, openDeliverables, openDouyinEvidence, openWorkflow, openMemory, linkedOrigin } = handoffFocusRequest;
+    const { handoffId, openDeliverables, openDouyinEvidence, openWorkflow, openMemory, openWorkspace, linkedOrigin } = handoffFocusRequest;
     const archived = archivedHandoff?.id === handoffId;
     const task = archived ? archivedHandoffRef.current : handoffRefs.current.get(handoffId);
     if (task) {
@@ -1039,6 +1039,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }
       const section = openDouyinEvidence ? task.querySelector('details.douyin-handoff-evidence')
         : openDeliverables ? task.querySelector('details.task-deliverables')
+        : openWorkspace ? task.querySelector('details.task-workspace-binding')
         : openMemory ? task.querySelector('.task-memory-manifest > details')
         : openWorkflow ? task.querySelector('.goal-workflow') : null;
       if (section?.tagName === 'DETAILS') section.open = true;
@@ -2096,7 +2097,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }));
   }, '已创建 CEO 目标归属判断任务；尚未启动。');
 
-  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openWorkflow = false, openMemory = false, deliveryAcceptance = null,
+  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openWorkflow = false, openMemory = false, openWorkspace = false, deliveryAcceptance = null,
     returnOrigin = captureDetailOrigin(), returningFromLink = null } = {},
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
@@ -2142,7 +2143,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const revision = deliveryAcceptance ? (prior?.revision ?? 0) + 1 : prior.revision;
       return { ...old, [handoff.id]: { revision, target: deliveryAcceptance } };
     });
-    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openWorkflow, openMemory, linkedOrigin: returningFromLink?.origin });
+    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openWorkflow, openMemory, openWorkspace, linkedOrigin: returningFromLink?.origin });
     if (activeTab === 'overview' || openMemory) setActiveTab('todo');
     return true;
   };
@@ -4141,6 +4142,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                     ? () => openTeamProposal(teamWorkflow, item.goal) : undefined} />;
               })()}
               {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
+                workspaceBindingAvailable={workspace.taskWorkspaceBindingCapability === true}
                 issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
                 decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}
                 onFocusPlanInput={hasFirstActions && canSetDeliveryPlan ? focusPlanControl : undefined}
