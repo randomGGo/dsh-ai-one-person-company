@@ -16,6 +16,9 @@ it('keeps card run history separate and filters only the available readback', as
         ['failed', '此卡失败', 'failed', '2026-11-22T12:00:00'],
         ['older', '此卡较早', 'completed', '2026-11-21T12:00:00'],
         ['extra', '此卡第四条', 'completed', '2026-11-20T12:00:00'],
+        ['fifth', '此卡第五条', 'completed', '2026-11-19T12:00:00'],
+        ['sixth', '此卡第六条', 'completed', '2026-11-18T12:00:00'],
+        ['final-page', '此卡尾页', 'completed', '2026-11-17T12:00:00'],
         ['unrelated', '另一张卡片', 'completed', '2026-11-24T12:00:00'],
       ].map(([id, goal, status, createdAt]) => ({ id, goal, createdAt, cardId: id === 'unrelated' ? 'other' : 'card', execution: { status } }));
       window.detailsOpened = [];
@@ -32,11 +35,16 @@ it('keeps card run history separate and filters only the available readback', as
     await page.setContent('<div id="root"></div>');
     await page.addScriptTag({ content: bundle });
     const history = page.getByRole('region', { name: '此卡片的运行历史' });
-    await history.getByText('已读回 4 条').waitFor();
+    await history.getByText('已读回 7 条').waitFor();
     expect(await history.getByRole('listitem').count()).toBe(3);
     expect(await history.getByText('另一张卡片').count()).toBe(0);
-    await history.getByRole('button', { name: '显示更多运行记录' }).click();
-    expect(await history.getByRole('listitem').count()).toBe(4);
+    const more = history.getByRole('button', { name: '显示更多运行记录' });
+    await more.press('Enter');
+    expect(await history.getByRole('listitem').count()).toBe(6);
+    expect(await history.locator('button:focus').textContent()).toContain('此卡第四条');
+    await more.press('Enter');
+    expect(await history.getByRole('listitem').count()).toBe(7);
+    expect(await history.locator('button:focus').textContent()).toContain('此卡尾页');
     await history.getByText('筛选运行记录', { exact: true }).click();
     await history.getByLabel('执行状态').selectOption('失败');
     await history.getByText('符合条件 1 条').waitFor();
@@ -45,7 +53,8 @@ it('keeps card run history separate and filters only the available readback', as
     await history.getByLabel('创建日期').fill('2026-11-22');
     await history.getByRole('button', { name: /此卡失败/ }).press('Enter');
     expect(await page.evaluate(() => window.detailsOpened)).toEqual(['failed']);
-    await history.getByRole('button', { name: '清除筛选' }).click();
+    await history.getByRole('button', { name: '清除筛选' }).press('Enter');
     expect(await history.getByRole('listitem').count()).toBe(3);
+    expect(await history.getByLabel('执行状态').evaluate(element => element === document.activeElement)).toBe(true);
   } finally { await browser.close(); }
 }, 20_000);

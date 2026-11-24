@@ -13,4 +13,4 @@
 .workbench .card-run-history-item span { color: #a4d6cc; overflow-wrap: anywhere; }
 .workbench .card-run-history-item:hover:not(:disabled) { background: #1a303b; }
 .workbench .card-run-history-item:disabled { opacity: .62; cursor: default; }
-.workbench .card-run-history :is(summary, button):focus-visible { outline: 2px solid #8acec5; outline-offset: 2px; }
+.workbench .card-run-history :is(summary, button, li):focus-visible { outline: 2px solid #8acec5; outline-offset: 2px; }

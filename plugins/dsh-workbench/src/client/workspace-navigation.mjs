@@ -101,25 +101,32 @@ export function completedTaskSummaryMatches(task, needle) {
   return Boolean(needle && typeof summary === 'string' && summary.toLocaleLowerCase().includes(needle));
 }
 
-export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks) {
+export const RECENT_TODO_LIMIT = 8;
+
+export function recentTodoTasks(handoffs) {
+  return handoffs.map((item) => ({ item, time: taskTime(item) }))
+    .sort((a, b) => b.time - a.time).slice(0, RECENT_TODO_LIMIT).map(({ item }) => item);
+}
+
+export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks, recentTasks) {
   const taskNumber = taskNumberFromQuery(query);
   if (taskNumber !== undefined) {
     const task = taskNumber && handoffs.find((item) => item.id === taskNumber);
     return task ? [{ id: 'task-number', label: '按任务编号匹配', items: [task] }] : [];
   }
   const customGroup = filter === 'recent'
-    ? [{ id: 'recent', label: '最近交办', statuses: [], items: [...handoffs].sort((a, b) => taskTime(b) - taskTime(a)).slice(0, 8) }]
+    ? [{ id: 'recent', label: '最近交办', statuses: [], items: recentTasks ?? recentTodoTasks(handoffs) }]
     : filter === 'waiting' ? [{ id: 'waiting', label: '等待处理', items: handoffs.filter((item) => activityById.get(item.id)?.waiting) }] : null;
   const groups = customGroup ?? groupedTasks ?? tasksForGroups(handoffs);
   const visibleGroups = customGroup || filter === 'all' ? groups : filter === 'followUp'
     ? groups.filter((group) => group.statuses.some((status) => TODO_STATUSES.has(status)))
     : groups.filter((group) => group.id === filter);
-  const cardById = new Map(cards.map((card) => [card.id, card]));
   const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return visibleGroups.filter((group) => group.items.length > 0);
+  const cardById = new Map(cards.map((card) => [card.id, card]));
   return visibleGroups.map((group) => ({
     ...group,
     items: group.items.filter((item) => {
-      if (!needle) return true;
       const card = cardById.get(item.cardId);
       const frozenCard = item.snapshot?.card;
       const frozenAgent = item.snapshot?.agent;

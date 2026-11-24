@@ -8,7 +8,7 @@ import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
 import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
 import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
-import { cardsForSearch, completedTaskSummaryMatches, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { cardsForSearch, completedTaskSummaryMatches, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
@@ -1850,7 +1850,9 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       activeCount, failedCount, queuedCount, activityById, waitingCount };
   }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask]);
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
-  const recentCount = Math.min(8, handoffs.length);
+  const showRecentTasks = filter === 'recent';
+  const recentTasks = useMemo(() => showRecentTasks ? recentTodoTasks(handoffs) : undefined, [handoffs, showRecentTasks]);
+  const recentCount = Math.min(RECENT_TODO_LIMIT, handoffs.length);
   const allTasksControl = useRef(null);
   const quickFilters = [
     { id: 'followUp', label: '执行待跟进', count: followUpCount },
@@ -1863,7 +1865,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const taskNumber = taskNumberFromQuery(query);
   const exactTask = taskNumber !== undefined;
   const unreadable = exactTask && unreadableHandoffs.some((item) => item.handoffId === taskNumber);
-  const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups);
+  const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups, recentTasks);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   const allMatchedCount = !exactTask && filter !== 'all' && query.trim()
     ? filterTodoGroups(handoffs, cards, 'all', query, activityById, allGroups).reduce((count, group) => count + group.items.length, 0)

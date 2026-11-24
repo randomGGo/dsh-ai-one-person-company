@@ -13,6 +13,21 @@ describe('workspace navigation data views', () => {
     expect(taskGoalPreview(exactLimit + '附加要求')).toBe(exactLimit + '…');
   });
 
+  it('searches within the latest eight tasks, preserving the time fallback and ties', () => {
+    const tasks = Array.from({ length: 10 }, (_, index) => ({
+      id: String(index), goal: `合成任务 ${index}`, createdAt: `2028-01-${String(index + 1).padStart(2, '0')}`,
+      execution: { status: 'pending' },
+    }));
+    tasks[1].execution = { status: 'running', startedAt: '2028-01-11' };
+    tasks[2].execution = { status: 'completed', startedAt: '2028-01-11', completedAt: '2028-01-12' };
+    tasks[3].execution = { status: 'completed', completedAt: '2028-01-12' };
+
+    expect(filterTodoGroups(tasks, [], 'recent')[0].items.map(({ id }) => id))
+      .toEqual(['2', '3', '1', '9', '8', '7', '6', '5']);
+    expect(filterTodoGroups(tasks, [], 'recent', '合成任务 0')).toEqual([]);
+    expect(filterTodoGroups(tasks, [], 'recent', '任务编号：0')[0].items).toEqual([tasks[0]]);
+  });
+
   it('bounds the task result preview while searching its complete saved summary', () => {
     const tail = '附件复核标记';
     const summary = `已核对合成成果。${'复核记录包含文件版本和确认日期。'.repeat(12)}\n${tail}`;
