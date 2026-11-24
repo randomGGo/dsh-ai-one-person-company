@@ -57,7 +57,7 @@
 .workbench .release-update h3 { margin: 0; color: #e0edf2; font-size: 14px; }
 .workbench .release-update p, .workbench .release-update-stage span { margin: 0; color: #9aafbd; font-size: 12px; line-height: 1.65; }
 .workbench .release-channel-select { display: grid; gap: 4px; color: #b2c7d2; font-size: 11px; }
-.workbench .release-channel-select select { width: min(100%, 13rem); min-width: 0; border: 1px solid #375362; border-radius: 6px; padding: 7px; color: #d9e8ed; background: #101b25; }
+.workbench .release-channel-select select { width: auto; min-width: min(100%, 13rem); max-width: 100%; border: 1px solid #375362; border-radius: 6px; padding: 7px; color: #d9e8ed; background: #101b25; }
 .workbench .release-update-stage { display: grid; gap: 3px; border-left: 3px solid #59bba5; padding: 8px 10px; background: #0c211f; }
 .workbench .release-update-stage b { color: #b8e9dc; font-size: 12px; }
 .workbench .release-update-import { position: relative; overflow: hidden; cursor: pointer; }

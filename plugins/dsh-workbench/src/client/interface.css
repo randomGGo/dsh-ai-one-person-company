@@ -161,8 +161,8 @@
 .workbench .wb-ui-surface .ai-workspace-section:hover:not(.is-current) { border-color: #56838c; background: #19313c; }
 .workbench .wb-ui-surface .ai-workspace-section:focus-visible { outline: 2px solid #a5f1e8; outline-offset: 2px; }
 .workbench .wb-ui-surface .ai-workspace-section.is-current { border-color: #3c7478; color: #a5f1e8; background: #18383e; box-shadow: inset 0 -2px #7eddd3; }
-.workbench .wb-ui-surface .ai-workspace-section > span:first-child { font-size: 13px; font-weight: 650; line-height: 19px; }
-.workbench .wb-ui-surface .ai-workspace-section > :is(span, small):last-child { color: #91a7b4; font-size: 11px; font-weight: 400; line-height: 15px; }
+.workbench .wb-ui-surface .ai-workspace-section > span:first-child { font-size: 13px; font-weight: 650; line-height: 1.45; }
+.workbench .wb-ui-surface .ai-workspace-section > :is(span, small):last-child { color: #91a7b4; font-size: 11px; font-weight: 400; line-height: 1.36; }
 .workbench .wb-ui-surface .ai-workspace-section.is-current > :is(span, small):last-child { color: #a4c8c7; }
 .workbench .wb-ui-surface .workspace-business-card { border-color: #304b60; border-radius: 10px; background: #122330; }
 .workbench .wb-ui-surface .workspace-card-title { color: #e7f0f6; font-size: 15px; line-height: 1.5; }
@@ -820,7 +820,7 @@
   border: 0; color: var(--wb-command-accent); background: var(--wb-active-surface);
 }
 .workbench.command-workbench .workbench-command-header .workbench-tab {
-  font-size: 14px; padding-inline: 11px; border-color: transparent; background: none;
+  font-size: 14px; line-height: 1.4; padding-inline: 11px; border-color: transparent; background: none;
 }
 .workbench.command-workbench .workbench-command-header .workbench-tab.is-active {
   color: #daf1e5; background: var(--wb-active-surface); border-color: var(--wb-selection-line);

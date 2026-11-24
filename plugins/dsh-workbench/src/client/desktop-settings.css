@@ -37,6 +37,15 @@
 .workbench .desktop-settings .desktop-settings-heading,
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { flex: 0 0 auto; }
 .workbench .desktop-settings .desktop-settings-content { flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; overflow-y: auto; scrollbar-gutter: stable; }
+@media (max-height: 600px) {
+  .workbench.command-workbench > .workbench-grid:has(> .desktop-settings) {
+    flex: 0 0 auto;
+    grid-template-rows: auto;
+    min-height: 0;
+  }
+  .workbench .desktop-settings.workspace-page.wb-ui-surface,
+  .workbench .desktop-settings .desktop-settings-content { overflow: visible; }
+}
 /* Include the content scrollbar gutter in the fixed rail's alignment axis. */
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { overflow-y: hidden; scrollbar-gutter: stable; padding-block: 3px 0; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections::after { content: ""; flex: 0 0 100%; border-block-end: 1px solid var(--settings-rule); }

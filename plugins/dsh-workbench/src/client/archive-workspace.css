@@ -44,7 +44,7 @@
 .workbench .archive-suggestion code, .workbench .archive-current-path code { overflow-wrap: anywhere; }
 .workbench .archive-current-path { margin: 0; color: #b2c5d0; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .workbench .archive-current-path b { margin-left: 8px; color: #f0b0a6; }
-.workbench .archive-default-path { margin-top: -5px; }
+.workbench .archive-default-path { min-inline-size: 0; margin-top: -5px; overflow-wrap: anywhere; }
 .workbench .archive-path-draft-note { margin: 0; border-left: 2px solid #bd9c53; padding-left: 9px; color: #f0d5a0; font-size: 11px; }
 .workbench .archive-move-confirm { display: flex; align-items: center; gap: 7px; color: #f0d4a9; font-size: 12px; }
 .workbench .archive-explorer { display: grid; grid-template-columns: minmax(150px, 190px) minmax(240px, 1fr) minmax(230px, .9fr); min-height: 470px; max-height: 68vh; border: 1px solid #335064; border-radius: 12px; overflow: hidden; background: #0f1a25; }
