@@ -50,6 +50,7 @@ const HANDOFF_HISTORY_BATCH_SIZE = 50;
 const WORKSPACE_READ_SLOW_MS = 5000;
 const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
 const CARD_DETAIL_READ_TIMEOUT_MS = 15_000;
+const TASK_DETAIL_READ_TIMEOUT_MS = 15_000;
 const workbenchDateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -242,6 +243,26 @@ function readCardDetail(read, apply) {
   };
 }
 
+async function readTaskDetail(read, controller) {
+  const { signal } = controller;
+  const timer = setTimeout(() => controller.abort(new Error('读取超过 15 秒')), TASK_DETAIL_READ_TIMEOUT_MS);
+  let abort;
+  try {
+    const interrupted = new Promise((_, reject) => {
+      abort = () => reject(signal.reason);
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    });
+    return await Promise.race([
+      interrupted,
+      Promise.resolve().then(() => { signal.throwIfAborted(); return read(signal); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
@@ -278,6 +299,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && workspace.cards.every(card => starterCardIds.has(card.id) || (workspace.archiveBindingId && isBoundArchiveSetupCard(card)));
   const [workspaceReadRetry, setWorkspaceReadRetry] = useState(0);
   const [workspaceReadError, setWorkspaceReadError] = useState(null);
+  const [taskOpenFeedback, setTaskOpenFeedback] = useState(null);
+  const taskOpenAttempt = useRef(null);
+  const taskOpenNotice = useRef(null);
   const [selectedId, setSelectedId] = useState(null);
   const [draft, setDraft] = useState(emptyCard);
   const [editingCard, setEditingCard] = useState(false);
@@ -649,6 +673,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   useEffect(() => {
     if (!needsFullWorkspace) return;
     let active = true;
+    const controller = new AbortController();
     const epoch = writeEpochRef.current;
     setWorkspaceReadError(null);
     const needsOnlyAgentCatalog = needsAgentCatalog && !needsTaskScope;
@@ -657,9 +682,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const current = workspaceRef.current;
     const taskIds = detailCardId !== undefined && current.detailCardId === detailCardId ? current.handoffs.map(task => task.id) : [];
     if (detailCardId !== undefined && selectedHandoffId && !taskIds.includes(selectedHandoffId)) taskIds.push(selectedHandoffId);
-    const read = readCatalog ? adapter.getOrganizationCatalog() : catalogOnlyOverview ? adapter.getWorkspaceOverview()
+    const read = () => readCatalog ? adapter.getOrganizationCatalog() : catalogOnlyOverview ? adapter.getWorkspaceOverview()
       : detailCardId === undefined ? adapter.getWorkspace() : readTaskHistory(detailCardId, taskIds);
-    read.then((next) => {
+    readTaskDetail(read, controller).then((next) => {
       if (!active) return;
       if (!readCatalog && !catalogOnlyOverview && !hasWorkspaceHistory(next, detailCardId)) throw new Error('完整任务记录不可用。');
       const catalog = readCatalog ? next : next?.organizationCatalog;
@@ -679,8 +704,25 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         ? workspaceWithDefaults({ ...next, archiveBindingId: next.archiveBindingId ?? old.archiveBindingId })
         : old);
     }).catch((reason) => { if (active) setWorkspaceReadError(messageOf(reason)); });
-    return () => { active = false; };
+    return () => { active = false; controller.abort(); };
   }, [adapter, detailCardId, selectedHandoffId, needsFullWorkspace, needsTaskScope, needsAgentCatalog, readTaskHistory, workspaceReadRetry]);
+
+  useEffect(() => {
+    setTaskOpenFeedback(null);
+    return () => {
+      taskOpenAttempt.current?.abort();
+      taskOpenAttempt.current = null;
+    };
+  }, [adapter]);
+
+  useEffect(() => {
+    const notice = taskOpenNotice.current;
+    if (!taskOpenFeedback || !notice) return;
+    const active = document.activeElement;
+    if (active === document.body || active === taskOpenFeedback.options.returnOrigin?.element || notice.contains(active)) {
+      notice.querySelector('button')?.focus();
+    }
+  }, [taskOpenFeedback]);
 
   // 按当前任务的执行状态只读刷新。旧 Host 仍走原工作区入口。
   // 预览模式不连 Host，因此不建轮询。
@@ -1073,6 +1115,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const closeDetails = ({ restoreFocus = true } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再关闭详情'); return; }
+    setTaskOpenFeedback(null);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
     setLinkedTaskTrail([]);
@@ -1673,7 +1716,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
   const viewOverviewHandoff = async (summary, options) => {
-    options = { ...options, returnOrigin: captureDetailOrigin() };
+    if (busyRef.current || workspaceBootPending) return false;
+    options = { returnOrigin: captureDetailOrigin(), ...options };
+    setTaskOpenFeedback(null);
     const expectedAgentId = options.expectedAgentId;
     const matchesBinding = (task) => !expectedAgentId || (task.cardId === summary.cardId && task.agentId === expectedAgentId);
     if (!hasPartialWorkspace && !expectedAgentId) return viewHandoff(summary, options);
@@ -1682,26 +1727,49 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         && (!hasPartialWorkspace || task.cardId === workspace.detailCardId));
       if (saved && matchesBinding(saved)) return viewHandoff(saved, options);
     }
-    let detailWorkspace;
-    let handoff;
+    const controller = new AbortController();
+    taskOpenAttempt.current = controller;
+    const attempt = { summary, options };
+    setTaskOpenFeedback({ ...attempt, status: 'loading' });
+    let result;
+    let readError;
     const found = await run(async () => {
-      if (canUseTaskScope) {
-        const cardId = summary.cardId ?? null;
-        const currentIds = workspace.detailCardId === cardId
-          ? workspace.handoffs.filter(task => task.cardId === cardId).map(task => task.id) : [];
-        const next = await readTaskHistory(cardId, [...currentIds, summary.id]);
-        if (!hasWorkspaceHistory(next, cardId)) throw new Error('当前任务详情不可用。');
-        handoff = next.handoffs.find((task) => task.id === summary.id);
-        if (handoff) detailWorkspace = next;
-        else if (next.unreadableHandoffs?.some((task) => task.handoffId === summary.id)) throw new Error('当前任务详情不可用。');
-      }
-      if (!handoff) handoff = await adapter.getHandoff(summary.id);
-      if (handoff?.id !== summary.id || typeof handoff.requestId !== 'string' || !handoff.snapshot?.agent || !handoff.execution) {
-        throw new Error('当前任务详情不可用。');
-      }
-      if (!matchesBinding(handoff)) throw new Error('任务归属与返工回执不一致。');
-    });
-    const opened = found && viewHandoff(handoff, options, detailWorkspace?.cards ?? workspace.cards);
+      result = await readTaskDetail(async (signal) => {
+        let detailWorkspace;
+        let handoff;
+        if (canUseTaskScope) {
+          const cardId = summary.cardId ?? null;
+          const currentIds = workspace.detailCardId === cardId
+            ? workspace.handoffs.filter(task => task.cardId === cardId).map(task => task.id) : [];
+          const next = await readTaskHistory(cardId, [...currentIds, summary.id]);
+          signal.throwIfAborted();
+          if (!hasWorkspaceHistory(next, cardId)) throw new Error('当前任务详情不可用。');
+          handoff = next.handoffs.find((task) => task.id === summary.id);
+          if (handoff) detailWorkspace = next;
+          else if (next.unreadableHandoffs?.some((task) => task.handoffId === summary.id)) throw new Error('当前任务详情不可用。');
+        }
+        if (!handoff) handoff = await adapter.getHandoff(summary.id);
+        if (handoff?.id !== summary.id || typeof handoff.requestId !== 'string' || !handoff.snapshot?.agent || !handoff.execution) {
+          throw new Error('当前任务详情不可用。');
+        }
+        if (!matchesBinding(handoff)) throw new Error('任务归属与返工回执不一致。');
+        return { handoff, detailWorkspace };
+      }, controller);
+    }, undefined, (reason) => { readError = reason; });
+    if (taskOpenAttempt.current !== controller) return false;
+    taskOpenAttempt.current = null;
+    if (controller.signal.reason?.name === 'AbortError') {
+      setTaskOpenFeedback(null);
+      restoreDetailOrigin(options.returnOrigin, () => todoResultsRef.current?.focus());
+      return false;
+    }
+    if (!found) {
+      setTaskOpenFeedback({ ...attempt, status: 'failed', reason: readError ?? '当前任务详情不可用。' });
+      return false;
+    }
+    setTaskOpenFeedback(null);
+    const { handoff, detailWorkspace } = result;
+    const opened = viewHandoff(handoff, options, detailWorkspace?.cards ?? workspace.cards);
     if (opened && detailWorkspace) setWorkspace((old) => workspaceWithDefaults({
       ...detailWorkspace, archiveBindingId: detailWorkspace.archiveBindingId ?? old.archiveBindingId,
     }));
@@ -2512,6 +2580,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (busyRef.current) { setError('操作处理中，完成后再切换视图'); return false; }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
+    setTaskOpenFeedback(null);
     if (activeTab === 'agentSettings' && graphAgentJourney) {
       if (tabId === 'overview') return returnFromGraphAgent();
       setGraphAgentJourney(null);
@@ -2739,6 +2808,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
+    {taskOpenFeedback && <section ref={taskOpenNotice} className="notice" aria-label="任务详情读取">
+      <p role={taskOpenFeedback.status === 'loading' ? 'status' : 'alert'}>
+        {taskOpenFeedback.status === 'loading' ? '正在读取任务详情' : '无法打开任务详情'} · {taskGoalPreview(taskOpenFeedback.summary.goal || `任务 ${taskOpenFeedback.summary.id}`)}
+      </p>
+      {taskOpenFeedback.status === 'loading'
+        ? <button className="button" type="button" onClick={() => taskOpenAttempt.current?.abort()}>停止等待读取</button>
+        : <>
+          <p>{taskOpenFeedback.reason}</p>
+          <div className="button-row">
+            <button className="button" type="button" disabled={busy} onClick={() => viewOverviewHandoff(taskOpenFeedback.summary, taskOpenFeedback.options)}>重试读取任务</button>
+            <button className="button" type="button" onClick={() => {
+              setTaskOpenFeedback(null);
+              restoreDetailOrigin(taskOpenFeedback.options.returnOrigin, () => todoResultsRef.current?.focus());
+            }}>关闭读取提示</button>
+          </div>
+        </>}
+    </section>}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>

@@ -74,6 +74,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         saveCard: async (input) => ({ ...input, id: 'new-card', metrics: [] }),
         getHandoff: async (id) => {
           window.todoReads.detail.push(id);
+          if (window.holdTaskDetail) {
+            window.holdTaskDetail = false;
+            await new Promise(resolve => { window.finishTaskDetail = resolve; });
+          }
           return window.returnOnlySummary ? summary : task;
         },
         getArchiveLocation: () => compact ? Promise.resolve({ bindingId: null }) : new Promise(resolve => {
@@ -400,19 +404,42 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await open.click();
     await todo.getByText('当前任务详情不可用。', { exact: true }).waitFor();
     expect(await todo.evaluate(() => window.reads.full)).toBe(0);
+    const readNotice = todo.getByRole('region', { name: '任务详情读取' });
+    await readNotice.getByRole('alert').filter({ hasText: '无法打开任务详情 · 合成交办' }).waitFor();
+    await todo.evaluate(() => { window.returnOnlySummary = false; window.holdTaskDetail = true; });
+    await readNotice.getByRole('button', { name: '重试读取任务' }).press('Enter');
+    await readNotice.getByRole('status').filter({ hasText: '正在读取任务详情 · 合成交办' }).waitFor();
+    expect(await search.inputValue()).toBe('合成 Agent');
+    const stop = readNotice.getByRole('button', { name: '停止等待读取' });
+    await stop.and(todo.locator(':focus')).waitFor();
+    await stop.press('Enter');
+    await readNotice.waitFor({ state: 'hidden' });
+    await open.and(todo.locator(':focus')).waitFor();
+    await todo.evaluate(() => {
+      window.finishTaskDetail();
+      const setTimer = window.setTimeout;
+      window.setTimeout = (callback, delay, ...args) => setTimer(callback, delay === 15_000 ? 160 : delay, ...args);
+      window.restoreTaskTimer = () => { window.setTimeout = setTimer; };
+      window.holdTaskDetail = true;
+    });
+    await open.press('Enter');
+    await readNotice.getByText('读取超过 15 秒', { exact: true }).waitFor();
+    await taskList.getByText('合成交办').waitFor();
+    expect(await todo.getByRole('region', { name: '交办执行历史' }).count()).toBe(0);
 
     await todo.evaluate(() => {
-      window.returnOnlySummary = false;
+      window.restoreTaskTimer();
+      window.finishTaskDetail();
       window.failNextWorkspace = true;
     });
-    await open.click();
+    await readNotice.getByRole('button', { name: '重试读取任务' }).press('Enter');
     await todo.getByText('读取工作区失败：合成完整读取失败', { exact: false }).waitFor();
     await taskList.getByText('合成交办').waitFor();
     expect(await search.inputValue()).toBe('合成 Agent');
     await todo.getByRole('button', { name: '重新读取', exact: true }).click();
     await todo.getByRole('region', { name: '交办执行历史' }).getByText('合成冻结说明').waitFor();
     expect(await search.inputValue()).toBe('合成 Agent');
-    expect(await todo.evaluate(() => window.todoReads.detail)).toEqual(['task', 'task']);
+    expect(await todo.evaluate(() => window.todoReads.detail)).toEqual(['task', 'task', 'task', 'task']);
     expect(await todo.evaluate(() => window.reads.full)).toBe(2);
     await todo.getByRole('button', { name: '返回待办', exact: true }).click();
     const searchResult = await todo.getByRole('status').filter({ hasText: '匹配 1 条任务' }).elementHandle();
