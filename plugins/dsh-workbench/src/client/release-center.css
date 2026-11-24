@@ -68,6 +68,8 @@
 .workbench .release-update-readback { min-width: 0; }
 .workbench .release-update-download-actions > .button, .workbench .release-update-readback > .button { flex: 0 1 auto; }
 .workbench .release-update-status { color: #a7e3d8 !important; }
+.workbench .release-center .release-live-message:empty { position: absolute; margin: 0; }
+.workbench .release-center .button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }
 .workbench .release-package-evidence { min-width: 0; border-top: 1px solid #2d4756; padding-top: 10px; }
 .workbench .release-package-evidence > div h4 { margin-top: 0; }
 .workbench .release-package-evidence dl, .workbench .release-package-evidence ul { color: #b7c8d2; font-size: 12px; overflow-wrap: anywhere; }

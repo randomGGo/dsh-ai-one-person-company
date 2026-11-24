@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import pluginPackage from '../../package.json';
 import releaseNotes from '../release/current.json';
 import { ReleasePackageEvidence } from './ReleasePackageEvidence.jsx';
@@ -42,6 +42,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const consumedMetadataRequest = useRef(0);
   const metadataInFlight = useRef(null);
   const requestedDownloadVersion = useRef(null);
+  const checkButton = useRef(null);
+  const downloadButton = useRef(null);
+  const attachDownloadButton = useCallback((node) => {
+    if (!node && downloadButton.current === document.activeElement) checkButton.current?.focus();
+    downloadButton.current = node;
+  }, []);
   const [updateReadMessage, setUpdateReadMessage] = useState('');
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateStateRefreshing, setUpdateStateRefreshing] = useState(false);
@@ -208,7 +214,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       const current = await requestAdapter.getUpdateState();
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
       acceptUpdateState(requestAdapter, current);
-      setUpdateReadMessage('');
+      setUpdateReadMessage('本机更新状态已刷新。');
       setUpdateMessage(current?.message ?? '');
       if (!updateBusy) setMetadataNotice('');
       if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
@@ -409,19 +415,24 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         <div className="release-version" aria-label="当前客户端版本"><b>已安装客户端 {pluginPackage.version}</b><span>要求 DSH {releaseNotes.dshCompatibility}</span></div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
-            <button className="button button-primary" type="button" disabled={updateControlsDisabled} onClick={checkVersion}>检查版本</button>
-            {offeredDownloadVersion && <button className="button" type="button" disabled={updateControlsDisabled} onClick={() => {
+            <button ref={checkButton} className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+              if (!updateControlsDisabled) checkVersion();
+            }}>检查版本</button>
+            {offeredDownloadVersion && <button ref={attachDownloadButton} className="button" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+              if (updateControlsDisabled) return;
               requestedDownloadVersion.current = offeredDownloadVersion;
               void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
             }}>下载更新包 {offeredDownloadVersion}</button>}
             <small>检查只查询版本。下载后的更新由你确认安装。</small>
           </> : <>
-            <button className="button button-primary" type="button" disabled={updateControlsDisabled} onClick={() => runUpdateAction(() => adapter.checkForUpdates(), 'checking')}>立即检查并下载</button>
+            <button className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+              if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
+            }}>立即检查并下载</button>
             <small>如有更新，下载到本机，需另行确认安装。</small>
           </>}
         </div>}
       </div>
-      {primaryUpdateNotice && <p className="release-metadata-feedback" role="status">{primaryUpdateNotice}</p>}
+      <p className="release-metadata-feedback release-live-message" role="status">{primaryUpdateNotice}</p>
     </header>
 
     <section className="release-update" aria-label="插件更新">
@@ -442,9 +453,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <p>宿主更新包要求 DSH {visibleUpdateState?.dshCompatibility ?? '未记录'}</p>
         </details>}
         <div className="release-update-readback">
-          {(!primaryUpdateNotice || (!preparingDownload && !['idle', 'checking'].includes(updateOperation))) && <p className="release-update-status" role="status">{UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。')}</p>}
+          <p className="release-update-status release-live-message" role="status">{(!primaryUpdateNotice || (!preparingDownload && !['idle', 'checking'].includes(updateOperation)))
+            ? UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。') : ''}</p>
           <small>{checkStartLabel}</small>
-          <button className="button" type="button" disabled={updateStateRefreshing} onClick={refreshUpdateState}>{updateStateRefreshing ? '正在刷新本机状态…' : '刷新本机状态'}</button>
+          <button className="button" type="button" aria-disabled={updateStateRefreshing} onClick={refreshUpdateState}>刷新本机状态</button>
         </div>
         {checkedRelease && <p>最近确认的发行版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
         {staged && <div className="release-update-stage" role="status">
@@ -471,8 +483,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <summary>更新受阻与回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol>
         </details></div>
       </> : <p>当前运行模式没有更新 Host 接口，无法进行检查或导入。</p>}
-      {shownUpdateMessage && !metadataNotice && !preparingDownload && <p className="release-update-status" role="status">{shownUpdateMessage}</p>}
-      {updateReadMessage && <p className="release-update-status" role="status">{updateReadMessage}</p>}
+      <p className="release-update-status release-live-message" role="status">{!metadataNotice && !preparingDownload ? shownUpdateMessage : ''}</p>
+      <p className="release-update-status release-live-message" role="status">{updateReadMessage}</p>
     </section>
 
     <section className="release-diagnostic" aria-label="本机诊断信息">

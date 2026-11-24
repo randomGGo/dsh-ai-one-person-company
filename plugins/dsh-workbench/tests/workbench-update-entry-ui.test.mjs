@@ -82,10 +82,10 @@ it('opens the update page through one stable affordance and only discovers metad
       expect(await page.locator('.release-center').evaluate(el => [...el.children].map(item => item.className)))
         .toEqual(['release-center-heading', 'release-update', 'release-diagnostic', 'release-notice']);
       const outcomeStatus = page.locator('.release-metadata-feedback');
-      if (outcome === 'new') expect(await outcomeStatus.count()).toBe(0);
+      if (outcome === 'new') expect(await outcomeStatus.textContent()).toBe('');
       if (outcome === 'unsupported') await outcomeStatus.getByText(/不连接发行源/).waitFor();
       if (outcome === 'current' || outcome === 'failure') {
-        expect(await outcomeStatus.textContent()).toContain('正在检查版本信息');
+        await expect.poll(() => outcomeStatus.textContent()).toContain('正在检查版本信息');
         expect(await page.evaluate(() => window.checkRouteVisible)).toBe(true);
         await entry.press('Enter');
         await expect.poll(reads).toEqual({ metadata: 1, forced: 1, downloads: 0 });
