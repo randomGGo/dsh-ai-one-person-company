@@ -598,11 +598,14 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         details: compact ? ['fixture-card'] : [], handoffs: [] });
       return page;
     };
+    const applyWorkspaceStyles = async (page) => {
+      for (const file of ['workbench.css', 'interface.css']) {
+        await page.addStyleTag({ content: readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8') });
+      }
+      await page.addStyleTag({ content: 'html, body, #root { width: 100%; height: 100%; margin: 0; }' });
+    };
     const compactPage = await openTask();
-    for (const file of ['workbench.css', 'interface.css']) {
-      await compactPage.addStyleTag({ content: readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8') });
-    }
-    await compactPage.addStyleTag({ content: 'html, body, #root { width: 100%; height: 100%; margin: 0; }' });
+    await applyWorkspaceStyles(compactPage);
     await compactPage.setViewportSize({ width: 320, height: 256 });
     const narrowDetail = compactPage.locator('.todo-task-route > .detail-panel');
     const narrowDelivery = narrowDetail.getByRole('region', { name: '交付详情', exact: true });
@@ -974,7 +977,8 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     });
     await twoFiles.close();
 
-    const multiple = await openTodo('multiple', 390);
+    const multiple = await openTodo('multiple', 760);
+    await applyWorkspaceStyles(multiple);
     await multiple.clock.install({ time: new Date('2026-11-24T02:15:00Z') });
     const waiting = multiple.getByRole('region', { name: '任务筛选结果' });
     await waiting.getByText('2 个步骤待终验', { exact: true }).waitFor();

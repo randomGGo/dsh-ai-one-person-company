@@ -319,6 +319,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       window.bodyScopes = [];
       window.overviewReads = [];
       window.localInfoReads = [];
+      window.workspaceBindingReads = [];
       window.sessionRefreshes = [];
       window.historyEntryReads = [];
       const usageFor = ({ agentId, id, execution }) => ({ employeeId: agentId, taskId: id,
@@ -380,7 +381,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
         },
         listCardLinks: async () => ({ links: [] }),
         getLocalTextExecutionInfo: async (id) => { window.localInfoReads.push(id); return { available: false }; },
-        getTaskWorkspaceBinding: async () => binding,
+        getTaskWorkspaceBinding: async (id) => { window.workspaceBindingReads.push(id); return binding; },
         inspectTaskWorkspaceBinding: async () => ({ status: 'verified', binding, conflicts: [{ handoffId: 'b-one', sameRoot: true }] }),
         previewTaskWorkspaceBinding: async () => null,
         bindTaskWorkspace: async () => { throw new Error('No write is expected'); },
@@ -419,6 +420,36 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     const styles = await page.addStyleTag({ content: ['workbench.css', 'interface.css']
       .map(file => readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8')).join('\n') });
     try {
+      const evidenceLink = detail.getByRole('button', { name: '查看任务证据', exact: true });
+      const evidence = detail.getByRole('region', { name: '任务证据', exact: true });
+      const evidenceHeading = evidence.getByRole('heading', { name: '任务证据', exact: true });
+      for (const width of [1040, 760]) {
+        await page.setViewportSize({ width, height: 660 });
+        await detail.locator('.current-task-record > summary').press('Enter');
+        expect(await evidence.isVisible()).toBe(false);
+        await evidenceLink.press('Enter');
+        await expect.poll(() => evidenceHeading.evaluate(element => {
+          const rect = element.getBoundingClientRect();
+          return element === document.activeElement
+            && getComputedStyle(element).outlineStyle === 'solid'
+            && element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        })).toBe(true);
+        const summaries = evidence.locator(':scope > details > summary');
+        expect(await summaries.allTextContents()).toEqual([
+          '成果、审阅与履历', '分层恢复范围', '代码工作区与修改范围',
+        ]);
+        expect(await summaries.evaluateAll(elements => new Set(elements.map(element => {
+          const style = getComputedStyle(element);
+          return [style.fontSize, style.color, style.paddingTop, style.paddingBottom].join('|');
+        })).size)).toBe(1);
+        expect(await page.evaluate(() => window.workspaceBindingReads)).toEqual([]);
+        await page.keyboard.press('Tab');
+        const returnToTop = evidence.getByRole('button', { name: '回到任务概况', exact: true });
+        expect(await returnToTop.evaluate(element => element === document.activeElement)).toBe(true);
+        await returnToTop.press('Enter');
+        expect(await detail.getByRole('heading', { name: '卡片 A 主任务' })
+          .evaluate(element => element === document.activeElement)).toBe(true);
+      }
       for (const width of [1040, 390]) {
         await page.setViewportSize({ width, height: 1000 });
         const layout = await detail.evaluate(element => {

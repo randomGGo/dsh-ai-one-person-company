@@ -2900,17 +2900,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const currentTaskHistory = todoTaskHeading
     ? [...visibleHistory].sort((left, right) => Number(right.id === selectedHandoffId) - Number(left.id === selectedHandoffId))
     : visibleHistory;
+  const showEvidenceShortcut = Boolean(todoTaskHeading && selectedTask && !selectedQuestion);
   const otherHistoryCount = todoTaskHeading ? selectedHandoffs.filter(({ id }) => id !== selectedHandoffId).length : 0;
   const historyLabel = selectedCard ? '同卡交办记录' : '普通问答记录';
   const CardContext = todoTaskHeading ? 'details' : 'div';
   const focusPlanControl = useCallback((field) => revealTaskControl(field, detailRef.current, 'nearest'), []);
+  const focusTaskOverview = () => {
+    detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+    cardDetailHeadingRef.current?.focus({ preventScroll: true });
+  };
   const focusTaskSection = (section) => {
     const taskRow = handoffRefs.current.get(selectedTask?.id);
     if (taskRow) taskRow.open = true;
     const region = document.getElementById(`task-diagnostic-${section}-${selectedTask?.id}`);
     const summary = region?.querySelector(':scope > summary');
     if (summary) region.open = true;
-    revealTaskControl(summary ?? region, detailRef.current, 'start');
+    const heading = region?.querySelector(':scope > .task-evidence-heading > h3');
+    revealTaskControl(summary ?? heading ?? region, detailRef.current, 'start');
   };
   const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
     <p>{activeRecordSave
@@ -3293,11 +3299,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : canSetDeliveryPlan ? '设置交付与验收' : '查看交付与验收'}</button>}
           </>}
         </section>}
-        {otherHistoryCount > 0 && <div className="task-history-shortcut">
-          <button className="button" type="button" onClick={() => revealTaskControl(taskHistoryHeadingRef.current, detailRef.current, 'start')}>
+        {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
+          {showEvidenceShortcut && <button className="button" type="button"
+            onClick={() => focusTaskSection('evidence')}>查看任务证据</button>}
+          {otherHistoryCount > 0 && <button className="button" type="button" onClick={() => revealTaskControl(taskHistoryHeadingRef.current, detailRef.current, 'start')}>
             查看{historyLabel}（{otherHistoryCount} 条）
-          </button>
-        </div>}
+          </button>}
+        </nav>}
         {todoTaskHeading && todoTaskHeading !== todoTaskGoal && <FullTaskGoal key={selectedHandoffId} goal={todoTaskGoal} />}
         {selectedCard && !editingCard && <CardContext className="task-card-context">
           {todoTaskHeading && <summary>业务卡片上下文：{selectedCard.title} · 负责人与资料</summary>}
@@ -3442,10 +3450,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             return <React.Fragment key={item.id}>
             {showHistoryHeading && <div className="task-history-header">
               <h3 ref={taskHistoryHeadingRef} tabIndex={-1}>{historyLabel}</h3>
-              <button className="button" type="button" onClick={() => {
-                detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-                cardDetailHeadingRef.current?.focus({ preventScroll: true });
-              }}>回到当前任务</button>
+              <button className="button" type="button" onClick={focusTaskOverview}>回到当前任务</button>
             </div>}
             <details className={`handoff-row${hasFirstActions ? ' current-task-record' : ' task-history-record'}`}
             onFocus={() => setFocusedHistoryId(item.id)}
@@ -3465,6 +3470,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const managedSessionMode = selectedChoice?.binding === binding ? selectedChoice.mode : 'unselected';
               const startUnconfirmed = unconfirmedNativeStarts.has(item.id);
               const isTask = item.snapshot?.purpose !== 'query';
+              const showEvidenceHeading = hasFirstActions && isTask;
               const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
               const renderRelatedSections = (workflowRead) => <>
                 {isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function' &&
@@ -3504,10 +3510,28 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {item.snapshot.card ? <><p><b>卡片：</b>{item.snapshot.card.title} · {item.snapshot.card.projectName || '未归属项目'}</p>
                 <p><b>资料说明：</b>{item.snapshot.card.description || '无'}</p></>
                 : <p><b>范围：</b>无卡普通问题；仅问题文本与冻结岗位配置，不读取业务卡片、指标或档案。</p>}
-              {<TaskDeliverablesPanel key={`deliverables-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`}
-                handoff={item} reviewRequests={workspace.reviewRequests ?? []} includeReturnedMetrics={hasFirstActions}
-                onInspectArtifacts={workspace.taskWorkspaceBindingCapability === true && typeof adapter.inspectTaskDeliverables === 'function'
-                  ? (...args) => adapter.inspectTaskDeliverables(...args) : undefined} />}
+              <section className={showEvidenceHeading ? 'current-task-evidence' : undefined}
+                id={showEvidenceHeading ? `task-diagnostic-evidence-${item.id}` : undefined}
+                aria-labelledby={showEvidenceHeading ? `task-evidence-heading-${item.id}` : undefined}>
+                {showEvidenceHeading && <div className="task-evidence-heading">
+                  <h3 id={`task-evidence-heading-${item.id}`} tabIndex={-1}>任务证据</h3>
+                  <button className="button" type="button" onClick={focusTaskOverview}>回到任务概况</button>
+                </div>}
+                <TaskDeliverablesPanel key={`deliverables-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`}
+                  handoff={item} reviewRequests={workspace.reviewRequests ?? []} includeReturnedMetrics={hasFirstActions}
+                  onInspectArtifacts={workspace.taskWorkspaceBindingCapability === true && typeof adapter.inspectTaskDeliverables === 'function'
+                    ? (...args) => adapter.inspectTaskDeliverables(...args) : undefined} />
+                <TaskRecoveryPanel key={`recovery-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`} adapter={adapter} handoff={item}
+                  continuationAvailable={!osActionProposalFor(item) && workspace.taskContinuationCapability === true && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
+                    && typeof adapter.inspectTaskContinuation === 'function'}
+                  checkpointEnabled={isTask && workspace.contextGovernanceCapability === true}
+                  workspaceBindingEnabled={isTask && workspace.taskWorkspaceBindingCapability === true}
+                  reviewRequests={workspace.reviewRequests ?? []} />
+                {isTask && workspace.taskWorkspaceBindingCapability === true && <TaskWorkspaceBindingPanel
+                  key={`workspace-${item.id}`} adapter={adapter} handoffId={item.id} handoffs={relatedHandoffs} formatDate={formatDate}
+                  onViewHandoff={task => viewOverviewHandoff(task, { preserveSameCardDraft: true })}
+                  onBindingChanged={() => setWorkspaceBindingVersions((old) => ({ ...old, [item.id]: (old[item.id] ?? 0) + 1 }))} />}
+              </section>
               {(item.snapshot.agent?.position || (item.snapshot.agent?.skills ?? []).length > 0) && <details className="snapshot-role-skills"><summary>任务冻结的岗位与技能说明</summary>
                 {item.snapshot.agent?.position && <p><b>{item.snapshot.agent.position.name}</b>{item.snapshot.agent.position.description ? `：${item.snapshot.agent.position.description}` : ''}</p>}
                 {(item.snapshot.agent?.skills ?? []).map((skill) => <p key={skill.id}><b>{skill.name}</b>{skill.description ? `：${skill.description}` : ''}</p>)}
@@ -3531,16 +3555,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`memory-${item.id}`} adapter={adapter} handoffId={item.id}
                 requestId={item.execution?.requestId} sessionId={item.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
                 onOpenArchive={openArchiveSource} onTaskRead={saved => setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }))} />}
-              {<TaskRecoveryPanel key={`recovery-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`} adapter={adapter} handoff={item}
-                continuationAvailable={!osActionProposalFor(item) && workspace.taskContinuationCapability === true && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
-                  && typeof adapter.inspectTaskContinuation === 'function'}
-                checkpointEnabled={item.snapshot?.purpose !== 'query' && workspace.contextGovernanceCapability === true}
-                workspaceBindingEnabled={item.snapshot?.purpose !== 'query' && workspace.taskWorkspaceBindingCapability === true}
-                reviewRequests={workspace.reviewRequests ?? []} />}
-              {item.snapshot?.purpose !== 'query' && workspace.taskWorkspaceBindingCapability === true && <TaskWorkspaceBindingPanel
-                key={`workspace-${item.id}`} adapter={adapter} handoffId={item.id} handoffs={relatedHandoffs} formatDate={formatDate}
-                onViewHandoff={task => viewOverviewHandoff(task, { preserveSameCardDraft: true })}
-                onBindingChanged={() => setWorkspaceBindingVersions((old) => ({ ...old, [item.id]: (old[item.id] ?? 0) + 1 }))} />}
               {item.snapshot?.purpose !== 'query' && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function' && <ExecutionPlatformPreflightPanel adapter={adapter} handoff={item}
                 refreshKey={JSON.stringify([
                   (workspace.executionPermissionRequests ?? []).filter((request) => request.handoffId === item.id),
