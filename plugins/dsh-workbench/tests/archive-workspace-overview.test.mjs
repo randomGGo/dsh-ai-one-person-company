@@ -76,6 +76,37 @@ describe('archive workspace overview and safe preview', () => {
     await expect(fs.stat(path.join(path.dirname(archiveRoot), 'Documents'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('keeps the bound archive and accessible shortcuts when the system denies one directory', async () => {
+    const { adapter, archiveRoot } = await fixture();
+    await adapter.bindArchiveLocation(archiveRoot);
+    const binding = await adapter.getArchiveLocation();
+    const section = path.join(archiveRoot, '00-入口');
+    const readdir = fs.readdir;
+    const denied = Object.assign(new Error('synthetic directory access denied'), { code: 'EACCES' });
+    const read = vi.spyOn(fs, 'readdir').mockImplementation((dir, options) =>
+      dir === section ? Promise.reject(denied) : readdir(dir, options));
+    try {
+      const overview = await adapter.getArchiveOverview();
+      expect(overview.unavailableSections).toEqual(['入口']);
+      expect(overview.sections.map(item => item.id)).toEqual(['personal', 'projects', 'rules']);
+      await expect(adapter.listArchiveEntries()).resolves.toEqual(expect.arrayContaining([
+        expect.objectContaining({ relativePath: '03-通用方法' }),
+      ]));
+      await expect(adapter.listArchiveEntries('00-入口')).rejects.toMatchObject({ code: 'EACCES' });
+      expect(await adapter.getArchiveLocation()).toEqual(binding);
+    } finally { read.mockRestore(); }
+    expect((await adapter.getArchiveOverview()).unavailableSections).toBeUndefined();
+    await expect(adapter.listArchiveEntries('00-入口')).resolves.toContainEqual(expect.objectContaining({ relativePath: '00-入口/README.md' }));
+    const lstat = fs.lstat;
+    const inspect = vi.spyOn(fs, 'lstat').mockImplementation((file, options) =>
+      file === archiveRoot ? Promise.reject(denied) : lstat(file, options));
+    try {
+      await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root: archiveRoot, bindingId: binding.bindingId,
+        identityValid: false, accessDenied: true });
+    } finally { inspect.mockRestore(); }
+    expect(await adapter.getArchiveLocation()).toEqual(binding);
+  });
+
   it('recovers a temporarily unavailable archive and keeps card links when it moves', async () => {
     const { adapter, archiveRoot } = await fixture();
     const base = await fs.realpath(path.dirname(archiveRoot));

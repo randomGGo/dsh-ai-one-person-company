@@ -91,7 +91,7 @@ export async function resolveTrustedRealPath(
     if (code === 'ENOENT') {
       throw new ArchiveAccessError('not-indexed', '目标文件已不存在（可能在索引后被移动或删除）');
     }
-    throw new ArchiveAccessError('invalid-path', `无法解析目标路径：${code ?? 'unknown'}`);
+    throw new ArchiveAccessError('invalid-path', `无法解析目标路径：${code ?? 'unknown'}`, { cause: error });
   }
 
   if (!isInside(realRoot, realPath)) {
@@ -149,7 +149,7 @@ export async function openTrustedFile(
     handle = await fs.open(realPath, 'r');
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    throw new ArchiveAccessError('invalid-path', `无法打开目标文件：${code ?? 'unknown'}`);
+    throw new ArchiveAccessError('invalid-path', `无法打开目标文件：${code ?? 'unknown'}`, { cause: error });
   }
 
   try {

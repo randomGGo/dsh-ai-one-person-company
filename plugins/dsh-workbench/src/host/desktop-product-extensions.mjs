@@ -2,7 +2,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createAgentAssistant } from '../preview/agent-assistant.mjs';
 import { createConfiguredLocalAssistant } from '../preview/adapters/ollama-local.mjs';
-import { createArchiveWorkspace } from './archive-workspace.mjs';
+import { createArchiveWorkspace, isArchivePermissionDenied } from './archive-workspace.mjs';
 import { createDouyinObservationService } from './douyin-observation.mjs';
 import { createLocalTextExecution, LOCAL_TEXT_RUNNER_ID } from '../preview/local-text-execution.mjs';
 import { createDshAgentModels } from './dsh-agent-models.mjs';
@@ -24,6 +24,14 @@ const requiredString = (value, max, name) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) invalid(name);
   return value;
 };
+
+async function archiveRead(read) {
+  try { return await read(); }
+  catch (error) {
+    if (isArchivePermissionDenied(error)) throw new Error('archive-filesystem-access-denied');
+    throw error;
+  }
+}
 
 function millisecondsUntilNextShanghaiDay(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
@@ -150,7 +158,7 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
     searchSemanticDocuments: (args) => { if (args.length !== 1 || !exactKeys(args[0], ['query', 'relativePaths'])) invalid('semantic-search'); return semanticSearch.search(args[0]); },
     cancelSemanticOperation: (args) => { if (args.length) invalid('semantic-cancel'); return semanticSearch.cancelCurrentOwnerOperation(); },
     getArchiveLocation: (args) => { if (args.length) invalid('get-archive-location'); return archiveWorkspace.getArchiveLocation(); },
-    getArchiveOverview: (args) => { if (args.length) invalid('get-archive-overview'); return archiveWorkspace.getArchiveOverview(); },
+    getArchiveOverview: (args) => { if (args.length) invalid('get-archive-overview'); return archiveRead(() => archiveWorkspace.getArchiveOverview()); },
     createArchiveLocation: (args) => { if (args.length) invalid('create-archive-location'); return archiveWorkspace.createArchiveLocation(); },
     chooseArchiveDirectory: (args) => { if (args.length) invalid('choose-archive-directory'); return archiveWorkspace.chooseArchiveDirectory(); },
     bindArchiveLocation: (args) => {
@@ -160,19 +168,20 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
     },
     listArchiveEntries: (args) => {
       if (args.length > 1 || (args.length && typeof args[0] !== 'string')) invalid('list-archive-entries');
-      return archiveWorkspace.listArchiveEntries(args[0] ?? '');
+      return archiveRead(() => archiveWorkspace.listArchiveEntries(args[0] ?? ''));
     },
     searchArchiveEntries: (args) => {
       if (args.length < 1 || args.length > 2) invalid('search-archive-entries');
       const query = requiredString(args[0], 120, 'archive-search');
-      if (args.length === 1) return archiveWorkspace.searchArchiveEntries(query);
+      if (args.length === 1) return archiveRead(() => archiveWorkspace.searchArchiveEntries(query));
       if (!exactKeys(args[1], ['searchContent', 'relativePath'])) invalid('search-archive-entries');
-      return archiveWorkspace.searchArchiveEntries(query, args[1]);
+      return archiveRead(() => archiveWorkspace.searchArchiveEntries(query, args[1]));
     },
     previewArchiveEntry: (args) => {
       if (args.length < 1 || args.length > 2) invalid('preview-archive-entry');
-      return archiveWorkspace.previewArchiveEntry(requiredString(args[0], 1024, 'archive-path'),
-        args.length === 2 ? requiredString(args[1], 120, 'archive-binding') : null);
+      const archivePath = requiredString(args[0], 1024, 'archive-path');
+      const binding = args.length === 2 ? requiredString(args[1], 120, 'archive-binding') : null;
+      return archiveRead(() => archiveWorkspace.previewArchiveEntry(archivePath, binding));
     },
     listCardArchiveLinks: (args) => {
       if (args.length !== 1) invalid('list-card-archive-links');

@@ -5,6 +5,8 @@ import { ArchiveMarkdownPreview } from './ArchiveMarkdownPreview.jsx';
 import { LocalDocumentLibraryPanel } from './LocalDocumentLibraryPanel.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 
+const ARCHIVE_PERMISSION_MESSAGE = '系统拒绝访问。请恢复当前账号对该目录或文件的读取权限，再重试。';
+
 function archiveError(cause) {
   const messages = {
     'archive-location-must-be-absolute': '请输入完整的文件夹绝对路径。',
@@ -18,6 +20,7 @@ function archiveError(cause) {
     'archive-move-missing-linked-paths': cause?.missing?.length
       ? `新位置缺少现有卡片引用：${cause.missing.join('、')}` : '新位置缺少现有卡片引用。请核对是否选了完整档案目录。',
     'archive-folder-unavailable': '此文件夹已移走或暂不可用。请恢复后重试，或返回档案根目录。',
+    'archive-filesystem-access-denied': ARCHIVE_PERMISSION_MESSAGE,
     'archive-document-read-denied': '该目录或文件默认不开放正文读取。',
     'archive-entry-preview-denied': '此文件当前不开放预览。',
     'archive-root-identity-changed': '档案目录对象已变化，请重新确认并绑定位置。',
@@ -38,7 +41,7 @@ const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image
 function directoryReadFailure(cause, phase, folder) {
   const target = phase === 'location' ? '档案位置' : '档案目录';
   const message = cause?.name === 'TimeoutError' ? `读取${target}超时。可在此处重试。` : `读取${target}失败。${archiveError(cause)}`;
-  return { message, folder };
+  return { message, folder, accessDenied: cause?.message === 'archive-filesystem-access-denied' };
 }
 
 export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved }) {
@@ -122,13 +125,13 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
     }
   }, [previewIssue]);
 
-  const loadFolder = async (nextFolder = '') => {
+  const loadFolder = async (nextFolder = '', nextSection = '') => {
     const sequence = ++listSequence.current;
     ++previewSequence.current;
     ++searchSequence.current;
     const bindingId = bindingRef.current;
     setFolder(nextFolder);
-    setActiveSection('');
+    setActiveSection(nextSection);
     setSelected(null);
     setPreview(null);
     setPreviewIssue(null);
@@ -198,7 +201,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
       setOverview(nextOverview);
       setEntries(nextEntries);
-      return Boolean(found.root);
+      return Boolean(found.root && !nextOverview.unavailableSections?.length);
     } catch (cause) {
       if (sequence === listSequence.current) setDirectoryError(directoryReadFailure(cause, phase, nextFolder));
       return false;
@@ -332,22 +335,6 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       setError(message);
     }
     finally { setBusy(false); }
-  };
-
-  const useSection = (section) => {
-    ++listSequence.current;
-    ++previewSequence.current;
-    ++searchSequence.current;
-    setSearchRead(null);
-    setSelected(null);
-    setPreview(null);
-    setPreviewIssue(null);
-    setActiveSection(section.id);
-    setFolder(section.relativePath);
-    setEntries(section.items);
-    setError('');
-    setDirectoryError(null);
-    setDirectoryReadPhase(null);
   };
 
   const selectEntry = async (entry, passage = null, expectedBindingId = null) => {
@@ -504,26 +491,31 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
   const searchResult = searchRead?.status === 'loaded' ? searchRead.result : null;
   const visibleEntries = searchRead ? searchResult?.entries ?? [] : entries;
   const currentCardLinks = links;
+  const unavailableSections = overview.unavailableSections ?? [];
+  const accessDenied = location?.accessDenied || directoryError?.accessDenied || unavailableSections.length > 0;
+  const readNotice = directoryError?.message ?? (!loadingEntries && unavailableSections.length > 0
+    ? `无法读取部分快捷视图（${unavailableSections.join('、')}）。${ARCHIVE_PERMISSION_MESSAGE}` : '');
 
   return <section className="archive-workspace wb-ui-surface" aria-label="协作档案">
     <header className="archive-heading"><div><h2 ref={archiveHeadingRef} tabIndex={-1}>协作档案</h2><p>从本机档案查找资料、预览内容或关联业务卡片。</p></div>
-      <div className="archive-heading-actions">{location?.root && <span className={`archive-binding-status${archiveUnavailable ? ' is-invalid' : ''}`}>{archiveUnavailable ? '档案暂不可用' : '已绑定档案'}</span>}{location?.root && !archiveUnavailable && <button className="button button-primary" type="button" disabled={busy || pathDirty || (typeof adapter.syncArchiveCards === 'function' && !canSyncArchiveCards)} onClick={() => void refreshArchive()}>{typeof adapter.syncArchiveCards === 'function' ? '刷新档案并匹配总览卡片' : '刷新档案'}</button>}</div>
+      <div className="archive-heading-actions">{location?.root && <span className={`archive-binding-status${archiveUnavailable || accessDenied ? ' is-invalid' : ''}`}>{accessDenied ? '已绑定 · 读取受限' : archiveUnavailable ? '档案暂不可用' : '已绑定档案'}</span>}{location?.root && !archiveUnavailable && <button className="button button-primary" type="button" disabled={busy || accessDenied || pathDirty || (typeof adapter.syncArchiveCards === 'function' && !canSyncArchiveCards)} onClick={() => void refreshArchive()}>{typeof adapter.syncArchiveCards === 'function' ? '刷新档案并匹配总览卡片' : '刷新档案'}</button>}</div>
     </header>
     {bindingMessage && <p className="notice notice-success" role="status">{bindingMessage}</p>}
     {syncMessage && <p className="notice notice-success" role="status">{syncMessage}</p>}
     {syncError && <p className="notice notice-error" role="alert">卡片匹配失败：{syncError}</p>}
     {syncRefreshError && <p className="notice notice-error" role="alert">{syncRefreshError}</p>}
     {loadingEntries && <p className="archive-loading" role="status">{directoryReadPhase === 'location' ? '正在检查档案位置…' : '正在读取目录…'}{slowDirectoryRead && ' 本机读取耗时较长，可先处理其他事项。'}</p>}
-    {directoryError && <div className="notice notice-error">
-      <p role="alert">{directoryError.message}</p>
+    {readNotice && <div className="notice notice-error">
+      <p role="alert">{readNotice}</p>
       <button ref={directoryRetryControl} className="button" type="button" disabled={busy || loadingEntries}
         onClick={(event) => {
           directoryRetryOrigin.current = event.currentTarget;
-          void refresh({ nextFolder: directoryError.folder });
+          void refresh({ nextFolder: directoryError?.folder ?? folder });
         }}>重新读取档案</button>
     </div>}
     {archiveUnavailable && <div className="notice notice-error">
-      <p role="alert">原档案目录暂时无法访问，或该位置的文件夹已变化。请恢复原目录后重新检查。如果档案已移到新位置，请在下方选择或填写新路径，确认后再绑定。</p>
+      <p role="alert">{location.accessDenied ? '系统拒绝访问原档案目录。请恢复当前账号的读取权限，再重新检查档案位置。原绑定和关联保留。'
+        : '原档案目录暂时无法访问，或该位置的文件夹已变化。请恢复原目录后重新检查。如果档案已移到新位置，请在下方选择或填写新路径，确认后再绑定。'}</p>
       <button className="button" type="button" disabled={busy || loadingEntries} onClick={recheckArchiveLocation}>重新检查档案位置</button>
     </div>}
     {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
@@ -543,7 +535,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
           if (!location?.root) void bind(false, overview.suggestedLocation);
           else { setPathDraft(overview.suggestedLocation); setMovedArchive(false); }
         }}>使用此档案</button></div>}
-        {location?.root && <p className="archive-current-path">当前绑定：<code>{location.root}</code>{location.identityValid === false && <b>目录对象已变化，读取已锁定</b>}</p>}
+        {location?.root && <p className="archive-current-path">当前绑定：<code>{location.root}</code>{location.identityValid === false && <b>{location.accessDenied ? '目录读取权限不足' : '目录对象已变化，读取已锁定'}</b>}</p>}
         {locationPathDirty && <div className="archive-path-draft-note"><p>新位置尚未保存。</p><button className="button" type="button" disabled={busy} onClick={() => { setPathDraft(savedPath); setMovedArchive(false); setError(''); }}>恢复原位置</button></div>}
         {needsLocationConfirmation && <label className="archive-move-confirm"><input type="checkbox" checked={movedArchive} onChange={(event) => setMovedArchive(event.target.checked)} />{location.linkedPathCount ? '确认这是同一档案移动后的新位置；将检查现有卡片引用' : '确认明确切换档案工作区'}</label>}
         <div className="archive-setting-actions">
@@ -559,7 +551,7 @@ export function ArchiveWorkspace({ adapter, cards = [], onBindingChanged = () =>
       <nav className="archive-sidebar" aria-label="档案快捷视图和目录">
         <div className="archive-sidebar-section"><h3>快捷视图</h3>
           <button type="button" disabled={busy} className={!activeSection && !folder && !searchRead ? 'is-active' : ''} onClick={() => void loadFolder('')}>完整目录</button>
-          {overview.sections.map((section) => <button key={section.id} type="button" disabled={busy} className={activeSection === section.id ? 'is-active' : ''} onClick={() => useSection(section)}>{section.label}</button>)}
+          {overview.sections.map((section) => <button key={section.id} type="button" disabled={busy} className={activeSection === section.id ? 'is-active' : ''} onClick={() => void loadFolder(section.relativePath, section.id)}>{section.label}</button>)}
         </div>
         <div className="archive-sidebar-section archive-tree"><h3>当前位置</h3>
           {!loadingEntries && entries.filter((entry) => entry.type === 'directory').map((entry) => <button key={entry.relativePath} type="button" disabled={busy} onClick={() => void loadFolder(entry.relativePath)}>{entry.name}/</button>)}

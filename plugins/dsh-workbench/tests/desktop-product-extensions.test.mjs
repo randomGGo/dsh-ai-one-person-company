@@ -1,5 +1,6 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { WorkbenchStore } from '../src/host/store.mjs';
@@ -10,6 +11,40 @@ import { createDesktopProductExtensions } from '../src/host/desktop-product-exte
 const temporaryDirectories = [];
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
+});
+
+it('reports the filesystem denial without returning file contents or the raw error', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'aiwb-host-archive-access-'));
+  temporaryDirectories.push(base);
+  const root = fs.realpathSync(base);
+  const stateDir = path.join(root, 'state');
+  const archive = path.join(root, 'archive');
+  const file = path.join(archive, '00-入口', 'README.md');
+  fs.mkdirSync(stateDir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '# synthetic-content');
+  const store = new WorkbenchStore(stateDir);
+  let product;
+  try {
+    product = await createDesktopProductExtensions({ store, stateDir, isOwnerAction: () => true, localTextExecutionEnv: {} });
+    await product.actions.bindArchiveLocation(archive, { movedArchive: false, switchArchive: false });
+    const bound = await product.actions.getArchiveLocation();
+    const open = fsp.open;
+    const denied = Object.assign(new Error('synthetic filesystem error with file path'), { code: 'EPERM' });
+    const read = vi.spyOn(fsp, 'open').mockImplementation((target, ...args) =>
+      target === file ? Promise.reject(denied) : open(target, ...args));
+    try {
+      await expect(product.actions.previewArchiveEntry('00-入口/README.md', bound.bindingId)).rejects.toMatchObject({
+        message: 'archive-filesystem-access-denied' });
+      await expect(product.actions.searchArchiveEntries('synthetic', { searchContent: true, relativePath: '00-入口' })).rejects.toMatchObject({
+        message: 'archive-filesystem-access-denied' });
+    } finally { read.mockRestore(); }
+    await expect(product.actions.getArchiveLocation()).resolves.toEqual(bound);
+    await expect(product.actions.previewArchiveEntry('00-入口/README.md', bound.bindingId)).resolves.toMatchObject({ text: '# synthetic-content' });
+  } finally {
+    await product?.close();
+    store.close();
+  }
 });
 
 it('exposes guarded archive and draft assistant actions on a private workbench store', async () => {

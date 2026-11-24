@@ -223,6 +223,10 @@ function restrictedArchivePath(relativePath) {
   return LISTED_ONLY_TOP_DIRS.has(relativePath.split('/')[0]);
 }
 
+export function isArchivePermissionDenied(error) {
+  return [error?.code, error?.cause?.code].some(code => code === 'EACCES' || code === 'EPERM');
+}
+
 function entryFromInfo(name, relativePath, info) {
   if (info.isSymbolicLink() || info.nlink !== 1n && info.isFile()) return null;
   const restricted = restrictedArchivePath(relativePath);
@@ -379,19 +383,23 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
     async getArchiveLocation() {
       const row = db.prepare('SELECT root,binding_id,root_dev,root_ino FROM archive_workspace_location WHERE id=1').get();
       let identityValid = !row;
+      let accessDenied = false;
       if (row) {
-        try { await assertSafeRoot(row.root); const stat = await fs.lstat(row.root, { bigint: true }); identityValid = stat.isDirectory() && !stat.isSymbolicLink() && String(stat.dev) === row.root_dev && String(stat.ino) === row.root_ino; } catch {}
+        try { await assertSafeRoot(row.root); const stat = await fs.lstat(row.root, { bigint: true }); identityValid = stat.isDirectory() && !stat.isSymbolicLink() && String(stat.dev) === row.root_dev && String(stat.ino) === row.root_ino; }
+        catch (error) { accessDenied = isArchivePermissionDenied(error); }
       }
       let defaultLocation = null;
       try { defaultLocation = path.join(await resolveDocumentsDir(documentsDir), ACTIVE_PROJECT_NAME, '协作档案'); }
       catch (error) { if (error.message !== 'archive-documents-folder-unavailable') throw error; }
-      return { root: row?.root ?? null, bindingId: row?.binding_id || null, identityValid, linkedPathCount: db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_links').get().count, defaultLocation, directoryPickerAvailable: directoryPickerAvailable() };
+      return { root: row?.root ?? null, bindingId: row?.binding_id || null, identityValid, ...(accessDenied ? { accessDenied } : {}),
+        linkedPathCount: db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_links').get().count, defaultLocation, directoryPickerAvailable: directoryPickerAvailable() };
     },
     async getArchiveOverview() {
       const boundRoot = getRoot();
       if (boundRoot) {
         const before = await requireRoot();
         const sections = [];
+        const unavailableSections = [];
         for (const definition of ARCHIVE_SECTIONS) {
           const absolute = path.join(before.root, definition.relativePath);
           try {
@@ -399,11 +407,14 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
             if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
             const items = await listEntries(before.root, definition.relativePath);
             sections.push({ ...definition, items });
-          } catch (error) { if (error.code !== 'ENOENT') throw error; }
+          } catch (error) {
+            if (isArchivePermissionDenied(error)) unavailableSections.push(definition.label);
+            else if (error.code !== 'ENOENT') throw error;
+          }
         }
         const after = await requireRoot();
         if (before.bindingId !== after.bindingId || before.identity.dev !== after.identity.dev || before.identity.ino !== after.identity.ino) throw new Error('archive-binding-changed-during-overview');
-        return { suggestedLocation: null, sections, directoryPickerAvailable: directoryPickerAvailable() };
+        return { suggestedLocation: null, sections, ...(unavailableSections.length ? { unavailableSections } : {}), directoryPickerAvailable: directoryPickerAvailable() };
       }
 
       let docs = null;

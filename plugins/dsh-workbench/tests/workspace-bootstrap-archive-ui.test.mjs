@@ -85,7 +85,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           window.todoReads.fullRefresh.push(revision);
           return { unchanged: true };
         },
-        saveCard: async (input) => ({ ...input, id: 'new-card', metrics: [] }),
+        saveCard: async (input) => ({ ...input, metrics: [] }),
         getHandoff: async (id) => {
           window.todoReads.detail.push(id);
           if (window.holdTaskDetail) {
@@ -137,8 +137,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     const recovery = await browser.newPage({ serviceWorkers: 'block' });
     try {
       recovery.setDefaultTimeout(5000);
-      await recovery.route('**/*', route => route.abort());
-      await recovery.setContent('<div id="root"></div>');
+      const fixtureUrl = 'https://archive-fixture.test/recovery';
+      await recovery.route('**/*', route => route.request().url() === fixtureUrl
+        ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
+      await recovery.goto(fixtureUrl);
       await recovery.addScriptTag({ content: bundle });
       await recovery.evaluate(() => { window.failFirstOverview = true; window.emptyOverview = true; window.mount(); });
       await recovery.getByRole('alert').getByText('读取工作台失败。请确认 DSH 已就绪，再重试。').waitFor();

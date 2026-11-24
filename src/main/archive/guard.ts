@@ -22,8 +22,8 @@ export class ArchiveAccessError extends Error {
     | 'too-large'
     | 'changed-during-read';
 
-  constructor(code: ArchiveAccessError['code'], message: string) {
-    super(message);
+  constructor(code: ArchiveAccessError['code'], message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'ArchiveAccessError';
     this.code = code;
   }
