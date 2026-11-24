@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { NativeTextAuthorizationPanel } from './NativeSessionPanels.jsx';
 import { buildTaskContinuationEvidence } from './task-continuation.mjs';
 
-export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated }) {
+export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, sessionReadback = false }) {
   const [review, setReview] = useState(null);
   const [receiptId, setReceiptId] = useState(null);
   const [confirmOriginalResultReviewed, setConfirmOriginalResultReviewed] = useState(false);
@@ -114,7 +114,9 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       </div>
       <details className="handoff-help"><summary>查看证据绑定</summary><p>原请求：<code>{review.review.requestId}</code> · Session：<code>{review.review.sessionId}</code></p>
         <p>检查点 v{review.review.checkpointVersion} · 摘要：<code>{review.review.summaryDigest}</code></p></details>
-      <button className="button" type="button" disabled={blocked} onClick={reconcileOriginal}>只读追读原 Session，核对已发生结果</button>
+      <button className="button" type="button" disabled={blocked} onClick={reconcileOriginal}>
+        {sessionReadback ? '重读任务状态' : '只读追读原 Session，核对已发生结果'}
+      </button>
       {review.review.originalResultReviewRequired && <label className="handoff-help"><input type="checkbox" checked={confirmOriginalResultReviewed}
         onChange={(event) => setConfirmOriginalResultReviewed(event.target.checked)} disabled={blocked || !originalResultChecked} />我已追读并核对原 Session 的实际结果，确认尚无已保存结果；续作只处理尚未完成的工作。</label>}
       {workflowRecovery && <p className="execution-isolation-note">阶段续作须先显式更新本任务的 Native 授权。若旧授权仍有效，请先撤回；母授权过期或次数不足时，先在原工作流中重新确认剩余阶段。</p>}

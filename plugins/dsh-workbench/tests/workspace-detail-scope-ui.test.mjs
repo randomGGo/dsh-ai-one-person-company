@@ -816,22 +816,27 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       expect(await follow.evaluate(el => document.activeElement === el)).toBe(true);
     }
     await follow.click();
-    await page.getByText('当前任务详情不可用。', { exact: true }).waitFor();
-    expect(await follow.isVisible()).toBe(true);
-    expect(await follow.evaluate(el => document.activeElement === el)).toBe(true);
+    await active.getByText('已确认追读，任务详情暂未读回。', { exact: true }).waitFor({ timeout: 2500 });
+    const readAgain = active.getByRole('button', { name: '重读任务状态', exact: true });
+    expect(await readAgain.isVisible()).toBe(true);
+    expect(await readAgain.evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await active.getByRole('button', { name: '读取任务详情', exact: true }).count()).toBe(0);
+    await readAgain.press('Enter');
+    await expect.poll(() => readAgain.getAttribute('aria-disabled')).toBe('false');
+    expect(await page.evaluate(() => window.sessionRefreshes)).toEqual(['b-active']);
     if (bodyScope) {
       await page.evaluate(() => { window.unreadableHistoryTask = 'b-active'; });
       await page.clock.runFor(3100);
-      await expect.poll(() => follow.count()).toBe(0);
+      await expect.poll(() => readAgain.count()).toBe(0);
       await page.evaluate(() => { delete window.unreadableHistoryTask; });
       await page.clock.runFor(3100);
-      await follow.waitFor();
+      await readAgain.waitFor();
     }
     await page.evaluate(() => { delete window.omitHistoryTask; });
-    await follow.click();
+    await readAgain.press('Enter');
     await active.getByText('执行结果：追读恢复的原会话结果', { exact: true }).waitFor();
     expect(await history.getByText('冻结说明 b-one').isVisible()).toBe(true);
-    expect(await page.evaluate(() => window.sessionRefreshes)).toEqual(['b-active', 'b-active']);
+    expect(await page.evaluate(() => window.sessionRefreshes)).toEqual(['b-active']);
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
     if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([id, ids, rev]) =>
       id === 'B' && ids.length === 2 && ids.includes('b-one') && ids.includes('b-active') && rev === null))).toBe(true);

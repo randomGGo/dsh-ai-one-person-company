@@ -308,6 +308,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [workspaceReadRetry, setWorkspaceReadRetry] = useState(0);
   const [workspaceReadError, setWorkspaceReadError] = useState(null);
   const [taskOpenFeedback, setTaskOpenFeedback] = useState(null);
+  const [sessionReadbacks, setSessionReadbacks] = useState(() => new Map());
   const [manualPatrolFeedback, setManualPatrolFeedback] = useState(null);
   const taskOpenAttempt = useRef(null);
   const taskOpenNotice = useRef(null);
@@ -2575,10 +2576,32 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       ? '本次未取消，任务已开始或已结束，请核对任务状态' : '本次未取消，请核对最新任务状态');
   }, '未启动任务已取消');
 
-  const refreshHandoff = async (handoffId) => (await run(async () => {
-    await adapter.refreshHandoff(handoffId);
-    const next = await readCurrentTaskWorkspace(handoffId);
-    if (!next.handoffs.some((handoff) => handoff.id === handoffId)) throw new Error('当前任务详情不可用。');
+  const needsSessionReadback = (handoff) => {
+    const pending = sessionReadbacks.get(handoff?.id);
+    return Boolean(pending && pending.adapter === adapter && pending.cardId === handoff.cardId && pending.agentId === handoff.agentId
+      && pending.sessionId === handoff.execution?.sessionId && pending.requestId === handoff.execution?.requestId);
+  };
+
+  const refreshHandoff = async (source) => (await run(async () => {
+    if (!needsSessionReadback(source)) await adapter.refreshHandoff(source.id);
+    let next;
+    try {
+      next = await readWithDeadline(() => readCurrentTaskWorkspace(source.id));
+      if (!next.handoffs.some((task) => task.id === source.id && task.cardId === source.cardId && task.agentId === source.agentId)) {
+        throw new Error('当前任务详情不可用。');
+      }
+    } catch (reason) {
+      setSessionReadbacks((old) => new Map(old).set(source.id, {
+        adapter, cardId: source.cardId, agentId: source.agentId, sessionId: source.execution?.sessionId, requestId: source.execution?.requestId,
+      }));
+      throw reason;
+    }
+    setSessionReadbacks((old) => {
+      if (!old.has(source.id)) return old;
+      const remaining = new Map(old);
+      remaining.delete(source.id);
+      return remaining;
+    });
     setWorkspace((old) => workspaceWithDefaults({ ...next, archiveBindingId: old.archiveBindingId }));
     setDraft((old) => {
       const selected = next.cards.find((card) => card.id === selectedId);
@@ -3116,6 +3139,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTaskFailure = summarizeTaskFailure(selectedTask?.execution);
   const originalSessionKnown = Boolean(selectedTask?.execution?.sessionId && selectedTask.execution.requestId);
   const confirmOriginalSession = originalSessionKnown && !preview && adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function';
+  const selectedSessionReadback = confirmOriginalSession && needsSessionReadback(selectedTask);
   const cancelPausedTask = selectedTaskPaused && isUnstartedHandoffExecution(selectedTask)
     && !preview && typeof adapter.cancelQueuedHandoff === 'function';
   const nativeStartup = selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !osActionProposalFor(selectedTask)
@@ -3555,8 +3579,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskPaused && <p>{cancelPausedTask ? '当前可查看暂停记录，或取消未启动任务。' : '当前只能查看暂停记录。'}</p>}
             {selectedTaskPaused && <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看暂停记录</button>}
             {cancelPausedTask && <button className="button" type="button" disabled={busy} onClick={() => cancelQueuedHandoff(selectedTask)}>取消未启动任务</button>}
-            {selectedTaskInterrupted && (confirmOriginalSession
-              ? <button className="button" type="button" disabled={busy} onClick={() => refreshHandoff(selectedTask.id)}>核对原会话状态</button>
+            {(selectedTaskInterrupted || selectedSessionReadback) && (confirmOriginalSession
+              ? <>
+                {selectedSessionReadback && <p role="status">已确认追读，任务详情暂未读回。</p>}
+                <button className="button" type="button" aria-disabled={busy} onClick={busy ? undefined : () => refreshHandoff(selectedTask)}>
+                  {selectedSessionReadback ? '重读任务状态' : '核对原会话状态'}
+                </button>
+              </>
               : <>
                 <p>{originalSessionKnown ? '当前环境无法核对原会话。' : '原会话或请求记录不完整，无法核对结果。'}</p>
                 <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看恢复记录</button>
@@ -3724,8 +3753,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const historyRead = historyEntryReads.get(item.id);
             const historyOpen = openedHandoffDetailIds.has(item.id);
             const detailMissing = Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string';
+            const sessionReadback = needsSessionReadback(item);
             const canFollowSession = adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function'
-              && (['starting', 'running'].includes(executionPhase) || (!hasFirstActions && executionPhase === 'interrupted'))
+              && !(hasFirstActions && selectedSessionReadback)
+              && (sessionReadback || ['starting', 'running'].includes(executionPhase) || (!hasFirstActions && executionPhase === 'interrupted'))
               && (!detailMissing || (item.execution?.sessionId && item.execution?.requestId
                 && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === item.id)));
             return <React.Fragment key={item.id}>
@@ -3741,13 +3772,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {hasFirstActions ? <summary>任务记录与设置</summary>
               : <summary><b>{goalPreview}</b><span>{[item.snapshot?.agent?.name, formatDate(item.createdAt)].filter(Boolean).join(' · ')}</span><span className="status-pill">{taskStatus}</span></summary>}
             {historyOpen && canFollowSession && <div className="history-read-feedback">
+              {sessionReadback && <p role="status">已确认追读，任务详情暂未读回。</p>}
               <button className="button" aria-disabled={busy || preview} type="button"
-                onClick={busy || preview ? undefined : () => refreshHandoff(item.id)}>
-                {preview ? '预览不连接 DSH，不能刷新执行状态' : '只读追读既有 Session'}
+                onClick={busy || preview ? undefined : () => refreshHandoff(item)}>
+                {preview ? '预览不连接 DSH，不能刷新执行状态' : sessionReadback ? '重读任务状态' : '只读追读既有 Session'}
               </button>
             </div>}
             {historyOpen && (detailMissing
-              ? <div className="history-read-feedback">
+              ? !(sessionReadback && canFollowSession) && <div className="history-read-feedback">
                 {historyRead?.status === 'loading' && <p className="empty" role="status">正在读取任务详情…</p>}
                 {historyRead?.status === 'failed' && <p className="notice notice-error" role="alert">{historyRead.error}</p>}
                 <button className="button" type="button" data-history-entry-read disabled={busy}
@@ -3912,7 +3944,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
                 && typeof adapter.inspectTaskContinuation === 'function' && <TaskContinuationPanel
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
-                busy={busy} onRefresh={() => refreshHandoff(item.id)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
+                busy={busy} sessionReadback={sessionReadback} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
               {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
                 onFocusReview={focusTaskRegionControl}
@@ -3938,8 +3970,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 <p className="execution-isolation-note">队列已暂停。可撤回未启动任务。</p>
                 <button className="button" disabled={busy || preview} onClick={() => cancelQueuedHandoff(item)} type="button">{preview ? '预览队列操作已禁用' : '取消未启动任务'}</button>
               </div>}
-              {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && typeof adapter.refreshHandoff === 'function'
-                && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">刷新问答状态</button>}
+              {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && !canFollowSession && typeof adapter.refreshHandoff === 'function'
+                && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item)} type="button">{sessionReadback ? '重读任务状态' : '刷新问答状态'}</button>}
               {isTask && !workflowProgress && <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>}
             </div>;
             })())}
