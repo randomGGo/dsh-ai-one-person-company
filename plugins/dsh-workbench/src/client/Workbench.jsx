@@ -271,6 +271,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
   const acceptanceDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
+  const workflowPlanDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
   const continuationIssueAttempts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
   const [, refreshContinuationIssues] = useState(0);
   const onContinuationIssueChange = useCallback(() => refreshContinuationIssues((value) => value + 1), []);
@@ -2488,11 +2489,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         setMessage('已保存本轮交付的用户验收');
       } else if (archiving) {
         setMessage(saved.status === 'archived' ? '工作流已归档' : '工作流尚未归档，可核对后再提交。');
-      } else if (planning) {
-        if (saved?.handoffId === input.handoffId && Array.isArray(saved.steps)) {
-          setMessage('计划已保存，可以逐步安排派发。');
-        }
-      } else {
+      } else if (!planning) {
         setGoalWorkflowRefreshNonce((value) => value + 1);
       }
     }
@@ -4142,7 +4139,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   onOpenStaffingProposal={activeTab !== 'agentSettings' && item.snapshot.card.projectName && (preview || workspace.companyRolesCapability === true)
                     ? () => openTeamProposal(teamWorkflow, item.goal) : undefined} />;
               })()}
-              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
+              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
                 issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
                 decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}
                 onFocusPlanInput={hasFirstActions && canSetDeliveryPlan ? focusPlanControl : undefined}

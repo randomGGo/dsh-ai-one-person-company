@@ -73,6 +73,28 @@ export function goalWorkflowPlanInput(steps) {
   });
 }
 
+export function savedGoalWorkflowMatchesDraft(workflow, steps) {
+  if (!workflow || workflow.status === 'child' || workflow.parentHandoffId || !Array.isArray(workflow.steps) || workflow.steps.length !== steps.length) return false;
+  return goalWorkflowPlanInput(steps).every((draft, index) => {
+    const saved = workflow.steps[index];
+    const criteria = goalWorkflowAcceptanceLines(draft.acceptance);
+    const savedItems = saved.acceptanceItems ?? [];
+    const files = draft.requiredFiles ?? [];
+    return saved.title === draft.title && saved.acceptance === draft.acceptance
+      && (saved.executionKind ?? 'local_text') === draft.executionKind
+      && files.length === (saved.requiredFiles?.length ?? 0)
+      && files.every((file, fileIndex) => file === saved.requiredFiles[fileIndex])
+      && criteria.length === savedItems.length && criteria.every((criterion, itemIndex) => {
+        const item = savedItems[itemIndex];
+        const scenario = draft.acceptanceScenarios?.[itemIndex];
+        const guide = draft.acceptanceRoleGuides?.find(selection => selection.criterion === criterion);
+        return item?.criterion === criterion
+          && (scenario ? WORKFLOW_SCENARIO_FIELDS.every(field => item.scenario?.[field] === scenario[field]) : !item.scenario)
+          && (guide ? item.roleGuide?.roleKey === guide.roleKey && item.roleGuide?.version === guide.version : !item.roleGuide);
+      });
+  });
+}
+
 export function goalWorkflowStepValidation(step) {
   const title = step.title.trim();
   const acceptance = step.acceptance.trim();

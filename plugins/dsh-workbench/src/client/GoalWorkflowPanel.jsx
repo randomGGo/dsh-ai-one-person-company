@@ -13,7 +13,7 @@ import { pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-
 import { openWorkflowSourceHandoff } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
-  goalWorkflowPlanInput, goalWorkflowScenarioComplete, goalWorkflowStepDraft, goalWorkflowStepGoalLength, goalWorkflowStepValidation, updateGoalWorkflowDraftAcceptance } from './goal-workflow-plan-draft.mjs';
+  goalWorkflowPlanInput, goalWorkflowScenarioComplete, goalWorkflowStepDraft, goalWorkflowStepGoalLength, goalWorkflowStepValidation, savedGoalWorkflowMatchesDraft, updateGoalWorkflowDraftAcceptance } from './goal-workflow-plan-draft.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines,
   WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 
@@ -94,13 +94,24 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   </details>;
 }
 
-export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
   onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
   const [retryRevision, setRetryRevision] = useState(0);
-  const [steps, setSteps] = useState([emptyGoalWorkflowStepDraft()]);
-  const [planValidationRequested, setPlanValidationRequested] = useState(false);
+  const localPlanDrafts = useMemo(() => new Map(), [adapter]);
+  const taskPlanDrafts = planDrafts ?? localPlanDrafts;
+  const [, repaintPlanDraft] = useState(0);
+  const planDraft = taskPlanDrafts.get(handoff.id);
+  const steps = planDraft?.steps ?? [emptyGoalWorkflowStepDraft()];
+  const writePlanDraft = (draft) => {
+    if (draft) taskPlanDrafts.set(handoff.id, draft);
+    else taskPlanDrafts.delete(handoff.id);
+    repaintPlanDraft(revision => revision + 1);
+  };
+  const setSteps = (update) => writePlanDraft({ steps: typeof update === 'function' ? update(steps) : update, needsReadback: false });
+  const [planValidationTask, setPlanValidationTask] = useState(null);
+  const [discardPlanTask, setDiscardPlanTask] = useState(null);
   const [planSave, setPlanSave] = useState(null);
   const [suggestion, setSuggestion] = useState(null);
   const [suggestionUnavailable, setSuggestionUnavailable] = useState(false);
@@ -134,12 +145,14 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
   const planActionFocus = useRef(null);
   const savePlanControl = useRef(null);
   const checkPlanControl = useRef(null);
+  const planStepFocus = useRef(null);
+  const keepPlanDraftControl = useRef(null);
   const scope = useMemo(() => ({ adapter, handoffId: handoff.id }),
     [adapter, handoff.id, handoff.execution?.sessionId, handoff.execution?.requestId, refreshToken, deliveryFocusRevision, retryRevision]);
   const currentRead = workflowRead?.scope === scope ? workflowRead : null;
   const workflow = currentRead?.workflow ?? null;
   const planStatus = planSave?.scope === scope ? planSave : null;
-  const planLocked = Boolean(planStatus && ['saving', 'checking', 'unconfirmed'].includes(planStatus.phase));
+  const planLocked = Boolean(planDraft?.needsReadback || ['saving', 'checking'].includes(planStatus?.phase));
   const reworkStepKey = JSON.stringify(workflow?.steps.map(step => step.id) ?? []);
   const initialReworkRead = useMemo(() => createInitialReworkReader(scope.adapter, scope.handoffId, JSON.parse(reworkStepKey)), [scope, reworkStepKey]);
   const readError = currentRead?.error;
@@ -161,6 +174,22 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
     target?.scrollIntoView({ block: 'nearest' });
     target?.focus({ preventScroll: true });
   }, [scope, workflow, busy, planStatus, planLocked]);
+  useEffect(() => {
+    const target = planStepFocus.current;
+    if (!target) return;
+    planStepFocus.current = null;
+    if (target.scope !== scope) return;
+    const controls = workflowRegion.current?.querySelectorAll('[data-workflow-plan-title]');
+    const field = controls?.[target.index] ?? workflowRegion.current;
+    if (onFocusPlanInput) onFocusPlanInput(field);
+    else {
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [scope, steps, onFocusPlanInput, discardPlanTask]);
+  useEffect(() => {
+    if (discardPlanTask === handoff.id) keepPlanDraftControl.current?.focus();
+  }, [discardPlanTask, handoff.id]);
   useEffect(() => {
     if (!actionActivity?.finished || busy) return;
     setActionActivity(null);
@@ -210,6 +239,11 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
         return;
       }
       if (request !== sequence.current) return;
+      const restored = taskPlanDrafts.get(handoffId);
+      if (restored && savedGoalWorkflowMatchesDraft(value, restored.steps)) {
+        writePlanDraft(null);
+        if (restored.needsReadback) setPlanSave({ scope, phase: 'complete', message: '已核对保存结果，计划与原草稿一致。' });
+      }
       setWorkflowRead({ scope, workflow: value });
       if (!value && typeof adapter.getGoalWorkflowSuggestion === 'function') {
         try {
@@ -227,7 +261,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
     };
     void load();
     return () => { disposed = true; sequence.current += 1; controller.abort(); };
-  }, [scope]);
+  }, [scope, taskPlanDrafts]);
   const openDeliveryAcceptance = (stepId) => {
     const target = document.getElementById(deliveryAcceptanceId(stepId));
     return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target, onFocusDeliveryReceipt));
@@ -382,6 +416,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
     const operation = { scope };
     planOperation.current = operation;
     planActionFocus.current = { scope, control };
+    if (phase === 'saving') writePlanDraft({ steps, needsReadback: true });
     setPlanSave({ scope, phase });
     const request = sequence.current;
     try {
@@ -389,17 +424,22 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
         : await onAction({ handoffId: handoff.id, action: 'plan', acceptanceMode: 'itemized', steps: goalWorkflowPlanInput(steps) });
       if (request !== sequence.current) return;
       if (phase === 'checking' && saved === null) {
+        writePlanDraft({ steps, needsReadback: false });
         setPlanSave({ scope, phase: 'empty', message: '本次未读到已保存的计划。草稿仍在，可以继续编辑或保存。' });
         return;
       }
       if (!matchesTaskWorkflow(saved, handoff.id)) throw new Error('返回的计划无法与当前任务核对。');
-      setPlanSave(phase === 'checking' ? { scope, phase: 'complete', message: '已打开当前任务的计划，请核对步骤。' } : null);
+      if (savedGoalWorkflowMatchesDraft(saved, steps)) {
+        writePlanDraft(null);
+        setPlanSave({ scope, phase: 'complete', message: phase === 'checking' ? '已核对保存结果，计划与原草稿一致。' : '计划已保存，可以逐步安排派发。' });
+      } else setPlanSave(null);
       sequence.current += 1;
       setWorkflow(saved);
       if (phase === 'checking') onDeliveryRead?.(saved);
     } catch (reason) {
       if (request !== sequence.current) return;
       if (phase === 'saving' && reason?.code === 'plan-input-invalid') {
+        writePlanDraft({ steps, needsReadback: false });
         setPlanSave({ scope, phase: 'invalid', message: messageOf(reason) });
         return;
       }
@@ -413,7 +453,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
   const savePlan = (event) => {
     if (planLocked || busy || planOperation.current?.scope === scope) return;
     if (stepIssues.some((issues) => Object.values(issues).some(Boolean))) {
-      setPlanValidationRequested(true);
+      setPlanValidationTask(handoff.id);
       requestAnimationFrame(() => {
         const invalidField = workflowRegion.current?.querySelector('fieldset [aria-invalid="true"]');
         if (onFocusPlanInput) onFocusPlanInput(invalidField);
@@ -427,7 +467,19 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
     void runPlanOperation(event.currentTarget, 'saving');
   };
   const executionKindLabel = (kind) => ({ local_text: '本机文本', archive_read: '读取档案', file_write: '写入文件', external_send: '外部发送', publish: '发布', terminal: '终端命令', spend: '资金操作', change_permissions: '修改权限', change_direction: '变更方向' })[kind] ?? kind;
-  const hasStepInput = steps.some((step) => step.title.trim() || step.acceptance.trim() || step.requiredFilesText.trim());
+  const hasStepInput = steps.length > 1 || steps.some((step) => step.title.trim() || step.acceptance.trim() || step.requiredFilesText.trim()
+    || step.executionKind !== 'local_text' || step.scenariosEnabled || Object.keys(step.scenarioDrafts).length > 0);
+  const discardPlan = planDraft && (!planLocked || workflow) && <div className="button-row">
+    {discardPlanTask === handoff.id ? <>
+      <span>清空此任务的计划草稿？</span>
+      <button ref={keepPlanDraftControl} className="button" type="button" disabled={busy} onClick={() => { planStepFocus.current = { scope, index: 0 }; setDiscardPlanTask(null); }}>保留计划草稿</button>
+      <button className="button" type="button" disabled={busy} onClick={() => {
+        setDiscardPlanTask(null); setPlanValidationTask(null); setPlanSave(null);
+        planStepFocus.current = { scope, index: 0 };
+        writePlanDraft(null);
+      }}>确认清空</button>
+    </> : <button className="button" type="button" disabled={busy} onClick={() => setDiscardPlanTask(handoff.id)}>清空计划草稿</button>}
+  </div>;
   const archiveUnconfirmed = archiveRecovery?.handoffId === handoff.id && workflow?.status === 'complete';
   const archiveProgress = actionActivity?.scope === scope && actionActivity.kind === 'archive' && !actionActivity.finished;
   const canAcceptDelivery = !archiveUnconfirmed && workflow?.status !== 'archived' && typeof adapter.recordGoalWorkflowDeliveryAcceptance === 'function';
@@ -439,25 +491,36 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
     <h4>目标工作流</h4>
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
     {planStatus?.phase === 'complete' && <p role="status">{planStatus.message}</p>}
+    {workflow && planDraft && <details className="workflow-suggestion">
+      <summary>查看保留的计划草稿</summary>
+      <p>当前任务已有不同的计划。原草稿仍可在本次打开工作台期间查看。</p>
+      <label>原计划草稿<textarea readOnly rows={8} value={steps.map((step, index) => {
+        const scenarios = Object.entries(step.scenarioDrafts).map(([criterion, scenario]) =>
+          [criterion, scenario.input, scenario.action, scenario.expected].filter(Boolean).join('\n'));
+        return [`步骤 ${index + 1} · ${step.title || '未命名'}`, executionKindLabel(step.executionKind), step.acceptance, step.requiredFilesText, ...scenarios].filter(Boolean).join('\n');
+      }).join('\n\n')} /></label>
+      {discardPlan}
+    </details>}
     {loading ? <p role="status">正在读取工作流…</p> : readError ? <div>
       <p role="alert">{currentRead.timedOut ? '读取工作流超时。可重试当前任务。' : `工作流读取失败：${readError}`}</p>
       <button ref={retryReadControl} className="button" type="button" disabled={busy} onClick={retryWorkflow}>重新读取工作流</button>
     </div> : !workflow ? <>
       <p>将目标拆分为可派发、可验收的子任务。保存计划不会启动任务。</p>
+      {planDraft && <p className="note">草稿会在本次打开工作台期间保留，可以切换任务后回来继续。</p>}
       {suggestionUnavailable && <p role="status">模板建议暂不可用，可以手动填写计划。</p>}
       {suggestion?.kind && <div className="workflow-suggestion"><p>已有{suggestion.kind === 'video' ? '视频制作' : '软件实现'}模板建议；载入后仍是未保存草稿。</p>{suggestion.agentIds?.length > 0 && <small>匹配的项目 Agent：{suggestion.agentIds.map((id) => agents.find((agent) => agent.id === id)?.name ?? id).join('、')}</small>}<button className="button" type="button" disabled={busy || planLocked || hasStepInput} onClick={() => setSteps(suggestion.steps.map(goalWorkflowStepDraft))}>载入模板建议</button>{hasStepInput && <small>当前已输入内容保留；清空后才可载入模板。</small>}</div>}
       {steps.map((step, index) => <fieldset key={index} disabled={planLocked}>
         <legend>步骤 {index + 1}</legend>
         {(() => {
           const issues = { ...stepIssues[index] };
-          if (!planValidationRequested) {
+          if (planValidationTask !== handoff.id) {
             issues.title = null;
             issues.acceptance = null;
           }
           const fieldId = (field) => `${planId}-step-${index}-${field}`;
           const remaining = GOAL_WORKFLOW_CHILD_GOAL_LIMIT - goalWorkflowStepGoalLength(step);
           return <>
-        <label>任务标题<input ref={index === 0 ? firstPlanInput : null} id={fieldId('title')} disabled={busy} maxLength={200} value={step.title}
+        <label>任务标题<input ref={index === 0 ? firstPlanInput : null} data-workflow-plan-title id={fieldId('title')} disabled={busy} maxLength={200} value={step.title}
           aria-required="true" aria-invalid={Boolean(issues.title)} aria-describedby={issues.title ? `${fieldId('title-help')} ${fieldId('title-error')}` : fieldId('title-help')}
           onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, title: event.target.value } : item))}
           placeholder="例如：核对发布说明并交付两份文件" /></label>
@@ -499,19 +562,27 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, issueAttempts, on
         {issues.requiredFiles && <p id={fieldId('files-error')} className="notice-error">{issues.requiredFiles}</p>}
           </>;
         })()}
-        {steps.length > 1 && <button className="button" type="button" disabled={busy} onClick={() => setSteps((old) => old.filter((_, i) => i !== index))}>移除此步骤</button>}
+        {steps.length > 1 && <button className="button" type="button" aria-label={`移除此步骤 · 步骤 ${index + 1}`} disabled={busy} onClick={() => {
+          planStepFocus.current = { scope, index: Math.min(index, steps.length - 2) };
+          setSteps((old) => old.filter((_, i) => i !== index));
+        }}>移除此步骤</button>}
       </fieldset>)}
       {planStatus?.phase === 'saving' && <p role="status">正在保存计划…</p>}
       {planStatus?.phase === 'checking' && <p role="status">正在核对当前计划…</p>}
       {['unconfirmed', 'invalid'].includes(planStatus?.phase) && <p className="notice-error" role="alert">{planStatus.message}</p>}
+      {planDraft?.needsReadback && !planStatus && <p role="status">上次保存结果尚未核对。请先读取当前任务的计划。</p>}
       {planStatus?.phase === 'empty' && <p role="status">{planStatus.message}</p>}
       <div className="button-row">
         <button className="button" type="button" disabled={busy || planLocked || steps.length >= GOAL_WORKFLOW_MAX_STEPS}
-          onClick={() => setSteps((old) => old.length < GOAL_WORKFLOW_MAX_STEPS ? [...old, emptyGoalWorkflowStepDraft()] : old)}>添加步骤</button>
+          onClick={() => {
+            planStepFocus.current = { scope, index: steps.length };
+            setSteps((old) => [...old, emptyGoalWorkflowStepDraft()]);
+          }}>添加步骤</button>
         <button ref={savePlanControl} className={planLocked ? 'button' : 'button button-primary'} type="button" disabled={busy || planLocked} onClick={savePlan}>保存工作流计划</button>
-        {planStatus?.phase === 'unconfirmed' && <button ref={checkPlanControl} className="button button-primary" type="button" disabled={busy}
+        {planDraft?.needsReadback && <button ref={checkPlanControl} className="button button-primary" type="button" disabled={busy || ['saving', 'checking'].includes(planStatus?.phase)}
           onClick={event => void runPlanOperation(event.currentTarget, 'checking')}>核对当前计划</button>}
       </div>
+      {discardPlan}
       {steps.length >= GOAL_WORKFLOW_MAX_STEPS && <small>已达到 {GOAL_WORKFLOW_MAX_STEPS} 步上限。</small>}
     </> : workflow.status === 'child' || workflow.parentHandoffId ? <p className="execution-isolation-note">这是工作流子任务，不能再创建嵌套工作流。{workflow.parentHandoffId ? ` 所属父任务：${workflow.parentHandoffId}` : ''}</p> : <>
       <p data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>

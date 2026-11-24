@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftScenariosValid, goalWorkflowDraftWithRoleGuide,
-  goalWorkflowPlanInput, goalWorkflowStepDraft, goalWorkflowStepValidation, updateGoalWorkflowDraftAcceptance } from '../src/client/goal-workflow-plan-draft.mjs';
+  goalWorkflowPlanInput, goalWorkflowStepDraft, goalWorkflowStepValidation, savedGoalWorkflowMatchesDraft, updateGoalWorkflowDraftAcceptance } from '../src/client/goal-workflow-plan-draft.mjs';
 import { teamRoleGuide } from '../src/shared/team-workflows.mjs';
 
 describe('goal workflow plan draft', () => {
@@ -51,5 +51,21 @@ describe('goal workflow plan draft', () => {
       .toEqual([['空输入', '显示无订单'], ['正常汇总', '饮品 17']]);
     expect(goalWorkflowDraftScenariosValid({ ...step, acceptance: '非法金额\n正常汇总' })).toBe(false);
     expect(goalWorkflowDraftScenariosValid({ ...step, acceptance: '空输入\n空输入' })).toBe(false);
+  });
+
+  it('only confirms a saved plan matching its ordered steps, paths, scenarios and role guide', () => {
+    const guide = teamRoleGuide('reviewer');
+    const guided = goalWorkflowDraftWithRoleGuide({ ...emptyGoalWorkflowStepDraft(), title: '合成复核' }, guide);
+    const criterion = guided.acceptance;
+    const scenario = { input: '发布说明', action: '逐项核对', expected: '记录全部差异' };
+    const draft = [{ ...guided, requiredFilesText: ' out/review.md\r\n', scenariosEnabled: true, scenarioDrafts: { [criterion]: scenario } }];
+    const saved = { status: 'active', steps: [{ title: guided.title, acceptance: criterion, executionKind: 'local_text', requiredFiles: ['out/review.md'],
+      status: 'dispatched', acceptanceItems: [{ criterion, scenario, roleGuide: guide }] }] };
+    expect(savedGoalWorkflowMatchesDraft(saved, draft)).toBe(true);
+    expect(savedGoalWorkflowMatchesDraft({ ...saved, status: 'child' }, draft)).toBe(false);
+    expect(savedGoalWorkflowMatchesDraft(saved, [...draft, ...draft])).toBe(false);
+    expect(savedGoalWorkflowMatchesDraft(saved, [{ ...draft[0], requiredFilesText: 'out/other.md' }])).toBe(false);
+    expect(savedGoalWorkflowMatchesDraft(saved, [{ ...draft[0], scenariosEnabled: false }])).toBe(false);
+    expect(savedGoalWorkflowMatchesDraft(saved, [{ ...draft[0], acceptanceRoleGuides: [] }])).toBe(false);
   });
 });

@@ -11,7 +11,9 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
+      import { goalWorkflowAcceptanceLines } from '../shared/goal-workflow-acceptance.mjs';
       const root = createRoot(document.getElementById('root'));
+      const planDrafts = new Map();
       const calls = window.panelReads = [];
       const planWrites = window.planWrites = [];
       let storedPlan = null;
@@ -22,7 +24,10 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           throw Object.assign(new Error('必交文件路径不能重复。'), { code: 'plan-input-invalid' });
         }
         if (!window.storePlanBeforeError) throw new Error('合成保存失败');
-        storedPlan = { handoffId: input.handoffId, status: 'active', steps: [] };
+        storedPlan = { handoffId: input.handoffId, status: 'active', steps: input.steps.map((step, index) => ({
+          ...step, id: 'saved-step-' + index, status: 'planned', attempt: 0,
+          acceptanceItems: goalWorkflowAcceptanceLines(step.acceptance).map((criterion, item) => ({ id: 'check-' + item, criterion })),
+        })) };
         throw new Error('合成保存回执失联');
       }
       const child = { id: 'assigned-child', goal: '合成子任务', execution: { status: 'pending' } };
@@ -39,6 +44,9 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
             window.returnWrongPlanOnce = false;
             return { handoffId: 'other-task', status: 'active', steps: [] };
           }
+          if (id === 'externally-planned' && window.publishDifferentPlan) return { handoffId: id, status: 'active', steps: [
+            { id: 'external-step', title: '另一个窗口的计划', acceptance: '有记录', status: 'planned', attempt: 0 },
+          ] };
           if (storedPlan?.handoffId === id) return storedPlan;
           if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
           if (id === 'deadline-plan' && !window.finishDeadlinePlan) return new Promise(resolve => {
@@ -97,7 +105,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           [name, async () => { throw new Error('unexpected rework mutation'); }])),
       };
       const focusPlan = field => field.focus();
-      window.openWorkflow = id => root.render(<GoalWorkflowPanel adapter={adapter} handoff={{ id, snapshot: { card } }} agents={[]} onAction={savePlan}
+      window.openWorkflow = id => root.render(<GoalWorkflowPanel key={id} adapter={adapter} planDrafts={planDrafts} handoff={{ id, snapshot: { card } }} agents={[]} onAction={savePlan}
         handoffs={[child]} workspaceBindingVersions={{}} onFocusPlanInput={focusPlan} />);
     `, resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'), loader: 'jsx' },
     bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
@@ -153,6 +161,18 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await expect.poll(() => files.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await page.evaluate(() => window.planWrites.length)).toBe(0);
     await files.fill('out/readme.md\nout/changes.md');
+    await addStep.press('Enter');
+    await expect.poll(() => title.nth(1).evaluate(el => el === document.activeElement)).toBe(true);
+    await title.nth(1).fill('第二步草稿');
+    await page.evaluate(() => window.openWorkflow('separate-plan'));
+    await title.waitFor();
+    expect(await title.inputValue()).toBe('');
+    await page.evaluate(() => window.openWorkflow('template-unavailable'));
+    await title.nth(1).waitFor();
+    expect(await title.nth(1).inputValue()).toBe('第二步草稿');
+    expect(await files.first().inputValue()).toBe('out/readme.md\nout/changes.md');
+    await page.getByRole('button', { name: '移除此步骤 · 步骤 2', exact: true }).press('Enter');
+    await expect.poll(() => title.evaluate(el => el === document.activeElement)).toBe(true);
     for (let index = 1; index < 12; index += 1) await addStep.press('Enter');
     expect(await addStep.isEnabled()).toBe(false);
     await page.getByText('已达到 12 步上限。', { exact: true }).waitFor();
@@ -175,6 +195,12 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     expect(await title.isDisabled()).toBe(true);
     expect(await title.inputValue()).toBe('手工计划');
     expect(await page.evaluate(() => window.planWrites.length)).toBe(2);
+    await page.evaluate(() => window.openWorkflow('separate-plan'));
+    await expect.poll(() => title.inputValue()).toBe('');
+    await page.evaluate(() => window.openWorkflow('template-unavailable'));
+    await page.getByRole('status').filter({ hasText: '上次保存结果尚未核对' }).waitFor();
+    expect(await title.inputValue()).toBe('手工计划');
+    expect(await savePlan.isDisabled()).toBe(true);
     await readPlan.press('Enter');
     await page.getByRole('status').filter({ hasText: '本次未读到已保存的计划' }).waitFor();
     await expect.poll(() => savePlan.evaluate(el => el === document.activeElement)).toBe(true);
@@ -186,11 +212,32 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.getByRole('alert').filter({ hasText: '合成保存回执失联' }).waitFor();
     await readPlan.press('Enter');
     await page.getByText('状态：进行中', { exact: true }).waitFor();
-    await page.getByRole('status').filter({ hasText: '已打开当前任务的计划' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '计划与原草稿一致' }).waitFor();
+    expect(await page.getByText('查看保留的计划草稿').count()).toBe(0);
     const writes = await page.evaluate(() => window.planWrites);
     expect(writes).toHaveLength(3);
     expect(writes.map(input => input.action)).toEqual(['plan', 'plan', 'plan']);
     expect(writes[2].steps[0].requiredFiles).toEqual(['out/readme.md', 'out/changes.md']);
+
+    await page.evaluate(() => window.openWorkflow('externally-planned'));
+    await title.fill('自己的步骤草稿');
+    await files.fill('out/draft.md');
+    await page.evaluate(() => window.openWorkflow('separate-plan'));
+    await expect.poll(() => title.inputValue()).toBe('');
+    await page.evaluate(() => { window.publishDifferentPlan = true; window.openWorkflow('externally-planned'); });
+    await page.getByText('另一个窗口的计划', { exact: true }).waitFor();
+    await page.getByText('查看保留的计划草稿', { exact: true }).press('Enter');
+    const previousDraft = page.getByLabel('原计划草稿');
+    expect(await previousDraft.inputValue()).toContain('自己的步骤草稿');
+    expect(await previousDraft.inputValue()).toContain('out/draft.md');
+    await page.getByRole('button', { name: '清空计划草稿' }).press('Enter');
+    const keepDraft = page.getByRole('button', { name: '保留计划草稿' });
+    await expect.poll(() => keepDraft.evaluate(el => el === document.activeElement)).toBe(true);
+    await keepDraft.press('Enter');
+    expect(await previousDraft.inputValue()).toContain('自己的步骤草稿');
+    await page.getByRole('button', { name: '清空计划草稿' }).press('Enter');
+    await page.getByRole('button', { name: '确认清空' }).press('Enter');
+    expect(await page.getByText('查看保留的计划草稿').count()).toBe(0);
 
     const workflowRegion = page.getByRole('region', { name: '目标工作流', exact: true });
     await page.evaluate(() => window.openWorkflow('slow-plan-1'));
