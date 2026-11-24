@@ -28,7 +28,19 @@ export const skillInput = () => z.strictObject({ name: z.string().trim().min(1).
 export const updateSkillInput = () => z.strictObject({ id: id(), ...skillInput().shape });
 export const agentInput = () => z.strictObject({ requestId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/).optional(), name: z.string().trim().min(1).max(80), description: z.string().max(600).optional(), projectName: z.string().max(120).nullable().optional(), managerId: id().nullable().optional(), ...agentOrganizationFields(), ...agentProfileFields() });
 export const updateAgentInput = () => z.strictObject({ id: id(), name: z.string().trim().min(1).max(80), description: z.string().max(600), projectName: z.string().max(120).nullable().optional(), managerId: id().nullable().optional(), ...agentOrganizationFields(), ...agentProfileFields() });
-export const cardInput = () => z.strictObject({ id: id().optional(), title: z.string().trim().min(1).max(120), projectName: z.string().max(120).nullable().optional(), groupName: z.string().trim().max(80).nullable().optional(), responsibleAgentId: id().nullable().optional(), description: z.string().max(4000).optional() });
+const cardBaselineInput = () => z.strictObject({
+  title: z.string().min(1).max(120), projectName: z.string().max(120).nullable(), groupName: z.string().max(80).nullable(),
+  responsibleAgentId: id().nullable(), description: z.string().max(4000), updatedAt: z.string().min(1).max(100),
+});
+export const cardInput = () => z.strictObject({
+  id: id().optional(), title: z.string().trim().min(1).max(120), projectName: z.string().max(120).nullable().optional(),
+  groupName: z.string().trim().max(80).nullable().optional(), responsibleAgentId: id().nullable().optional(), description: z.string().max(4000).optional(),
+  createOnly: z.literal(true).optional(), expectedBaseline: cardBaselineInput().optional(),
+}).superRefine((input, ctx) => {
+  const hasExpectedBaseline = Object.hasOwn(input, 'expectedBaseline');
+  if (input.createOnly && (!input.id || hasExpectedBaseline)) ctx.addIssue({ code: 'custom', message: 'invalid-card-create-only' });
+  if (hasExpectedBaseline && !input.id) ctx.addIssue({ code: 'custom', message: 'invalid-card-expected-baseline' });
+});
 export const cardLinkInput = () => z.strictObject({ cardId: id(), relatedCardId: id() });
 const projectProgressBaseline = () => z.strictObject({
   checkDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),

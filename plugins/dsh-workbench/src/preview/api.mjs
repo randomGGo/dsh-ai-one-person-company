@@ -434,6 +434,13 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
       return { cards, agents, teamProposalAgents: store.listTeamProposalAgents(), handoffs, unassignedTargets, projectProgress: store.listProjectProgress(), reviewRequests: store.listReviewRequests(), executionPermissionRequests: store.listExecutionPermissionRequests(), cardLinks, goalWorkflowCapability: !projectPilot, localTextExecutionCapability: !projectPilot, unassignedTargetHandoffCapability: Boolean(unassignedTargetHandoff), douyinObservationCapability: Boolean(douyinObservation), referenceSuggestionsCapability: Boolean(referenceSuggestions), archiveMaintenanceCapability: Boolean(archiveMaintenance), archiveWriteCapability: typeof writeGuarded === 'function', previewArchiveSummary: archiveSummaryRunner ? previewArchiveSummaryState(store) : null, previewArchiveSummaryCapability: archiveSummaryRunner ? { sampleName: PREVIEW_ARCHIVE_SAMPLE_NAME } : null, projectPilotCapability: projectPilot ? { cardId: PROJECT_PILOT_CARD.id, agentId: PROJECT_PILOT_AGENT_ID } : null };
     }
     if (method === 'getCard') return store.getCard(args[0]);
+    if (method === 'saveCard') {
+      const input = args[0];
+      const fields = new Set(['id', 'title', 'projectName', 'groupName', 'responsibleAgentId', 'description', 'createOnly', 'expectedBaseline']);
+      if (args.length !== 1 || !input || Array.isArray(input) || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
+        || Reflect.ownKeys(input).some((key) => typeof key !== 'string' || !fields.has(key))) throw new Error('invalid-card-input');
+      return store.saveCard(input);
+    }
     if (method === 'saveUnassignedTarget') {
       const savedTarget = await store.saveUnassignedTargetWithAttribution(args[0]);
       const teamFormation = proposeProjectTeam(store, savedTarget.goal, savedTarget.id);

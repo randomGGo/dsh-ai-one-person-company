@@ -13,6 +13,38 @@ const fixture = `
   import { createFixtureAdapter } from '../preview/fixture.mjs';
   const adapter = createFixtureAdapter();
   const create = adapter.createHandoff;
+  const saveCard = adapter.saveCard;
+  const saveMetric = adapter.saveMetric;
+  window.cardSaveCalls = [];
+  window.metricSaveCalls = [];
+  adapter.saveCard = async input => {
+    window.cardSaveCalls.push(input);
+    if (window.changeCardBeforeSave) {
+      window.changeCardBeforeSave = false;
+      const current = await adapter.getCard(input.id);
+      await saveCard({
+        id: current.id, title: current.title, projectName: current.projectName, groupName: current.groupName,
+        responsibleAgentId: current.responsibleAgentId, description: '另一个窗口更新的合成说明',
+      });
+    }
+    const saved = await saveCard(input);
+    if (window.holdNextCardReply) {
+      window.holdNextCardReply = false;
+      await new Promise(resolve => { window.releaseCardReply = resolve; });
+    }
+    return saved;
+  };
+  adapter.saveMetric = async input => {
+    window.metricSaveCalls.push(input);
+    if (window.holdNextMetricWrite) {
+      window.holdNextMetricWrite = false;
+      await new Promise(resolve => { window.releaseMetricWrite = resolve; });
+    }
+    const saved = await saveMetric(input);
+    window.finishedMetricWrites = (window.finishedMetricWrites ?? 0) + 1;
+    return saved;
+  };
+  window.savedCard = id => adapter.getCard(id);
   window.savedFixtureHandoffs = [];
   window.startedFixtureHandoffs = 0;
   window.handoffRequestIds = [];
@@ -305,12 +337,41 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await editor.locator('summary').filter({ hasText: /^指标编辑与记录/ }).click();
         const metricName = editor.getByRole('textbox', { name: '指标名称', exact: true });
         await metricName.fill('保留到卡片保存后');
+        await page.clock.install();
+        await page.evaluate(() => { window.holdNextCardReply = true; });
         await editor.getByRole('button', { name: '保存卡片', exact: true }).press('Enter');
+        await expect.poll(() => page.evaluate(() => typeof window.releaseCardReply)).toBe('function');
+        await page.clock.fastForward(15_100);
+        const checkCard = editor.getByRole('button', { name: '核对卡片保存结果', exact: true });
+        await expect.poll(() => checkCard.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await title.inputValue()).toBe('新建的合成归属卡片');
+        expect(await title.isDisabled()).toBe(true);
+        await checkCard.press('Enter');
         await expect.poll(() => metricName.evaluate(e => document.activeElement === e)).toBe(true);
         expect(await metricName.inputValue()).toBe('保留到卡片保存后');
+        const cardId = await page.evaluate(() => window.cardSaveCalls.at(-1).id);
+        expect(await page.evaluate(id => window.savedCard(id).then(card => card.title), cardId)).toBe('新建的合成归属卡片');
+        expect(await page.evaluate(() => window.cardSaveCalls.at(-1).createOnly)).toBe(true);
+        await page.evaluate(() => window.releaseCardReply());
         const continueHandoff = editor.getByRole('button', { name: '继续交办', exact: true });
         expect(await continueHandoff.isDisabled()).toBe(true);
-        await editor.getByRole('button', { name: '取消指标编辑', exact: true }).press('Enter');
+        await editor.getByRole('textbox', { name: '观测值' }).fill('0');
+        await page.evaluate(() => { window.holdNextMetricWrite = true; });
+        await editor.getByRole('button', { name: '保存指标', exact: true }).press('Enter');
+        await expect.poll(() => page.evaluate(() => typeof window.releaseMetricWrite)).toBe('function');
+        await page.clock.fastForward(15_100);
+        const checkMetric = editor.getByRole('button', { name: '核对指标保存结果', exact: true });
+        await expect.poll(() => checkMetric.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await editor.getByRole('textbox', { name: '观测值' }).inputValue()).toBe('0');
+        await checkMetric.press('Enter');
+        await editor.getByRole('alert').filter({ hasText: '本次核对未找到已保存的指标内容' }).waitFor();
+        await editor.getByRole('button', { name: '重试原保存', exact: true }).press('Enter');
+        await expect.poll(() => metricName.inputValue()).toBe('');
+        await page.evaluate(() => window.releaseMetricWrite());
+        await expect.poll(() => page.evaluate(() => window.finishedMetricWrites)).toBe(2);
+        const attempt = await page.evaluate(id => Promise.all([window.metricSaveCalls, window.savedCard(id)]), cardId);
+        expect(attempt[0][0].id).toBe(attempt[0][1].id);
+        expect(attempt[1].metrics.map(metric => [metric.name, metric.value])).toEqual([['保留到卡片保存后', 0]]);
         await continueHandoff.press('Enter');
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
         expect(await goal.inputValue()).toBe('用新卡片继续这条合成交办');
@@ -322,8 +383,17 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const owner = page.getByRole('combobox', { name: '负责 Agent' });
         const firstAgent = await owner.locator('option').nth(1).getAttribute('value');
         await owner.selectOption(firstAgent);
+        await page.evaluate(() => { window.changeCardBeforeSave = true; });
+        await page.getByRole('button', { name: '保存负责人并返回交办' }).press('Enter');
+        const adopt = editor.getByRole('button', { name: '以当前卡片为基线继续编辑' });
+        await expect.poll(() => adopt.evaluate(e => document.activeElement === e)).toBe(true);
+        await editor.getByText('查看当前卡片记录', { exact: true }).press('Enter');
+        await editor.getByText('另一个窗口更新的合成说明', { exact: true }).waitFor();
+        expect(await owner.inputValue()).toBe(firstAgent);
+        await adopt.press('Enter');
         await page.getByRole('button', { name: '保存负责人并返回交办' }).press('Enter');
         await expect.poll(() => goal.evaluate(e => document.activeElement === e)).toBe(true);
+        expect(await page.evaluate(id => window.savedCard(id).then(card => card.description), cardId)).toBe('另一个窗口更新的合成说明');
         expect(await save.isEnabled()).toBe(true);
         await page.getByRole('button', { name: '取消交办草稿' }).press('Enter');
         const keepDraft = page.getByRole('button', { name: '继续编辑', exact: true });
@@ -356,7 +426,6 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(await page.evaluate(() => window.handoffReadIds)).toEqual(await page.evaluate(n => window.handoffRequestIds.slice(n), writesAtStart));
 
         await back.press('Enter');
-        await page.clock.install();
         await primary.press('Enter');
         const delayedGoal = '宿主迟到时重试同一次合成交办';
         await goal.fill(delayedGoal);

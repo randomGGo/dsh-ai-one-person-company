@@ -430,6 +430,37 @@ function matchesMetricBaseline(row, baseline) {
     && row.updated_at === baseline.updatedAt;
 }
 
+function cardVersionConflict() {
+  const error = new Error('card-version-conflict');
+  error.code = 'card-version-conflict';
+  return error;
+}
+
+function normalizeCardBaseline(value) {
+  const fields = ['title', 'projectName', 'groupName', 'responsibleAgentId', 'description', 'updatedAt'];
+  const baseline = plainRecord(value, fields);
+  if (!baseline || Object.keys(baseline).length !== fields.length || fields.some((field) => !Object.hasOwn(baseline, field))
+    || typeof baseline.title !== 'string' || !baseline.title.trim() || baseline.title.length > 120
+    || (baseline.projectName !== null && (typeof baseline.projectName !== 'string' || baseline.projectName.length > 120))
+    || (baseline.groupName !== null && (typeof baseline.groupName !== 'string' || baseline.groupName.length > 80))
+    || (baseline.responsibleAgentId !== null && (typeof baseline.responsibleAgentId !== 'string' || baseline.responsibleAgentId.length > 80))
+    || typeof baseline.description !== 'string' || baseline.description.length > 4000
+    || typeof baseline.updatedAt !== 'string' || !baseline.updatedAt || baseline.updatedAt.length > 100) {
+    throw new Error('invalid-card-expected-baseline');
+  }
+  return baseline;
+}
+
+function cardContentMatchesRow(row, content) {
+  return row.title === content.title && row.project_name === content.projectName && (row.group_name ?? null) === content.groupName
+    && row.responsible_agent_id === content.responsibleAgentId && row.description === content.description;
+}
+
+function matchesCardBaseline(row, baseline) {
+  return row.title === baseline.title && row.project_name === baseline.projectName && (row.group_name ?? null) === baseline.groupName
+    && row.responsible_agent_id === baseline.responsibleAgentId && row.description === baseline.description && row.updated_at === baseline.updatedAt;
+}
+
 
 function unknownNativeModelUsage() {
   return { version: 1, source: 'dsh-native-llm-stream', scope: 'current-execution-recorded-native-dispatches',
@@ -2359,18 +2390,49 @@ export class WorkbenchStore {
     const groupName = input.groupName === undefined ? undefined : optionalText(input.groupName, 'group-name', 80);
     const description = typeof input.description === 'string' ? input.description.trim().slice(0, 4000) : '';
     const responsibleAgentId = optionalText(input.responsibleAgentId, 'agent-id', 80);
+    const createOnly = input.createOnly === true;
+    const hasExpectedBaseline = Object.hasOwn(input, 'expectedBaseline');
+    if ((Object.hasOwn(input, 'createOnly') && !createOnly)
+      || (createOnly && (typeof input.id !== 'string' || !input.id.trim() || hasExpectedBaseline))) throw new Error('invalid-card-create-only');
+    if (hasExpectedBaseline && (typeof input.id !== 'string' || !input.id.trim())) throw new Error('invalid-card-expected-baseline');
+    const expectedBaseline = hasExpectedBaseline ? normalizeCardBaseline(input.expectedBaseline) : null;
     const id = input.id ?? randomUUID();
     const at = new Date().toISOString();
     this.transaction(() => {
+      const existing = this.db.prepare('SELECT * FROM workbench_cards WHERE id = ?').get(id);
+      if (existing && existing.deleted_at !== null) {
+        if (createOnly || expectedBaseline) throw cardVersionConflict();
+        throw new Error('card-not-found');
+      }
+      const content = {
+        title,
+        projectName,
+        groupName: groupName === undefined
+          ? (createOnly ? null : expectedBaseline ? expectedBaseline.groupName : existing?.group_name ?? null)
+          : groupName,
+        responsibleAgentId,
+        description,
+      };
+      if (createOnly && existing) {
+        if (!cardContentMatchesRow(existing, content)) throw cardVersionConflict();
+        return;
+      }
+      if (expectedBaseline) {
+        if (!existing) throw cardVersionConflict();
+        const same = cardContentMatchesRow(existing, content);
+        if (!matchesCardBaseline(existing, expectedBaseline)) {
+          if (same) return;
+          throw cardVersionConflict();
+        }
+        if (same) return;
+      }
       if (responsibleAgentId) this.requireEligibleAgent(responsibleAgentId, projectName);
-      const existing = this.db.prepare('SELECT id,deleted_at,group_name FROM workbench_cards WHERE id = ?').get(id);
       if (existing) {
-        if (existing.deleted_at !== null) throw new Error('card-not-found');
         this.db.prepare(`UPDATE workbench_cards SET title=?, project_name=?, group_name=?, responsible_agent_id=?, description=?, updated_at=? WHERE id=?`)
-          .run(title, projectName, groupName === undefined ? existing.group_name : groupName, responsibleAgentId, description, at, id);
+          .run(content.title, content.projectName, content.groupName, content.responsibleAgentId, content.description, at, id);
       } else {
         this.db.prepare(`INSERT INTO workbench_cards (id,title,project_name,group_name,responsible_agent_id,description,created_at,updated_at)
-          VALUES (?,?,?,?,?,?,?,?)`).run(id, title, projectName, groupName ?? null, responsibleAgentId, description, at, at);
+          VALUES (?,?,?,?,?,?,?,?)`).run(id, content.title, content.projectName, content.groupName, content.responsibleAgentId, content.description, at, at);
       }
     });
     return this.getCard(id);

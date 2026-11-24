@@ -40,7 +40,8 @@ export function createFixtureAdapter() {
     }, {
       id: 'fixture-card-4', title: '开源发布核对', projectName: '开源发布准备', responsibleAgentId: null,
       description: '合成预览用的第二项目示例。', createdAt: now, updatedAt: now, metrics: [],
-    }, ...DEFAULT_CARDS.map((card) => ({ ...card, createdAt: now, updatedAt: now, metrics: [] }))],
+    }, ...DEFAULT_CARDS.map((card) => ({ ...card, createdAt: now, updatedAt: now, metrics: [] }))]
+      .map((card) => ({ projectName: null, groupName: null, responsibleAgentId: null, description: '', ...card })),
     agents: [
       { id: 'fixture-agent-1', name: '内容观察员', description: '记录与核对内容指标', projectName: '内容运营试验', managerId: DEFAULT_CEO_AGENT_ID, status: 'enabled' },
       { id: 'fixture-agent-2', name: '资料整理员', description: '核对资料完整性', projectName: '内容运营试验', managerId: DEFAULT_CEO_AGENT_ID, status: 'enabled' },
@@ -106,6 +107,7 @@ export function createFixtureAdapter() {
     },
   ];
   const metricHistory = new Map();
+  const deletedCardIds = new Set();
   const requests = new Map();
   const unassignedRequests = new Map();
   let queueSequence = 3;
@@ -384,13 +386,65 @@ export function createFixtureAdapter() {
       return { removed: before - workspace.cardLinks.length };
     },
     async saveCard(input) {
-      const card = { ...input, id: input.id || crypto.randomUUID(), metrics: [], updatedAt: new Date().toISOString() };
-      workspace.cards = workspace.cards.some((row) => row.id === card.id) ? workspace.cards.map((row) => row.id === card.id ? { ...card, metrics: row.metrics } : row) : [card, ...workspace.cards];
-      return structuredClone(workspace.cards.find((row) => row.id === card.id));
+      const fields = ['id', 'title', 'projectName', 'groupName', 'responsibleAgentId', 'description', 'createOnly', 'expectedBaseline'];
+      if (!input || Array.isArray(input) || Object.getPrototypeOf(input) !== Object.prototype
+        || Reflect.ownKeys(input).some((key) => typeof key !== 'string' || !fields.includes(key))) throw new Error('invalid-card-input');
+      const createOnly = input.createOnly === true;
+      const hasExpectedBaseline = Object.hasOwn(input, 'expectedBaseline');
+      if ((Object.hasOwn(input, 'createOnly') && !createOnly)
+        || (createOnly && (typeof input.id !== 'string' || !input.id.trim() || hasExpectedBaseline))) throw new Error('invalid-card-create-only');
+      if (hasExpectedBaseline && (typeof input.id !== 'string' || !input.id.trim())) throw new Error('invalid-card-expected-baseline');
+      const expectedBaseline = hasExpectedBaseline ? input.expectedBaseline : null;
+      const baselineFields = ['title', 'projectName', 'groupName', 'responsibleAgentId', 'description', 'updatedAt'];
+      if (hasExpectedBaseline && (!expectedBaseline || Array.isArray(expectedBaseline) || Object.getPrototypeOf(expectedBaseline) !== Object.prototype
+        || Reflect.ownKeys(expectedBaseline).length !== baselineFields.length
+        || baselineFields.some((key) => !Object.hasOwn(expectedBaseline, key)))) throw new Error('invalid-card-expected-baseline');
+      const id = input.id ?? crypto.randomUUID();
+      const previous = workspace.cards.find((row) => row.id === id);
+      const conflict = () => { const error = new Error('card-version-conflict'); error.code = error.message; throw error; };
+      const optional = (value, field, max) => {
+        if (value == null || value === '') return null;
+        if (typeof value !== 'string' || !value.trim() || value.trim().length > max) throw new Error(`invalid-${field}`);
+        return value.trim();
+      };
+      const title = typeof input.title === 'string' ? input.title.trim() : '';
+      const projectName = optional(input.projectName, 'project-name', 120);
+      const responsibleAgentId = optional(input.responsibleAgentId, 'agent-id', 80);
+      const description = typeof input.description === 'string' ? input.description.trim().slice(0, 4000) : '';
+      const groupName = input.groupName === undefined ? undefined : optional(input.groupName, 'group-name', 80);
+      if (!title || title.length > 120 || (projectName && projectName.length > 120) || (responsibleAgentId && responsibleAgentId.length > 80)
+        || (typeof input.description === 'string' && input.description.length > 4000) || (groupName && groupName.length > 80)) throw new Error('invalid-card-input');
+      if (expectedBaseline && (typeof expectedBaseline.title !== 'string' || !expectedBaseline.title.trim() || expectedBaseline.title.length > 120
+        || (expectedBaseline.projectName !== null && (typeof expectedBaseline.projectName !== 'string' || expectedBaseline.projectName.length > 120))
+        || (expectedBaseline.groupName !== null && (typeof expectedBaseline.groupName !== 'string' || expectedBaseline.groupName.length > 80))
+        || (expectedBaseline.responsibleAgentId !== null && (typeof expectedBaseline.responsibleAgentId !== 'string' || !expectedBaseline.responsibleAgentId || expectedBaseline.responsibleAgentId.length > 80))
+        || typeof expectedBaseline.description !== 'string' || expectedBaseline.description.length > 4000
+        || typeof expectedBaseline.updatedAt !== 'string' || !expectedBaseline.updatedAt || expectedBaseline.updatedAt.length > 100)) {
+        throw new Error('invalid-card-expected-baseline');
+      }
+      if ((createOnly || expectedBaseline) && deletedCardIds.has(id)) conflict();
+      const content = { id, title, projectName, groupName: groupName === undefined
+        ? (createOnly ? null : expectedBaseline ? expectedBaseline.groupName : previous?.groupName ?? null) : groupName,
+      responsibleAgentId, description };
+      const same = Boolean(previous && ['title', 'projectName', 'groupName', 'responsibleAgentId', 'description']
+        .every((key) => (previous[key] ?? null) === (content[key] ?? null)));
+      if (createOnly && previous) { if (!same) conflict(); return structuredClone(previous); }
+      if (expectedBaseline) {
+        if (!previous) conflict();
+        const matches = ['title', 'projectName', 'groupName', 'responsibleAgentId', 'description'].every((key) => (previous[key] ?? null) === (expectedBaseline[key] ?? null))
+          && previous.updatedAt === expectedBaseline.updatedAt;
+        if (!matches) { if (same) return structuredClone(previous); conflict(); }
+        if (same) return structuredClone(previous);
+      }
+      const card = { ...content, createdAt: previous?.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString(), metrics: previous?.metrics ?? [] };
+      workspace.cards = previous ? workspace.cards.map((row) => row.id === id ? card : row) : [card, ...workspace.cards];
+      deletedCardIds.delete(id);
+      return structuredClone(card);
     },
     async deleteCard(cardId) {
       if (!workspace.cards.some((card) => card.id === cardId)) throw new Error('card-not-found');
       workspace.cards = workspace.cards.filter((card) => card.id !== cardId);
+      deletedCardIds.add(cardId);
       workspace.cardLinks = workspace.cardLinks.filter((link) => link.cardId !== cardId && link.relatedCardId !== cardId);
       workspace.unassignedTargets = workspace.unassignedTargets.map((target) => target.cardId === cardId
         ? { ...target, cardId: null, status: 'pending_attribution' }

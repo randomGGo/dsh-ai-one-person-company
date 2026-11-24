@@ -84,6 +84,33 @@ export function buildCardInput(draft) {
   };
 }
 
+export function cardSaveFields(card) {
+  return {
+    title: card.title?.trim(),
+    projectName: card.projectName?.trim() || null,
+    groupName: card.groupName?.trim() || null,
+    responsibleAgentId: card.responsibleAgentId || null,
+    description: card.description?.trim() ?? '',
+  };
+}
+
+export function cardBaseline(card) {
+  return { ...cardSaveFields(card), updatedAt: card.updatedAt };
+}
+
+export function matchesCardSave(card, input) {
+  if (card?.id !== input.id || !Array.isArray(card?.metrics)) return false;
+  const saved = cardSaveFields(card);
+  return Object.entries(cardSaveFields(input)).every(([field, value]) =>
+    (field === 'groupName' && input.groupName === undefined) || saved[field] === value);
+}
+
+export function matchesMetricSave(metric, input) {
+  return metric?.id === input.id && metric.source === 'manual' && metric.name === input.name.trim()
+    && (metric.value ?? null) === input.value && (metric.unit ?? '') === (input.unit?.trim() ?? '')
+    && (metric.period ?? '') === (input.period?.trim() ?? '') && (metric.sourceLabel ?? '') === (input.sourceLabel?.trim() ?? '');
+}
+
 export function metricBaseline(metric) {
   return {
     name: metric.name,

@@ -8,7 +8,7 @@ import { TaskFailureSummary } from './TaskFailureSummary.jsx';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { CardDeleteControl } from './CardDeleteControl.jsx';
 import { diagnosticEnvironment } from './SupportDiagnostic.jsx';
-import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHandoff, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
+import { buildCardInput, buildMetricInput, cardBaseline, cardSaveFields, matchesCardSave, matchesMetricSave, metricBaseline, completedResultForHandoff, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
 import { DEFAULT_POLL_INTERVAL_MS, PARKED_POLL_INTERVAL_MS, createAutoRefresh, getAutoRefreshInterval, mergeAutoRefresh } from './auto-refresh.mjs';
@@ -308,8 +308,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [catalogDraftDirty, setCatalogDraftDirty] = useState(false);
   const [goal, setGoal] = useState('');
   const [handoffSave, setHandoffSave] = useState(null);
-  const handoffSaveAdapter = useRef(adapter);
-  handoffSaveAdapter.current = adapter;
+  const currentSaveAdapter = useRef(adapter);
+  currentSaveAdapter.current = adapter;
   const activeHandoffSave = handoffSave?.attempt.adapter === adapter ? handoffSave : null;
   const [handoffIntent, setHandoffIntent] = useState(null);
   const [ceoGoal, setCeoGoal] = useState('');
@@ -343,6 +343,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [cardAssignmentOnly, setCardAssignmentOnly] = useState(false);
   const [creatingComposerCard, setCreatingComposerCard] = useState(false);
   const [cardCancelConfirm, setCardCancelConfirm] = useState(false);
+  const [recordSave, setRecordSave] = useState(null);
+  const activeRecordSave = recordSave?.attempt.adapter === adapter ? recordSave : null;
+  const cardSave = activeRecordSave?.attempt.kind === 'card' ? activeRecordSave : null;
+  const metricSave = activeRecordSave?.attempt.kind === 'metric' ? activeRecordSave : null;
+  const cardEditBaseline = useRef(null);
+  const recordSaveFocus = useRef(null);
   const detailOrigin = useRef(null);
   const pendingDouyinDraftRef = useRef(null);
   const [douyinRefreshNonce, setDouyinRefreshNonce] = useState(0);
@@ -915,9 +921,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const temporaryAssignmentDirty = Boolean(temporaryAssignmentDraft.agentId || temporaryAssignmentDraft.reason);
   const composerHasDraft = Boolean(goal.trim()) || temporaryAssignmentDirty;
   const modelTrialDraftDirty = Object.values(modelTrialDraft).some(Boolean);
-  const hasOtherDraft = cardDirty || cardReferenceDirty || metricDirty || agentEditDirty || agentDraftDirty || managedAgentDirty || catalogDraftDirty || projectProgressDraftDirty || reviewDraftDirty || executionPermissionDraftDirty || modelTrialDraftDirty;
+  const hasOtherDraft = Boolean(activeRecordSave) || cardDirty || cardReferenceDirty || metricDirty || agentEditDirty || agentDraftDirty || managedAgentDirty || catalogDraftDirty || projectProgressDraftDirty || reviewDraftDirty || executionPermissionDraftDirty || modelTrialDraftDirty;
   const hasNonGoalDraft = hasOtherDraft || temporaryAssignmentDirty;
   const hasUnsavedDraft = hasOtherDraft || composerHasDraft;
+  const recordEditingLocked = busy || Boolean(activeRecordSave);
+  useEffect(() => {
+    const pending = recordSaveFocus.current;
+    if (!pending || busy) return;
+    recordSaveFocus.current = null;
+    const document = pending.control.ownerDocument;
+    if (document.activeElement !== pending.control && document.activeElement !== document.body) return;
+    const control = detailRef.current?.querySelector(`[data-record-save-focus="${pending.kind}"]:not(:disabled)`);
+    if (control) revealTaskControl(control, detailRef.current, 'nearest');
+  }, [busy, activeRecordSave, activeMetricConflict]);
   const canSaveUnassignedTarget = typeof adapter.saveUnassignedTarget === 'function'
     && ((!preview && workspace.unassignedTargetHandoffCapability === true) || (preview && adapter.persistentPreview === true));
   const companyHierarchyEnabled = preview || workspace.companyRolesCapability === true;
@@ -992,6 +1008,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setDraft(returnToComposer ? emptyCard() : card);
     setEditingCard(false);
     setCardCancelConfirm(false);
+    cardEditBaseline.current = null;
     cardEditorOrigin.current = null;
     setCardAssignmentOnly(false);
     setCreatingComposerCard(false);
@@ -999,15 +1016,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     cardFocusTarget.current = returnToComposer ? 'composer' : 'card';
   };
 
-  const saveCard = () => run(async () => {
-    const saved = await adapter.saveCard(buildCardInput(draft));
+  const mergeSavedCard = (saved) => {
     setWorkspace((old) => ({
       ...old,
       cards: old.cards.some((card) => card.id === saved.id)
         ? old.cards.map((card) => card.id === saved.id ? saved : card)
         : [...old.cards, saved],
     }));
+  };
+  const completeCardSave = (saved) => {
+    mergeSavedCard(saved);
     if (cardHasRelatedDraft && !cardAssignmentOnly) {
+      cardEditBaseline.current = cardBaseline(saved);
       setSelectedId(saved.id); selectedIdRef.current = saved.id;
       setComposerCardId(saved.id);
       setDraft(saved);
@@ -1016,7 +1036,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (cardAgentDraftDirty) setAgentOpen(true);
       cardFocusTarget.current = metricDirty ? 'metric' : agentEditDirty ? 'agent' : 'newAgent';
     } else finishCardEditing(saved);
-  }, '卡片已保存');
+  };
+
+  const saveCard = (event) => {
+    if (activeRecordSave) return;
+    const fields = buildCardInput(draft);
+    if (fields.id && !selectedCard) { setError('原卡片暂不可用。草稿已保留，请重新读取。'); return; }
+    const input = fields.id
+      ? { ...fields, expectedBaseline: cardEditBaseline.current ?? cardBaseline(selectedCard) }
+      : { ...fields, id: globalThis.crypto.randomUUID(), createOnly: true };
+    startRecordSave({ adapter, kind: 'card', cardId: input.id, input }, 'saving', event.currentTarget);
+  };
 
   const saveProjectProgress = (input) => run(async () => {
     let saved;
@@ -1075,6 +1105,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     cardEditorOrigin.current = trigger;
     if (activeTab !== 'todo') detailOrigin.current = captureDetailOrigin(trigger);
     setCardCancelConfirm(false); setCardAssignmentOnly(false);
+    cardEditBaseline.current = null;
     setCreatingComposerCard(activeTab === 'todo' && composerOpen);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
@@ -1143,6 +1174,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const discardEdits = () => {
     setCardCancelConfirm(false);
+    setRecordSave(null);
+    cardEditBaseline.current = null;
     const returnToComposer = cardAssignmentOnly || creatingComposerCard;
     if (returnToComposer) {
       setCardAssignmentOnly(false);
@@ -1167,7 +1200,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     });
   };
 
-  const saveMetric = () => {
+  const saveMetric = (event) => {
+    if (activeRecordSave) return;
     if (!selectedCard) { setError('先保存卡片，再添加指标'); return; }
     if (cardDirty) { setError('先保存卡片改动，再添加或编辑指标'); return; }
     const value = metricDraft.value.trim() === '' ? null : Number(metricDraft.value);
@@ -1176,32 +1210,91 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (createOnly && metricCreateRequest.current?.cardId !== selectedCard.id) metricCreateRequest.current = { cardId: selectedCard.id, id: globalThis.crypto.randomUUID() };
     const metricId = metricDraft.id ?? metricCreateRequest.current?.id;
     setMetricConflict(null);
-    run(async () => {
-      try {
-        const card = await adapter.saveMetric(buildMetricInput(metricDraft, selectedCard.id, value, createOnly ? metricId : null));
-        setWorkspace((old) => ({ ...old, cards: old.cards.map((item) => item.id === card.id ? card : item) }));
+    const input = buildMetricInput(metricDraft, selectedCard.id, value, createOnly ? metricId : null);
+    startRecordSave({ adapter, kind: 'metric', cardId: selectedCard.id, input }, 'saving', event.currentTarget);
+  };
+
+  const startRecordSave = (attempt, phase, control) => run(async () => {
+    const { adapter: source, kind, cardId, input } = attempt;
+    const isCard = kind === 'card';
+    const label = isCard ? '卡片' : '指标';
+    const state = (nextPhase, message, latestCard) => setRecordSave({ attempt, phase: nextPhase, message, latestCard });
+    const getMetric = (card) => card?.metrics.find((metric) => metric.id === input.id);
+    const matches = (card) => card?.id === cardId && Array.isArray(card.metrics)
+      && (isCard ? matchesCardSave(card, input) : matchesMetricSave(getMetric(card), input));
+    const complete = (card) => {
+      setRecordSave(null);
+      if (isCard) completeCardSave(card);
+      else {
+        mergeSavedCard(card);
         setDraft((old) => ({ ...old, metrics: card.metrics }));
         setMetricHistory({ key: null, open: false, status: 'idle', items: [] });
         setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' });
-        if (createOnly) metricCreateRequest.current = null;
-      } catch (reason) {
-        const isConflict = reason?.code === 'metric-version-conflict' || String(reason?.message ?? reason).includes('metric-version-conflict');
-        if (!isConflict) throw reason;
-        let latestMetric = null;
-        let readError = '';
-        try {
-          const latestCard = await adapter.getCard(selectedCard.id);
-          latestMetric = latestCard?.metrics?.find((item) => item.id === metricId) ?? null;
-          if (latestCard) setWorkspace((old) => ({ ...old, cards: old.cards.map((item) => item.id === latestCard.id ? latestCard : item) }));
-        } catch (readFailure) {
-          readError = messageOf(readFailure);
-        }
-        setMetricConflict({ metricId, latestMetric, readError, createOnly });
-        throw new Error(createOnly
-          ? '新增请求标识已用于不同指标内容；当前草稿已保留且未覆盖。请取消此新增草稿后，再明确开始另一个新建请求。未自动重试。'
-          : '指标已被其他更新修改；当前草稿已保留且未保存。请先对照最新记录；未自动重试。');
+        metricCreateRequest.current = null;
       }
-    }, '指标已保存');
+      setMessage(phase === 'checking' ? `已核对到保存的${label}。` : `${label}已保存`);
+    };
+    const readSaved = async (knownConflict = false) => {
+      let current;
+      try { current = await readWithDeadline(() => source.getCard(cardId)); }
+      catch (error) { if (messageOf(error) === 'card-not-found') current = null; else throw error; }
+      if (source !== currentSaveAdapter.current) return;
+      if (matches(current)) { complete(current); return; }
+      if (current !== null && (current?.id !== cardId || !Array.isArray(current.metrics))) throw new Error('record-save-read-mismatch');
+      const currentMetric = getMetric(current);
+      const baseline = input.expectedBaseline;
+      const sameBaseline = isCard
+        ? current && baseline && current.updatedAt === baseline.updatedAt && matchesCardSave(current, { ...baseline, id: cardId })
+        : currentMetric && baseline && JSON.stringify(metricBaseline(currentMetric)) === JSON.stringify(baseline);
+      if (!knownConflict && (sameBaseline || (input.createOnly && (isCard ? current === null : current && !currentMetric)))) {
+        state('retryable', `本次核对未找到已保存的${label}内容。可重试原保存。`);
+        return;
+      }
+      if (isCard) {
+        state('conflict', current ? '卡片已被其他操作修改。请先对照当前记录。' : '当前卡片不可用。草稿已保留。', current);
+      } else {
+        if (current) mergeSavedCard(current);
+        setMetricConflict({ metricId: input.id, latestMetric: currentMetric ?? null, createOnly: input.createOnly === true });
+        setRecordSave(null);
+      }
+    };
+    recordSaveFocus.current = { control, kind };
+    state(phase);
+    try {
+      if (phase === 'checking') { await readSaved(); return; }
+      const saved = await readWithDeadline(() => isCard ? source.saveCard(input) : source.saveMetric(input));
+      if (source !== currentSaveAdapter.current) return;
+      if (!matches(saved)) throw new Error('record-save-receipt-mismatch');
+      complete(saved);
+    } catch (reason) {
+      if (source !== currentSaveAdapter.current) return;
+      const code = messageOf(reason);
+      if (phase !== 'checking' && code.includes(`${kind}-version-conflict`)) {
+        try { await readSaved(true); return; } catch {}
+      }
+      if (phase === 'saving' && ['agent-unavailable', 'agent-project-mismatch', 'invalid-metric-value'].includes(code)) {
+        setRecordSave(null);
+        throw new Error(code === 'invalid-metric-value' ? '观测值无效，请核对数字格式。' : '选择的负责人已不可用，请重新选择。');
+      }
+      state('unconfirmed', phase === 'checking' ? `暂时无法核对${label}。草稿已保留。`
+        : `尚未确认${label}是否保存。草稿已保留。`);
+    }
+  });
+
+  const useLatestCardBaseline = () => {
+    if (!cardSave?.latestCard || cardSave.attempt.input.createOnly) return;
+    const latest = cardSave.latestCard;
+    const baseline = cardSave.attempt.input.expectedBaseline;
+    cardEditBaseline.current = cardBaseline(latest);
+    mergeSavedCard(latest);
+    setDraft((old) => {
+      const editedFields = Object.entries(cardSaveFields(old)).filter(([field, value]) => value !== baseline[field]);
+      const edits = Object.fromEntries(editedFields.map(([field]) => [field, old[field]]));
+      return { ...latest, ...edits };
+    });
+    setRecordSave(null);
+    requestAnimationFrame(() => detailRef.current?.querySelector('[data-card-editor-focus]')?.focus());
+    setMessage('已按当前记录更新编辑基线。草稿仍需保存。');
   };
 
   const addCardLink = () => {
@@ -1502,7 +1595,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const saved = await readWithDeadline(() => phase === 'checking'
         ? attempt.adapter.getHandoffCreateReceipt({ requestId: attempt.requestId })
         : submitHandoff(attempt.adapter, attempt.input, attempt.requestId));
-      if (attempt.adapter !== handoffSaveAdapter.current) return;
+      if (attempt.adapter !== currentSaveAdapter.current) return;
       if (phase === 'checking' && saved === null) {
         setHandoffSave({ attempt, phase: 'unconfirmed', message: '目前未查到原交办。可以重试原保存，工作台会识别同一次提交。' });
         return;
@@ -1515,7 +1608,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }
       completeHandoffSave(saved, attempt.card, Boolean(input.temporaryReason));
     } catch (reason) {
-      if (attempt.adapter !== handoffSaveAdapter.current) return;
+      if (attempt.adapter !== currentSaveAdapter.current) return;
       const rejected = phase === 'saving' && handoffSaveRejections.get(messageOf(reason));
       if (rejected) {
         setHandoffSave(null);
@@ -2138,6 +2231,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       } else if (!selectCard(card)) return false;
     }
     setCardAssignmentOnly(assignmentOnly); setCreatingComposerCard(false); setCardCancelConfirm(false);
+    cardEditBaseline.current = cardBaseline(card);
     setEditingCard(true);
     return true;
   };
@@ -2809,7 +2903,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     revealTaskControl(summary ?? region, detailRef.current, 'start');
   };
   const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
-    <p>放弃卡片编辑中尚未保存的内容？已保存的内容和交办目标会保留。</p>
+    <p>{activeRecordSave
+      ? '放弃草稿会结束核对。先前提交仍可能已保存，可返回卡片列表查看。'
+      : '放弃卡片编辑中尚未保存的内容？已保存的内容和交办目标会保留。'}</p>
     <div className="card-edit-actions">
       <button ref={keepEditingCardRef} className="button" type="button" onClick={() => {
         setCardCancelConfirm(false);
@@ -2818,6 +2914,34 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <button className="button" type="button" onClick={discardEdits}>放弃未保存修改</button>
     </div>
   </div>;
+  const recordSaveFeedback = (state) => {
+    if (!state) return null;
+    const { attempt, phase, message, latestCard } = state;
+    const label = attempt.kind === 'card' ? '卡片' : '指标';
+    if (phase === 'saving' || phase === 'checking') return <p role="status">
+      {phase === 'checking' ? `正在核对${label}保存结果…` : `正在保存${label}…`}
+    </p>;
+    return <div className="notice">
+      <p role="alert">{message}</p>
+      {latestCard && <details>
+        <summary data-record-save-focus={attempt.input.createOnly ? attempt.kind : undefined}>查看当前卡片记录</summary>
+        <p>{latestCard.title} · {latestCard.projectName || '未归属项目'} · {latestCard.groupName || '未分组'}</p>
+        <p>负责人 {workspace.agents.find(agent => agent.id === latestCard.responsibleAgentId)?.name || '未指定或不可用'}</p>
+        {latestCard.description && <p>{latestCard.description}</p>}
+      </details>}
+      <div className="button-row">
+        {phase !== 'conflict' && <button className="button button-primary" type="button" data-record-save-focus={attempt.kind}
+          disabled={busy || cardCancelConfirm} onClick={event => startRecordSave(attempt, 'checking', event.currentTarget)}>核对{label}保存结果</button>}
+        {phase === 'retryable' && <button className="button" type="button" disabled={busy || cardCancelConfirm}
+          onClick={event => startRecordSave(attempt, 'retrying', event.currentTarget)}>重试原保存</button>}
+        {phase === 'conflict' && latestCard && !attempt.input.createOnly
+          && <button className="button" type="button" data-record-save-focus={attempt.kind}
+            disabled={busy || cardCancelConfirm} onClick={useLatestCardBaseline}>以当前卡片为基线继续编辑</button>}
+        {phase === 'conflict' && !latestCard && <button className="button" type="button" data-record-save-focus={attempt.kind}
+          disabled={busy || cardCancelConfirm} onClick={event => startRecordSave(attempt, 'checking', event.currentTarget)}>重新读取卡片</button>}
+      </div>
+    </div>;
+  };
   const refreshFeedback = manualRefresh ?? refreshStatus;
   const manualRefreshFailed = manualRefresh?.status === 'failed';
   const refreshFeedbackText = manualRefreshFailed ? '本次刷新失败。已保留当前页面，可再次刷新工作台。'
@@ -3222,50 +3346,53 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {editingCard && <section className="editor" aria-label="卡片编辑">
         {cardAssignmentOnly ? <>
           <p className="note">为「{draft.title}」设置默认负责人。仅保存卡片，不会启动任务或授予权限。</p>
-          <label>负责 Agent<select data-card-editor-focus disabled={busy} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">选择已启用的负责人</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select></label>
+          <label>负责 Agent<select data-card-editor-focus disabled={recordEditingLocked} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">选择已启用的负责人</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select></label>
           {!availableAgents.length && <p className="note">没有可用的负责人。请先在 Agent 设置中配置项目成员或全局成员。</p>}
-          <div className="card-edit-actions"><button className="button button-primary" disabled={busy || !availableAgents.some((agent) => agent.id === draft.responsibleAgentId)} onClick={saveCard} type="button">保存负责人并返回交办</button><button className="button" disabled={busy} onClick={() => cardDirty ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
+          <div className="card-edit-actions"><button className="button button-primary" disabled={recordEditingLocked || !availableAgents.some((agent) => agent.id === draft.responsibleAgentId)} onClick={saveCard} type="button">保存负责人并返回交办</button><button className="button" disabled={busy} onClick={() => cardDirty || activeRecordSave ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button></div>
+          {recordSaveFeedback(cardSave)}
           {cardDiscardPrompt}
         </> : <>
 
           {creatingComposerCard && <p className="note">完成卡片编辑后会回到交办表单，新卡片会自动选中，已填的目标会保留。</p>}
         <div className="form-grid">
-          <label className="card-title-field">卡片标题<input data-card-editor-focus disabled={busy} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：整理下一版发布说明" /></label>
-          <label>归属项目<input disabled={busy} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
-          <label>负责 Agent<select disabled={busy} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">暂不指定</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select><small>只列出已启用的本项目 Agent 和全局 Agent。</small></label>
+          <label className="card-title-field">卡片标题<input data-card-editor-focus disabled={recordEditingLocked} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：整理下一版发布说明" /></label>
+          <label>归属项目<input disabled={recordEditingLocked} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
+          <label>负责 Agent<select disabled={recordEditingLocked} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">暂不指定</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select><small>只列出已启用的本项目 Agent 和全局 Agent。</small></label>
           <details className="editor-fold wide-field card-extra-fields"><summary>更多资料（分组与说明）</summary>
-          <label>卡片分组<input disabled={busy} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
-          <label className="wide-field">资料说明 / 指标口径<textarea disabled={busy} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>
+          <label>卡片分组<input disabled={recordEditingLocked} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
+          <label className="wide-field">资料说明 / 指标口径<textarea disabled={recordEditingLocked} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>
         </div>
         <div className="card-edit-actions">
           {cardNeedsSave
-            ? <button className="button button-primary" disabled={busy || !draft.title.trim()} onClick={saveCard} type="button">{creatingComposerCard && !cardHasRelatedDraft ? '保存卡片并继续交办' : '保存卡片'}</button>
-            : <button className="button button-primary" disabled={busy || cardHasRelatedDraft} onClick={() => finishCardEditing(selectedCard)} type="button">{creatingComposerCard ? '继续交办' : '完成编辑'}</button>}
-          <button className="button" disabled={busy} onClick={() => cardDirty || cardHasRelatedDraft ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button>
+            ? <button className="button button-primary" disabled={recordEditingLocked || !draft.title.trim()} onClick={saveCard} type="button">{creatingComposerCard && !cardHasRelatedDraft ? '保存卡片并继续交办' : '保存卡片'}</button>
+            : <button className="button button-primary" disabled={recordEditingLocked || cardHasRelatedDraft} onClick={() => finishCardEditing(selectedCard)} type="button">{creatingComposerCard ? '继续交办' : '完成编辑'}</button>}
+          <button className="button" disabled={busy} onClick={() => cardDirty || cardHasRelatedDraft || activeRecordSave ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button>
         </div>
         {cardHasRelatedDraft && <p className="note">{metricDirty && cardAgentDraftDirty ? '指标和 Agent 草稿' : metricDirty ? '指标草稿' : 'Agent 草稿'}待处理。{cardNeedsSave ? '保存卡片后可继续处理。' : '请保存或取消这些草稿，再完成编辑。'}</p>}
-        {cardDiscardPrompt}
+        {recordSaveFeedback(cardSave)}
+          {cardDiscardPrompt}
 
         <details className="editor-fold" open={metricOpen} onToggle={(event) => setMetricOpen(event.currentTarget.open)}>
         <summary>指标编辑与记录 <span>{selectedCard?.metrics.length ?? 0} 项{metricDirty && ' · 草稿待保存'}</span></summary>
         <div className="section-title metric-title"><div><p className="eyebrow">手动记录</p><h3>指标</h3></div><span className="muted">没有观测值 = 暂无数据，不按 0 处理</span></div>
-      <div className="metric-list">{(selectedCard?.metrics ?? []).map((metric) => <button key={metric.id} disabled={busy} className="metric-row" onClick={() => editMetric(metric)} type="button"><span><b>{metric.name}</b><small>{metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</small></span><strong>{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`}</strong><small>记录更新 {formatDate(metric.updatedAt)}</small></button>)}{selectedCard?.metrics.length === 0 && <p className="empty">这张卡片还没有指标记录。</p>}</div>
+      <div className="metric-list">{(selectedCard?.metrics ?? []).map((metric) => <button key={metric.id} disabled={recordEditingLocked} className="metric-row" onClick={() => editMetric(metric)} type="button"><span><b>{metric.name}</b><small>{metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</small></span><strong>{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`}</strong><small>记录更新 {formatDate(metric.updatedAt)}</small></button>)}{selectedCard?.metrics.length === 0 && <p className="empty">这张卡片还没有指标记录。</p>}</div>
         <div className="metric-form">
-          <label>指标名称<input disabled={busy} maxLength={120} value={metricDraft.name} onChange={(event) => setMetricDraft({ ...metricDraft, name: event.target.value })} placeholder="例如：今日增加播放量" /></label>
-          <label>观测值<input disabled={busy} inputMode="decimal" value={metricDraft.value} onChange={(event) => setMetricDraft({ ...metricDraft, value: event.target.value })} placeholder="留空表示暂无数据" /></label>
-          <label>单位<input disabled={busy} maxLength={40} value={metricDraft.unit} onChange={(event) => setMetricDraft({ ...metricDraft, unit: event.target.value })} placeholder="次、个、元" /></label>
-          <label>统计日期 / 期间<input disabled={busy} maxLength={120} value={metricDraft.period} onChange={(event) => setMetricDraft({ ...metricDraft, period: event.target.value })} placeholder="例如：2026-11-03" /></label>
-          <label>来源说明<input disabled={busy} maxLength={120} value={metricDraft.sourceLabel} onChange={(event) => setMetricDraft({ ...metricDraft, sourceLabel: event.target.value })} placeholder="手动记录来源" /></label>
-          <button className="button" disabled={busy || !selectedCard || cardDirty || !metricDraft.name.trim() || Boolean(activeMetricConflict)} onClick={saveMetric} type="button">保存指标</button>
+          <label>指标名称<input disabled={recordEditingLocked} maxLength={120} value={metricDraft.name} onChange={(event) => setMetricDraft({ ...metricDraft, name: event.target.value })} placeholder="例如：今日增加播放量" /></label>
+          <label>观测值<input disabled={recordEditingLocked} inputMode="decimal" value={metricDraft.value} onChange={(event) => setMetricDraft({ ...metricDraft, value: event.target.value })} placeholder="留空表示暂无数据" /></label>
+          <label>单位<input disabled={recordEditingLocked} maxLength={40} value={metricDraft.unit} onChange={(event) => setMetricDraft({ ...metricDraft, unit: event.target.value })} placeholder="次、个、元" /></label>
+          <label>统计日期 / 期间<input disabled={recordEditingLocked} maxLength={120} value={metricDraft.period} onChange={(event) => setMetricDraft({ ...metricDraft, period: event.target.value })} placeholder="例如：2026-11-03" /></label>
+          <label>来源说明<input disabled={recordEditingLocked} maxLength={120} value={metricDraft.sourceLabel} onChange={(event) => setMetricDraft({ ...metricDraft, sourceLabel: event.target.value })} placeholder="手动记录来源" /></label>
+          <button className="button" disabled={recordEditingLocked || !selectedCard || cardDirty || !metricDraft.name.trim() || Boolean(activeMetricConflict)} onClick={saveMetric} type="button">保存指标</button>
           {metricDirty && cardNeedsSave && <p className="note">先保存卡片资料，再保存指标。</p>}
-          {metricDirty && <button className="button" disabled={busy} onClick={() => { setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null); metricCreateRequest.current = null; }} type="button">取消指标编辑</button>}
+          {metricDirty && !activeRecordSave && <button className="button" disabled={busy} onClick={() => { setMetricDraft({ name: '', value: '', unit: '', period: '', sourceLabel: '' }); setMetricConflict(null); metricCreateRequest.current = null; }} type="button">取消指标编辑</button>}
         </div>
-        {activeMetricConflict && <div className="notice notice-error metric-conflict" role="alert">
+        {recordSaveFeedback(metricSave)}
+        {activeMetricConflict && <div className="notice notice-error metric-conflict" role="alert" tabIndex={-1} data-record-save-focus="metric">
           <b>{activeMetricConflict.createOnly ? '新增重试冲突：当前草稿仍保留，尚未覆盖已有记录。' : '保存冲突：编辑草稿仍保留，尚未覆盖当前记录。'}</b>
           {activeMetricConflict.latestMetric ? <>
             <p>当前最新记录：{activeMetricConflict.latestMetric.name} · {activeMetricConflict.latestMetric.value == null ? '暂无数据' : activeMetricConflict.latestMetric.value + (activeMetricConflict.latestMetric.unit ? ' ' + activeMetricConflict.latestMetric.unit : '')} · {activeMetricConflict.latestMetric.period || '未标期间'} · {activeMetricConflict.latestMetric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {activeMetricConflict.latestMetric.sourceLabel || '来源未说明'} · 更新时间 {activeMetricConflict.latestMetric.updatedAt}</p>
-            {activeMetricConflict.createOnly ? <p>请取消此新增草稿后，再明确开始另一个新建请求。</p> : <button className="button" type="button" onClick={continueMetricFromLatest}>以当前最新记录为基线继续编辑</button>}
-          </> : <p>{activeMetricConflict.readError ? '读取最新指标失败：' + activeMetricConflict.readError : '当前指标记录不可用。'} 草稿仍保留，未自动重试。</p>}
+            {activeMetricConflict.createOnly ? <p>请取消此新增草稿后，再明确开始另一个新建请求。</p> : <button className="button" type="button" disabled={recordEditingLocked} onClick={continueMetricFromLatest}>以当前最新记录为基线继续编辑</button>}
+          </> : <p>当前指标记录不可用。草稿仍保留。</p>}
         </div>}
         <p className="note">指标来源会标记为手动记录或 Agent 回写；“记录更新”是系统更新时间，和统计期间分开保存。</p>
         </details>
@@ -3276,17 +3403,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {(editingAgent || workspace.agents.some((agent) => agent.id === draft.responsibleAgentId)) && <div className="agent-edit">
           {editingAgent ? <>
             {editingAgent.id !== draft.responsibleAgentId && <p className="note">正在编辑原负责人「{editingAgent.name}」的 Agent 草稿。</p>}
-            <label>名称<input disabled={busy} maxLength={80} value={editingAgentDraft.name} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, name: event.target.value })} /></label>
-            <label>职责说明<input disabled={busy} maxLength={600} value={editingAgentDraft.description} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, description: event.target.value })} /></label>
-            <button className="button button-primary" disabled={busy || !editingAgentDraft.name.trim()} onClick={saveAgent} type="button">保存 Agent 信息</button>
-            <button className="button" disabled={busy} onClick={cancelEditAgent} type="button">取消</button>
-          </> : <button className="button" disabled={busy} onClick={beginEditAgent} type="button">编辑当前负责 Agent：{workspace.agents.find((agent) => agent.id === draft.responsibleAgentId)?.name}</button>}
+            <label>名称<input disabled={recordEditingLocked} maxLength={80} value={editingAgentDraft.name} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, name: event.target.value })} /></label>
+            <label>职责说明<input disabled={recordEditingLocked} maxLength={600} value={editingAgentDraft.description} onChange={(event) => setEditingAgentDraft({ ...editingAgentDraft, description: event.target.value })} /></label>
+            <button className="button button-primary" disabled={recordEditingLocked || !editingAgentDraft.name.trim()} onClick={saveAgent} type="button">保存 Agent 信息</button>
+            <button className="button" disabled={recordEditingLocked} onClick={cancelEditAgent} type="button">取消</button>
+          </> : <button className="button" disabled={recordEditingLocked} onClick={beginEditAgent} type="button">编辑当前负责 Agent：{workspace.agents.find((agent) => agent.id === draft.responsibleAgentId)?.name}</button>}
         </div>}
         <h3 className="agent-create-title">新增 Agent</h3>
         <div className="agent-form">
-          <label>名称<input disabled={busy} maxLength={80} value={agentDraft.name} onChange={(event) => setAgentDraft({ ...agentDraft, name: event.target.value })} placeholder="Agent 名称" /></label>
-          <label>职责说明<input disabled={busy} maxLength={600} value={agentDraft.description} onChange={(event) => setAgentDraft({ ...agentDraft, description: event.target.value })} placeholder="描述职责，将作为交办上下文" /></label>
-          <button className="button" disabled={busy || !agentDraft.name.trim() || Boolean(selectedCard && cardDirty)} onClick={createAgent} type="button">保存并设为负责 Agent</button>
+          <label>名称<input disabled={recordEditingLocked} maxLength={80} value={agentDraft.name} onChange={(event) => setAgentDraft({ ...agentDraft, name: event.target.value })} placeholder="Agent 名称" /></label>
+          <label>职责说明<input disabled={recordEditingLocked} maxLength={600} value={agentDraft.description} onChange={(event) => setAgentDraft({ ...agentDraft, description: event.target.value })} placeholder="描述职责，将作为交办上下文" /></label>
+          <button className="button" disabled={recordEditingLocked || !agentDraft.name.trim() || Boolean(selectedCard && cardDirty)} onClick={createAgent} type="button">保存并设为负责 Agent</button>
         </div>
         {!selectedCard && <p className="note">新卡片尚未保存前创建的 Agent 会作为全局 Agent。</p>}
         {selectedCard && cardDirty && <p className="note">卡片有未保存改动；保存后才能写指标或创建交办快照。</p>}
