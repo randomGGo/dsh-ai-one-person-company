@@ -2577,7 +2577,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const refreshHandoff = async (handoffId) => (await run(async () => {
     await adapter.refreshHandoff(handoffId);
-    const next = await readCurrentTaskWorkspace();
+    const next = await readCurrentTaskWorkspace(handoffId);
     if (!next.handoffs.some((handoff) => handoff.id === handoffId)) throw new Error('当前任务详情不可用。');
     setWorkspace((old) => workspaceWithDefaults({ ...next, archiveBindingId: old.archiveBindingId }));
     setDraft((old) => {
@@ -3722,6 +3722,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const showHistoryHeading = otherHistoryCount > 0 && index === (currentTaskHistory[0]?.id === selectedHandoffId ? 1 : 0);
             const goalPreview = taskGoalPreview(item.goal);
             const historyRead = historyEntryReads.get(item.id);
+            const historyOpen = openedHandoffDetailIds.has(item.id);
+            const detailMissing = Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string';
+            const canFollowSession = adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function'
+              && (['starting', 'running'].includes(executionPhase) || (!hasFirstActions && executionPhase === 'interrupted'))
+              && (!detailMissing || (item.execution?.sessionId && item.execution?.requestId
+                && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === item.id)));
             return <React.Fragment key={item.id}>
             {showHistoryHeading && <div className="task-history-header">
               <h3 ref={taskHistoryHeadingRef} tabIndex={-1}>{historyLabel}</h3>
@@ -3734,7 +3740,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             ref={(node) => { if (node) handoffRefs.current.set(item.id, node); else handoffRefs.current.delete(item.id); }}>
             {hasFirstActions ? <summary>任务记录与设置</summary>
               : <summary><b>{goalPreview}</b><span>{[item.snapshot?.agent?.name, formatDate(item.createdAt)].filter(Boolean).join(' · ')}</span><span className="status-pill">{taskStatus}</span></summary>}
-            {openedHandoffDetailIds.has(item.id) && (Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string'
+            {historyOpen && canFollowSession && <div className="history-read-feedback">
+              <button className="button" aria-disabled={busy || preview} type="button"
+                onClick={busy || preview ? undefined : () => refreshHandoff(item.id)}>
+                {preview ? '预览不连接 DSH，不能刷新执行状态' : '只读追读既有 Session'}
+              </button>
+            </div>}
+            {historyOpen && (detailMissing
               ? <div className="history-read-feedback">
                 {historyRead?.status === 'loading' && <p className="empty" role="status">正在读取任务详情…</p>}
                 {historyRead?.status === 'failed' && <p className="notice notice-error" role="alert">{historyRead.error}</p>}
@@ -3928,7 +3940,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </div>}
               {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && typeof adapter.refreshHandoff === 'function'
                 && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">刷新问答状态</button>}
-              {(['starting', 'running'].includes(item.execution?.status) || !hasFirstActions && item.execution?.status === 'interrupted') && adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function' && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item.id)} type="button">{preview ? '预览不连接 DSH，不能刷新执行状态' : '只读追读既有 Session'}</button>}
               {isTask && !workflowProgress && <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>}
             </div>;
             })())}

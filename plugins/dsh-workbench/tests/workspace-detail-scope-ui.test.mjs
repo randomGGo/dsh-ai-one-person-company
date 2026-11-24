@@ -532,6 +532,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
           const readable = await adapter.getWorkspaceDetail(cardId, revision);
           const selected = readable.handoffs.filter(item => ids.includes(item.id));
           return { ...readable, overviewHandoffs, detailHandoffIds: ids, handoffs: selected, agentSessionUsages: selected.map(usageFor),
+            unreadableHandoffs: window.unreadableHistoryTask ? [{ handoffId: window.unreadableHistoryTask, goal: '卡片 B 活动任务' }] : [],
             reviewRequests: [selected.some(task => task.id === 'a-two') ? reviewDetail : review],
             executionPermissionRequests: [selected.some(task => task.id === 'a-two') ? permissionDetail : permission],
             nativeTextAuthorizations: [selected.some(task => task.id === 'a-two') ? grantDetail : grant] };
@@ -802,10 +803,30 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     const active = rows.filter({ has: page.getByText('卡片 B 活动任务', { exact: true }) });
     await active.locator(':scope > summary').press('Enter');
     const follow = active.getByRole('button', { name: '只读追读既有 Session' });
+    await follow.waitFor();
     await page.evaluate(() => { window.omitHistoryTask = 'b-active'; });
+    if (bodyScope) {
+      await follow.focus();
+      const readsBeforePoll = await page.evaluate(() => window.bodyScopes.length);
+      await page.clock.runFor(3100);
+      await expect.poll(() => page.evaluate(from => window.bodyScopes.slice(from)
+        .some(([cardId, ids, revision]) => cardId === 'B' && ids.includes('b-active') && revision === 'detail-B'), readsBeforePoll)).toBe(true);
+      await active.getByRole('button', { name: '读取任务详情', exact: true }).waitFor();
+      expect(await follow.isVisible()).toBe(true);
+      expect(await follow.evaluate(el => document.activeElement === el)).toBe(true);
+    }
     await follow.click();
     await page.getByText('当前任务详情不可用。', { exact: true }).waitFor();
     expect(await follow.isVisible()).toBe(true);
+    expect(await follow.evaluate(el => document.activeElement === el)).toBe(true);
+    if (bodyScope) {
+      await page.evaluate(() => { window.unreadableHistoryTask = 'b-active'; });
+      await page.clock.runFor(3100);
+      await expect.poll(() => follow.count()).toBe(0);
+      await page.evaluate(() => { delete window.unreadableHistoryTask; });
+      await page.clock.runFor(3100);
+      await follow.waitFor();
+    }
     await page.evaluate(() => { delete window.omitHistoryTask; });
     await follow.click();
     await active.getByText('执行结果：追读恢复的原会话结果', { exact: true }).waitFor();
