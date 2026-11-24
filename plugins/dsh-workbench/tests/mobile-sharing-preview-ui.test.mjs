@@ -55,7 +55,7 @@ describe('local task status snapshot UI', () => {
     for (const privateValue of ['PRIVATE-handoff-id', 'PRIVATE-request-id', 'PRIVATE-id', 'PRIVATE-provider', 'private-internal-scope', 'C:/private', 'attempts', '987', '654']) {
       expect(markup).not.toContain(privateValue);
     }
-    expect(markup).toContain('<summary>任务时间</summary>');
+    expect(markup).toMatch(/<summary [^>]*>用量与时间<\/summary>/);
     expect(markup).toContain('2026-11-16T03:00:00.000Z');
     expect(markup).not.toContain('PRIVATE-invalid-time');
     expect(markup).not.toMatch(/<details[^>]* open/);

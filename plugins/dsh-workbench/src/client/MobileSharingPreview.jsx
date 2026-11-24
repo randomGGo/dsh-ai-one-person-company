@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { formatLocalDateTime } from '../shared/local-dates.mjs';
 import { nativeObservedOutputRate } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
@@ -40,7 +41,7 @@ function durationLabel(value) {
 }
 
 function usageView(usage) {
-  if (!usage || typeof usage !== 'object') return { label: '未知（没有可用记录）', detail: null };
+  if (!usage || typeof usage !== 'object') return { label: '未知（没有可用记录）', observedRate: observedRateLabel(null) };
   if (usage.source === 'dsh-native-llm-stream'
     && usage.scope === 'current-execution-recorded-native-dispatches'
     && ['partial', 'complete'].includes(usage.status)
@@ -68,11 +69,12 @@ function usageView(usage) {
       : '已记录请求均有回执';
     const total = validCount(usage.totalTokens) ? ` · 总计 ${usage.totalTokens}` : ' · 总计未知';
     return { label, detail: `输入 ${usage.inputTokens} · 输出 ${usage.outputTokens}${total}`,
+      totalTokens: usage.totalTokens, partial: usage.status === 'partial',
       observedRate: observedRateLabel(observedRate) };
   }
   if (usage.source === 'openai-compatible-local'
     && validCount(usage.inputTokens) && validCount(usage.outputTokens) && validCount(usage.totalTokens)) {
-    return { label: '本机记录', detail: `输入 ${usage.inputTokens} · 输出 ${usage.outputTokens} · 总计 ${usage.totalTokens}`,
+    return { label: '本机记录', detail: `输入 ${usage.inputTokens} · 输出 ${usage.outputTokens} · 总计 ${usage.totalTokens}`, totalTokens: usage.totalTokens,
       observedRate: observedRateLabel(null) };
   }
   return { label: '未知（记录格式不受支持）', detail: null, observedRate: observedRateLabel(null) };
@@ -88,36 +90,74 @@ function isPreviewPayload(value) {
     && typeof value.coverage.hasMore === 'boolean';
 }
 
+function SnapshotTime({ value }) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value) || !Number.isFinite(Date.parse(value))) return '未知';
+  return <time dateTime={value}>{formatLocalDateTime(value)}</time>;
+}
+
 export function MobileSharingPreviewSummary({ snapshot, coverage }) {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const search = useRef(null);
   const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks.slice(0, 100) : [];
   const knownCoverage = coverage?.limit === 100 && typeof coverage.hasMore === 'boolean';
+  const needle = query.trim().toLocaleLowerCase();
+  const filtering = Boolean(needle || status);
+  const rows = tasks.flatMap((task, index) => {
+    const state = Object.hasOwn(TASK_STATUS_LABELS, task?.status) ? task.status : 'unknown';
+    const cardTitle = typeof task?.cardTitle === 'string' && task.cardTitle || '卡片名称未知';
+    const agentName = typeof task?.agentName === 'string' && task.agentName || 'Agent 名称未知';
+    if ((status && status !== state) || (needle && ![cardTitle, agentName].some(name => name.toLocaleLowerCase().includes(needle)))) return [];
+    return [{ task, index, state, cardTitle, agentName }];
+  });
   return <div className="mobile-sharing-preview-content">
-    <p className="note">此快照记录本次读取时的任务状态。</p>
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 8 }}>
-      <p className="note">本机读取时间：<b>{snapshot.asOf}</b></p>
+    <div className="snapshot-read-info">
+      <p className="note">本机读取时间：<SnapshotTime value={snapshot?.asOf} /></p>
       <p className="note">覆盖范围：{knownCoverage
-        ? coverage.hasMore ? `最多 ${coverage.limit} 项，后续还有未展示内容` : `最多 ${coverage.limit} 项，当前范围完整`
+        ? coverage.hasMore ? `本次已读取 ${tasks.length} 项，后续还有未展示内容` : `本次已读取 ${tasks.length} 项`
         : '未知'}</p>
     </div>
-    {tasks.length ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: 10 }}>
-      {tasks.map((task, index) => {
+    {tasks.length > 0 && <>
+      <div className="snapshot-filters">
+        <label>搜索快照任务<input ref={search} type="search" value={query} maxLength={120}
+          placeholder="卡片名称或 Agent" onChange={event => setQuery(event.target.value)} /></label>
+        <label>筛选任务状态<select aria-label="筛选任务状态" value={status} onChange={event => setStatus(event.target.value)}>
+          <option value="">全部状态</option>
+          {Object.entries(TASK_STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        {filtering && <button className="button" type="button" onClick={() => {
+          setQuery(''); setStatus(''); search.current?.focus();
+        }}>清除筛选</button>}
+      </div>
+      <p className="note" role="status">{filtering ? `匹配 ${rows.length} 项。 ` : ''}只在本次读取的 {tasks.length} 项任务中查找。</p>
+    </>}
+    {tasks.length ? <ul className="snapshot-task-list" aria-label="快照任务">
+      {rows.map(({ task, index, state, cardTitle, agentName }) => {
         const usage = usageView(task?.usage);
-        const status = TASK_STATUS_LABELS[task?.status] ?? '未知';
-        return <article className="agent-summary-card" key={index}>
-          <div style={{ display: 'grid', gap: 4 }}><b>{task?.agentName || 'Agent 名称未知'}</b><span>{task?.cardTitle || '卡片名称未知'}</span></div>
-          <p><b>状态</b>：{status} · <b>耗时</b>：{durationLabel(task?.elapsedMilliseconds)}</p>
-          <p><b>Token</b>：{usage.label}{usage.detail && <><br />{usage.detail}</>}</p>
-          <p><b>观测平均输出速率</b>：{usage.observedRate}。纯生成速度未测。</p>
-          <details><summary>任务时间</summary><dl>
-            {Object.entries(SOURCE_TIME_LABELS).map(([key, label]) => {
-              const value = task?.sourceTimes?.[key];
-              const valid = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
-              return <div key={key}><dt>{label}</dt><dd>{valid ? value : '未知'}</dd></div>;
-            })}
-          </dl></details>
-        </article>;
+        const total = validCount(usage.totalTokens) ? usage.totalTokens.toLocaleString() : '未知';
+        return <li className="snapshot-task" key={`${snapshot?.asOf}-${index}`}>
+          <div className="snapshot-task-overview">
+            <div><h3>{cardTitle}</h3><p>{agentName}</p></div>
+            <dl className="snapshot-task-metrics">
+              <div><dt>状态</dt><dd>{TASK_STATUS_LABELS[state]}</dd></div>
+              <div><dt>耗时</dt><dd>{durationLabel(task?.elapsedMilliseconds)}</dd></div>
+              <div><dt>Token</dt><dd>{total}{usage.partial && '（部分）'}</dd></div>
+            </dl>
+          </div>
+          <details>
+            <summary aria-label={`用量与时间：${cardTitle} · ${agentName}`}>用量与时间</summary>
+            <p className="note"><b>Token</b>：{usage.label}{usage.detail && <><br />{usage.detail}</>}</p>
+            <p className="note">观测平均输出速率：{usage.observedRate}。纯生成速度未测。</p>
+            <dl className="snapshot-task-times">
+              {Object.entries(SOURCE_TIME_LABELS).map(([key, label]) => <div key={key}>
+                <dt>{label}</dt><dd><SnapshotTime value={task?.sourceTimes?.[key]} /></dd>
+              </div>)}
+            </dl>
+          </details>
+        </li>;
       })}
-    </div> : <p className="note">本次快照没有可展示的任务记录。</p>}
+    </ul> : <p className="note">本次快照没有可展示的任务记录。</p>}
+    {tasks.length > 0 && rows.length === 0 && <p className="note">本次快照没有匹配的任务。</p>}
   </div>;
 }
 

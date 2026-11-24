@@ -31,6 +31,27 @@
 .workbench .desktop-settings :is(.desktop-settings-schedule, .mobile-sharing-preview) .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 .workbench .desktop-settings .desktop-settings-schedule form > [role="status"]:empty { position: absolute; }
 .workbench .desktop-settings .desktop-settings-schedule-recovery { display: grid; justify-items: start; gap: 4px; }
+.workbench .mobile-sharing-preview :is(.snapshot-read-info, .snapshot-filters) {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 6px 14px;
+}
+.workbench .mobile-sharing-preview .snapshot-filters label {
+  display: grid; gap: 4px; min-inline-size: 0;
+}
+.workbench .mobile-sharing-preview .snapshot-filters label:first-child { flex: 1 1 14rem; max-inline-size: 30rem; }
+.workbench .mobile-sharing-preview .snapshot-task-list { list-style: none; margin: 0; padding: 0; }
+.workbench .mobile-sharing-preview .snapshot-task { border-block-start: 1px solid var(--settings-rule); padding-block: 9px; overflow-wrap: anywhere; }
+.workbench .mobile-sharing-preview .snapshot-task-overview {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 8px 18px; align-items: start;
+}
+.workbench .mobile-sharing-preview .snapshot-task-overview h3 { margin: 0; font-size: 1em; line-height: 1.4; }
+.workbench .mobile-sharing-preview .snapshot-task-overview p { margin: 3px 0 0; color: var(--settings-muted); }
+.workbench .mobile-sharing-preview :is(.snapshot-task-metrics, .snapshot-task-times) {
+  display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0;
+}
+.workbench .mobile-sharing-preview :is(.snapshot-task-metrics, .snapshot-task-times) > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.workbench .mobile-sharing-preview :is(.snapshot-task-metrics, .snapshot-task-times) dt { color: var(--settings-muted); }
+.workbench .mobile-sharing-preview :is(.snapshot-task-metrics, .snapshot-task-times) dd { margin: 0; font-variant-numeric: tabular-nums; }
+.workbench .mobile-sharing-preview .snapshot-task summary { width: fit-content; margin-block-start: 4px; padding-block: 3px; cursor: pointer; }
 .workbench .desktop-settings .desktop-settings-panel :is(.release-center-heading, .release-notice, .release-diagnostic, .release-update) { border: 0; border-block-end: 1px solid var(--settings-rule); background: none; box-shadow: none; }
 .workbench .desktop-settings .archive-heading { flex-wrap: wrap; }
 .workbench .desktop-settings .archive-heading-actions { justify-content: flex-start; }

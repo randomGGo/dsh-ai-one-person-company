@@ -126,28 +126,29 @@ it('reads back uncertain scheduling writes and recovers local task snapshots by 
     await expect.poll(() => page.evaluate(() => window.snapshotCalls)).toBe(2);
     await page.evaluate(() => window.snapshotRequests[1].resolve({
       mode: 'local-preview-only',
-      snapshot: { schemaVersion: 1, asOf: '合成读取时间', asOfBasis: 'host-workspace-read', tasks: [] },
+      snapshot: { schemaVersion: 1, asOf: '2026-11-24T09:00:00.000Z', asOfBasis: 'host-workspace-read', tasks: [] },
       coverage: { limit: 100, hasMore: false },
     }));
     await page.getByText('本机任务快照已读取。', { exact: true }).waitFor();
-    expect(await page.getByText('合成读取时间', { exact: true }).count()).toBe(1);
+    const previous = page.locator('time[datetime="2026-11-24T09:00:00.000Z"]');
+    expect(await previous.count()).toBe(1);
     expect(await page.evaluate(() => window.snapshotCalls)).toBe(2);
 
     await readSnapshot.press('Enter');
     await page.getByText('正在读取本机任务记录。', { exact: true }).waitFor();
-    expect(await page.getByText('合成读取时间', { exact: true }).isVisible()).toBe(true);
+    expect(await previous.isVisible()).toBe(true);
     await page.getByRole('alert').filter({ hasText: '本机任务快照读取超时' }).waitFor({ timeout: 17_000 });
-    expect(await page.getByText('合成读取时间', { exact: true }).isVisible()).toBe(true);
+    expect(await previous.isVisible()).toBe(true);
     await readSnapshot.press('Enter');
     await expect.poll(() => page.evaluate(() => window.snapshotCalls)).toBe(4);
     await page.evaluate(() => {
       const result = (asOf) => ({ mode: 'local-preview-only', snapshot: { schemaVersion: 1, asOf,
         asOfBasis: 'host-workspace-read', tasks: [] }, coverage: { limit: 100, hasMore: false } });
-      window.snapshotRequests[3].resolve(result('合成较新读取时间'));
-      window.snapshotRequests[2].resolve(result('合成迟到旧读取'));
+      window.snapshotRequests[3].resolve(result('2026-11-24T09:01:00.000Z'));
+      window.snapshotRequests[2].resolve(result('2026-11-24T09:00:30.000Z'));
     });
-    await page.getByText('合成较新读取时间', { exact: true }).waitFor();
-    expect(await page.getByText('合成迟到旧读取', { exact: true }).count()).toBe(0);
+    await page.locator('time[datetime="2026-11-24T09:01:00.000Z"]').waitFor();
+    expect(await page.locator('time[datetime="2026-11-24T09:00:30.000Z"]').count()).toBe(0);
     await readSnapshot.and(page.locator(':focus')).waitFor();
   } finally {
     await browser.close();
