@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { elapsedMilliseconds, formatElapsed, nativeObservedOutputRate } from '../shared/task-telemetry.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 
 function duration(start, end) {
   return formatElapsed(elapsedMilliseconds(start, end));
@@ -92,38 +93,68 @@ const receiptDuration = value => Number.isFinite(value) && value >= 0 && value <
 
 function ModelRequestReceipts({ handoff, read, formatDate = value => value }) {
   const [page, setPage] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const pending = useRef(false);
-  const sequence = useRef(0);
-  useEffect(() => () => { sequence.current += 1; }, []);
+  const [feedback, setFeedback] = useState(null);
+  const loading = feedback?.status === 'loading';
+  const requestRef = useRef(null);
+  const listRef = useRef(null);
+  const appendFocus = useRef(null);
+  useEffect(() => () => {
+    requestRef.current?.abort();
+    requestRef.current = null;
+  }, []);
+  useLayoutEffect(() => {
+    if (!appendFocus.current) return;
+    const { index, control } = appendFocus.current;
+    appendFocus.current = null;
+    const active = control.ownerDocument.activeElement;
+    if (active === control || (!control.isConnected && active === control.ownerDocument.body)) {
+      listRef.current?.children[index]?.focus();
+    }
+  }, [page]);
 
-  const load = async (beforeSeq = null) => {
-    if (pending.current) return;
-    pending.current = true;
-    const request = ++sequence.current;
-    setLoading(true); setError('');
+  const load = async (beforeSeq, control) => {
+    if (requestRef.current) return;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const older = beforeSeq !== null;
+    setFeedback({ older, status: 'loading', message: older ? '正在读取更早的模型回执…' : '正在读取本机回执…' });
     try {
-      const result = await read({ handoffId: handoff.id, beforeSeq, limit: 30 });
+      const result = await readWithDeadline(() => read({ handoffId: handoff.id, beforeSeq, limit: 30 }), controller);
+      if (requestRef.current !== controller) return;
       if (result?.handoffId !== handoff.id || !Array.isArray(result.items)) throw new Error('task-model-receipt-page-invalid');
-      if (sequence.current === request) setPage((prior) => ({ ...result,
-        items: beforeSeq === null ? result.items : [...(prior?.items ?? []), ...result.items] }));
-    } catch {
-      if (sequence.current === request) setError('模型回执暂时无法读取，可重新读取。');
+      const previous = page?.items ?? [];
+      if (older) appendFocus.current = { index: result.items.length ? previous.length : previous.length - 1, control };
+      const items = older ? [...previous, ...result.items] : result.items;
+      setPage({ ...result, items });
+      setFeedback({ older, status: 'loaded', message: items.length ? `已读取 ${items.length} 条模型回执。` : '' });
+    } catch (cause) {
+      if (requestRef.current === controller) {
+        const subject = older ? '更早的模型回执' : '模型回执';
+        const failure = cause?.name === 'TimeoutError' ? '读取超时' : '读取失败';
+        const action = older ? '读取更早回执' : page ? '重新读取回执' : '读取本任务回执';
+        setFeedback({ older, status: 'failed',
+          message: `${subject}${failure}。${page ? '已保留先前读到的记录。' : ''}可用「${action}」重试。` });
+      }
     } finally {
-      if (sequence.current === request) { pending.current = false; setLoading(false); }
+      if (requestRef.current === controller) requestRef.current = null;
     }
   };
+  const readFeedback = (older) => {
+    const current = feedback?.older === older ? feedback : null;
+    return <>
+      <p role="status">{current?.status !== 'failed' ? current?.message : ''}</p>
+      {current?.status === 'failed' && <p className="notice notice-error" role="alert">{current.message}</p>}
+    </>;
+  };
   const count = value => Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString() : '未提供';
-  return <details aria-label="模型请求回执">
+  return <details className="task-model-receipts" aria-label="模型请求回执">
     <summary>模型请求回执与历史</summary>
-    <button className="button" type="button" disabled={loading} onClick={() => { void load(); }}>{page ? '重新读取回执' : '读取本任务回执'}</button>
-    {loading && <p role="status">正在读取本机回执…</p>}
-    {error && <p role="alert">{error}</p>}
+    <button className="button" type="button" aria-disabled={Boolean(loading)} onClick={(event) => { void load(null, event.currentTarget); }}>{page ? '重新读取回执' : '读取本任务回执'}</button>
+    {readFeedback(false)}
     {page && !page.items.length && <p>本任务没有可读的模型回执。</p>}
-    {page?.items.length > 0 && <ol>{page.items.map(receipt => {
+    {page?.items.length > 0 && <ol ref={listRef}>{page.items.map(receipt => {
       const current = receipt.sessionId === handoff.execution?.sessionId && receipt.requestId === handoff.execution?.requestId;
-      return <li key={receipt.seq}>
+      return <li key={receipt.seq} tabIndex={-1}>
         <p><b>{receipt.provider} / {receipt.model}</b> · {current ? '当前执行' : '历史执行'} · 授权内第 {receipt.modelRequest} 次请求 · {receiptFinishLabel[receipt.finish] ?? '终态未知'}</p>
         <p>{receiptUsageLabel[receipt.status] ?? '用量待核对'}{receipt.usage && ` · 输入 ${count(receipt.usage.inputTokens)} · 输出 ${count(receipt.usage.outputTokens)} · 总量 ${count(receipt.usage.totalTokens)} token`}</p>
         <p>模型队列等待 {receiptDuration(receipt.modelQueueMilliseconds)} · 请求发出到观察到结束 {receiptDuration(receipt.observedMilliseconds)}</p>
@@ -133,7 +164,8 @@ function ModelRequestReceipts({ handoff, read, formatDate = value => value }) {
         </details>
       </li>;
     })}</ol>}
-    {page?.nextBeforeSeq && <button className="button" type="button" disabled={loading}
-      onClick={() => { void load(page.nextBeforeSeq); }}>读取更早回执</button>}
+    {readFeedback(true)}
+    {page?.nextBeforeSeq && <button className="button" type="button" aria-disabled={Boolean(loading)}
+      onClick={(event) => { void load(page.nextBeforeSeq, event.currentTarget); }}>读取更早回执</button>}
   </details>;
 }

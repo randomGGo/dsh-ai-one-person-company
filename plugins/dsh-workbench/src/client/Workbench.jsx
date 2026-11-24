@@ -2979,14 +2979,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
     cardDetailHeadingRef.current?.focus({ preventScroll: true });
   };
-  const focusTaskSection = (section) => {
-    const taskRow = handoffRefs.current.get(selectedTask?.id);
+  const focusTaskSection = (section, taskId = selectedTask?.id) => {
+    const taskRow = handoffRefs.current.get(taskId);
     if (taskRow) taskRow.open = true;
-    const region = document.getElementById(`task-diagnostic-${section}-${selectedTask?.id}`);
-    const summary = region?.querySelector(':scope > summary');
+    const region = document.getElementById(`task-diagnostic-${section}-${taskId}`);
+    if (!region) return false;
+    const summary = region.querySelector(':scope > summary');
     if (summary) region.open = true;
-    const heading = region?.querySelector(':scope > .task-evidence-heading > h3');
+    const heading = region.querySelector(':scope > .task-evidence-heading > h3');
+    if (!summary && !heading && !region.hasAttribute('tabindex')) region.tabIndex = -1;
     revealTaskControl(summary ?? heading ?? region, detailRef.current, 'start');
+    return true;
   };
   const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
     <p>{activeRecordSave
@@ -3558,6 +3561,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   platformAvailable={isTask && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function'}
                   permissions={isTask ? workspace.executionPermissionRequests : []}
                   reviews={isTask ? workspace.reviewRequests : []} decisions={workspace.workflowDecisions}
+                  onFocusSection={section => focusTaskSection(section, item.id)}
                   proposal={osActionProposalFor(item)} handoffs={relatedHandoffs} onViewHandoff={viewOverviewHandoff}
                   executionLabel={taskStatus} workflowProgress={workflowProgress} formatDate={formatDate} />
               </>;

@@ -36,16 +36,20 @@ export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, perm
 }
 
 export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff, permissions, reviews, decisions, proposal,
-  handoffs, onViewHandoff, executionLabel, workflowProgress, formatDate }) {
+  handoffs, onViewHandoff, onFocusSection, executionLabel, workflowProgress, formatDate }) {
   const [opened, setOpened] = useState(false);
   const workflow = workflowRead?.workflow;
   const model = buildTaskDiagnostics({ handoff, workflow, workflowProgress, permissions, reviews, decisions, proposal });
   const related = workflow?.status === 'child';
   const targetId = (kind) => `task-diagnostic-${kind}-${handoff.id}`;
+  const sectionLink = (kind, label) => <a className="text-link" href={`#${targetId(kind)}`} onClick={(event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (onFocusSection?.(kind)) event.preventDefault();
+  }}>{label}</a>;
   const handoffAction = (id, label, section = 'workflow', action) => {
     const relatedTask = id === handoff.id ? handoff : id && handoffs?.find((item) => item.id === id);
     if (action && !todoActionMatchesTask(action, relatedTask)) return <small>关联任务或来源记录待核对。</small>;
-    if (id === handoff.id && (section !== 'workflow' || workflowRead)) return <a className="text-link" href={`#${targetId(section)}`}>{label}</a>;
+    if (id === handoff.id && (section !== 'workflow' || workflowRead)) return sectionLink(section, label);
     return relatedTask && typeof onViewHandoff === 'function'
       ? <button className="button" type="button" onClick={() => onViewHandoff(relatedTask, { preserveSameCardDraft: true })}>{label}</button>
       : <small>关联任务入口尚未加载。</small>;
@@ -56,9 +60,9 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
       <p><b>{workflowProgress ? '当前工作流' : '当前执行'}</b> · {executionLabel}{model.current.recentAt && ` · ${formatDate(model.current.recentAt)}`}</p>
       <p>执行请求 {model.requestId ? <code>{model.requestId}</code> : '未登记'} · 会话 {model.sessionId ? <code>{model.sessionId}</code> : '未登记'}</p>
       <div className="button-row">
-        <a className="text-link" href={`#${targetId('telemetry')}`}>前往请求回执与耗时</a>
-        <a className="text-link" href={`#${targetId('recovery')}`}>核对会话与工作区</a>
-        {platformAvailable && <a className="text-link" href={`#${targetId('platform')}`}>查看文件工具和隔离证据</a>}
+        {sectionLink('telemetry', '前往请求回执与耗时')}
+        {sectionLink('recovery', '核对会话与工作区')}
+        {platformAvailable && sectionLink('platform', '查看文件工具和隔离证据')}
       </div>
       {workflowRead && (workflowRead.loading ? <p role="status">正在读取工作流归属…</p> : <>
         {workflowRead.readError ? <p role="status">工作流归属读取失败。</p> : !workflow && <p>这笔任务暂无工作流登记。</p>}
@@ -78,7 +82,7 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
       {model.blockers.length ? <ul>{model.blockers.map((entry) => <li key={entry.key}>
         <p><b>{entry.label}</b>{entry.reason && ` · ${entry.reason}`}{entry.responsible && ` · 接下来由 ${entry.responsible} 处理`}{entry.attempt > 0 && ` · 第 ${entry.attempt} 次执行`}{entry.code && <> · <code>{entry.code}</code></>}</p>
         {entry.action ? handoffAction(entry.action.handoffId, entry.next, entry.action.section, entry.action)
-          : entry.target ? <a className="text-link" href={`#${targetId(entry.target)}`}>{entry.next}</a> : entry.next && <small>{entry.next}</small>}
+          : entry.target ? sectionLink(entry.target, entry.next) : entry.next && <small>{entry.next}</small>}
       </li>)}</ul> : <p>现有记录未列出待处理事项。</p>}
     </>}
   </details>;
