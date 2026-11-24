@@ -401,6 +401,7 @@
 .workbench .graph-popover-metric strong, .workbench .graph-popover-task strong, .workbench .graph-popover-card strong { font-size: 12px; line-height: 1.45; }
 .workbench .graph-popover-task strong { font-size: 13px; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .workbench .graph-popover-metric small, .workbench .graph-popover-task small, .workbench .graph-popover-card small { color: #93a9b8; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.workbench .graph-popover-task-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workbench .graph-popover .is-warning { color: #f0a493; }
 .workbench .graph-popover-action { margin-top: 12px; }
 .workbench .graph-popover:focus-within { outline: 1px solid #75dce0; }

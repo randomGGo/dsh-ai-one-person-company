@@ -212,7 +212,7 @@ describe('GraphCanvas async workspace rendering', () => {
     expect(markup).not.toContain('class="graph-project-name"');
   });
 
-  it('shows identifiable recent handoffs only for the inspected card, with status and time as context', () => {
+  it('limits a business-card popover to that card and shows its task goals, status and time', () => {
     const card = { id: 'recent-card', title: '合成业务卡片', metrics: [] };
     const handoffs = [
       { id: 'one', goal: '旧任务一', createdAt: '2026-11-20' },
@@ -257,19 +257,26 @@ describe('GraphCanvas async workspace rendering', () => {
       if (size) expect(renderCanvas(groups, [])).toContain(subset[0].title);
     }
     const handoffs = ['queued_paused', 'running', 'completed'].map((status, index) => ({
-      id: 'task' + index, cardId: cards[0].id, goal: '不得出现在浮层的目标', createdAt: `2026-11-0${index + 1}T12:00:00Z`, execution: { status },
+      id: 'task' + index, cardId: cards[0].id, goal: `核对合成交付 ${index + 1}\n任务正文不进入速览`,
+      createdAt: `2026-11-0${index + 1}T12:00:00Z`, execution: { status },
     }));
-    const groups = groupCardsByAgent(cards, agents, handoffs);
+    const otherCard = { id: 'unassigned-card', title: '合成未分配卡片', metrics: [] };
+    handoffs.push({ id: 'other-task', cardId: otherCard.id, goal: '合成组织直属交办', createdAt: '2026-11-04T12:00:00Z', execution: { status: 'completed' } });
+    const groups = groupCardsByAgent([...cards, otherCard], agents, handoffs);
     for (const target of [{ type: 'agent', id: ceo.id }, { type: 'root' }]) {
       const markup = renderToStaticMarkup(React.createElement(GraphPopover, {
         target, groups, agents, handoffs, executionStatus: status => status, formatDate: date => date, onSelectCard() {},
       }));
       expect(markup).toContain('1 项执行中');
-      expect(markup).toContain('最近交办 · 共 3 条');
+      expect(markup).toContain(`最近交办 · 共 ${target.type === 'root' ? 4 : 3} 条`);
+      expect(markup).toContain('核对合成交付 3…');
+      expect(markup).toContain(cards[0].title);
       expect(markup).toContain('running');
       expect(markup).toContain('queued_paused');
       expect(markup).toContain('completed');
-      expect(markup).not.toMatch(/不得出现在浮层的目标|合成分支业务卡唯一名称|graph-popover-card|0 项执行中/);
+      if (target.type === 'root') expect(markup).toContain('合成组织直属交办');
+      else expect(markup).not.toMatch(/合成组织直属交办|合成未分配卡片/);
+      expect(markup).not.toMatch(/任务正文不进入速览|合成分支业务卡唯一名称1|graph-popover-card|0 项执行中/);
     }
   });
 

@@ -663,17 +663,19 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
           aria-label={`编辑 ${title}`} onClick={() => onEditAgent(agent)}>编辑 Agent</button>}
       </div>}
     </>}
-    <PopoverTasks records={records} showGoals={Boolean(cardEntry)} executionStatus={executionStatus} formatDate={formatDate} />
+    <PopoverTasks records={records} cards={cardEntry ? null : branchCards} executionStatus={executionStatus} formatDate={formatDate} />
   </aside>;
 });
 
-function PopoverTasks({ records, showGoals, executionStatus, formatDate }) {
+function PopoverTasks({ records, cards, executionStatus, formatDate }) {
   if (!records.length) return null;
   return <div className="graph-popover-section"><b>最近交办 · 共 {records.length} 条</b>
     <ul className="graph-popover-tasks">{records.slice(0, 4).map((item) => {
-      const goal = showGoals && typeof item.goal === 'string' ? taskGoalPreview(item.goal.trim()) : '';
+      const goal = typeof item.goal === 'string' ? taskGoalPreview(item.goal.trim()) : '';
+      const cardTitle = cards?.find(card => card.id === item.cardId)?.title;
       return <li className="graph-popover-task" key={item.id}>
-        {showGoals && <strong title={goal || undefined}>{goal || '未记录任务目标'}</strong>}
+        <strong title={goal || undefined}>{goal || '未记录任务目标'}</strong>
+        {cardTitle && <small className="graph-popover-task-source" title={cardTitle}>{cardTitle}</small>}
         <small>{executionStatus(item.execution?.status, item)} · {formatDate(overviewTaskTime(item))}</small>
       </li>;
     })}</ul>
