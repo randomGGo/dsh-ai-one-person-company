@@ -67,6 +67,7 @@
 .workbench .release-update-download-actions, .workbench .release-update-readback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .workbench .release-update-readback { min-width: 0; }
 .workbench .release-update-download-actions > .button, .workbench .release-update-readback > .button { flex: 0 1 auto; }
+.workbench .release-action-feedback { flex-basis: 100%; min-inline-size: 0; }
 .workbench .release-update-status { color: #a7e3d8 !important; }
 .workbench .release-center .release-live-message:empty { position: absolute; margin: 0; }
 .workbench .release-center .button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }

@@ -205,6 +205,8 @@ describe('LocalReleaseCenter update lifecycle', () => {
       states.set(name, staged);
       finishDownload(staged);
       await expectText(page.locator('.release-update'), '本机待安装包 0.1.2');
+      await expectText(releaseStatus, '更新包已暂存，通过 Release 来源、包内完整性和兼容性检查。');
+      expect(await page.getByText(staged.message, { exact: true }).count()).toBe(1);
       expect(await download.count()).toBe(0);
       expect(await check.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await page.locator('.release-version').textContent()).toContain('已安装客户端 0.1.1');
@@ -619,16 +621,42 @@ describe('LocalReleaseCenter update lifecycle', () => {
     const states = new Map([['asset-mismatch', state]]);
     const { context, page } = await createHarness(states);
     try {
-      await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('asset-mismatch')));
+      await page.evaluate(() => {
+        const adapter = window.makeReleaseAdapter('asset-mismatch');
+        window.importCalls = 0;
+        adapter.importOfflineUpdatePackage = () => {
+          window.importCalls++;
+          return new Promise((resolve, reject) => { window.finishImport = { resolve, reject }; });
+        };
+        window.mountReleaseCenter(adapter);
+      });
       const update = page.getByLabel('插件更新');
+      const importActions = update.locator('.release-update-download-actions');
       await expectText(update, '本机待安装包 1.1.0（稳定版）');
-      states.set('asset-mismatch', { ...state, message: 'update-asset-integrity-failed:index.mjs' });
-      await update.locator('input[type="file"]').setInputFiles({
+      const file = importActions.locator('input[type="file"]');
+      await file.setInputFiles({ name: 'damaged.txt', mimeType: 'text/plain', buffer: Buffer.from('fixture') });
+      await expectText(importActions.getByRole('status'), '离线包必须是 ZIP 文件');
+      expect(await page.evaluate(() => window.importCalls)).toBe(0);
+      await file.focus();
+      await file.setInputFiles({
         name: 'damaged.zip', mimeType: 'application/zip', buffer: Buffer.from('fixture'),
       });
-      await expectText(update, '包内文件的大小或指纹与清单不符，原暂存包未更改。');
+      await expectText(importActions.getByRole('status'), '正在导入并校验离线更新包。');
+      await expect.poll(() => page.evaluate(() => window.importCalls)).toBe(1);
+      expect(await file.isDisabled()).toBe(true);
+      expect(await file.evaluate(el => el === document.activeElement)).toBe(true);
+      const duplicatePrevented = await file.evaluate(el => !el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      expect(duplicatePrevented).toBe(true);
+      await page.evaluate(() => window.finishImport.reject(new Error('update-asset-integrity-failed:index.mjs')));
+      await expectText(importActions.getByRole('status'), '包内文件的大小或指纹与清单不符，原暂存包未更改。');
       expect(await update.textContent()).toContain('本机待安装包 1.1.0（稳定版）');
       expect(await update.textContent()).not.toContain('update-asset-integrity-failed');
+      await expect.poll(() => file.isEnabled()).toBe(true);
+      await file.setInputFiles({ name: 'repaired.zip', mimeType: 'application/zip', buffer: Buffer.from('fixture') });
+      await expect.poll(() => page.evaluate(() => window.importCalls)).toBe(2);
+      await page.evaluate((next) => window.finishImport.resolve({ ...next, message: '离线包校验通过，已暂存。' }), state);
+      await expectText(importActions.getByRole('status'), '离线包校验通过，已暂存。');
+      expect(await file.evaluate(el => el === document.activeElement)).toBe(true);
     } finally { await context.close(); }
   });
 
@@ -644,7 +672,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       const check = page.getByRole('button', { name: '立即检查并下载' });
       const channel = page.getByLabel('更新渠道');
       const offlineImport = page.locator('input[type="file"]');
-      await expectText(page.locator('.release-update-readback').getByRole('status'), '后台更新检查进行中。');
+      await expectText(page.locator('.release-update-readback'), '后台更新检查进行中。');
       expect(await check.isDisabled()).toBe(true);
       expect(await channel.isDisabled()).toBe(true);
       expect(await offlineImport.isDisabled()).toBe(true);
@@ -838,7 +866,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       resolvePoll({ operationStatus: 'checking', channel: 'stable', message: 'stale-poll-result' });
       await page.evaluate(() => Promise.resolve());
       await expectText(page.locator('.release-update'), '更新器空闲。');
-      await expectText(page.locator('.release-update'), '本机更新状态已刷新。');
+      await expectText(page.locator('.release-update-readback'), '本机更新状态已刷新。');
       expect(await refresh.evaluate(el => el === document.activeElement)).toBe(true);
       expect(calls.get('race')).toBe(3);
       expect(await check.isDisabled()).toBe(false);

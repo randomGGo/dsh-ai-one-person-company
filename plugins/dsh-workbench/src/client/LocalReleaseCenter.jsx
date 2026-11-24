@@ -38,6 +38,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const [updateState, setUpdateState] = useState(null);
   const [updateStateAdapter, setUpdateStateAdapter] = useState(adapter);
   const [updateMessage, setUpdateMessage] = useState('');
+  const [packageFeedback, setPackageFeedback] = useState(null);
   const [metadataNotice, setMetadataNotice] = useState('');
   const consumedMetadataRequest = useRef(0);
   const metadataInFlight = useRef(null);
@@ -80,12 +81,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     && /^sha256:[a-f0-9]{64}$/.test(staged.archiveDigest ?? '') ? staged : null;
   const hostBuildMismatch = builtAt && visibleUpdateState?.runningBuildTime && builtAt !== visibleUpdateState.runningBuildTime;
   const preparingDownload = updateBusy && pendingUpdateOperation === 'preparing-download';
+  const importingPackage = updateBusy && pendingUpdateOperation === 'importing';
   const updateOperation = observedOperation === 'closing' || observedOperation === 'closed'
     ? observedOperation : observedOperation === 'checking' && ['downloading', 'verifying'].includes(visibleUpdateState.operationPhase)
       ? visibleUpdateState.operationPhase : updateBusy && pendingUpdateOperation ? pendingUpdateOperation : observedOperation;
   const offeredDownloadVersion = preparingDownload ? requestedDownloadVersion.current
     : checkedRelease?.status === 'available' ? availableVersion : null;
-  const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation] : metadataNotice;
   const updateOperationBlocksActions = BLOCKING_UPDATE_STATUSES.has(observedOperation)
     || updateStateLoading || updateStateAdapter !== adapter;
   const updateControlsDisabled = updateBusy || updateOperationBlocksActions;
@@ -121,11 +122,13 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       setUpdateStateAdapter(adapter);
       setUpdateBusy(false);
       setPendingUpdateOperation(null);
+      setPackageFeedback(null);
     }
     updateStateRefreshRef.current = null;
     setUpdateStateRefreshing(false);
     if (!active) {
       setMetadataNotice('');
+      setPackageFeedback(null);
       setUpdateStateLoading(false);
       return () => {
         current = false;
@@ -238,10 +241,16 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     const requestAdapter = adapter;
     const generation = updateGeneration.current;
     const isCurrent = () => activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
+    const isOnlinePackageAction = !metadataOnly && operationStatus !== 'changing-channel';
+    const showResult = (message) => {
+      if (isOnlinePackageAction) setPackageFeedback({ source: 'online', message });
+      else setUpdateMessage(message);
+    };
     updateReadSequence.current += 1;
     setUpdateBusy(true);
     setPendingUpdateOperation(operationStatus);
     setUpdateMessage('');
+    setPackageFeedback(null);
     setMetadataNotice(metadataOnly ? '正在检查版本信息，不下载更新包…' : '');
     try {
       const value = await action();
@@ -255,21 +264,21 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           : value?.lastCheckOutcome === 'checked' && value.latest?.channel === value.channel
             && value.latest?.status === 'up-to-date' ? '当前已是此渠道的最新版本。'
             : updateErrorText(value?.message) || '此次检查未确认可用的新版本。未下载更新包。');
-      } else setUpdateMessage(value?.message ?? '更新状态已刷新。');
+      } else showResult(value?.message ?? '更新状态已刷新。');
       if (WORKING_UPDATE_STATUSES.has(value?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } catch (error) {
       if (!isCurrent()) return;
       if (metadataOnly) {
         const detail = error?.message?.startsWith('update-') ? updateErrorText(error.message) : '无法检查版本。';
         setMetadataNotice(`${detail} 可重试或导入离线 ZIP。此次未下载更新包。`);
-      } else setUpdateMessage(error?.message ?? '更新操作失败。');
+      } else showResult(error?.message ?? '更新操作失败。');
       if (typeof requestAdapter?.getUpdateState === 'function') {
         try {
           const requestSequence = ++updateReadSequence.current;
           const current = await requestAdapter.getUpdateState();
           if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
           acceptUpdateState(requestAdapter, current);
-          if (!metadataOnly && current?.message) setUpdateMessage(current.message);
+          if (!metadataOnly && !isOnlinePackageAction && current?.message) setUpdateMessage(current.message);
           if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
         } catch { /* Keep the original action failure visible. */ }
       }
@@ -311,16 +320,17 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     const isCurrent = () => activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || updateControlsDisabled) return;
     setMetadataNotice('');
+    const showImportResult = (message) => setPackageFeedback({ source: 'offline', message });
     if (!file.name.toLowerCase().endsWith('.zip') || file.size < 1 || file.size > 32 * 1024 * 1024) {
-      setUpdateMessage('离线包必须是 ZIP 文件，且不超过 32 MiB。');
+      showImportResult('离线包必须是 ZIP 文件，且不超过 32 MiB。');
       return;
     }
     setUpdateBusy(true);
     updateReadSequence.current += 1;
     setPendingUpdateOperation('importing');
-    setUpdateMessage('正在读取并校验离线包…');
+    setPackageFeedback(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (!isCurrent()) return;
@@ -333,17 +343,16 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       updateReadSequence.current += 1;
       acceptUpdateState(requestAdapter, result);
       setUpdateReadMessage('');
-      setUpdateMessage(result?.message ?? '离线包已完成校验。');
+      showImportResult(result?.message ?? '离线包已完成校验。');
       if (WORKING_UPDATE_STATUSES.has(result?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } catch (error) {
       if (!isCurrent()) return;
-      setUpdateMessage(error?.message ?? '离线包校验失败，暂存包未替换。');
+      showImportResult(error?.message ?? '离线包校验失败，暂存包未替换。');
       try {
         const requestSequence = ++updateReadSequence.current;
         const current = await requestAdapter.getUpdateState();
         if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
         acceptUpdateState(requestAdapter, current);
-        if (current?.message) setUpdateMessage(current.message);
         if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
       } catch { /* Keep the original package failure visible. */ }
     } finally {
@@ -397,11 +406,19 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     'update-operation-in-progress': '已有更新校验正在进行。',
     'update-updater-closed': '更新器已关闭，本次无法检查或导入。',
   })[message] ?? (message?.startsWith('update-http-') ? `GitHub 请求失败（${message.slice('update-http-'.length)}）。` : message);
-  const rawUpdateMessage = updateMessage || visibleUpdateState?.message || '';
-  const shownUpdateMessage = rawUpdateMessage === '正在检查所选渠道的更新。' ? '' : rawUpdateMessage.startsWith('update-asset-integrity-failed:')
-    ? '包内文件的大小或指纹与清单不符，原暂存包未更改。'
-    : updateErrorText(rawUpdateMessage);
+  const rawUpdateMessage = packageFeedback?.message ?? (updateMessage || visibleUpdateState?.message || '');
   const rejection = rawUpdateMessage === 'update-manifest-invalid' ? visibleUpdateState?.lastRejection : null;
+  let shownUpdateMessage = rawUpdateMessage === '正在检查所选渠道的更新。' ? '' : rawUpdateMessage.startsWith('update-asset-integrity-failed:')
+    ? '包内文件的大小或指纹与清单不符，原暂存包未更改。' : updateErrorText(rawUpdateMessage);
+  if (rejection?.reason === 'dsh-compatibility-mismatch') {
+    shownUpdateMessage = `候选包 ${rejection.packageVersion} 要求 DSH ${rejection.packageDshCompatibility}，当前更新器校验 DSH ${visibleUpdateState.dshCompatibility}。请选择兼容包，原暂存记录仍可查看。`;
+  } else if (rejection?.reason === 'channel-mismatch') {
+    shownUpdateMessage = `候选包属于${channelLabel(rejection.packageChannel)}，当前选择${channelLabel(visibleUpdateState.channel)}。可切换渠道后再导入。`;
+  }
+  const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation]
+    : packageFeedback?.source === 'online' ? shownUpdateMessage : metadataNotice;
+  const importNotice = importingPackage ? UPDATE_OPERATION_MESSAGES[updateOperation]
+    : packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
 
   const markRead = () => {
     try { window.localStorage.setItem(readStateKey, releaseId); } catch { /* Read state is a convenience and remains available for this session. */ }
@@ -453,10 +470,11 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <p>宿主更新包要求 DSH {visibleUpdateState?.dshCompatibility ?? '未记录'}</p>
         </details>}
         <div className="release-update-readback">
-          <p className="release-update-status release-live-message" role="status">{(!primaryUpdateNotice || (!preparingDownload && !['idle', 'checking'].includes(updateOperation)))
+          <p className="release-update-status release-live-message" role="status">{!importingPackage && !preparingDownload && (!metadataNotice || !['idle', 'checking'].includes(updateOperation))
             ? UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。') : ''}</p>
           <small>{checkStartLabel}</small>
           <button className="button" type="button" aria-disabled={updateStateRefreshing} onClick={refreshUpdateState}>刷新本机状态</button>
+          <p className="release-update-status release-action-feedback release-live-message" role="status">{updateReadMessage}</p>
         </div>
         {checkedRelease && <p>最近确认的发行版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
         {staged && <div className="release-update-stage" role="status">
@@ -471,20 +489,19 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         </div>}
         <div className="release-update-download-actions">
           <label className={`button release-update-import${updateControlsDisabled ? ' is-disabled' : ''}`}>导入离线 ZIP
-            <input type="file" accept=".zip,application/zip" disabled={updateControlsDisabled} onChange={selectUpdateFile} />
+            <input type="file" accept=".zip,application/zip" disabled={updateControlsDisabled && !importingPackage}
+              aria-disabled={importingPackage} onClick={(event) => { if (updateControlsDisabled) event.preventDefault(); }} onChange={selectUpdateFile} />
           </label>
+          <p className="release-update-status release-action-feedback release-live-message" role="status">{importNotice}</p>
         </div>
         {active && adapter.liveUpdate && <LiveUpdateControls connection={adapter.liveUpdate} candidate={liveCandidate}
           clientBuildTime={builtAt} disabled={updateControlsDisabled} />}
-        {rejection?.reason === 'dsh-compatibility-mismatch' && <p role="alert">候选包 {rejection.packageVersion} 要求 DSH {rejection.packageDshCompatibility}，当前更新器校验 DSH {visibleUpdateState.dshCompatibility}。请选择兼容包，原暂存记录仍可查看。</p>}
-        {rejection?.reason === 'channel-mismatch' && <p role="alert">候选包属于{channelLabel(rejection.packageChannel)}，当前选择{channelLabel(visibleUpdateState.channel)}。可切换渠道后再导入。</p>}
         {active && typeof adapter.getReleasePackageEvidence === 'function' && <ReleasePackageEvidence adapter={adapter} staged={staged} />}
         <div className="release-guides"><details>
           <summary>更新受阻与回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol>
         </details></div>
       </> : <p>当前运行模式没有更新 Host 接口，无法进行检查或导入。</p>}
-      <p className="release-update-status release-live-message" role="status">{!metadataNotice && !preparingDownload ? shownUpdateMessage : ''}</p>
-      <p className="release-update-status release-live-message" role="status">{updateReadMessage}</p>
+      <p className="release-update-status release-live-message" role="status">{!primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
     </section>
 
     <section className="release-diagnostic" aria-label="本机诊断信息">
