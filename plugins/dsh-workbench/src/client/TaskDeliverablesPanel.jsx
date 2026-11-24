@@ -43,15 +43,13 @@ const artifactReasonLabel = {
   'inspection-failed': '文件与差异检查失败',
 };
 
-function ReadOnlyArtifactText({ artifact, file, inline = false }) {
+function ReadOnlyArtifactText({ artifact, file, openByDefault = false, label = '查看文件内容（限量，只读文本）' }) {
   if (artifact.status !== 'verified') return null;
   if (typeof artifact.preview !== 'string') return <p role="status">没有可展示的受限文本预览。</p>;
-  const content = <>
+  return <details open={openByDefault || undefined}>
+    <summary>{label}</summary>
     <pre tabIndex={0} aria-label={`文件内容：${file}`}>{artifact.preview}</pre>
     {artifact.previewTruncated && <p>这里只显示文件开头，指纹对应完整文件。</p>}
-  </>;
-  return inline ? <div><p>只读文本预览</p>{content}</div> : <details>
-    <summary>查看文件内容（限量，只读文本）</summary>{content}
   </details>;
 }
 
@@ -94,6 +92,8 @@ function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acce
   const acceptanceMismatch = acceptedDigest && observed?.digest && acceptedDigest !== observed.digest;
   const reason = digestMismatch ? 'registered-test-evidence-digest-mismatch' : observed?.reason ?? result?.reason;
   const canShowFile = !digestMismatch && ['verified', 'deleted'].includes(observed?.status);
+  const reportMatches = canShowFile && registeredLogDigest === observed.digest && Object.hasOwn(observed, 'localTestEvidence');
+  const hasStructuredReport = reportMatches && Boolean(observed.localTestEvidence);
   let notice;
   if (loading) notice = '正在读取工作区文件…';
   else if (result && !canShowFile) notice = artifactReasonLabel[reason] ?? '当前无法预览该文件。';
@@ -108,9 +108,9 @@ function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acce
     <p className="workflow-file-status" role="status">{notice}</p>
     {canShowFile && <>
       <ArtifactChangeSummary artifact={observed} />
-      {Object.hasOwn(observed, 'localTestEvidence') && registeredLogDigest === observed.digest &&
-        <WorkflowLocalTestEvidence report={observed.localTestEvidence} reproduction={reproduction} />}
-      <ReadOnlyArtifactText artifact={observed} file={file} inline />
+      {reportMatches && <WorkflowLocalTestEvidence report={observed.localTestEvidence} reproduction={reproduction} />}
+      <ReadOnlyArtifactText artifact={observed} file={file} openByDefault={!hasStructuredReport}
+        label={hasStructuredReport ? '查看原始报告（只读）' : '只读文本预览'} />
       {(version || observed.digest) && <details>
         <summary>文件版本与校验信息</summary>
         {version && <>

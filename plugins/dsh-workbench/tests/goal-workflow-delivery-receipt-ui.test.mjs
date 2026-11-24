@@ -406,7 +406,7 @@ it('wraps long review criteria inside a narrow task sidebar and keeps the report
             <summary><b>合成交付</b><span>执行者 · 2026-11-21</span><span className="status-pill">已完成</span></summary>
             <div className="handoff-snapshot team-workflow-details">
               <WorkflowReviewChecks review={{ resultDigest: digest, checks: [check] }} statusText={() => '待核验'}
-                onPreviewFile={async () => ({ status: 'verified', file: { status: 'verified', digest, preview: '首轮合成报告' } })} />
+                onPreviewFile={async () => ({ status: 'verified', file: { status: 'verified', digest, preview: '首轮合成报告', localTestEvidence: { source: {}, groups: [], exitCode: 1 } } })} />
             </div>
           </details>
         </aside>);
@@ -432,6 +432,15 @@ it('wraps long review criteria inside a narrow task sidebar and keeps the report
     const preview = page.getByRole('button', { name: '在绑定工作区预览运行记录：run-before.json' });
     await preview.press('Enter');
     await page.getByText('当前日志与登记指纹一致。', { exact: true }).waitFor();
+    await page.getByText('本地检查报告 · 离线 · 记录退出失败', { exact: true }).waitFor();
+    const original = page.getByText('查看原始报告（只读）', { exact: true });
+    const report = page.getByLabel('文件内容：run-before.json', { exact: true });
+    expect(await report.isVisible()).toBe(false);
+    await original.press('Enter');
+    expect(await report.innerText()).toBe('首轮合成报告');
+    await original.press('Enter');
+    expect(await report.isVisible()).toBe(false);
+    expect(await original.evaluate(element => element === document.activeElement)).toBe(true);
     expect(await criterion.evaluate(summary => {
       const bounds = summary.getBoundingClientRect();
       const contents = document.createRange();
@@ -1167,6 +1176,14 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await twoFiles.evaluate(() => window.deliveryWrites())).toBe(0);
     await firstFile.press('Enter');
     await requiredFiles.getByText(/文件来自同一工作区版本/).waitFor();
+    const textToggle = firstFile.locator('..').getByText('只读文本预览', { exact: true });
+    const textPreview = firstFile.locator('..').getByLabel('文件内容：delivery.txt', { exact: true });
+    const readsBeforeCollapse = await twoFiles.evaluate(() => window.fixture.inspected.length);
+    expect(await textPreview.isVisible()).toBe(true);
+    await textToggle.press('Enter');
+    expect(await textPreview.isVisible()).toBe(false);
+    await requiredFiles.getByText(/文件来自同一工作区版本/).waitFor();
+    expect(await twoFiles.evaluate(() => window.fixture.inspected.length)).toBe(readsBeforeCollapse);
     const sourceEvidence = twoFileDelivery.getByRole('button', { name: '打开执行任务的成果与差异', exact: true });
     await twoFiles.getByRole('button', { name: '复制任务编号', exact: true }).focus();
     await sourceEvidence.dispatchEvent('click');
