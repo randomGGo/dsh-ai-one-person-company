@@ -342,11 +342,13 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, filesId,
   };
   if (receipt) return <div ref={acceptanceRef} id={deliveryAcceptanceId(step.id)} tabIndex={-1}>
     <p><b>用户接受</b> · 已确认第 {attempt.attempt} 轮交付</p>
-    {receipt.fileVersion && <p>历史手工登记版本 <code>{receipt.fileVersion}</code></p>}
-    {receipt.fileEvidence && <details><summary>终验时核对的文件指纹</summary><ul>{receipt.fileEvidence.files.map(file =>
-      <li key={file.path}><code>{file.path}</code> · <code>{file.digest}</code></li>)}</ul></details>}
     <p>确认时间 <LocalDateTime value={receipt.acceptedAt} /></p>
     {receipt.note && <p>交付小结 · {receipt.note}</p>}
+    {receipt.fileVersion && <p>历史手工登记版本 <code>{receipt.fileVersion}</code></p>}
+    {receipt.fileEvidence && <details><summary>终验时核对的文件指纹</summary>
+      <ul className="delivery-receipt-files">{receipt.fileEvidence.files.map(file =>
+        <li key={file.path}><code>{file.path}</code><code>{file.digest}</code></li>)}</ul>
+    </details>}
   </div>;
   return <div>
     <p><b>用户接受</b> · {onAccept ? '待确认' : '未登记（当前只读）'}</p>
@@ -427,23 +429,18 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
 
   const reviewState = accepted ? `已接受第 ${step.attempt} 轮` : reviewed ? (onAccept ? '待你终验' : '审核完成 · 当前只读')
     : step.status === 'rework' ? '待返工' : step.result ? '尚未通过本轮审核' : '尚无交付';
-  return <section aria-label="交付详情" className="task-deliverables workflow-delivery delivery-review">
-    <style>{deliveryReviewLayout}</style>
-    <header className="delivery-review-summary">
-      <h5>交付详情{!accepted && ` · 第 ${step.attempt} 轮`}</h5>
-      <span className="delivery-review-state">{reviewState}</span>
-      {reviewed && <p><b>{review?.reviewTask ? '独立审核结论' : '审核结论'}</b> · {statusText(review.decision)}</p>}
-      {step.result && !artifactAttempt && <p>当前成果的指纹待核对。</p>}
-      {!accepted && <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>}
-      {(canConfirm || accepted) && <button className={canConfirm ? 'button button-primary' : 'button'} type="button"
-        aria-controls={canConfirm && !filesReady ? filesId : acceptanceId} onClick={openAcceptance}>
-        {accepted ? '查看终验回执' : filesReady ? '前往终验确认' : '先核对必交文件'}</button>}
-      {step.result ? <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>
-        : null}
-    </header>
-    <section className="delivery-review-evidence" aria-label="核对本轮证据">
-      <h6>证据与审核</h6>
-      {!step.result && !step.requiredFiles?.length && <p>提交成果后可在这里核对。</p>}
+  const result = step.result && <p><b>交付结果</b> · {step.result.summary || '已提交'}</p>;
+  const decisionLabel = accepted ? '终验回执' : '终验决定';
+  const decision = reviewed && <section key="decision" className="delivery-review-decision" aria-label={decisionLabel}>
+    <h6>{decisionLabel}</h6>
+    <WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
+      files={files} filesReady={filesReady} filesId={filesId} busy={busy} onAccept={onAccept} onRefresh={onRefresh}
+      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} acceptanceRef={acceptanceRef} />
+  </section>;
+  const evidence = <section key="evidence" className="delivery-review-evidence" aria-label="核对本轮证据">
+    <h6>证据与审核</h6>
+    {accepted && result}
+    {!step.result && !step.requiredFiles?.length && <p>提交成果后可在这里核对。</p>}
     {requiredFiles.length > 0 && <section aria-label="必交文件">
       <h6 id={filesId} tabIndex={-1}>必交文件（{requiredFiles.length}）</h6>
       {!onPreviewFile && <p>当前没有已绑定的只读预览入口。</p>}
@@ -480,10 +477,21 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     {step.result && <p><b>运行记录</b> · {runCounts.join('，') || '未登记'}
       {runCounts.length > 0 && checks.some(check => check.status === 'pending_verification' && !runItemIds.has(check.itemId))
         && '，另有项目待核验'}</p>}
-    </section>
-    {reviewed && <section className="delivery-review-decision" aria-label="终验决定"><h6>{accepted ? '终验回执' : '终验决定'}</h6><WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
-      files={files} filesReady={filesReady} filesId={filesId} busy={busy} onAccept={onAccept} onRefresh={onRefresh}
-      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} acceptanceRef={acceptanceRef} /></section>}
+  </section>;
+  return <section aria-label="交付详情" className="task-deliverables workflow-delivery delivery-review">
+    <style>{deliveryReviewLayout}</style>
+    <header className="delivery-review-summary">
+      <h5>交付详情{!accepted && ` · 第 ${step.attempt} 轮`}</h5>
+      <span className="delivery-review-state">{reviewState}</span>
+      {reviewed && <p><b>{review?.reviewTask ? '独立审核结论' : '审核结论'}</b> · {statusText(review.decision)}</p>}
+      {step.result && !artifactAttempt && <p>当前成果的指纹待核对。</p>}
+      {!accepted && <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>}
+      {(canConfirm || accepted) && <button className={canConfirm ? 'button button-primary' : 'button'} type="button"
+        aria-controls={canConfirm && !filesReady ? filesId : acceptanceId} onClick={openAcceptance}>
+        {accepted ? '查看终验回执' : filesReady ? '前往终验确认' : '先核对必交文件'}</button>}
+      {!accepted && result}
+    </header>
+    {accepted ? [decision, evidence] : [evidence, decision]}
     {attempt?.resultDigest && <details><summary>第 {step.attempt} 轮 · 交付结果指纹</summary><code>{attempt.resultDigest}</code></details>}
     {historicalRuns.length > 0 && <details>
       <summary>负责人登记的运行记录</summary>

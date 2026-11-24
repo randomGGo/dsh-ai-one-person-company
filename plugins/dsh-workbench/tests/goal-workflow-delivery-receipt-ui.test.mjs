@@ -1014,6 +1014,24 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await twoFiles.evaluate(() => window.fixture.accepted.fileEvidence)).toEqual({
       revision: 2, files: [{ path: 'delivery.txt', digest: '2'.repeat(64) }, { path: 'report.txt', digest: '2'.repeat(64) }],
     });
+    const receipt = twoFileDelivery.getByRole('region', { name: '终验回执', exact: true });
+    const order = await twoFileDelivery.getByRole('region').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
+    expect(order.indexOf('终验回执')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('终验回执')).toBeLessThan(order.indexOf('核对本轮证据'));
+    expect(await twoFileDelivery.locator('.delivery-review-summary').getByText('交付结果', { exact: true }).count()).toBe(0);
+    expect(await receipt.getByText('确认时间', { exact: false }).count()).toBe(1);
+    await twoFileDelivery.getByRole('button', { name: '查看终验回执', exact: true }).press('Enter');
+    await expectFocusInView(twoFiles.locator('#workflow-delivery-acceptance-fixture-step'));
+    await receipt.getByText('终验时核对的文件指纹', { exact: true }).press('Enter');
+    const files = receipt.getByRole('listitem');
+    expect(await files.count()).toBe(2);
+    for (const [index, name] of ['delivery.txt', 'report.txt'].entries()) {
+      const file = files.nth(index);
+      expect(await file.locator('code').allTextContents()).toEqual([name, '2'.repeat(64)]);
+      expect(await file.locator('code').evaluateAll(([path, digest]) =>
+        digest.getBoundingClientRect().top >= path.getBoundingClientRect().bottom)).toBe(true);
+      expect(await file.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    }
     await twoFiles.close();
 
     const multiple = await openTodo('multiple', 760);
