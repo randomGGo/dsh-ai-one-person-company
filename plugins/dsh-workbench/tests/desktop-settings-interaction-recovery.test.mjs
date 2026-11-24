@@ -81,6 +81,9 @@ it('reads back uncertain scheduling writes and recovers local task snapshots by 
     await page.getByRole('alert').filter({ hasText: '暂未确认本次保存' }).waitFor();
     expect(await limit.inputValue()).toBe('2');
     expect(await saveButton.isDisabled()).toBe(true);
+    const recoveryButton = await recheck.boundingBox();
+    const input = await limit.boundingBox();
+    expect(Math.abs(recoveryButton.x - input.x)).toBeLessThan(4);
     await page.evaluate(() => { window.failNextWorkspaceRead = true; });
     await recheck.press('Enter');
     await page.getByText(/本次刷新失败/).waitFor();

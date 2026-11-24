@@ -30,6 +30,7 @@
 .workbench .desktop-settings .desktop-settings-schedule.workspace-page { min-height: 0; padding: 0 0 12px; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; overflow: visible; }
 .workbench .desktop-settings :is(.desktop-settings-schedule, .mobile-sharing-preview) .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 .workbench .desktop-settings .desktop-settings-schedule form > [role="status"]:empty { position: absolute; }
+.workbench .desktop-settings .desktop-settings-schedule-recovery { display: grid; justify-items: start; gap: 4px; }
 .workbench .desktop-settings .desktop-settings-panel :is(.release-center-heading, .release-notice, .release-diagnostic, .release-update) { border: 0; border-block-end: 1px solid var(--settings-rule); background: none; box-shadow: none; }
 .workbench .desktop-settings .archive-heading { flex-wrap: wrap; }
 .workbench .desktop-settings .archive-heading-actions { justify-content: flex-start; }
