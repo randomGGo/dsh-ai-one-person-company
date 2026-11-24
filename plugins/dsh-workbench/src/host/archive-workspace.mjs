@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { normalizeRelPath, LISTED_ONLY_TOP_DIRS, BLOCKED_TOP_DIRS } from '../../../../src/main/archive/guard.ts';
 import { openTrustedFile } from '../../../../src/main/archive/resource-access.ts';
-import { ACTIVE_PROJECT_NAME, LEGACY_ACTIVE_PROJECT_NAMES } from '../shared/default-organization.mjs';
+import { ACTIVE_PROJECT_NAME, BOUND_ARCHIVE_CARD_DESCRIPTION, DEFAULT_ARCHIVE_CARD_ID, LEGACY_ACTIVE_PROJECT_NAMES } from '../shared/default-organization.mjs';
 import { archiveDocumentLines, validArchiveLineRange } from '../shared/archive-passage.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 import { archiveStarterTemplates } from './archive-starter-templates.mjs';
@@ -338,7 +338,6 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
   };
   const ARCHIVE_AGENT_ID = 'dsh-workbench-default-org-v1-archive';
   const PROJECT_MANAGER_ID = 'dsh-workbench-default-org-v1-project-manager';
-  const DEFAULT_ARCHIVE_CARD_ID = 'dsh-workbench-default-card-v1-archive';
   const DEFAULT_WORKBENCH_CARD_ID = 'dsh-workbench-default-card-v1-workbench';
   const listEntries = async (root, relativePath = '', { requireDirectory = false } = {}) => {
     const rel = relativePath ? allowedRel(relativePath) : '';
@@ -777,7 +776,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
             }
           } catch (error) { if (error.code !== 'ENOENT') throw error; }
         }
-        definitions.push({ kind: 'archive', key: 'archive:default', agentId: ARCHIVE_AGENT_ID, title: '协作档案', projectName: null, description: '协作档案入口与分类索引。', defaultId: DEFAULT_ARCHIVE_CARD_ID, sources: archiveSections.map(({ relativePath, label }) => ({ relativePath, label })) });
+        definitions.push({ kind: 'archive', key: 'archive:default', agentId: ARCHIVE_AGENT_ID, title: '协作档案', projectName: null, description: BOUND_ARCHIVE_CARD_DESCRIPTION, defaultId: DEFAULT_ARCHIVE_CARD_ID, sources: archiveSections.map(({ relativePath, label }) => ({ relativePath, label })) });
         for (const section of archiveSections) definitions.push({ kind: 'archive', key: `archive:${section.relativePath}`, agentId: ARCHIVE_AGENT_ID, title: section.label, projectName: null, description: `${section.label}档案分类。`, sources: section.sources });
       }
       if (projectReady) {

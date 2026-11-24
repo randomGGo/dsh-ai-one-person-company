@@ -18,7 +18,7 @@ const GRAPH_MOTION_IDLE_MS = 12_000;
 const CARDS_PER_BATCH = 20;
 const CARD_BATCH_PAINT_MARGIN = 96;
 
-export function GraphCanvas({ groups, agents = groups.map((group) => group.agent).filter(Boolean), handoffs = [], selectedId, busy, visible = true, overviewRef, onSelectCard, onEditAgent, onOpenAgentCards, executionStatus, formatDate }) {
+export function GraphCanvas({ groups, agents = groups.map((group) => group.agent).filter(Boolean), handoffs = [], starterCardIds, selectedId, busy, visible = true, overviewRef, onSelectCard, onEditAgent, onOpenAgentCards, executionStatus, formatDate }) {
   const graphId = useId();
   const stageRef = useRef(null);
   const viewRef = useRef(null);
@@ -489,11 +489,12 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
             const metric = overviewMetric(card);
             const projectName = !group.agent ? (card.projectName ? `${card.projectName} · 待分配` : '待分配')
               : card.projectName !== card.title ? card.projectName : null;
+            const cardContext = starterCardIds?.has(card.id) ? ['预置卡片', projectName].filter(Boolean).join(' · ') : projectName;
             const status = handoff?.execution?.status ?? null;
             const state = status === 'starting' || status === 'running' ? 'active' : status === 'failed' || status === 'interrupted' ? 'warning' : 'idle';
             const contextId = `${graphId}-${encodeURIComponent(nodeId)}`;
             const context = [
-              projectName && `${contextId}-project`,
+              cardContext && `${contextId}-project`,
               metric?.value != null && `${contextId}-metric`,
               handoff && `${contextId}-status`,
             ].filter(Boolean).join(' ');
@@ -501,7 +502,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
               <NodeGlow size={cardSize} state={state} />
               <button type="button" className="graph-card-select" disabled={busy} aria-pressed={selectedId === card.id}
                 aria-label={card.title} aria-describedby={context || undefined} onClick={(event) => onSelectCard(card, event.currentTarget)}>
-                <GraphCardContent title={card.title} projectName={projectName} summary={card.description?.trim()}
+                <GraphCardContent title={card.title} projectName={cardContext} summary={card.description?.trim()}
                   metricValue={metric?.value} metricUnit={metric?.unit} metricName={metric?.name}
                   hasHandoff={Boolean(handoff)} taskStatus={handoff ? executionStatus(status, handoff) : null} state={state} contextId={contextId} />
               </button>

@@ -1,9 +1,31 @@
 import { handoffsForCard } from './actions.mjs';
 import { describeTodoActivity, taskDisplayStatus, TODO_STATUSES } from './workspace-navigation.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
+import { BOUND_ARCHIVE_CARD_DESCRIPTION, DEFAULT_ARCHIVE_CARD_ID, DEFAULT_CARDS } from '../shared/default-organization.mjs';
 
 const activeStatuses = new Set(['starting', 'running']);
 const interruptedStatuses = new Set(['interrupted']);
+
+export function isBoundArchiveSetupCard(card) {
+  if (card.id !== DEFAULT_ARCHIVE_CARD_ID || card.description !== BOUND_ARCHIVE_CARD_DESCRIPTION) return false;
+  const starter = DEFAULT_CARDS.find(item => item.id === card.id);
+  return !card.groupName && !card.metrics?.length && ['title', 'projectName', 'responsibleAgentId'].every(key => card[key] === starter[key]);
+}
+
+export function untouchedStarterCardIds(cards, handoffs, cardLinks = [], projectProgress = []) {
+  const referenced = new Set(handoffs.map(({ cardId }) => cardId));
+  for (const { cardId, relatedCardId } of cardLinks) {
+    referenced.add(cardId);
+    referenced.add(relatedCardId);
+  }
+  const projectsInUse = new Set(projectProgress.map(({ projectName }) => projectName));
+  return new Set(cards.filter(card => {
+    const starter = DEFAULT_CARDS.find(({ id }) => id === card.id);
+    return starter && !referenced.has(card.id) && !projectsInUse.has(card.projectName)
+      && !card.groupName && !card.metrics?.length && card.createdAt === card.updatedAt
+      && ['title', 'projectName', 'responsibleAgentId', 'description'].every(key => card[key] === starter[key]);
+  }).map(({ id }) => id));
+}
 
 export function groupCardsByLabel(cards) {
   const groups = new Map();

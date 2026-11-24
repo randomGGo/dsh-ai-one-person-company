@@ -11,7 +11,7 @@ export function suggestHandoffIntent(goal) {
   return detected.length === 1 ? ['记想法', '做调研', '安排执行'][detected[0]] : '待判断';
 }
 
-export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalChange, onIntentChange = () => {}, busy, canSubmit = true, deliveryPlanningAvailable = false, onCardChange, onSubmit, onDirectQuery, directQuestionAgentId = '', onDirectQuestionAgentChange = () => {}, onDirectQuestion, queryReceipt = null, onSaveUnassigned, onCreateCard, onOpenCard, onCancelDraft, temporaryAgentId = '', temporaryReason = '', onTemporaryChange = () => {}, compact = false, fixedCard = false, preview = false, persistentPreview = false, goalIntakeEnabled = persistentPreview }) {
+export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId, goal, onGoalChange, onIntentChange = () => {}, busy, canSubmit = true, deliveryPlanningAvailable = false, onCardChange, onSubmit, onDirectQuery, directQuestionAgentId = '', onDirectQuestionAgentChange = () => {}, onDirectQuestion, queryReceipt = null, onSaveUnassigned, onCreateCard, onOpenCard, onCancelDraft, temporaryAgentId = '', temporaryReason = '', onTemporaryChange = () => {}, compact = false, fixedCard = false, preview = false, persistentPreview = false, goalIntakeEnabled = persistentPreview }) {
   const [intentOverride, setIntentOverride] = useState(null);
   const [saveError, setSaveError] = useState('');
   const saveHintId = useId();
@@ -47,9 +47,9 @@ export function HandoffComposer({ cards, agents, selectedCardId, goal, onGoalCha
     <label>交办目标<textarea required disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
     {(goal.length > 0 || temporaryAgentId || temporaryReason) && <p className="note">交办草稿未提交，仅保留在当前工作台；刷新或退出会丢失。</p>}
     <div className="handoff-composer-controls">
-      {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{fixedCard && !compact && <button className="text-link" type="button" disabled={busy} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={busy || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
+      {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={busy} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={busy || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
         <option value="">选择已有卡片</option>
-        {cards.map((item) => <option key={item.id} value={item.id}>{item.title}{item.projectName ? ` · ${item.projectName}` : ''}</option>)}
+        {cards.map((item) => <option key={item.id} value={item.id}>{item.title}{item.projectName ? ` · ${item.projectName}` : ''}{starterCardIds?.has(item.id) && ' · 预置卡片'}</option>)}
       </select></label>}
       {card && <p className="handoff-composer-agent">卡片默认负责人：{responsibleAgent?.name ?? '尚未设置或不可用'}</p>}
       {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={busy} onClick={onCreateCard}>新建归属卡片</button>}

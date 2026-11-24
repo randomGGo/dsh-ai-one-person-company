@@ -1,5 +1,7 @@
 export const DEFAULT_CEO_AGENT_ID = 'dsh-workbench-default-org-v1-ceo';
 export const DEFAULT_ARCHIVE_AGENT_ID = 'dsh-workbench-default-org-v1-archive';
+export const DEFAULT_ARCHIVE_CARD_ID = 'dsh-workbench-default-card-v1-archive';
+export const BOUND_ARCHIVE_CARD_DESCRIPTION = '协作档案入口与分类索引。';
 export const DEFAULT_PROJECT_MANAGER_AGENT_ID = 'dsh-workbench-default-org-v1-project-manager';
 export const ACTIVE_PROJECT_NAME = 'AI一人公司';
 export const LEGACY_ACTIVE_PROJECT_NAME = 'AI工作台';
@@ -51,7 +53,7 @@ export const DEFAULT_AGENTS = [
 
 export const DEFAULT_CARDS = [
   {
-    id: 'dsh-workbench-default-card-v1-archive',
+    id: DEFAULT_ARCHIVE_CARD_ID,
     title: '协作档案',
     projectName: null,
     responsibleAgentId: 'dsh-workbench-default-org-v1-archive',

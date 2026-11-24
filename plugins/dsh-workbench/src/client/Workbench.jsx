@@ -12,7 +12,7 @@ import { buildCardInput, buildMetricInput, metricBaseline, completedResultForHan
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
 import { DEFAULT_POLL_INTERVAL_MS, PARKED_POLL_INTERVAL_MS, createAutoRefresh, getAutoRefreshInterval, mergeAutoRefresh } from './auto-refresh.mjs';
-import { groupCardsByAgent } from './overview.mjs';
+import { groupCardsByAgent, isBoundArchiveSetupCard, untouchedStarterCardIds } from './overview.mjs';
 import { GraphCanvas } from './GraphCanvas.jsx';
 import { overviewDesktopLayout } from './overview-desktop-layout.mjs';
 import { todoSplitLayout } from './todo-split-layout.mjs';
@@ -38,7 +38,7 @@ import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
 import { ContextGovernancePanel } from './ContextGovernancePanel.jsx';
 import { updateHandoffNativeTextAuthorization } from './task-continuation.mjs';
-import { ACTIVE_PROJECT_NAME, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
+import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
 import { teamWorkflowForGoal } from '../shared/team-workflows.mjs';
 import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
 import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
@@ -251,8 +251,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setWorkspaceBootAttempt((value) => value + 1);
   };
   const showOverview = !workspaceBootError && (!workspaceBootPending || workspace.workspaceRevision != null);
-  const firstWorkspace = showOverview && !overviewHandoffs.length
-    && workspace.cards.every(card => DEFAULT_CARDS.some(example => example.id === card.id && example.title === card.title));
+  const starterCardIds = useMemo(() => untouchedStarterCardIds(workspace.cards, overviewHandoffs, workspace.cardLinks, workspace.projectProgress),
+    [workspace.cards, overviewHandoffs, workspace.cardLinks, workspace.projectProgress]);
+  const firstWorkspace = showOverview && !overviewHandoffs.length && !workspace.unreadableHandoffs.length
+    && !workspace.unassignedTargets.length && !workspace.projectProgress.length
+    && workspace.cards.every(card => starterCardIds.has(card.id) || (workspace.archiveBindingId && isBoundArchiveSetupCard(card)));
   const [workspaceReadRetry, setWorkspaceReadRetry] = useState(0);
   const [workspaceReadError, setWorkspaceReadError] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -1084,15 +1087,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!selectedCard || !relatedCardId || cardLinksLoading) return;
     run(async () => {
       const link = await adapter.addCardLink({ cardId: selectedCard.id, relatedCardId });
-      setCardLinksState((old) => old.cardId === selectedCard.id ? { ...old, links: old.links.some((item) => item.cardId === link.cardId && item.relatedCardId === link.relatedCardId) ? old.links : [...old.links, link] } : old);
+      const append = links => links.some(item => item.cardId === link.cardId && item.relatedCardId === link.relatedCardId) ? links : [...links, link];
+      setCardLinksState((old) => old.cardId === selectedCard.id ? { ...old, links: append(old.links) } : old);
+      setWorkspace((old) => ({ ...old, cardLinks: append(old.cardLinks ?? []) }));
       setRelatedCardId('');
     }, '关联已添加');
   };
 
   const removeCardLink = (link) => run(async () => {
     const related = link.cardId === selectedCard.id ? link.relatedCardId : link.cardId;
-    const { removed } = await adapter.removeCardLink({ cardId: selectedCard.id, relatedCardId: related });
-    setCardLinksState((old) => old.cardId === selectedCard.id ? { ...old, links: old.links.filter((item) => !(item.cardId === link.cardId && item.relatedCardId === link.relatedCardId)) } : old);
+    await adapter.removeCardLink({ cardId: selectedCard.id, relatedCardId: related });
+    const exclude = links => links.filter(item => item.cardId !== link.cardId || item.relatedCardId !== link.relatedCardId);
+    setCardLinksState((old) => old.cardId === selectedCard.id ? { ...old, links: exclude(old.links) } : old);
+    setWorkspace((old) => ({ ...old, cardLinks: exclude(old.cardLinks ?? []) }));
   }, '关联已移除');
 
   const editMetric = (metric) => {
@@ -2626,7 +2633,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <div className="workbench-head-actions">
         {preview && !adapter.persistentPreview && <span className="command-preview-label" title="刷新后重置，不读取正式资料。">合成预览</span>}
         {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || workspaceBootPending || Boolean(workspaceBootError) || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
-        {activeTab === 'overview' && <button ref={overviewCreateButton} className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace && !workspace.cards.length ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
+        {activeTab === 'overview' && <button ref={overviewCreateButton} className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
         <WorkbenchBuildMeta pageVisible={pageVisible} />
         <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
       </div>
@@ -2641,8 +2648,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <details><summary>查看读取错误</summary><p>{workspaceBootError}</p></details>
     </div>}
     {activeTab === 'overview' && firstWorkspace && !editingCard && !selectedCard && <p className="notice workbench-first-use">
-      从{workspace.cards.length ? '「新建业务卡片」' : '「创建第一张业务卡片」'}记录要做的事，再交给 Agent。
-      {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>可选：绑定或新建协作档案</button>}
+      {starterCardIds.size > 0 && <>工作台已预置 {starterCardIds.size} 张卡片。{' '}</>}
+      创建自己的业务卡片后，可以从卡片发起交办。
+      {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>
+        {workspace.archiveBindingId ? '查看协作档案设置' : '可选：绑定或新建协作档案'}
+      </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
@@ -2679,6 +2689,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <div className="overview-view overview-command-canvas" hidden={overviewView !== 'graph'}><GraphCanvas
           visible={activeTab === 'overview' && overviewView === 'graph'}
           groups={overviewGroups}
+          starterCardIds={starterCardIds}
           agents={workspace.agents}
           handoffs={overviewHandoffs}
           selectedId={selectedId}
@@ -2706,7 +2717,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           formatDate={formatDate}
         /></div>
         {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
-          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard}
+          cards={workspace.cards} starterCardIds={starterCardIds} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard}
           executionStatus={overviewExecutionStatus} statusForTask={statusForTask}
           ownerId={overviewCardAgentId} onClearOwner={() => setOverviewCardAgentId(null)}
           onBackToGraph={overviewCardJourney && (() => {
@@ -2727,7 +2738,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           scope={overviewCardScope} onScopeChange={setOverviewCardScope}
         /></div>}
         {projectOverviewVisited && <div className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
-          cards={workspace.cards} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard} onViewHandoff={viewOverviewHandoff}
+          cards={workspace.cards} starterCardIds={starterCardIds} agents={workspace.agents} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard} onViewHandoff={viewOverviewHandoff}
           projectProgress={workspace.projectProgress} onSaveProjectProgress={saveProjectProgress} onProjectProgressDraftDirtyChange={setProjectProgressDraftDirty}
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
             ...old, [key]: { ...old[key], ...changes },
@@ -2813,7 +2824,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         primaryComposer={<>
         <details className="todo-handoff-fold todo-primary-composer" id="todo-primary-composer" hidden={!composerOpen} ref={composerRef} open={composerOpen} onToggle={(event) => setComposerOpen(event.currentTarget.open)}>
           <summary>交办表单</summary>
-          <HandoffComposer cards={workspace.cards} agents={workspace.agents} selectedCardId={composerCardId} fixedCard={composerFixedCard} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} deliveryPlanningAvailable={deliveryPlanningAvailable} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
+          <HandoffComposer cards={workspace.cards} starterCardIds={starterCardIds} agents={workspace.agents} selectedCardId={composerCardId} fixedCard={composerFixedCard} preview={preview} persistentPreview={adapter.persistentPreview === true} goalIntakeEnabled={canSaveUnassignedTarget} deliveryPlanningAvailable={deliveryPlanningAvailable} goal={goal} onGoalChange={setGoal} onIntentChange={setHandoffIntent} busy={todoBusy} canSubmit={!hasOtherDraft} onCardChange={changeComposerCard}
             directQuestionAgentId={directQuestionAgentId} onDirectQuestionAgentChange={setDirectQuestionAgentId}
             temporaryAgentId={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.agentId : ''}
             temporaryReason={temporaryAssignmentDraft.cardId === composerCardId ? temporaryAssignmentDraft.reason : ''}
@@ -2874,7 +2885,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         })}</ul></section>}
       </TodoPage>}
       {!needsFullWorkspace && (showTaskDetail || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef} aria-label={standaloneQuestion ? '问答详情' : '业务卡片详情'}>
-        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${selectedCard ? draft.title || '业务卡片' : '普通问题'}` : selectedCard ? '业务卡片详情' : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <div className="task-detail-navigation">
+        <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${selectedCard ? draft.title || '业务卡片' : '普通问题'}` : selectedCard ? `业务卡片详情${starterCardIds.has(selectedCard.id) ? ' · 预置卡片' : ''}` : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <div className="task-detail-navigation">
           {todoTaskHeading && returnLink && <button className="button" disabled={busy} type="button"
             aria-label={`返回上一个任务：${taskGoalPreview(returnLink.task.goal)}`}
             onClick={() => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink })}>返回上一个任务</button>}

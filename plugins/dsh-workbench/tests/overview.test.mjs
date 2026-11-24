@@ -1,9 +1,26 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupCardsByAgent, groupCardsByProject, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from '../src/client/overview.mjs';
+import { groupCardsByAgent, groupCardsByProject, indexOverviewHandoffsByCard, isBoundArchiveSetupCard, overviewMetric, overviewTaskTime, projectCycle, untouchedStarterCardIds } from '../src/client/overview.mjs';
 import { taskDisplayStatus } from '../src/client/workspace-navigation.mjs';
+import { BOUND_ARCHIVE_CARD_DESCRIPTION, DEFAULT_CARDS } from '../src/shared/default-organization.mjs';
 
 describe('Agent card overview', () => {
+  it('keeps starter labels on untouched defaults and removes them when the cards carry work', () => {
+    const [archive, project, placeholder] = DEFAULT_CARDS.map(card => ({ ...card, createdAt: 'first', updatedAt: 'first', metrics: [] }));
+    const cards = [archive, project, placeholder, { ...archive, id: 'new-card' }];
+    expect(untouchedStarterCardIds(cards, [])).toEqual(new Set([archive.id, project.id, placeholder.id]));
+    expect(untouchedStarterCardIds(cards, [{ cardId: archive.id }], [{ cardId: 'new-card', relatedCardId: placeholder.id }])).toEqual(new Set([project.id]));
+    expect(untouchedStarterCardIds(cards, [], [], [{ projectName: project.projectName }])).toEqual(new Set([archive.id, placeholder.id]));
+    expect(untouchedStarterCardIds([
+      { ...archive, description: '我的真实项目说明' },
+      { ...project, updatedAt: 'later' },
+      { ...placeholder, metrics: [{ id: 'configured-metric' }] },
+    ], [])).toEqual(new Set());
+    const bound = { ...archive, description: BOUND_ARCHIVE_CARD_DESCRIPTION, updatedAt: 'later' };
+    expect(isBoundArchiveSetupCard(bound)).toBe(true);
+    expect(isBoundArchiveSetupCard({ ...bound, title: '我的档案业务' })).toBe(false);
+    expect(isBoundArchiveSetupCard({ ...bound, responsibleAgentId: 'custom-owner' })).toBe(false);
+  });
   it('groups business cards by responsible Agent and leaves unassigned cards separate', () => {
     const agents = [{ id: 'a1', name: 'Agent A' }, { id: 'a2', name: 'Agent B' }];
     const cards = [

@@ -84,7 +84,7 @@ function OverviewSearch({ label, placeholder, query, onQueryChange, inputRef }) 
   </div>;
 }
 
-export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, executionStatus, statusForTask, query, onQueryChange, scope = '', onScopeChange, ownerId, onClearOwner, onBackToGraph }) {
+export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy, onSelectCard, executionStatus, statusForTask, query, onQueryChange, scope = '', onScopeChange, ownerId, onClearOwner, onBackToGraph }) {
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
   const heading = useRef(null);
   const searchInput = useRef(null);
@@ -107,7 +107,7 @@ export function OverviewCardList({ cards, agents, handoffs, busy, onSelectCard, 
     : ownerId ? '清除负责人筛选后可以查看全部卡片。'
     : activeScope ? '切换为「全部卡片」可查看其他卡片。' : '可使用页面上方的“新建业务卡片”添加卡片。';
   const grouped = matches.some((card) => card.groupName?.trim());
-  const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} />)}</div>;
+  const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} />)}</div>;
   return <section className="graph-overview overview-card-list">
     {onBackToGraph && <div className="overview-card-origin">
       <button className="button" type="button" onClick={onBackToGraph}><span aria-hidden="true">←</span>返回关系画布</button>
@@ -161,7 +161,7 @@ function useLocalToday() {
   return today;
 }
 
-export function ProjectOverview({ cards, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask, formatDate, query, onQueryChange }) {
+export function ProjectOverview({ cards, starterCardIds, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask, formatDate, query, onQueryChange }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
   const searchInput = useRef(null);
   const projectEditorFirst = useRef(null);
@@ -255,7 +255,7 @@ export function ProjectOverview({ cards, agents, handoffs, projectProgress = [],
       {project.name !== null && <ProjectCycleView project={project} today={today} progress={progressByName.get(project.name)}
         view={cycleViews[project.key]} onViewChange={changes => onCycleViewChange(project.key, changes)}
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
-      <div className="business-card-grid">{project.cards.map(({ card, agentState }) => <BusinessCard key={card.id} card={card} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} agentState={agentState} inProject />)}</div>
+      <div className="business-card-grid">{project.cards.map(({ card, agentState }) => <BusinessCard key={card.id} card={card} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} executionStatus={executionStatus} statusForTask={statusForTask} agentState={agentState} inProject />)}</div>
     </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
   </section>;
 }
@@ -1937,7 +1937,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   </section>;
 }
 
-function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, statusForTask = taskDisplayStatus, agentState, inProject = false }) {
+function BusinessCard({ card, starter, agents, handoff, busy, onSelect, executionStatus, statusForTask = taskDisplayStatus, agentState, inProject = false }) {
   const contextId = useId();
   const agent = agents.find((item) => item.id === card.responsibleAgentId);
   const summary = card.description?.trim();
@@ -1954,7 +1954,7 @@ function BusinessCard({ card, agents, handoff, busy, onSelect, executionStatus, 
     <button className="workspace-card-main" type="button" disabled={busy} aria-label={card.title} aria-describedby={context}
       onClick={(event) => onSelect(card, event.currentTarget)}>
       <span className="workspace-card-title">{card.title}</span>
-      <span id={`${contextId}-owner`} className="workspace-card-project">{!inProject && `${card.projectName || '未归属项目'} · `}{agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? (card.responsibleAgentId ? '负责 Agent 不存在' : '待分配 Agent')}</span>
+      <span id={`${contextId}-owner`} className="workspace-card-project">{starter && '预置卡片 · '}{!inProject && `${card.projectName || '未归属项目'} · `}{agentState === 'disabled' ? `${agent?.name}（已停用）` : agent?.name ?? (card.responsibleAgentId ? '负责 Agent 不存在' : '待分配 Agent')}</span>
       {metric?.value != null && <span id={`${contextId}-metric`} className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
       {handoff && <span id={`${contextId}-status`} className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(handoff.execution?.status, handoff)}</span>}
       {summary && <span className="workspace-card-summary">{summary}</span>}
