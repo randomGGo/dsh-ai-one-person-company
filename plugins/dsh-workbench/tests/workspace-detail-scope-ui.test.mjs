@@ -273,7 +273,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       import { Workbench } from './Workbench.jsx';
       const agent = { id: 'agent', name: '合成执行者', status: 'enabled', projectName: null };
       const cards = ['A', 'B', 'C', 'D'].map(id => ({ id, title: '合成卡片 ' + id, projectName: id === 'D' ? '长历史合成项目' : '合成项目',
-        responsibleAgentId: agent.id, metrics: [] }));
+        responsibleAgentId: agent.id, metrics: id === 'A' ? [{ id: 'metric-a', name: '合成播放量', value: '12', unit: '次', period: '合成期间', source: 'manual', sourceLabel: 'fixture', updatedAt: '2026-11-20T00:00:00Z' }] : [] }));
       const task = (id, goal, card, status = 'completed', offset = 0) => {
         const description = '冻结说明 ' + id + (id === 'a-one' ? ' ' + 'LongSyntheticFileWithoutSpaces'.repeat(4) : '');
         const sessionId = 'session-' + id, requestId = 'execution-' + id;
@@ -295,6 +295,15 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
           ...task('history-' + index, '长列表历史 ' + index, cards[3]),
           createdAt: new Date(Date.UTC(2026, 10, 20, 0, 0, index)).toISOString(),
         }))];
+      const fullHistoryEntry = (id, summary) => {
+        const item = handoffs.find(task => task.id === id);
+        return { handoff: { ...item, execution: { ...item.execution, result: { summary } }, agentSessionUsage: { employeeId: item.agentId, taskId: item.id,
+          sessionId: item.execution.sessionId, requestId: item.execution.requestId, status: item.execution.status,
+          sessionStatus: 'created', modelSelection: { source: 'dsh-default' } } }, reviewRequests: id === 'a-two' ? [reviewDetail] : [],
+          executionPermissionRequests: id === 'a-two' ? [permissionDetail] : [], nativeTextAuthorization: id === 'a-two' ? grantDetail : null };
+      };
+      window.resolveHistoryEntry = (index, summary) => window.pendingHistoryEntryReads[index](fullHistoryEntry('a-two', summary));
+      window.resolveMetricHistory = (index, items) => window.pendingMetricHistoryReads[index](items);
       const overviewHandoffs = handoffs.map(({ id, goal, cardId, agentId, createdAt, snapshot, execution }) => ({
         id, goal, cardId, agentId, createdAt, execution,
         snapshot: { card: snapshot.card && { title: snapshot.card.title, projectName: snapshot.card.projectName }, agent: { name: agent.name },
@@ -322,6 +331,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       window.workspaceBindingReads = [];
       window.sessionRefreshes = [];
       window.historyEntryReads = [];
+      window.pendingHistoryEntryReads = [];
+      window.pendingMetricHistoryReads = [];
       const usageFor = ({ agentId, id, execution }) => ({ employeeId: agentId, taskId: id,
         sessionId: execution.sessionId, requestId: execution.requestId, status: execution.status,
         sessionStatus: 'created', modelSelection: { source: 'dsh-default' } });
@@ -367,9 +378,20 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
         },
         getTaskHistoryEntry: async (id) => {
           window.historyEntryReads.push(id);
+          if (id === 'a-two' && window.hangNextHistoryEntry) {
+            window.hangNextHistoryEntry = false;
+            return await new Promise(resolve => window.pendingHistoryEntryReads.push(resolve));
+          }
           const item = handoffs.find(task => task.id === id);
           return { handoff: { ...item, agentSessionUsage: usageFor(item) }, reviewRequests: id === 'a-two' ? [reviewDetail] : [],
             executionPermissionRequests: id === 'a-two' ? [permissionDetail] : [], nativeTextAuthorization: id === 'a-two' ? grantDetail : null };
+        },
+        listMetricHistory: async (cardId, metricId) => {
+          if (cardId === 'A' && metricId === 'metric-a' && window.hangNextMetricHistory) {
+            window.hangNextMetricHistory = false;
+            return await new Promise(resolve => window.pendingMetricHistoryReads.push(resolve));
+          }
+          return [{ id: 'metric-history-a', name: '合成播放量', value: '11', unit: '次', period: '旧合成期间', source: 'manual', sourceLabel: '旧 fixture', updatedAt: '2026-11-19T00:00:00Z', capturedAt: '2026-11-19T00:00:00Z' }];
         },
         async getNativeTextAuthorization() { throw new Error('fixture separates the task entry from the optional authorization refresh'); },
         refreshHandoff: async (id) => {
@@ -395,13 +417,15 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(6000);
+    await page.clock.install();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => route.abort());
     await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
     await page.addScriptTag({ content: bundle });
     await page.getByLabel('1 项待处理').waitFor();
-    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+    const navigation = page.getByRole('navigation', { name: '工作台主导航' });
+    await navigation.getByRole('button', { name: /待办/ }).click();
     await page.getByRole('button', { name: '新建交办', exact: true }).click();
     const composer = page.locator('#todo-primary-composer');
     await composer.waitFor();
@@ -491,7 +515,47 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await page.evaluate(() => window.localInfoReads)).toEqual(['a-one']);
     await localText.locator(':scope > summary').press('Enter');
     const otherRow = rows.filter({ has: page.getByText('卡片 A 同卡历史…', { exact: true }) });
-    await otherRow.locator(':scope > summary').press('Enter');
+    if (bodyScope) {
+      await page.evaluate(() => { window.hangNextHistoryEntry = true; });
+      await otherRow.locator(':scope > summary').press('Enter');
+      await otherRow.getByRole('status').waitFor();
+      await page.waitForFunction(() => window.pendingHistoryEntryReads.length === 1);
+      expect(await navigation.getByRole('button', { name: 'Agent 设置' }).isEnabled()).toBe(true);
+      await page.clock.runFor(15_001);
+      await expect.poll(() => otherRow.getByRole('alert').innerText()).toContain('超过 15 秒');
+      await page.evaluate(() => { window.hangNextHistoryEntry = true; });
+      await otherRow.getByRole('button', { name: '重试读取任务详情' }).press('Enter');
+      await page.waitForFunction(() => window.pendingHistoryEntryReads.length === 2);
+      await page.evaluate(() => window.resolveHistoryEntry(1, '重试读取到的正确成果'));
+      const correctResult = otherRow.getByText('执行结果：重试读取到的正确成果', { exact: true });
+      await correctResult.waitFor();
+      expect(await otherRow.locator(':scope > summary').evaluate(element => element === document.activeElement)).toBe(true);
+      await page.evaluate(() => window.resolveHistoryEntry(0, '迟到旧响应，不应覆盖'));
+      expect(await correctResult.count()).toBe(1);
+
+      await page.locator('.task-card-context > summary').press('Enter');
+      const metricRecord = page.locator('.metric-history-block').filter({ hasText: '合成播放量' }).locator('.metric-record-details');
+      await metricRecord.locator('summary').press('Enter');
+      await page.evaluate(() => { window.hangNextMetricHistory = true; });
+      await metricRecord.getByRole('button', { name: '查看历史' }).press('Enter');
+      await metricRecord.getByRole('status').waitFor();
+      await page.waitForFunction(() => window.pendingMetricHistoryReads.length === 1);
+      await page.clock.runFor(15_001);
+      await expect.poll(() => metricRecord.getByRole('alert').innerText()).toContain('超过 15 秒');
+      await page.evaluate(() => { window.hangNextMetricHistory = true; });
+      await metricRecord.getByRole('button', { name: '重试读取指标历史' }).press('Enter');
+      expect(await metricRecord.getByRole('button', { name: '收起历史' }).evaluate(element => element === document.activeElement)).toBe(true);
+      await page.waitForFunction(() => window.pendingMetricHistoryReads.length === 2);
+      const metricVersion = { name: '合成播放量', unit: '次', period: '合成期间', source: 'manual', sourceLabel: '合成来源',
+        updatedAt: '2026-11-20T00:00:00Z', capturedAt: '2026-11-20T00:00:00Z' };
+      await page.evaluate(item => window.resolveMetricHistory(1, [item]), { ...metricVersion, id: 'metric-current', value: 12 });
+      const correctMetric = metricRecord.getByText('合成播放量：12 次', { exact: true });
+      await correctMetric.waitFor();
+      await page.evaluate(item => window.resolveMetricHistory(0, [item]), { ...metricVersion, id: 'metric-late', value: 1 });
+      expect(await correctMetric.count()).toBe(1);
+    } else {
+      await otherRow.locator(':scope > summary').press('Enter');
+    }
     await otherRow.getByText('冻结说明 a-two').waitFor();
     const fullGoal = otherRow.locator('.task-goal-details > p');
     expect(await fullGoal.isVisible()).toBe(false);
@@ -510,7 +574,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await otherRow.getByText('fixture.example.org', { exact: true }).waitFor();
     await otherRow.locator('details.native-text-authorization-panel > summary').click();
     await otherRow.getByText('fixture-native/history-model', { exact: true }).waitFor();
-    if (bodyScope) expect(await page.evaluate(() => window.historyEntryReads)).toEqual(['a-two']);
+    if (bodyScope) expect(await page.evaluate(() => window.historyEntryReads)).toEqual(['a-two', 'a-two']);
     expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(2);
     await otherRow.locator(':scope > summary').press('Enter');
     expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(2);
@@ -538,7 +602,6 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await conflict.getByRole('button', { name: '打开相关任务' }).click();
     await history.getByText('冻结说明 b-one').waitFor();
     expect(await history.getByText('卡片 A 同卡历史').count()).toBe(0);
-    const navigation = page.getByRole('navigation', { name: '工作台主导航' });
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
     const active = rows.filter({ has: page.getByText('卡片 B 活动任务', { exact: true }) });
     await active.locator(':scope > summary').press('Enter');
@@ -613,7 +676,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(calls.detail).toContainEqual([null, null]);
     expect(calls.full).toBe(0);
     expect(calls.byId).toEqual([]);
-    expect(await page.evaluate(() => window.historyEntryReads)).toEqual(bodyScope ? ['a-two', 'b-active'] : []);
+    expect(await page.evaluate(() => window.historyEntryReads)).toEqual(bodyScope ? ['a-two', 'a-two', 'b-active'] : []);
     await navigation.getByRole('button', { name: 'Agent 设置' }).click();
     await page.getByRole('heading', { name: 'Agent 设置', exact: true }).waitFor();
     await navigation.getByRole('button', { name: '工作台设置' }).click();

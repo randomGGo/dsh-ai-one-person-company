@@ -381,6 +381,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [reviewDraftHandoffIds, setReviewDraftHandoffIds] = useState(() => new Set());
   const [executionPermissionDraftHandoffIds, setExecutionPermissionDraftHandoffIds] = useState(() => new Set());
   const [openedHandoffDetailIds, setOpenedHandoffDetailIds] = useState(() => new Set());
+  const [historyEntryReads, setHistoryEntryReads] = useState(() => new Map());
+  const historyEntryRequests = useRef(new Map());
+  const historyMergeEpoch = useRef(0);
   const [handoffHistoryPage, setHandoffHistoryPage] = useState(null);
   const [focusedHistoryId, setFocusedHistoryId] = useState(null);
   const [handoffFocusRequest, setHandoffFocusRequest] = useState(null);
@@ -485,6 +488,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   useOverviewForTabRef.current = useOverviewForTab;
   const detailCardIdRef = useRef(detailCardId);
   detailCardIdRef.current = detailCardId;
+  const historyScope = useMemo(() => ({ adapter, detailCardId }), [adapter, detailCardId]);
+  const historyScopeRef = useRef(historyScope);
+  historyScopeRef.current = historyScope;
+  useEffect(() => {
+    setHistoryEntryReads((old) => old.size ? new Map() : old);
+    const requests = historyEntryRequests.current;
+    return () => {
+      for (const controller of requests.values()) controller.abort();
+      requests.clear();
+    };
+  }, [historyScope]);
   const [teamProposalRequest, setTeamProposalRequest] = useState(null);
   useEffect(() => {
     if (activeTab === 'agentSettings' && teamProposalRequest) setTeamProposalRequest(null);
@@ -762,7 +776,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           ? adapter.getWorkspaceRefresh(revision) : adapter.getWorkspace();
       },
       isPaused: () => busyRef.current || !pageIsVisible(),
-      getWriteEpoch: () => writeEpochRef.current,
+      // A poll started before a history entry was loaded has an older set of task bodies.
+      getWriteEpoch: () => writeEpochRef.current + historyMergeEpoch.current,
       onSync: (next) => {
         const canApply = (current) => {
           if (adapter.scopedOrganizationCatalog === true && includeCatalogRef.current && next?.unchanged !== true
@@ -1342,16 +1357,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setMessage('最新记录已明确设为本次编辑基线；当前草稿仍未保存，请确认后手动保存。');
   };
 
-  const toggleMetricHistory = (metric) => {
-    const key = selectedCard.id + ':' + metric.id;
-    if (metricHistory.key === key && metricHistory.open) { setMetricHistory((old) => ({ ...old, open: false })); return; }
-    const requestState = { key, open: true, status: 'loading', items: [] };
+  const readMetricHistory = (metric) => {
+    const cardId = selectedCard.id;
+    const key = cardId + ':' + metric.id;
+    const requestState = { adapter, key, open: true, status: 'loading', items: [] };
     setMetricHistory(requestState);
-    adapter.listMetricHistory(selectedCard.id, metric.id).then((items) => {
+    readWithDeadline(() => adapter.listMetricHistory(cardId, metric.id)).then((items) => {
       if (!Array.isArray(items)) throw new Error('invalid-metric-history');
       setMetricHistory((old) => old === requestState ? { ...old, status: 'loaded', items } : old);
     }).catch((reason) => {
-      setMetricHistory((old) => old === requestState ? { ...old, status: 'failed', error: messageOf(reason) } : old);
+      const error = reason?.name === 'TimeoutError' ? '指标历史读取超过 15 秒。可以重试。' : '暂时无法读取这项指标的历史。可以重试。';
+      setMetricHistory((old) => old === requestState ? { ...old, status: 'failed', error } : old);
     });
   };
 
@@ -1926,7 +1942,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         ? { detailHandoffIds: [...new Set([...old.detailHandoffIds, handoff.id])] } : {}) }));
     return opened;
   };
-  const openHistoryBody = (item) => {
+  const openHistoryBody = async (item) => {
     setOpenedHandoffDetailIds(old => old.has(item.id) ? old : new Set(old).add(item.id));
     if (item.execution?.status === 'pending' && item.snapshot?.purpose !== 'query') {
       setManagedSessionChoices((old) => {
@@ -1935,10 +1951,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         return { ...old, [item.id]: { ...previous, refreshOnOpen: false, refreshVersion: previous.refreshVersion + 1 } };
       });
     }
-    if (!Array.isArray(workspace.detailHandoffIds) || typeof item.requestId === 'string') return;
-    void run(async () => {
+    const requests = historyEntryRequests.current;
+    if (!Array.isArray(workspace.detailHandoffIds) || typeof item.requestId === 'string'
+      || busyRef.current || requests.has(item.id)) return;
+    const controller = new AbortController();
+    requests.set(item.id, controller);
+    const writeEpoch = writeEpochRef.current;
+    const revision = workspace.workspaceRevision;
+    setHistoryEntryReads((old) => new Map(old).set(item.id, { status: 'loading' }));
+    try {
       const readEntry = workspace.taskHistoryEntryCapability === true && typeof adapter.getTaskHistoryEntry === 'function';
-      const entry = readEntry ? await adapter.getTaskHistoryEntry(item.id) : { handoff: await adapter.getHandoff(item.id) };
+      const entry = await readWithDeadline(async () => readEntry ? adapter.getTaskHistoryEntry(item.id)
+        : { handoff: await adapter.getHandoff(item.id) }, controller);
+      if (requests.get(item.id) !== controller || historyScopeRef.current !== historyScope) return;
       const { handoff: full, reviewRequests, executionPermissionRequests, nativeTextAuthorization } = entry ?? {};
       if (full?.id !== item.id || full.cardId !== item.cardId || full.agentId !== item.agentId
         || typeof full.requestId !== 'string' || !full.snapshot?.agent || !full.execution
@@ -1947,8 +1972,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         || (readEntry && nativeTextAuthorization !== null && nativeTextAuthorization?.handoffId !== full.id)) {
         throw new Error('当前任务详情不可用。');
       }
+      if (writeEpochRef.current !== writeEpoch || workspaceRef.current.workspaceRevision !== revision) {
+        throw new Error('task-history-scope-changed');
+      }
+      const row = handoffRefs.current.get(item.id);
+      const trigger = row?.querySelector('button[data-history-entry-read]');
+      if (trigger && trigger.ownerDocument.activeElement === trigger) revealTaskControl(row.querySelector(':scope > summary'), detailRef.current, 'nearest');
+      historyMergeEpoch.current += 1;
       setWorkspace(old => {
-        if (old.detailCardId !== item.cardId) return old;
+        if (historyScopeRef.current !== historyScope || writeEpochRef.current !== writeEpoch
+          || old.detailCardId !== item.cardId || old.workspaceRevision !== revision
+          || old.handoffs.some(task => task.id === item.id && typeof task.requestId === 'string')) return old;
         const next = { ...old, handoffs: mergeHandoff(old.handoffs, full) };
         if (readEntry) {
           next.reviewRequests = mergeTaskHistoryRecords(old.reviewRequests, reviewRequests, full.id);
@@ -1958,7 +1992,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         }
         return next;
       });
-    });
+      setHistoryEntryReads((old) => {
+        const next = new Map(old);
+        next.delete(item.id);
+        return next;
+      });
+    } catch (reason) {
+      if (requests.get(item.id) !== controller) return;
+      const error = reason?.name === 'TimeoutError' ? '任务详情读取超过 15 秒。可以重试。'
+        : reason?.message === 'task-history-scope-changed' ? '工作台数据已更新。请重新读取这条任务。'
+          : '暂时无法读取这条任务的详情。可以重试。';
+      setHistoryEntryReads((old) => new Map(old).set(item.id, { status: 'failed', error }));
+    } finally {
+      if (requests.get(item.id) === controller) requests.delete(item.id);
+    }
   };
   const finishDeliveryFocus = useCallback((handoffId, target) => setDeliveryFocusByTask(old => {
     const entry = old[handoffId];
@@ -2824,13 +2871,27 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const renderCardMetric = (metric) => {
     const historyKey = selectedCard.id + ":" + metric.id;
-    const historyOpen = metricHistory.key === historyKey && metricHistory.open;
+    const historyOpen = metricHistory.adapter === adapter && metricHistory.key === historyKey && metricHistory.open;
     return <div key={metric.id} className="metric-history-block">
       <div className="metric-row metric-readonly"><span><b>{metric.name}</b></span><strong>{metric.value == null ? "暂无数据" : metric.value + (metric.unit ? " " + metric.unit : "")}</strong>
         <details className="metric-record-details"><summary>记录与历史</summary>
           <small>{metric.period || "未标统计期间"} · {metric.source === "agent" ? "Agent 回写" : "手动记录"} · {metric.sourceLabel || "来源未说明"}</small>
-          <small>记录更新 {formatDate(metric.updatedAt)}</small><button className="button" type="button" onClick={() => toggleMetricHistory(metric)}>{historyOpen ? "收起历史" : "查看历史"}</button>
-          {historyOpen && <div className="metric-history" aria-label={metric.name + "历史记录"}>{metricHistory.status === "loading" ? <p className="empty">正在读取历史…</p> : metricHistory.status === "failed" ? <p className="empty">历史读取失败：{metricHistory.error || "请重试"}</p> : metricHistory.items.length === 0 ? <p className="empty">暂无更早版本记录。</p> : metricHistory.items.map((item) => <div key={item.id} className="metric-history-row"><span>{item.name}：{item.value == null ? "暂无数据" : item.value + (item.unit ? " " + item.unit : "")}</span><small>{item.period || "未标统计期间"} · {item.source === "agent" ? "Agent 回写" : "手动记录"} · {item.sourceLabel || "来源未说明"}</small><small>原记录更新时间 {formatDate(item.updatedAt)} · 留存于 {formatDate(item.capturedAt)}</small></div>)}</div>}
+          <small>记录更新 {formatDate(metric.updatedAt)}</small>
+          <button className="button" type="button" data-metric-history-toggle aria-expanded={historyOpen} onClick={() => {
+            if (historyOpen) setMetricHistory((old) => ({ ...old, open: false }));
+            else readMetricHistory(metric);
+          }}>{historyOpen ? '收起历史' : '查看历史'}</button>
+          {historyOpen && <div className="metric-history" aria-label={metric.name + '历史记录'}>
+            {metricHistory.status === 'loading' ? <p className="empty" role="status">正在读取历史…</p>
+              : metricHistory.status === 'failed' ? <div className="history-read-feedback">
+                <p className="notice notice-error" role="alert">{metricHistory.error}</p>
+                <button className="button" type="button" onClick={(event) => {
+                  revealTaskControl(event.currentTarget.closest('details')?.querySelector('[data-metric-history-toggle]'), detailRef.current, 'nearest');
+                  readMetricHistory(metric);
+                }}>重试读取指标历史</button>
+              </div> : metricHistory.items.length === 0 ? <p className="empty">暂无更早版本记录。</p>
+                : metricHistory.items.map((item) => <div key={item.id} className="metric-history-row"><span>{item.name}：{item.value == null ? '暂无数据' : item.value + (item.unit ? ' ' + item.unit : '')}</span><small>{item.period || '未标统计期间'} · {item.source === 'agent' ? 'Agent 回写' : '手动记录'} · {item.sourceLabel || '来源未说明'}</small><small>原记录更新时间 {formatDate(item.updatedAt)} · 留存于 {formatDate(item.capturedAt)}</small></div>)}
+          </div>}
         </details>
       </div>
     </div>;
@@ -3447,6 +3508,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const hasFirstActions = Boolean(todoTaskHeading && selectedTask?.id === item.id);
             const showHistoryHeading = otherHistoryCount > 0 && index === (currentTaskHistory[0]?.id === selectedHandoffId ? 1 : 0);
             const goalPreview = taskGoalPreview(item.goal);
+            const historyRead = historyEntryReads.get(item.id);
             return <React.Fragment key={item.id}>
             {showHistoryHeading && <div className="task-history-header">
               <h3 ref={taskHistoryHeadingRef} tabIndex={-1}>{historyLabel}</h3>
@@ -3455,12 +3517,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             <details className={`handoff-row${hasFirstActions ? ' current-task-record' : ' task-history-record'}`}
             onFocus={() => setFocusedHistoryId(item.id)}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryId(old => old === item.id ? null : old); }}
-            onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) openHistoryBody(item); }}
+            onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) void openHistoryBody(item); }}
             ref={(node) => { if (node) handoffRefs.current.set(item.id, node); else handoffRefs.current.delete(item.id); }}>
             {hasFirstActions ? <summary>任务记录与设置</summary>
               : <summary><b>{goalPreview}</b><span>{[item.snapshot?.agent?.name, formatDate(item.createdAt)].filter(Boolean).join(' · ')}</span><span className="status-pill">{taskStatus}</span></summary>}
             {openedHandoffDetailIds.has(item.id) && (Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string'
-              ? <button className="button" type="button" disabled={busy} onClick={() => openHistoryBody(item)}>{busy ? '正在读取详情…' : '读取任务详情'}</button>
+              ? <div className="history-read-feedback">
+                {historyRead?.status === 'loading' && <p className="empty" role="status">正在读取任务详情…</p>}
+                {historyRead?.status === 'failed' && <p className="notice notice-error" role="alert">{historyRead.error}</p>}
+                <button className="button" type="button" data-history-entry-read disabled={busy}
+                  aria-disabled={historyRead?.status === 'loading' || undefined} onClick={() => { void openHistoryBody(item); }}>
+                  {historyRead?.status === 'failed' ? '重试读取任务详情' : '读取任务详情'}
+                </button>
+              </div>
               : (() => {
               const nativeAuthorization = (workspace.nativeTextAuthorizations ?? []).find((grant) => grant.handoffId === item.id);
               const nativeStatus = nativeTextAuthorizationStatus(nativeAuthorization);

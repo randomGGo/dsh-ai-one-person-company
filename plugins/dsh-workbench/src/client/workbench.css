@@ -52,6 +52,9 @@
 .workbench .handoff-list { display: grid; gap: 7px; margin-top: 14px; }
 .workbench .handoff-row { display: block; padding: 10px; border: 1px solid #293943; border-radius: 7px; background: #111b22; }
 .workbench .handoff-row > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; cursor: pointer; }
+.workbench .history-read-feedback { display: grid; gap: 8px; justify-items: start; }
+.workbench .handoff-row > .history-read-feedback { margin-top: 8px; }
+.workbench .history-read-feedback > p { margin: 0; }
 .workbench .handoff-snapshot { margin-top: 12px; padding: 12px 4px 2px; border-top: 1px solid #293943; color: #acbdc9; font-size: 11px; line-height: 1.5; }
 .workbench .handoff-snapshot p { margin: 4px 0; white-space: pre-wrap; }
 .workbench .handoff-snapshot small { display: block; margin-top: 9px; color: #8195a5; }
