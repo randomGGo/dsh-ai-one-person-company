@@ -68,7 +68,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await page.goto(fixtureUrl);
     await page.addStyleTag({ content: styles });
     await page.addScriptTag({ content: bundle });
-    const support = page.locator('.overview-command-support');
+    const support = page.getByRole('region', { name: 'CEO 工作区' });
     const summaries = support.locator(':scope > details > summary');
     await summaries.last().waitFor();
     const geometry = await summaries.evaluateAll(items => items.map(item => {
@@ -78,15 +78,19 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(geometry.length).toBe(3);
     expect(new Set(geometry.map(({ y, height, titleY }) => JSON.stringify([y, height, titleY]))).size, JSON.stringify(geometry)).toBe(1);
     expect(geometry[0].height).toBeLessThanOrEqual(72);
-    for (const width of [1040, 780]) {
+    const canvas = await page.locator('.overview-command-canvas').boundingBox();
+    expect((await support.boundingBox()).x).toBeCloseTo(canvas.x, 0);
+    for (const [width, rows] of [[1040, 1], [780, 3]]) {
       await page.setViewportSize({ width, height: 1080 });
       expect(await support.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      expect(await summaries.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().y)).size)).toBe(rows);
     }
     await page.setViewportSize({ width: 2560, height: 1080 });
     await support.locator('.ceo-goal-intake > summary').press('Enter');
     await support.locator('.daily-report > summary').press('Enter');
     await support.locator('.ceo-controlled-overview > summary').press('Enter');
     const report = support.getByRole('region', { name: 'CEO 日报内容' });
+    expect((await support.locator('.daily-report').boundingBox()).width).toBeCloseTo((await support.boundingBox()).width, 0);
     const empty = report.getByText('该日期暂无任务记录', { exact: true }).locator('..');
     await empty.waitFor();
     expect(await report.getByRole('combobox', { name: '日报日期' }).isDisabled()).toBe(true);

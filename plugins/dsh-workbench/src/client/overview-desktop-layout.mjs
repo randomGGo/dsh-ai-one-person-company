@@ -93,19 +93,25 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-deck .overview-card-heading h2 { font-size: 16px; color: var(--overview-copy); }
 .workbench .overview-command-deck .overview-card-search input { min-height: 34px; width: min(330px, 42vw); }
 .workbench .overview-command-support {
-  display: flex;
-  align-items: stretch;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--wb-space-group, 8px);
   padding-block-start: 4px;
   min-inline-size: 0;
   inline-size: 100%;
   max-inline-size: 76rem;
-  justify-self: center;
+  justify-self: start;
 }
-.workbench .overview-command-support > details {
+@container workbench-pane (min-width: 681px) {
+  .workbench .overview-command-support:not(:has(> details[open])):has(> details:nth-child(2)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workbench .overview-command-support:not(:has(> details[open])):has(> details:nth-child(3)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.workbench .overview-command-support > details.wb-ui-surface {
   display: block;
-  flex: 1 1 min(220px, 100%);
   min-inline-size: 0;
   margin: 0;
   padding: 0;
@@ -118,7 +124,7 @@ export const overviewDesktopLayout = `
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  min-height: 62px;
+  min-block-size: 64px;
   box-sizing: border-box;
   padding: 10px 12px;
   border-radius: inherit;
@@ -126,12 +132,22 @@ export const overviewDesktopLayout = `
   cursor: pointer;
 }
 .workbench .overview-command-support > details:not([open]) > summary { height: 100%; }
-.workbench .overview-command-support .overview-support-copy { display: grid; gap: 2px; align-self: start; min-inline-size: 0; }
+.workbench .overview-command-support .overview-support-copy { display: grid; gap: 2px; align-self: start; min-inline-size: 0; overflow-wrap: anywhere; }
 .workbench .overview-command-support .overview-support-copy b { font-size: 14px; line-height: 1.35; }
 .workbench .overview-command-support .overview-support-copy small { color: var(--overview-muted); font-size: 12px; line-height: 1.4; }
-.workbench .overview-command-support > details > summary::after { content: '⌄'; opacity: .75; }
-.workbench .overview-command-support > details[open] > summary::after { content: '⌃'; }
-.workbench .overview-command-support > details[open] { flex-basis: 100%; }
+.workbench .overview-command-support > details > summary::after {
+  content: '';
+  inline-size: 7px;
+  block-size: 7px;
+  margin-inline: 4px;
+  border: solid var(--overview-muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.workbench .overview-command-support > details[open] > summary::after { transform: rotate(225deg); }
+.workbench .overview-command-support > details[open] > summary { border-end-start-radius: 0; border-end-end-radius: 0; }
+.workbench .overview-command-support > details.wb-ui-surface:has(> summary:hover),
+.workbench .overview-command-support > details.wb-ui-surface[open] { border-color: var(--wb-command-line, #3d4954); }
 .workbench .overview-command-support .overview-intake-body { display: grid; gap: 8px; padding: 12px 16px 14px; }
 .workbench .overview-command-support .overview-intake-body form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .workbench .overview-command-support .overview-intake-body label { grid-column: 1 / -1; }

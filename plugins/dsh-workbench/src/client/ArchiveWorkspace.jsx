@@ -498,7 +498,9 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       links.replace(await adapter.saveCardArchiveLink(cardId, selected.relativePath));
       setLinkFeedback({ scope: linkScope, message: '已关联所选条目。' });
     }
-    catch (cause) { setError(archiveError(cause)); }
+    catch (cause) {
+      setLinkFeedback({ scope: linkScope, error: true, message: `尚未确认关联结果。请刷新引用后核对。 ${archiveError(cause)}` });
+    }
     finally { setBusy(false); }
   };
 
@@ -661,6 +663,17 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
           </div>}
           {!preview && !previewIssue && selected.readAllowed && ['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only" role="status">正在读取内容…</p>}
         </> : <p className="archive-inspector-empty">选择一个条目查看其正文或属性。</p>}
+        {selected && <>
+          {preview?.type === 'markdown'
+            ? <ArchiveMarkdownPreview key={`${preview.relativePath}:${preview.passage?.id ?? ''}`} adapter={adapter} preview={preview} bindingId={location?.bindingId} cardId={cardId} busy={busy} onSaved={onPassageSaved} />
+            : preview?.type === 'text' ? <div className="archive-text-preview"><pre tabIndex={0} aria-label="纯文本原文">{preview.text}</pre>{preview.truncated && <small>文件较长，显示内容已截断。</small>}</div>
+            : preview?.type === 'image' && IMAGE_MIME_TYPES.has(preview.mimeType)
+              ? <img className="archive-image-preview" src={`data:${preview.mimeType};base64,${preview.base64}`} alt={selected.name} />
+              : preview?.previewAllowed === false
+                ? <p className="archive-meta-only">{preview.type === 'image' && preview.readAllowed !== false
+                  ? '图片超过预览大小上限；未加载图片内容。' : '此文件当前不开放预览。'}</p>
+                : selected.readAllowed && !['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only">此附件不支持预览，可查看文件类型与位置。</p>}
+        </>}
         <section className="archive-card-links" aria-label="业务卡片关联">
           <h4>业务卡片关联</h4>
           <label>选择业务卡片<select value={cardId} disabled={busy} onChange={(event) => { setLinkFeedback(null); setCardId(event.target.value); }}><option value="">选择卡片</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
@@ -670,7 +683,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
           {cardId && <>
             {links.phase === 'loading' && <p role="status">正在读取文件引用…</p>}
             {links.phase === 'failed' && <p role="alert">文件引用读取{links.timedOut ? '超时' : '失败'}。{links.items && '下方保留上次读取结果。'}请刷新引用。</p>}
-            {linkFeedback?.scope === linkScope && <p role="status">{linkFeedback.message}</p>}
+            {linkFeedback?.scope === linkScope && <p className={linkFeedback.error ? 'notice notice-error' : undefined} role={linkFeedback.error ? 'alert' : 'status'}>{linkFeedback.message}</p>}
             {currentCardLinks.length > 0 ? <ul aria-label="已关联条目">{currentCardLinks.map((item) => <li key={item.relativePath}>
               <span>{item.relativePath}</span>
               <ArchiveReferenceRemoval label="移除引用" source={item.relativePath} busy={busy || links.phase !== 'loaded'}
@@ -680,17 +693,6 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
               onClick={() => { if (!busy && links.phase !== 'loading') { setLinkFeedback(null); void links.reload(); } }}>刷新引用</button>}
           </>}
         </section>
-        {selected && <>
-          {preview?.type === 'markdown'
-            ? <ArchiveMarkdownPreview key={`${preview.relativePath}:${preview.passage?.id ?? ''}`} adapter={adapter} preview={preview} bindingId={location?.bindingId} cardId={cardId} busy={busy} onSaved={onPassageSaved} />
-            : preview?.type === 'text' ? <div className="archive-text-preview"><pre>{preview.text}</pre>{preview.truncated && <small>文件较长，显示内容已截断。</small>}</div>
-            : preview?.type === 'image' && IMAGE_MIME_TYPES.has(preview.mimeType)
-              ? <img className="archive-image-preview" src={`data:${preview.mimeType};base64,${preview.base64}`} alt={selected.name} />
-              : preview?.previewAllowed === false
-                ? <p className="archive-meta-only">{preview.type === 'image' && preview.readAllowed !== false
-                  ? '图片超过预览大小上限；未加载图片内容。' : '此文件当前不开放预览。'}</p>
-                : selected.readAllowed && !['markdown', 'text', 'image'].includes(selected.type) && <p className="archive-meta-only">此附件不支持预览，可查看文件类型与位置。</p>}
-        </>}
       </aside>
     </div>}
     {location?.identityValid && typeof adapter.getSemanticSearchStatus === 'function' && <OfflineSemanticSearchPanel key={location.bindingId} adapter={adapter} selectedPath={selected?.relativePath} onOpen={(hit) => openSource({ relativePath: hit.relativePath, passage: hit.passage, expectedBindingId: hit.bindingId, key: openRequestKeyRef.current })} onDraftDirtyChange={setSemanticDraftDirty} />}

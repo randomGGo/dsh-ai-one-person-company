@@ -18,8 +18,9 @@ it('reopens the same archived passage after a directory timeout and returns to t
         snapshot:{card,agent} };
       const relativePath = '资料/合成引用.md';
       const commit = 'a'.repeat(64);
-      const entry = { type:'markdown', name:'合成引用.md', relativePath, readAllowed:true };
-      window.fixture = { manifest:0, paths:[], previews:[], pending:true, binding:'bound' };
+      const entry = { type:'markdown', name:'合成引用.md', relativePath, readAllowed:true, linkAllowed:true };
+      const fixtureText = { type:'text', name:'合成纯文本.txt', relativePath:'资料/合成纯文本.txt', readAllowed:true };
+      window.fixture = { manifest:0, paths:[], previews:[], pending:true, binding:'bound', links:[], failLink:true };
       const fixture = window.fixture;
       const compact = window.location.search === '?compact';
       const common = () => ({ cards:[card], agents:[agent], archiveWorkspaceCapability:true, archiveBindingId:fixture.binding });
@@ -44,6 +45,12 @@ it('reopens the same archived passage after a directory timeout and returns to t
           source:{relativePath,bindingId:'bound'}, passage:{startLine:2,endLine:2,contentSha256:commit} }),
         getArchiveLocation: async () => ({root:'X:/fixture-archive',bindingId:fixture.binding,identityValid:true}),
         getArchiveOverview: async () => ({sections:[]}),
+        listCardArchiveLinks: async () => fixture.links,
+        saveCardArchiveLink: async (cardId, file) => {
+          if (cardId !== card.id || file !== relativePath || fixture.failLink) throw new Error('合成关联响应未返回');
+          fixture.links = [{relativePath:file}];
+          return fixture.links;
+        },
         listArchiveEntries: async folder => {
           fixture.paths.push(folder);
           if (folder !== '资料') return [];
@@ -51,10 +58,11 @@ it('reopens the same archived passage after a directory timeout and returns to t
             fixture.pending = false;
             return new Promise(resolve => { window.finishOldDirectory = resolve; });
           }
-          return [entry];
+          return [entry, fixtureText];
         },
         previewArchiveEntry: async (file,binding) => {
           fixture.previews.push([file,binding]);
+          if (file === fixtureText.relativePath) return {type:'text',relativePath:file,text:'合成纯文本正文'};
           return {type:'markdown',relativePath:file,contentSha256:commit,text:'合成标题\\n合成证据行\\n合成末行'};
         },
       };
@@ -96,7 +104,27 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await page.evaluate(() => window.finishOldDirectory([]));
       await page.clock.runFor(50);
       await page.getByRole('status').filter({hasText:'已定位 · 第 2–2 行'}).waitFor();
-      await page.getByRole('complementary',{name:'档案预览与卡片关联'}).getByRole('button',{name:'返回原任务',exact:true}).press('Enter');
+      const inspector = page.getByRole('complementary',{name:'档案预览与卡片关联'});
+      const references = inspector.getByRole('region',{name:'业务卡片关联'});
+      expect(await inspector.getByLabel('引用段落和上下文').evaluate(node =>
+        Boolean(node.compareDocumentPosition(node.closest('aside').querySelector('.archive-card-links')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+      await references.getByLabel('选择业务卡片').selectOption('fixture-card');
+      const link = references.getByRole('button',{name:'关联所选条目',exact:true});
+      await expect.poll(() => link.isEnabled()).toBe(true);
+      await link.press('Enter');
+      await references.getByRole('alert').filter({hasText:'尚未确认关联结果'}).waitFor();
+      await page.evaluate(() => { window.fixture.failLink = false; });
+      await references.getByRole('button',{name:'刷新引用',exact:true}).press('Enter');
+      await expect.poll(() => link.isEnabled()).toBe(true);
+      await link.press('Enter');
+      await references.getByRole('list',{name:'已关联条目'}).locator('li > span').filter({hasText:'资料/合成引用.md'}).waitFor();
+      await page.getByRole('button',{name:/^合成纯文本\.txt/}).press('Enter');
+      const text = inspector.getByLabel('纯文本原文');
+      await text.waitFor();
+      expect(await text.textContent()).toBe('合成纯文本正文');
+      await text.press('ArrowDown');
+      expect(await text.evaluate(node => document.activeElement === node)).toBe(true);
+      await inspector.getByRole('button',{name:'返回原任务',exact:true}).press('Enter');
       await page.getByRole('heading',{name:'合成归档来源任务',exact:true}).waitFor();
       await expect.poll(() => memory.evaluate(element => document.activeElement === element)).toBe(true);
       await page.getByText('有读取回执',{exact:true}).waitFor();
@@ -105,11 +133,12 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await page.evaluate(() => { window.fixture.pending = true; window.finishOldDirectory = null; });
       await openSource();
       const before = await page.evaluate(() => window.fixture.paths.length);
+      const previewCount = await page.evaluate(() => window.fixture.previews.length);
       await page.evaluate(() => { window.fixture.binding = 'different'; });
       await retry.press('Enter',{timeout:2300});
       await page.getByRole('alert').filter({hasText:'原文所属的档案位置已变化或暂不可用'}).waitFor();
       expect(await page.evaluate(() => window.fixture.paths.length)).toBe(before);
-      expect(await page.evaluate(() => window.fixture.previews.length)).toBe(1);
+      expect(await page.evaluate(() => window.fixture.previews.length)).toBe(previewCount);
       await page.getByRole('button',{name:'返回原任务',exact:true}).press('Enter');
       await page.getByRole('heading',{name:'合成归档来源任务',exact:true}).waitFor();
       await page.close();

@@ -3326,7 +3326,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           }))}
           executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
         /></div>}
-        <div className="overview-command-support" ref={overviewSupportRef}>
+        <section className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}>
         {canSaveUnassignedTarget && <details className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
           <summary><span className="overview-support-copy"><b>给 CEO 交办</b><small>记录待推进的目标</small></span></summary>
           <div className="overview-intake-body">
@@ -3343,7 +3343,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
           adapter={adapter} cards={workspace.cards} handoffs={overviewHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
           onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
-        </div>
+        </section>
       </div>}
       {!needsFullWorkspace && activeTab === 'agentSettings' && <AgentSettingsPage
         initialTeamProposal={teamProposalRequest}
