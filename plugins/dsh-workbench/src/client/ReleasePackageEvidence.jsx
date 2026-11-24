@@ -52,6 +52,7 @@ export function ReleasePackageEvidence({ adapter, staged }) {
     setBusy(true); setError(''); setView(null);
     try {
       const result = await readWithDeadline(() => adapter.getReleasePackageEvidence(), controller);
+      if (typeof result?.installed?.status !== 'string') throw new Error('release-evidence-invalid');
       if (isCurrent()) setView(result);
     } catch (cause) {
       if (isCurrent()) setError(cause?.name === 'TimeoutError'
@@ -77,32 +78,35 @@ export function ReleasePackageEvidence({ adapter, staged }) {
     && stagedReport.channel === staged.channel && stagedReport.receivedAt === (staged.receivedAt ?? null)
     && (stagedReport.receiptIdentity?.manifestSha256 ?? null) === receiptDigest(staged.receipt?.manifestSha256)
     && (stagedReport.receiptIdentity?.zipSha256 ?? null) === receiptDigest(staged.receipt?.zipSha256);
+  const installedBuild = view?.installed.build;
+  const stageDetails = sameStage && Boolean(stagedReport.zipSha256 || stagedReport.build);
+  const stageNote = !stagedReport ? '尚未读到当前暂存包的校验结果。可重新核对文件。'
+    : !sameStage ? '暂存记录有变化，请重新核对。'
+    : BUILD_MESSAGES[stagedReport.status] ?? '校验清单状态待核对。';
   return <section className="release-package-evidence" aria-label="制品来源与校验">
     <div className="release-update-actions">
       <h4>制品来源与校验</h4>
       <button className="button" type="button" aria-disabled={busy || undefined} onClick={refresh}>{view ? '重新核对文件' : '核对构建清单'}</button>
     </div>
-    <p className="release-live-message" role="status">{busy ? '正在读取构建清单…' : lastSafeStart && <>
-      {RECOVERY_BLOCK_MESSAGES[lastSafeStart.recoveryBlock] ?? SAFE_START_MESSAGES[lastSafeStart.phase]} {versions}
-    </>}</p>
+    <div className="release-package-summary release-live-message" role="status">{busy ? <p>正在读取构建清单…</p> : view && <>
+      {lastSafeStart && <p>{RECOVERY_BLOCK_MESSAGES[lastSafeStart.recoveryBlock] ?? SAFE_START_MESSAGES[lastSafeStart.phase]} {versions}</p>}
+      <p><b>当前 Host</b> · {BUILD_MESSAGES[view.installed.status] ?? '构建清单状态待核对。'}</p>
+      {staged && <p><b>暂存包 {staged.version}</b> · {stageNote}</p>}
+    </>}</div>
     {error && <p role="alert">{error}</p>}
-    {view && <div className="release-guides">
-      <details open>
+    {(installedBuild || stageDetails) && <div className="release-guides">
+      {installedBuild && <details>
         <summary>当前 Host 的构建清单</summary>
-        <p>{BUILD_MESSAGES[view.installed?.status] ?? '构建清单状态待核对。'}</p>
-        {view.installed?.build && <BuildEvidence build={view.installed.build} />}
-      </details>
-      {staged && <details open>
+        <BuildEvidence build={installedBuild} />
+      </details>}
+      {stageDetails && <details>
         <summary>暂存包的校验清单</summary>
-        {sameStage ? <>
-          <p>{BUILD_MESSAGES[stagedReport.status] ?? '校验清单状态待核对。'}</p>
-          {stagedReport.zipSha256 && <dl>
-            <dt>标签与兼容要求</dt><dd>{stagedReport.tag} · DSH {stagedReport.dshCompatibility}</dd>
-            <dt>导入时校验的 ZIP</dt><dd>{stagedReport.zipBytes.toLocaleString()} 字节 · <code>{stagedReport.zipSha256}</code></dd>
-            <dt>可以复查的内容</dt><dd>{stagedReport.retainedArchive ? '暂存原始 ZIP、包内清单及文件' : '暂存清单及文件'}</dd>
-          </dl>}
-          {stagedReport.build && <BuildEvidence build={stagedReport.build} />}
-        </> : <p>暂存记录有变化，请重新核对。</p>}
+        {stagedReport.zipSha256 && <dl>
+          <dt>标签与兼容要求</dt><dd>{stagedReport.tag} · DSH {stagedReport.dshCompatibility}</dd>
+          <dt>导入时校验的 ZIP</dt><dd>{stagedReport.zipBytes.toLocaleString()} 字节 · <code>{stagedReport.zipSha256}</code></dd>
+          <dt>可以复查的内容</dt><dd>{stagedReport.retainedArchive ? '暂存原始 ZIP、包内清单及文件' : '暂存清单及文件'}</dd>
+        </dl>}
+        {stagedReport.build && <BuildEvidence build={stagedReport.build} />}
       </details>}
     </div>}
   </section>;

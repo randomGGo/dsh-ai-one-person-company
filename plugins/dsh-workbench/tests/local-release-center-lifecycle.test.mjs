@@ -459,12 +459,15 @@ describe('LocalReleaseCenter update lifecycle', () => {
         evidenceReads++;
         if (evidenceReads === 2) throw new Error('fixture reread failed');
         if (evidenceReads === 7) return new Promise(resolve => { finishLateRead = resolve; });
+        if (evidenceReads === 9) return { installed: { status: 'verification-failed' }, staged: null, lastSafeStart: null };
+        if (evidenceReads === 10) return null;
         const lastSafeStart = evidenceReads >= 6
           ? { phase: evidenceReads === 6 ? 'rolled-back' : 'accepted' }
           : { phase: 'awaiting-shutdown', recoveryBlock: {
             1: 'schema-changed', 3: 'database-check-failed', 4: 'boot-configuration-changed', 5: 'assets-unverified',
           }[evidenceReads] };
-        return { installed: { status: 'verified-on-disk' }, staged: { ...staged, status: 'matches-staging-receipt',
+        return { installed: { status: 'verified-on-disk', build: { version: '1.0.0', commit: 'a'.repeat(40), assets: [] } },
+          staged: { ...staged, status: 'matches-staging-receipt',
           receiptIdentity: evidenceReads === 1 ? receipt : { ...receipt, manifestSha256: 'c'.repeat(64) },
           tag: 'v1.1.0', dshCompatibility: state.dshCompatibility, zipSha256: receipt.zipSha256, zipBytes: 128, retainedArchive: false },
         lastSafeStart: { ...lastSafeStart, previousVersion: '1.0.0', nextVersion: '1.1.0' } };
@@ -491,11 +494,18 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(diagnostics, '反馈时可另附复现步骤、预期和实际结果。');
       expect(evidenceReads).toBe(0);
       await page.getByRole('button', { name: '核对构建清单' }).click();
-      await expectText(page.getByLabel('制品来源与校验').getByRole('status'), '工作库结构已变化，自动回退已停止');
-      await expectText(page.getByLabel('制品来源与校验'), '暂存清单及文件');
+      const packageEvidence = page.getByLabel('制品来源与校验');
+      await expectText(packageEvidence.getByRole('status'), '工作库结构已变化，自动回退已停止');
+      await expectText(packageEvidence.getByRole('status'), '本机构建文件、清单摘要和运行中 Host 的构建时间一致');
+      await expectText(packageEvidence.getByRole('status'), '本机文件与暂存回执一致');
+      expect(await packageEvidence.locator('details').filter({ hasText: '当前 Host 的构建清单' }).getAttribute('open')).toBeNull();
+      const stageDetails = packageEvidence.locator('details').filter({ hasText: '暂存包的校验清单' });
+      expect(await stageDetails.getAttribute('open')).toBeNull();
+      expect(await stageDetails.getByText('暂存清单及文件', { exact: true }).isVisible()).toBe(false);
+      await stageDetails.locator('summary').press('Enter');
+      await expectText(stageDetails, '暂存清单及文件');
       expect(evidenceReads).toBe(1);
       await page.getByRole('button', { name: '重新核对文件' }).click();
-      const packageEvidence = page.getByLabel('制品来源与校验');
       await expectText(packageEvidence.getByRole('alert'), '无法读取构建清单');
       expect(await packageEvidence.textContent()).not.toContain('暂存清单及文件');
       await page.getByRole('button', { name: '核对构建清单' }).click();
@@ -531,6 +541,12 @@ describe('LocalReleaseCenter update lifecycle', () => {
       finishLateRead({ lastSafeStart: { phase: 'rolled-back', previousVersion: '1.0.0', nextVersion: '1.1.0' } });
       await page.clock.runFor(100);
       await expectText(outcome, '已从 1.0.0 更新至 1.1.0');
+      await check.press('Enter');
+      await expectText(outcome, '构建文件未通过本机复查');
+      await expectText(outcome, '尚未读到当前暂存包的校验结果');
+      expect(await packageEvidence.locator('details').count()).toBe(0);
+      await check.press('Enter');
+      await expectText(packageEvidence.getByRole('alert'), '无法读取构建清单');
     } finally { await context.close(); }
   });
 
