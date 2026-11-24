@@ -10,7 +10,7 @@ let browser;
 let processRecord;
 const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client');
 
-async function harness(savedSelection = null, { longNames = false } = {}) {
+async function harness(savedSelection = null, { longNames = false, firstRead = 'ok' } = {}) {
   if (!browser) {
     const startedAt = new Date().toISOString();
     browser = await chromium.launch({ channel: 'msedge', headless: true,
@@ -31,11 +31,33 @@ async function harness(savedSelection = null, { longNames = false } = {}) {
     if (${longNames}) catalog.groups[0].models = ['标准版', '兼容版'].map((suffix, index) => ({
       id: 'long-' + index, name: 'EnterpriseContextEvaluationAndReview'.repeat(2) + suffix,
     }));
-    let selection = ${JSON.stringify(savedSelection)};
+    window.selections = { synthetic: ${JSON.stringify(savedSelection)}, alternate: { provider: 'b', model: 'deepseek-flash' } };
+    window.readMode = ${JSON.stringify(firstRead)};
+    window.catalogReads = 0;
     window.saves = [];
-    const adapter = { listDshAgentModels: async()=>catalog, getDshAgentModel: async()=>({selection}),
-      setDshAgentModel: async(input)=>{ window.saves.push(input); selection=input.selection; return {selection}; } };
-    createRoot(document.getElementById('root')).render(React.createElement(AgentDshModel, {adapter,agentId:'synthetic',agentName:'合成 Agent',busy:false}));
+    const pending = new Map();
+    window.releaseModelRead = (index) => { pending.get(index)?.(); pending.delete(index); };
+    const adapter = {
+      listDshAgentModels: async () => {
+        const index = ++window.catalogReads;
+        if (window.readMode === 'reject') throw new Error('dsh-model-catalog-unavailable');
+        if (window.readMode === 'hang') await new Promise(resolve => pending.set(index, resolve));
+        return catalog;
+      },
+      getDshAgentModel: async (agentId) => ({ selection: window.selections[agentId] }),
+      setDshAgentModel: async (input) => {
+        window.saves.push(input);
+        if (JSON.stringify(input.expectedSelection) !== JSON.stringify(window.selections[input.agentId])) {
+          throw new Error('agent-model-selection-conflict');
+        }
+        window.selections[input.agentId] = input.selection;
+        return { selection: input.selection };
+      },
+    };
+    const root = createRoot(document.getElementById('root'));
+    window.openModelSettings = (agentId) => root.render(React.createElement(AgentDshModel, { key: agentId,
+      adapter, agentId, agentName: agentId === 'synthetic' ? '合成 Agent' : '另一个合成 Agent', busy: false }));
+    window.openModelSettings('synthetic');
   `, resolveDir: clientDir, loader: 'jsx' }, bundle: true, write: false, platform: 'browser', format: 'iife', define: { 'process.env.NODE_ENV': '"test"' } });
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   await page.route('**/*', route => route.abort());
@@ -43,8 +65,10 @@ async function harness(savedSelection = null, { longNames = false } = {}) {
   await page.goto('http://model-search.test/');
   await page.addStyleTag({ content: await fs.readFile(path.join(clientDir, 'workbench.css'), 'utf8') });
   await page.addStyleTag({ content: await fs.readFile(path.join(clientDir, 'interface.css'), 'utf8') });
+  page.setDefaultTimeout(2500);
+  if (firstRead !== 'ok') await page.clock.install();
   await page.addScriptTag({ content: result.outputFiles[0].text });
-  await page.getByRole('button', { name: /^此 Agent 使用：/ }).waitFor();
+  if (firstRead === 'ok') await page.getByRole('button', { name: /^此 Agent 使用：/ }).waitFor();
   return page;
 }
 
@@ -152,6 +176,94 @@ describe('Agent DSH model search', () => {
       expect(await page.evaluate(() => window.saves)).toEqual([]);
     } finally { await page.close(); }
   }, 15000);
+
+  it.each(['reject', 'hang'])('recovers an initial model read that is %s without applying a late response', async (firstRead) => {
+    const page = await harness(null, { firstRead });
+    try {
+      const alert = page.getByRole('alert');
+      if (firstRead === 'hang') {
+        await page.getByText('正在读取 DSH 模型设置…', { exact: true }).waitFor();
+        await page.clock.runFor(15_001);
+        await alert.filter({ hasText: '读取 DSH 模型设置超过 15 秒' }).waitFor();
+      } else {
+        await alert.filter({ hasText: 'DSH 模型目录暂不可用' }).waitFor();
+      }
+      const retry = page.getByRole('button', { name: '重试读取模型设置', exact: true });
+      await page.evaluate(() => {
+        window.readMode = 'hang';
+        window.selections.synthetic = { provider: 'a', model: 'other' };
+      });
+      await retry.press('Enter');
+      await expect.poll(() => page.evaluate(() => window.catalogReads)).toBe(2);
+      await page.keyboard.press('Enter');
+      expect(await page.evaluate(() => window.catalogReads)).toBe(2);
+      await page.evaluate(() => { window.releaseModelRead(2); window.readMode = 'ok'; });
+      const trigger = page.getByRole('button', { name: '此 Agent 使用：供应方甲 · 其他模型', exact: true });
+      await trigger.waitFor();
+      expect(await trigger.evaluate(el => el === document.activeElement)).toBe(true);
+      await page.evaluate(() => window.releaseModelRead(1));
+      await page.clock.runFor(50);
+      expect(await trigger.isVisible()).toBe(true);
+      expect(await page.evaluate(() => window.saves)).toEqual([]);
+    } finally { await page.close(); }
+  }, 10000);
+
+  it('ignores a response from a member whose settings were closed during the read', async () => {
+    const page = await harness(null, { firstRead: 'hang' });
+    try {
+      await expect.poll(() => page.evaluate(() => window.catalogReads)).toBe(1);
+      await page.evaluate(() => { window.readMode = 'ok'; window.openModelSettings('alternate'); });
+      const other = page.getByRole('region', { name: '另一个合成 Agent 的 DSH 模型设置', exact: true });
+      const trigger = other.getByRole('button', { name: '此 Agent 使用：供应方乙 · DeepSeek Flash', exact: true });
+      await trigger.waitFor();
+      await page.evaluate(() => window.releaseModelRead(1));
+      await page.clock.runFor(15_001);
+      expect(await trigger.isVisible()).toBe(true);
+      expect(await other.getByRole('alert').count()).toBe(0);
+      expect(await page.evaluate(() => window.saves)).toEqual([]);
+    } finally { await page.close(); }
+  }, 10000);
+
+  it('keeps the draft while refresh or conflict reload fails and replaces it only after a successful reload', async () => {
+    const page = await harness();
+    try {
+      await page.clock.install();
+      const trigger = page.getByRole('button', { name: /^此 Agent 使用：/ });
+      const save = page.getByRole('button', { name: '保存模型偏好', exact: true });
+      const refresh = page.getByRole('button', { name: '刷新 DSH 模型列表', exact: true });
+      await trigger.press('Enter');
+      await page.getByRole('group', { name: '供应方乙', exact: true }).getByRole('option').click();
+      await page.evaluate(() => { window.readMode = 'hang'; });
+      await refresh.press('Enter');
+      await expect.poll(() => page.evaluate(() => window.catalogReads)).toBe(2);
+      expect(await save.isDisabled()).toBe(true);
+      await page.clock.runFor(15_001);
+      await page.getByRole('alert').filter({ hasText: '刷新 DSH 模型列表超过 15 秒' }).waitFor();
+      expect(await trigger.textContent()).toContain('供应方乙');
+      expect(await refresh.evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await page.evaluate(() => window.saves)).toEqual([]);
+
+      await page.evaluate(() => { window.selections.synthetic = { provider: 'a', model: 'other' }; window.readMode = 'ok'; });
+      await save.press('Enter');
+      const reload = page.getByRole('button', { name: '重新载入已保存选择', exact: true });
+      await reload.waitFor();
+      expect(await save.isDisabled()).toBe(true);
+      await page.evaluate(() => { window.readMode = 'reject'; window.releaseModelRead(2); });
+      await reload.press('Enter');
+      await page.getByRole('alert').filter({ hasText: 'DSH 模型目录暂不可用' }).waitFor();
+      expect(await trigger.textContent()).toContain('供应方乙');
+      expect(await reload.evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await save.isDisabled()).toBe(true);
+
+      await page.evaluate(() => { window.readMode = 'ok'; });
+      await reload.press('Enter');
+      const recovered = page.getByRole('button', { name: '此 Agent 使用：供应方甲 · 其他模型', exact: true });
+      await recovered.waitFor();
+      expect(await recovered.evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await save.isDisabled()).toBe(true);
+      expect(await page.evaluate(() => window.saves)).toHaveLength(1);
+    } finally { await page.close(); }
+  }, 10000);
 
   it('keeps an unavailable saved selection visible while filtering and allows returning to DSH default', async () => {
     const page = await harness({ provider: 'removed', model: 'gone' });

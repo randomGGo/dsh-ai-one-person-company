@@ -265,6 +265,7 @@
 .workbench .card-references { overflow-wrap: anywhere; }
 .workbench .card-reference-editor label { display: grid; gap: 6px; margin: 12px 0; }
 .workbench .card-reference-editor input { min-width: 0; width: 100%; box-sizing: border-box; }
+.workbench .agent-local-text-model .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 .workbench .agent-model-selection { display: grid; gap: 6px; margin: 12px 0; }
 .workbench .agent-model-trigger { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; text-align: left; }
 .workbench .agent-model-trigger > span:first-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }

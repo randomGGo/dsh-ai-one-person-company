@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const pairKey = (value) => value ? JSON.stringify([value.provider, value.model]) : '';
 const pairLabel = (group, model) => `${group.name} · ${model.name}`;
@@ -8,6 +9,13 @@ const readError = (error) => ({
   'agent-model-selection-unavailable': '无法读取此 Agent 已保存的模型选择。',
   'agent-unavailable': '此 Agent 已停用或删除，无法读取模型设置。',
 }[error?.message] || '无法读取 DSH 模型设置。');
+
+const readLabels = {
+  open: '读取 DSH 模型设置',
+  retry: '读取 DSH 模型设置',
+  refresh: '刷新 DSH 模型列表',
+  reload: '重新载入已保存选择',
+};
 
 export function AgentDshModel({ adapter, agentId, agentName, busy }) {
   const [catalog, setCatalog] = useState(null);
@@ -19,32 +27,69 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
   const triggerRef = useRef(null);
   const pickerRef = useRef(null);
   const searchRef = useRef(null);
-  const [loading, setLoading] = useState(true);
+  const readController = useRef(null);
+  const restoreReadFocus = useRef(false);
+  const [readAction, setReadAction] = useState('open');
   const [saving, setSaving] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState('');
-  const [loadError, setLoadError] = useState('');
+  const [readIssue, setReadIssue] = useState('');
   const [selectionConflict, setSelectionConflict] = useState(false);
 
-  useEffect(() => {
-    let current = true;
-    setPickerOpen(false);
-    setLoading(true);
-    setLoadError('');
+  const readSettings = useCallback(async (action, expectedSelection) => {
+    if (!agentId || readController.current) return;
+    const controller = new AbortController();
+    readController.current = controller;
+    setReadAction(action);
+    setReadIssue('');
     setNotice('');
-    Promise.all([adapter.listDshAgentModels(), adapter.getDshAgentModel(agentId)]).then(([available, assigned]) => {
-      if (!current) return;
+    try {
+      const [available, assigned] = await readWithDeadline(
+        () => Promise.all([adapter.listDshAgentModels(), adapter.getDshAgentModel(agentId)]), controller,
+      );
+      if (readController.current !== controller) return;
       const selection = assigned?.selection ?? null;
       setCatalog(available);
-      setSavedSelection(selection);
-      setDraftKey(pairKey(selection));
-      setSearch('');
-      setPickerOpen(false);
-      setSelectionConflict(false);
-    }).catch((error) => { if (current) setLoadError(readError(error)); })
-      .finally(() => { if (current) setLoading(false); });
-    return () => { current = false; };
+      if (action === 'refresh') {
+        if (pairKey(selection) !== pairKey(expectedSelection)) {
+          setSelectionConflict(true);
+          setNotice('此 Agent 的已保存选择已在其他位置更新。草稿已保留，重新载入后才能继续保存。');
+        } else {
+          setNotice('DSH 模型列表已刷新。');
+        }
+      } else {
+        setSavedSelection(selection);
+        setDraftKey(pairKey(selection));
+        setSelectionConflict(false);
+      }
+    } catch (error) {
+      if (readController.current === controller) {
+        setReadIssue(error?.name === 'TimeoutError' ? `${readLabels[action]}超过 15 秒，请在原处重试。` : readError(error));
+      }
+    } finally {
+      if (readController.current === controller) {
+        readController.current = null;
+        setReadAction('');
+      }
+    }
   }, [adapter, agentId]);
+
+  useEffect(() => {
+    setCatalog(null);
+    setPickerOpen(false);
+    restoreReadFocus.current = false;
+    void readSettings('open');
+    return () => {
+      const pending = readController.current;
+      readController.current = null;
+      pending?.abort();
+    };
+  }, [readSettings]);
+
+  useEffect(() => {
+    if (readAction || !restoreReadFocus.current) return;
+    restoreReadFocus.current = false;
+    if (document.activeElement === document.body) triggerRef.current?.focus();
+  }, [readAction]);
 
   const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
   const models = groups.flatMap((group) => group.models.map((model) => ({ group, model, key: pairKey({ provider: group.id, model: model.id }) })));
@@ -115,42 +160,16 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
     }
   };
 
-  const refresh = async () => {
-    setRefreshing(true);
-    setNotice('');
-    try {
-      const [available, assigned] = await Promise.all([adapter.listDshAgentModels(), adapter.getDshAgentModel(agentId)]);
-      const latestSelection = assigned?.selection ?? null;
-      setCatalog(available);
-      if (pairKey(latestSelection) !== pairKey(savedSelection)) {
-        setSelectionConflict(true);
-        setNotice('此 Agent 的已保存选择已在其他位置更新。草稿已保留；重新载入后才能继续保存。');
-      } else {
-        setNotice('DSH 模型列表已刷新，未保存的草稿已保留。');
-      }
-    } catch (error) {
-      setNotice(readError(error));
-    } finally { setRefreshing(false); }
-  };
-
-  const reloadSelection = async () => {
-    setLoading(true);
-    setLoadError('');
-    setNotice('');
-    try {
-      const [available, assigned] = await Promise.all([adapter.listDshAgentModels(), adapter.getDshAgentModel(agentId)]);
-      const selection = assigned?.selection ?? null;
-      setCatalog(available);
-      setSavedSelection(selection);
-      setDraftKey(pairKey(selection));
-      setSelectionConflict(false);
-    } catch (error) {
-      setLoadError(readError(error));
-    } finally { setLoading(false); }
+  const readBlocked = busy || saving || Boolean(readAction);
+  const runRead = (action, event) => {
+    if (readBlocked || readController.current) return;
+    restoreReadFocus.current = document.activeElement === event.currentTarget;
+    void readSettings(action, savedSelection);
   };
 
   const save = async () => {
     setSaving(true);
+    setReadIssue('');
     setNotice('');
     const chosen = draftKey ? models.find(({ key }) => key === draftKey) : null;
     const selection = draftKey && chosen ? { provider: chosen.group.id, model: chosen.model.id } : null;
@@ -161,10 +180,11 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
       setSelectionConflict(false);
       setNotice('DSH 模型偏好已保存。');
     } catch (error) {
+      if (error?.message === 'agent-model-selection-conflict') setSelectionConflict(true);
       const messages = {
         'dsh-model-catalog-unavailable': 'DSH 模型目录暂不可用；请刷新列表后重试。',
         'dsh-model-selection-unavailable': '此模型已不在 DSH 列表中，请刷新并选择可用模型。',
-        'agent-model-selection-conflict': '此 Agent 的模型设置已在其他位置更新；请重新载入已保存选择。',
+        'agent-model-selection-conflict': '此 Agent 的模型设置已在其他位置更新。草稿已保留，请重新载入已保存选择。',
         'agent-unavailable': '此 Agent 已停用或删除，无法更改模型设置。',
       };
       setNotice(messages[error?.message] || '保存失败，请刷新列表后重试。');
@@ -177,12 +197,13 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
   return <section className="agent-local-text-model" aria-label={`${agentName} 的 DSH 模型设置`}>
     <h4>DSH 大模型</h4>
     <p className="note">更改仅用于后续任务；已有会话沿用原配置。</p>
-    {loading ? <p role="status">正在读取 DSH 模型设置…</p> : loadError ? <p role="alert">{loadError}</p> : <>
+    {!catalog ? (readAction !== 'open' && <button type="button" className="button" aria-disabled={readBlocked}
+      onClick={(event) => runRead('retry', event)}>重试读取模型设置</button>) : <>
       <p>DSH 默认：<span title={catalog?.default ? `${catalog.default.provider}/${catalog.default.model}` : undefined}>{catalog?.available ? defaultLabel : '暂不可核对（目录不可用）'}</span> · 当前保存：{savedSelection ? <>指定 <span title={`${savedSelection.provider}/${savedSelection.model}`}>{models.find(({ key }) => key === pairKey(savedSelection)) ? pairLabel(models.find(({ key }) => key === pairKey(savedSelection)).group, models.find(({ key }) => key === pairKey(savedSelection)).model) : `${savedSelection.provider}/${savedSelection.model}`}</span></> : '跟随默认'}</p>
       {!catalog?.available && <p role="alert">{catalog?.error || 'DSH 模型目录暂不可用。'}</p>}
       {catalog?.available && models.length === 0 && <p>DSH 当前没有可选模型。</p>}
       <div className="agent-model-selection"><span>此 Agent 使用</span>
-        <button ref={triggerRef} className="button agent-model-trigger" type="button" disabled={busy || saving || refreshing}
+        <button ref={triggerRef} className="button agent-model-trigger" type="button" disabled={readBlocked}
           aria-label={`此 Agent 使用：${draftLabel}`} aria-haspopup="dialog" aria-expanded={pickerOpen} aria-controls={pickerId}
           onClick={() => { setSearch(''); setPickerOpen(!pickerOpen); }}>
           <span>{draftLabel}</span><span aria-hidden="true">⌄</span>
@@ -211,10 +232,13 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
       </div>
       {staleSelection && <p role="alert">已保存的模型已不在 DSH 当前目录中。请重新选择可用模型，或改为跟随 DSH 默认。</p>}
       {dirty && <p>有未保存的更改。</p>}
-      <div className="button-row"><button className="button button-primary" type="button" disabled={busy || saving || refreshing || loading || selectionConflict || (draftKey && (!catalog?.available || !models.some(({ key }) => key === draftKey))) || !dirty} onClick={save}>保存模型偏好</button>
-      {selectionConflict && <button className="button" type="button" disabled={busy || saving || refreshing} onClick={reloadSelection}>重新载入已保存选择</button>}
-      <button className="button" type="button" disabled={busy || saving || refreshing || loading} onClick={refresh}>{refreshing ? '正在刷新…' : '刷新 DSH 模型列表'}</button></div>
+      <div className="button-row"><button className="button button-primary" type="button" disabled={readBlocked || selectionConflict || (draftKey && (!catalog?.available || !models.some(({ key }) => key === draftKey))) || !dirty} onClick={save}>保存模型偏好</button>
+      {selectionConflict && <button className="button" type="button" aria-disabled={readBlocked}
+        onClick={(event) => runRead('reload', event)}>重新载入已保存选择</button>}
+      <button className="button" type="button" aria-disabled={readBlocked}
+        onClick={(event) => runRead('refresh', event)}>刷新 DSH 模型列表</button></div>
     </>}
-    {notice && <p role="status">{notice}</p>}
+    {readIssue && <p className="notice notice-error" role="alert">{readIssue}</p>}
+    {(readAction || notice) && <p role="status">{readAction ? `正在${readLabels[readAction]}…` : notice}</p>}
   </section>;
 }
