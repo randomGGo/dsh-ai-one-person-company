@@ -175,6 +175,7 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-support .daily-report-manual { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; }
 .workbench .overview-command-support .daily-report-manual h4 { margin: 0; }
 .workbench .overview-command-support .daily-report-manual > :is(p, details) { grid-column: 1 / -1; }
+.workbench .overview-command-support .daily-report-snapshot-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; overflow-wrap: anywhere; }
 .workbench .overview-command-support .daily-report-date { flex-wrap: wrap; }
 .workbench .overview-command-support .daily-report-date select { inline-size: min(100%, 24rem); }
 .workbench .overview-command-support :is(summary,button):focus-visible { outline: 2px solid #78c9ca; outline-offset: -2px; }

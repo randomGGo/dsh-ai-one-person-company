@@ -24,12 +24,21 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       const adapter = { ...fixture,
         getWorkspace: async () => {
           const data = await fixture.getWorkspace();
-          const handoffs = location.hash === '#report-events' ? data.handoffs.slice(0, 2).map((item, index) => ({
+          const hasHistory = location.hash === '#report-events';
+          const handoffs = hasHistory ? data.handoffs.slice(0, 2).map((item, index) => ({
             ...item, goal: '合成日报任务 ' + (index + 1) + ' ' + 'unbroken'.repeat(80) + '\\n任务正文末尾',
             createdAt: yesterday.toISOString(),
             execution: { ...item.execution, completedAt: yesterday.toISOString() },
           })) : [];
+          if (hasHistory) handoffs.push(...data.handoffs.filter(item => ['failed', 'queued_paused'].includes(item.execution.status)));
           return { ...data, handoffs, unassignedTargetHandoffCapability: true, ceoControlledPatrolCapability: true, archiveWorkspaceCapability: true,
+            reviewRequests: hasHistory ? [{ id: 'synthetic-review', handoffId: handoffs[0].id, status: 'pending_user', risk: 'important', resultSummary: '合成验收请求摘要' }] : [],
+            pendingDeliveryAcceptances: hasHistory ? [{ handoffId: handoffs[1].id, stepId: 'synthetic-step', attempt: 1, stepTitle: '合成终验环节' }] : [],
+            ceoManualReviewHandoff: hasHistory ? handoffs[2] : null,
+            ceoManualPatrol: hasHistory ? { generatedAt: yesterday.toISOString(), items: [
+              { type: 'failed_handoff', handoffId: 'fixture-handoff-failed', goal: '合成快照中可打开的任务' },
+              { type: 'failed_handoff', handoffId: 'fixture-handoff-unavailable', goal: '合成快照中无法读取的任务' },
+            ] } : null,
             agents: data.agents.map((item, i) => i ? item : { ...item, name: '合成权限成员',
               archiveGrants: [{ path: '02-项目档案/合成项目', archiveBindingId: 'synthetic', operations: ['read'] }] }),
             archiveBindingId: 'synthetic' };
@@ -270,6 +279,29 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await date.inputValue()).toBe(originalDate);
     await historical.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('合成日报任务 2'));
     expect(await task.evaluate(el => document.activeElement === el)).toBe(true);
+    for (const [groupName, buttonName] of [
+      [/^当前待跟进/, /^查看任务：继续已批准的队列任务/],
+      [/^待用户终验/, /^查看结果：合成日报任务 2/],
+      [/^失败诊断/, /^查看任务：检查播放量变化/],
+      [/^验收队列 ·/, /^查看对应任务：合成验收请求摘要/],
+      [/^最近巡查快照/, /^查看任务：合成快照中可打开的任务/],
+    ]) {
+      const group = history.locator('details > summary').filter({ hasText: groupName });
+      await group.press('Enter');
+      const trigger = group.locator('..').getByRole('button', { name: buttonName });
+      await trigger.press('Enter');
+      await back.press('Enter', { timeout: 2500 });
+      await expect.poll(() => trigger.evaluate(el => document.activeElement === el)).toBe(true);
+      expect(await date.inputValue()).toBe(originalDate);
+    }
+    const manual = history.getByRole('button', { name: '打开 CEO 分析任务', exact: true });
+    await manual.press('Enter');
+    await back.press('Enter');
+    await expect.poll(() => manual.evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await date.inputValue()).toBe(originalDate);
+    const unavailable = history.getByText('合成快照中无法读取的任务', { exact: false }).locator('..');
+    expect(await unavailable.getByText('关联任务暂不可查看。', { exact: true }).isVisible()).toBe(true);
+    expect(await unavailable.getByRole('button').count()).toBe(0);
     expect(await historical.evaluate(() => window.writes)).toEqual([]);
   } finally { await browser.close(); }
 }, 20000);

@@ -382,6 +382,8 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   const events = reportExpanded ? dailyReportEvents(handoffs, reportDate) : [];
   const { followUp, awaitingAcceptance, failed } = currentDailyFollowUp(handoffs, statusForTask);
   const pendingUserReviews = pendingUserDecisionRequests(reviewRequests).length;
+  const snapshotTasks = useMemo(() => ceoManualPatrol ? new Map(handoffs.map((item) => [item.id, item])) : null, [ceoManualPatrol, handoffs]);
+  const openReportTask = (handoff, { trigger } = {}) => onViewHandoff(handoff, { overviewTaskSource: 'report', trigger });
   return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
       <summary><span className="overview-support-copy"><b>CEO 日报</b>
         <small className="overview-report-counts">
@@ -397,15 +399,22 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
           {typeof onRunManualPatrol === 'function' && <button className="button" type="button" disabled={busy} onClick={onRunManualPatrol}>立即巡查</button>}
           <p>程序巡查提醒会保存状态快照并创建待分析的 CEO 任务；需要手动启动任务后才会进行语义分析。当前状态汇总不调用模型、不联网。</p>
           {ceoManualReviewHandoff
-            ? <p>已创建待手动启动的 CEO 任务：{executionStatus(ceoManualReviewHandoff.execution?.status, ceoManualReviewHandoff)} <button className="button" type="button" disabled={busy} onClick={() => onViewHandoff(ceoManualReviewHandoff)}>打开 CEO 分析任务</button></p>
+            ? <p>已创建待手动启动的 CEO 任务：{executionStatus(ceoManualReviewHandoff.execution?.status, ceoManualReviewHandoff)} <button className="button" type="button" disabled={busy} onClick={(event) => openReportTask(ceoManualReviewHandoff, { trigger: event.currentTarget })}>打开 CEO 分析任务</button></p>
             : ceoManualPatrol?.analysisHandoffId
               ? <p>已关联的 CEO 分析任务记录无法读取。</p>
               : ceoManualPatrol && typeof onCreateCEOReview === 'function' && <button className="button button-primary" type="button" disabled={busy} onClick={onCreateCEOReview}>创建 CEO 分析任务</button>}
           {ceoManualPatrol && <details className="daily-report-current"><summary>最近巡查快照 · {ceoManualPatrol.items?.length ?? 0} 项待关注</summary><p>最近快照：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `扫描到 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项，可能更多）' : ''}` : '不可用'}。</p>
-            {(ceoManualPatrol.items ?? []).map((item) => <p key={`${item.type}:${item.handoffId ?? item.targetId ?? item.taskId}`}>
-              {item.type === 'failed_handoff' ? '失败任务' : item.type === 'queued_paused' ? `暂停队列（${item.pauseReason ?? '原因未记录'}）` : item.type === 'parked_waiting_governance' ? '已安全让出执行槽，等待会话治理' : item.type === 'unknown_interruption' ? '中断状态待核实（仍占执行槽）' : item.type === 'pending_execution_permission' ? '待处理执行权限请求' : item.type === 'unassigned_target' ? '未归属目标' : item.type === 'active_session' ? '活动会话' : '工作项'}：{item.goal ?? item.taskId ?? item.handoffId ?? item.employeeId}
-              {item.handoffId && <button className="button" type="button" disabled={busy} onClick={() => { const handoff = handoffs.find((value) => value.id === item.handoffId); if (handoff) onViewHandoff(handoff); }}>查看任务</button>}
-            </p>)}
+            {(ceoManualPatrol.items ?? []).map((item) => {
+              const handoff = snapshotTasks?.get(item.handoffId);
+              const snapshotGoal = item.goal || handoff?.goal || item.taskId || item.handoffId || item.employeeId || '未记录任务目标';
+              const goal = handoff ? taskGoalPreview(snapshotGoal) : snapshotGoal;
+              return <p className="daily-report-snapshot-item" key={`${item.type}:${item.handoffId ?? item.targetId ?? item.taskId}`}>
+                <span>{item.type === 'failed_handoff' ? '失败任务' : item.type === 'queued_paused' ? `暂停队列（${item.pauseReason ?? '原因未记录'}）` : item.type === 'parked_waiting_governance' ? '已安全让出执行槽，等待会话治理' : item.type === 'unknown_interruption' ? '中断状态待核实（仍占执行槽）' : item.type === 'pending_execution_permission' ? '待处理执行权限请求' : item.type === 'unassigned_target' ? '未归属目标' : item.type === 'active_session' ? '活动会话' : '工作项'}：{goal}</span>{' '}
+                {handoff ? <button className="button" type="button" disabled={busy} aria-label={`查看任务：${goal}`}
+                  onClick={(event) => openReportTask(handoff, { trigger: event.currentTarget })}>查看任务</button>
+                  : item.handoffId && <small>关联任务暂不可查看。</small>}
+              </p>;
+            })}
           </details>}
         </section>
         <label className="daily-report-date">日报日期<select value={reportDate} disabled={!otherDates.length}
@@ -414,7 +423,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
           {otherDates.map((date) => <option key={date} value={date}>{date}</option>)}
         </select></label>
         <p className="daily-report-source">任务创建、开始与结束记录按浏览器本地时区归日；验收队列来自 Host 持久请求且不随日期切换。验收记录不代表业务指标变化或正式业务审批。</p>
-        {reportExpanded && <details className="daily-report-current"><summary>验收队列 · {pendingUserReviews} 条待你决定</summary><ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={onViewHandoff} /></details>}
+        {reportExpanded && <details className="daily-report-current"><summary>验收队列 · {pendingUserReviews} 条待你决定</summary><ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={openReportTask} /></details>}
         {reportExpanded && (events.length ? <div className="daily-report-events">{events.map(({ handoff, kind, time }, index) => {
           const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
           const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
@@ -426,18 +435,18 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
             <div><b>{goal}</b><small>{card} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>
               <TaskResultPreview summary={result?.summary} /></div>
             <button className="button" disabled={busy} type="button" aria-label={`查看任务：${goal} · ${label} · ${timestamp}`}
-              onClick={(event) => onViewHandoff(handoff, { overviewTaskSource: 'report', trigger: event.currentTarget })}>查看任务</button>
+              onClick={(event) => openReportTask(handoff, { trigger: event.currentTarget })}>查看任务</button>
           </article>;
         })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b>
           <span>{otherDates.length ? '可切换到有记录的日期查看创建、开始或结束事件。' : '创建任务后，这里会按日期显示任务记录。'}</span></div>)}
         <details className="daily-report-current"><summary>当前待跟进 · {followUp.length} 条</summary><p>包括待手动启动、排队已暂停和执行中断的任务。</p>
-          {reportExpanded && (followUp.length ? <TaskList items={followUp} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有待跟进任务。" /> : <p className="empty">当前没有待跟进任务。</p>)}
+          {reportExpanded && (followUp.length ? <TaskList items={followUp} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有待跟进任务。" /> : <p className="empty">当前没有待跟进任务。</p>)}
         </details>
         {awaitingAcceptance.length > 0 && <details className="daily-report-current"><summary>待用户终验 · {awaitingAcceptance.length} 项任务</summary>
-          {reportExpanded && <TaskList items={awaitingAcceptance} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} />}
+          {reportExpanded && <TaskList items={awaitingAcceptance} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate} />}
         </details>}
         <details className="daily-report-current"><summary>失败诊断 · {failed.length} 条</summary>
-          {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
+          {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
         </details>
         <details className="daily-report-current">
           <summary>运行与效率状态</summary>
@@ -1873,7 +1882,8 @@ function ReviewQueues({ reviewRequests, handoffs, cards, busy, onViewHandoff }) 
   const renderRows = (items) => items.map((request) => {
     const handoff = handoffById.get(request.handoffId);
     const card = cardById.get(handoff?.cardId);
-    return <article className="review-queue-row" key={request.id}><div><b>{request.resultSummary || handoff?.goal || '验收请求'}</b><small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联任务不可用'} · {reviewRiskLabel(request.risk)} · {reviewStatusLabel(request.status)}</small><small>理由：{request.escalationReason || request.rationale || '未提供'} · 授权依据：{request.authorizationRef || '未提供'}{request.originalRisk && '（历史引用）'}</small></div>{handoff && card && <button className="button" disabled={busy} type="button" onClick={() => onViewHandoff(handoff)}>查看对应任务</button>}</article>;
+    const title = request.resultSummary || handoff?.goal || '验收请求';
+    return <article className="review-queue-row" key={request.id}><div><b>{title}</b><small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联任务不可用'} · {reviewRiskLabel(request.risk)} · {reviewStatusLabel(request.status)}</small><small>理由：{request.escalationReason || request.rationale || '未提供'} · 授权依据：{request.authorizationRef || '未提供'}{request.originalRisk && '（历史引用）'}</small></div>{handoff && card && <button className="button" disabled={busy} type="button" aria-label={`查看对应任务：${taskGoalPreview(title)} · ${card.title}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget })}>查看对应任务</button>}</article>;
   });
   return <section className="daily-review-queues"><h4>验收队列 <small>{pendingUser.length} 条待用户决策 · {pendingReview.length} 条待独立复核</small></h4><p>队列不随日报日期切换；任务待跟进与失败诊断分别显示。</p>
     <section><h5>待用户决策</h5>{pendingUser.length ? renderRows(pendingUser) : <p className="empty">当前没有待用户决策的验收请求。</p>}</section>
@@ -2187,10 +2197,9 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const timeId = `${listId}-${index}-time`;
     const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.next && nextId, contextId, timeId].filter(Boolean).join(' ');
     const viewLabel = exactTask ? '打开任务' : result ? '查看结果' : '查看任务';
-    const viewTask = <button className="button" disabled={busy} type="button" onClick={() => {
-      if (!exactTask && result && activityById) onView(item, { openDeliverables: true });
-      else onView(item);
-    }} aria-label={`${viewLabel}：${goal}`} aria-describedby={descriptionId}>{viewLabel}</button>;
+    const viewTask = <button className="button" disabled={busy} type="button" onClick={(event) => onView(item, {
+      openDeliverables: !exactTask && Boolean(result && activityById), trigger: event.currentTarget,
+    })} aria-label={`${viewLabel}：${goal}`} aria-describedby={descriptionId}>{viewLabel}</button>;
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activityById ? -1 : undefined}
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
