@@ -233,6 +233,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const firstRead = await feedback.locator('time').getAttribute('datetime');
       expect(new Date(firstRead).toISOString()).toBe(firstRead);
       expect(await refresh.isDisabled()).toBe(true);
+      expect(await refresh.evaluate(button => button === document.activeElement)).toBe(true);
+      const requestCount = await refreshPage.evaluate(() => window.todoReads.overview.length);
+      await refreshPage.keyboard.press('Enter');
+      expect(await refreshPage.evaluate(() => window.todoReads.overview.length)).toBe(requestCount);
       await refreshPage.clock.runFor(500);
       expect(await feedback.textContent()).toContain('正在刷新工作台');
       await refreshPage.clock.runFor(4500);
@@ -242,6 +246,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await feedback.getByText(/本次刷新失败/).waitFor();
       expect(await feedback.locator('time').getAttribute('datetime')).toBe(firstRead);
       expect(await refresh.isEnabled()).toBe(true);
+      expect(await refresh.evaluate(button => button === document.activeElement)).toBe(true);
       await refreshPage.getByText('查看刷新错误', { exact: true }).press('Enter');
       await refreshPage.getByText('读取超过 15 秒', { exact: true }).waitFor();
       expect(await search.inputValue()).toBe('合成交办');

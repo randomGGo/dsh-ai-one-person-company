@@ -3520,6 +3520,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </div>;
   };
   const refreshFeedback = manualRefresh ?? refreshStatus;
+  const refreshBlocked = busy || workspaceBootPending || Boolean(workspaceBootError) || hasUnsavedDraft || archivePathDirty;
   const manualRefreshFailed = manualRefresh?.status === 'failed';
   const refreshFeedbackText = manualRefreshFailed ? '本次刷新失败。已保留当前页面，可再次刷新工作台。'
     : manualRefresh?.status === 'slow' ? '仍在从 DSH 读取，当前页面保留。'
@@ -3562,7 +3563,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </nav>
       <div className="workbench-head-actions">
         {preview && !adapter.persistentPreview && <span className="command-preview-label" title="刷新后重置，不读取正式资料。">合成预览</span>}
-        {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button" disabled={busy || workspaceBootPending || Boolean(workspaceBootError) || hasUnsavedDraft || archivePathDirty} title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined} onClick={refreshWorkbench} type="button">刷新工作台</button>}
+        {(adapter.sharedBridge === true || workspace.sharedWorkspace === true) && <button className="button workbench-refresh-action"
+          type="button" aria-disabled={refreshBlocked || undefined}
+          title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined}
+          onClick={() => { if (!refreshBlocked) void refreshWorkbench(); }}>刷新工作台</button>}
         {activeTab === 'overview' && <button ref={overviewCreateButton} className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
         <WorkbenchBuildMeta pageVisible={pageVisible} />
         <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
