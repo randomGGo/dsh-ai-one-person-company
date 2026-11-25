@@ -47,7 +47,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const [metadataNotice, setMetadataNotice] = useState('');
   const consumedMetadataRequest = useRef(0);
   const metadataInFlight = useRef(null);
-  const requestedDownloadVersion = useRef(null);
   const checkButton = useRef(null);
   const downloadButton = useRef(null);
   const attachDownloadButton = useCallback((node) => {
@@ -79,7 +78,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     || ['same', 'older'].includes(visibleUpdateState.stagedVersionRelation));
   const checkedRelease = visibleUpdateState?.lastCheckOutcome === 'checked'
     && visibleUpdateState.latest?.channel === visibleUpdateState.channel ? visibleUpdateState.latest : null;
-  const availableVersion = visibleUpdateState?.updateAvailable === true ? checkedRelease?.version : null;
   const stagedDsh = staged?.receipt?.dshCompatibility;
   const incompatibleDsh = stagedDsh && visibleUpdateState?.dshCompatibility && stagedDsh !== visibleUpdateState.dshCompatibility;
   const liveCandidate = staged?.status === 'pending-safe-install' && visibleUpdateState.stagedVersionRelation === 'newer'
@@ -92,8 +90,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const updateOperation = observedOperation === 'closing' || observedOperation === 'closed'
     ? observedOperation : observedOperation === 'checking' && ['downloading', 'verifying'].includes(visibleUpdateState.operationPhase)
       ? visibleUpdateState.operationPhase : updateBusy && pendingUpdateOperation ? pendingUpdateOperation : observedOperation;
-  const offeredDownloadVersion = preparingDownload ? requestedDownloadVersion.current
-    : checkedRelease?.status === 'available' ? availableVersion : null;
+  const showDownload = preparingDownload
+    || (visibleUpdateState?.updateAvailable === true && checkedRelease?.status === 'available' && Boolean(checkedRelease.version));
   const updateOperationBlocksActions = BLOCKING_UPDATE_STATUSES.has(observedOperation)
     || updateStateLoading || updateStateAdapter !== adapter;
   const updateControlsDisabled = updateBusy || updateOperationBlocksActions;
@@ -143,6 +141,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     if (!active) {
       setMetadataNotice('');
       setPackageFeedback(null);
+      setUpdateMessage('');
       setUpdateStateLoading(false);
       return cancelRead;
     }
@@ -159,7 +158,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       setUpdateBusy(false);
       setPendingUpdateOperation(null);
       setUpdateReadMessage('');
-      if (value?.message) setUpdateMessage(value.message);
     }).catch((error) => {
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
       setUpdateStateLoading(false);
@@ -189,7 +187,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
         acceptUpdateState(requestAdapter, current);
         setUpdateReadMessage('');
-        setUpdateMessage(current?.message ?? '');
         refreshCount += 1;
         const stillWorking = WORKING_UPDATE_STATUSES.has(current?.operationStatus) || preparingDownload;
         if (stillWorking && refreshCount < pollLimit) {
@@ -226,8 +223,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
       acceptUpdateState(requestAdapter, current);
       setUpdateReadMessage('本机更新状态已刷新。');
-      setUpdateMessage(current?.message ?? '');
-      if (!updateBusy) setMetadataNotice('');
+      if (!updateBusy) {
+        setUpdateMessage('');
+        setMetadataNotice('');
+      }
       if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } catch (error) {
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
@@ -287,7 +286,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           const current = await readUpdateState(requestAdapter);
           if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
           acceptUpdateState(requestAdapter, current);
-          if (!metadataOnly && !isOnlinePackageAction && current?.message) setUpdateMessage(current.message);
           if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
         } catch { /* Keep the original action failure visible. */ }
       }
@@ -373,7 +371,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   };
 
   const updateErrorText = (message) => ({
-    'update-no-public-release': '上次检查无法确认该 GitHub 发行源的版本。可重新检查。',
+    'update-no-public-release': '无法确认该 GitHub 发行源的版本。可重新检查。',
     'update-release-source-unavailable': '无法访问发行源，未能确认最新版本。仓库可能暂不可公开访问。',
     'update-no-stable-release': '可以读取发行源，但 GitHub 未返回最新稳定版。',
     'update-no-test-release': '可以读取发行源，最近的发行记录中没有测试版。',
@@ -428,6 +426,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     : packageFeedback?.source === 'online' ? shownUpdateMessage : metadataNotice;
   const importNotice = importingPackage ? UPDATE_OPERATION_MESSAGES[updateOperation]
     : packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
+  const previousUpdateNotice = !updateMessage && !packageFeedback && !metadataNotice && !updateBusy
+    && !WORKING_UPDATE_STATUSES.has(observedOperation) ? shownUpdateMessage : '';
 
   const markRead = () => {
     try { window.localStorage.setItem(readStateKey, releaseId); } catch { /* Read state is a convenience and remains available for this session. */ }
@@ -444,12 +444,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
             <button ref={checkButton} className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) checkVersion();
             }}>检查版本</button>
-            {offeredDownloadVersion && <button ref={attachDownloadButton} className="button" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
-              if (updateControlsDisabled) return;
-              requestedDownloadVersion.current = offeredDownloadVersion;
-              void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
-            }}>下载更新包 {offeredDownloadVersion}</button>}
-            <small>检查只查询版本。下载后的更新由你确认安装。</small>
+            {showDownload && <button ref={attachDownloadButton} className="button" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+              if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
+            }}>检查并下载更新包</button>}
+            <small>检查只查询版本。{showDownload && '下载时会重新检查所选渠道，安装需另行确认。'}</small>
           </> : <>
             <button className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
@@ -485,6 +483,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <button className="button" type="button" aria-disabled={updateStateRefreshing} onClick={refreshUpdateState}>刷新本机状态</button>
           <p className="release-update-status release-action-feedback release-live-message" role="status">{updateReadMessage}</p>
         </div>
+        {previousUpdateNotice && <p className="release-previous-result"><b>上次更新记录</b> · {previousUpdateNotice}</p>}
+        <p className="release-update-status release-live-message" role="status">{updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
         {checkedRelease && <p>最近确认的发行版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
         {staged && <div className="release-update-stage" role="status">
           <b>{retainedStage ? '本机保留的暂存记录' : '本机待安装包'} {staged.version}（{channelLabel(staged.channel)}）</b>
@@ -510,7 +510,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <summary>更新受阻与回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol>
         </details></div>
       </> : <p>当前运行模式没有更新 Host 接口，无法进行检查或导入。</p>}
-      <p className="release-update-status release-live-message" role="status">{!primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
     </section>
 
     <section className="release-diagnostic" aria-label="本机诊断信息">

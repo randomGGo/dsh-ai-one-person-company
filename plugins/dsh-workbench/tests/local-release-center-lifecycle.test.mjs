@@ -136,10 +136,10 @@ describe('LocalReleaseCenter update lifecycle', () => {
   it('shows source failures separately from a verified version and downloads only after a separate action', async () => {
     const name = 'separate-version-check';
     const initial = { operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1',
-      latest: { channel: 'stable', status: 'up-to-date', version: '0.1.1' }, lastCheckOutcome: 'failed' };
+      latest: { channel: 'stable', status: 'up-to-date', version: '0.1.1' }, lastCheckOutcome: 'failed', message: 'update-http-403' };
     const states = new Map([[name, initial]]);
     const actionHeld = new Map();
-    const { context, page, actionCalls } = await createHarness(states, new Map(), new Set(), actionHeld);
+    const { context, page, calls, actionCalls } = await createHarness(states, new Map(), new Set(), actionHeld);
     let checks = 0;
     let failFirstCheck;
     try {
@@ -160,7 +160,16 @@ describe('LocalReleaseCenter update lifecycle', () => {
       }, name);
       const check = page.getByRole('button', { name: '检查版本', exact: true });
       const releaseStatus = page.locator('.release-metadata-feedback');
+      const previousResult = page.locator('.release-previous-result');
       await expect.poll(() => check.isEnabled()).toBe(true);
+      expect(await previousResult.count()).toBe(1);
+      await expectText(previousResult, '上次更新记录 · 发行源拒绝访问');
+      await page.getByRole('button', { name: '刷新本机状态' }).click();
+      await expectText(page.locator('.release-update-readback'), '本机更新状态已刷新。');
+      expect(await previousResult.textContent()).toContain('上次更新记录 · 发行源拒绝访问');
+      expect(await releaseStatus.textContent()).toBe('');
+      expect(calls.get(name)).toBe(2);
+      expect(checks).toBe(0);
       await page.evaluate(() => { window.initialReleaseStatus = document.querySelector('.release-metadata-feedback'); });
       await check.press('Enter');
       await expectText(releaseStatus, '正在检查版本信息');
@@ -170,6 +179,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.keyboard.press('Space');
       failFirstCheck(new Error('update-http-404'));
       await expectText(page.locator('.release-metadata-feedback'), '无法确认更新');
+      expect(await previousResult.count()).toBe(0);
       expect(checks).toBe(1);
       expect(await check.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await page.locator('.release-center').textContent()).not.toContain('已是此渠道的最新版本');
@@ -183,7 +193,8 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(actionCalls.get(name) ?? 0).toBe(0);
       let finishDownload;
       actionHeld.set(name, { promise: new Promise((resolve) => { finishDownload = resolve; }) });
-      const download = page.getByRole('button', { name: '下载更新包 0.1.2' });
+      const download = page.getByRole('button', { name: '检查并下载更新包', exact: true });
+      await expectText(page.locator('.release-check-primary'), '下载时会重新检查所选渠道');
       await download.press('Enter');
       await expect.poll(() => actionCalls.get(name)).toBe(1);
       expect(await download.isEnabled()).toBe(false);
@@ -200,11 +211,11 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.clock.runFor(1500);
       await expectText(releaseStatus, '正在校验更新包。');
       const staged = { ...states.get(name), operationStatus: 'idle', operationPhase: null,
-        staged: { version: '0.1.2', channel: 'stable' }, latest: { channel: 'stable', version: '0.1.2', status: 'downloaded-and-verified' },
+        staged: { version: '0.1.3', channel: 'stable' }, latest: { channel: 'stable', version: '0.1.3', status: 'downloaded-and-verified' },
         message: '更新包已暂存，通过 Release 来源、包内完整性和兼容性检查。' };
       states.set(name, staged);
       finishDownload(staged);
-      await expectText(page.locator('.release-update'), '本机待安装包 0.1.2');
+      await expectText(page.locator('.release-update'), '本机待安装包 0.1.3');
       await expectText(releaseStatus, '更新包已暂存，通过 Release 来源、包内完整性和兼容性检查。');
       expect(await page.getByText(staged.message, { exact: true }).count()).toBe(1);
       expect(await download.count()).toBe(0);
