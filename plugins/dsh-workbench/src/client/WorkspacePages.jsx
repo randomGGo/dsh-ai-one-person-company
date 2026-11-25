@@ -2036,7 +2036,7 @@ function reviewActorLabel(actor, preview = false) {
 
 const EMPTY_TODO_RECORDS = [];
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2083,20 +2083,20 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       if (!deliveryByTask.has(item.handoffId)) deliveryByTask.set(item.handoffId, []);
       deliveryByTask.get(item.handoffId).push(item);
     }
-    const allGroups = tasksForGroups(handoffs, TASK_GROUPS, completedWorkflowIds, deliveryByTask);
-    const followUpCount = todoCount(handoffs, completedWorkflowIds, deliveryByTask);
+    const allGroups = tasksForGroups(handoffs, TASK_GROUPS, completedWorkflowIds, deliveryByTask, activeWorkflowByTask);
+    const followUpCount = todoCount(handoffs, completedWorkflowIds, deliveryByTask, activeWorkflowByTask);
     const activeCount = allGroups.find((group) => group.id === 'active')?.items.length ?? 0;
     const failedCount = allGroups.find((group) => group.id === 'failed')?.items.length ?? 0;
     const queuedCount = allGroups.find((group) => group.id === 'queued')?.items.length ?? 0;
     const activityById = new Map(handoffs.map(item => [item.id, describeTodoActivity(item, {
       decision: decisionByTask.get(item.id), review: reviewByTask.get(item.id), proposal: proposalByTask.get(item.id),
       permission: permissionByTask.get(item.id), authorization: authorizationByTask.get(item.id), deliveries: deliveryByTask.get(item.id), completedWorkflowIds,
-      completedDelivery: completedDeliveryByTask?.get(item.id),
+      completedDelivery: completedDeliveryByTask?.get(item.id), activeStep: activeWorkflowByTask?.get(item.id),
     })]));
     const waitingCount = [...activityById.values()].filter(activity => activity.waiting).length;
     return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
       activeCount, failedCount, queuedCount, activityById, waitingCount };
-  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask]);
+  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask]);
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const showRecentTasks = filter === 'recent';
   const recentTasks = useMemo(() => showRecentTasks ? recentTodoTasks(handoffs) : undefined, [handoffs, showRecentTasks]);
@@ -2383,7 +2383,8 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
           return <button key={stepId} className="button" disabled={busy} type="button" aria-label={`${label}：${goal}`} aria-describedby={descriptionId}
             onClick={(event) => onView(target, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget })}>{label}</button>;
         }) : <button className="button" disabled={busy} type="button" aria-label={`${nextAction.label}：${goal}`} aria-describedby={descriptionId}
-          onClick={(event) => onView(target, { preserveSameCardDraft: true, openTaskSection: nextAction.section, sourceTaskAction: nextAction, trigger: event.currentTarget })}>{nextAction.label}</button>}
+          onClick={(event) => onView(target, { preserveSameCardDraft: true, openTaskSection: nextAction.section, workflowStepId: nextAction.stepId,
+            sourceTaskAction: nextAction, trigger: event.currentTarget })}>{nextAction.label}</button>}
         {result && viewTask}
       </div> : viewTask}
     </article>;

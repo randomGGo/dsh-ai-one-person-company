@@ -468,7 +468,8 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
       }
       window.ownerWrites = [];
       const adapter = {
-        getWorkspace: async () => ({ cards: [card], agents: [agent], handoffs: [parent, child], goalWorkflowCapability: true }),
+        getWorkspace: async () => ({ cards: [card], agents: [agent], handoffs: [parent, child], goalWorkflowCapability: true,
+          pendingDeliveryAcceptances: [], activeWorkflowSteps: [{ handoffId: parent.id, stepId: step.id, title: step.title, status: step.status }] }),
         getGoalWorkflow: async id => {
           if (window.ownerReadFailed) throw new Error('fixture read failed');
           return id === parent.id ? current() : null;
@@ -503,9 +504,12 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await page.setContent('<!doctype html><div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
-    const parentRow = page.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成人工结果与复核' });
-    await parentRow.getByRole('button', { name: /^查看任务/ }).press('Enter');
+    const rows = page.getByRole('region', { name: '任务筛选结果' });
+    const parentRow = rows.getByRole('region', { name: /^工作流待跟进/ }).locator('article').filter({ hasText: '合成人工结果与复核' });
+    await parentRow.getByRole('button', { name: /^查看已派发步骤/ }).press('Enter');
+    await rows.getByRole('region', { name: /^待启动/ }).getByText('合成执行子任务', { exact: true }).waitFor();
     const panel = page.getByRole('region', { name: '目标工作流' });
+    await panel.getByRole('heading', { name: /合成步骤/ }).and(page.locator(':focus')).waitFor();
     const summary = panel.getByRole('textbox', { name: 'Owner 手动提交结果' });
     const submit = panel.getByRole('button', { name: '提交结果供复核', exact: true });
     const reconcile = panel.getByRole('button', { name: '核对保存结果', exact: true });
@@ -533,6 +537,8 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await page.clock.fastForward(15_100);
     await reconcile.press('Enter');
     await panel.getByText('已核对第 1 轮结果提交回执。', { exact: true }).waitFor();
+    await parentRow.getByText('交付待复核', { exact: true }).waitFor();
+    await page.getByRole('region', { name: '当前任务进展' }).getByRole('button', { name: '查看待复核步骤', exact: true }).waitFor();
     await panel.getByText('记录 Owner 人工复核', { exact: true }).press('Enter');
     const note = panel.getByRole('textbox', { name: '复核说明' });
     const review = panel.getByRole('button', { name: '记录复核通过', exact: true });

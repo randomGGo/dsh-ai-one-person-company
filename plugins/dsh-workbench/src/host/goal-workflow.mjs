@@ -5,6 +5,7 @@ import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
 import { isRegisteredTestReport } from './task-deliverables.mjs';
@@ -155,8 +156,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
   }
 
   function listCompletedWorkflowHandoffIds(handoffs) {
-    const idleRoots = new Map(handoffs.filter(({ execution }) => execution.status === 'pending'
-      && !execution.sessionId && !execution.requestId && !execution.promptIntentAt && !execution.queue)
+    const idleRoots = new Map(handoffs.filter(({ execution }) => isIdleTaskExecution(execution))
       .map(handoff => [handoff.id, handoff]));
     if (!idleRoots.size) return [];
     const rows = store.db.prepare(`SELECT handoff_id,binding_json FROM workbench_goal_workflows
@@ -168,6 +168,25 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
         END`).all(JSON.stringify([...idleRoots.keys()]));
     return rows.filter(row => row.binding_json === JSON.stringify(bindingForRoot(idleRoots.get(row.handoff_id))))
       .map(row => row.handoff_id);
+  }
+
+  function listActiveWorkflowSteps(handoffs) {
+    const roots = new Map(handoffs.filter(canShowActiveWorkflowStep).map(handoff => [handoff.id, handoff]));
+    if (!roots.size) return [];
+    const rows = store.db.prepare(`SELECT handoff_id,binding_json,workflow_json FROM workbench_goal_workflows
+      WHERE handoff_id IN (SELECT value FROM json_each(?))
+        AND CASE WHEN json_valid(workflow_json) THEN
+          json_extract(workflow_json,'$.handoffId')=handoff_id
+          AND json_extract(workflow_json,'$.status')='active'
+          AND json_type(workflow_json,'$.steps')='array'
+        END`).iterate(JSON.stringify([...roots.keys()]));
+    const steps = [];
+    for (const row of rows) {
+      if (row.binding_json !== JSON.stringify(bindingForRoot(roots.get(row.handoff_id)))) continue;
+      const step = activeWorkflowStep(JSON.parse(row.workflow_json));
+      if (step) steps.push(step);
+    }
+    return steps;
   }
 
   function listPendingDeliveryAcceptances(handoffs) {
@@ -1767,7 +1786,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     return result.reviewHandoffId ? store.getHandoff(result.reviewHandoffId) : null;
   }
 
-  return { get, listPendingDeliveryAcceptances, listCompletedWorkflowHandoffIds, listCompletedDeliverySummaries, getCurrentDispatchedAttempt, inspectManualFileSession, assertManualFileExecutionReady, getTaskContextForPrompt, getReviewAssignment, getCollectionAssignment, createCollectionHandoff, isCurrentDispatchedChild, suggest, update, updateAsAgent, recordDeliveryAcceptance,
+  return { get, listPendingDeliveryAcceptances, listCompletedWorkflowHandoffIds, listCompletedDeliverySummaries, listActiveWorkflowSteps, getCurrentDispatchedAttempt, inspectManualFileSession, assertManualFileExecutionReady, getTaskContextForPrompt, getReviewAssignment, getCollectionAssignment, createCollectionHandoff, isCurrentDispatchedChild, suggest, update, updateAsAgent, recordDeliveryAcceptance,
     dispatchAuthorized, captureCompletedChild, captureAssignedTaskResult, assignContinuationReview, reserveFailedReviewRound,
     captureCompletedExternalResult, getCompletedSourceOrigin, captureCompletedDiscoveryEvidence, createDiscoveryReviewContainer,
     bindDiscoveryReview, captureCompletedDiscoveryReview, dispatchPendingAuthorized, reserveApprovedReworkHandoff, reserveActivatedReworkReview };

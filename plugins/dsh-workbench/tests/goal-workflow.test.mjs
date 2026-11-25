@@ -646,8 +646,18 @@ describe('goal workflow lifecycle', () => {
     const planned = service.update({ handoffId: root.id, action: 'plan', steps: [{ title: '核对资料', acceptance: '给出可检查的依据。' }] });
     const stepId = planned.steps[0].id;
     expect(planned.steps[0].acceptanceItems).toBeUndefined();
+    const stepSummary = { handoffId: root.id, stepId, title: '核对资料' };
+    const activeSteps = () => service.listActiveWorkflowSteps(store.listHandoffs());
+    expect(activeSteps()).toEqual([{ ...stepSummary, status: 'planned' }]);
+    class RemoteBase { constructor(ctx) { this.ctx = ctx; } }
+    const Remote = createWorkbenchRemoteService({ Remote: () => () => {}, TypertRemoteService: RemoteBase });
+    const owner = new Remote({ invocation: { peer: { principal: { kind: 'owner' } } } }, store, {}, { goalWorkflow: service });
+    const overview = () => owner.invokeProductAction({ method: 'getWorkspaceOverview', args: [] }).then(({ value }) => value);
+    const detail = () => owner.invokeProductAction({ method: 'getWorkspaceDetail', args: [null] }).then(({ value }) => value);
+    expect(owner.getWorkspaceData({ bridge: true }).activeWorkflowSteps).toBeUndefined();
 
     const dispatched = service.update({ handoffId: root.id, action: 'dispatch', stepId });
+    expect(activeSteps()).toEqual([{ ...stepSummary, status: 'dispatched' }]);
     const firstChildId = dispatched.steps[0].childHandoffId;
     expect(service.get(firstChildId, { persistedRootOnly: true })).toBeNull();
     expect(service.get(root.id, { persistedRootOnly: true })).toEqual(dispatched);
@@ -662,6 +672,7 @@ describe('goal workflow lifecycle', () => {
     expect(service.isCurrentDispatchedChild(firstChildId)).toBe(true);
     expect(service.update({ handoffId: root.id, action: 'submit', stepId, summary: '人工提交：资料已核对。' }).steps[0].result).toMatchObject({ source: 'owner', summary: '人工提交：资料已核对。' });
     expect(service.update({ handoffId: root.id, action: 'review', stepId, decision: 'rework', note: '补充一个来源。' }).steps[0]).toMatchObject({ status: 'rework', attempts: [{ attempt: 1, review: { decision: 'rework', note: '补充一个来源。' } }] });
+    expect(activeSteps()).toEqual([{ ...stepSummary, status: 'rework' }]);
     expect(service.isCurrentDispatchedChild(firstChildId)).toBe(false);
 
     const staleDispatch = { handoffId: root.id, action: 'dispatch', stepId, attempt: 0 };
@@ -675,26 +686,34 @@ describe('goal workflow lifecycle', () => {
       .run(JSON.stringify({ version: 1, summary: '执行产生的结果', metrics: [] }), second.steps[0].childHandoffId);
     expect(() => service.update({ handoffId: root.id, action: 'submit', stepId, summary: '人工覆盖结果' })).toThrow('goal-workflow-manual-override-forbidden');
     expect(service.update({ handoffId: root.id, action: 'submit', stepId }).steps[0].result).toMatchObject({ source: 'workbench_execution', summary: '执行产生的结果' });
+    expect((await overview()).activeWorkflowSteps).toEqual([{ ...stepSummary, status: 'submitted' }]);
+    expect((await detail()).activeWorkflowSteps).toEqual([{ ...stepSummary, status: 'submitted' }]);
+    const updateExecution = store.db.prepare('UPDATE workbench_handoffs SET execution_status=? WHERE id=?');
+    updateExecution.run('completed', root.id);
+    expect(activeSteps()).toEqual([{ ...stepSummary, status: 'submitted' }]);
+    updateExecution.run('running', root.id);
+    expect(activeSteps()).toEqual([]);
+    updateExecution.run('pending', root.id);
+    const { binding_json: savedBinding } = store.db.prepare('SELECT binding_json FROM workbench_goal_workflows WHERE handoff_id=?').get(root.id);
+    const writeBinding = store.db.prepare('UPDATE workbench_goal_workflows SET binding_json=? WHERE handoff_id=?');
+    writeBinding.run('{}', root.id);
+    expect(activeSteps()).toEqual([]);
+    writeBinding.run(savedBinding, root.id);
     expect(service.listPendingDeliveryAcceptances(store.listHandoffs())).toEqual([]);
     expect(service.listCompletedWorkflowHandoffIds(store.listHandoffs())).toEqual([]);
     expect(service.update({ handoffId: root.id, action: 'review', stepId, decision: 'accept', note: '符合验收条件。' }).status).toBe('complete');
     expect(service.listPendingDeliveryAcceptances(store.listHandoffs())).toEqual([expect.objectContaining({
       handoffId: root.id, stepId, stepTitle: '核对资料', attempt: 2,
     })]);
-    class RemoteBase { constructor(ctx) { this.ctx = ctx; } }
-    const Remote = createWorkbenchRemoteService({ Remote: () => () => {}, TypertRemoteService: RemoteBase });
-    const owner = new Remote({ invocation: { peer: { principal: { kind: 'owner' } } } }, store, {}, { goalWorkflow: service });
-    const overview = () => owner.invokeProductAction({ method: 'getWorkspaceOverview', args: [] }).then(({ value }) => value);
     const firstOverview = await overview();
-    const scope = await owner.invokeProductAction({ method: 'getWorkspaceDetail', args: [null] });
-    expect(scope.value.handoffs).toEqual([]);
-    expect(scope.value.pendingDeliveryAcceptances).toEqual(firstOverview.pendingDeliveryAcceptances);
-    expect(scope.value.completedWorkflowHandoffIds).toEqual([root.id]);
+    const scope = await detail();
+    expect(scope.handoffs).toEqual([]);
+    expect(scope.pendingDeliveryAcceptances).toEqual(firstOverview.pendingDeliveryAcceptances);
+    expect(scope.completedWorkflowHandoffIds).toEqual([root.id]);
+    expect(firstOverview.activeWorkflowSteps).toEqual([]);
     expect(firstOverview.completedWorkflowHandoffIds).toEqual([root.id]);
     expect(firstOverview.overviewHandoffs.find(({ id }) => id === root.id).execution).toMatchObject({ status: 'pending', sessionId: null });
     expect(firstOverview.pendingDeliveryAcceptances[0]).toMatchObject({ handoffId: root.id, stepId, attempt: 2 });
-    const { binding_json: savedBinding } = store.db.prepare('SELECT binding_json FROM workbench_goal_workflows WHERE handoff_id=?').get(root.id);
-    const writeBinding = store.db.prepare('UPDATE workbench_goal_workflows SET binding_json=? WHERE handoff_id=?');
     writeBinding.run('{}', root.id);
     expect(service.listPendingDeliveryAcceptances(store.listHandoffs())).toEqual([]);
     expect((await overview()).pendingDeliveryAcceptances).toEqual([]);
@@ -703,7 +722,6 @@ describe('goal workflow lifecycle', () => {
     expect(service.update({ handoffId: root.id, action: 'archive' })).toMatchObject({ status: 'archived', steps: [{ status: 'accepted', attempt: 2, attempts: [{ attempt: 1 }, { attempt: 2 }] }] });
     expect(service.listPendingDeliveryAcceptances(store.listHandoffs())).toEqual([]);
     expect((await overview()).completedWorkflowHandoffIds).toEqual([root.id]);
-    const updateExecution = store.db.prepare('UPDATE workbench_handoffs SET execution_status=? WHERE id=?');
     updateExecution.run('running', root.id);
     expect((await overview()).completedWorkflowHandoffIds).toEqual([]);
     updateExecution.run('pending', root.id);

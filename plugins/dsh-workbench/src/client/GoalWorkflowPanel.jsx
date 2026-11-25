@@ -281,6 +281,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         if (restored.needsReadback) setPlanSave({ scope, phase: 'complete', message: '已核对保存结果，计划与原草稿一致。' });
       }
       setWorkflowRead({ scope, workflow: value });
+      if (value && value.status !== 'child') onDeliveryRead?.(value);
       if (!value && typeof adapter.getGoalWorkflowSuggestion === 'function') {
         try {
           const suggested = await readWithDeadline(() => adapter.getGoalWorkflowSuggestion(handoffId), controller);
@@ -297,7 +298,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     };
     void load();
     return () => { disposed = true; sequence.current += 1; controller.abort(); };
-  }, [scope, taskPlanDrafts]);
+  }, [scope, taskPlanDrafts, onDeliveryRead]);
   const openDeliveryAcceptance = (stepId) => {
     const target = document.getElementById(deliveryAcceptanceId(stepId));
     return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target, onFocusDeliveryReceipt));
@@ -333,7 +334,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const step = Array.from(region.querySelectorAll('[data-workflow-step]'))
           .find(element => element.dataset.workflowStep === stepFocus.stepId);
         const heading = step?.querySelector('header > h5');
-        setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看父工作流的现有步骤。');
+        setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
         if (heading) onFocusDeliveryReceipt?.(heading);
       }
       onStepFocused?.(stepFocus);

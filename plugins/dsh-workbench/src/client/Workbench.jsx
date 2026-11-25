@@ -23,7 +23,7 @@ import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
-import { canAssignCardAgent, canInspectTaskContinuation, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { activeWorkflowStepLabel, canAssignCardAgent, canInspectTaskContinuation, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -33,6 +33,7 @@ import { TaskMemoryManifest } from './TaskMemoryManifest.jsx';
 import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
 import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
+import { activeWorkflowStep } from '../shared/active-workflow-step.mjs';
 import { matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
 import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
@@ -297,6 +298,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     [workspace.completedWorkflowDeliverySummaries]);
   const pendingDeliveryIds = useMemo(() => new Set(workspace.pendingDeliveryAcceptances?.map(item => item.handoffId)), [workspace.pendingDeliveryAcceptances]);
   const statusForTask = useCallback(handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds), [completedWorkflowIds, pendingDeliveryIds]);
+  const activeWorkflowByTask = useMemo(() => new Map(workspace.activeWorkflowSteps?.map(step => [step.handoffId, step])),
+    [workspace.activeWorkflowSteps]);
+  const statusForCardTask = handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask);
   const relatedHandoffs = workspace.detailCardId !== undefined ? todoHandoffs : workspace.handoffs;
   const useOverviewRead = !preview && typeof adapter.getWorkspaceOverview === 'function';
   const [workspaceBootPending, setWorkspaceBootPending] = useState(true);
@@ -616,6 +620,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (displayStatus === 'completed' && handoff.execution?.status === 'pending') return '工作流已完成';
     return executionStatus(status, handoff);
   };
+  const cardExecutionStatus = (status, handoff) => statusForCardTask(handoff) === 'workflow_followup'
+    ? activeWorkflowStepLabel(activeWorkflowByTask.get(handoff.id)) ?? overviewExecutionStatus(status, handoff)
+    : overviewExecutionStatus(status, handoff);
 
   const updateReviewDraftDirty = (handoffId, dirty) => setReviewDraftHandoffIds((old) => {
     const next = new Set(old);
@@ -2443,15 +2450,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const syncWorkflowTodo = useCallback((workflow) => {
     const current = pendingWorkflowDeliveryAcceptances(workflow);
     const receipt = completedWorkflowDeliverySummary(workflow);
+    const active = activeWorkflowStep(workflow);
     setWorkspace(old => {
       if (!Array.isArray(old.pendingDeliveryAcceptances)) return old;
       const completed = old.completedWorkflowHandoffIds?.filter(id => id !== workflow.handoffId);
       if (completed && ['complete', 'archived'].includes(workflow.status)) completed.push(workflow.handoffId);
       const summaries = (old.completedWorkflowDeliverySummaries ?? []).filter(item => item.handoffId !== workflow.handoffId);
       if (receipt) summaries.push(receipt);
+      const activeSteps = (old.activeWorkflowSteps ?? []).filter(item => item.handoffId !== workflow.handoffId);
+      if (active) activeSteps.push(active);
       return {
         ...old, pendingDeliveryAcceptances: [...current, ...old.pendingDeliveryAcceptances.filter(item => item.handoffId !== workflow.handoffId)],
-        completedWorkflowDeliverySummaries: summaries,
+        completedWorkflowDeliverySummaries: summaries, activeWorkflowSteps: activeSteps,
         ...(completed ? { completedWorkflowHandoffIds: completed } : {}),
       };
     });
@@ -3322,7 +3332,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const staffingRoster = [...workspace.agents, ...(workspace.teamProposalAgents ?? []).filter(agent => !workspace.agents.some(active => active.id === agent.id))];
   const cardAgentRoster = [...staffingRoster, ...(workspace.organizationCatalog?.inactiveAgents ?? []).filter(agent => !staffingRoster.some(member => member.id === agent.id))];
   const selectedCardAssignee = selectedCard && describeCardAssignee(selectedCard, cardAgentRoster.find((agent) => agent.id === selectedCard.responsibleAgentId));
-  const pendingCount = todoBadgeCount(todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds);
+  const pendingCount = todoBadgeCount(todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask);
   const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab) && !(graphAgentJourney && activeTab === 'agentSettings');
   const returnFromGraphAgent = () => {
     if (!graphAgentJourney || activeTab !== 'agentSettings' || busyRef.current || archivePathDirty || hasUnsavedDraft) return false;
@@ -3491,7 +3501,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const workflowRoot = deliveries.length > 0 || completedWorkflowIds.has(handoff.id);
     const completedDelivery = completedDeliveryByTask.get(handoff.id);
     const activity = isIdleWorkflowRoot(handoff, workflowRoot) ? describeTodoActivity(handoff, { deliveries, completedWorkflowIds, completedDelivery }) : null;
-    return { deliveries, activity, completedDelivery };
+    const activeStep = statusForCardTask(handoff) === 'workflow_followup' ? activeWorkflowByTask.get(handoff.id) : null;
+    return { deliveries, activity, completedDelivery, activeStep };
   };
   const selectedWorkflow = selectedTask ? workflowProgressFor(selectedTask) : null;
   const archivedWorkflow = archivedTodoDetail ? workflowProgressFor(archivedHandoff) : null;
@@ -3499,9 +3510,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedAuthorization = (workspace.nativeTextAuthorizations ?? []).find(grant => grant.handoffId === selectedTask?.id);
   const selectedTaskActivity = selectedTask ? describeTodoActivity(selectedTask, { decision: selectedTaskDecision, review: selectedTaskReview,
     proposal: osActionProposalFor(selectedTask), authorization: selectedAuthorization, deliveries: selectedWorkflow.deliveries,
-    completedWorkflowIds, completedDelivery: selectedWorkflow.completedDelivery }) : null;
+    completedWorkflowIds, completedDelivery: selectedWorkflow.completedDelivery, activeStep: selectedWorkflow.activeStep }) : null;
   const selectedTaskPhase = selectedTask?.execution?.status;
-  const canSetDeliveryPlan = selectedTaskWorkflowAvailable && selectedTaskPhase === 'pending' && !selectedWorkflow?.activity;
+  const canSetDeliveryPlan = selectedTaskWorkflowAvailable && selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !selectedWorkflow?.activeStep;
+  const activeWorkflowShortcut = selectedTaskActivity?.displayStatus === 'workflow_followup' ? selectedTaskActivity.nextAction : null;
   const selectedTaskStartUnconfirmed = selectedTaskPhase === 'pending' && unconfirmedNativeStarts.has(selectedTask.id);
   const selectedTaskPaused = selectedTaskPhase === 'queued_paused';
   const selectedTaskInterrupted = selectedTaskPhase === 'interrupted';
@@ -3533,7 +3545,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       ? selectedTaskReviews.length
         ? '旧验收不适用于当前成果' : '尚未记录验收'
       : null;
-  const selectedTaskNext = selectedQuestion && checkAuthorization ? '先查看本次问答范围，再决定是否授权并回答。'
+  const selectedTaskNext = activeWorkflowShortcut ? selectedTaskActivity.next
+    : selectedQuestion && checkAuthorization ? '先查看本次问答范围，再决定是否授权并回答。'
     : checkSession ? (workspace.nativeTextExecutionReadiness?.ready === true
       ? '执行授权有效。启动前请核对会话和权限。' : '执行授权有效，执行环境尚未就绪。')
     : selectedTaskFailure && ['执行失败', '中断，结果待核对'].includes(selectedTaskActivity?.label) ? selectedTaskFailure.nextAction
@@ -3772,7 +3785,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         /></div>
         {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
           cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard} onViewHandoff={viewOverviewHandoff}
-          executionStatus={overviewExecutionStatus} statusForTask={statusForTask}
+          executionStatus={cardExecutionStatus} statusForTask={statusForCardTask}
           ownerId={overviewCardAgentId} onClearOwner={() => setOverviewCardAgentId(null)}
           onBackToGraph={overviewCardJourney && (() => {
             if (hasUnsavedDraft || busyRef.current) { setError('请先保存或放弃当前草稿，再返回关系画布'); return; }
@@ -3797,7 +3810,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
             ...old, [key]: { ...old[key], ...changes },
           }))}
-          executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
+          executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
         /></div>}
         <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}>
         {canSaveUnassignedTarget && <details className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
@@ -3821,7 +3834,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {ceoSavedTargetId && <button ref={ceoGoalReceiptButton} className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button>}
           </div>
         </details>}
-        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics}
+        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics}
           manualPatrolFeedback={manualPatrolFeedback} onRunManualPatrol={typeof adapter.runCeoManualPatrol === 'function' ? runCeoManualPatrol : undefined} onRefreshManualPatrol={refreshCeoManualPatrol}
           onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
         {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
@@ -3872,7 +3885,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState} handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} activeWorkflowByTask={activeWorkflowByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
         if (!composerOpen) {
           if (hasOtherDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
           if (!composerHasDraft) {
@@ -4036,12 +4049,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看恢复记录</button>
               </>)}
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={() => focusTaskSection('failure')}>查看故障记录</button>}
-            {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : '查看执行授权'}</button>}
+            {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
             {checkSession && <button className="button" type="button" onClick={() => focusTaskSection('session')}>核对会话与权限</button>}
             {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>查看成果</button>}
             {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
               onClick={() => focusTaskSection('review')}>{selectedTaskReviewAction}</button>}
-            {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => focusTaskSection('workflow')}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : canSetDeliveryPlan ? '设置交付与验收' : '查看交付与验收'}</button>}
+            {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => {
+              if (focusTaskSection('workflow') && activeWorkflowShortcut) {
+                setWorkflowStepFocus({ handoffId: selectedTask.id, stepId: activeWorkflowShortcut.stepId });
+              }
+            }}>{selectedWorkflow.deliveries.length ? '核对交付与终验' : activeWorkflowShortcut?.label ?? (canSetDeliveryPlan ? '设置交付与验收' : '查看交付与验收')}</button>}
           </>}
         </section>}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
@@ -4200,9 +4217,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {!needsFullWorkspace && !cardAssignmentOnly && (selectedCard || selectedHandoffs.length > 0) && activeTab !== 'overview' && <section className="handoff-box detail-handoff-box" aria-label="交办执行历史">
           {!todoTaskHeading && <div className="section-title"><h3>{selectedCard ? '交办与执行历史' : '普通问题历史'}</h3></div>}
           <div className="handoff-list">{currentTaskHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : currentTaskHistory.map((item, index) => {
-            const { activity: workflowProgress, deliveries: pendingDeliveries } = workflowProgressFor(item);
+            const { activity: workflowProgress, deliveries: pendingDeliveries, activeStep } = workflowProgressFor(item);
             const executionPhase = item.execution?.status ?? 'pending';
-            const taskStatus = workflowProgress?.label ?? executionStatus(executionPhase, item);
+            const currentProgress = workflowProgress ?? (activeStep ? describeTodoActivity(item, { activeStep }) : null);
+            const taskStatus = currentProgress?.label ?? cardExecutionStatus(executionPhase, item);
             const hasFirstActions = Boolean(todoTaskHeading && selectedTask?.id === item.id);
             const showHistoryHeading = otherHistoryCount > 0 && index === (currentTaskHistory[0]?.id === selectedHandoffId ? 1 : 0);
             const goalPreview = taskGoalPreview(item.goal);
@@ -4269,9 +4287,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const reviewHistory = (workspace.reviewRequests ?? []).filter((request) => request.handoffId === item.id);
               const currentReview = reviewHistory.find((request) => request.resultBinding !== 'stale');
               const reviewSummary = pendingDeliveries.length ? `待你终验（${pendingDeliveries.length} 项）`
-                : workflowProgress ? '见工作流交付详情' : currentReview ? (taskReviewLabels[currentReview.status] ?? '验收状态待核对')
+                : currentProgress?.label ? '见工作流交付详情' : currentReview ? (taskReviewLabels[currentReview.status] ?? '验收状态待核对')
                 : reviewHistory.length ? '旧验收不适用于当前成果' : '没有显示验收记录';
-              const taskNext = workflowProgress?.next ?? (executionPhase === 'completed' ? '查看成果和验收'
+              const taskNext = currentProgress?.next ?? (executionPhase === 'completed' ? '查看成果和验收'
                 : executionPhase === 'failed' ? '查看失败原因和已保存结果'
                   : executionPhase === 'interrupted' ? '只读核对原会话和已保存结果'
                     : executionPhase === 'queued_paused' ? '核对暂停原因及撤回条件'
@@ -4283,7 +4301,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {item.goal !== goalPreview && <FullTaskGoal goal={item.goal} />}
               </div>}
               {!hasFirstActions && <div className="task-current-summary" aria-label="当前任务状态">
-                <p><b>{workflowProgress ? '工作流状态：' : '执行状态：'}</b>{taskStatus}</p>
+                <p><b>{currentProgress?.displayStatus ? '工作流状态：' : '执行状态：'}</b>{taskStatus}</p>
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
                 <p><b>下一步：</b>{taskNext}</p>
               </div>}

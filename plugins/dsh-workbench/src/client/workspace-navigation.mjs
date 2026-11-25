@@ -1,6 +1,7 @@
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
+import { canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active-workflow-step.mjs';
 
 const OVERVIEW_VIEW_PREFERENCE = 'dsh-workbench-overview-view-v1';
 const OVERVIEW_VIEWS = new Set(['graph', 'list', 'projects']);
@@ -33,6 +34,7 @@ export const WORKSPACE_TAB_HINTS = {
 export const DEV_ACCEPTANCE_TAB = { id: 'devAcceptance', label: '开发验收' };
 
 export const TASK_GROUPS = [
+  { id: 'workflow-followup', label: '工作流待跟进', statuses: ['workflow_followup'] },
   { id: 'pending', label: '待启动', statuses: ['pending'] },
   { id: 'paused', label: '排队已暂停', statuses: ['queued_paused'] },
   { id: 'interrupted', label: '中断待跟进', statuses: ['interrupted'] },
@@ -44,7 +46,7 @@ export const TASK_GROUPS = [
   { id: 'cancelled', label: '已撤回', statuses: ['cancelled'] },
 ];
 
-export const TODO_STATUSES = new Set(['pending', 'queued_paused', 'interrupted', 'failed']);
+export const TODO_STATUSES = new Set(['workflow_followup', 'pending', 'queued_paused', 'interrupted', 'failed']);
 
 export function taskGoalPreview(goal) {
   const firstLine = goal.split(/\r?\n/u, 1)[0].trim();
@@ -76,24 +78,24 @@ export function cardsForSearch(cards, agents, query = '') {
 }
 
 export function isIdleWorkflowRoot(handoff, isWorkflowRoot) {
-  const execution = handoff.execution;
-  return isWorkflowRoot && execution?.status === 'pending'
-    && !execution.sessionId && !execution.requestId && !execution.promptIntentAt && !execution.queue;
+  return isWorkflowRoot && isIdleTaskExecution(handoff.execution);
 }
 
 function canShowWorkflowAcceptance(handoff) {
   return handoff.execution?.status === 'completed' || isIdleWorkflowRoot(handoff, true);
 }
 
-export function taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds) {
+export function taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask) {
   if (!handoff) return undefined;
   if (pendingDeliveryIds?.has(handoff.id) && canShowWorkflowAcceptance(handoff)) return 'awaiting_acceptance';
-  return isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id)) ? 'completed' : handoff.execution?.status;
+  if (isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id))) return 'completed';
+  if (canShowActiveWorkflowStep(handoff) && activeWorkflowByTask?.has(handoff.id)) return 'workflow_followup';
+  return handoff.execution?.status;
 }
 
-export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds, pendingDeliveryIds) {
+export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask) {
   return groups.map((group) => ({ ...group,
-    items: handoffs.filter((item) => group.statuses.includes(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds))) }));
+    items: handoffs.filter((item) => group.statuses.includes(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask))) }));
 }
 
 const TASK_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -167,6 +169,17 @@ const executionActions = {
   failed: ['执行失败', '打开任务排查失败原因', '你'],
 };
 
+const workflowStepActions = {
+  planned: ['步骤待派发', '打开步骤核对负责人和验收标准', '查看待派发步骤'],
+  dispatched: ['步骤已派发', '打开步骤查看执行任务和交付进度', '查看已派发步骤'],
+  submitted: ['交付待复核', '打开步骤核对本轮交付及复核进展', '查看待复核步骤'],
+  rework: ['步骤待返工', '打开步骤查看退回意见和返工要求', '查看待返工步骤'],
+};
+
+export function activeWorkflowStepLabel(step) {
+  return workflowStepActions[step?.status]?.[0];
+}
+
 export function todoActionMatchesTask(action, handoff) {
   return Boolean(action && handoff && action.handoffId === handoff.id && (!action.requestId || action.requestId === handoff.execution?.requestId)
     && (!action.sessionId || action.sessionId === handoff.execution?.sessionId));
@@ -176,7 +189,7 @@ export function workflowDecisionAppliesToTask(decision, handoff) {
   return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
 }
 
-export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery } = {}) {
+export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep } = {}) {
   const execution = handoff.execution ?? {};
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
     permission?.createdAt, ...deliveries.map(item => item.reviewedAt), completedDelivery?.acceptedAt, execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
@@ -230,6 +243,12 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   if (isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id))) {
     return { ...context, label: '工作流已完成', next: '查看交付与终验回执', displayStatus: 'completed', acceptanceLabel };
   }
+  const stepAction = canShowActiveWorkflowStep(handoff) && activeStep && workflowStepActions[activeStep.status];
+  if (stepAction) {
+    const [label, next, button] = stepAction;
+    return { ...describe([label, next], { reason: activeStep.title, waiting: activeStep.status !== 'dispatched',
+      nextAction: { ...taskAction(button, 'workflow'), stepId: activeStep.stepId } }), displayStatus: 'workflow_followup' };
+  }
   if (!proposal && permission?.status === 'recorded_unverified' && !permission.grant && execution.status === 'pending' && !execution.queue) {
     return describe(['待核对执行权限', '查看已记录的范围，再决定是否批准', '你'], { nextAction: taskAction('查看权限范围', 'permissions') });
   }
@@ -262,8 +281,8 @@ function taskTime(item) {
   return Number.isFinite(time) ? time : 0;
 }
 
-export function todoCount(handoffs, completedWorkflowIds, pendingDeliveryIds) {
-  return handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds))).length;
+export function todoCount(handoffs, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask) {
+  return handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask))).length;
 }
 
 export function pendingUserDecisionRequests(reviewRequests = []) {
@@ -313,8 +332,8 @@ export function rootHandoffForWorkflowDecision(decision, handoffs = []) {
   return handoffs.find((handoff) => handoff.id === decision.rootHandoffId) ?? null;
 }
 
-export function todoBadgeCount(handoffs, reviewRequests = [], workflowDecisions = [], pendingDeliveries = [], completedWorkflowIds) {
-  const ids = new Set(handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds))).map((item) => item.id).filter(Boolean));
+export function todoBadgeCount(handoffs, reviewRequests = [], workflowDecisions = [], pendingDeliveries = [], completedWorkflowIds, activeWorkflowByTask) {
+  const ids = new Set(handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds, undefined, activeWorkflowByTask))).map((item) => item.id).filter(Boolean));
   for (const request of pendingUserDecisionRequests(reviewRequests)) {
     if (request.handoffId) ids.add(request.handoffId);
   }

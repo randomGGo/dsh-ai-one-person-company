@@ -217,6 +217,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         pendingDeliveryAcceptances: bridge ? [] : this.product.goalWorkflow?.listPendingDeliveryAcceptances?.(saved) ?? [],
         completedWorkflowHandoffIds: bridge ? [] : this.product.goalWorkflow?.listCompletedWorkflowHandoffIds?.(saved) ?? [],
         completedWorkflowDeliverySummaries: bridge ? [] : this.product.goalWorkflow?.listCompletedDeliverySummaries?.(saved) ?? [],
+        activeWorkflowSteps: bridge ? [] : this.product.goalWorkflow?.listActiveWorkflowSteps?.(saved) ?? [],
         ...(overview || (compact && handoffs.length < saved.length) ? { overviewHandoffs: saved.map(overviewHandoff) } : {}),
       };
       if (cacheable) {
@@ -274,7 +275,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         ? this.store.listReviewRequests(reviewOptions) : null;
       const history = this.readWorkspaceHistory({ bridge, overview, detailCardId, detailHandoffIds, databaseVersion });
       const { handoffs, overviewHandoffsRevision, unreadableHandoffs, pendingDeliveryAcceptances, completedWorkflowHandoffIds,
-        completedWorkflowDeliverySummaries, handoffIds } = history;
+        completedWorkflowDeliverySummaries, activeWorkflowSteps, handoffIds } = history;
       const unreadableHandoffIds = new Set(unreadableHandoffs.map(({ handoffId }) => handoffId));
       const findHandoff = (handoffId) => (history.overviewHandoffs ?? handoffs).find((handoff) => handoff.id === handoffId) ?? null;
       const ceoManualPatrol = this.product.ceoManualOperations?.getLatest?.(findHandoff) ?? null;
@@ -304,7 +305,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         reviewRequests: earlyReviews && this.workspaceDatabaseVersion() === databaseVersion
           ? earlyReviews : this.store.listReviewRequests(reviewOptions),
         workflowDecisions: this.product.goalWorkflowContinuation?.listWorkspaceDecisions?.(unreadableHandoffIds) ?? [],
-        ...(!bridge ? { pendingDeliveryAcceptances, completedWorkflowHandoffIds, completedWorkflowDeliverySummaries } : {}),
+        ...(!bridge ? { pendingDeliveryAcceptances, completedWorkflowHandoffIds, completedWorkflowDeliverySummaries, activeWorkflowSteps } : {}),
         executionPermissionRequests,
         osActionProposals: bridge ? this.store.listOsActionProposals().map(({ proposalId, status }) => ({ proposalId, status }))
           : this.store.listOsActionProposals(), cardLinks,
