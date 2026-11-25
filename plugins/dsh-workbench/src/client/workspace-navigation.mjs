@@ -97,10 +97,21 @@ export function cardSelectionContexts(cards, { showProject = false } = {}) {
 export function cardsForSearch(cards, agents, query = '') {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return [...cards];
+  const numberPrefix = /^卡片编号(末尾)?(?:\s*[:：]\s*|\s+|$)/u.exec(needle);
+  if (numberPrefix) {
+    const number = needle.slice(numberPrefix[0].length);
+    if (!number) return [];
+    return cards.filter((card) => {
+      const id = card.id.toLocaleLowerCase();
+      return (numberPrefix[1] ? id.slice(-8) : id) === number;
+    });
+  }
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));
   return cards.filter((card) => {
+    const id = card.id.toLocaleLowerCase();
+    if (id === needle || id.slice(-8) === needle) return true;
     const { label: owner } = describeCardAssignee(card, agentById.get(card.responsibleAgentId));
-    return `${card.title ?? ''} ${card.projectName || '未归属项目'} ${card.groupName ?? ''} ${owner}`.toLocaleLowerCase().includes(needle);
+    return `${card.title ?? ''} ${card.projectName || '未归属项目'} ${card.groupName || '未分组'} ${owner}`.toLocaleLowerCase().includes(needle);
   });
 }
 

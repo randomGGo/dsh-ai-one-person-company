@@ -131,7 +131,7 @@ export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy
         {!!cards.length && !ownerId && <label>卡片范围<select value={activeScope} onChange={(event) => onScopeChange(event.target.value)}>
           <option value="">全部卡片</option><option value="unassigned">待分配 Agent</option><option value="unlinked">未归属项目</option>
         </select></label>}
-        <WorkspaceSearch label="查找卡片" placeholder="标题、项目、分组或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
+        <WorkspaceSearch label="查找卡片" placeholder="标题、项目、分组、负责人或卡片编号" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
       </div>
     </header>
     {!feedbackCard && readFeedback?.content}
@@ -210,14 +210,20 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
   const cardContexts = useMemo(() => cardSelectionContexts(cards), [cards]);
   const projects = groupCardsByProject(cards, agents, handoffs, statusForTask);
   const progressByName = new Map(projectProgress.map((item) => [item.projectName, item]));
-  const needle = query.trim().toLocaleLowerCase();
-  const visible = projects.filter((project) => !needle || `${project.name ?? '未归属项目'} ${project.cards.map(({ card, agent }) => `${card.title ?? ''} ${agent?.name ?? ''}`).join(' ')}`.toLocaleLowerCase().includes(needle));
-  const feedbackProject = readFeedback && visible.find((project) => project.cards.some(({ card }) => card.id === readFeedback.cardId)
-    && (readFeedback.source === 'card' || project.name !== null));
-  const unassignedCount = visible.find((project) => project.key === null)?.cards.length ?? 0;
+  const searching = Boolean(query.trim());
+  const matchingCards = searching ? cardsForSearch(cards, agents, query) : cards;
+  const matchingIds = searching ? new Set(matchingCards.map(card => card.id)) : null;
+  const visible = projects.map(project => ({
+    project,
+    visibleCards: matchingIds ? project.cards.filter(({ card }) => matchingIds.has(card.id)) : project.cards,
+  })).filter(({ visibleCards }) => visibleCards.length > 0);
+  const feedbackProject = readFeedback && visible.find(({ project, visibleCards }) => readFeedback.source === 'card'
+    ? visibleCards.some(({ card }) => card.id === readFeedback.cardId)
+    : project.name !== null && project.cards.some(({ card }) => card.id === readFeedback.cardId))?.project;
+  const unassignedCount = visible.find(({ project }) => project.key === null)?.visibleCards.length ?? 0;
   const projectCount = visible.length - Number(unassignedCount > 0);
-  const count = needle
-    ? `匹配 ${projectCount} 个项目${unassignedCount ? ` · 显示 ${unassignedCount} 张未归属卡片` : ''}`
+  const count = searching
+    ? `匹配 ${projectCount} 个项目 · ${matchingCards.length} 张卡片${unassignedCount ? `（${unassignedCount} 张未归属）` : ''}`
     : `${projectCount} 个项目${unassignedCount ? ` · ${unassignedCount} 张未归属卡片` : ''}`;
   const projectDraftDirty = !sameProjectProgress(projectDraft, projectBaseline);
   const startProjectEdit = (projectName) => {
@@ -290,7 +296,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
   return <section className="graph-overview overview-project-list">
       <header className="graph-heading overview-card-heading">
       <div className="overview-heading-summary"><h2>项目总览</h2><small role="status">{count}</small></div>
-      <WorkspaceSearch label="查找项目" placeholder="项目、卡片或负责人 Agent" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
+      <WorkspaceSearch label="查找项目" placeholder="项目、卡片、分组、负责人或卡片编号" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
     </header>
     {!feedbackProject && readFeedback?.content}
     {editingProjectName && <section className="project-progress-editor" aria-label="编辑项目进展" onKeyDown={(event) => {
@@ -339,12 +345,13 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
       </div>}
       {!projectSave && <p className="project-progress-hint">{projectDraftDirty ? '有未保存的进展。先保存记录或取消编辑，再切换视图。' : '日期按本地日历保存。清除操作会随“保存记录”一并写入。'}</p>}
     </section>}
-    {visible.length ? <div className="overview-project-scroll">{visible.map((project) => <section className="overview-project" key={project.key ?? 'unassigned'}>
-        <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{project.cards.length} 张卡片</small></div>
+    {visible.length ? <div className="overview-project-scroll">{visible.map(({ project, visibleCards }) => <section className="overview-project" key={project.key ?? 'unassigned'}>
+        <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{visibleCards.length < project.cards.length
+          ? `匹配 ${visibleCards.length} / 共 ${project.cards.length} 张卡片` : `${project.cards.length} 张卡片`}</small></div>
       </header>
       {project.name !== null && <ProjectProgressSummary projectName={project.name} today={today} progress={progressByName.get(project.name)} editing={editingProjectName === project.name} editBlocked={Boolean(editingProjectName && projectDraftDirty && editingProjectName !== project.name)} busy={busy} onEdit={() => startProjectEdit(project.name)} />}
       <div className="overview-project-counts" role="group" aria-label="项目任务状态">
-        <small>任务状态</small>
+        <small>{visibleCards.length < project.cards.length ? '任务状态 · 全部卡片' : '任务状态'}</small>
         {project.counts.executing > 0 && <span className="is-executing">执行中 {project.counts.executing}</span>}
         {project.counts.queued > 0 && <span className="is-neutral">系统排队 {project.counts.queued}</span>}
         {project.counts.followUp > 0 && <span className="is-follow-up">待跟进 {project.counts.followUp}</span>}
@@ -356,18 +363,19 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
         {Object.values(project.counts).every((count) => count === 0) && <small>暂无交办</small>}
       </div>
       {project.name !== null && <ProjectCycleView project={project} today={today} progress={progressByName.get(project.name)}
-        view={cycleViews[project.key]} cardContexts={cardContexts} onViewChange={changes => onCycleViewChange(project.key, changes)}
+        view={cycleViews[project.key]} cardContexts={cardContexts} filteredCards={visibleCards.length < project.cards.length}
+        onViewChange={changes => onCycleViewChange(project.key, changes)}
         readFeedback={project === feedbackProject && readFeedback.source === 'project' ? readFeedback : null}
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
-      <div className="business-card-grid">{project.cards.map(({ card }) => <BusinessCard key={card.id} card={card} cardContext={cardContexts.get(card.id)} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} inProject
+      <div className="business-card-grid">{visibleCards.map(({ card }) => <BusinessCard key={card.id} card={card} cardContext={cardContexts.get(card.id)} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} inProject
         readNotice={project === feedbackProject && readFeedback.source === 'card' && card.id === readFeedback.cardId ? readFeedback.content : null} />)}</div>
-    </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
+    </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目或卡片' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
   </section>;
 }
 
 const PROJECT_CYCLE_PAGE_SIZE = 12;
 
-function ProjectCycleView({ project, today, progress, view, cardContexts, onViewChange, busy, executionStatus, formatDate, onViewHandoff, readFeedback }) {
+function ProjectCycleView({ project, today, progress, view, cardContexts, filteredCards, onViewChange, busy, executionStatus, formatDate, onViewHandoff, readFeedback }) {
   const cycleSummary = useRef(null);
   const cycleList = useRef(null);
   const nextFocusIndex = useRef(null);
@@ -399,7 +407,7 @@ function ProjectCycleView({ project, today, progress, view, cardContexts, onView
       <label>记录范围<select value={days} onChange={(event) => onViewChange({ days: Number(event.target.value), limit: PROJECT_CYCLE_PAGE_SIZE })}>
         <option value={7}>最近 7 天</option><option value={30}>最近 30 天</option><option value={90}>最近 90 天</option>
       </select></label>
-      <small>{cycle.startDate} 至 {today}</small>
+      <small>{cycle.startDate} 至 {today}{filteredCards && ' · 项目全部卡片'}</small>
       <p>{cycle.businessProgress
         ? <>业务进展 · {cycle.businessProgress.lastProgressDate}{cycle.businessProgress.lastProgressNote && ` · ${cycle.businessProgress.lastProgressNote}`}</>
         : '本周期无手工登记的业务进展。'}</p>

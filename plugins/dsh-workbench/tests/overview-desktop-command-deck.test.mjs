@@ -338,13 +338,13 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     const projectCount = await projects.getByRole('status').elementHandle();
     const clearProjectSearch = projects.getByRole('button', { name: '清除搜索', exact: true });
     await projectSearch.fill('内存项目 0');
-    expect(await projectCount.textContent()).toBe('匹配 1 个项目');
+    expect(await projectCount.textContent()).toBe('匹配 1 个项目 · 8 张卡片');
     await clearProjectSearch.press('Enter');
     expect(await projectSearch.evaluate(el => document.activeElement === el)).toBe(true);
     await page.getByRole('button', { name: /^编辑项目记录/ }).first().press('Enter');
     await projectSearch.fill('合成不存在的项目');
-    expect(await projectCount.textContent()).toBe('匹配 0 个项目');
-    await projects.getByText('没有匹配的项目', { exact: true }).waitFor();
+    expect(await projectCount.textContent()).toBe('匹配 0 个项目 · 0 张卡片');
+    await projects.getByText('没有匹配的项目或卡片', { exact: true }).waitFor();
     await projects.getByRole('button', { name: '取消编辑', exact: true }).press('Enter');
     await expect.poll(() => projectSearch.evaluate(el => document.activeElement === el)).toBe(true);
     expect(await page.evaluate(() => window.projectProgressWrites)).toEqual([]);
