@@ -588,6 +588,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const overviewProjectControl = useRef(null);
   const overviewSupportRef = useRef(null);
   const overviewSupportId = useId();
+  const cardOwnerIssueId = useId();
   const [cardHistoryOrigin, setCardHistoryOrigin] = useState(null);
   const archivedFromCardHistory = Boolean(archivedHandoff && cardHistoryOrigin?.cardId === archivedHandoff.cardId);
   const [overviewTaskOrigin, setOverviewTaskOrigin] = useState(null);
@@ -1044,7 +1045,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setHandoffHistoryPage({ cardId: selectedId, limit: firstHiddenHistoryIndex + HANDOFF_HISTORY_BATCH_SIZE });
   };
   const overviewGroups = useMemo(() => groupCardsByAgent(workspace.cards, workspace.agents, overviewHandoffs), [workspace.cards, workspace.agents, overviewHandoffs]);
-  const availableAgents = workspace.agents.filter((agent) => canAssignCardAgent(agent, draft.projectName));
+  const draftProject = (draft.projectName ?? '').trim();
+  const availableAgents = workspace.agents.filter((agent) => canAssignCardAgent(agent, draftProject));
+  const draftOwnerUnavailable = Boolean(draft.responsibleAgentId && !availableAgents.some((agent) => agent.id === draft.responsibleAgentId));
   const cardDirty = selectedCard ? (
     draft.title !== selectedCard.title ||
     (draft.projectName || '') !== (selectedCard.projectName || '') ||
@@ -1196,7 +1199,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const saveCard = (event) => {
-    if (activeRecordSave) return;
+    if (activeRecordSave || draftOwnerUnavailable) return;
     const fields = buildCardInput(draft);
     if (fields.id && !selectedCard) { setError('原卡片暂不可用。草稿已保留，请重新读取。'); return; }
     const input = fields.id
@@ -4205,14 +4208,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <div className="form-grid">
           <label className="card-title-field">卡片标题<input data-card-editor-focus disabled={recordEditingLocked} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：整理下一版发布说明" /></label>
           <label>归属项目<input disabled={recordEditingLocked} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
-          <label>负责 Agent<select disabled={recordEditingLocked} value={draft.responsibleAgentId || ''} onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}><option value="">暂不指定</option>{availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}</select><small>只列出已启用的本项目 Agent 和全局 Agent。</small></label>
+          <label>负责 Agent<select disabled={recordEditingLocked} value={draft.responsibleAgentId || ''}
+            aria-invalid={draftOwnerUnavailable || undefined} aria-describedby={draftOwnerUnavailable ? cardOwnerIssueId : undefined}
+            onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}>
+            <option value="">暂不指定</option>
+            {draftOwnerUnavailable && <option value={draft.responsibleAgentId} disabled>{cardAgentRoster.find((agent) => agent.id === draft.responsibleAgentId)?.name ?? '原负责人'}（不可用）</option>}
+            {availableAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.projectName === null ? ' · 全局' : ''}</option>)}
+          </select>{draftOwnerUnavailable
+            ? <small id={cardOwnerIssueId} role="status">原选负责人在当前项目不可用。请选择其他负责人，或选「暂不指定」。</small>
+            : <small>可选择已启用的本项目 Agent 或全局 Agent。</small>}</label>
           <details className="editor-fold wide-field card-extra-fields"><summary>更多资料（分组与说明）</summary>
           <label>卡片分组<input disabled={recordEditingLocked} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
           <label className="wide-field">资料说明 / 指标口径<textarea disabled={recordEditingLocked} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>
         </div>
         <div className="card-edit-actions">
           {cardNeedsSave
-            ? <button className="button button-primary" disabled={recordEditingLocked || !draft.title.trim()} onClick={saveCard} type="button">{creatingComposerCard && !cardHasRelatedDraft ? '保存卡片并继续交办' : '保存卡片'}</button>
+            ? <button className="button button-primary" disabled={recordEditingLocked || !draft.title.trim() || draftOwnerUnavailable} onClick={saveCard} type="button">{creatingComposerCard && !cardHasRelatedDraft ? '保存卡片并继续交办' : '保存卡片'}</button>
             : <button className="button button-primary" disabled={recordEditingLocked || cardHasRelatedDraft} onClick={() => finishCardEditing(selectedCard)} type="button">{creatingComposerCard ? '继续交办' : '完成编辑'}</button>}
           <button className="button" disabled={busy} onClick={() => cardDirty || cardHasRelatedDraft || activeRecordSave ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button>
         </div>

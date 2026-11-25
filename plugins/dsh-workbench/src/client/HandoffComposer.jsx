@@ -117,9 +117,9 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
         if (onCardChange('') !== false && cardUnavailable) goalField.current?.focus();
       }}>{cardUnavailable ? '重新选择卡片' : '更换卡片'}</button>}</p> : <>
         {cards.length > 1 && <HandoffCardSearch query={cardQuery} onQueryChange={setCardQuery} matchCount={cardMatches.length} disabled={fieldsLocked} />}
-        <HandoffCardSelect cards={cards} matches={cardMatches} disabled={fieldsLocked || (!cards.length && !cardUnavailable)} value={selectedCardId}
+        {(cards.length > 0 || cardUnavailable) && <HandoffCardSelect cards={cards} matches={cardMatches} disabled={fieldsLocked} value={selectedCardId}
           onChange={onCardChange} placeholder="选择已有卡片"
-          optionLabel={item => [item.title, cardContexts.get(item.id), starterCardIds?.has(item.id) && '预置卡片'].filter(Boolean).join(' · ')} />
+          optionLabel={item => [item.title, cardContexts.get(item.id), starterCardIds?.has(item.id) && '预置卡片'].filter(Boolean).join(' · ')} />}
       </>}
       {assignee && <p className="handoff-composer-agent">卡片默认负责人：{assignee.label}</p>}
       {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建归属卡片</button>}
@@ -158,7 +158,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
       </> : <p className="note">项目“{card.projectName}”没有可选的其他已启用 Agent。</p>
         : <p className="note">未归属具名项目，不能指定临时执行者。</p>}
     </details>}
-    {cards.length === 0 ? <div className="handoff-composer-shortcuts"><span>还没有业务卡片；可先保存为待归属，或新建卡片后交办。</span><button className="button" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建业务卡片</button></div>
+    {cards.length === 0 && !cardUnavailable ? <div className="handoff-composer-shortcuts"><span>还没有业务卡片；可先保存为待归属，或新建卡片后交办。</span><button className="button" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建业务卡片</button></div>
       : card && !responsibleAgent && !temporaryAgent ? <div className="handoff-composer-shortcuts"><span>这张卡片没有可用负责人。设置卡片负责人后可继续交办，已填目标会保留。</span><button className="button" type="button" disabled={fieldsLocked} onClick={() => onOpenCard(card)}>设置卡片负责人</button></div>
         : null}
     <div className="handoff-composer-actions">

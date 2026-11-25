@@ -17,7 +17,7 @@ const fixture = `
     id, title, responsibleAgentId, projectName, groupName: null, description: '', metrics: [], updatedAt: '2026-11-25T01:00:00Z'
   });
   const agent = (id, name, projectName, status = 'enabled') => ({id, name, projectName, status});
-  const cards = [card('empty', '未分配卡'), card('lost', '成员缺失卡', 'missing'),
+  const cards = window.firstUseFixture ? [] : [card('empty', '未分配卡'), card('lost', '成员缺失卡', 'missing'),
     card('disabled', '成员停用卡', 'inactive'), card('mismatch', '成员跨项目卡', 'other'),
     card('healthy', '负责人可用卡', 'ready'), card('new-owner', '无候选成员卡', null, '独立项目')];
   const agents = [agent('ready', '本项目成员', project), agent('other', '其他项目成员', '其他项目')];
@@ -25,12 +25,14 @@ const fixture = `
   const base = adapter.getWorkspace();
   const writes = window.writes = { cards: [], agents: [], handoffs: [], starts: 0 };
   const receipts = new Map();
-  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs: [], teamProposalAgents: [inactive]});
+  const handoffs = [];
+  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, teamProposalAgents: [inactive]});
   adapter.getCard = async id => structuredClone(cards.find(item => item.id === id));
   adapter.saveCard = async input => {
     writes.cards.push(input);
-    const saved = cards.find(item => item.id === input.id);
-    saved.responsibleAgentId = input.responsibleAgentId;
+    const saved = cards.find(item => item.id === input.id) ?? card(input.id, input.title);
+    Object.assign(saved, { responsibleAgentId: input.responsibleAgentId, projectName: input.projectName, groupName: input.groupName, description: input.description });
+    if (!cards.includes(saved)) cards.push(saved);
     return structuredClone(saved);
   };
   adapter.createAgent = async input => {
@@ -42,7 +44,15 @@ const fixture = `
     return saved;
   };
   adapter.getAgentCreateReceipt = async ({requestId}) => receipts.get(requestId) ?? null;
-  adapter.createHandoff = async input => { writes.handoffs.push(input); throw Error('交办测试到达保存入口'); };
+  adapter.createHandoff = async input => {
+    writes.handoffs.push(input);
+    if (!window.firstUseFixture) throw Error('交办测试到达保存入口');
+    const saved = { ...input, id: 'first-handoff', createdAt: '2026-11-25T01:00:00Z', status: 'pending_execution_adapter',
+      snapshot: { card: cards.find(card => card.id === input.cardId), agent: agents.find(agent => agent.id === input.agentId) },
+      execution: { status: 'pending' } };
+    handoffs.push(saved);
+    return structuredClone(saved);
+  };
   adapter.executeHandoff = async () => { writes.starts++; throw Error('不应执行合成交办'); };
   createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
 `;
@@ -55,7 +65,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withWorkbench(test) {
+async function withWorkbench(test, { firstUse = false } = {}) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   try {
@@ -68,6 +78,7 @@ async function withWorkbench(test) {
       : route.abort());
     await page.goto('https://workbench.test/');
     await page.addStyleTag({ content: styles });
+    await page.evaluate(firstUse => { window.firstUseFixture = firstUse; }, firstUse);
     await page.addScriptTag({ content: bundle });
     await test(page);
     expect(errors).toEqual([]);
@@ -75,6 +86,46 @@ async function withWorkbench(test) {
 }
 
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
+
+it('keeps the first handoff draft when a change of project invalidates the card owner', () => withWorkbench(async page => {
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  const goal = composer.getByLabel('交办目标');
+  await goal.fill('保留首条合成交办的原目标');
+  const cardSelect = composer.getByLabel('关联业务卡片');
+  expect(await cardSelect.count()).toBe(0);
+  await composer.getByRole('button', { name: '新建业务卡片', exact: true }).press('Enter');
+  const editor = page.getByRole('region', { name: '卡片编辑' });
+  await editor.getByLabel('卡片标题').fill('首用合成卡片');
+  const project = editor.getByLabel('归属项目');
+  const owner = editor.getByLabel('负责 Agent');
+  await project.fill(' 合成项目 ');
+  await owner.selectOption('ready');
+  const save = editor.getByRole('button', { name: '保存卡片并继续交办' });
+  expect(await save.isEnabled()).toBe(true);
+  await project.fill('其他项目');
+  expect(await owner.inputValue()).toBe('ready');
+  expect(await owner.getAttribute('aria-invalid')).toBe('true');
+  await editor.getByRole('status').filter({ hasText: '原选负责人在当前项目不可用' }).waitFor();
+  expect(await save.isDisabled()).toBe(true);
+  expect(await page.evaluate(() => writes.cards)).toEqual([]);
+  await owner.selectOption('other');
+  expect(await owner.getAttribute('aria-invalid')).toBeNull();
+  await save.press('Enter');
+  await checkFocus(goal);
+  expect(await goal.inputValue()).toBe('保留首条合成交办的原目标');
+  await composer.getByText('卡片默认负责人：其他项目成员', { exact: true }).waitFor();
+  expect(await cardSelect.inputValue()).toBe(await page.evaluate(() => writes.cards[0].id));
+  expect(await composer.getByRole('button', { name: '保存交办', exact: true }).isEnabled()).toBe(true);
+  expect(await page.evaluate(() => [writes.cards.length, writes.cards[0].projectName, writes.cards[0].responsibleAgentId,
+    writes.handoffs.length, writes.starts])).toEqual([1, '其他项目', 'other', 0, 0]);
+  await composer.getByRole('button', { name: '保存交办', exact: true }).press('Enter');
+  await page.getByRole('heading', { name: '保留首条合成交办的原目标', exact: true }).waitFor();
+  await page.getByRole('region', { name: '当前任务进展', exact: true }).getByText('待启动', { exact: true }).waitFor();
+  expect(await page.evaluate(() => [writes.handoffs.length, writes.handoffs[0].cardId === writes.cards[0].id,
+    writes.handoffs[0].agentId, writes.starts])).toEqual([1, true, 'other', 0]);
+}, { firstUse: true }));
 
 it('finds every unavailable owner in the card list and goes straight to reassignment from the card', () => withWorkbench(async page => {
   await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
