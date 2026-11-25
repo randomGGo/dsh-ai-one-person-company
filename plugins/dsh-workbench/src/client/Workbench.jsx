@@ -352,6 +352,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const focusCeoGoalReceipt = useRef(false);
   const [temporaryAssignmentDraft, setTemporaryAssignmentDraft] = useState({ cardId: null, agentId: '', reason: '' });
   const [unassignedTargetCardDrafts, setUnassignedTargetCardDrafts] = useState({});
+  const [unassignedTargetCardFeedback, setUnassignedTargetCardFeedback] = useState(null);
+  const unassignedTargetFocus = useRef(null);
   const [topicExplorationDraft, setTopicExplorationDraft] = useState({ mode: 'synthetic', topic: '', candidateTitle: '', sourceTitle: '', sourceUrl: '', note: '' });
   const [publicTopicSearchDraft, setPublicTopicSearchDraft] = useState({ mode: 'public_connector', topic: '' });
   const [modelTrialDraft, setModelTrialDraft] = useState({ providerId: '', modelId: '', currency: '', amountCeiling: '', billingBasis: '' });
@@ -678,6 +680,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     revealTaskControl(heading, null, 'nearest');
     setCeoSavedTargetId(null);
   }, [activeTab, ceoSavedTargetId, needsFullWorkspace, workspace.unassignedTargets]);
+
+  useEffect(() => {
+    if (todoBusy || !unassignedTargetFocus.current) return;
+    const targetId = unassignedTargetFocus.current;
+    unassignedTargetFocus.current = null;
+    if (activeTab !== 'todo') return;
+    const row = document.getElementById(`unassigned-target-${targetId}`);
+    const next = row?.querySelector('[data-unassigned-target-next]:not(:disabled)') ?? row?.querySelector('select');
+    revealTaskControl(next, null, 'nearest');
+  }, [activeTab, todoBusy, unassignedTargetCardFeedback]);
 
   const editingManagedAgentId = agentManagementDraft?.id;
   useEffect(() => {
@@ -2089,9 +2101,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     error: `暂未确认目标已保存。输入已保留，可以重试保存。${error ? ` ${error}` : ''}`,
   }));
 
-  const saveUnassignedTargetCard = (target) => run(async () => {
+  const saveUnassignedTargetCard = (target, button) => run(async () => {
     const draft = unassignedTargetCardDrafts[target.id];
     if (!draft || draft.cardId === (target.cardId ?? null)) return;
+    setUnassignedTargetCardFeedback({ targetId: target.id, message: '正在保存关联…' });
     let saved;
     try {
       saved = await adapter.updateUnassignedTargetCard({ targetId: target.id, cardId: draft.cardId, expectedCardId: draft.expectedCardId });
@@ -2099,10 +2112,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (messageOf(reason).includes('unassigned-target-version-conflict')) {
         const latest = await adapter.getWorkspace();
         const current = (latest.unassignedTargets ?? []).find((item) => item.id === target.id);
-        if (current) setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) => item.id === current.id ? current : item) }));
-        throw new Error('该记录归属已变化；已读回当前归属并保留本次选择。取消修改后可按当前归属重新选择。');
+        if (!current) throw new Error('目标记录暂时无法读取。已保留本次选择，请刷新工作台后核对。');
+        setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) => item.id === current.id ? current : item) }));
+        throw new Error('归属已变化。已显示当前归属并保留本次选择。取消修改后可重新选择。');
       }
-      throw reason;
+      throw new Error(`暂未确认关联已保存。已保留选择，可以重试。 ${messageOf(reason)}`);
     }
     setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) => item.id === saved.id ? { ...saved, handoffId: target.handoffId ?? saved.handoffId ?? null } : item) }));
     let teamReadbackFailed = false;
@@ -2110,12 +2124,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       try { setWorkspace(workspaceWithDefaults(await adapter.getWorkspace())); }
       catch { teamReadbackFailed = true; }
     }
+    if (button === document.activeElement) unassignedTargetFocus.current = target.id;
     setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[target.id]; return next; });
-    const card = saved.cardId && workspace.cards.find((item) => item.id === saved.cardId);
-    setMessage(saved.teamFormation
-      ? `已关联业务卡片「${card?.title ?? '现有卡片'}」。${saved.teamFormation.projectName}团队建议：${saved.teamFormation.agents.map((agent) => agent.name).join('、') || '暂无匹配的可用成员'}。${saved.teamFormation.pendingQuestion ?? ''}${saved.teamFormation.missingRoles?.length ? `待确认岗位：${saved.teamFormation.missingRoles.join('、')}。` : ''}${teamReadbackFailed ? '项目读回失败，可刷新后查看。' : ''}`
-      : saved.cardId ? `已关联业务卡片「${card?.title ?? '现有卡片'}」；尚未交办` : '已清除卡片归属；记录恢复为待归属，尚未交办');
-  });
+    const message = saved.teamFormation
+      ? `关联已保存。${saved.teamFormation.projectName}团队建议：${saved.teamFormation.agents.map((agent) => agent.name).join('、') || '暂无匹配的可用成员'}。${saved.teamFormation.pendingQuestion ?? ''}${saved.teamFormation.missingRoles?.length ? `待确认岗位：${saved.teamFormation.missingRoles.join('、')}。` : ''}${teamReadbackFailed ? '项目读取失败，可刷新后查看。' : ''}`
+      : saved.cardId ? '关联已保存。' : '已清除卡片关联。';
+    setUnassignedTargetCardFeedback({ targetId: target.id, message });
+  }, undefined, (error) => setUnassignedTargetCardFeedback({ targetId: target.id, error }));
 
   const createHandoffFromUnassignedTarget = (target) => run(async () => {
     const handoff = await adapter.createUnassignedTargetHandoff({ targetId: target.id });
@@ -3862,6 +3877,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         }} /></details>}
         {(workspace.unassignedTargets ?? []).length > 0 && <section className="unassigned-targets todo-unassigned-targets" aria-label="目标归属记录"><div className="section-title"><h3>目标归属</h3></div><p className="note">先关联业务卡片，再按需创建交办。保存关联不会自动执行任务。</p><ul>{workspace.unassignedTargets.map((item) => {
           const cardDraft = unassignedTargetCardDrafts[item.id];
+          const feedback = unassignedTargetCardFeedback?.targetId === item.id ? unassignedTargetCardFeedback : null;
           const selectedCardId = cardDraft ? cardDraft.cardId ?? '' : item.cardId ?? '';
           const targetCard = workspace.cards.find((card) => card.id === item.cardId);
           const workflow = teamWorkflowForGoal(item.goal, targetCard?.projectName, staffingRoster);
@@ -3869,7 +3885,36 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const attributionHandoff = item.attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === item.attributionHandoffId) : null;
           return <li key={item.id} id={`unassigned-target-${item.id}`}><div className="unassigned-target-copy"><strong className="unassigned-target-goal" tabIndex={-1}>{item.goal}</strong><small className="unassigned-target-status">{item.cardId ? `已关联：${targetCard?.title ?? '业务卡片'}` : '待归属'}</small>{item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}{workflow && <TeamWorkflowDetails workflow={workflow}
             onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
-              ? () => openTeamProposal(workflow, item.goal) : undefined} />}{item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}{item.attributionHandoffId && <small>CEO归属任务：{attributionHandoff ? `${executionStatusText(attributionHandoff.execution?.status)} · ${item.attributionHandoffId}` : item.attributionHandoffId}</small>}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls"><label>关联业务卡片<select aria-label={`关联业务卡片：${item.goal}`} disabled={todoBusy} value={selectedCardId} onChange={(event) => setUnassignedTargetCardDrafts((old) => ({ ...old, [item.id]: { cardId: event.target.value || null, expectedCardId: old[item.id] ? old[item.id].expectedCardId : item.cardId ?? null } }))}><option value="">待归属</option>{workspace.cards.map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}</select></label><button className="button" type="button" disabled={todoBusy || !cardDraft || cardDraft.cardId === (item.cardId ?? null)} onClick={() => saveUnassignedTargetCard(item)}>保存关联</button>{cardDraft && <button className="button" type="button" disabled={todoBusy} onClick={() => setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[item.id]; return next; })}>取消修改</button>}{item.attributionHandoffId ? attributionHandoff ? <button className="button" type="button" disabled={todoBusy} onClick={() => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true })}>打开 CEO 归属任务</button> : <span>CEO归属任务尚未读回</span> : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className="button" type="button" disabled={todoBusy || typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'} onClick={() => createAttributionHandoffForTarget(item)}>交由 CEO 判断归属</button>}{workspace.unassignedTargetHandoffCapability === true && (item.handoffId ? linkedHandoff ? <button className="button" type="button" disabled={todoBusy} onClick={() => viewOverviewHandoff(linkedHandoff, { preserveSameCardDraft: true })}>打开既有交办</button> : <span>既有交办尚未读回</span> : <button className="button" type="button" disabled={todoBusy || !item.cardId || !targetCard?.responsibleAgentId} title={item.cardId ? targetCard?.responsibleAgentId ? '' : '请先为归属卡片指定负责人' : '请先保存卡片关联'} onClick={() => createHandoffFromUnassignedTarget(item)}>创建交办</button>)}</div></li>;
+              ? () => openTeamProposal(workflow, item.goal) : undefined} />}{item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}{item.attributionHandoffId && <small>CEO归属任务：{attributionHandoff ? `${executionStatusText(attributionHandoff.execution?.status)} · ${item.attributionHandoffId}` : item.attributionHandoffId}</small>}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls">
+            <label>关联业务卡片<select aria-label={`关联业务卡片：${item.goal}`} disabled={todoBusy} value={selectedCardId} onChange={(event) => {
+              const cardId = event.target.value || null;
+              setUnassignedTargetCardDrafts((old) => ({ ...old, [item.id]: { cardId, expectedCardId: old[item.id] ? old[item.id].expectedCardId : item.cardId ?? null } }));
+              setUnassignedTargetCardFeedback((old) => old?.targetId === item.id ? null : old);
+            }}>
+              <option value="">待归属</option>
+              {workspace.cards.map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}
+            </select></label>
+            <button className="button" type="button" aria-disabled={todoBusy || undefined} disabled={!cardDraft || (!todoBusy && cardDraft.cardId === (item.cardId ?? null))}
+              onClick={(event) => saveUnassignedTargetCard(item, event.currentTarget)}>保存关联</button>
+            {cardDraft && <button className="button" type="button" disabled={todoBusy} onClick={(event) => {
+              revealTaskControl(event.currentTarget.closest('li')?.querySelector('select'), null, 'nearest');
+              setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[item.id]; return next; });
+              setUnassignedTargetCardFeedback((old) => old?.targetId === item.id ? null : old);
+            }}>取消修改</button>}
+            {item.attributionHandoffId ? attributionHandoff ? <button className="button" type="button" disabled={todoBusy}
+              onClick={() => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true })}>打开 CEO 归属任务</button> : <span>CEO归属任务尚未读回</span>
+              : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className="button" type="button"
+                disabled={todoBusy || typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'}
+                onClick={() => createAttributionHandoffForTarget(item)}>交由 CEO 判断归属</button>}
+            {workspace.unassignedTargetHandoffCapability === true && (item.handoffId ? linkedHandoff ? <button className="button" type="button" data-unassigned-target-next disabled={todoBusy}
+              onClick={() => viewOverviewHandoff(linkedHandoff, { preserveSameCardDraft: true })}>打开既有交办</button> : <span>既有交办尚未读回</span>
+              : <button className="button" type="button" data-unassigned-target-next disabled={todoBusy || !item.cardId || !targetCard?.responsibleAgentId}
+                title={item.cardId ? targetCard?.responsibleAgentId ? '' : '请先为归属卡片指定负责人' : '请先保存卡片关联'}
+                onClick={() => createHandoffFromUnassignedTarget(item)}>创建交办</button>)}
+          </div>
+          {feedback?.error && <p className="notice notice-error unassigned-target-feedback" role="alert">{feedback.error}</p>}
+          {feedback?.message && <p className="note unassigned-target-feedback" role="status">{feedback.message}</p>}
+          </li>;
         })}</ul></section>}
       </TodoPage>}
       {!needsFullWorkspace && (showTaskDetail || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef}

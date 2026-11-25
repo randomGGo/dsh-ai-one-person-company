@@ -81,6 +81,16 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
             };
           });
         },
+        updateUnassignedTargetCard: async (input) => {
+          (window.targetCardSaves ??= []).push(input);
+          return new Promise((resolve, reject) => {
+            window.completeTargetCardSave = ({ rejectReceipt = false } = {}) => {
+              if (rejectReceipt) reject(Error('合成关联回执未收到'));
+              else resolve({ id: input.targetId, cardId: input.cardId, goal: window.ceoGoalSaves.at(-1).goal, status: 'pending_attribution' });
+            };
+          });
+        },
+        createUnassignedTargetHandoff: recordWrite('handoff'),
         updateAgent: recordWrite('agent'),
       };
       createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
@@ -436,7 +446,31 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       return heading === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight;
     })).toBe(true);
     await historical.keyboard.press('Tab');
-    expect(await targets.getByRole('combobox', { name: `关联业务卡片：${goal}`, exact: true })
-      .evaluate(control => control === document.activeElement)).toBe(true);
+    const cardSelect = targets.getByRole('combobox', { name: `关联业务卡片：${goal}`, exact: true });
+    expect(await cardSelect.evaluate(control => control === document.activeElement)).toBe(true);
+
+    const targetRow = targets.getByRole('listitem').filter({ hasText: goal });
+    const saveAssociation = targetRow.getByRole('button', { name: '保存关联', exact: true });
+    const createHandoff = targetRow.getByRole('button', { name: '创建交办', exact: true });
+    const associationProgress = targetRow.getByRole('status').filter({ hasText: '正在保存关联' });
+    const associationError = targetRow.getByRole('alert').filter({ hasText: '暂未确认关联已保存' });
+    expect(await createHandoff.isDisabled()).toBe(true);
+    await cardSelect.selectOption('fixture-card-1');
+    await saveAssociation.press('Enter');
+    await associationProgress.waitFor();
+    expect(await saveAssociation.evaluate(button => button === document.activeElement)).toBe(true);
+    await historical.evaluate(() => window.completeTargetCardSave({ rejectReceipt: true }));
+    await associationError.waitFor();
+    expect(await cardSelect.inputValue()).toBe('fixture-card-1');
+    expect(await saveAssociation.evaluate(button => button === document.activeElement)).toBe(true);
+    await historical.keyboard.press('Enter');
+    await associationProgress.waitFor();
+    const association = { targetId: 'synthetic-ceo-target', cardId: 'fixture-card-1', expectedCardId: null };
+    expect(await historical.evaluate(() => window.targetCardSaves)).toEqual([association, association]);
+    await historical.evaluate(() => window.completeTargetCardSave());
+    await targetRow.getByRole('status').filter({ hasText: '关联已保存' }).waitFor();
+    await targetRow.getByText('已关联：抖音账号内容增长', { exact: true }).waitFor();
+    await expect.poll(() => createHandoff.evaluate(button => button === document.activeElement && !button.disabled)).toBe(true);
+    expect(await historical.evaluate(() => window.writes)).toEqual([]);
   } finally { await browser.close(); }
 }, 20000);

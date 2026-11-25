@@ -389,6 +389,8 @@
 .workbench .unassigned-target-goal { font-size: 14px; font-weight: 600; color: #e2edf2; }
 .workbench .unassigned-target-status { color: #b5c8d4; }
 .workbench .unassigned-target-controls :is(select, button):focus-visible { outline: 2px solid #63c7bd; outline-offset: 2px; }
+.workbench .unassigned-target-controls .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
+.workbench .unassigned-target-feedback { margin: 0; overflow-wrap: anywhere; }
 .workbench .overview-view { min-width: 0; min-height: 0; }
 .workbench .overview-view[hidden] { display: none; }
 .workbench .overview-view-switch { display: flex; align-items: center; gap: 6px; color: #91a4b1; font-size: 11px; }
