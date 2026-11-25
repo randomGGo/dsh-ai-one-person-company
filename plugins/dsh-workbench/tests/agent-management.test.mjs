@@ -261,7 +261,7 @@ describe('Agent management permission status', () => {
       onSelectCard() {}, onDraftChange() {}, onStartCreate() {}, onStartEdit() {}, onCancel() {}, onSave() {},
     }));
     expect(busyMarkup).toMatch(/保存<\/button>/);
-    expect(busyMarkup).toMatch(/<button class="button button-primary" type="button" disabled="">保存/);
+    expect(busyMarkup).toMatch(/<button class="button button-primary" type="button" aria-disabled="true">保存/);
     const creationMarkup = renderToStaticMarkup(React.createElement(AgentManagement, {
       agents, cards: [], draft: null, busy: false, previewHierarchy: true, onSelectCard() {}, onDraftChange() {}, onStartCreate() {}, onStartEdit() {}, onCancel() {}, onSave() {},
     }));

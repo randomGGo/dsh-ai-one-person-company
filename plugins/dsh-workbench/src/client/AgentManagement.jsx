@@ -107,6 +107,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const [rosterScope, setRosterScope] = useState('');
   const createControl = useRef(null);
   const creationHeading = useRef(null);
+  const assistantPanel = useRef(null);
+  const assistantPanelId = useId();
   const returnControl = useRef(null);
   const previewControl = useRef(null);
   const templatePreviewControl = useRef(null);
@@ -127,11 +129,22 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const activeScope = scopeAvailable ? rosterScope : '';
   const rosterFiltered = Boolean(memberSearch || activeScope);
   const nameCounts = new Map();
-  for (const agent of agents) nameCounts.set(agent.name, (nameCounts.get(agent.name) ?? 0) + 1);
-  const shownAgents = agents.filter((agent) => {
+  const membersByIdentity = new Map();
+  const membersById = new Map(agents.map((agent) => [agent.id, agent]));
+  const memberRows = agents.map((agent) => {
+    nameCounts.set(agent.name, (nameCounts.get(agent.name) ?? 0) + 1);
+    const { role, scope } = memberRosterSummary(agent, organizationCatalog?.positions);
+    const manager = membersById.get(agent.managerId);
+    const managerName = manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级');
+    const identity = JSON.stringify([agent.name, scope, role, managerName]);
+    const matching = membersByIdentity.get(identity) ?? [];
+    matching.push(agent.id);
+    membersByIdentity.set(identity, matching);
+    return { agent, role, scope, managerName, matching };
+  });
+  const shownAgents = memberRows.filter(({ agent, role, scope }) => {
     if (activeScope && activeScope !== (agent.projectName ? `project:${agent.projectName}` : 'global')) return false;
     if (!memberSearch) return true;
-    const { role, scope } = memberRosterSummary(agent, organizationCatalog?.positions);
     return [agent.name, role, scope].some((value) => value.toLocaleLowerCase().includes(memberSearch));
   });
   const clearRoster = () => {
@@ -201,6 +214,9 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   useEffect(() => {
     if (creationOpen && !draft) creationHeading.current?.focus();
   }, [creationOpen, Boolean(draft)]);
+  useEffect(() => {
+    if (assistantOpen) assistantPanel.current?.querySelector('h3')?.focus();
+  }, [assistantOpen]);
   const editorOpen = Boolean(draft);
   useEffect(() => {
     if (editorOpen && !editorWasOpen.current) {
@@ -369,7 +385,28 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       if (button?.getAttribute('aria-label')?.startsWith('预览模板：') || button?.textContent?.trim().startsWith('预览 v')) templatePreviewControl.current = button;
     }}>
       <header className="agent-desk-create-heading"><h4 ref={creationHeading} tabIndex={-1}>选择创建方式</h4><p>从空白、模板或配置包开始。预览与草稿都不会授予权限。</p></header>
-      <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => { rememberCreate(); onStartCreate(); }}>空白创建</button>
+      <div className="agent-desktop-create-actions">
+        <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={() => { rememberCreate(); onStartCreate(); }}>空白创建</button>
+        {renderCreationAssistant && <button className="button" type="button" aria-expanded={assistantOpen} aria-controls={assistantPanelId}
+          disabled={busy || importingSkill || templateBusy} onClick={() => setAssistantOpen(!assistantOpen)}>Agent 创建助手</button>}
+      </div>
+      {renderCreationAssistant && <div id={assistantPanelId} ref={assistantPanel} className="agent-desktop-create-assistant" hidden={!assistantOpen}>
+        {assistantOpen && renderCreationAssistant({
+          agents, cards,
+          onStartCreate: (initial) => {
+            if (onStartCreate(initial) === false) return;
+            rememberCreate();
+            setAssistantOpen(false);
+            setCreationOpen(false);
+          },
+          onStartEdit: (agent) => {
+            if (onStartEdit(agent) === false) return;
+            returnControl.current = agent.id;
+            setAssistantOpen(false);
+            setCreationOpen(false);
+          },
+        })}
+      </div>}
       <StaffingProposalPanel api={agentTemplateApi} skills={organizationCatalog?.skills} busy={busy || importingSkill || templateBusy} onDraft={(proposal) => {
         const imported = agentDraftPreviewFromPresetFile(JSON.stringify({schemaVersion:1,type:'agent-preset',profile:proposal.profile}),suggestionAgents,organizationCatalog?.skills);
         const opened = onStartCreate({...imported.draft,projectName:proposal.projectName});
@@ -417,7 +454,6 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={cancelPreview}>取消预览</button>
       </section>}
       <details className="agent-desktop-skill-import"><summary>更多创建与技能工具</summary>
-      {renderCreationAssistant && <button className="button" type="button" aria-expanded={assistantOpen} disabled={busy || importingSkill || templateBusy} onClick={() => setAssistantOpen(!assistantOpen)}>Agent 创建助手</button>}
       <details className="agent-desktop-skill-import"><summary>导入技能文件</summary><label className="agent-skill-import">选择 Markdown 技能文件<input type="file" accept=".md,text/markdown" disabled={busy || importingSkill || templateBusy} onChange={importSkill} /></label></details>
       {typeof onPreviewPublicSkillSource === 'function' && <details className="agent-skill-public-catalog">
         <summary>查看公开技能（来自 GitHub）</summary>
@@ -452,12 +488,6 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       <details className="agent-desktop-skill-import"><summary>快捷模板</summary><div className="agent-template-options" aria-label="手动创建模板">{AGENT_TEMPLATES.map((template) => <button className="button" key={template.key} type="button" disabled={busy} onClick={() => { rememberCreate(); if (onStartCreate(agentCreationDraft(template, agents))) setCreationOpen(false); }}>{template.key === 'project-management' ? '项目管理' : '协作档案'}</button>)}</div></details>
       </details>
     </div>}
-    {!draft && previewHierarchy && assistantOpen && renderCreationAssistant?.({
-      agents, cards,
-      onStartCreate: (initial) => { setAssistantOpen(false); onStartCreate(initial); },
-      onStartEdit: (agent) => { setAssistantOpen(false); onStartEdit(agent); },
-      onCancel: () => { setAssistantOpen(false); onCancel(); },
-    })}
     {agents.length > 0 && <div className="agent-roster-search" role="group" aria-label="成员筛选">
       <label>查找成员 <input ref={rosterSearch} type="search" value={rosterQuery}
         placeholder="姓名、岗位或工作范围" onChange={(event) => setRosterQuery(event.target.value)} /></label>
@@ -469,26 +499,29 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       {(rosterQuery || activeScope) && <button className="button" type="button" onClick={clearRoster}>清除筛选</button>}
       <small role="status">{rosterFiltered ? `匹配 ${shownAgents.length} 位成员` : ''}</small>
     </div>}
-    {shownAgents.length ? <div className="agent-management-grid agent-desktop-roster">{shownAgents.map((agent) => {
+    {shownAgents.length ? <div className="agent-management-grid agent-desktop-roster">{shownAgents.map(({ agent, role, scope, managerName, matching }) => {
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
       const cardContexts = cardSelectionContexts(directCards);
-      const manager = agents.find((item) => item.id === agent.managerId);
-      const roster = memberRosterSummary(agent, organizationCatalog?.positions);
-      const managerName = manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级');
-      const editLabel = `编辑成员：${agent.name}${nameCounts.get(agent.name) > 1 ? `，${roster.scope}，${roster.role}，上级 ${managerName}` : ''}`;
+      let number = '';
+      if (matching.length > 1) {
+        const suffix = agent.id.slice(-8);
+        number = matching.some((id) => id !== agent.id && id.endsWith(suffix)) ? `编号 ${agent.id}` : `编号末尾 ${suffix}`;
+      }
+      const identity = nameCounts.get(agent.name) > 1 ? [agent.name, scope, role, `上级 ${managerName}`, number].filter(Boolean).join('，') : agent.name;
       return <article className={`agent-management-card agent-desktop-member${agent.status === 'enabled' ? ' is-enabled' : ' is-disabled'}`} key={agent.id}>
         <div className="agent-management-summary">
           <div className="agent-management-name-row"><b title={agent.name}>{agent.name}</b><span className={`agent-management-status${agent.status === 'enabled' ? ' is-enabled' : ''}`}>{agent.status === 'enabled' ? '已启用' : '已停用'}</span></div>
+          {number && <small className="agent-desk-member-number">{number}</small>}
           <dl className="agent-desk-member-meta">
-            <div><dt>岗位</dt><dd>{roster.role}</dd></div>
-            <div><dt>范围</dt><dd>{roster.scope}</dd></div>
+            <div><dt>岗位</dt><dd>{role}</dd></div>
+            <div><dt>范围</dt><dd>{scope}</dd></div>
             <div><dt>上级</dt><dd>{managerName}</dd></div>
           </dl>
           <span className="agent-desktop-duty">{displayAgentDescription(agent) || '暂无职责说明'}</span>
         </div>
         <footer className="agent-desktop-member-actions">
           {directCards.length > 0 ? <details className="agent-management-cards">
-            <summary>查看负责的 {directCards.length} 张卡</summary>
+            <summary aria-label={`查看负责的 ${directCards.length} 张卡：${identity}`}>查看负责的 {directCards.length} 张卡</summary>
             <ul>{directCards.map((card) => {
               const context = cardContexts.get(card.id);
               return <li key={card.id}><button className="agent-management-card-link" type="button" disabled={busy}
@@ -497,7 +530,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
               </button></li>;
             })}</ul>
           </details> : <span className="agent-desk-card-empty">暂无负责卡片</span>}
-          <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={editLabel} disabled={busy || importingSkill || templateBusy} onClick={() => {
+          <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`编辑成员：${identity}`} disabled={busy || importingSkill || templateBusy} onClick={() => {
             if (onStartEdit(agent) !== false) returnControl.current = agent.id;
           }}>编辑成员</button>
         </footer>

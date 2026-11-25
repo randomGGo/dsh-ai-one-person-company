@@ -58,8 +58,8 @@ export function AgentCreationAssistant({ adapter, agents = [], cards = [], busy 
   const sameProject = profileDraft?.projectName ? agents.filter((agent) => agent.status === 'enabled' && agent.projectName === profileDraft.projectName && agent.id !== proposed?.id).slice(0, 3) : [];
 
   return <section className="agent-creation-assistant" aria-label="Agent 创建助手">
-    <div className="section-title"><div><p className="eyebrow">内置助手</p><h3>{BUILTIN_ASSISTANT_IDENTITY.name}</h3></div></div>
-    <p className="note">{BUILTIN_ASSISTANT_IDENTITY.role}只生成待检查草稿；创建仍使用上方 Agent 表单。</p>
+    <div className="section-title"><h3 tabIndex={-1}>{BUILTIN_ASSISTANT_IDENTITY.name}</h3></div>
+    <p className="note">先生成草稿，再带入 Agent 表单检查和保存。</p>
     <details className="agent-assistant-presets"><summary>固定职责预设</summary><ul>{AGENT_PRESETS.map((preset) => <li key={preset.id}><b>{preset.label}</b><span>{preset.deliverables}</span></li>)}</ul></details>
     <label>任务范围<select disabled={running || busy} value={scopeKind} onChange={(event) => { setScopeKind(event.target.value); changeScopeId(''); }}>
       <option value="none">不关联项目或卡片（不读取工作区资料）</option><option value="project">选一个项目</option><option value="card">选一张业务卡</option>

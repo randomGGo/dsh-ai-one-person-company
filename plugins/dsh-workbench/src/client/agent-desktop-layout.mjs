@@ -23,6 +23,7 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   overflow-wrap: anywhere;
 }
 .workbench .agent-desktop-member .agent-management-status { flex: 0 0 auto; }
+.workbench .agent-desk-member-number { color: var(--agent-desk-muted); overflow-wrap: anywhere; }
 .workbench .agent-desktop-member .agent-desktop-duty {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -216,6 +217,12 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-management .agent-desktop-create { border: 1px solid var(--agent-desk-line); border-radius: 12px; padding: var(--wb-space-section, 16px); }
 .workbench .agent-management .agent-desk-create-heading { grid-column: 1 / -1; }
 .workbench .agent-management .agent-desk-create-heading h4 { color: var(--agent-desk-text); margin: 0; font-size: 17px; }
+.workbench .agent-desktop-create-actions { display: flex; flex-wrap: wrap; gap: var(--wb-space-group, 8px); }
+.workbench .agent-desktop-create > :is(.agent-desktop-create-actions, .agent-desktop-create-assistant) { grid-column: 1 / -1; min-inline-size: 0; }
+.workbench .agent-desktop-create .agent-creation-assistant {
+  min-inline-size: 0; padding-block-start: var(--wb-space-component, 12px); border-block-start: 1px solid var(--agent-desk-line);
+}
+.workbench .agent-creation-assistant h3 { scroll-margin-block: var(--wb-space-component, 12px); }
 .workbench .agent-management .agent-management-form .agent-desktop-draft-actions {
   background: var(--agent-desk-bg);
   border-block-end-color: var(--agent-desk-line);
