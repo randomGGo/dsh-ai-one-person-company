@@ -162,27 +162,32 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
           {inspectionFeedback && feedback}
         </div>}
         {!binding && !candidate && <p>此任务尚未关联代码工作区。</p>}
-        <label>已有代码目录<input value={root} maxLength={2000} disabled={locked}
-          placeholder="填写此任务独立 Git 工作区的完整路径" onChange={(event) => change(() => setRoot(event.target.value))} /></label>
-        <label>计划修改的文件或目录（每行一项）<textarea value={scope} rows={3} maxLength={50000} disabled={locked}
-          placeholder={'src/features\ntests/features.test.mjs'} onChange={(event) => change(() => setScope(event.target.value))} /></label>
-        <button ref={checkScopeRef} className="button" type="button" disabled={!root.trim() || !scope.trim()} aria-disabled={locked}
-          onClick={() => { if (!locked) void check(); }}>检查目录与范围</button>
-        <button className="button" type="button" aria-disabled={locked}
-          onClick={() => { if (!locked) void load(); }}>重新载入已保存绑定</button>
-        {loadFeedback && feedback}
-        {candidate && <div className="task-workspace-facts">
-          <p>待确认：<code>{candidate.input.workspaceRoot}</code> · 分支 <code>{candidate.input.branch}</code> · 基线 {candidate.input.baseCommit.slice(0, 8)} · 当前提交 {candidate.input.currentCommit.slice(0, 8)}</p>
-          <p>修改范围：{candidate.input.declaredScope.join('、')}</p>
-          {candidate.workspaceState?.clean === false && <p>此目录已有未提交修改；成果中可能包含原有 WIP，不能据此认定由本任务产生。</p>}
-          <WorkspaceConflicts conflicts={candidate.conflicts} handoffs={handoffs} onViewHandoff={onViewHandoff} />
-          {candidate.coordinationIncomplete && <p>部分改动路径或子模块未能核对，请补查后再安排并行。</p>}
-          <button className="button button-primary" type="button" aria-disabled={busy} onClick={event => {
-            if (!busy) void (needsBindingReadback ? verifyBinding(event.currentTarget) : confirmBinding(event.currentTarget));
-          }}>{needsBindingReadback ? readbackLabel : '确认关联此任务'}</button>
-        </div>}
-        {!inspectionFeedback && !loadFeedback && feedback}
-        {!busy && !error && bindingFeedback && <p role="status">{bindingFeedback}</p>}
+        <div className="task-workspace-form">
+          <label>已有代码目录<input value={root} maxLength={2000} disabled={locked}
+            placeholder="填写此任务独立 Git 工作区的完整路径" onChange={(event) => change(() => setRoot(event.target.value))} /></label>
+          <label>计划修改的文件或目录（每行一项）<textarea value={scope} rows={3} maxLength={50000} disabled={locked}
+            placeholder={'src/features\ntests/features.test.mjs'} onChange={(event) => change(() => setScope(event.target.value))} /></label>
+          <div className="button-row">
+            <button ref={checkScopeRef} className={candidate ? 'button' : 'button button-primary'} type="button"
+              disabled={!root.trim() || !scope.trim()} aria-disabled={locked}
+              onClick={() => { if (!locked) void check(); }}>检查目录与范围</button>
+            <button className="button" type="button" aria-disabled={locked}
+              onClick={() => { if (!locked) void load(); }}>重新载入已保存绑定</button>
+          </div>
+          {loadFeedback && feedback}
+          {candidate && <div className="task-workspace-facts">
+            <p>待确认：<code>{candidate.input.workspaceRoot}</code> · 分支 <code>{candidate.input.branch}</code> · 基线 {candidate.input.baseCommit.slice(0, 8)} · 当前提交 {candidate.input.currentCommit.slice(0, 8)}</p>
+            <p>修改范围：{candidate.input.declaredScope.join('、')}</p>
+            {candidate.workspaceState?.clean === false && <p>此目录已有未提交修改；成果中可能包含原有 WIP，不能据此认定由本任务产生。</p>}
+            <WorkspaceConflicts conflicts={candidate.conflicts} handoffs={handoffs} onViewHandoff={onViewHandoff} />
+            {candidate.coordinationIncomplete && <p>部分改动路径或子模块未能核对，请补查后再安排并行。</p>}
+            <button className="button button-primary" type="button" aria-disabled={busy} onClick={event => {
+              if (!busy) void (needsBindingReadback ? verifyBinding(event.currentTarget) : confirmBinding(event.currentTarget));
+            }}>{needsBindingReadback ? readbackLabel : '确认关联此任务'}</button>
+          </div>}
+          {!inspectionFeedback && !loadFeedback && feedback}
+          {!busy && !error && bindingFeedback && <p role="status">{bindingFeedback}</p>}
+        </div>
         {currentTask && <TaskRunOverlap key={handoffId} currentTask={currentTask} handoffs={handoffs} formatDate={formatDate} />}
       </>)}
   </details>;

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
@@ -35,7 +36,10 @@ async function fixture() {
   page.setDefaultTimeout(2500);
   await page.route('**/*', route => route.abort());
   await page.clock.install();
-  await page.setContent('<!doctype html><html lang="zh"><div id="root"></div>');
+  await page.setContent('<!doctype html><html lang="zh"><div class="workbench command-workbench"><div class="wb-ui-surface" id="root"></div></div>');
+  for (const file of ['workbench.css', 'interface.css']) {
+    await page.addStyleTag({ content: readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8') });
+  }
   await page.evaluate(() => {
     window.requests = { load: [], check: [], inspect: [], session: [] };
     const deferRead = name => (...args) => new Promise(resolve => window.requests[name].push({ args, resolve }));
@@ -81,8 +85,19 @@ it('recovers stalled binding reads and checks without losing the draft or accept
     await waitForRequest(page, 'load', 2);
     await page.evaluate(() => window.requests.load[1].resolve(window.binding));
     const root = panel.getByRole('textbox', { name: '已有代码目录' });
+    const scope = panel.getByRole('textbox', { name: /计划修改的文件或目录/ });
     await expect.poll(() => root.inputValue()).toBe('C:/synthetic/current');
     expect(await summary.evaluate(el => document.activeElement === el)).toBe(true);
+    await page.setViewportSize({ width: 1366, height: 760 });
+    const directoryWidth = await root.evaluate(el => el.getBoundingClientRect().width);
+    const scopeWidth = await scope.evaluate(el => el.getBoundingClientRect().width);
+    expect(Math.abs(directoryWidth - scopeWidth)).toBeLessThanOrEqual(1);
+    expect(scopeWidth).toBeLessThan(await panel.evaluate(el => el.getBoundingClientRect().width));
+    await page.setViewportSize({ width: 880, height: 540 });
+    await page.locator('#root').evaluate(el => { el.style.inlineSize = '360px'; });
+    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await scope.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(
+      await panel.evaluate(el => el.getBoundingClientRect().right));
     await page.evaluate(() => window.requests.load[0].resolve({ ...window.binding, workspaceRoot: 'C:/synthetic/old' }));
     const inspect = panel.getByRole('button', { name: '核对当前工作区' });
     await inspect.press('Enter');
@@ -95,10 +110,11 @@ it('recovers stalled binding reads and checks without losing the draft or accept
     await panel.getByText('目录与提交身份已核验', { exact: true }).waitFor();
     await page.evaluate(() => window.requests.inspect[0].resolve({ status: 'changed', binding: window.binding }));
     await root.fill('C:/synthetic/replacement');
-    const scope = panel.getByRole('textbox', { name: /计划修改的文件或目录/ });
     await scope.fill('src/ui\r\ntests/ui');
     const check = panel.getByRole('button', { name: '检查目录与范围' });
-    await check.press('Enter');
+    await scope.press('Tab');
+    expect(await check.evaluate(el => el === document.activeElement)).toBe(true);
+    await page.keyboard.press('Enter');
     await waitForRequest(page, 'check', 1);
     await page.clock.fastForward(15_100);
     await panel.getByRole('alert').getByText(/检查目录与范围超时/).waitFor();

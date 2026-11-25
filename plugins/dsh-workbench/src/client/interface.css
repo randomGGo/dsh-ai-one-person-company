@@ -248,6 +248,7 @@
 .workbench :is(.task-workspace-binding, .task-deliverables) > summary { cursor: pointer; padding: 8px 0; }
 .workbench .task-workspace-binding :is(input, textarea) { width: 100%; min-width: 0; box-sizing: border-box; }
 .workbench .task-workspace-binding label { display: grid; gap: 6px; margin: 12px 0; }
+.workbench .task-workspace-form { max-inline-size: 30rem; min-inline-size: 0; }
 .workbench .task-workspace-facts { margin: 12px 0; padding: 10px; border: 1px solid #304b60; border-radius: 8px; }
 .workbench .task-deliverables pre { max-height: 320px; max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workbench .task-deliverables :is(button, summary, pre[tabindex], h4[tabindex]):focus-visible { outline: 2px solid var(--ui-accent, #7eddd3); outline-offset: 3px; }
