@@ -1088,7 +1088,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (atTaskHeading) {
           focus?.focus({ preventScroll: true });
           detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-        } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current, fileHeading ? 'start' : 'nearest');
+        } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current,
+          fileHeading || (openTaskSection === 'review' && sectionControl) ? 'start' : 'nearest');
       };
       if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
         restoreDetailOrigin(linkedOrigin, focusTask, () => clearStickyTaskHeader(linkedOrigin.element, detailRef.current));
@@ -2038,14 +2039,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return { target, status };
   };
 
-  const showQuestionDetails = (handoff) => {
+  const showQuestionDetails = (handoff, { openMemory, openTaskSection } = {}) => {
     detailOrigin.current ??= captureDetailOrigin();
     setLinkedTaskTrail([]);
     setActiveTab('todo');
     setArchivedHandoff(null);
     setSelectedHandoffId(handoff.id);
     setComposerOpen(false);
-    setHandoffFocusRequest({ handoffId: handoff.id });
+    if (openTaskSection) setOpenedHandoffDetailIds(old => old.has(handoff.id) ? old : new Set(old).add(handoff.id));
+    setHandoffFocusRequest({ handoffId: handoff.id, openMemory, openTaskSection });
   };
 
   const createDirectQuery = (cardId) => run(async () => {
@@ -2172,8 +2174,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (fromTodoList || !selectedCard && !archivedHandoff) detailOrigin.current = returnOrigin;
     if (handoff.cardId === null && handoff.snapshot?.purpose === 'query') {
       setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setEditingCard(false);
-      showQuestionDetails(handoff);
-      if (openMemory) setHandoffFocusRequest({ handoffId: handoff.id, openMemory });
+      showQuestionDetails(handoff, { openMemory, openTaskSection });
       setError('');
       return true;
     }

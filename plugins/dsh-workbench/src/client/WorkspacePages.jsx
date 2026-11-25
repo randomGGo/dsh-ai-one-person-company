@@ -2160,7 +2160,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
               : request.resultSummary && <small>成果摘要：{request.resultSummary}</small>}
             <small>理由：{request.escalationReason || request.rationale || request.reason || '未提供'}</small>
           </div>
-          {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看任务并决定：${goal}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget })}>查看任务并决定</button>
+          {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看任务并决定：${goal}`} onClick={(event) => onViewHandoff(handoff, { openTaskSection: 'review', trigger: event.currentTarget })}>查看任务并决定</button>
             : <small>关联任务或卡片不可用，当前无法打开并处理此决定。</small>}
         </article>;
       })}</section>}

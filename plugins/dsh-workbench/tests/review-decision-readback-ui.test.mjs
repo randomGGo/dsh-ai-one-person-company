@@ -7,6 +7,82 @@ import { expect, it } from 'vitest';
 const css = ['workbench.css', 'interface.css'].map(file =>
   readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8')).join('\n');
 
+it('opens the requested evidence from Todo and returns to its original control', async () => {
+  const bundle = (await build({ stdin: { contents: `
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { Workbench } from './Workbench.jsx';
+    import { createFixtureAdapter } from '../preview/fixture.mjs';
+    const fixture = createFixtureAdapter();
+    const reviewId = 'fixture-handoff-completed-user-review';
+    const decisionId = 'fixture-handoff-completed';
+    const permissionId = 'synthetic-pending-permission';
+    const interruptedId = 'synthetic-interrupted';
+    window.attemptedWrites = [];
+    const blockWrite = operation => async () => { window.attemptedWrites.push(operation); throw Error('write outside test'); };
+    Promise.all([
+      fixture.createReviewRequest({ handoffId: reviewId, risk: 'ordinary', rationale: '合成独立复核', authorizationRef: 'Synthetic authorization' }),
+      fixture.createReviewRequest({ handoffId: decisionId, risk: 'important', rationale: '合成待决定' }),
+    ]).then(() => createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
+      getWorkspace: async () => {
+        const state = await fixture.getWorkspace();
+        const source = state.handoffs.find(task => task.id === reviewId);
+        const task = (id, goal, execution) => ({ ...source, id, requestId: id + '-request', goal,
+          snapshot: { ...source.snapshot, goal }, execution });
+        const interrupted = task(interruptedId, '合成原会话核对', { status: 'interrupted', sessionId: 'synthetic-session', requestId: 'synthetic-request' });
+        const question = task('synthetic-interrupted-question', '合成问答原会话', interrupted.execution);
+        return { ...state, handoffs: [...state.handoffs, task(permissionId, '合成权限核对', { status: 'pending' }),
+          interrupted, { ...question, cardId: null, snapshot: { ...question.snapshot, card: null, purpose: 'query' } }],
+          executionPermissionRequests: [{ id: 'synthetic-permission', handoffId: permissionId,
+            status: 'recorded_unverified', createdAt: '2026-11-24T00:00:00Z' }] };
+      },
+      decideReviewRequest: blockWrite('decision'), approveExecutionPermissionRequest: blockWrite('permission'),
+      executeHandoff: blockWrite('execute'), refreshHandoff: blockWrite('refresh'),
+    }} />));
+  `, resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx' }, bundle: true,
+    platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true, timeout: 7000,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 780, height: 660 }, serviceWorkers: 'block' });
+    const url = 'http://127.0.0.1/todo-evidence-fixture';
+    page.setDefaultTimeout(3600);
+    await page.route('**/*', route => route.request().url() === url ? route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>',
+    }) : route.abort());
+    await page.goto(url);
+    await page.addStyleTag({ content: css });
+    await page.addScriptTag({ content: bundle });
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/u }).press('Enter');
+    await page.getByRole('button', { name: /^全部任务/u }).press('Enter');
+    for (const [label, selector, title] of [
+      ['查看任务并决定：核对本期播放量并回写指标', '#task-diagnostic-review-fixture-handoff-completed', '结果复核与用户决策'],
+      ['查看复核要求：复核内容互动记录', '#task-diagnostic-review-fixture-handoff-completed-user-review', '结果复核与用户决策'],
+      ['查看权限范围：合成权限核对', '#task-diagnostic-permissions-synthetic-pending-permission > summary', '权限范围记录（1）'],
+      ['核对原会话：合成原会话核对', '#task-diagnostic-recovery-synthetic-interrupted > summary', '分层恢复范围'],
+      ['核对原会话：合成问答原会话', '#task-diagnostic-recovery-synthetic-interrupted-question > summary', '普通问答的分层恢复范围'],
+    ]) {
+      const opener = page.getByRole('button', { name: label, exact: true });
+      await opener.press('Enter');
+      const focus = page.locator(selector).and(page.locator(':focus'));
+      await focus.waitFor();
+      expect(await focus.evaluate(element => {
+        const panel = element.closest('aside');
+        const banner = panel.querySelector(':scope > .todo-sticky-detail-head');
+        const control = element.querySelector('h4') ?? element;
+        const box = control.getBoundingClientRect();
+        return box.top >= banner.getBoundingClientRect().bottom && box.bottom <= panel.getBoundingClientRect().bottom;
+      }), title).toBe(true);
+      if (selector.endsWith('summary')) expect(await focus.evaluate(element => element.parentElement.open)).toBe(true);
+      await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+      await opener.and(page.locator(':focus')).waitFor();
+    }
+    expect(await page.evaluate(() => window.attemptedWrites)).toEqual([]);
+  } finally { await browser.close(); }
+}, 20_000);
+
 it('reconciles unconfirmed review submissions before allowing an exact retry', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';

@@ -198,7 +198,7 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   const context = { recentAt, location };
   const describe = ([label, next, defaultResponsible], { reason = null, waiting = true, nextAction, responsible = defaultResponsible } = {}) =>
     ({ ...context, label, reason, next, responsible, waiting, nextAction });
-  const taskAction = (label) => ({ handoffId: handoff.id, label });
+  const taskAction = (label, section) => ({ handoffId: handoff.id, label, ...(section && { section }) });
   const acceptanceLabel = completedDelivery && (completedDelivery.attempt
     ? `已接受第 ${completedDelivery.attempt} 轮`
     : `已终验 ${completedDelivery.acceptedSteps}/${completedDelivery.totalSteps} 个步骤`);
@@ -218,9 +218,9 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   if (proposal?.status === 'proposed') return describe(['等待批准', '打开任务核对本机动作及批准范围', '你'], { nextAction: taskAction('查看本机动作') });
   if (proposal?.status === 'approved') return describe(['已批准，等待启动', '打开任务核对授权仍有效后启动', '你'], { nextAction: taskAction('查看本机动作') });
   if (review?.status === 'pending_review') return describe(['待独立复核', '打开验收请求查看复核要求', '独立复核人'],
-    { reason: review.rationale ?? review.reason, nextAction: taskAction('查看复核要求') });
+    { reason: review.rationale ?? review.reason, nextAction: taskAction('查看复核要求', 'review') });
   if (review?.status === 'pending_user') return describe(['待用户决定', '打开验收请求处理决定', '你'],
-    { reason: review.escalationReason ?? review.rationale ?? review.reason, nextAction: taskAction('查看验收请求') });
+    { reason: review.escalationReason ?? review.rationale ?? review.reason, nextAction: taskAction('查看验收请求', 'review') });
   if (deliveries.length) {
     const activity = describe(['待用户终验', '打开交付详情核对并确认', '你'],
       { reason: deliveries.length === 1 ? deliveries[0].stepTitle : `${deliveries.length} 个步骤待终验`,
@@ -231,7 +231,7 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
     return { ...context, label: '工作流已完成', next: '查看交付与终验回执', displayStatus: 'completed', acceptanceLabel };
   }
   if (!proposal && permission?.status === 'recorded_unverified' && !permission.grant && execution.status === 'pending' && !execution.queue) {
-    return describe(['待核对执行权限', '查看已记录的范围，再决定是否批准', '你'], { nextAction: taskAction('查看权限范围') });
+    return describe(['待核对执行权限', '查看已记录的范围，再决定是否批准', '你'], { nextAction: taskAction('查看权限范围', 'permissions') });
   }
   if (execution.slotPark?.status === 'parked') return describe(['等待档案治理', '核对治理状态和原任务结果'],
     { nextAction: taskAction('查看治理记录') });
@@ -253,7 +253,7 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
     ? handoff.snapshot?.agent?.name ?? '执行者' : undefined);
   const failure = summarizeTaskFailure(execution);
   return describe(action, { reason: paused ? taskQueuePauseReason(execution) : failure?.step ?? null, waiting: paused || interrupted, responsible,
-    nextAction: paused ? taskAction('查看暂停队列') : interrupted ? taskAction('核对原会话') : undefined });
+    nextAction: paused ? taskAction('查看暂停队列') : interrupted ? taskAction('核对原会话', 'recovery') : undefined });
 }
 
 function taskTime(item) {
