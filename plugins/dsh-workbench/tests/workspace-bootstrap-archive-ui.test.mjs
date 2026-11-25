@@ -1,8 +1,67 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
+
+it('keeps first-use Todo compact and restores search when tasks can be looked up', async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const bundle = (await build({
+    stdin: { resolveDir: client, loader: 'jsx', contents: `
+      import React, { useRef, useState } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { TodoPage } from './WorkspacePages.jsx';
+      const task = { id: 'completed-task', goal: '合成发布说明', execution: { status: 'completed' } };
+      const unreadableTask = { handoffId: 'unreadable-task', goal: '合成不可读任务' };
+      function Fixture() {
+        const [state, setState] = useState('empty');
+        window.setTodoFixture = setState;
+        return <TodoPage handoffs={state === 'readable' ? [task] : []} cards={[]}
+          unreadableHandoffs={state === 'unreadable' ? [unreadableTask] : []}
+          composerTriggerRef={useRef(null)} onCompose={() => {}} executionStatus={String} formatDate={String} />;
+      }
+      createRoot(document.getElementById('root')).render(<Fixture />);
+    ` }, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.css': 'empty' }, bundle: true, write: false,
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(3500);
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<!doctype html><html lang="zh-CN"><body><main class="workbench" id="root"></main></body></html>');
+    for (const file of ['workbench.css', 'interface.css']) await page.addStyleTag({ content: fs.readFileSync(path.join(client, file), 'utf8') });
+    await page.addScriptTag({ content: bundle });
+    const start = page.getByRole('button', { name: '新建交办', exact: true });
+    const search = page.getByRole('searchbox', { name: '搜索任务', exact: true });
+    const filter = page.getByRole('combobox', { name: '其他状态' });
+    const empty = page.getByText('还没有交办记录', { exact: true });
+    await empty.waitFor();
+    expect(await search.count()).toBe(0);
+    expect(await filter.count()).toBe(0);
+    expect((await empty.locator('..').boundingBox()).height).toBeLessThan(100);
+
+    await page.evaluate(() => window.setTodoFixture('unreadable'));
+    await page.getByText('暂无可查看的交办记录', { exact: true }).waitFor();
+    expect(await empty.count()).toBe(0);
+    expect(await filter.count()).toBe(0);
+    expect((await search.boundingBox()).width).toBeGreaterThan(220);
+    await search.fill('任务编号：unreadable-task');
+    await page.getByText('此任务记录暂时无法读取', { exact: true }).waitFor();
+    await page.evaluate(() => window.setTodoFixture('empty'));
+    await page.getByRole('button', { name: '清除搜索', exact: true }).press('Enter');
+    await empty.waitFor();
+    expect(await search.count()).toBe(0);
+    await start.and(page.locator(':focus')).waitFor();
+
+    await page.evaluate(() => window.setTodoFixture('readable'));
+    await filter.waitFor();
+    await search.fill('合成发布说明');
+    await page.getByRole('button', { name: '查看全部 1 条匹配', exact: true }).press('Enter');
+    await page.getByRole('region', { name: '任务筛选结果' }).getByText('合成发布说明', { exact: true }).waitFor();
+  } finally { await browser.close(); }
+}, 12000);
 
 it('renders the overview and loads Todo before optional archive metadata, discarding old archive reads', async () => {
   const client = fileURLToPath(new URL('../src/client/', import.meta.url));

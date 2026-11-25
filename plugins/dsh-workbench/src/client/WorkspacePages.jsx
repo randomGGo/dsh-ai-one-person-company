@@ -1997,10 +1997,17 @@ const EMPTY_TODO_RECORDS = [];
 export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
+  const hasReadableTasks = handoffs.length > 0;
+  const hasUnreadableTasks = unreadableHandoffs.length > 0;
   const updateSearch = onSearchStateChange ?? setLocalSearchState;
   const setFilter = (next) => updateSearch((old) => ({ ...old, filter: next }));
-  const setQuery = (next) => updateSearch((old) => ({ ...old, query: next }));
   const searchControl = useRef(null);
+  const setQuery = (next) => {
+    updateSearch((old) => ({ ...old, query: next }));
+    if (!next && !hasReadableTasks && !hasUnreadableTasks) requestAnimationFrame(() => {
+      if (!searchControl.current && document.activeElement === document.body) composerTriggerRef?.current?.focus();
+    });
+  };
   const { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
     activeCount, failedCount, queuedCount, activityById, waitingCount } = useMemo(() => {
     const pendingUserDecisions = pendingUserDecisionRequests(reviewRequests);
@@ -2146,15 +2153,15 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     </section>
     {primaryComposer}
     <section className="todo-task-queue" aria-label="任务跟进">
-    {handoffs.length > 0 &&
+    {hasReadableTasks &&
     <div className="todo-status-summary" role="group" aria-label="任务状态与常用筛选">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
       {quickFilters.map((item) => <button key={item.id} ref={item.id === 'all' ? allTasksControl : undefined} className={`todo-quick-filter${filter === item.id ? ' is-current' : ''}`} type="button" aria-label={`${item.label}，${item.count} 条任务`} aria-pressed={filter === item.id} aria-controls="todo-task-results" onClick={() => setFilter(item.id)}>{item.label}<span>{item.count}</span></button>)}
     </nav>
     </div>
     }
-    <div className="todo-toolbar">
-      {handoffs.length > 0 && <label className="todo-filter">其他状态<select value={isQuickFilter ? '' : filter} aria-controls="todo-task-results" onChange={(event) => setFilter(event.target.value)}>
+    {(hasReadableTasks || hasUnreadableTasks || query) && <div className="todo-toolbar">
+      {hasReadableTasks && <label className="todo-filter">其他状态<select value={isQuickFilter ? '' : filter} aria-controls="todo-task-results" onChange={(event) => setFilter(event.target.value)}>
         <option value="" disabled>选择其他状态</option>
         <option value="waiting">等待处理（{waitingCount}）</option>
         <option value="recent">最近交办（{recentCount}）</option>
@@ -2163,7 +2170,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       </select></label>}
       <WorkspaceSearch label="搜索任务" placeholder="任务、编号、卡片、项目、成员或成果" query={query}
         onQueryChange={setQuery} inputRef={searchControl} resultsId="todo-task-results" />
-    </div>
+    </div>}
     {(matchedCount > 0 || query.trim()) && <div className="todo-task-result-summary">
       <p className="todo-task-result-count" role="status">{exactTask ? '按编号查找 · 全部状态 · ' : hasMatchesOutsideFilter ? '当前筛选' : ''}匹配 {matchedCount} 条任务
         {hasMatchesOutsideFilter && ` · 筛选外还有 ${allMatchedCount - matchedCount} 条`}</p>
@@ -2173,11 +2180,13 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
         onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} exactTask={exactTask} resultNeedle={resultNeedle} />
     )}</div>
-    {!handoffs.length && !query.trim() && !composerOpen && <p className="workspace-empty"><b>还没有交办记录</b><span>{composerHasDraft ? '点「继续交办草稿」回到已填写的内容。' : `点「新建交办」写下目标。${cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}`}</span></p>}
-    {(handoffs.length > 0 || query.trim()) && !matchedCount && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
+    {!hasReadableTasks && !query.trim() && !composerOpen && (hasUnreadableTasks
+      ? <p className="workspace-empty"><b>暂无可查看的交办记录</b><span>可刷新工作台后再查找。</span></p>
+      : <p className="workspace-empty"><b>还没有交办记录</b><span>{composerHasDraft ? '点「继续交办草稿」回到已填写的内容。' : `点「新建交办」写下目标。${cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}`}</span></p>)}
+    {(hasReadableTasks || query.trim()) && !matchedCount && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
       {exactTask && <span>{taskNumber === null ? '请粘贴从任务详情复制的完整编号。'
         : unreadable ? '可刷新工作台后再查找。' : '请检查编号，并确认正在使用原工作台。'}</span>}
-      {!query.trim() && handoffs.length > 0 && filter !== 'all' && <button className="text-link" type="button" onClick={showAllTasks}>查看全部任务</button>}
+      {!query.trim() && hasReadableTasks && filter !== 'all' && <button className="text-link" type="button" onClick={showAllTasks}>查看全部任务</button>}
     </div>}
     </section>
     <section className="todo-tools" aria-label="交办与工具">
