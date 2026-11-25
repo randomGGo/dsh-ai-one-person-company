@@ -807,6 +807,11 @@
 .workbench .agent-organization-catalog > .agent-organization-catalog-editor { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); }
 .workbench .agent-organization-catalog-editor :is(input:not([type="checkbox"], [type="radio"]), textarea, select) { box-sizing: border-box; max-inline-size: 100%; min-inline-size: 0; }
 .workbench .agent-organization-catalog-editor .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
+.workbench .agent-creation-assistant :is(.agent-assistant-actions, .agent-assistant-model-info) {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px;
+}
+.workbench .agent-assistant-model-info { margin-block-start: 6px; overflow-wrap: anywhere; }
+.workbench .agent-creation-assistant button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 
 
 /* Desktop spacing: a common panel inset; compact rhythm within one group. */
