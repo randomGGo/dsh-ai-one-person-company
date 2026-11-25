@@ -57,6 +57,18 @@ it('opens the requested evidence from Todo and returns to its original control',
     await page.addScriptTag({ content: bundle });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/u }).press('Enter');
     await page.getByRole('button', { name: /^全部任务/u }).press('Enter');
+    const results = page.getByRole('region', { name: '任务筛选结果' });
+    await results.locator('.workspace-task-row').first().waitFor();
+    for (const width of [1536, 780]) {
+      await page.setViewportSize({ width, height: 660 });
+      const groups = await results.locator('.todo-group').evaluateAll(sections => sections.map(section => {
+        const { left, width, bottom, top } = section.getBoundingClientRect();
+        return { left, width, bottom, top, overflow: section.scrollWidth > section.clientWidth };
+      }));
+      expect(groups.length).toBeGreaterThan(2);
+      expect(groups.every((group, index) => !group.overflow && group.left === groups[0].left
+        && group.width === groups[0].width && (index === 0 || group.top >= groups[index - 1].bottom)), `viewport ${width}`).toBe(true);
+    }
     for (const [label, selector, title] of [
       ['查看任务并决定：核对本期播放量并回写指标', '#task-diagnostic-review-fixture-handoff-completed', '结果复核与用户决策'],
       ['查看复核要求：复核内容互动记录', '#task-diagnostic-review-fixture-handoff-completed-user-review', '结果复核与用户决策'],
@@ -81,7 +93,7 @@ it('opens the requested evidence from Todo and returns to its original control',
     }
     expect(await page.evaluate(() => window.attemptedWrites)).toEqual([]);
   } finally { await browser.close(); }
-}, 20_000);
+}, 25_000);
 
 it('reconciles unconfirmed review submissions before allowing an exact retry', async () => {
   const bundle = (await build({ stdin: { contents: `

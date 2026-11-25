@@ -2313,6 +2313,7 @@ function TaskResultPreview({ summary, matched = false }) {
 }
 
 function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, exactTask, resultNeedle }) {
+  const headingId = useId();
   const [limit, setLimit] = useState(TODO_TASK_BATCH_SIZE);
   const section = useRef(null);
   const focusTaskIndex = useRef(null);
@@ -2324,8 +2325,8 @@ function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate
 
   const total = group.items.length;
   const remaining = Math.max(0, total - limit);
-  return <section className={`todo-group todo-${group.id}`} ref={section}>
-    <h3>{group.label}<span>{total}</span></h3>
+  return <section className={`todo-group todo-${group.id}`} ref={section} aria-labelledby={headingId}>
+    <h3 id={headingId}>{group.label}<span>{total}</span></h3>
     <TaskList items={remaining > 0 ? group.items.slice(0, limit) : group.items} cards={cards} busy={busy} onView={onView}
       executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} emptyText="暂无记录。" exactTask={exactTask} resultNeedle={resultNeedle} />
     {remaining > 0 && <button className="button" type="button" aria-label={`加载更多${group.label}任务，剩余 ${remaining} 条`} onClick={() => {
@@ -2369,10 +2370,12 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
           : result?.summary && <small>结果：{result.summary}</small>}
         {failure && !activity?.reason && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.reason || (activityById ? '可在任务详情查看故障记录。' : failure.error) || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
         {activity?.reason && <small>{activity.reason}</small>}
-        {activity?.responsible && <small>接下来由 {activity.responsible} 处理</small>}
-        {activity?.next && <small id={nextId}>下一步 · {activity.next}</small>}
+        {activity?.next && <small className="workspace-task-next" id={nextId}>下一步 · {activity.next}</small>}
         {nextAction && !canOpenAction && <small>关联任务或来源记录待核对。</small>}
-        <small id={timeId}>{activity ? `最近记录 ${formatDate(activity.recentAt)} · ${activity.location}` : `任务时间 ${formatDate(overviewTaskTime(item))}`}</small>
+        {activity ? <div className="workspace-task-meta">
+          {activity.responsible && <small>接下来由 {activity.responsible} 处理</small>}
+          <small id={timeId}>最近记录 {formatDate(activity.recentAt)} · {activity.location}</small>
+        </div> : <small id={timeId}>任务时间 {formatDate(overviewTaskTime(item))}</small>}
       </div>
       {canOpenAction ? <div className="button-row">
         {nextAction.deliveries ? nextAction.deliveries.map(({ stepId, stepTitle, attempt }) => {
