@@ -904,7 +904,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             onFocusReceipt={onFocusDeliveryReceipt}
             onViewWorkspace={workspaceBindingAvailable
               ? (source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openWorkspace: true, trigger }) : undefined}
-            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: true, trigger })} />
+            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: 'files', trigger })} />
           {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
             workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}
             inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}

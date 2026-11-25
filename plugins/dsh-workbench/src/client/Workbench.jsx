@@ -1078,7 +1078,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         : openMemory ? task.querySelector('.task-memory-manifest > details')
         : requestedSection && task.contains(requestedSection) ? requestedSection : null;
       if (section?.tagName === 'DETAILS') section.open = true;
-      const sectionControl = section?.querySelector(':scope > summary') ?? section;
+      const fileHeading = openDeliverables === 'files' ? section?.querySelector('.task-artifact-review > h4') : null;
+      const sectionControl = fileHeading ?? section?.querySelector(':scope > summary') ?? section;
       const focusTask = () => {
         const atTaskHeading = activeTab === 'todo' && !archived && !openDouyinEvidence && !openDeliverables && !sectionControl;
         const focus = sectionControl ?? (atTaskHeading ? cardDetailHeadingRef.current : null)
@@ -1086,7 +1087,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (atTaskHeading) {
           focus?.focus({ preventScroll: true });
           detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-        } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current, 'nearest');
+        } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current, fileHeading ? 'start' : 'nearest');
       };
       if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
         restoreDetailOrigin(linkedOrigin, focusTask, () => clearStickyTaskHeader(linkedOrigin.element, detailRef.current));

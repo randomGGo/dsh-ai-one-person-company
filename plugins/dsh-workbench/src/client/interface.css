@@ -250,7 +250,7 @@
 .workbench .task-workspace-binding label { display: grid; gap: 6px; margin: 12px 0; }
 .workbench .task-workspace-facts { margin: 12px 0; padding: 10px; border: 1px solid #304b60; border-radius: 8px; }
 .workbench .task-deliverables pre { max-height: 320px; max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.workbench .task-deliverables :is(button, summary, pre[tabindex]):focus-visible { outline: 2px solid var(--ui-accent, #7eddd3); outline-offset: 3px; }
+.workbench .task-deliverables :is(button, summary, pre[tabindex], h4[tabindex]):focus-visible { outline: 2px solid var(--ui-accent, #7eddd3); outline-offset: 3px; }
 .workbench .workflow-delivery textarea { box-sizing: border-box; min-width: 0; }
 .workbench .workflow-delivery-next { border-inline-start: 3px solid #7eddd3; padding: 8px 12px; background: #142e38; color: #e1f1f6; }
 .workbench :is(.workflow-delivery-files, .workflow-review-results) { display: grid; gap: 8px; padding: 0; list-style: none; }

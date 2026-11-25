@@ -474,10 +474,12 @@ it('returns from workflow child tasks to the actual opener even when it was not 
         taskRelation: { role: 'executor', stepTitle: '已派发', attempt: 1 }, steps: [] };
       const decision = { decisionId: 'synthetic-source-decision', rootHandoffId: parent.id, handoffId: child.id,
         question: '核对合成子任务结果', waitState: 'result-unknown', status: 'pending_user', answerReady: false, version: 1 };
+      window.fileInspectionReads = 0;
       const adapter = {
         getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks,
-          goalWorkflowCapability: true, workflowDecisions: [decision] }),
+          goalWorkflowCapability: true, taskWorkspaceBindingCapability: true, workflowDecisions: [decision] }),
         getHandoff: async id => tasks.find(item => item.id === id),
+        inspectTaskDeliverables: async () => { window.fileInspectionReads++; throw new Error('Unexpected inspection'); },
         getGoalWorkflow: async id => id === parent.id ? workflow : id === child.id ? childWorkflow : null,
         getGoalWorkflowContinuation: async id => id === parent.id ? { status: 'unknown-result', decisions: [decision],
           dispatches: 1, maxDispatches: 2, modelRequests: 1, maxModelRequests: 3 } : null,
@@ -524,6 +526,23 @@ it('returns from workflow child tasks to the actual opener even when it was not 
         return element === document.activeElement && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       })).toBe(true);
     }
+    const sourceFiles = source.getByRole('button', { name: '打开执行任务的成果与差异', exact: true });
+    await sourceFiles.press('Enter');
+    const files = page.locator('#task-diagnostic-deliverables-child').getByRole('region', { name: '工作区成果文件与差异' });
+    const fileHeading = files.getByRole('heading', { name: '成果文件与实际改动', exact: true });
+    const listButton = files.getByRole('button', { name: '查看变更文件', exact: true });
+    await fileHeading.and(page.locator(':focus')).waitFor({ timeout: 1800 });
+    for (const element of [fileHeading, listButton]) {
+      expect(await element.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })).toBe(true);
+    }
+    await page.keyboard.press('Tab');
+    await listButton.and(page.locator(':focus')).waitFor();
+    expect(await page.evaluate(() => window.fileInspectionReads)).toBe(0);
+    await page.getByRole('button', { name: '返回上一个任务：合成父交付', exact: true }).press('Enter');
+    await sourceFiles.and(page.locator(':focus')).waitFor();
     await links[0][0].press('Enter');
     const childRow = page.locator('.current-task-record');
     const childDiagnostics = childRow.locator('.task-diagnostics');

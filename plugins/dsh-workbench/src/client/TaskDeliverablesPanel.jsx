@@ -658,7 +658,7 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
     </section>
 
     <section className="task-artifact-review" aria-label="工作区成果文件与差异">
-      <h4>成果文件与实际改动</h4>
+      <h4 tabIndex={-1}>成果文件与实际改动</h4>
       <p className="note">只读核验绑定工作区。文件归属需结合交付记录核对，列表可能包含原有改动。</p>
       {typeof onInspectArtifacts === 'function' && <>
         <button ref={inspectListControl} className="button" type="button" aria-disabled={loading || undefined} onClick={() => inspectArtifacts()}>
