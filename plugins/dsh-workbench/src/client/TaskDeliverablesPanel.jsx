@@ -588,9 +588,12 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
   const pending = pendingInspection?.taskSnapshot === taskSnapshotKey ? pendingInspection : null;
   const loading = Boolean(pending);
   const list = listResult?.taskSnapshot === taskSnapshotKey ? listResult : null;
+  const hasList = list?.status === 'verified';
+  const refreshingList = pending?.target === 'list';
+  const listForReference = hasList && (refreshingList || Boolean(list.refreshFailure));
   const fileInspection = fileResult?.taskSnapshot === taskSnapshotKey ? fileResult : null;
   const observedFile = fileInspection?.status === 'verified' ? fileInspection.artifacts[0] : null;
-  const verified = fileInspection?.status === 'verified' ? fileInspection : list?.status === 'verified' ? list : null;
+  const verified = fileInspection?.status === 'verified' ? fileInspection : hasList && !listForReference ? list : null;
   const rowRemoved = fileInspection?.target === 'row' && !list?.artifacts?.some(artifact => artifact.path === fileInspection.file);
   const activeTaskSnapshot = useRef(taskSnapshotKey);
   activeTaskSnapshot.current = taskSnapshotKey;
@@ -615,7 +618,6 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
     const setResult = listing ? setListResult : setFileResult;
     setPendingInspection(context);
     setFileResult(null);
-    if (listing) setListResult(null);
     try {
       const result = await readWithDeadline(() => onInspectArtifacts(taskId, listing ? { listOnly: true } : file));
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
@@ -628,8 +630,9 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
       }
     } catch (reason) {
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
-        setResult({ status: 'unavailable', reason: reason?.name === 'TimeoutError' ? 'inspection-timeout' : 'inspection-failed',
-          ...context });
+        const timedOut = reason?.name === 'TimeoutError';
+        const failure = { status: 'unavailable', reason: timedOut ? 'inspection-timeout' : 'inspection-failed', ...context };
+        setResult(listing && timedOut && hasList ? { ...list, refreshFailure: failure } : failure);
       }
     } finally {
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) setPendingInspection(null);
@@ -637,7 +640,7 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
   };
 
   const completedResult = includeReturnedMetrics ? completedResultForHandoff(handoff) : null;
-  const listAction = list?.status === 'verified' ? '刷新变更列表' : list ? '重试读取变更列表' : '查看变更文件';
+  const listAction = list?.refreshFailure || (list && !hasList) ? '重试读取变更列表' : hasList ? '刷新变更列表' : '查看变更文件';
   return <details className="task-deliverables" id={handoff?.id ? `task-diagnostic-deliverables-${handoff.id}` : undefined}>
     <summary>成果、审阅与履历{requests.length ? ` · ${requests.length} 条验收记录` : ''}</summary>
     <section className="task-output-summary" aria-label="任务成果摘要">
@@ -657,8 +660,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
         <button ref={inspectListControl} className="button" type="button" aria-disabled={loading || undefined} onClick={() => inspectArtifacts()}>
           {listAction}
         </button>
-        <ArtifactInspectionFeedback className="task-artifact-list-feedback" pending={pending?.target === 'list'}
-          result={rowRemoved ? fileInspection : list} progress="正在读取变更列表…" showPath />
+        <ArtifactInspectionFeedback className="task-artifact-list-feedback" pending={refreshingList}
+          result={rowRemoved ? fileInspection : list?.refreshFailure ?? list} progress="正在读取变更列表…" showPath />
         <details className="task-artifact-path">
           <summary>按路径核验文件</summary>
           <form className="button-row" onSubmit={event => { event.preventDefault(); if (filePath.trim()) void inspectArtifacts(filePath); }}>
@@ -670,10 +673,11 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
             result={fileInspection?.target === 'path' ? fileInspection : null} showPath />
         </details>
       </>}
-      {verified && <>
-        {verified.workspaceState?.submodulesExcluded && <p>子模块内容未检查，需单独绑定；此处清单不覆盖子模块内部文件。</p>}
-        {(verified.conflicts ?? []).length > 0 && <p role="status">存在 {verified.conflicts.length} 项修改范围交叉，请在工作区面板协调；以下只读证据不代表可以并行修改或已经验收。</p>}
-        {list?.status === 'verified' && (list.artifacts.length ? <ul className="task-artifact-list">{list.artifacts.map(artifact => <li key={artifact.path}>
+      {(verified || listForReference) && <>
+        {verified?.workspaceState?.submodulesExcluded && <p>子模块内容未检查，需单独绑定；此处清单不覆盖子模块内部文件。</p>}
+        {(verified?.conflicts ?? []).length > 0 && <p role="status">存在 {verified.conflicts.length} 项修改范围交叉，请在工作区面板协调；以下只读证据不代表可以并行修改或已经验收。</p>}
+        {listForReference && <p className="note">上次读取的变更列表 · <LocalDateTime value={list.checkedAt} /> · 仅供参考</p>}
+        {hasList && (list.artifacts.length ? <ul className="task-artifact-list">{list.artifacts.map(artifact => <li key={artifact.path}>
           <div className="task-artifact-row">
             <code>{artifact.path}</code>{artifact.status === 'candidate' &&
               <button type="button" className="button" aria-disabled={loading || undefined} aria-label={`核验 ${artifact.path}`}
@@ -684,8 +688,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
           {artifact.status === 'candidate' && <ArtifactInspectionFeedback pending={pending?.target === 'row' && pending.file === artifact.path}
             result={fileInspection?.target === 'row' && fileInspection.file === artifact.path ? fileInspection : null} />}
           {observedFile?.path === artifact.path && artifact.status === 'candidate' && <TaskArtifactEvidence artifact={observedFile} />}
-          {artifact.status !== 'candidate' && <TaskArtifactEvidence artifact={artifact} />}
-        </li>)}</ul> : <p>当前绑定范围内没有发现变更文件。</p>)}
+          {artifact.status !== 'candidate' && !listForReference && <TaskArtifactEvidence artifact={artifact} />}
+        </li>)}</ul> : <p>{listForReference ? '上次读取未发现变更文件。' : '当前绑定范围内没有发现变更文件。'}</p>)}
         {list?.truncated && <p>列表显示前 25 项。可按相对路径核验其他变更文件。</p>}
         {observedFile && !list?.artifacts?.some(artifact => artifact.path === observedFile.path && artifact.status === 'candidate')
           && <div><code>{observedFile.path}</code> · <TaskArtifactEvidence artifact={observedFile} /></div>}

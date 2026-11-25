@@ -129,7 +129,7 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
   }
 }, 30000);
 
-it('lets the user retry a failed workspace evidence read', async () => {
+it('keeps the previous workspace list available after a refresh times out', async () => {
   const { outputFiles } = await build({
     stdin: {
       contents: `
@@ -138,11 +138,14 @@ it('lets the user retry a failed workspace evidence read', async () => {
         import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
         const handoff = { id: 'synthetic-retry-task', goal: '合成重试任务', execution: { status: 'completed' } };
         window.calls = 0;
+        const list = path => ({ status: 'verified', binding: { id: 'synthetic-binding', revision: 1, branch: 'fixture',
+          baseCommit: '1'.repeat(40), currentCommit: '1'.repeat(40) }, artifacts: [{ path, status: 'candidate' }] });
         const inspect = async () => {
           window.calls++;
-          if (window.calls === 1) return new Promise(() => {});
-          return { status: 'verified', binding: { id: 'synthetic-binding', revision: 1, branch: 'fixture',
-            baseCommit: '1'.repeat(40), currentCommit: '1'.repeat(40) }, artifacts: [] };
+          if (window.calls === 1) return list('docs/上次清单.txt');
+          if (window.calls === 2) return new Promise(resolve => { window.resolveLate = () => resolve(list('docs/迟到清单.txt')); });
+          if (window.calls === 3) return list('docs/当前清单.txt');
+          return { status: 'changed', reason: 'workspace-binding-changed', artifacts: [] };
         };
         const root = createRoot(document.getElementById('root'));
         root.render(
@@ -162,18 +165,44 @@ it('lets the user retry a failed workspace evidence read', async () => {
     { encoding: 'utf8', windowsHide: true }).trim();
     const processes = record ? [JSON.parse(record)].flat() : [];
     ownedPids = processes.map(child => child.ProcessId);
+    console.info(JSON.stringify({ purpose: 'synthetic-workspace-list-refresh', parentPid: process.pid, processes }));
     const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    await page.clock.install();
     await page.setContent('<!doctype html><div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByText('成果、审阅与履历', { exact: true }).click();
     const section = page.getByRole('region', { name: '工作区成果文件与差异' });
     const inspectButton = section.getByRole('button', { name: '查看变更文件' });
     await inspectButton.click();
-    await section.getByText(/工作区证据未核验：工作区读取超过 15 秒/u).waitFor({ timeout: 20000 });
-    expect(await page.evaluate(() => window.calls)).toBe(1);
-    await section.getByRole('button', { name: '重试读取变更列表', exact: true }).click();
-    await section.getByText(/没有发现变更文件/u).waitFor();
-    expect(await page.evaluate(() => window.calls)).toBe(2);
+    const refresh = section.getByRole('button', { name: '刷新变更列表' });
+    const previousFile = section.getByText('docs/上次清单.txt', { exact: true });
+    const previousListLabel = section.getByText('上次读取的变更列表', { exact: false });
+    const feedback = section.locator('.task-artifact-list-feedback');
+    await previousFile.waitFor();
+    await refresh.press('Enter');
+    await feedback.getByText('正在读取变更列表…', { exact: true }).waitFor();
+    expect(await previousFile.isVisible()).toBe(true);
+    expect(await previousListLabel.isVisible()).toBe(true);
+
+    await page.clock.fastForward(15_050);
+    await feedback.getByText(/工作区读取超过 15 秒/u).waitFor();
+    expect(await previousFile.isVisible()).toBe(true);
+    expect(await previousListLabel.isVisible()).toBe(true);
+    const retry = section.getByRole('button', { name: '重试读取变更列表', exact: true });
+    expect(await retry.evaluate(button => button === document.activeElement)).toBe(true);
+    await retry.press('Enter');
+    const currentFile = section.getByText('docs/当前清单.txt', { exact: true });
+    await currentFile.waitFor();
+    await page.evaluate(() => window.resolveLate());
+    expect(await section.getByText('docs/迟到清单.txt', { exact: true }).count()).toBe(0);
+    expect(await previousFile.count()).toBe(0);
+    expect(await previousListLabel.count()).toBe(0);
+
+    await refresh.press('Enter');
+    await feedback.getByText(/当前任务工作区绑定已变化/u).waitFor();
+    expect(await currentFile.count()).toBe(0);
+    expect(await page.evaluate(() => window.calls)).toBe(4);
   } finally {
     await browser.close();
     if (ownedPids.length) {
