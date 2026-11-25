@@ -451,7 +451,11 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const previewedFiles = files.filter(Boolean).length;
   const latestRevision = Math.max(0, ...files.map(file => file?.revision ?? 0));
   const filesReady = files.every(file => file?.revision === latestRevision);
-  const needsPreview = files.findIndex(file => file?.revision !== latestRevision);
+  const missingCount = requiredFiles.length - previewedFiles;
+  const olderCount = files.filter(file => file && file.revision < latestRevision).length;
+  const needsPreview = missingCount
+    ? files.findIndex(file => !file)
+    : files.findIndex(file => file?.revision !== latestRevision);
   const lastPreviewedFile = [...fileObservations.keys()].at(-1);
   const previewUnavailable = requiredFiles.length > 0 && !onPreviewFile;
   const acceptanceId = deliveryAcceptanceId(step.id);
@@ -515,18 +519,22 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       {previewUnavailable && <p>当前没有已绑定的只读预览入口。可在「文件登记与执行任务」核对交付来源。</p>}
       {canConfirm && <p role="status">已预览 {previewedFiles} / {requiredFiles.length} 个必交文件。
         {filesReady ? ' 文件来自同一工作区版本，可以继续终验。'
-          : previewedFiles === files.length ? ' 文件来自不同工作区版本，请重新预览标出的文件。' : !previewUnavailable && ' 请预览全部必交文件。'}</p>}
+          : !previewUnavailable && <>
+            {missingCount > 0 && ` 还有 ${missingCount} 个待预览。`}
+            {olderCount > 0 && ` 文件来自不同工作区版本，${olderCount} 个需重新预览。`}
+          </>}</p>}
       <ul className="workflow-delivery-files">{requiredFiles.map((file, index) => <li key={file}>
         {onPreviewFile ? <WorkflowFilePreview file={file} onPreview={onPreviewFile} label="预览此文件" fileControlId={`${filesId}-file-${index}`}
           olderRevision={canConfirm && files[index] && files[index].revision < latestRevision}
           onOpenWorkspace={executionSource && onViewWorkspace ? trigger => onViewWorkspace(executionSource, trigger) : undefined}
-          nextAction={canConfirm && needsPreview >= 0 && file === lastPreviewedFile && index !== needsPreview &&
-            <button type="button" className="text-link" aria-label={`核对下一份文件：${requiredFiles[needsPreview]}`}
-              aria-controls={fileTargetId} disabled={busy} onClick={openAcceptance}>核对下一份文件</button>}
+          nextAction={canConfirm && file === lastPreviewedFile && (filesReady
+            ? <button type="button" className="button button-primary" aria-controls={acceptanceId}
+              disabled={busy} onClick={openAcceptance}>继续终验</button>
+            : needsPreview >= 0 && index !== needsPreview &&
+              <button type="button" className="text-link" aria-label={`核对下一份文件：${requiredFiles[needsPreview]}`}
+                aria-controls={fileTargetId} disabled={busy} onClick={openAcceptance}>核对下一份文件</button>)}
           acceptedDigest={acceptedFiles.find(item => item.path === file)?.digest} onObservation={observeFile} disabled={busy} /> : <code>{file}</code>}
       </li>)}</ul>
-      {canConfirm && filesReady && <button type="button" className="button button-primary" aria-controls={acceptanceId}
-        onClick={openAcceptance}>继续终验</button>}
     </section>}
     {executionSource && <button type="button" className="button"
       onClick={event => onViewDeliverables(executionSource, event.currentTarget)}>打开执行任务的成果与差异</button>}

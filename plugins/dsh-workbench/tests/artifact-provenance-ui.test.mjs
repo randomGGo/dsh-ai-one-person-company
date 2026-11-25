@@ -19,7 +19,7 @@ it('attributes declared files only to the bound receipt and previews only reques
         window.showMixedRevisions = () => {
           const result = { summary: '合成交付' };
           const review = { decision: 'accept' };
-          const step = { id: 'mixed', title: '核对必交文件', attempt: 1, status: 'accepted', result, requiredFiles: [window.longFile, 'notes.txt'],
+          const step = { id: 'mixed', title: '核对必交文件', attempt: 1, status: 'accepted', result, requiredFiles: [window.longFile, 'notes.txt', 'unread.txt'],
             attempts: [{ attempt: 1, result, review, resultDigest: digest }] };
           root.render(<WorkflowDeliveryDetail key="mixed" step={step} review={review} agents={[]} statusText={String}
             onAccept={() => window.writes++}
@@ -113,6 +113,7 @@ it('attributes declared files only to the bound receipt and previews only reques
     const files = page.getByRole('region', { name: '必交文件', exact: true });
     const firstFile = files.getByRole('button', { name: `预览此文件：${longFile}`, exact: true });
     const secondFile = files.getByRole('button', { name: '预览此文件：notes.txt', exact: true });
+    const thirdFile = files.getByRole('button', { name: '预览此文件：unread.txt', exact: true });
     const locateFile = page.getByRole('button', { name: '先核对必交文件', exact: true });
     await secondFile.waitFor();
     const compactRow = await secondFile.evaluate(button => {
@@ -124,9 +125,9 @@ it('attributes declared files only to the bound receipt and previews only reques
     expect(compactRow).toBe(true);
     expect(await files.evaluate(region => region.scrollWidth <= region.clientWidth)).toBe(true);
     await locateFile.press('Enter');
-    await files.getByRole('heading', { name: '必交文件（2）' }).and(page.locator(':focus')).waitFor();
+    await files.getByRole('heading', { name: '必交文件（3）' }).and(page.locator(':focus')).waitFor();
     await firstFile.press('Enter');
-    await files.getByText(/已预览 1 \/ 2/).waitFor();
+    await files.getByText(/已预览 1 \/ 3.*还有 2 个待预览/).waitFor();
     const nextAfterFirst = files.getByRole('button', { name: '核对下一份文件：notes.txt', exact: true });
     expect(await nextAfterFirst.evaluate(node => node.closest('li').contains(document.activeElement))).toBe(true);
     await firstFile.press('Tab');
@@ -139,15 +140,27 @@ it('attributes declared files only to the bound receipt and previews only reques
     expect(await secondFile.locator('..').getByText('来自旧工作区版本，请重新预览').count()).toBe(0);
     expect(await firstFile.getAttribute('aria-describedby')).toBe(await older.getAttribute('id'));
     expect(await files.getByRole('button', { name: '继续终验' }).count()).toBe(0);
-    const nextAfterSecond = files.getByRole('button', { name: `核对下一份文件：${longFile}`, exact: true });
+    await files.getByText(/已预览 2 \/ 3.*还有 1 个待预览.*1 个需重新预览/).waitFor();
+    const nextAfterSecond = files.getByRole('button', { name: '核对下一份文件：unread.txt', exact: true });
     await nextAfterSecond.press('Enter');
+    await thirdFile.and(page.locator(':focus')).waitFor();
+    await thirdFile.press('Enter');
+    await files.getByText(/已预览 3 \/ 3.*1 个需重新预览/).waitFor();
+    expect(await files.getByRole('button', { name: '继续终验' }).count()).toBe(0);
+    await files.getByRole('button', { name: `核对下一份文件：${longFile}`, exact: true }).press('Enter');
     await firstFile.and(page.locator(':focus')).waitFor();
     await firstFile.press('Enter');
-    await files.getByRole('button', { name: '继续终验' }).waitFor();
+    const continueReview = firstFile.locator('xpath=ancestor::li[1]')
+      .getByRole('button', { name: '继续终验', exact: true });
+    await continueReview.waitFor();
+    await firstFile.press('Tab');
+    await continueReview.and(page.locator(':focus')).waitFor();
+    await continueReview.press('Enter');
+    await page.getByText('确认接受本轮交付', { exact: true }).and(page.locator(':focus')).waitFor();
     await older.waitFor({ state: 'detached' });
     expect(await files.getByRole('button', { name: /^核对下一份文件/ }).count()).toBe(0);
     expect(await page.evaluate(() => ({ reads: window.reads, writes: window.writes })))
-      .toEqual({ reads: [longFile, 'notes.txt', longFile], writes: 0 });
+      .toEqual({ reads: [longFile, 'notes.txt', 'unread.txt', longFile], writes: 0 });
 
     await page.evaluate(() => { window.reads = []; window.showTaskArtifacts(); });
     await page.getByText('成果、审阅与履历', { exact: true }).press('Enter');
