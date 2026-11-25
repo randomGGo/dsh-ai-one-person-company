@@ -2150,7 +2150,7 @@ function groupPendingDeliveries(deliveries) {
   return byTask;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshResultSummaries }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2225,7 +2225,29 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const exactTask = taskNumber !== undefined;
   const unreadable = exactTask && unreadableHandoffs.some((item) => item.handoffId === taskNumber);
   const hasKeyword = !exactTask && Boolean(query.trim());
-  const matchesTask = useMemo(() => hasKeyword ? createTodoSearchMatcher(cards) : null, [hasKeyword, cards, handoffs]);
+  const hasSummaryPreviews = useMemo(() => handoffs.some((task) => task.execution?.result?.summaryTruncated === true), [handoffs]);
+  const needsSummaries = hasKeyword && hasSummaryPreviews && Boolean(resultSummaryRevision && readResultSummaries);
+  const [summaryRead, setSummaryRead] = useState(null);
+  const currentSummaryRead = summaryRead?.revision === resultSummaryRevision && summaryRead?.reader === readResultSummaries ? summaryRead : null;
+  useEffect(() => {
+    if (!needsSummaries || currentSummaryRead) return;
+    const controller = new AbortController();
+    let active = true;
+    const request = { revision: resultSummaryRevision, reader: readResultSummaries };
+    readWithDeadline(() => readResultSummaries(resultSummaryRevision), controller).then((result) => {
+      if (!active) return;
+      if (result?.stale === true) {
+        setSummaryRead({ ...request, stale: true });
+        return;
+      }
+      if (result?.revision !== resultSummaryRevision || !Array.isArray(result.summaries)) throw new Error('invalid-overview-result-summaries');
+      setSummaryRead({ ...request, summaries: new Map(result.summaries) });
+    }).catch(() => { if (active) setSummaryRead({ ...request, failed: true }); });
+    return () => { active = false; controller.abort(); };
+  }, [currentSummaryRead, needsSummaries, readResultSummaries, resultSummaryRevision]);
+  const fullSummaries = currentSummaryRead?.summaries;
+  const searchIncomplete = needsSummaries && !fullSummaries;
+  const matchesTask = useMemo(() => hasKeyword ? createTodoSearchMatcher(cards, fullSummaries) : null, [hasKeyword, cards, handoffs, fullSummaries]);
   const allMatches = useMemo(() => hasKeyword
     ? filterTodoGroups(handoffs, cards, 'all', query, activityById, allGroups, undefined, matchesTask)
     : null, [hasKeyword, handoffs, cards, query, activityById, allGroups, matchesTask]);
@@ -2339,18 +2361,28 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         onQueryChange={setQuery} inputRef={searchControl} resultsId="todo-task-results" />
     </div>}
     {(matchedCount > 0 || query.trim()) && <div className="todo-task-result-summary">
-      <p className="todo-task-result-count" role="status">{exactTask ? '按编号查找 · 全部状态 · ' : hasMatchesOutsideFilter ? '当前筛选' : ''}匹配 {matchedCount} 条任务
-        {hasMatchesOutsideFilter && ` · 筛选外还有 ${allMatchedCount - matchedCount} 条`}</p>
+      <p className="todo-task-result-count" role="status">{exactTask ? '按编号查找 · 全部状态 · ' : hasMatchesOutsideFilter ? '当前筛选' : ''}{searchIncomplete ? '已匹配' : '匹配'} {matchedCount} 条任务
+        {hasMatchesOutsideFilter && ` · 筛选外还有 ${allMatchedCount - matchedCount} 条`}
+        {searchIncomplete && (currentSummaryRead?.stale ? ' · 任务有更新，刷新后继续搜索'
+          : currentSummaryRead?.failed ? ' · 完整成果读取失败' : ' · 正在搜索完整成果…')}</p>
+      {searchIncomplete && currentSummaryRead?.failed && <button className="button" type="button" onClick={() => {
+        searchControl.current?.focus();
+        setSummaryRead(null);
+      }}>重试成果搜索</button>}
+      {searchIncomplete && currentSummaryRead?.stale && <button className="button" type="button" disabled={!onRefreshResultSummaries} onClick={() => {
+        searchControl.current?.focus();
+        void onRefreshResultSummaries();
+      }}>刷新并继续搜索</button>}
       {hasMatchesOutsideFilter && <button className="button" type="button" aria-controls="todo-task-results" onClick={showAllTasks}>查看全部 {allMatchedCount} 条匹配</button>}
     </div>}
     <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
-        onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} exactTask={exactTask} resultNeedle={resultNeedle} />
+        onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} exactTask={exactTask} resultNeedle={resultNeedle} fullSummaries={fullSummaries} />
     )}</div>
     {!hasReadableTasks && !query.trim() && !composerOpen && (hasUnreadableTasks
       ? <p className="workspace-empty"><b>暂无可查看的交办记录</b><span>可刷新工作台后再查找。</span></p>
       : <p className="workspace-empty"><b>还没有交办记录</b><span>{composerHasDraft ? '点「继续交办草稿」回到已填写的内容。' : `点「新建交办」写下目标。${cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}`}</span></p>)}
-    {(hasReadableTasks || query.trim()) && !matchedCount && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
+    {(hasReadableTasks || query.trim()) && !matchedCount && !searchIncomplete && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
       {exactTask && <span>{taskNumber === null ? '请粘贴从任务详情复制的完整编号。'
         : unreadable ? '可刷新工作台后再查找。' : '请检查编号，并确认正在使用原工作台。'}</span>}
       {!query.trim() && hasReadableTasks && filter !== 'all' && <button className="text-link" type="button" onClick={showAllTasks}>查看全部任务</button>}
@@ -2429,7 +2461,7 @@ function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSel
         aria-label={`查看交办：${goal || '未记录任务目标'} · ${[card.title, location].filter(Boolean).join(' · ')}`}
         aria-describedby={`${contextId}-task-meta`}
         onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'card' })}>查看交办</button>}
-      {result?.summary && <span className="workspace-card-result" title={result.summary}>成果 · {result.summary}</span>}
+      {result?.summary && <span className="workspace-card-result" title={result.summary}>成果 · {result.summary}{execution?.result?.summaryTruncated && '…'}</span>}
       {failure?.step && <span className="workspace-card-result is-warning" title={failure.nextAction}>{failure.step}</span>}
     </div>}
     {readNotice}
@@ -2444,7 +2476,7 @@ function TaskResultPreview({ summary, matched = false, coordinator = false }) {
   return text ? <small className="task-result-preview">{label}{matched ? '匹配' : ''}：{taskGoalPreview(text)}</small> : null;
 }
 
-function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, exactTask, resultNeedle }) {
+function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, exactTask, resultNeedle, fullSummaries }) {
   const headingId = useId();
   const [limit, setLimit] = useState(TODO_TASK_BATCH_SIZE);
   const section = useRef(null);
@@ -2460,7 +2492,7 @@ function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate
   return <section className={`todo-group todo-${group.id}`} ref={section} aria-labelledby={headingId}>
     <h3 id={headingId}>{group.label}<span>{total}</span></h3>
     <TaskList items={remaining > 0 ? group.items.slice(0, limit) : group.items} cards={cards} busy={busy} onView={onView}
-      executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} emptyText="暂无记录。" exactTask={exactTask} resultNeedle={resultNeedle} />
+      executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} emptyText="暂无记录。" exactTask={exactTask} resultNeedle={resultNeedle} fullSummaries={fullSummaries} />
     {remaining > 0 && <button className="button" type="button" aria-label={`加载更多${group.label}任务，剩余 ${remaining} 条`} onClick={() => {
       focusTaskIndex.current = limit;
       setLimit(limit + TODO_TASK_BATCH_SIZE);
@@ -2468,7 +2500,7 @@ function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate
   </section>;
 }
 
-function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId, exactTask, resultNeedle }) {
+function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId, exactTask, resultNeedle, fullSummaries }) {
   const listId = useId();
   const cardById = new Map(cards.map((card) => [card.id, card]));
   if (!items.length) return <p className="empty">{emptyText}</p>;
@@ -2503,7 +2535,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
         {activity?.acceptanceLabel && <small id={acceptanceId}>验收 · {activity.acceptanceLabel}</small>}
-        {activity ? <TaskResultPreview summary={result?.summary} matched={completedTaskSummaryMatches(item, resultNeedle)} coordinator={workflowFollowUp} />
+        {activity ? <TaskResultPreview summary={result?.summary} matched={completedTaskSummaryMatches(item, resultNeedle, fullSummaries)} coordinator={workflowFollowUp} />
           : result?.summary && <small>结果：{result.summary}</small>}
         {failure && !activity?.reason && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.reason || (activity ? '可在任务详情查看故障记录。' : failure.error) || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
         {activity?.reason && <small>{activity.reason}</small>}

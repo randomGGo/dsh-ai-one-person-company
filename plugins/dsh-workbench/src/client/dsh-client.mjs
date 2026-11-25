@@ -65,8 +65,11 @@ export async function apply(ctx) {
             );
             const overviewHandoffsRevision = (overview || detailHandoffIds) && Array.isArray(knownOverview?.overviewHandoffs)
               ? knownOverview.overviewHandoffsRevision : undefined;
-            workspace = await readScoped(overviewHandoffsRevision ? { ...scope, overviewHandoffsRevision } : scope).catch((error) => {
-              if (overviewHandoffsRevision && error.code === 'gateway/internal' && error.message === 'invalid-workspace-revision') {
+            const previewSummaries = overview || detailHandoffIds !== undefined;
+            const options = { ...scope, ...(overviewHandoffsRevision ? { overviewHandoffsRevision } : {}),
+              ...(previewSummaries ? { previewOverviewResultSummaries: true } : {}) };
+            workspace = await readScoped(options).catch((error) => {
+              if (previewSummaries && error.code === 'gateway/internal' && error.message === 'invalid-workspace-revision') {
                 return readScoped(scope);
               }
               throw error;
@@ -77,7 +80,7 @@ export async function apply(ctx) {
                 workspace = { ...fresh, overviewHandoffs: knownOverview.overviewHandoffs };
               } else {
                 const { revision: _revision, ...fullScope } = scope;
-                workspace = await readScoped(fullScope);
+                workspace = await readScoped({ ...fullScope, previewOverviewResultSummaries: true });
               }
             }
           } catch (error) {
@@ -96,6 +99,7 @@ export async function apply(ctx) {
         getModelTrialState: () => productAction('getModelTrialState'),
         getWorkspaceOverview: (revision, includeCatalog, knownOverview) =>
           readWorkspace(revision, true, undefined, undefined, includeCatalog, knownOverview),
+          getOverviewResultSummaries: (revision) => productAction('getOverviewResultSummaries', revision),
         getWorkspaceDetail: (cardId, revision, includeCatalog) => readWorkspace(revision, false, cardId, undefined, includeCatalog),
         getWorkspaceTaskHistory: (cardId, handoffIds, revision, includeCatalog, knownOverview) =>
           readWorkspace(revision, false, cardId, handoffIds, includeCatalog, knownOverview),

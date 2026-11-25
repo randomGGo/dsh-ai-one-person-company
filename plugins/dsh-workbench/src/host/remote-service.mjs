@@ -6,9 +6,10 @@ import { invokeDesktopProductAction, formTeamForUnassignedTarget } from './deskt
 
 // Some workspace fields are backed by the runtime clock or by services outside SQLite.
 const WORKSPACE_RECHECK_MS = 15_000;
+const OVERVIEW_SUMMARY_PREVIEW_LENGTH = 400;
 const WORKSPACE_READ_ACTIONS = new Set([
   'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
-  'getOrganizationCatalog', 'getModelTrialState',
+  'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries',
 ]);
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);
@@ -18,14 +19,27 @@ function scopedWorkspaceOptions(value, allowOverviewRevision = false) {
   const exclusions = ['includeOrganizationCatalog', 'includeModelTrial'];
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid-workspace-revision');
   const hasOverviewRevision = Object.hasOwn(value, 'overviewHandoffsRevision');
-  if ((!hasOverviewRevision && !exclusions.some((key) => Object.hasOwn(value, key)))
+  const previewSummaries = Object.hasOwn(value, 'previewOverviewResultSummaries');
+  if ((!hasOverviewRevision && !previewSummaries && !exclusions.some((key) => Object.hasOwn(value, key)))
     || Reflect.ownKeys(value).some((key) => {
       if (key === 'revision' || key === 'overviewHandoffsRevision' && allowOverviewRevision) return !validWorkspaceRevision(value[key]);
+      if (key === 'previewOverviewResultSummaries' && allowOverviewRevision) return value[key] !== true;
       return !exclusions.includes(key) || value[key] !== false;
     })) throw new Error('invalid-workspace-revision');
   return { revision: Object.hasOwn(value, 'revision') ? value.revision : undefined,
     includeCatalog: !Object.hasOwn(value, 'includeOrganizationCatalog'), includeModelTrial: !Object.hasOwn(value, 'includeModelTrial'),
-    overviewHandoffsRevision: hasOverviewRevision ? value.overviewHandoffsRevision : undefined };
+    overviewHandoffsRevision: hasOverviewRevision ? value.overviewHandoffsRevision : undefined, previewSummaries };
+}
+
+function hasLongCompletedSummary(task) {
+  const { status, result } = task.execution;
+  return status === 'completed' && typeof result?.summary === 'string' && result.summary.length > OVERVIEW_SUMMARY_PREVIEW_LENGTH;
+}
+
+function previewOverviewSummary(task) {
+  if (!hasLongCompletedSummary(task)) return task;
+  const summary = task.execution.result.summary.trimStart().slice(0, OVERVIEW_SUMMARY_PREVIEW_LENGTH).replace(/[\uD800-\uDBFF]$/u, '');
+  return { ...task, execution: { ...task.execution, result: { summary, summaryTruncated: true } } };
 }
 
 function overviewHandoff(handoff) {
@@ -227,7 +241,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
           const { overviewHandoffs, ...metadata } = history;
           try {
             const overviewHandoffsRevision = randomUUID();
-            this.compactHistory = { databaseVersion, overviewHandoffsRevision,
+            this.compactHistory = { databaseVersion, overviewHandoffsRevision, previewRevision: randomUUID(),
               overview: serialize(overviewHandoffs), metadata: serialize(metadata) };
             history.overviewHandoffsRevision = overviewHandoffsRevision;
           }
@@ -341,7 +355,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       return `${changes}:${dataVersion}`;
     }
 
-    readWorkspace(previousRevision = null, overview = false, detailCardId, detailHandoffIds, includeCatalog = true, includeModelTrial = true, knownOverviewRevision) {
+    readWorkspace(previousRevision = null, overview = false, detailCardId, detailHandoffIds, includeCatalog = true, includeModelTrial = true, knownOverviewRevision, previewSummaries = false) {
       const databaseVersion = this.store.db.isTransaction ? undefined : this.workspaceDatabaseVersion();
       const now = Date.now();
       const cacheKey = detailCardId !== undefined ? 'detailWorkspaceRefresh' : overview ? 'overviewWorkspaceRefresh' : 'workspaceRefresh';
@@ -349,6 +363,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       const historyScope = detailHandoffIds === undefined ? null : JSON.stringify(detailHandoffIds);
       const fresh = databaseVersion !== undefined && cached?.databaseVersion === databaseVersion && cached.detailCardId === detailCardId
         && cached.historyScope === historyScope && cached.includeCatalog === includeCatalog && cached.includeModelTrial === includeModelTrial
+        && cached.previewSummaries === previewSummaries
         && now >= cached.observedAt && now < cached.recheckAt;
       if (fresh && cached.revision === previousRevision) return { unchanged: true };
 
@@ -365,18 +380,25 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       const recheckAt = Math.min(now + WORKSPACE_RECHECK_MS, authorizationExpiresAt);
       const revision = fresh ? cached.revision : randomUUID();
       if (databaseVersion !== undefined) {
-        this[cacheKey] = { databaseVersion, revision, detailCardId, historyScope, includeCatalog, includeModelTrial,
+        this[cacheKey] = { databaseVersion, revision, detailCardId, historyScope, includeCatalog, includeModelTrial, previewSummaries,
           observedAt: now, recheckAt: Math.min(recheckAt, fresh ? cached.recheckAt : Infinity) };
       }
       if (workspace.overviewHandoffsRevision) {
         // Only the summary array is reusable. Details, authorization and other live fields still come from this read.
         if (databaseVersion !== this.workspaceDatabaseVersion()) delete workspace.overviewHandoffsRevision;
-        else if ((overview || detailHandoffIds !== undefined) && workspace.overviewHandoffsRevision === knownOverviewRevision) {
-          delete workspace.overviewHandoffs;
-          workspace.overviewHandoffsReused = true;
+        else {
+          if (previewSummaries) workspace.overviewHandoffsRevision = this.compactHistory.previewRevision;
+          if ((overview || detailHandoffIds !== undefined) && workspace.overviewHandoffsRevision === knownOverviewRevision) {
+            delete workspace.overviewHandoffs;
+            workspace.overviewHandoffsReused = true;
+          }
         }
       }
-      return { ...workspace, workspaceRevision: revision, workspaceAuthorizationExpiresAt: Number.isFinite(authorizationExpiresAt) ? authorizationExpiresAt : null };
+      const response = { ...workspace, workspaceRevision: revision, workspaceAuthorizationExpiresAt: Number.isFinite(authorizationExpiresAt) ? authorizationExpiresAt : null };
+      if (previewSummaries && response.overviewHandoffsRevision && response.overviewHandoffs) {
+        response.overviewHandoffs = response.overviewHandoffs.map(previewOverviewSummary);
+      }
+      return response;
     }
 
     async getWorkspace(hostInstanceId) {
@@ -491,8 +513,20 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
           if (!Array.isArray(input.args) || input.args.length > 1) {
             throw new Error('invalid-workspace-revision');
           }
-          const { revision, includeCatalog, includeModelTrial, overviewHandoffsRevision } = scopedWorkspaceOptions(input.args[0], true);
-          return { value: this.readWorkspace(revision, true, undefined, undefined, includeCatalog, includeModelTrial, overviewHandoffsRevision) };
+          const { revision, includeCatalog, includeModelTrial, overviewHandoffsRevision, previewSummaries } = scopedWorkspaceOptions(input.args[0], true);
+          return { value: this.readWorkspace(revision, true, undefined, undefined, includeCatalog, includeModelTrial, overviewHandoffsRevision, previewSummaries) };
+        }
+        if (input.method === 'getOverviewResultSummaries') {
+          const revision = input.args?.[0];
+          if (!Array.isArray(input.args) || input.args.length !== 1 || !validWorkspaceRevision(revision)) throw new Error('invalid-workspace-revision');
+          const cached = this.compactHistory;
+          if (cached?.previewRevision !== revision || cached.databaseVersion !== this.workspaceDatabaseVersion()) {
+            return { value: { stale: true } };
+          }
+          const summaries = deserialize(cached.overview).filter(hasLongCompletedSummary)
+            .map((task) => [task.id, task.execution.result.summary]);
+          if (cached.databaseVersion !== this.workspaceDatabaseVersion()) return { value: { stale: true } };
+          return { value: { revision, summaries } };
         }
         if (input.method === 'getOrganizationCatalog') {
           if (!Array.isArray(input.args) || input.args.length !== 0) throw new Error('invalid-organization-catalog-read');
@@ -512,12 +546,12 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         if (input.method === 'getWorkspaceTaskHistory') {
           if (!Array.isArray(input.args) || input.args.length < 2 || input.args.length > 3) throw new Error('invalid-workspace-revision');
           const [cardId, handoffIds, options] = input.args;
-          const { revision, includeCatalog, includeModelTrial, overviewHandoffsRevision } = scopedWorkspaceOptions(options, true);
+          const { revision, includeCatalog, includeModelTrial, overviewHandoffsRevision, previewSummaries } = scopedWorkspaceOptions(options, true);
           if (cardId !== null && (typeof cardId !== 'string' || !cardId.trim() || cardId.length > 80)) throw new Error('invalid-card-id');
           if (!Array.isArray(handoffIds) || handoffIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > 120)) {
             throw new Error('invalid-handoff-ids');
           }
-          return { value: this.readWorkspace(revision, false, cardId, [...new Set(handoffIds)].sort(), includeCatalog, includeModelTrial, overviewHandoffsRevision) };
+          return { value: this.readWorkspace(revision, false, cardId, [...new Set(handoffIds)].sort(), includeCatalog, includeModelTrial, overviewHandoffsRevision, previewSummaries) };
         }
         if (input.method === 'getTaskHistoryEntry') {
           const handoffId = input.args?.[0];

@@ -657,6 +657,35 @@ describe('conditional workspace refresh', () => {
     expect(await remote.invokeBrowserBridge('getWorkspace', [])).not.toHaveProperty('todoOverviewCapability');
   });
 
+  it('reads deferred summaries only for the current preview revision through the Owner route', async () => {
+    ensureDefaultOrganization(store);
+    const cardId = 'dsh-workbench-default-card-v1-workbench';
+    const task = store.createHandoff({ goal: 'Synthetic task', cardId, agentId: DEFAULT_CEO_AGENT_ID, requestId: randomUUID() });
+    const summary = `${'字'.repeat(399)}🔍 only in the full result`;
+    const save = (text) => store.db.prepare("UPDATE workbench_handoffs SET execution_status='completed', execution_result_json=? WHERE id=?")
+      .run(JSON.stringify({ summary: text, metrics: [] }), task.id);
+    save(summary);
+    const call = (method, ...args) => remote.invokeProductAction({ method, args }).then(({ value }) => value);
+    const previewOptions = { previewOverviewResultSummaries: true };
+    const overview = await call('getWorkspaceOverview', previewOptions);
+    const revision = overview.overviewHandoffsRevision;
+    expect(overview.overviewHandoffs[0].execution.result).toEqual({ summary: '字'.repeat(399), summaryTruncated: true });
+    expect(await call('getOverviewResultSummaries', revision)).toEqual({ revision, summaries: [[task.id, summary]] });
+    const full = await call('getWorkspaceOverview', { overviewHandoffsRevision: revision, revision: overview.workspaceRevision });
+    expect(full.overviewHandoffsRevision).not.toBe(revision);
+    expect(full.overviewHandoffs[0].execution.result).toEqual({ summary });
+    expect(await call('getOverviewResultSummaries', full.overviewHandoffsRevision)).toEqual({ stale: true });
+    const guest = new RemoteService({ invocation: { peer: { principal: { kind: 'guest' } } } }, store, {});
+    await expect(guest.invokeProductAction({ method: 'getOverviewResultSummaries', args: [revision] })).rejects.toThrow('owner-required');
+    expect(remote.browserBridgeMethods.has('getOverviewResultSummaries')).toBe(false);
+    save(summary + ' updated');
+    expect(await call('getOverviewResultSummaries', revision)).toEqual({ stale: true });
+    const updated = await call('getWorkspaceOverview', { ...previewOptions, overviewHandoffsRevision: revision });
+    expect(updated.overviewHandoffsRevision).not.toBe(revision);
+    expect(await call('getOverviewResultSummaries', updated.overviewHandoffsRevision))
+      .toEqual({ revision: updated.overviewHandoffsRevision, summaries: [[task.id, summary + ' updated']] });
+  });
+
   it('returns complete task history for one card or the no-card scope and keeps cross-card references compact', async () => {
     ensureDefaultOrganization(store);
     const first = store.saveCard({ title: 'Detail scope A', description: 'Frozen A', projectName: 'Synthetic project' });

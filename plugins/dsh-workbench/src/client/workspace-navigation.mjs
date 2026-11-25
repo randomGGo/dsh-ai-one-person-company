@@ -158,16 +158,18 @@ export function taskNumberFromQuery(query) {
   return TASK_UUID.test(id) ? id.toLowerCase() : id;
 }
 
-function completedTaskSummary(task) {
-  return task.execution?.status === 'completed' ? task.execution.result?.summary : null;
+function completedTaskSummary(task, summaries) {
+  if (task.execution?.status !== 'completed') return null;
+  const result = task.execution.result;
+  return result?.summaryTruncated ? summaries?.get(task.id) ?? result.summary : result?.summary;
 }
 
-export function completedTaskSummaryMatches(task, needle) {
-  const summary = completedTaskSummary(task);
+export function completedTaskSummaryMatches(task, needle, summaries) {
+  const summary = completedTaskSummary(task, summaries);
   return Boolean(needle && typeof summary === 'string' && summary.toLocaleLowerCase().includes(needle));
 }
 
-export function createTodoSearchMatcher(cards) {
+export function createTodoSearchMatcher(cards, summaries) {
   const cardById = new Map(cards.map((card) => [card.id, card]));
   const normalized = new WeakMap();
   return (task, needle) => {
@@ -182,7 +184,7 @@ export function createTodoSearchMatcher(cards) {
     }
     if (fields.context.includes(needle)) return true;
     if (fields.summary === null) {
-      const summary = completedTaskSummary(task);
+      const summary = completedTaskSummary(task, summaries);
       fields.summary = typeof summary === 'string' ? summary.toLocaleLowerCase() : '';
     }
     return fields.summary.includes(needle);
