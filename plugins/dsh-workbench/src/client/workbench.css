@@ -1090,8 +1090,6 @@
 .workbench .agent-role-settings > div:first-child > small, .workbench .agent-role-settings-note summary { color: #8299a8; font-size: 11px; line-height: 1.6; cursor: pointer; }
 .workbench .agent-role-settings-note p { padding: 8px 10px; border-left: 2px solid #315866; color: #8fa6b5; font-size: 11px; }
 .workbench .agent-role-settings > p b { display: block; margin-bottom: 3px; color: #91cfd3; font-size: 11px; }
-.workbench .agent-role-settings-action { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.workbench .agent-role-settings-action > span { color: #9db2bf; font-size: 11px; }
 @media (max-width: 560px) { .workbench .agent-role-settings { padding: 12px; } }
 .workbench .archive-maintenance-panel input:not([type="checkbox"]), .workbench .archive-maintenance-panel select, .workbench .archive-maintenance-panel textarea { box-sizing: border-box; max-width: 100%; min-width: 0; }
 

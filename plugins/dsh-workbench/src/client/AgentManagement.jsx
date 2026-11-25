@@ -23,7 +23,7 @@ const DEFAULT_PROJECT_MANAGER_AGENT_ID = 'dsh-workbench-default-org-v1-project-m
 const DEFAULT_HR_AGENT_ID = 'dsh-workbench-preview-hr-v1';
 const DEFAULT_TASK_WORKFLOW_AGENT_ID = 'dsh-workbench-preview-task-workflow-v1';
 
-function roleProfile(agent, cards, archiveLocation, archiveIdentityValid, archiveLocationMessage) {
+function roleProfile(agent, cards) {
   const ownedCards = cards.filter((card) => card.responsibleAgentId === agent.id).length;
   if (agent.id === DEFAULT_CEO_AGENT_ID) return {
     title: '公司统筹',
@@ -33,8 +33,7 @@ function roleProfile(agent, cards, archiveLocation, archiveIdentityValid, archiv
   if (agent.id === DEFAULT_ARCHIVE_AGENT_ID) return {
     title: '协作档案管理',
     summary: '维护协作档案，核对资料来源与版本，并将需要确认的变更交回待办。',
-    scope: `${archiveLocation?.root ? `档案位置：${archiveLocation.root}。` : archiveLocationMessage}Agent 的目录声明：${(agent.archiveGrants ?? []).length} 条；目录身份${archiveIdentityValid ? '有效' : '尚未确认'}。实际读取仍受任务授权校验。`,
-    archive: true,
+    scope: '按当前任务授权在指定档案目录内工作。目录范围可在权限设置中查看。',
   };
   if (agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID) return {
     title: '项目推进',
@@ -346,7 +345,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
       </small>}
       <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
-      {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} archiveLocation={archiveLocation} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} onOpenArchiveSettings={onOpenArchiveSettings} />}
+      {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} />}
       {draft.id && renderExistingAgentSettings?.(draft)}
     </section>}
     {!draft && previewHierarchy && creationOpen && <div id="agent-desktop-create" className="agent-creation-options agent-desktop-create" aria-label="选择 Agent 创建方式" onClickCapture={(event) => {
@@ -618,15 +617,11 @@ function TeamProposalBuilder({ agents, proposalAgents, busy, projectNames, templ
   </section>;
 }
 
-function AgentRoleSettings({ agent, cards, archiveLocation, archiveIdentityValid, archiveLocationMessage, onOpenArchiveSettings }) {
-  const profile = roleProfile(agent, cards, archiveLocation, archiveIdentityValid, archiveLocationMessage);
+function AgentRoleSettings({ agent, cards }) {
+  const profile = roleProfile(agent, cards);
   return <section className="agent-role-settings" aria-label={`${agent.name} 的岗位信息`}>
     <div><small>岗位说明</small><h4>{profile.title}</h4><p>{profile.summary}</p></div>
     <p><b>工作范围</b>{profile.scope}</p>
-    {profile.archive && <div className="agent-role-settings-action">
-      <span>{archiveIdentityValid ? '已连接当前协作档案目录' : '在权限设置中查看当前档案目录的连接状态。'}</span>
-      {archiveIdentityValid && onOpenArchiveSettings && <button className="button" type="button" onClick={onOpenArchiveSettings}>打开协作档案设置</button>}
-    </div>}
     <details className="agent-role-settings-note"><summary>执行与权限说明</summary><p>通过任务权限校验后，执行会读取这个 Agent 当前保存的 Markdown 指令并带入任务上下文。指令只说明岗位要求，不授予工具或文件权限；协作档案读取仍需逐任务授权。</p></details>
   </section>;
 }
@@ -830,11 +825,11 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
       <fieldset>
         <legend>档案目录权限声明</legend>
         <p>填写相对于协作档案根目录的路径。保存只记录声明，实际读取需由宿主核对对应任务的授权。新建、修改和删除仍待启用或审批。</p>
-        {archiveLocationMessage && <p role="status">{archiveLocationMessage}</p>}
-        {(onRetryArchiveLocation || (!archiveIdentityValid && onOpenArchiveSettings)) && <div className="agent-management-actions">
+        <p role="status">{archiveLocationMessage || '已连接协作档案。'}</p>
+        {(onRetryArchiveLocation || onOpenArchiveSettings) && <div className="agent-management-actions">
           {onRetryArchiveLocation && <button className="button" type="button" aria-disabled={busy || archiveReading || undefined}
             onClick={() => { if (!busy && !archiveReading) onRetryArchiveLocation(); }}>重新检查档案位置</button>}
-          {!archiveIdentityValid && onOpenArchiveSettings && <>
+          {onOpenArchiveSettings && <>
             <button className="button" type="button" disabled={busy || draftDirty} onClick={onOpenArchiveSettings}>打开协作档案设置</button>
             {draftDirty && <small>请先保存或放弃当前修改，再打开档案设置。</small>}
           </>}

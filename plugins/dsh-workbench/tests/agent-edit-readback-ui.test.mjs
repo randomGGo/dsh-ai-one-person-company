@@ -120,6 +120,10 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
     }));
     await expect.poll(() => addDirectory.isEnabled()).toBe(true);
     await retry.and(page.locator(':focus')).waitFor();
+    await permissions.getByRole('status').filter({ hasText: '已连接协作档案' }).waitFor();
+    const archiveSettings = permissions.getByRole('button', { name: '打开协作档案设置', exact: true });
+    expect(await archiveSettings.isDisabled()).toBe(true);
+    expect(await form.getByRole('button', { name: '打开协作档案设置', exact: true }).count()).toBe(1);
     expect(await name.inputValue()).toBe('资料整理员 合成权限草稿');
     await addDirectory.press('Enter');
     const path = permissions.getByRole('textbox', { name: '档案子目录' });
@@ -156,6 +160,8 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
     await page.getByRole('button', { name: '编辑成员：资料整理员 合成权限草稿' }).press('Enter');
     expect(await disclosure.innerText()).toContain('1 条目录声明');
     expect(await disclosure.innerText()).not.toContain('权限草稿未保存');
+    await disclosure.press('Enter');
+    expect(await archiveSettings.isEnabled()).toBe(true);
   }), 11_000);
 
 it('keeps an Agent draft until the current configuration confirms a delayed edit', () => withAgentEditor({ clock: true }, async ({ page, form, name, submit }) => {
