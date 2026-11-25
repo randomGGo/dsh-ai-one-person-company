@@ -81,14 +81,27 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
     if (!candidate || needsBindingReadback) return;
     setBindingFeedback('');
     let result;
+    let revisionConflict = false;
     try { result = await readWithDeadline(() => adapter.bindTaskWorkspace(candidate.input)); }
-    catch (reason) { if (reason?.name !== 'TimeoutError') throw reason; }
+    catch (reason) {
+      if (reason?.message === 'workspace-binding-verification-failed') {
+        setInspection(binding ? { status: 'unchecked', binding, conflicts: [] } : null);
+        setCandidate(null);
+        if (trigger && trigger === trigger.ownerDocument.activeElement) checkScopeRef.current?.focus();
+        onBindingChanged();
+        throw reason;
+      }
+      revisionConflict = reason?.message === 'workspace-binding-revision-conflict';
+      if (!revisionConflict && reason?.name !== 'TimeoutError') throw reason;
+    }
     if (matchesSavedBinding(result?.binding, candidate.input)) {
       applyBinding(result, '工作区绑定已保存。', trigger);
     } else {
       setInspection(binding ? { status: 'unchecked', binding, conflicts: [] } : null);
       setNeedsBindingReadback(true);
-      setBindingFeedback('暂未确认绑定结果。已保留目录和范围，请先核对当前登记。');
+      setBindingFeedback(revisionConflict
+        ? '当前登记版本已变化。已保留目录和范围，请核对当前登记。'
+        : '暂未确认绑定结果。已保留目录和范围，请先核对当前登记。');
       onBindingChanged();
     }
   });

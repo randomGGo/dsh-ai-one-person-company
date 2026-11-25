@@ -25,7 +25,7 @@ describe('task workspace binding panel', () => {
     }))).not.toThrow();
   });
 
-  it('checks the saved binding after a timeout without retrying the write', async () => {
+  it('checks the saved binding after a timeout or conflict without retrying the write', async () => {
     const { outputFiles } = await build({
       stdin: {
         contents: `
@@ -44,6 +44,14 @@ describe('task workspace binding panel', () => {
             }),
             bindTaskWorkspace: async (input) => {
               window.bindingFixture.writes++;
+              const failure = window.bindingFixture.nextFailure;
+              if (failure) {
+                window.bindingFixture.nextFailure = null;
+                if (failure === 'workspace-binding-revision-conflict') {
+                  saved = { ...saved, revision: saved.revision + 1, declaredScope: ['src/concurrent.mjs'] };
+                }
+                throw new Error(failure);
+              }
               if (window.bindingFixture.shouldSave) saved = { ...input, revision: (input.expectedRevision ?? 0) + 1 };
               if (window.bindingFixture.immediateReply) return { status: 'verified', binding: saved };
               return new Promise(resolve => { window.releaseBindingReply = () => resolve({ status: 'verified', binding: saved }); });
@@ -104,6 +112,27 @@ describe('task workspace binding panel', () => {
       await save.press('Enter');
       await page.getByText('工作区绑定已保存。', { exact: true }).waitFor();
       expect(await root.inputValue()).toBe('F:/synthetic/second');
+
+      await root.fill('F:/synthetic/third');
+      await preview.press('Enter');
+      await page.evaluate(() => { window.bindingFixture.nextFailure = 'workspace-binding-revision-conflict'; });
+      await save.press('Enter');
+      await page.getByText(/当前登记版本已变化/u).waitFor();
+      expect(await save.count()).toBe(0);
+      await readback.and(page.locator(':focus')).press('Enter');
+      await page.getByText(/未找到与本次确认一致的绑定/u).waitFor();
+      expect(await page.getByText(/本任务修改范围 · src\/concurrent.mjs/u).isVisible()).toBe(true);
+      expect(await root.inputValue()).toBe('F:/synthetic/third');
+      expect(await scope.inputValue()).toBe('src/fixture.mjs');
+      expect(await page.evaluate(() => window.bindingFixture.writes)).toBe(4);
+
+      await preview.press('Enter');
+      await page.evaluate(() => { window.bindingFixture.nextFailure = 'workspace-binding-verification-failed'; });
+      await save.press('Enter');
+      await page.getByRole('alert').getByText(/目录、分支或提交已变化/u).waitFor();
+      expect(await save.count()).toBe(0);
+      expect(await preview.evaluate(button => button === document.activeElement)).toBe(true);
+      expect(await root.inputValue()).toBe('F:/synthetic/third');
     } finally {
       await browser.close();
     }
