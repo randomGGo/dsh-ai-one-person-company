@@ -445,6 +445,80 @@ it('keeps related workflow tasks readable and their numbers available in a narro
   } finally { await browser.close(); }
 }, 12_000);
 
+it('returns from workflow child tasks to the actual opener even when it was not focused', async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const { outputFiles } = await build({
+    stdin: { contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      const agent = { id: 'exec', name: '合成执行者', status: 'enabled', projectName: '合成项目' };
+      const reviewer = { ...agent, id: 'reviewer', name: '合成复核人' };
+      const card = { id: 'fixture-card', title: '合成项目卡', projectName: agent.projectName, responsibleAgentId: agent.id, metrics: [] };
+      const task = (id, goal, owner = agent) => ({ id, goal, cardId: card.id, requestId: id + '-request', agentId: owner.id,
+        createdAt: '2026-11-20T00:00:00Z', execution: { status: 'pending' }, snapshot: { version: 1, card, agent: owner } });
+      const parent = task('parent', '合成父交付');
+      const child = task('child', '合成执行子任务');
+      const review = task('review', '合成独立复核', reviewer);
+      const collector = task('collector', '合成结果收集');
+      const rework = task('rework', '合成返工复核', reviewer);
+      const tasks = [parent, child, review, collector, rework];
+      const step = (id, title, fields) => ({ id, title, status: 'accepted', attempt: 1, acceptance: '核对合成结果', attempts: [], ...fields });
+      const workflow = { handoffId: parent.id, status: 'active', steps: [
+        step('dispatch', '已派发', { status: 'dispatched', childHandoffId: child.id, assigneeId: agent.id }),
+        step('review', '复核交付', { reviewAssignment: { handoffId: review.id, reviewerAgentId: reviewer.id, status: 'pending' } }),
+        step('collect', '收集交付', { collectionAssignment: { handoffId: collector.id, status: 'pending' } }),
+        step('rework', '复核返工', {}),
+      ] };
+      const adapter = {
+        getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks, goalWorkflowCapability: true }),
+        getHandoff: async id => tasks.find(item => item.id === id),
+        getGoalWorkflow: async id => id === parent.id ? workflow : null,
+        listCardLinks: async () => ({ links: [] }),
+        getRecoveredReviewReworkState: async ({ stepId }) => ({ receipt: stepId === 'rework' ? {
+          receiptId: 'rework-receipt', status: 'finished', binding: { participants: { reviewer: { agentId: reviewer.id } } },
+          tasks: [{ handoffId: rework.id, role: 'reviewer', status: 'completed' }],
+        } : null }),
+      };
+      for (const name of ['previewRecoveredReviewRework', 'approveRecoveredReviewRework', 'reserveRecoveredReviewRework',
+        'previewRecoveredReviewReworkActivation', 'activateRecoveredReviewRework', 'revokeRecoveredReviewRework'])
+        adapter[name] = async () => { throw new Error('Unexpected write'); };
+      createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
+    `, resolveDir: client, loader: 'jsx' }, bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(3500);
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<!doctype html><div id="root"></div>');
+    for (const file of ['workbench.css', 'interface.css']) await page.addStyleTag({ content: readFileSync(path.join(client, file), 'utf8') });
+    await page.addStyleTag({ content: 'html, body, #root { height: 100%; margin: 0; }' });
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+    await page.getByRole('button', { name: '查看任务：合成父交付', exact: true }).press('Enter');
+    const source = page.getByRole('region', { name: '目标工作流', exact: true });
+    const links = [
+      [source.getByRole('button', { name: '查看已派发子任务', exact: true }), '合成执行子任务'],
+      [source.getByRole('button', { name: '查看复核任务', exact: true }), '合成独立复核'],
+      [source.getByRole('button', { name: '查看收集任务', exact: true }), '合成结果收集'],
+      [source.getByRole('region', { name: '返工与复核：复核返工', exact: true }).getByRole('button', { name: '查看任务', exact: true }), '合成返工复核'],
+    ];
+    for (const [trigger, title] of links) {
+      await page.getByRole('button', { name: '返回待办', exact: true }).focus();
+      await trigger.dispatchEvent('click');
+      await page.getByRole('heading', { name: title, exact: true }).waitFor();
+      await page.getByRole('button', { name: '返回上一个任务：合成父交付', exact: true }).press('Enter');
+      await expect.poll(() => trigger.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        return element === document.activeElement && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      })).toBe(true);
+    }
+  } finally { await browser.close(); }
+}, 14000);
+
 it('wraps long review criteria inside a narrow task sidebar and keeps the report reachable by keyboard', async () => {
   const { outputFiles } = await build({
     stdin: {

@@ -717,12 +717,13 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           {assignment && <WorkflowRelatedTask title="独立复核任务" numberLabel="复核任务编号" assignment={assignment}
             reviewer={agents.find((agent) => agent.id === assignment.reviewerAgentId)}>
             {reviewTask ? <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
-              onClick={() => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId })}>查看复核任务</button>
+              onClick={event => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId, trigger: event.currentTarget })}>查看复核任务</button>
               : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
                 onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button>}
           </WorkflowRelatedTask>}
           {collection && <WorkflowRelatedTask title="CEO 结果收集任务" numberLabel="收集任务编号" assignment={collection}>
-            {collectionTask && <button className="button" type="button" onClick={() => onViewHandoff(collectionTask, { preserveSameCardDraft: true })}>查看收集任务</button>}
+            {collectionTask && <button className="button" type="button"
+              onClick={event => onViewHandoff(collectionTask, { preserveSameCardDraft: true, trigger: event.currentTarget })}>查看收集任务</button>}
           </WorkflowRelatedTask>}
           {['planned', 'rework'].includes(step.status) && <section className="workflow-step-actions" aria-label={`手动派发 · 步骤 ${index + 1}`}>
             <div className="button-row">
@@ -743,8 +744,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           {assignmentProgress?.kind === 'dispatch' && <p role="status">{assignmentProgress.label}</p>}
           {step.status === 'dispatched' && <div>
             {step.childHandoffId && step.assigneeId && <button className="button" type="button" disabled={busy} data-workflow-action-focus="dispatch"
-              onClick={() => onViewHandoff({ id: step.childHandoffId, cardId: handoff.cardId },
-                { preserveSameCardDraft: true, expectedAgentId: step.assigneeId })}>{child?.agentId === step.assigneeId && child.cardId === handoff.cardId
+              onClick={event => onViewHandoff({ id: step.childHandoffId, cardId: handoff.cardId },
+                { preserveSameCardDraft: true, expectedAgentId: step.assigneeId, trigger: event.currentTarget })}>{child?.agentId === step.assigneeId && child.cardId === handoff.cardId
                 ? '查看已派发子任务' : '读取子任务详情'}</button>}
             {child && adapter.previewAssignedTaskControl && <details className="assigned-task-control-panel">
               <summary>员工在授权范围内启动此子任务</summary>
@@ -911,8 +912,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       })}</ol>
       {workflow.steps.map(step => <RecoveredReviewReworkPanel key={`${handoff.id}:${step.id}`}
         adapter={adapter} handoffId={handoff.id} step={step} initialRead={initialReworkRead} agents={agents} busy={busy}
-        onViewHandoff={typeof onViewHandoff === 'function' ? (id, expectedAgentId) => onViewHandoff({ id, cardId: handoff.cardId },
-          { preserveSameCardDraft: true, expectedAgentId }) : undefined} />)}
+        onViewHandoff={typeof onViewHandoff === 'function' ? (id, expectedAgentId, trigger) => onViewHandoff({ id, cardId: handoff.cardId },
+          { preserveSameCardDraft: true, expectedAgentId, trigger }) : undefined} />)}
       {archiveProgress && <p role="status">{actionActivity.label}</p>}
       {archiveUnconfirmed && <div>
         {!archiveProgress && <p role="alert">{archiveRecovery.readFailed ? '当前归档状态读取失败，请重试。'

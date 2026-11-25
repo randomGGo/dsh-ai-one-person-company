@@ -67,7 +67,7 @@ export function RecoveredReviewReworkView({ state, step, agents = [], busy = fal
       {(receipt.tasks ?? []).map(task => <p key={task.handoffId}>{task.role === 'executor' ? '返工任务' : '复核任务'}：{{ queued: '排队中', running: '进行中', completed: '已结束', preparing: '准备中', cancelled: '已取消' }[task.status] ?? '请打开任务核对'}
         {task.decision && <> · 结论：{{ accept: '通过', rework: '仍需修改', pending_verification: '待核实', check_failed: '检查未通过' }[task.decision] ?? '请查看详情'}</>}
         {onViewHandoff && receipt.binding?.participants?.[task.role]?.agentId && <button type="button" className="button" disabled={blocked}
-          onClick={() => onViewHandoff(task.handoffId, receipt.binding.participants[task.role].agentId)}>查看任务</button>}</p>)}
+          onClick={event => onViewHandoff(task.handoffId, receipt.binding.participants[task.role].agentId, event.currentTarget)}>查看任务</button>}</p>)}
       {future && ['approval-only', 'reserved_not_activated'].includes(receipt.status) && !activation && <button type="button" className="button" disabled={!writable} onClick={onPrepare}>准备并检查任务（不启动）</button>}
       {activation && future && receipt.status === 'reserved_not_activated' && <>
         <p>启动前范围已核对。点击下面按钮后才会开始返工，并在完成后使用本次复核额度。</p>
