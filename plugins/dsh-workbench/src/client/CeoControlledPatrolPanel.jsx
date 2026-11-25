@@ -144,8 +144,9 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const [timeZone, setTimeZone] = useState('');
   const [maxOccurrences, setMaxOccurrences] = useState('');
   const [working, setWorking] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [actionFeedback, setActionFeedback] = useState(null);
+  const grantFeedbackControl = useRef(null);
+  const focusGrantReceipt = useRef(false);
   const grantHintId = useId();
   const scheduleHintId = useId();
   const cardsById = useMemo(() => new Map((Array.isArray(cards) ? cards : EMPTY_CARDS)
@@ -229,48 +230,70 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
     return () => { current = false; controller.abort(); };
   }, [adapter, cards, handoffs, ready, active]);
 
-  const invalidate = (setter, value) => { setter(value); setReviewed(null); setNotice(''); };
-  const run = async (action, successMessage, notifyUpdated = true) => {
-    setWorking(true); setError(''); setNotice('');
+  useEffect(() => {
+    if (!focusGrantReceipt.current || reviewed) return;
+    focusGrantReceipt.current = false;
+    if (active && document.activeElement === document.body) grantFeedbackControl.current?.focus();
+  }, [active, reviewed]);
+
+  const invalidate = (setter, value) => {
+    setter(value);
+    setReviewed(null);
+    setActionFeedback(current => current?.area === 'grant' ? null : current);
+  };
+  const showActionFeedback = (area) => actionFeedback?.area === area && <p role={actionFeedback.isError ? 'alert' : 'status'}
+    ref={area === 'grant' ? grantFeedbackControl : undefined} tabIndex={area === 'grant' ? -1 : undefined}>{actionFeedback.message}</p>;
+  const run = async (area, action, successMessage, { previewOnly = false } = {}) => {
+    setWorking(true);
+    setActionFeedback({ area, message: previewOnly ? '正在生成授权预览…' : '正在等待宿主操作回执…' });
     try {
-      const result = await action();
-      await refresh();
-      setNotice(typeof successMessage === 'function' ? successMessage(result) : successMessage);
-      if (notifyUpdated) onUpdated?.(result);
+      let result;
+      try {
+        result = await action();
+      } catch (reason) {
+        const detail = reason?.message ? ` ${reason.message}` : '';
+        const message = previewOnly
+          ? (reason?.name === 'TimeoutError' ? '授权预览读取超时。可在此处重新预览。' : `授权预览失败。请核对表单后重试。${detail}`)
+          : `操作回执待确认。请先核对巡查记录中的实际状态。${detail}`;
+        setActionFeedback({ area, message, isError: true });
+        if (!previewOnly) await refresh().catch(() => {});
+        return null;
+      }
+      setActionFeedback({ area, message: typeof successMessage === 'function' ? successMessage(result) : successMessage });
+      if (!previewOnly && await refresh().catch(() => null)) onUpdated?.(result);
       return result;
-    } catch (reason) {
-      setError(reason?.message ?? '操作失败或结果未知；请刷新并由 Owner 核对');
-      try { await refresh(); } catch {}
-      return null;
     } finally { setWorking(false); }
   };
   const currentGrantInput = () => ceoPatrolGrantInput(cardId, { allowArchiveExcerpts, expiresAt, maxPatrols, maxDispatches, maxModelRequests });
-  const preview = () => run(async () => {
-    const next = await previewCeoPatrolGrant(adapter, currentGrantInput());
+  const preview = () => run('grant', async () => {
+    setReviewed(null);
+    const next = await readWithDeadline(() => previewCeoPatrolGrant(adapter, currentGrantInput()));
     setReviewed(next);
     return next.result;
-  }, '已生成本次授权预览；尚未签发，也未启动计划。', false);
-  const issue = () => {
+  }, '已生成本次授权预览。', { previewOnly: true });
+  const issue = (trigger) => {
     if (!ceoPatrolPreviewMatches(reviewed, currentGrantInput())) return;
     const frozen = reviewed;
-    return run(async () => {
+    const triggerHadFocus = document.activeElement === trigger;
+    return run('grant', async () => {
       const result = await issueCeoPatrolGrant(adapter, frozen);
-      if (!result?.grantId) throw new Error('签发结果缺少授权编号；状态需核对');
+      if (typeof result?.grantId !== 'string' || !result.grantId) throw new Error('签发回执缺少授权编号。');
+      focusGrantReceipt.current = triggerHadFocus && (document.activeElement === trigger || document.activeElement === document.body);
       setReviewed(null);
       return result;
-  }, '授权已签发；计划状态见下方。');
+    }, (result) => `授权已签发 · 编号末尾 ${result.grantId.slice(-8)}。可在授权与任务记录中核对。`);
   };
-  const revoke = (grant) => run(() => revokeCeoPatrolGrant(adapter, grant),
+  const revoke = (grant) => run('records', () => revokeCeoPatrolGrant(adapter, grant),
     '已提交撤回；请核对读回状态及仍在运行的任务。');
-  const createSchedule = () => run(() => createCeoPatrolSchedule(adapter, scheduleGrantId, cadence,
+  const createSchedule = () => run('schedule', () => createCeoPatrolSchedule(adapter, scheduleGrantId, cadence,
     { everySeconds, dailyTime, timeZone, maxOccurrences }), (result) => result?.status === 'active'
     ? '受控计划已登记并读回为启用；尚无依据证明任务已运行。'
     : '受控计划结果为阻止或未知；请人工核对状态，不要重复创建。');
-  const disableSchedule = () => run(() => adapter.disableCeoSchedule(), '已请求停用计划；请核对读回状态。');
+  const disableSchedule = () => run('schedule', () => adapter.disableCeoSchedule(), '已请求停用计划；请核对读回状态。');
   const lifecycleBinding = state.lifecyclePatrol ?? { enabled: false, intervalMinutes: 60, grantId: null, running: false };
   const lifecycleGrant = lifecycleGrants.find(grant => grant.grantId === lifecycleGrantId);
   const boundLifecycleGrant = state.grants.find(grant => grant.grantId === lifecycleBinding.grantId);
-  const saveLifecyclePatrol = () => run(async () => {
+  const saveLifecyclePatrol = () => run('lifecycle', async () => {
     const result = await configureCeoLifecyclePatrol(adapter, lifecycleEnabled, lifecycleIntervalMinutes, lifecycleGrantId);
     lifecycleDraft.current = false;
     return result;
@@ -283,24 +306,20 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
     <header><div><h3>CEO 受控巡查</h3><p>默认关闭。授权、计划和任务运行分别确认；本面板不会自动启动巡查。</p></div>
       <button type="button" className="button" aria-disabled={reading || working || undefined} onClick={() => {
         if (reading || working) return;
-        setError('');
         void refresh().catch(() => {});
       }}>刷新巡查记录</button>
     </header>
-    {working && <p role="status">正在更新巡查状态…</p>}
     {reading && <p role="status">正在读取巡查记录…{snapshot && '下方保留上次读取的记录。'}</p>}
     {currentRead?.status === 'failed' && <div className="notice notice-error">
       <p role="alert">巡查记录读取{currentRead.timedOut ? '超时' : '失败'}。{snapshot && '下方保留上次读取的记录。'}请刷新巡查记录后，再签发授权或启动计划。</p>
       {!currentRead.timedOut && currentRead.detail && <details><summary>查看读取错误</summary><p>{currentRead.detail}</p></details>}
     </div>}
-    {error && <p role="alert">{error} 未知结果请人工核对，不要重复发起。</p>}
-    {notice && <p role="status">{notice}</p>}
 
     <section className="ceo-patrol-card" aria-label="签发受控巡查授权">
       <h4>签发受控巡查授权</h4>
       <div className="ceo-patrol-fields">
         <label>项目<select value={projectName} disabled={working} onChange={(event) => {
-          setProjectName(event.target.value); setCardId(''); setReviewed(null);
+          invalidate(setProjectName, event.target.value); setCardId('');
         }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
         <label>项目任务卡<select value={cardId} disabled={!projectName || working} onChange={(event) => invalidate(setCardId, event.target.value)}>
           <option value="">选择此项目的任务卡</option>{projectCards.map((card) => <option key={card.id} value={card.id}>{card.title || card.id}</option>)}
@@ -320,6 +339,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       {grantHint && <p id={grantHintId} className="ceo-patrol-form-hint" role={readReady ? 'status' : undefined}>{grantHint}</p>}
       <button type="button" className="button button-primary" disabled={!readReady || working || Boolean(grantHint)} aria-describedby={grantHint ? grantHintId : undefined}
         onClick={() => void preview()}>预览授权范围</button>
+      {showActionFeedback('grant')}
       {reviewed && <div className="ceo-patrol-preview">
         <h5>本次冻结预览</h5>
         <p>项目 {projectName} · 卡片 {selectedCard?.title || selectedCard?.id}</p>
@@ -330,7 +350,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         <p>读取授权路径（当前授权范围）：</p><PathList paths={reviewed.result.archiveScopeMetadata?.readGrantPaths} empty="无" />
         <details><summary>查看授权摘要</summary><code>{reviewed.previewDigest}</code></details>
         <button type="button" className="button button-primary" disabled={!readReady || working}
-          onClick={() => void issue()}>签发授权（不启动计划）</button>
+          onClick={(event) => void issue(event.currentTarget)}>签发授权（不启动计划）</button>
       </div>}
     </section>
 
@@ -362,6 +382,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       {scheduleHint && <p id={scheduleHintId} className="ceo-patrol-form-hint" role={readReady ? 'status' : undefined}>{scheduleHint}</p>}
       <button type="button" className="button button-primary" disabled={!readReady || working || Boolean(scheduleHint)} aria-describedby={scheduleHint ? scheduleHintId : undefined}
         onClick={() => void createSchedule()}>创建并启用受控计划</button>
+      {showActionFeedback('schedule')}
       {scheduleBinding.enabled === true && typeof scheduleBinding.scheduleId === 'string' && scheduleBinding.scheduleId
         && <div className="ceo-patrol-binding">
         <p><b>{readReady ? '计划已登记为启用' : '上次读取时计划已启用'}</b>。任务运行情况见下方记录。</p>
@@ -409,6 +430,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         onChange={(event) => { lifecycleDraft.current = true; setLifecycleEnabled(event.target.checked); }} />启用插件启动与运行间隔巡查</label>
         <button type="button" className="button button-primary" disabled={!snapshot || working || (lifecycleEnabled && (!readReady || !lifecycleGrant))}
         onClick={() => void saveLifecyclePatrol()}>{lifecycleEnabled ? '保存并启用生命周期巡查' : '关闭并保存生命周期巡查'}</button>
+        {showActionFeedback('lifecycle')}
         {lifecycleBinding.lastReason && <details><summary>查看上次错误详情</summary><code>{lifecycleBinding.lastReason}</code></details>}
       </details>
     </section>}
@@ -422,6 +444,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
           {recordProjectNames.map(name => <option key={name} value={name}>{name}</option>)}
         </select></label>
       </div>
+      {showActionFeedback('records')}
       <p>若结果为阻止或未知，请由 Owner 人工核对来源和实际状态；本面板不会自动恢复、重试或关闭任务。</p>
       {readReady && !recordProjectNames.length && <p>暂无可查阅的项目。</p>}
       {recordProject && (recordGrants.length > 0 || recordOccurrences.length > 0

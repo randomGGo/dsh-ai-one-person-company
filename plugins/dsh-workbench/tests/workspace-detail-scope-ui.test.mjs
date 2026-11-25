@@ -134,6 +134,7 @@ it('reads the controlled patrol only while open and recovers without treating an
         listCardLinks: async () => ({ links: [] }),
         getCeoControlledPatrolState: async () => {
           const attempt = ++patrolReads;
+          if (window.failAfterPatrolReceipt) throw new Error('合成：已签发，暂时无法读回巡查记录');
           if (attempt === 1) await new Promise((resolve, reject) => { window.finishFirstPatrolRead = () => reject(new Error('合成记录读取失败')); });
           if (attempt === 4) await new Promise(resolve => { window.finishLatePatrolRead = resolve; });
           return { grants: attempt < 5 ? [archivedGrant, activeGrant('synthetic-plan-grant', planCard.projectName),
@@ -149,6 +150,19 @@ it('reads the controlled patrol only while open and recovers without treating an
       for (const name of ['previewCeoControlledPatrolGrant', 'issueCeoControlledPatrolGrant', 'revokeCeoControlledPatrolGrant',
         'createCeoControlledSchedule', 'disableCeoSchedule', 'configureCeoLifecyclePatrol'])
         adapter[name] = async () => { window.patrolWrites += 1; throw new Error('Unexpected write'); };
+      const previewResult = (digest) => ({ previewDigest: digest, modelRoute: { provider: 'fixture', model: 'fixture' } });
+      adapter.previewCeoControlledPatrolGrant = async () => {
+        if (!window.allowPatrolGrantFixture) throw new Error('Unexpected preview');
+        window.patrolPreviews = (window.patrolPreviews ?? 0) + 1;
+        if (window.patrolPreviews === 1) return new Promise(resolve => { window.finishLatePatrolPreview = () => resolve(previewResult('old')); });
+        return previewResult('current');
+      };
+      adapter.issueCeoControlledPatrolGrant = async (input) => {
+        if (!window.allowPatrolGrantFixture) throw new Error('Unexpected issue');
+        (window.patrolIssueInputs ??= []).push(input);
+        window.failAfterPatrolReceipt = true;
+        return { grantId: 'synthetic-issued-grant' };
+      };
       createRoot(document.getElementById('root')).render(React.createElement(Workbench, { adapter }));
     ` }, define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser',
     format: 'iife', loader: { '.css': 'empty' }, write: false,
@@ -242,7 +256,7 @@ it('reads the controlled patrol only while open and recovers without treating an
     const recordProject = records.getByRole('combobox', { name: '记录项目', exact: true });
     await records.getByText('此项目暂无授权或任务记录。', { exact: true }).waitFor();
     await recordProject.selectOption('仅有授权记录的项目');
-    await records.getByText('已过期', { exact: true }).waitFor();
+    await records.getByText(/^已过期 · 到期/u).waitFor();
     await records.getByRole('status').filter({ hasText: '1 项授权 · 0 条任务记录' }).waitFor();
     await recordProject.selectOption('读回状态 2');
     await records.getByText('synthetic-missing-task', { exact: true }).waitFor();
@@ -304,6 +318,28 @@ it('reads the controlled patrol only while open and recovers without treating an
     expect(await card.inputValue()).toBe('synthetic-card');
     expect(await patrolLimit.inputValue()).toBe('3');
     expect(await page.evaluate(() => window.patrolWrites)).toBe(0);
+    await page.evaluate(() => { window.allowPatrolGrantFixture = true; });
+    const beforePreview = await reads();
+    await previewGrant.press('Enter');
+    await page.waitForFunction(() => window.finishLatePatrolPreview);
+    await page.clock.fastForward(15_100);
+    await grantForm.getByRole('alert').filter({ hasText: '授权预览读取超时' }).waitFor();
+    expect(await reads()).toBe(beforePreview);
+    await previewGrant.press('Enter');
+    await grantForm.getByRole('status').filter({ hasText: '已生成本次授权预览' }).waitFor();
+    expect(await reads()).toBe(beforePreview);
+    await page.evaluate(() => window.finishLatePatrolPreview());
+    await grantForm.getByRole('button', { name: '签发授权（不启动计划）' }).press('Enter');
+    const receipt = grantForm.getByRole('status').filter({ hasText: '授权已签发' });
+    await receipt.waitFor();
+    await receipt.and(page.locator(':focus')).waitFor();
+    await panel.getByRole('alert').filter({ hasText: '巡查记录读取失败' }).waitFor();
+    expect(await reads()).toBe(beforePreview + 1);
+    expect(await page.evaluate(() => window.patrolIssueInputs.map(input => input.expectedPreviewDigest))).toEqual(['current']);
+    await page.evaluate(() => { window.failAfterPatrolReceipt = false; });
+    await refresh.press('Enter');
+    await expect.poll(() => previewGrant.isEnabled()).toBe(true);
+    expect(await receipt.isVisible()).toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();
