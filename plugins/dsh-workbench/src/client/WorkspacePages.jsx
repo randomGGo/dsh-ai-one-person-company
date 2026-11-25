@@ -2064,11 +2064,15 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const taskNumber = taskNumberFromQuery(query);
   const exactTask = taskNumber !== undefined;
   const unreadable = exactTask && unreadableHandoffs.some((item) => item.handoffId === taskNumber);
-  const groups = filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups, recentTasks);
+  const allMatches = !exactTask && filter !== 'all' && query.trim()
+    ? filterTodoGroups(handoffs, cards, 'all', query, activityById, allGroups)
+    : null;
+  const filterByStatus = allMatches && filter !== 'recent' && filter !== 'waiting';
+  const groups = filterByStatus
+    ? filterTodoGroups(handoffs, cards, filter, '', activityById, allMatches)
+    : filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups, recentTasks);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
-  const allMatchedCount = !exactTask && filter !== 'all' && query.trim()
-    ? filterTodoGroups(handoffs, cards, 'all', query, activityById, allGroups).reduce((count, group) => count + group.items.length, 0)
-    : matchedCount;
+  const allMatchedCount = allMatches?.reduce((count, group) => count + group.items.length, 0) ?? matchedCount;
   const hasMatchesOutsideFilter = allMatchedCount > matchedCount;
   const resultNeedle = exactTask ? '' : query.trim().toLocaleLowerCase();
   const showAllTasks = () => { setFilter('all'); allTasksControl.current?.focus(); };
