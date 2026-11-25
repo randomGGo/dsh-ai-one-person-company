@@ -71,7 +71,14 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
         createCeoControlledSchedule: recordWrite('schedule'),
         disableCeoSchedule: recordWrite('disable'),
         configureCeoLifecyclePatrol: recordWrite('lifecycle'),
-        saveUnassignedTarget: recordWrite('target'),
+        saveUnassignedTarget: async (input) => {
+          if (!window.allowCeoGoalSave) return recordWrite('target')();
+          (window.ceoGoalSaves ??= []).push(input);
+          return new Promise(resolve => {
+            window.completeCeoGoalSave = () => resolve({ id: 'synthetic-ceo-target', goal: input.goal,
+              cardId: null, status: 'pending_attribution' });
+          });
+        },
         updateAgent: recordWrite('agent'),
       };
       createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
@@ -281,9 +288,11 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
 
     const historical = await browser.newPage({ viewport: { width: 720, height: 660 }, serviceWorkers: 'block' });
     historical.setDefaultTimeout(5000);
-    await historical.route('**/*', route => route.abort());
-    await historical.setContent('<!doctype html><html lang="zh"><body style="margin:0;display:grid;grid-template-columns:240px minmax(0,1fr)"><aside></aside><div id="root" style="height:100vh;min-width:0"></div></body></html>');
-    await historical.evaluate(() => { location.hash = '#report-events'; });
+    await historical.route('**/*', route => route.request().url() === fixtureUrl ? route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html lang="zh"><body style="margin:0;display:grid;grid-template-columns:240px minmax(0,1fr)"><aside></aside><div id="root" style="height:100vh;min-width:0"></div></body></html>',
+    }) : route.abort());
+    await historical.goto(fixtureUrl + '#report-events');
     await historical.addStyleTag({ content: styles });
     await historical.addScriptTag({ content: bundle });
     const historicalSupport = historical.getByRole('region', { name: 'CEO 工作区' });
@@ -385,5 +394,30 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await historical.waitForFunction(() => window.manualPatrolCalls === 3);
     await historical.evaluate(() => window.finishManualPatrol());
     await manualPatrol.getByRole('status').filter({ hasText: '巡查快照已保存。' }).waitFor();
+
+    await historical.evaluate(() => { window.allowCeoGoalSave = true; });
+    await historicalSupport.locator('.ceo-goal-intake > summary').press('Enter');
+    const goal = '合成 CEO 目标定位';
+    await historicalSupport.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
+    const saveGoal = historicalSupport.getByRole('button', { name: '保存目标', exact: true });
+    await saveGoal.press('Enter');
+    await historical.waitForFunction(() => window.ceoGoalSaves?.length === 1);
+    expect(await saveGoal.getAttribute('aria-disabled')).toBe('true');
+    expect(await saveGoal.evaluate(button => button === document.activeElement)).toBe(true);
+    await historical.keyboard.press('Enter');
+    expect(await historical.evaluate(() => window.ceoGoalSaves.length)).toBe(1);
+    await historical.evaluate(() => window.completeCeoGoalSave());
+    const receipt = historicalSupport.getByRole('button', { name: '在待办中查看', exact: true });
+    await expect.poll(() => receipt.evaluate(button => button === document.activeElement)).toBe(true);
+    await historical.keyboard.press('Enter');
+    const targets = historical.getByRole('region', { name: '目标归属记录' });
+    const savedGoal = targets.getByText(goal, { exact: true });
+    await expect.poll(() => savedGoal.evaluate(heading => {
+      const rect = heading.getBoundingClientRect();
+      return heading === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight;
+    })).toBe(true);
+    await historical.keyboard.press('Tab');
+    expect(await targets.getByRole('combobox', { name: `关联业务卡片：${goal}`, exact: true })
+      .evaluate(control => control === document.activeElement)).toBe(true);
   } finally { await browser.close(); }
 }, 20000);
