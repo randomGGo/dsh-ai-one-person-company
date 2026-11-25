@@ -596,7 +596,7 @@ function ArtifactInspectionFeedback({ pending, result, progress = '正在核验�
   </p>;
 }
 
-export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceRevision = null, onInspectArtifacts, includeReturnedMetrics = false }) {
+export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceRevision = null, onInspectArtifacts, includeReturnedMetrics = false, onReturnToOverview }) {
   const [pendingInspection, setPendingInspection] = useState(null);
   const [listResult, setListResult] = useState(null);
   const [fileResult, setFileResult] = useState(null);
@@ -667,6 +667,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
   const listAction = list?.refreshFailure || (list && !hasList) ? '重试读取变更列表' : hasList ? '刷新变更列表' : '查看变更文件';
   return <details className="task-deliverables" id={handoff?.id ? `task-diagnostic-deliverables-${handoff.id}` : undefined}>
     <summary>成果、审阅与履历{requests.length ? ` · ${requests.length} 条验收记录` : ''}</summary>
+    {onReturnToOverview && <button className="button" type="button" aria-label="从成果回到任务概况"
+      onClick={onReturnToOverview}>回到任务概况</button>}
     <section className="task-output-summary" aria-label="任务成果摘要">
       <h4>任务成果</h4>
       {typeof summary === 'string' && summary.trim() ? <>

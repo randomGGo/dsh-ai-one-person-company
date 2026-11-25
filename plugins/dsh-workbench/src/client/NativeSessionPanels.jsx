@@ -50,7 +50,7 @@ function sameNativeSelection(settings, workspaceId, permissionPreset) {
   return (settings?.workspaceId ?? '') === workspaceId && (settings?.permissionPreset ?? '') === permissionPreset;
 }
 
-function ManagedSessionChoice({ adapter, handoff, authorization, allowConfiguration = true, busy = false, refreshVersion = 0, formatDate = (value) => new Date(value).toLocaleString(), onChoiceUpdated = () => {} }) {
+function ManagedSessionChoice({ adapter, handoff, authorization, allowConfiguration = true, busy = false, refreshVersion = 0, formatDate = (value) => new Date(value).toLocaleString(), onChoiceUpdated = () => {}, onReturnToOverview }) {
   const [candidates, setCandidates] = useState(null);
   const [candidateReadFailed, setCandidateReadFailed] = useState(false);
   const [choice, setChoice] = useState(null);
@@ -244,7 +244,11 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
     </details>;
   }
   return <section id={`task-diagnostic-session-${handoff.id}`} className="managed-session-choice execution-isolation-note" aria-label="受管会话选择">
-    <h3 tabIndex={-1}>本任务使用哪个受管 Session</h3>
+    <div className={onReturnToOverview ? 'task-evidence-heading' : undefined}>
+      <h3 tabIndex={-1}>本任务使用哪个受管 Session</h3>
+      {onReturnToOverview && <button className="button" type="button" aria-label="从会话与权限回到任务概况"
+        onClick={onReturnToOverview}>回到任务概况</button>}
+    </div>
     {manualFileSession ? <p>{manualFileSession.role === 'reviewer'
       ? '独立复核须在原执行任务的同一工作区新建 Session，并选择「仅可查看」。'
       : '此分步有必交文件。请先取得文件工具授权，再在目标工作区新建 Session，并选择「工作区内修改」。'}</p>
@@ -326,7 +330,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
   </section>;
 }
 
-export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session' }) {
+export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session', onReturnToOverview }) {
   const query = handoff.snapshot?.purpose === 'query';
   const directQuery = query && !continuation;
   const [authorization, setAuthorization] = useState(initialAuthorization);
@@ -484,6 +488,8 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     : ({ active: '已授权', exhausted: '请求次数已用完', revoked: '已撤回', expired: '已过期' })[currentStatus] ?? '未授权';
   return <details id={continuation ? undefined : `task-diagnostic-authorization-${handoff.id}`} className="team-workflow-details native-text-authorization-panel">
     <summary ref={summaryRef}>{continuation ? '为本次续作明确签发 Native 文本授权' : directQuery ? '问答授权' : '受控 DSH 文本执行授权'}：{statusLabel}</summary>
+    {onReturnToOverview && <button className="button" type="button" aria-label="从授权回到任务概况"
+      onClick={onReturnToOverview}>回到任务概况</button>}
     {authorizationRead === 'loading' && <p role="status">正在读取授权状态…</p>}
     {authorizationReadFailed && <p className="notice notice-error" role="alert">
       {reconcileRevocation.current?.handoffId === handoff.id && '撤回结果待核对。'}

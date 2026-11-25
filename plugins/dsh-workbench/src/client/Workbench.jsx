@@ -4100,9 +4100,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 <button className="button" type="button" onClick={(event) => focusTaskShortcut('recovery', event.currentTarget)}>查看恢复记录</button>
               </>)}
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={(event) => focusTaskShortcut('failure', event.currentTarget)}>查看故障记录</button>}
-            {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
-            {checkSession && <button className="button" type="button" onClick={() => focusTaskSection('session')}>核对会话与权限</button>}
-            {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
+            {checkAuthorization && <button className="button" type="button" onClick={(event) => focusTaskShortcut('authorization', event.currentTarget)}>{selectedQuestion ? '查看问答授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
+            {checkSession && <button className="button" type="button" onClick={(event) => focusTaskShortcut('session', event.currentTarget)}>核对会话与权限</button>}
+            {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={(event) => focusTaskShortcut('deliverables', event.currentTarget)}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
             {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
               onClick={() => focusTaskSection('review')}>{selectedTaskReviewAction}</button>}
             {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => {
@@ -4371,6 +4371,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 </div>}
                 <TaskDeliverablesPanel key={`deliverables-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`}
                   handoff={item} reviewRequests={workspace.reviewRequests ?? []} includeReturnedMetrics={hasFirstActions}
+                  onReturnToOverview={hasFirstActions && selectedTaskResult && !selectedWorkflow?.activity
+                    ? () => returnFromTaskSection('deliverables') : undefined}
                   onInspectArtifacts={workspace.taskWorkspaceBindingCapability === true && typeof adapter.inspectTaskDeliverables === 'function'
                     ? (...args) => adapter.inspectTaskDeliverables(...args) : undefined} />
                 <TaskRecoveryPanel key={`recovery-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`} adapter={adapter} handoff={item}
@@ -4455,6 +4457,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onRevoke={revokeOsActionProposal} />}
               {!osActionProposalFor(item) && typeof adapter.getNativeTextAuthorization === 'function' && <NativeTextAuthorizationPanel
                 adapter={adapter} handoff={item} authorization={nativeAuthorization} allowNewAuthorization={!workflowProgress && !startUnconfirmed}
+                onReturnToOverview={hasFirstActions && nativeStartup && !startUnconfirmed ? () => returnFromTaskSection('authorization') : undefined}
                 busy={busy} formatDate={formatDate} onUpdated={(authorization) => setWorkspace((old) => ({ ...old,
                   nativeTextAuthorizations: (old.nativeTextAuthorizations ?? []).filter((value) => value.handoffId !== item.id).concat(authorization ? [authorization] : []) }))}
                 onIssuedAndAnswer={!startUnconfirmed && !queueCancellationStatus(item) && item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'
@@ -4462,6 +4465,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 canIssueAndAnswer={workspace.nativeTextExecutionReadiness?.ready === true} />}
               {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item} allowConfiguration={!workflowProgress && !startUnconfirmed}
                 authorization={nativeAuthorization} refreshVersion={choiceRefreshVersion}
+                onReturnToOverview={hasFirstActions && checkSession && !startUnconfirmed ? () => returnFromTaskSection('session') : undefined}
                 busy={busy} formatDate={formatDate} onChoiceUpdated={(handoffId, mode) => setManagedSessionChoices((old) => {
                   const previous = old[handoffId];
                   if (previous?.refreshOnOpen || (previous?.refreshVersion ?? 0) !== choiceRefreshVersion
