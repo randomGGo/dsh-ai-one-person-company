@@ -193,7 +193,7 @@ describe('conditional workspace refresh', () => {
   it('reuses overview summaries across refreshes while rechecking runtime state after expiry', async () => {
     ensureDefaultOrganization(store);
     const cardId = 'dsh-workbench-default-card-v1-workbench';
-    store.createHandoff({ goal: 'Report runtime refresh', cardId, agentId: DEFAULT_CEO_AGENT_ID, requestId: randomUUID() });
+    const task = store.createHandoff({ goal: 'Report runtime refresh', cardId, agentId: DEFAULT_CEO_AGENT_ID, requestId: randomUUID() });
     const overview = options => remote.invokeProductAction({ method: 'getWorkspaceOverview', args: [options] }).then(({ value }) => value);
     const first = await overview();
     expect(first.overviewHandoffs).toHaveLength(1);
@@ -210,6 +210,18 @@ describe('conditional workspace refresh', () => {
     expect(live).not.toHaveProperty('overviewHandoffs');
     expect(live).toMatchObject({ ...options, overviewHandoffsReused: true, nativeTextExecutionReadiness: { ready: true } });
     expect(live.workspaceRevision).not.toBe(refreshed.workspaceRevision);
+
+    // The history was read before the remaining live fields. A write in between must invalidate reuse.
+    vi.spyOn(remote.executor, 'nativeExecutionReadiness').mockImplementationOnce(() => {
+      store.db.prepare('UPDATE workbench_handoffs SET goal=? WHERE id=?').run('Updated during refresh', task.id);
+      return { ready: true };
+    });
+    const raced = await overview(options);
+    expect(raced).not.toHaveProperty('overviewHandoffsReused');
+    expect(raced).not.toHaveProperty('overviewHandoffsRevision');
+    expect(raced.overviewHandoffs).toEqual(first.overviewHandoffs);
+    const next = await overview(options);
+    expect(next.overviewHandoffs).toEqual([expect.objectContaining({ id: task.id, goal: 'Updated during refresh' })]);
   });
 
   it('parses a reviewed result once on first overview and still returns complete scoped results', async () => {

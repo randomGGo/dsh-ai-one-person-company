@@ -189,10 +189,14 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         });
         if (databaseVersion === this.workspaceDatabaseVersion()) {
           const history = deserialize(cached.metadata);
-          const includeOverview = detailCardId === undefined || handoffs.length < history.handoffIds.length;
-          return { ...history, ...(includeOverview
-            ? { overviewHandoffs: deserialize(cached.overview), overviewHandoffsRevision: cached.overviewHandoffsRevision } : {}),
-            handoffs: detailCardId === undefined ? handoffs : this.store.attachNativeModelUsage(handoffs) };
+          const result = { ...history, handoffs: detailCardId === undefined ? handoffs : this.store.attachNativeModelUsage(handoffs) };
+          if (detailCardId !== undefined && handoffs.length >= history.handoffIds.length) return result;
+          let overviewHandoffs;
+          return {
+            ...result,
+            get overviewHandoffs() { return overviewHandoffs ??= deserialize(cached.overview); },
+            overviewHandoffsRevision: cached.overviewHandoffsRevision,
+          };
         }
       }
 
@@ -268,11 +272,11 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       // Populate verified summaries before a fresh overview history scan can reuse them.
       const earlyReviews = overview && !bridge && databaseVersion !== undefined && this.compactHistory?.databaseVersion !== databaseVersion
         ? this.store.listReviewRequests(reviewOptions) : null;
-      const { handoffs, overviewHandoffs, overviewHandoffsRevision, unreadableHandoffs, pendingDeliveryAcceptances, completedWorkflowHandoffIds,
-        completedWorkflowDeliverySummaries, handoffIds } =
-        this.readWorkspaceHistory({ bridge, overview, detailCardId, detailHandoffIds, databaseVersion });
+      const history = this.readWorkspaceHistory({ bridge, overview, detailCardId, detailHandoffIds, databaseVersion });
+      const { handoffs, overviewHandoffsRevision, unreadableHandoffs, pendingDeliveryAcceptances, completedWorkflowHandoffIds,
+        completedWorkflowDeliverySummaries, handoffIds } = history;
       const unreadableHandoffIds = new Set(unreadableHandoffs.map(({ handoffId }) => handoffId));
-      const findHandoff = (handoffId) => (overviewHandoffs ?? handoffs).find((handoff) => handoff.id === handoffId) ?? null;
+      const findHandoff = (handoffId) => (history.overviewHandoffs ?? handoffs).find((handoff) => handoff.id === handoffId) ?? null;
       const ceoManualPatrol = this.product.ceoManualOperations?.getLatest?.(findHandoff) ?? null;
       const ceoManualReviewHandoff = ceoManualPatrol?.analysisHandoffId ? findHandoff(ceoManualPatrol.analysisHandoffId) : null;
       let executionPermissionRequests = this.store.listExecutionPermissionRequests({ summary: overview || detailCardId !== undefined });
@@ -281,10 +285,9 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         const detailsById = new Map(details.map((request) => [request.id, request]));
         executionPermissionRequests = executionPermissionRequests.map((request) => detailsById.get(request.id) ?? request);
       }
-      return {
+      const workspace = {
         cards: this.store.listCards(), ...this.store.getWorkspaceOrganization(includeCatalog),
         handoffs,
-        ...(overviewHandoffs ? { overviewHandoffs } : {}),
         ...(overviewHandoffsRevision ? { overviewHandoffsRevision } : {}),
         ...(detailCardId !== undefined ? { detailCardId } : {}),
         ...(detailHandoffIds !== undefined ? { detailHandoffIds } : {}),
@@ -323,6 +326,10 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         syntheticArchiveDrill: this.store.getSyntheticArchiveDrill(), syntheticRead: this.store.getSyntheticReadMetadata(),
         syntheticOfflineTrial: this.store.getSyntheticOfflineTrial(), publicTopicSearchAvailable: this.store.hasPublicTopicSearchCapability?.() === true,
       };
+      // Keep cached summaries lazy until readWorkspace decides whether the client already has them.
+      const summaries = Object.getOwnPropertyDescriptor(history, 'overviewHandoffs');
+      if (summaries) Object.defineProperty(workspace, 'overviewHandoffs', summaries);
+      return workspace;
     }
 
     workspaceDatabaseVersion() {
