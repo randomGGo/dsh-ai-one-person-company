@@ -61,6 +61,10 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
     }
     setInspection(saved ? { status: 'unchecked', binding: saved, conflicts: [] } : null);
     setCandidate(null); setLoaded(true);
+    if (loaded && binding?.revision !== saved?.revision) {
+      setBindingFeedback('工作区登记已变化，请重新核验成果文件。');
+      onBindingChanged();
+    }
     if (retryControl && retryControl.ownerDocument.activeElement === retryControl) summaryRef.current?.focus();
   });
   const check = () => act('检查目录与范围', async () => {
@@ -155,8 +159,14 @@ export function TaskWorkspaceBindingPanel({ adapter, handoffId, handoffs = [], o
           {inspection.status === 'verified' && !inspection.coordinationIncomplete && !inspection.conflicts?.length && <p>已登记的同仓库任务中，未发现交叉路径或共用目录。</p>}
           <button className="button" type="button" aria-disabled={locked} onClick={() => {
             if (!locked) void act(inspectLabel, async () => {
+              setBindingFeedback('');
               setInspection({ status: 'unchecked', binding, conflicts: [] });
-              setInspection(await readWithDeadline(() => adapter.inspectTaskWorkspaceBinding(handoffId)));
+              const observed = await readWithDeadline(() => adapter.inspectTaskWorkspaceBinding(handoffId));
+              setInspection(observed);
+              if (observed.status === 'changed' || observed.binding?.revision !== binding.revision) {
+                setCandidate(null);
+                onBindingChanged();
+              }
             });
           }}>{inspectLabel}</button>
           {inspectionFeedback && feedback}

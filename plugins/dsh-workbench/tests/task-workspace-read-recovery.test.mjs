@@ -15,10 +15,20 @@ beforeAll(async () => {
       import { createRoot } from 'react-dom/client';
       import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
       import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
-      createRoot(document.getElementById('root')).render(<>
-        <TaskWorkspaceBindingPanel adapter={window.adapter} handoffId="synthetic-task" />
-        <TaskRecoveryPanel adapter={window.adapter} handoff={window.handoff} />
-      </>);
+      import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
+      function Panels() {
+        const [bindingVersion, setBindingVersion] = React.useState(0);
+        const bindingChanged = () => {
+          window.bindingChanges++;
+          setBindingVersion(version => version + 1);
+        };
+        return <>
+          <TaskWorkspaceBindingPanel adapter={window.adapter} handoffId="synthetic-task" onBindingChanged={bindingChanged} />
+          <TaskRecoveryPanel adapter={window.adapter} handoff={window.handoff} />
+          <TaskDeliverablesPanel key={bindingVersion} handoff={window.handoff} onInspectArtifacts={window.adapter.inspectTaskDeliverables} />
+        </>;
+      }
+      createRoot(document.getElementById('root')).render(<Panels />);
     ` },
     bundle: true, platform: 'browser', write: false,
   });
@@ -41,7 +51,8 @@ async function fixture() {
     await page.addStyleTag({ content: readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8') });
   }
   await page.evaluate(() => {
-    window.requests = { load: [], check: [], inspect: [], session: [] };
+    window.bindingChanges = 0;
+    window.requests = { load: [], check: [], inspect: [], session: [], artifacts: [] };
     const deferRead = name => (...args) => new Promise(resolve => window.requests[name].push({ args, resolve }));
     window.handoff = { id: 'synthetic-task', execution: { status: 'failed', sessionId: 'synthetic-session' } };
     window.adapter = {
@@ -49,6 +60,7 @@ async function fixture() {
       previewTaskWorkspaceBinding: deferRead('check'),
       inspectTaskWorkspaceBinding: deferRead('inspect'),
       inspectTaskRecoverySession: deferRead('session'),
+      inspectTaskDeliverables: deferRead('artifacts'),
       bindTaskWorkspace: () => { throw new Error('Fixture does not write bindings'); },
     };
     window.binding = {
@@ -133,6 +145,16 @@ it('recovers stalled binding reads and checks without losing the draft or accept
     expect(await panel.getByText('C:/synthetic/late-candidate', { exact: true }).count()).toBe(0);
     expect(await panel.getByText('目录与提交身份已核验', { exact: true }).count()).toBe(1);
     expect(await panel.getByText('C:/synthetic/replacement', { exact: true }).count()).toBe(1);
+    const artifacts = page.locator('.task-deliverables');
+    await artifacts.getByText('成果、审阅与履历', { exact: true }).press('Enter');
+    await artifacts.getByRole('button', { name: '查看变更文件' }).press('Enter');
+    await waitForRequest(page, 'artifacts', 1);
+    const priorFile = artifacts.getByText('src/old-binding.mjs', { exact: true });
+    await page.evaluate(() => window.requests.artifacts[0].resolve({
+      status: 'verified', binding: window.binding, artifacts: [{ path: 'src/old-binding.mjs', status: 'candidate' }],
+    }));
+    await priorFile.waitFor();
+    expect(await page.evaluate(() => window.bindingChanges)).toBe(0);
     await panel.getByRole('button', { name: '重新载入已保存绑定' }).press('Enter');
     await waitForRequest(page, 'load', 3);
     await page.evaluate(() => window.requests.load[2].resolve({
@@ -142,6 +164,16 @@ it('recovers stalled binding reads and checks without losing the draft or accept
     expect(await root.inputValue()).toBe('C:/synthetic/replacement');
     expect(await scope.inputValue()).toBe('src/ui\ntests/ui');
     expect(await panel.getByRole('button', { name: '确认关联此任务' }).count()).toBe(0);
+    expect(await priorFile.count()).toBe(0);
+    expect(await page.evaluate(() => window.bindingChanges)).toBe(1);
+    await panel.getByRole('button', { name: '核对当前工作区' }).press('Enter');
+    await waitForRequest(page, 'inspect', 3);
+    await page.evaluate(() => window.requests.inspect[2].resolve({
+      status: 'changed', binding: { ...window.binding, workspaceRoot: 'C:/synthetic/updated', declaredScope: ['docs'], revision: 2 },
+    }));
+    await panel.getByText(/目录、分支或提交已变化/u).waitFor();
+    expect(await page.evaluate(() => window.bindingChanges)).toBe(2);
+    expect(await page.evaluate(() => window.requests.artifacts.length)).toBe(1);
   } finally {
     await page.close();
   }
