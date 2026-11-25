@@ -470,6 +470,11 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     </div>}
     {shownAgents.length ? <div className="agent-management-grid agent-desktop-roster">{shownAgents.map((agent) => {
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
+      const cardsByTitle = new Map();
+      for (const card of directCards) {
+        if (!cardsByTitle.has(card.title)) cardsByTitle.set(card.title, []);
+        cardsByTitle.get(card.title).push(card);
+      }
       const manager = agents.find((item) => item.id === agent.managerId);
       const roster = memberRosterSummary(agent, organizationCatalog?.positions);
       const managerName = manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级');
@@ -485,7 +490,21 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           <span className="agent-desktop-duty">{displayAgentDescription(agent) || '暂无职责说明'}</span>
         </div>
         <footer className="agent-desktop-member-actions">
-          {directCards.length > 0 ? <details className="agent-management-cards"><summary>查看负责的 {directCards.length} 张卡</summary>{directCards.map((card) => <button className="agent-management-card-link" key={card.id} type="button" disabled={busy} onClick={() => onSelectCard(card)}>{card.title}</button>)}</details> : <span className="agent-desk-card-empty">暂无负责卡片</span>}
+          {directCards.length > 0 ? <details className="agent-management-cards">
+            <summary>查看负责的 {directCards.length} 张卡</summary>
+            <ul>{directCards.map((card) => {
+              const matchingTitle = cardsByTitle.get(card.title);
+              const sameLocation = matchingTitle.some((other) => other !== card &&
+                (other.projectName || '') === (card.projectName || '') && (other.groupName || '') === (card.groupName || ''));
+              const context = matchingTitle.length > 1 && [
+                card.projectName || '未归属项目', card.groupName, sameLocation && `卡片编号末尾 ${card.id.slice(-8)}`,
+              ].filter(Boolean).join(' · ');
+              return <li key={card.id}><button className="agent-management-card-link" type="button" disabled={busy}
+                onClick={(event) => onSelectCard(card, event.currentTarget)}>
+                {card.title}{context && <small>{context}</small>}
+              </button></li>;
+            })}</ul>
+          </details> : <span className="agent-desk-card-empty">暂无负责卡片</span>}
           <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={editLabel} disabled={busy || importingSkill || templateBusy} onClick={() => {
             if (onStartEdit(agent) !== false) returnControl.current = agent.id;
           }}>编辑成员</button>

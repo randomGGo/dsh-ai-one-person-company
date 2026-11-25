@@ -679,7 +679,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!control || control.disabled) return;
     cardFocusTarget.current = null;
     control.focus();
-  }, [activeTab, composerOpen, busy, todoBusy, editingCard, needsFullWorkspace, selectedId, draft, metricOpen, agentOpen, editingAgentId]);
+  }, [activeTab, composerOpen, busy, todoBusy, editingCard, needsFullWorkspace, selectedId, draft, metricOpen, agentOpen, editingAgentId, graphAgentJourney?.showCard]);
 
   useEffect(() => {
     if (!inlineAgentReturnFocus.current || editingAgentId) return;
@@ -1397,11 +1397,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const selectOverviewCard = (card, trigger) => {
+  const openCardDetails = (card, trigger) => {
     const origin = captureDetailOrigin(trigger);
     if (!selectCard(card)) return;
     detailOrigin.current = origin;
-    if (selectedId !== card.id) cardFocusTarget.current = 'card';
+    const revealAgentCard = activeTab === 'agentSettings' && graphAgentJourney && !graphAgentJourney.showCard;
+    if (revealAgentCard) setGraphAgentJourney({ ...graphAgentJourney, showCard: true });
+    if (selectedId !== card.id || revealAgentCard) cardFocusTarget.current = 'card';
     else if (!editingCard) cardDetailHeadingRef.current?.focus();
   };
 
@@ -3339,10 +3341,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const cardAgentRoster = [...staffingRoster, ...(workspace.organizationCatalog?.inactiveAgents ?? []).filter(agent => !staffingRoster.some(member => member.id === agent.id))];
   const selectedCardAssignee = selectedCard && describeCardAssignee(selectedCard, cardAgentRoster.find((agent) => agent.id === selectedCard.responsibleAgentId));
   const pendingCount = todoBadgeCount(todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask);
-  const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab) && !(graphAgentJourney && activeTab === 'agentSettings');
+  const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab)
+    && !(activeTab === 'agentSettings' && graphAgentJourney && !graphAgentJourney.showCard);
   const returnFromGraphAgent = () => {
     if (!graphAgentJourney || activeTab !== 'agentSettings' || busyRef.current || archivePathDirty || hasUnsavedDraft) return false;
     const { origin } = graphAgentJourney;
+    if (graphAgentJourney.showCard) closeDetails({ restoreFocus: false });
     setAgentManagementDraft(null);
     setGraphAgentJourney(null);
     setActiveTab('overview');
@@ -3768,7 +3772,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           selectedId={selectedId}
           busy={busy}
           overviewRef={overviewRef}
-          onSelectCard={selectOverviewCard}
+          onSelectCard={openCardDetails}
           onOpenAgentCards={(agent, origin, restoreInspector) => {
             if (hasUnsavedDraft || busyRef.current) { setError('请先保存或放弃当前草稿，再查看负责卡片'); return false; }
             setOverviewCardJourney({ origin: captureDetailOrigin(origin), restoreInspector,
@@ -3790,7 +3794,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           formatDate={formatDate}
         /></div>
         {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
-          cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard} onViewHandoff={viewOverviewHandoff}
+          cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
           executionStatus={cardExecutionStatus} statusForTask={statusForCardTask}
           ownerId={overviewCardAgentId} onClearOwner={() => setOverviewCardAgentId(null)}
           onBackToGraph={overviewCardJourney && (() => {
@@ -3811,7 +3815,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           scope={overviewCardScope} onScopeChange={setOverviewCardScope}
         /></div>}
         {projectOverviewVisited && <div className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
-          cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={selectOverviewCard} onViewHandoff={viewOverviewHandoff}
+          cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
           projectProgress={workspace.projectProgress} onSaveProjectProgress={saveProjectProgress} onProjectProgressDraftDirtyChange={setProjectProgressDraftDirty}
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
             ...old, [key]: { ...old[key], ...changes },
@@ -3855,7 +3859,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
         adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId}
         onOpenArchiveSettings={workspace.archiveWorkspaceCapability === true || (preview && adapter?.persistentPreview === true) ? openAgentArchiveSettings : undefined} retirementBlocked={hasUnsavedDraft}
-        agents={workspace.agents} teamProposalAgents={workspace.teamProposalAgents} cards={workspace.cards} organizationCatalog={workspace.organizationCatalog} busy={busy} onSelectCard={selectCard}
+        agents={workspace.agents} teamProposalAgents={workspace.teamProposalAgents} cards={workspace.cards} organizationCatalog={workspace.organizationCatalog} busy={busy} onSelectCard={openCardDetails}
         onSavePosition={(input, reportError) => saveOrganizationRecord('position', input, reportError)}
         onSaveSkill={(input, reportError) => saveOrganizationRecord('skill', input, reportError)}
         agentManagementDraft={agentManagementDraft} onAgentDraftChange={setAgentManagementDraft}

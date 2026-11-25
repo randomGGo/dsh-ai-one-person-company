@@ -37,7 +37,9 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   gap: 8px;
 }
 .workbench .agent-desktop-member-actions .agent-management-cards { grid-column: 1; min-inline-size: 0; }
-.workbench .agent-desktop-member-actions .button { grid-column: 2; justify-self: end; inline-size: auto; }
+.workbench .agent-management-cards > ul { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
+.workbench .agent-management-card-link small { display: block; color: var(--agent-desk-muted); font-size: 12px; }
+.workbench .agent-desktop-member-actions .button { grid-column: 2; align-self: start; justify-self: end; inline-size: auto; }
 .workbench .agent-desktop-create .agent-desktop-skill-import { grid-column: 1 / -1; }
 .workbench .agent-preset-import > p { margin-block: var(--wb-space-group, 8px) 0; }
 .workbench .agent-preset-import > p:empty { margin: 0; }
