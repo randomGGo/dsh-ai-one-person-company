@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AGENT_PRESETS, BUILTIN_ASSISTANT_IDENTITY } from '../shared/agent-assistant.mjs';
+import { cardSelectionContexts } from './workspace-navigation.mjs';
 
 export function AgentCreationAssistant({ adapter, agents = [], cards = [], busy = false, onUseDraft, onStartEdit }) {
   const [scopeKind, setScopeKind] = useState('none');
@@ -11,7 +12,14 @@ export function AgentCreationAssistant({ adapter, agents = [], cards = [], busy 
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
   const projects = useMemo(() => [...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort(), [cards]);
+  const cardContexts = useMemo(() => cardSelectionContexts(cards, { showProject: true }), [cards]);
   useEffect(() => { adapter.getAssistantModelInfo?.().then(setModelInfo).catch((cause) => setError(cause.message)); }, [adapter]);
+
+  const changeScopeId = (id) => {
+    setScopeId(id);
+    setProfileDraft(null);
+    setDraftMode(null);
+  };
 
   const scope = () => scopeKind === 'none' ? { kind: 'none' }
     : scopeKind === 'project' ? { kind: 'project', projectName: scopeId }
@@ -36,11 +44,11 @@ export function AgentCreationAssistant({ adapter, agents = [], cards = [], busy 
     <div className="section-title"><div><p className="eyebrow">内置助手</p><h3>{BUILTIN_ASSISTANT_IDENTITY.name}</h3></div></div>
     <p className="note">{BUILTIN_ASSISTANT_IDENTITY.role}只生成待检查草稿；创建仍使用上方 Agent 表单。</p>
     <details className="agent-assistant-presets"><summary>固定职责预设</summary><ul>{AGENT_PRESETS.map((preset) => <li key={preset.id}><b>{preset.label}</b><span>{preset.deliverables}</span></li>)}</ul></details>
-    <label>任务范围<select disabled={running || busy} value={scopeKind} onChange={(event) => { setScopeKind(event.target.value); setScopeId(''); setProfileDraft(null); setDraftMode(null); }}>
+    <label>任务范围<select disabled={running || busy} value={scopeKind} onChange={(event) => { setScopeKind(event.target.value); changeScopeId(''); }}>
       <option value="none">不关联项目或卡片（不读取工作区资料）</option><option value="project">选一个项目</option><option value="card">选一张业务卡</option>
     </select></label>
-    {scopeKind === 'project' && <label>项目<select disabled={running || busy} value={scopeId} onChange={(event) => setScopeId(event.target.value)}><option value="">选择项目</option>{projects.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>}
-    {scopeKind === 'card' && <label>业务卡<select disabled={running || busy} value={scopeId} onChange={(event) => setScopeId(event.target.value)}><option value="">选择业务卡</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}</select></label>}
+    {scopeKind === 'project' && <label>项目<select disabled={running || busy} value={scopeId} onChange={(event) => changeScopeId(event.target.value)}><option value="">选择项目</option>{projects.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>}
+    {scopeKind === 'card' && <label>业务卡<select disabled={running || busy} value={scopeId} onChange={(event) => changeScopeId(event.target.value)}><option value="">选择业务卡</option>{cards.map((card) => <option key={card.id} value={card.id}>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}</option>)}</select></label>}
     <label>用一句话说明职责<textarea rows={3} maxLength={1200} value={prompt} disabled={running || busy} onChange={(event) => { setPrompt(event.target.value); setProfileDraft(null); setDraftMode(null); }} placeholder="例如：帮我整理项目资料，核对来源和缺失项，并把待确认内容列出来。" /></label>
     <div className="agent-assistant-actions">
       <button className="button" type="button" disabled={busy || running || !prompt.trim() || scopeKind !== 'none' && !scopeId} onClick={() => generate('synthetic')}>用本地合成示例生成草稿</button>

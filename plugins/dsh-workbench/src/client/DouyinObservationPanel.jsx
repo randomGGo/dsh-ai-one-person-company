@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DouyinObservationImport } from './DouyinObservationImport.jsx';
+import { cardSelectionContexts } from './workspace-navigation.mjs';
 import { formatLocalDateTime as formatDate } from '../shared/local-dates.mjs';
 import { DOUYIN_AUDIENCE_METRICS, DOUYIN_WORK_METRICS, douyinDraftSources, douyinDraftUsesSample, douyinSourceKind } from '../shared/douyin-observation.mjs';
 
@@ -126,7 +127,9 @@ export function downloadVideoTeamHandoffMarkdown(draft, { documentRef = document
 
 export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, onCreateHandoffDraft, onViewLinkedHandoff }) {
   const [state, setState] = useState(null);
-  const [selectedCardId, setSelectedCardId] = useState(() => cards.find((card) => card.responsibleAgentId && !card.deletedAt)?.id ?? '');
+  const availableCards = useMemo(() => cards.filter((card) => card.responsibleAgentId && !card.deletedAt), [cards]);
+  const [selectedCardId, setSelectedCardId] = useState(() => availableCards[0]?.id ?? '');
+  const cardContexts = useMemo(() => cardSelectionContexts(availableCards, { showProject: true }), [availableCards]);
   const [legacyClaimIdentity, setLegacyClaimIdentity] = useState('');
   const [snapshots, setSnapshots] = useState([]);
   const [viewedSnapshot, setViewedSnapshot] = useState(null);
@@ -207,10 +210,8 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
   }, [adapter, selectedCardId]);
 
   useEffect(() => {
-    if (!selectedCardId && cards.some((card) => card.responsibleAgentId && !card.deletedAt)) {
-      setSelectedCardId(cards.find((card) => card.responsibleAgentId && !card.deletedAt).id);
-    }
-  }, [cards, selectedCardId]);
+    if (!selectedCardId && availableCards.length) setSelectedCardId(availableCards[0].id);
+  }, [availableCards, selectedCardId]);
 
   const savedDraft = drafts.find((item) => item.id === selectedDraftId) ?? null;
   const localEdit = draftEdits.get(selectedDraftId);
@@ -314,7 +315,7 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
   return <section className="handoff-box douyin-observation-panel" aria-label="抖音数据观察">
     <div className="section-title"><h3>抖音创作者数据</h3></div>
     <p className="note">选择业务卡片后，可查看对应观察快照、拟订选题和脚本，再提交给项目负责人。</p>
-      <label>业务卡片<select disabled={busy} value={selectedCardId} onChange={(event) => { const cardId = event.target.value; if (cardId === selectedCardId) return; invalidateViewScope(cardId); setSelectedCardId(cardId); setLegacyClaimIdentity(''); setState(null); setSnapshots([]); setDrafts([]); setTrials([]); setSelectedDraftId(''); setSelectedWorkDraft({ workId: '', title: '', releaseDate: '' }); setBusy(false); setNotice(''); setError(''); setAccountConfirmed(false); setTrackingConfirmed(false); setClearConfirmed(false); setTrialConfirmed(false); setBaselineDraft({ snapshotId: '', workKey: '', publishedAt: '' }); setTrialDraft({ snapshotId: '', workKey: '', publishedAt: '' }); }}><option value="">选择已负责的业务卡片</option>{cards.filter((card) => card.responsibleAgentId && !card.deletedAt).map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}</select></label>
+      <label>业务卡片<select disabled={busy} value={selectedCardId} onChange={(event) => { const cardId = event.target.value; if (cardId === selectedCardId) return; invalidateViewScope(cardId); setSelectedCardId(cardId); setLegacyClaimIdentity(''); setState(null); setSnapshots([]); setDrafts([]); setTrials([]); setSelectedDraftId(''); setSelectedWorkDraft({ workId: '', title: '', releaseDate: '' }); setBusy(false); setNotice(''); setError(''); setAccountConfirmed(false); setTrackingConfirmed(false); setClearConfirmed(false); setTrialConfirmed(false); setBaselineDraft({ snapshotId: '', workKey: '', publishedAt: '' }); setTrialDraft({ snapshotId: '', workKey: '', publishedAt: '' }); }}><option value="">选择已负责的业务卡片</option>{availableCards.map((card) => <option key={card.id} value={card.id}>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}</option>)}</select></label>
     {state && selectedCardId && typeof adapter.importDouyinObservation === 'function' && <DouyinObservationImport key={selectedCardId} binding={selectedBinding} busy={busy} onImport={importObservation} />}
     {!localBinding && <div className="button-row"><button className="button" type="button" disabled={busy || !selectedCardId} onClick={() => perform(() => adapter.openDouyinLogin(selectedCardId), '已打开该卡片专用登录窗口；登录后关闭窗口再核对账号')}>打开抖音登录窗口</button>
       <button className="button" type="button" disabled={busy || !selectedCardId} onClick={probe}>核对当前账号</button>

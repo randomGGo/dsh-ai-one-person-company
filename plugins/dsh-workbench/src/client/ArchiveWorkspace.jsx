@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import './archive-workspace.css';
 import { OfflineSemanticSearchPanel } from './OfflineSemanticSearchPanel.jsx';
 import { ArchiveMarkdownPreview } from './ArchiveMarkdownPreview.jsx';
@@ -6,6 +6,7 @@ import { LocalDocumentLibraryPanel } from './LocalDocumentLibraryPanel.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 import { ArchiveReferenceRemoval } from './ArchiveReferenceRemoval.jsx';
 import { useArchiveReferenceList } from './use-archive-reference-list.mjs';
+import { cardSelectionContexts } from './workspace-navigation.mjs';
 
 const ARCHIVE_PERMISSION_MESSAGE = '系统拒绝访问。请恢复当前账号对该目录或文件的读取权限，再重试。';
 const ARCHIVE_LOCATION_PROBLEMS = {
@@ -69,6 +70,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const [preview, setPreview] = useState(null);
   const [previewIssue, setPreviewIssue] = useState(null);
   const [cardId, setCardId] = useState('');
+  const cardContexts = useMemo(() => cardSelectionContexts(cards, { showProject: true }), [cards]);
   const [linkFeedback, setLinkFeedback] = useState(null);
   const [query, setQuery] = useState('');
   const [searchContent, setSearchContent] = useState(false);
@@ -676,7 +678,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         </>}
         <section className="archive-card-links" aria-label="业务卡片关联">
           <h4>业务卡片关联</h4>
-          <label>选择业务卡片<select value={cardId} disabled={busy} onChange={(event) => { setLinkFeedback(null); setCardId(event.target.value); }}><option value="">选择卡片</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
+          <label>选择业务卡片<select value={cardId} disabled={busy} onChange={(event) => { setLinkFeedback(null); setCardId(event.target.value); }}><option value="">选择卡片</option>{cards.map((card) => <option key={card.id} value={card.id}>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}</option>)}</select></label>
           <button className="button button-primary" type="button" disabled={busy || links.phase !== 'loaded' || !selected?.linkAllowed || currentCardLinks.some((item) => item.relativePath === selected?.relativePath)} onClick={link}>关联所选条目</button>
           {selected && !selected.linkAllowed && <small>此条目不能关联业务卡片。</small>}
           {!selected && <small>选择允许关联的条目后，可将其链接到所选卡片。</small>}

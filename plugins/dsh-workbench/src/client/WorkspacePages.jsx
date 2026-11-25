@@ -10,7 +10,7 @@ import { completedResultForHandoff, failedExecutionDetails, readableNativeSessio
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
-import { canAssignCardAgent, cardsForSearch, completedTaskSummaryMatches, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryMatches, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { localDateKey } from '../shared/local-dates.mjs';
 import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
@@ -1113,6 +1113,8 @@ export function TopicExplorationPanel({
   const [receipt, setReceipt] = useState(null);
   const [failure, setFailure] = useState("");
   const [adoptionCardIds, setAdoptionCardIds] = useState({});
+  const adoptionCards = useMemo(() => cards.filter((card) => card.responsibleAgentId), [cards]);
+  const cardContexts = useMemo(() => cardSelectionContexts(adoptionCards, { showProject: true }), [adoptionCards]);
   const [agentProposals, setAgentProposals] = useState([]);
   const [agentApprovals, setAgentApprovals] = useState([]);
   const [agentContextPreviews, setAgentContextPreviews] = useState({});
@@ -1416,7 +1418,7 @@ export function TopicExplorationPanel({
         </div>)}</div>}
       {candidate.handoffId
         ? <p className="topic-exploration-note">已采纳为待启动任务：{candidate.handoffId} {handoffs.find((item) => item.id === candidate.handoffId) && <button className="button" type="button" disabled={busy} onClick={() => onViewHandoff(handoffs.find((item) => item.id === candidate.handoffId))}>查看任务</button>}</p>
-        : candidate.status === 'pending_evaluation' && typeof onAdoptCandidate === 'function' && <div className="button-row"><label>采纳到业务卡片<select disabled={busy} value={adoptionCardIds[candidate.id] ?? ''} onChange={(event) => setAdoptionCardIds((old) => ({ ...old, [candidate.id]: event.target.value }))}><option value="">选择已负责的卡片</option>{cards.filter((card) => card.responsibleAgentId).map((card) => <option key={card.id} value={card.id}>{card.title}{card.projectName ? ` · ${card.projectName}` : ''}</option>)}</select></label><button className="button" type="button" disabled={busy || !adoptionCardIds[candidate.id]} onClick={async () => { const adopted = await onAdoptCandidate({ candidateId: candidate.id, cardId: adoptionCardIds[candidate.id] }); if (adopted) setAdoptionCardIds((old) => ({ ...old, [candidate.id]: adoptionCardIds[candidate.id] })); }}>采纳并创建待启动任务</button></div>}
+        : candidate.status === 'pending_evaluation' && typeof onAdoptCandidate === 'function' && <div className="button-row"><label>采纳到业务卡片<select disabled={busy} value={adoptionCardIds[candidate.id] ?? ''} onChange={(event) => setAdoptionCardIds((old) => ({ ...old, [candidate.id]: event.target.value }))}><option value="">选择已负责的卡片</option>{adoptionCards.map((card) => <option key={card.id} value={card.id}>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}</option>)}</select></label><button className="button" type="button" disabled={busy || !adoptionCardIds[candidate.id]} onClick={async () => { const adopted = await onAdoptCandidate({ candidateId: candidate.id, cardId: adoptionCardIds[candidate.id] }); if (adopted) setAdoptionCardIds((old) => ({ ...old, [candidate.id]: adoptionCardIds[candidate.id] })); }}>采纳并创建待启动任务</button></div>}
     </article>)}</div> : <div className="workspace-empty daily-report-empty">
     {<b>暂无待评估候选</b>}
     {<span>{connectorOnly ? "手动检索结果将在此显示为待评估候选；是否采纳由你逐项决定。" : "可手动触发一个主题进行本地合成匹配，或登记一条用户声明的公开来源。"}</span>}
