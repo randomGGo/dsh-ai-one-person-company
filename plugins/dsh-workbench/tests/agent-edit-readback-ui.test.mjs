@@ -82,6 +82,10 @@ it('keeps an Agent draft until the current configuration confirms a delayed edit
     await name.fill('资料整理员 合成更新');
     await submit.press('Enter');
     await page.waitForFunction(() => typeof window.finishEditReply === 'function');
+    expect(await submit.evaluate(button => button === document.activeElement)).toBe(true);
+    expect(await submit.getAttribute('aria-disabled')).toBe('true');
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => window.editWrites.length)).toBe(1);
     await page.clock.fastForward(15_100);
     const verify = form.getByRole('button', { name: '核对保存结果', exact: true });
     await verify.waitFor();

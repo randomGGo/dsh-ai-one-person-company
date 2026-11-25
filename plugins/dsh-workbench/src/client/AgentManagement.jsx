@@ -635,6 +635,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
   const editConflict = editSaveStatus?.includes('conflict');
   const choosingConflictFields = editSaveStatus === 'resolve-conflict';
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const saveBlocked = busy || confirmDiscard || !draft.name.trim();
   const continueEditing = useRef(null);
   const saveControl = useRef(null);
   const checkSaveControl = useRef(null);
@@ -748,8 +749,9 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
   }}>
     <div className="agent-management-actions agent-desktop-draft-actions">
       <button ref={saveControl} className="button button-primary" type="button"
-        disabled={busy || confirmDiscard || !draft.name.trim()}
+        disabled={!workbenchBusy && saveBlocked} aria-disabled={workbenchBusy || undefined}
         onClick={() => {
+          if (saveBlocked) return;
           moveToSaveCheck.current = document.activeElement === saveControl.current;
           onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' });
         }}>保存</button>
