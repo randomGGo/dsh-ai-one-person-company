@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { completedResultForHandoff } from './actions.mjs';
-import { deliveryReviewLayout } from './delivery-review-layout.mjs';
+import { deliveryReviewLayout, resultPreviewLayout } from './delivery-review-layout.mjs';
 import { buildTaskReviewEvidenceDraft, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
 import { WorkflowLocalTestEvidence, WorkflowRunReproduction } from './WorkflowRunReproduction.jsx';
@@ -257,15 +257,15 @@ function ReworkCheckResult({ check, runCheck, attempt, statusText, onPreviewFile
   </section>;
 }
 
-export function WorkflowResultPreview({ text }) {
+export function WorkflowResultPreview({ text, label = '交付结果' }) {
   const resultText = text || '已提交';
   const preview = [...resultText.replace(/\s+/gu, ' ').trim()];
   if (preview.length <= 90 && resultText.trim().split(/\r?\n/u).length <= 3) {
-    return <p><b>交付结果</b> · {resultText}</p>;
+    return <p><b>{label}</b> · {resultText}</p>;
   }
   return <div className="delivery-result-preview">
     <details>
-      <summary><b>交付结果</b> <small>展开全文</small></summary>
+      <summary><b>{label}</b> <small>展开全文</small></summary>
       <p>{resultText}</p>
     </details>
     <p>{preview.slice(0, 90).join('')}{preview.length > 90 && '…'}</p>
@@ -640,12 +640,16 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
   };
 
   const completedResult = includeReturnedMetrics ? completedResultForHandoff(handoff) : null;
+  const summary = execution.result?.summary;
   const listAction = list?.refreshFailure || (list && !hasList) ? '重试读取变更列表' : hasList ? '刷新变更列表' : '查看变更文件';
   return <details className="task-deliverables" id={handoff?.id ? `task-diagnostic-deliverables-${handoff.id}` : undefined}>
     <summary>成果、审阅与履历{requests.length ? ` · ${requests.length} 条验收记录` : ''}</summary>
     <section className="task-output-summary" aria-label="任务成果摘要">
       <h4>任务成果</h4>
-      <p>{execution.result?.summary ? <>结果摘要：{execution.result.summary}</> : '尚无已回读的结果摘要。'}</p>
+      {typeof summary === 'string' && summary.trim() ? <>
+        <style>{resultPreviewLayout}</style>
+        <WorkflowResultPreview text={summary} label="结果摘要" />
+      </> : <p>尚无已回读的结果摘要。</p>}
       {completedResult?.metrics.map((metric) => <p key={metric.id}>
         {metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未返回统计期间'}
       </p>)}
