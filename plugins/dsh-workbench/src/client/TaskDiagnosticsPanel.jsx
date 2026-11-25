@@ -51,7 +51,9 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
     if (action && !todoActionMatchesTask(action, relatedTask)) return <small>关联任务或来源记录待核对。</small>;
     if (id === handoff.id && (section !== 'workflow' || workflowRead)) return sectionLink(section, label);
     return relatedTask && typeof onViewHandoff === 'function'
-      ? <button className="button" type="button" onClick={() => onViewHandoff(relatedTask, { preserveSameCardDraft: true })}>{label}</button>
+      ? <button className="button" type="button" onClick={(event) => onViewHandoff(relatedTask, {
+        preserveSameCardDraft: true, openTaskSection: section, trigger: event.currentTarget,
+      })}>{label}</button>
       : <small>关联任务入口尚未加载。</small>;
   };
   return <details className="handoff-box task-diagnostics" aria-label="任务排查" onToggle={(event) => setOpened(event.currentTarget.open)}>

@@ -2143,7 +2143,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
             <details><summary>绑定记录</summary><small>根任务 {decision.rootHandoffId} · 决策 {decision.decisionId} · 来源子任务 {decision.handoffId ?? '—'} · 工作流请求 {decision.taskRequestId ?? '—'} · 执行请求 {decision.requestId ?? '—'} · Session {decision.sessionId ?? '—'}</small></details>
             {!goalWorkflowDecisionCapability && <small role="note">当前 Host 未提供工作流决策处理能力；可打开根任务查看绑定状态。</small>}
           </div>
-          {todoActionMatchesTask(action, target) ? <button className="button" disabled={busy} type="button" aria-label={`${action.label}：${taskGoalPreview(target.goal)}`} onClick={(event) => onViewHandoff(target, { preserveSameCardDraft: true, openWorkflow: action.section === 'workflow', trigger: event.currentTarget })}>{action.label}</button>
+          {todoActionMatchesTask(action, target) ? <button className="button" disabled={busy} type="button" aria-label={`${action.label}：${taskGoalPreview(target.goal)}`} onClick={(event) => onViewHandoff(target, { preserveSameCardDraft: true, openTaskSection: action.section, trigger: event.currentTarget })}>{action.label}</button>
             : <small>关联任务或来源记录待核对，当前无法打开处理入口。</small>}
           {handoff && target?.id !== handoff.id && <button className="button" disabled={busy} type="button" aria-label={`查看根任务：${taskGoalPreview(handoff.goal)}`}
             onClick={(event) => onViewHandoff(handoff, { preserveSameCardDraft: true, trigger: event.currentTarget })}>查看根任务</button>}
@@ -2326,7 +2326,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
           return <button key={stepId} className="button" disabled={busy} type="button" aria-label={`${label}：${goal}`} aria-describedby={descriptionId}
             onClick={(event) => onView(target, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget })}>{label}</button>;
         }) : <button className="button" disabled={busy} type="button" aria-label={`${nextAction.label}：${goal}`} aria-describedby={descriptionId}
-          onClick={(event) => onView(target, { preserveSameCardDraft: true, trigger: event.currentTarget })}>{nextAction.label}</button>}
+          onClick={(event) => onView(target, { preserveSameCardDraft: true, openTaskSection: nextAction.section, trigger: event.currentTarget })}>{nextAction.label}</button>}
         {result && viewTask}
       </div> : viewTask}
     </article>;

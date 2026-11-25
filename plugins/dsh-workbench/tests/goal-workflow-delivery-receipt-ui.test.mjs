@@ -470,10 +470,15 @@ it('returns from workflow child tasks to the actual opener even when it was not 
         step('collect', '收集交付', { collectionAssignment: { handoffId: collector.id, status: 'pending' } }),
         step('rework', '复核返工', {}),
       ] };
+      const childWorkflow = { handoffId: child.id, status: 'child', parentHandoffId: parent.id,
+        taskRelation: { role: 'executor', stepTitle: '已派发', attempt: 1 }, steps: [] };
+      const decision = { decisionId: 'synthetic-source-decision', rootHandoffId: parent.id, handoffId: child.id,
+        question: '核对合成子任务结果', waitState: 'result-unknown', status: 'pending_user' };
       const adapter = {
-        getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks, goalWorkflowCapability: true }),
+        getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks,
+          goalWorkflowCapability: true, workflowDecisions: [decision] }),
         getHandoff: async id => tasks.find(item => item.id === id),
-        getGoalWorkflow: async id => id === parent.id ? workflow : null,
+        getGoalWorkflow: async id => id === parent.id ? workflow : id === child.id ? childWorkflow : null,
         listCardLinks: async () => ({ links: [] }),
         getRecoveredReviewReworkState: async ({ stepId }) => ({ receipt: stepId === 'rework' ? {
           receiptId: 'rework-receipt', status: 'finished', binding: { participants: { reviewer: { agentId: reviewer.id } } },
@@ -498,7 +503,8 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     await page.addStyleTag({ content: 'html, body, #root { height: 100%; margin: 0; }' });
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
-    await page.getByRole('button', { name: '查看任务：合成父交付', exact: true }).press('Enter');
+    const decisions = page.getByRole('region', { name: '需要你决定' });
+    await decisions.getByRole('button', { name: '查看根任务：合成父交付', exact: true }).press('Enter');
     const source = page.getByRole('region', { name: '目标工作流', exact: true });
     const links = [
       [source.getByRole('button', { name: '查看已派发子任务', exact: true }), '合成执行子任务'],
@@ -516,6 +522,29 @@ it('returns from workflow child tasks to the actual opener even when it was not 
         return element === document.activeElement && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       })).toBe(true);
     }
+    await links[0][0].press('Enter');
+    const childRow = page.locator('.current-task-record');
+    const childDiagnostics = childRow.locator('.task-diagnostics');
+    await childDiagnostics.locator(':scope > summary').press('Enter');
+    const opener = childDiagnostics.getByRole('button', { name: '查看原工作流与验收证据', exact: true });
+    await page.getByRole('button', { name: '返回待办', exact: true }).focus();
+    await opener.dispatchEvent('click');
+    await page.locator('#task-diagnostic-workflow-parent').and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回上一个任务：合成执行子任务', exact: true }).press('Enter');
+    await opener.and(page.locator(':focus')).waitFor();
+
+    await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    const sourceButton = decisions.getByRole('button', { name: '打开来源任务：合成执行子任务', exact: true });
+    await sourceButton.press('Enter');
+    const recovery = page.locator('#task-diagnostic-recovery-child');
+    await recovery.locator(':scope > summary').and(page.locator(':focus')).waitFor();
+    expect(await recovery.getAttribute('open')).not.toBeNull();
+    await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    await sourceButton.and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
+    const results = page.getByRole('region', { name: '任务筛选结果' });
+    await results.getByRole('button', { name: '打开来源任务：合成父交付', exact: true }).press('Enter');
+    await recovery.locator(':scope > summary').and(page.locator(':focus')).waitFor();
   } finally { await browser.close(); }
 }, 14000);
 

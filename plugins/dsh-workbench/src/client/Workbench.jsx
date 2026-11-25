@@ -1061,7 +1061,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   useEffect(() => {
     if (!handoffFocusRequest || needsFullWorkspace) return;
-    const { handoffId, openDeliverables, openDouyinEvidence, openWorkflow, openMemory, openWorkspace, linkedOrigin } = handoffFocusRequest;
+    const { handoffId, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace, linkedOrigin } = handoffFocusRequest;
     const archived = archivedHandoff?.id === handoffId;
     const task = archived ? archivedHandoffRef.current : handoffRefs.current.get(handoffId);
     if (task) {
@@ -1071,11 +1071,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         }
         task.open = true;
       }
+      const requestedSection = openTaskSection && document.getElementById(`task-diagnostic-${openTaskSection}-${handoffId}`);
       const section = openDouyinEvidence ? task.querySelector('details.douyin-handoff-evidence')
         : openDeliverables ? task.querySelector('details.task-deliverables')
         : openWorkspace ? task.querySelector('details.task-workspace-binding')
         : openMemory ? task.querySelector('.task-memory-manifest > details')
-        : openWorkflow ? task.querySelector('.goal-workflow') : null;
+        : requestedSection && task.contains(requestedSection) ? requestedSection : null;
       if (section?.tagName === 'DETAILS') section.open = true;
       const sectionControl = section?.querySelector(':scope > summary') ?? section;
       const focusTask = () => {
@@ -2156,7 +2157,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     });
   };
 
-  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openWorkflow = false, openMemory = false, openWorkspace = false, deliveryAcceptance = null,
+  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openTaskSection, openMemory = false, openWorkspace = false, deliveryAcceptance = null,
     returnOrigin = captureDetailOrigin(), returningFromLink = null } = {},
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
@@ -2202,7 +2203,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const revision = deliveryAcceptance ? (prior?.revision ?? 0) + 1 : prior.revision;
       return { ...old, [handoff.id]: { revision, target: deliveryAcceptance } };
     });
-    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openWorkflow, openMemory, openWorkspace, linkedOrigin: returningFromLink?.origin });
+    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace, linkedOrigin: returningFromLink?.origin });
     if (activeTab === 'overview' || openMemory) setActiveTab('todo');
     return true;
   };
