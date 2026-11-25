@@ -2053,6 +2053,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const recentTasks = useMemo(() => showRecentTasks ? recentTodoTasks(handoffs) : undefined, [handoffs, showRecentTasks]);
   const recentCount = Math.min(RECENT_TODO_LIMIT, handoffs.length);
   const allTasksControl = useRef(null);
+  const modelTrialSummary = useRef(null);
   const quickFilters = [
     { id: 'followUp', label: '执行待跟进', count: followUpCount },
     { id: 'failed', label: '失败', count: failedCount },
@@ -2184,10 +2185,16 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     {children}
     {modelTrialProps && longTermContractProps && <details className="todo-handoff-fold todo-model-trial-fold"
       onToggle={(event) => modelTrialDisclosure?.onToggle(event.currentTarget.open)}>
-      <summary>单次合成模型试跑</summary>
+      <summary ref={modelTrialSummary}>单次合成模型试跑</summary>
       <p className="note">{modelTrialProps.preview ? "仅保存当前页合成条件，刷新后重置；不查询模型服务或发送提示。" : "保存时核对模型参数，可能查询已配置模型服务能力；不发送固定提示或生成。"}计费依据尚未核验，0 不等于免费；意向金额上限不代表实际费用限制或调用许可。</p>
-      {modelTrialDisclosure?.loading && !modelTrialDisclosure.loaded && <p role="status">正在读取模型试跑记录…</p>}
-      {modelTrialDisclosure?.error && <p role="alert">试跑记录读取失败。请收起后重新展开。{modelTrialDisclosure.error}</p>}
+      {modelTrialDisclosure?.loading && <p role="status">正在读取模型试跑记录…</p>}
+      {modelTrialDisclosure?.error && <div className="button-row">
+        <p role="alert">试跑记录读取失败。{modelTrialDisclosure.error}</p>
+        <button className="button" type="button" disabled={busy} onClick={() => {
+          modelTrialSummary.current?.focus();
+          modelTrialDisclosure.onRetry();
+        }}>重试读取试跑记录</button>
+      </div>}
       {(!modelTrialDisclosure || modelTrialDisclosure.loaded) && <>
         <ModelTrialPanel {...modelTrialProps} />
         <LongTermServiceContractPanel {...longTermContractProps} />

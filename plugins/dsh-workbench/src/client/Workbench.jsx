@@ -354,6 +354,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [uncertainModelTrialIds, setUncertainModelTrialIds] = useState([]);
   const useScopedModelTrial = !preview && typeof adapter.getModelTrialState === 'function';
   const [modelTrialOpen, setModelTrialOpen] = useState(false);
+  const [modelTrialReadAttempt, setModelTrialReadAttempt] = useState(0);
   const [scopedModelTrial, setScopedModelTrial] = useState(null);
   const [modelTrialRead, setModelTrialRead] = useState({ loading: false, error: null });
   const modelTrialWorkspace = useScopedModelTrial ? scopedModelTrial : workspace;
@@ -489,7 +490,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (isCurrent()) setModelTrialRead({ loading: false, error: messageOf(reason) });
     });
     return () => { current = false; };
-  }, [activeTab, busy, modelTrialOpen, pageVisible, readModelTrialWorkspace, useScopedModelTrial, workspace.workspaceRevision]);
+  }, [activeTab, busy, modelTrialOpen, modelTrialReadAttempt, pageVisible, readModelTrialWorkspace, useScopedModelTrial, workspace.workspaceRevision]);
   const toggleModelTrial = (open) => {
     if (open) setModelTrialRead({ loading: true, error: null });
     setModelTrialOpen(open);
@@ -3801,7 +3802,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </>}
         previewArchiveSummary={workspace.previewArchiveSummary} previewArchiveSummaryCapability={workspace.previewArchiveSummaryCapability}
         onRunArchiveSummary={adapter.persistentPreview === true ? runArchiveSummarySample : undefined} onRefreshArchiveSummary={adapter.persistentPreview === true ? refreshArchiveSummarySample : undefined}
-        modelTrialDisclosure={useScopedModelTrial ? { ...modelTrialRead, loaded: modelTrialWorkspace !== null, onToggle: toggleModelTrial } : undefined}
+        modelTrialDisclosure={useScopedModelTrial ? { ...modelTrialRead, loaded: modelTrialWorkspace !== null, onToggle: toggleModelTrial,
+          onRetry: () => setModelTrialReadAttempt((attempt) => attempt + 1) } : undefined}
         modelTrialProps={{ preview, records: modelTrialWorkspace?.modelTrialPreparations ?? [], transportDiagnostics: modelTrialWorkspace?.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy: modelTrialBusy, onPrepare: prepareModelTrial, modelTrialRunAvailable: modelTrialWorkspace?.modelTrialRunAvailable === true, modelTrialReconcileAvailable: modelTrialWorkspace?.modelTrialReconcileAvailable === true, attempts: modelTrialWorkspace?.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: modelTrialWorkspace?.longTermServiceContractDraft ?? null, concurrencyAvailable: modelTrialWorkspace?.longTermServiceContractDraftConcurrencyAvailable === true, busy: modelTrialBusy, onSave: saveLongTermModelContractDraft, preparations: modelTrialWorkspace?.modelTrialPreparations ?? [], attempts: modelTrialWorkspace?.modelTrialAttempts ?? [], confirmations: modelTrialWorkspace?.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}>
         {workspace.referenceSuggestionsCapability === true && <ReferenceSuggestionsPanel adapter={adapter} cards={workspace.cards}

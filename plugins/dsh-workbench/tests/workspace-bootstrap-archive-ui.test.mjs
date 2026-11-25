@@ -45,7 +45,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           getWorkspaceDetail: async (cardId) => scopedHistory(cardId, []),
           getWorkspaceTaskHistory: async (cardId, ids) => scopedHistory(cardId, ids),
         } : {}),
-        getModelTrialState: () => new Promise(resolve => window.modelTrialReads.push(resolve)),
+        getModelTrialState: () => new Promise((resolve, reject) => window.modelTrialReads.push({ resolve, reject })),
         getWorkspaceOverview: async (revision) => {
           window.todoReads.overview.push(revision ?? null);
           if (window.holdManualRefresh) {
@@ -349,10 +349,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await trialSummary.click();
     await trialSummary.click();
     await page.waitForFunction(() => window.modelTrialReads.length === 2);
+    await page.evaluate(() => window.modelTrialReads[1].reject(new Error('合成读取失败')));
+    await trial.getByRole('alert').filter({ hasText: '试跑记录读取失败' }).waitFor();
+    await trial.getByRole('button', { name: '重试读取试跑记录' }).press('Enter');
+    await trial.getByRole('status').filter({ hasText: '正在读取模型试跑记录' }).waitFor();
+    expect(await trialSummary.evaluate((summary) => summary === document.activeElement && summary.parentElement.open)).toBe(true);
+    await page.waitForFunction(() => window.modelTrialReads.length === 3);
     await page.evaluate(() => {
       const state = { modelTrialPreparations: [], modelTrialAttempts: [], modelTrialRunAvailable: false };
-      window.modelTrialReads[1](state);
-      window.modelTrialReads[0]({ ...state, modelTrialRunAvailable: true });
+      window.modelTrialReads[0].resolve({ ...state, modelTrialRunAvailable: true });
+      window.modelTrialReads[2].resolve(state);
     });
     await trial.getByText(/没有可点击的发送入口/).waitFor();
     await trialSummary.click();
