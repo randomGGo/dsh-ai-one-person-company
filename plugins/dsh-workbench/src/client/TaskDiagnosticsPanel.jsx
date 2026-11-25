@@ -52,7 +52,7 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
     if (id === handoff.id && (section !== 'workflow' || workflowRead)) return sectionLink(section, label);
     return relatedTask && typeof onViewHandoff === 'function'
       ? <button className="button" type="button" onClick={(event) => onViewHandoff(relatedTask, {
-        preserveSameCardDraft: true, openTaskSection: section, trigger: event.currentTarget,
+        preserveSameCardDraft: true, openTaskSection: section, sourceTaskAction: action, trigger: event.currentTarget,
       })}>{label}</button>
       : <small>关联任务入口尚未加载。</small>;
   };

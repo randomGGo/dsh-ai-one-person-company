@@ -932,8 +932,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         onClick={event => act({ action: 'archive' }, event.currentTarget)}>归档工作流</button>)}
       {workflow.status === 'active' && adapter.getGoalWorkflowContinuation && <GoalWorkflowContinuationPanel adapter={adapter} handoff={handoff}
         issueAttempts={issueAttempts} onIssueChange={onIssueChange}
-        workflow={workflow} agents={agents} decisionCapability={decisionCapability === true} busy={busy} onViewHandoff={(sourceId) => openWorkflowSourceHandoff(sourceId, handoffs, onViewHandoff,
-          () => setError('受控等待来源任务不可用，不能打开恢复面板。'))} onUpdated={async () => {
+        workflow={workflow} agents={agents} decisionCapability={decisionCapability === true} busy={busy} onViewHandoff={(action, trigger) => openWorkflowSourceHandoff(action, handoffs,
+          onViewHandoff, trigger, () => setError('当前来源任务或原执行记录尚未匹配。请刷新工作台后再核对。'))} onUpdated={async () => {
           const updated = await adapter.getGoalWorkflow(handoff.id);
           if (updated) setWorkflow(updated);
           await onRefreshWorkspace?.();

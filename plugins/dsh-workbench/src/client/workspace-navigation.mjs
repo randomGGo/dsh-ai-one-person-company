@@ -288,13 +288,13 @@ export function canInspectTaskContinuation(handoff, decisions = []) {
     && decisions.some((decision) => decision.handoffId === handoff.id && decision.controlledWaitSourceValid === true);
 }
 
-export function openWorkflowSourceHandoff(handoffId, handoffs = [], onViewHandoff, onMissing) {
-  const source = handoffs.find((item) => item.id === handoffId);
+export function openWorkflowSourceHandoff(action, handoffs = [], onViewHandoff, trigger, onMissing) {
+  const source = handoffs.find((item) => todoActionMatchesTask(action, item));
   if (!source || typeof onViewHandoff !== 'function') {
-    onMissing?.(handoffId);
+    onMissing?.(action?.handoffId);
     return false;
   }
-  onViewHandoff(source, { preserveSameCardDraft: true });
+  onViewHandoff(source, { preserveSameCardDraft: true, openTaskSection: action.section, sourceTaskAction: action, trigger });
   return true;
 }
 

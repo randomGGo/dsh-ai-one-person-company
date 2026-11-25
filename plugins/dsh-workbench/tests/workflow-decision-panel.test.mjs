@@ -123,24 +123,26 @@ describe('goal workflow decision UI', () => {
   });
 
   it('opens only the matched controlled-wait source handoff from its card button', async () => {
-    const source = { id: 'child-1', goal: '检查原任务', cardId: 'card-1' };
+    const source = { id: 'child-1', goal: '检查原任务', cardId: 'card-1',
+      execution: { requestId: decision.requestId, sessionId: decision.sessionId } };
     const onViewHandoff = vi.fn();
     const onMissing = vi.fn();
+    const trigger = {};
     const tree = WorkflowDecisionCards({ decisions: [{ ...decision, controlledWaitSourceValid: true }], rootHandoffId: 'root-1',
       answers: {}, decisionCapability: true, busy: false,
-      onViewHandoff: (handoffId) => openWorkflowSourceHandoff(handoffId, [source], onViewHandoff, onMissing),
+      onViewHandoff: (action, control) => openWorkflowSourceHandoff(action, [source], onViewHandoff, control, onMissing),
       onAnswerChange() {}, onAnswer() {}, });
     const button = elements(tree).find((item) => item.type === 'button' && item.props.children === '打开来源任务并核对续作');
-    await button.props.onClick();
-    expect(onViewHandoff).toHaveBeenCalledWith(source, { preserveSameCardDraft: true });
+    const sourceAction = { handoffId: source.id, label: '打开来源任务并核对续作', section: 'recovery',
+      requestId: decision.requestId, sessionId: decision.sessionId };
+    await button.props.onClick({ currentTarget: trigger });
+    expect(onViewHandoff).toHaveBeenCalledWith(source, {
+      preserveSameCardDraft: true, openTaskSection: 'recovery', sourceTaskAction: sourceAction, trigger,
+    });
     expect(onMissing).not.toHaveBeenCalled();
 
-    const missingTree = WorkflowDecisionCards({ decisions: [{ ...decision, controlledWaitSourceValid: true }], rootHandoffId: 'root-1',
-      answers: {}, decisionCapability: true, busy: false,
-      onViewHandoff: (handoffId) => openWorkflowSourceHandoff(handoffId, [], onViewHandoff, onMissing),
-      onAnswerChange() {}, onAnswer() {}, });
-    const missingButton = elements(missingTree).find((item) => item.type === 'button' && item.props.children === '打开来源任务并核对续作');
-    await missingButton.props.onClick();
+    const staleSource = { ...source, execution: { ...source.execution, requestId: 'next-request' } };
+    expect(openWorkflowSourceHandoff(sourceAction, [staleSource], onViewHandoff, trigger, onMissing)).toBe(false);
     expect(onViewHandoff).toHaveBeenCalledTimes(1);
     expect(onMissing).toHaveBeenCalledWith('child-1');
   });

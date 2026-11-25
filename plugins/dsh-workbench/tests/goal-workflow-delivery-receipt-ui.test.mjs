@@ -473,12 +473,14 @@ it('returns from workflow child tasks to the actual opener even when it was not 
       const childWorkflow = { handoffId: child.id, status: 'child', parentHandoffId: parent.id,
         taskRelation: { role: 'executor', stepTitle: '已派发', attempt: 1 }, steps: [] };
       const decision = { decisionId: 'synthetic-source-decision', rootHandoffId: parent.id, handoffId: child.id,
-        question: '核对合成子任务结果', waitState: 'result-unknown', status: 'pending_user' };
+        question: '核对合成子任务结果', waitState: 'result-unknown', status: 'pending_user', answerReady: false, version: 1 };
       const adapter = {
         getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks,
           goalWorkflowCapability: true, workflowDecisions: [decision] }),
         getHandoff: async id => tasks.find(item => item.id === id),
         getGoalWorkflow: async id => id === parent.id ? workflow : id === child.id ? childWorkflow : null,
+        getGoalWorkflowContinuation: async id => id === parent.id ? { status: 'unknown-result', decisions: [decision],
+          dispatches: 1, maxDispatches: 2, modelRequests: 1, maxModelRequests: 3 } : null,
         listCardLinks: async () => ({ links: [] }),
         getRecoveredReviewReworkState: async ({ stepId }) => ({ receipt: stepId === 'rework' ? {
           receiptId: 'rework-receipt', status: 'finished', binding: { participants: { reviewer: { agentId: reviewer.id } } },
@@ -545,6 +547,23 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     const results = page.getByRole('region', { name: '任务筛选结果' });
     await results.getByRole('button', { name: '打开来源任务：合成父交付', exact: true }).press('Enter');
     await recovery.locator(':scope > summary').and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    await decisions.getByRole('button', { name: '查看根任务：合成父交付', exact: true }).press('Enter');
+    const decisionCard = page.locator('#task-diagnostic-workflow-parent').getByRole('region', { name: '工作流待决策' });
+    const verifySource = decisionCard.getByRole('button', { name: '打开来源任务', exact: true });
+    await verifySource.waitFor();
+    expect(await decisionCard.getByRole('button', { name: '等待本轮状态', exact: true }).count()).toBe(0);
+    expect(await verifySource.evaluate(control => {
+      const card = control.closest('article');
+      const status = card.querySelector('[role="note"]');
+      const bindings = card.querySelector('details:last-child');
+      return status.offsetTop < control.offsetTop && control.offsetTop < bindings.offsetTop
+        && card.scrollWidth <= card.clientWidth + 1;
+    })).toBe(true);
+    await verifySource.press('Enter');
+    await recovery.locator(':scope > summary').and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回上一个任务：合成父交付', exact: true }).press('Enter');
+    await verifySource.and(page.locator(':focus')).waitFor();
   } finally { await browser.close(); }
 }, 14000);
 

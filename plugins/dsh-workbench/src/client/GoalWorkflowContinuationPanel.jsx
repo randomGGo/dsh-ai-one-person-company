@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { taskGoalPreview } from './workspace-navigation.mjs';
+import { describeTodoActivity, taskGoalPreview } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { executionStatusText } from './actions.mjs';
 
@@ -605,6 +605,10 @@ export function WorkflowDecisionCards({ decisions, rootHandoffId, answers, decis
       const selectedOptionId = answers[decision.decisionId]?.version === decision.version ? answers[decision.decisionId].optionId : null;
       const waitMessage = workflowDecisionWaitMessage(decision);
       const conditionReceipt = externalWaitReceipt(decision);
+      const needsSource = decision.controlledWaitSourceValid === true
+        || pending && (!answerReady && decision.waitState === 'waiting-user' || ['result-unknown', 'failed', 'cancelled'].includes(decision.waitState));
+      const sourceAction = needsSource ? describeTodoActivity({ id: rootHandoffId }, { decision }).nextAction : null;
+      const canOpenSource = Boolean(sourceAction?.handoffId && typeof onViewHandoff === 'function');
       return <article className="review-queue-row" key={decision.decisionId}>
         <div>
           <b>{decision.question}</b>
@@ -617,6 +621,10 @@ export function WorkflowDecisionCards({ decisions, rootHandoffId, answers, decis
           </p>}
           {decision.blockedReason && <small>阻塞问题：{decision.blockedReason}</small>}
           {decision.controlledWaitSourceValid === true && <small role="note">原Native收尾请求已到受控限额边界并返回失败终态；未保存为业务完成。请核对来源任务终态、检查点和剩余步骤，再按当前授权明确续作。</small>}
+          {canOpenSource && <div className="button-row">
+            <button className="button" type="button" disabled={busy}
+              onClick={event => onViewHandoff(sourceAction, event.currentTarget)}>{sourceAction.label}</button>
+          </div>}
           {!pending && recommended && <small>推荐：{recommended.label} · 影响：{recommended.impact} · {workflowDecisionEffectLabel(recommended.effect)}</small>}
           <WorkflowDecisionResult key={decision.version} summary={decision.resultSummary} />
           {(decision.completedSteps ?? []).length > 0 && <small>已完成：{decision.completedSteps.map((step) => `${step.title ?? step.stepId}${step.resultSummary ? `（${step.resultSummary}）` : ''}`).join('；')}</small>}
@@ -637,9 +645,7 @@ export function WorkflowDecisionCards({ decisions, rootHandoffId, answers, decis
             {decision.sessionId ? ` · Session ${decision.sessionId}` : ''}
           </small></details>
         </div>
-        {decision.controlledWaitSourceValid === true && <button className="button" type="button" disabled={busy || typeof onViewHandoff !== 'function'}
-          onClick={() => onViewHandoff?.(decision.handoffId)}>打开来源任务并核对续作</button>}
-        {pending && <button className="button button-primary" type="button" disabled={busy || !decisionCapability || !answerReady || !selectedOptionId}
+        {pending && (answerReady || !canOpenSource) && <button className="button button-primary" type="button" disabled={busy || !decisionCapability || !answerReady || !selectedOptionId}
           onClick={() => onAnswer(decision)}>{answeringDecision === decision.decisionId ? '正在记录…' : answerReady ? '记录此决定' : '等待本轮状态'}</button>}
       </article>;
     })}
