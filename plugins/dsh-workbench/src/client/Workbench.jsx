@@ -2730,15 +2730,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const changeComposerCard = (cardId) => {
-    if (busyRef.current) return;
-    if (hasNonGoalDraft) {
+    if (busyRef.current) return false;
+    const unavailableAssignment = temporaryAssignmentDirty && temporaryAssignmentDraft.cardId === composerCardId &&
+      !workspace.cards.some((card) => card.id === composerCardId);
+    if (hasOtherDraft || (temporaryAssignmentDirty && !unavailableAssignment)) {
       setError('当前有未保存草稿；保存或放弃后再更换卡片');
-      return;
+      return false;
     }
+    if (unavailableAssignment) setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' });
     setComposerFixedCard(false);
     setComposerCardId(cardId);
     setSelectedHandoffId(null);
     setError(''); setMessage('');
+    return true;
   };
 
   const cancelHandoffDraft = () => {
@@ -4014,7 +4018,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const feedback = unassignedTargetFeedback?.targetId === item.id ? unassignedTargetFeedback : null;
           const selectedCardId = cardDraft ? cardDraft.cardId ?? '' : item.cardId ?? '';
           const targetCard = workspace.cards.find((card) => card.id === item.cardId);
-          const targetCardLabel = targetCard ? cardLabel(targetCard) : '业务卡片';
+          const targetCardLabel = targetCard ? cardLabel(targetCard) : '原关联卡片不可用';
+          const selectedCardUnavailable = Boolean(selectedCardId && !workspace.cards.some((card) => card.id === selectedCardId));
           const workflow = teamWorkflowForGoal(item.goal, targetCard?.projectName, staffingRoster);
           const linkedHandoff = item.handoffId ? todoHandoffs.find((handoff) => handoff.id === item.handoffId) : null;
           const attributionHandoff = item.attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === item.attributionHandoffId) : null;
@@ -4027,7 +4032,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 setUnassignedTargetCardDrafts((old) => ({ ...old, [item.id]: { cardId, expectedCardId: old[item.id] ? old[item.id].expectedCardId : item.cardId ?? null } }));
                 setUnassignedTargetFeedback((old) => old?.targetId === item.id ? null : old);
               }} />
-            <button className="button" type="button" aria-disabled={todoBusy || undefined} disabled={!cardDraft || (!todoBusy && cardDraft.cardId === (item.cardId ?? null))}
+            <button className="button" type="button" aria-disabled={todoBusy || undefined} disabled={!cardDraft || selectedCardUnavailable || (!todoBusy && cardDraft.cardId === (item.cardId ?? null))}
               onClick={(event) => { if (!todoBusy) saveUnassignedTargetCard(item, event.currentTarget); }}>保存关联</button>
             {cardDraft && <button className="button" type="button" disabled={todoBusy} onClick={(event) => {
               revealTaskControl(event.currentTarget.closest('li')?.querySelector('select'), null, 'nearest');

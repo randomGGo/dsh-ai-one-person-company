@@ -16,13 +16,18 @@ export function HandoffCardSearch({ query, onQueryChange, matchCount, disabled }
 
 export function HandoffCardSelect({ cards, matches, value, onChange, label = '关联业务卡片', placeholder, optionLabel, disabled }) {
   const selectionHintId = useId();
-  const selectedOutside = value && !matches.some(card => card.id === value) ? cards.find(card => card.id === value) : null;
-  return <label>关联业务卡片<select aria-label={label} aria-describedby={selectedOutside ? selectionHintId : undefined}
+  const selected = value ? cards.find(card => card.id === value) : null;
+  const unavailable = Boolean(value && !selected);
+  const selectedOutside = selected && !matches.some(card => card.id === value) ? selected : null;
+  return <label>关联业务卡片<select aria-label={label} aria-invalid={unavailable || undefined}
+    aria-describedby={unavailable || selectedOutside ? selectionHintId : undefined}
     disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>
     <option value="">{placeholder}</option>
+    {unavailable && <option value={value} disabled>原选卡片已不可用</option>}
     {selectedOutside && <option value={selectedOutside.id}>{optionLabel(selectedOutside)}（当前选择，筛选外）</option>}
     {matches.map(card => <option key={card.id} value={card.id}>{optionLabel(card)}</option>)}
-  </select>{selectedOutside && <small id={selectionHintId}>当前选择未更改。保存仍使用已选卡片。</small>}</label>;
+  </select>{unavailable ? <small id={selectionHintId}>请选择其他卡片，或清除当前选择。</small>
+    : selectedOutside && <small id={selectionHintId}>当前选择未更改。保存仍使用已选卡片。</small>}</label>;
 }
 
 export function suggestHandoffIntent(goal) {
@@ -70,6 +75,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     if (!goal.trim()) { setIntentOverride(null); setSaveError(''); onIntentChange(null); }
   }, [goal, onIntentChange]);
   const card = cards.find((item) => item.id === selectedCardId);
+  const cardUnavailable = Boolean(selectedCardId && !card);
   const cardContexts = useMemo(() => cardSelectionContexts(cards, { showProject: true }), [cards]);
   const cardMatches = useMemo(() => cardQuery.trim() ? cardsForSearch(cards, agents, cardQuery) : cards, [cards, agents, cardQuery]);
   const fixedCardContext = card && cards.some((item) => item.id !== card.id && item.title === card.title)
@@ -92,7 +98,10 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   const ready = Boolean(card && goal.trim() && (temporaryAgentId ? temporaryAgent && temporaryReason.trim() : responsibleAgent));
   const canAskDirectly = typeof (card ? onDirectQuery : onDirectQuestion) === 'function';
   let saveHint;
-  if (card) saveHint = temporaryAgent
+  if (cardUnavailable) saveHint = temporaryAgentId || temporaryReason
+    ? '原选卡片已不可用。重新选择时会清除原卡片的临时改派，交办目标会保留。'
+    : '原选卡片已不可用，交办目标已保留。重新选择卡片后可继续保存。';
+  else if (card) saveHint = temporaryAgent
     ? '保存临时指派记录。此类任务暂不能启动。'
     : deliveryPlanningAvailable
       ? '保存为待启动任务。保存后可在详情选择「设置交付与验收」，填写步骤、验收标准和必交文件。'
@@ -104,9 +113,11 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     <label>交办目标<textarea ref={goalField} required readOnly={Boolean(saveRecovery)} disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
     {hasDraft && <p className="note">收起表单会保留草稿。重新载入或关闭工作台会清除草稿。</p>}
     <div className="handoff-composer-controls">
-      {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{fixedCardContext && ` · ${fixedCardContext}`}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={fieldsLocked} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <>
+      {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? (cardUnavailable ? '原选卡片已不可用' : '当前卡片')}{fixedCardContext && ` · ${fixedCardContext}`}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={fieldsLocked} onClick={() => {
+        if (onCardChange('') !== false && cardUnavailable) goalField.current?.focus();
+      }}>{cardUnavailable ? '重新选择卡片' : '更换卡片'}</button>}</p> : <>
         {cards.length > 1 && <HandoffCardSearch query={cardQuery} onQueryChange={setCardQuery} matchCount={cardMatches.length} disabled={fieldsLocked} />}
-        <HandoffCardSelect cards={cards} matches={cardMatches} disabled={fieldsLocked || !cards.length} value={selectedCardId}
+        <HandoffCardSelect cards={cards} matches={cardMatches} disabled={fieldsLocked || (!cards.length && !cardUnavailable)} value={selectedCardId}
           onChange={onCardChange} placeholder="选择已有卡片"
           optionLabel={item => [item.title, cardContexts.get(item.id), starterCardIds?.has(item.id) && '预置卡片'].filter(Boolean).join(' · ')} />
       </>}
@@ -159,12 +170,12 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
       </p>
       <div className="button-row">
         {!saveRecovery && <button className="button button-primary" type="button" aria-describedby={card && saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
-          disabled={busy || !canSubmit || (card ? !ready : !goal.trim())} onClick={card ? event => {
+          disabled={busy || !canSubmit || cardUnavailable || (card ? !ready : !goal.trim())} onClick={card ? event => {
             setSaveError('');
             recoveryFocusOrigin.current = event.currentTarget;
             onSubmit(setSaveError);
           } : onSaveUnassigned}>
-          {card ? '保存交办' : goalIntakeEnabled ? '保存目标' : '保存为待归属'}
+          {card || cardUnavailable ? '保存交办' : goalIntakeEnabled ? '保存目标' : '保存为待归属'}
         </button>}
         {recoveryReady && onCheckSave && <button className="button button-primary" type="button" data-handoff-save-recovery
           ref={recoveryButton} disabled={busy || confirmDiscard} onClick={event => { recoveryFocusOrigin.current = event.currentTarget; onCheckSave(); }}>核对保存结果</button>}
