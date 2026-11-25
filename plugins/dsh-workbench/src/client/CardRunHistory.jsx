@@ -51,10 +51,14 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
   const options = status && !states.includes(status) ? [status, ...states] : states;
   const needle = query.trim().toLocaleLowerCase();
   const taskNumber = taskNumberFromQuery(query);
-  const matches = history.filter(item => (!status || item.status === status) && (!date || localDateKey(item.task.createdAt) === date)
-    && (taskNumber !== undefined ? item.task.id === taskNumber
-      : !needle || item.goal.toLocaleLowerCase().includes(needle) || item.task.id.toLocaleLowerCase().includes(needle)));
+  const exactTask = taskNumber !== undefined;
   const advancedFilters = [status, date].filter(Boolean).join(' · ');
+  const queryMatches = history.filter(item => exactTask ? item.task.id === taskNumber
+    : !needle || item.goal.toLocaleLowerCase().includes(needle) || item.task.id.toLocaleLowerCase().includes(needle));
+  const matches = exactTask || !advancedFilters ? queryMatches : queryMatches.filter(
+    item => (!status || item.status === status) && (!date || localDateKey(item.task.createdAt) === date),
+  );
+  const outsideMatches = needle ? queryMatches.length - matches.length : 0;
   const hasFilters = Boolean(needle || advancedFilters);
   const visible = matches.slice(0, limit);
   const showFeedbackByRow = readFeedback && visible.some(({ task }) => task.id === readFeedback.taskId);
@@ -85,9 +89,17 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
         </details>
         {hasFilters && <button className="text-link" type="button" onClick={clearFilters}>清除筛选</button>}
       </div>
-      <p role="status" className="card-run-history-match">{taskNumber === null ? '任务编号格式无效，请粘贴从任务详情复制的编号。'
-        : hasFilters ? `符合条件 ${matches.length} 条` : `已读回 ${matches.length} 条`}</p>
-      {matches.length === 0 ? taskNumber !== null && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
+      <div className="card-run-history-controls">
+        <p role="status" className="card-run-history-match">{taskNumber === null ? '任务编号格式无效，请粘贴从任务详情复制的编号。'
+          : exactTask ? `按编号查找 · 本卡全部状态和日期 · 匹配 ${matches.length} 条`
+          : hasFilters ? `符合条件 ${matches.length} 条` : `已读回 ${matches.length} 条`}
+          {outsideMatches > 0 && ` · 筛选外还有 ${outsideMatches} 条`}</p>
+        {outsideMatches > 0 && <button className="text-link" type="button" onClick={() => {
+          searchControl.current?.focus();
+          setStatus(''); setDate(''); setLimit(BATCH_SIZE);
+        }}>查看全部 {queryMatches.length} 条匹配</button>}
+      </div>
+      {matches.length === 0 ? taskNumber !== null && outsideMatches === 0 && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
         {visible.map(({ task, title, time, summary, status: execution }, index) => {
           const goalId = `${historyId}-goal-${index}`;
           const timeId = `${historyId}-time-${index}`;

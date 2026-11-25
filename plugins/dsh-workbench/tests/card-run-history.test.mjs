@@ -35,6 +35,7 @@ it('keeps card run history separate and filters only the available readback', as
     headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
   try {
     const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(3000);
     await page.route('**/*', route => route.abort());
     await page.setContent('<main class="workbench" style="width: min(100%, 42rem); margin: auto"><div id="root"></div></main>');
     await page.addStyleTag({ content: await readFile(path.join(client, 'card-run-history.css'), 'utf8') });
@@ -99,6 +100,21 @@ it('keeps card run history separate and filters only the available readback', as
     const activeFilters = history.locator('details summary');
     await activeFilters.press('Enter');
     expect(await activeFilters.textContent()).toContain('失败 · 2026-11-22');
+    await search.fill('任务编号：extra');
+    await history.getByRole('status').filter({ hasText: '按编号查找 · 本卡全部状态和日期 · 匹配 1 条' }).waitFor();
+    await history.getByRole('button', { name: /此卡第四条/u }).press('Enter');
+    expect(await page.evaluate(() => window.detailsOpened.pop()?.[0])).toBe('extra');
+    await search.fill('此卡第四条');
+    await history.getByRole('status').filter({ hasText: '筛选外还有 1 条' }).waitFor();
+    expect(await history.getByRole('listitem').count()).toBe(0);
+    await history.getByRole('button', { name: '查看全部 1 条匹配', exact: true }).press('Enter');
+    expect(await search.inputValue()).toBe('此卡第四条');
+    await search.and(page.locator(':focus')).waitFor();
+    expect(await history.getByRole('listitem').count()).toBe(1);
+    await history.getByRole('button', { name: '清除筛选' }).press('Enter');
+    await activeFilters.press('Enter');
+    await history.getByLabel('执行状态').selectOption('失败');
+    await activeFilters.press('Enter');
     await history.getByRole('button', { name: '清除筛选' }).press('Enter');
     expect(await history.getByRole('listitem').count()).toBe(3);
     expect(await activeFilters.evaluate(element => element === document.activeElement)).toBe(true);
