@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { completedResultForHandoff } from './actions.mjs';
 import { deliveryReviewLayout, resultPreviewLayout } from './delivery-review-layout.mjs';
 import { buildTaskReviewEvidenceDraft, deliveryAcceptanceId } from './task-review-evidence.mjs';
@@ -347,6 +347,7 @@ export function focusDeliveryAcceptance(acceptance, onFocusReceipt) {
 }
 
 function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTargetId, previewUnavailable, busy, onAccept, onRefresh, note, onNoteChange, acceptanceRef }) {
+  const fileRequirementId = useId();
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -400,8 +401,8 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
       <summary>确认接受本轮交付</summary>
       <p>第 {attempt.attempt} 轮 · <code>{attempt.resultDigest}</code></p>
       {files.length > 0 && (filesReady ? <p>保存时会重新核对文件版本。</p> : <p>
-        {previewUnavailable ? '当前无法预览必交文件，暂不能终验。' : '请先预览同一工作区版本的全部必交文件。'}{' '}
-        <button type="button" className="text-link" onClick={() => focusDeliveryAcceptance(acceptanceRef.current)}>
+        <span id={fileRequirementId}>{previewUnavailable ? '当前无法预览必交文件，暂不能终验。' : '请先预览同一工作区版本的全部必交文件。'}</span>{' '}
+        <button type="button" className="text-link" aria-describedby={fileRequirementId} onClick={() => focusDeliveryAcceptance(acceptanceRef.current)}>
           {previewUnavailable ? '核对文件来源' : '前往必交文件'}</button>
       </p>)}
       <label>交付小结（可选）<textarea disabled={busy} readOnly={Boolean(error) || submitting || refreshing} rows={2} maxLength={1000} value={note}

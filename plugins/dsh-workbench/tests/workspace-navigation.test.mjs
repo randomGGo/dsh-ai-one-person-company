@@ -293,6 +293,24 @@ describe('workspace navigation data views', () => {
     expect(markup).toContain('>查看结果</button>');
   });
 
+  it('distinguishes result controls whose task titles have the same preview', () => {
+    const sharedTitle = '独立复核合成交付。'.repeat(8);
+    const handoffs = ['review-10000001', 'review-10000002'].map((id, index) => ({
+      id, goal: `${sharedTitle}补充要求 ${index}`, cardId: 'card',
+      execution: { status: 'completed', result: { summary: '已生成结果' } },
+    }));
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs, cards: [{ id: 'card', title: '合成交付卡片' }],
+      searchState: { filter: 'completed', query: '' }, busy: false, onViewHandoff() {}, executionStatus: String, formatDate: String,
+    }));
+    const preview = taskGoalPreview(handoffs[0].goal);
+    expect(preview).toBe(taskGoalPreview(handoffs[1].goal));
+    for (const item of handoffs) {
+      expect(markup).toContain(`aria-label="查看结果：${preview} · 合成交付卡片 · 任务编号末尾 ${item.id.slice(-8)}"`);
+    }
+    expect(markup.match(/>查看结果<\/button>/gu)).toHaveLength(2);
+  });
+
   it('lists completed workflows waiting for user acceptance without counting their root twice', () => {
     const handoff = { id: 'root', goal: '正式双轮交付', execution: { status: 'pending' } };
     const completedWorkflowIds = new Set([handoff.id]);

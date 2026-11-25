@@ -2362,6 +2362,9 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
   const listId = useId();
   const cardById = new Map(cards.map((card) => [card.id, card]));
   if (!items.length) return <p className="empty">{emptyText}</p>;
+  const goals = items.map((item) => activityById?.has(item.id) ? taskGoalPreview(item.goal) : item.goal);
+  const goalCounts = new Map();
+  for (const goal of goals) goalCounts.set(goal, (goalCounts.get(goal) ?? 0) + 1);
   return <div className="workspace-task-list">{items.map((item, index) => {
     const card = cardById.get(item.cardId);
     const cardLabel = card?.title ?? item.snapshot?.card?.title
@@ -2373,7 +2376,8 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const nextAction = exactTask ? null : activity?.nextAction;
     const target = nextAction && handoffById?.get(nextAction.handoffId);
     const canOpenAction = todoActionMatchesTask(nextAction, target) && (!nextAction.deliveries || Boolean(card));
-    const goal = activity ? taskGoalPreview(item.goal) : item.goal;
+    const goal = goals[index];
+    const taskName = goalCounts.get(goal) > 1 ? `${goal} · ${cardLabel} · 任务编号末尾 ${item.id.slice(-8)}` : goal;
     const titleId = `${listId}-${index}-title`;
     const statusId = `${listId}-${index}-status`;
     const nextId = `${listId}-${index}-next`;
@@ -2384,7 +2388,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const viewLabel = exactTask ? '打开任务' : result ? (workflowFollowUp ? '查看协调结果' : '查看结果') : '查看任务';
     const viewTask = <button className="button" disabled={busy} type="button" onClick={(event) => onView(item, {
       openDeliverables: !exactTask && Boolean(result && activity), trigger: event.currentTarget,
-    })} aria-label={`${viewLabel}：${goal}`} aria-describedby={descriptionId}>{viewLabel}</button>;
+    })} aria-label={`${viewLabel}：${taskName}`} aria-describedby={descriptionId}>{viewLabel}</button>;
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activity ? -1 : undefined}
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
@@ -2405,9 +2409,9 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
       {canOpenAction ? <div className="button-row">
         {nextAction.deliveries ? nextAction.deliveries.map(({ stepId, stepTitle, attempt }) => {
           const label = nextAction.deliveries.length === 1 ? nextAction.label : `查看终验：${stepTitle}`;
-          return <button key={stepId} className="button" disabled={busy} type="button" aria-label={`${label}：${goal}`} aria-describedby={descriptionId}
+          return <button key={stepId} className="button" disabled={busy} type="button" aria-label={`${label}：${taskName}`} aria-describedby={descriptionId}
             onClick={(event) => onView(target, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget })}>{label}</button>;
-        }) : <button className="button" disabled={busy} type="button" aria-label={`${nextAction.label}：${goal}`} aria-describedby={descriptionId}
+        }) : <button className="button" disabled={busy} type="button" aria-label={`${nextAction.label}：${taskName}`} aria-describedby={descriptionId}
           onClick={(event) => onView(target, { preserveSameCardDraft: true, openTaskSection: nextAction.section, workflowStepId: nextAction.stepId,
             sourceTaskAction: nextAction, trigger: event.currentTarget })}>{nextAction.label}</button>}
         {result && viewTask}
