@@ -3707,6 +3707,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const ceoReadFeedback = ceoReadSource === 'report' || ceoReadSource === 'patrol'
     ? { source: ceoReadSource, ...taskOpenFeedback.options.ceoReadLocation, content: taskReadNotice }
     : null;
+  const todoReviewReadFeedback = activeTab === 'todo' && !taskReadFromDetail && taskOpenFeedback?.options.todoReviewReadKey
+    ? { key: taskOpenFeedback.options.todoReviewReadKey, content: taskReadNotice }
+    : null;
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -3750,7 +3753,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {!taskReadFromCardHistory && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && taskReadNotice}
+    {!taskReadFromCardHistory && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -3957,6 +3960,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           goalControl?.focus({ preventScroll: true });
           goalControl?.scrollIntoView({ block: 'nearest' });
         }); }}
+        reviewReadFeedback={todoReviewReadFeedback}
         composerOpen={composerOpen}
         composerHasDraft={composerHasDraft}
         composerTriggerRef={composerTriggerRef}

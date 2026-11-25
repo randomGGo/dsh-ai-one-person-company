@@ -484,6 +484,7 @@ const DAILY_REPORT_BATCH_SIZE = 20;
 export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkflowByTask, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS,
   busy, onViewHandoff, executionStatus, statusForTask, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, manualPatrolFeedback, onRunManualPatrol, onRefreshManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule, readFeedback }) {
   const [reportExpanded, setReportExpanded] = useState(false);
+  const [reviewQueueExpanded, setReviewQueueExpanded] = useState(false);
   const [selectedReportDate, setSelectedReportDate] = useState(null);
   const [reportPage, setReportPage] = useState(null);
   const reportEvents = useRef(null);
@@ -523,6 +524,8 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
   const visibleEvents = eventRows.slice(0, eventLimit);
   const remainingEvents = events.length - visibleEvents.length;
   const feedbackOnEvent = readFeedback?.id && visibleEvents.some(({ handoff, kind }) => readFeedback.id === `${handoff.id}-${kind}`);
+  const feedbackOnReview = reviewQueueExpanded && readFeedback?.reviewId && reviewRequests.some((request) =>
+    request.id === readFeedback.reviewId && (request.resultBinding === 'stale' || ['pending_user', 'pending_review'].includes(request.status)));
   useLayoutEffect(() => {
     if (nextEventIndex.current === null) return;
     reportEvents.current?.querySelectorAll('article > button')[nextEventIndex.current]?.focus();
@@ -559,7 +562,11 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
       : manualPatrolFeedback.retried ? '仍无法读取巡查状态，本次巡查未确认。' : '未能确认本次巡查是否完成，请先重新读取巡查状态。',
     ready: manualPatrolFeedback.confirmed ? (manualPatrolFeedback.retried ? '巡查状态已更新。' : '巡查快照已保存。') : '最近巡查状态已读取，本次巡查仍未确认。',
   }[manualPatrolFeedback.status];
-  return <><details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
+  return <><details className="daily-report wb-ui-surface" onToggle={(event) => {
+    if (event.target !== event.currentTarget) return;
+    setReportExpanded(event.currentTarget.open);
+    if (!event.currentTarget.open) setReviewQueueExpanded(false);
+  }}>
       <summary><span className="overview-support-copy"><b>CEO 日报</b>
         <small className="overview-report-counts">
           <span>{reportDate === today ? '今日' : reportDate} {countEvents(reportDate)} 条记录</span>{' '}
@@ -569,7 +576,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
         </small>
       </span></summary>
       <div className="daily-report-body" role="region" aria-label="CEO 日报内容">
-        {reportExpanded && !feedbackOnEvent && readFeedback?.content}
+        {reportExpanded && !feedbackOnEvent && !feedbackOnReview && readFeedback?.content}
         <section className="daily-report-current daily-report-manual" aria-label="手动状态巡查">
           <h4>CEO 手动巡查</h4>
           {typeof onRunManualPatrol === 'function' && <button className="button" type="button" ref={patrolButton} aria-disabled={busy || patrolNeedsRead}
@@ -602,9 +609,12 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
             })}
           </details>}
         </section>
-        {reportExpanded && <details className="daily-report-current">
+        {reportExpanded && <details className="daily-report-current" onToggle={(event) => {
+          if (event.target === event.currentTarget) setReviewQueueExpanded(event.currentTarget.open);
+        }}>
           <summary>验收队列 · {pendingUserReviews} 条待你决定</summary>
-          <ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={openReportTask} />
+          <ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={openReportTask}
+            readFeedback={feedbackOnReview ? readFeedback : null} />
           <p>验收记录不代表业务指标变化或正式业务审批。</p>
         </details>}
         <details className="daily-report-current"><summary>当前待跟进 · {followUp.length} 条</summary>
@@ -2085,7 +2095,7 @@ function reviewTaskContext(handoff, card) {
     handoff && `任务编号末尾 ${handoff.id.slice(-8)}`].filter(Boolean).join(' · ');
 }
 
-function ReviewQueues({ reviewRequests, handoffs, cards, busy, onViewHandoff }) {
+function ReviewQueues({ reviewRequests, handoffs, cards, busy, onViewHandoff, readFeedback }) {
   const pendingUser = reviewRequests.filter((item) => item.status === 'pending_user' && item.resultBinding !== 'stale');
   const pendingReview = reviewRequests.filter((item) => item.status === 'pending_review' && item.resultBinding !== 'stale');
   const staleRequests = reviewRequests.filter((item) => item.resultBinding === 'stale');
@@ -2103,8 +2113,9 @@ function ReviewQueues({ reviewRequests, handoffs, cards, busy, onViewHandoff }) 
         <small>理由：{request.escalationReason || request.rationale || '未提供'} · 授权依据：{request.authorizationRef || '未提供'}{request.originalRisk && '（历史引用）'}</small>
       </div>
       {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看复核记录：${goal} · ${context}`}
-        onClick={(event) => onViewHandoff(handoff, { openTaskSection: 'review', trigger: event.currentTarget })}>查看复核记录</button>
+        onClick={(event) => onViewHandoff(handoff, { openTaskSection: 'review', trigger: event.currentTarget, ceoReadLocation: { reviewId: request.id } })}>查看复核记录</button>
         : <small>关联任务或卡片不可用。</small>}
+      {readFeedback?.reviewId === request.id && readFeedback.content}
     </article>;
   });
   return <section className="daily-review-queues"><h4>验收队列 <small>{pendingUser.length} 条待用户决策 · {pendingReview.length} 条待独立复核</small></h4><p>队列不随日报日期切换；任务待跟进与失败诊断分别显示。</p>
@@ -2139,7 +2150,7 @@ function groupPendingDeliveries(deliveries) {
   return byTask;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2225,12 +2236,18 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const hasMatchesOutsideFilter = allMatchedCount > matchedCount;
   const resultNeedle = exactTask ? '' : query.trim().toLocaleLowerCase();
   const showAllTasks = () => { setFilter('all'); allTasksControl.current?.focus(); };
+  const deliveryReadKey = ({ handoffId, stepId, attempt }) => `delivery:${handoffId}:${stepId}:${attempt}`;
+  const reviewFeedbackOnRow = reviewReadFeedback && (
+    pendingDeliveryAcceptances.some((delivery) => deliveryReadKey(delivery) === reviewReadFeedback.key)
+    || pendingUserDecisions.some((request) => `review:${request.id}` === reviewReadFeedback.key)
+  );
   const emptyTaskTitle = exactTask
     ? taskNumber === null ? '任务编号格式无效' : unreadable ? '此任务记录暂时无法读取' : '此工作台找不到该任务编号'
     : hasMatchesOutsideFilter ? '当前筛选没有匹配的任务' : query.trim() ? '没有匹配的任务'
       : filter === 'followUp' ? '没有待跟进的执行任务' : '此状态暂无任务';
   return <section className="workspace-page todo-page wb-ui-surface">
     <PageHeading title="待办" actions={onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
+    {!reviewFeedbackOnRow && reviewReadFeedback?.content}
     <section className="daily-review-queues" hidden={decisionCount === 0} aria-label="需要你决定">
       {decisionCount === 0 ? null : <>
       <h3>需要你决定 <small>{decisionCount} 项</small></h3>
@@ -2241,11 +2258,13 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
           const card = handoff && cardById.get(handoff.cardId);
           const goal = handoff ? taskGoalPreview(handoff.goal) : '任务尚未读回';
           const context = reviewTaskContext(handoff, card);
+          const readKey = deliveryReadKey({ handoffId, stepId, attempt });
           return <article className="review-queue-row" key={`${handoffId}:${stepId}`}>
             <div><b>{goal}</b><small>{context}</small><small>{stepTitle} · 第 {attempt} 轮审核通过，等你确认</small></div>
             {handoff && card ? <button type="button" className="button" disabled={busy}
-              aria-label={`查看待终验任务：${goal} · ${context} · ${stepTitle} · 第 ${attempt} 轮`} onClick={(event) => onViewHandoff(handoff, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget })}>查看待终验任务</button>
+              aria-label={`查看待终验任务：${goal} · ${context} · ${stepTitle} · 第 ${attempt} 轮`} onClick={(event) => onViewHandoff(handoff, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget, todoReviewReadKey: readKey })}>查看待终验任务</button>
               : <small>关联任务或卡片不可用。</small>}
+            {reviewReadFeedback?.key === readKey && reviewReadFeedback.content}
           </article>;
         })}
       </section>}
@@ -2254,6 +2273,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         const card = handoff ? cardById.get(handoff.cardId) : null;
         const goal = handoff ? taskGoalPreview(handoff.goal) : null;
         const context = reviewTaskContext(handoff, card);
+        const readKey = `review:${request.id}`;
         return <article className="review-queue-row" key={request.id}>
           <div><b>{goal || '交付验收需要你决定'}</b>
             <small>{context}</small>
@@ -2262,8 +2282,9 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
               : request.resultSummary && <small>成果摘要：{request.resultSummary}</small>}
             <small>理由：{request.escalationReason || request.rationale || request.reason || '未提供'}</small>
           </div>
-          {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看任务并决定：${goal} · ${context}`} onClick={(event) => onViewHandoff(handoff, { openTaskSection: 'review', trigger: event.currentTarget })}>查看任务并决定</button>
+          {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看任务并决定：${goal} · ${context}`} onClick={(event) => onViewHandoff(handoff, { openTaskSection: 'review', trigger: event.currentTarget, todoReviewReadKey: readKey })}>查看任务并决定</button>
             : <small>关联任务或卡片不可用，当前无法打开并处理此决定。</small>}
+          {reviewReadFeedback?.key === readKey && reviewReadFeedback.content}
         </article>;
       })}</section>}
       {pendingGoalWorkflowDecisions.length > 0 && <section><h4>工作流决策</h4>{pendingGoalWorkflowDecisions.map((decision) => {

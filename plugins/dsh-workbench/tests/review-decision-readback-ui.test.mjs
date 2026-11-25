@@ -7,6 +7,99 @@ import { expect, it } from 'vitest';
 const css = ['workbench.css', 'interface.css'].map(file =>
   readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8')).join('\n');
 
+it('keeps failed review reads in their source rows and retries only the selected task', async () => {
+  const bundle = (await build({ stdin: { contents: `
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { Workbench } from './Workbench.jsx';
+    import { createFixtureAdapter } from '../preview/fixture.mjs';
+    const fixture = createFixtureAdapter();
+    const decisionTask = 'fixture-handoff-completed';
+    const deliveryTask = 'fixture-handoff-completed-user-review';
+    window.reads = [];
+    window.writes = 0;
+    fixture.getWorkspace().then(base => {
+      const full = { ...base,
+        handoffs: base.handoffs.filter(task => [decisionTask, deliveryTask].includes(task.id)),
+        reviewRequests: [{ id: 'review-fixture', handoffId: decisionTask, status: 'pending_user', risk: 'important' }],
+        pendingDeliveryAcceptances: [{ handoffId: deliveryTask, stepId: 'synthetic-delivery', stepTitle: '合成交付', attempt: 2 }],
+        todoOverviewCapability: true,
+      };
+      const overview = { ...full, handoffs: [], overviewHandoffs: full.handoffs.map(({ snapshot, requestId, ...task }) => task) };
+      const blockWrite = () => { ++window.writes; throw new Error('unexpected write'); };
+      createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
+        getWorkspaceOverview: async () => overview, getWorkspace: async () => full,
+        getHandoff: id => new Promise((resolve, reject) => window.reads.push({ id,
+          fail: () => reject(new Error('synthetic disconnect')),
+          complete: () => resolve(full.handoffs.find(task => task.id === id)),
+        })), decideReviewRequest: blockWrite, acceptWorkflowDelivery: blockWrite,
+      }} />);
+    });
+  `, resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx' }, bundle: true,
+    platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true, timeout: 7000,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 720, height: 650 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(4500);
+    await page.setContent('<!doctype html><html lang="zh"><div id="root"></div></html>');
+    await page.addStyleTag({ content: css });
+    await page.addScriptTag({ content: bundle });
+    const finish = async (index, operation) => {
+      await page.waitForFunction(index => window.reads.length > index, index);
+      await page.evaluate(([index, operation]) => window.reads[index][operation](), [index, operation]);
+    };
+    const notice = page.getByRole('region', { name: '任务详情读取', exact: true });
+    const close = notice.getByRole('button', { name: '关闭读取提示' });
+    const retry = notice.getByRole('button', { name: '重试读取任务' });
+    await page.getByRole('button', { name: /^待办/ }).press('Enter');
+    const priority = page.getByRole('region', { name: '需要你决定' });
+    const decision = priority.getByRole('button', { name: /^查看任务并决定：/ });
+    const delivery = priority.getByRole('button', { name: /^查看待终验任务：/ });
+    for (const [index, trigger] of [decision, delivery].entries()) {
+      await trigger.press('Enter');
+      const row = trigger.locator('..');
+      await row.getByRole('status').filter({ hasText: '正在读取任务详情' }).waitFor();
+      await finish(index, 'fail');
+      await row.getByRole('alert').filter({ hasText: '无法打开任务详情' }).waitFor();
+      expect(await notice.count()).toBe(1);
+      await close.press('Enter');
+      await trigger.and(page.locator(':focus')).waitFor();
+    }
+
+    await page.getByRole('button', { name: '总览', exact: true }).press('Enter');
+    await page.locator('.daily-report > summary').press('Enter');
+    const queueSummary = page.locator('.daily-report summary').filter({ hasText: /^验收队列 ·/u });
+    await queueSummary.press('Enter');
+    const review = page.getByRole('button', { name: /^查看复核记录：/ });
+    const row = review.locator('..');
+    await review.press('Enter');
+    await row.getByRole('button', { name: '停止等待读取' }).waitFor();
+    await finish(2, 'fail');
+    await row.getByRole('alert').filter({ hasText: '无法打开任务详情' }).waitFor();
+    expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await queueSummary.press('Enter');
+    await page.locator('.daily-report-body > .task-read-notice').waitFor();
+    await queueSummary.press('Enter');
+    await row.locator('.task-read-notice').waitFor();
+    await retry.press('Enter');
+    await finish(3, 'complete');
+    await page.locator('#task-diagnostic-review-fixture-handoff-completed:focus').waitFor();
+    await page.getByRole('button', { name: '返回 CEO 日报' }).press('Enter');
+    await review.and(page.locator(':focus')).waitFor();
+    expect(await notice.count()).toBe(0);
+    expect(await page.evaluate(() => window.reads.map(read => read.id))).toEqual([
+      'fixture-handoff-completed', 'fixture-handoff-completed-user-review',
+      'fixture-handoff-completed', 'fixture-handoff-completed',
+    ]);
+    expect(await page.evaluate(() => window.writes)).toBe(0);
+  } finally {
+    await browser.close();
+  }
+}, 20_000);
+
 it('opens the requested evidence from Todo and returns to its original control', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';

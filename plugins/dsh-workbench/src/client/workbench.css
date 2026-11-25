@@ -252,6 +252,7 @@
 .workbench .daily-report .review-queue-row { align-items: flex-start; flex-flow: row wrap; overflow-wrap: anywhere; }
 .workbench .daily-report .review-queue-row > div { flex: 1 1 14rem; }
 .workbench .daily-report .review-queue-row > .button { max-width: 100%; }
+.workbench .daily-review-queues .review-queue-row > .task-read-notice { box-sizing: border-box; flex: 0 0 100%; min-width: 0; overflow-wrap: anywhere; margin: 0; }
 @media (max-width: 560px) {
   .workbench .daily-report > summary { align-items: start; flex-direction: column; }
   .workbench .daily-report-events article { grid-template-columns: 1fr auto; }
