@@ -550,6 +550,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
               }
               if (acceptanceScenario === 'review-detail' && ids.includes(reviewTask.id) && !window.allowReviewReadback) throw new Error('fixture review detail unavailable');
               if (acceptanceScenario === 'dispatch-detail' && ids.includes(child.id) && !window.allowDispatchReadback) throw new Error('fixture dispatch detail unavailable');
+              if (acceptanceScenario === 'unbound-file' && ids.includes(child.id) && window.failWorkspaceTaskRead) throw new Error('fixture workspace task read failed');
               return { ...common, detailCardId: cardId, detailHandoffIds: ids, overviewHandoffs,
                 handoffs: (reworkScenario ? [...tasks, reworkTask] : tasks).filter(task => task.cardId === cardId && ids.includes(task.id)) };
             },
@@ -1115,6 +1116,15 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const workspaceLink = unboundDelivery.getByRole('button', { name: '查看执行任务的工作区：delivery.txt' });
     await unbound.keyboard.press('Tab');
     await expectFocusInView(workspaceLink);
+    await unbound.evaluate(() => { window.failWorkspaceTaskRead = true; });
+    await unbound.keyboard.press('Enter');
+    const readback = unbound.locator('.detail-panel').getByRole('region', { name: '任务详情读取', exact: true });
+    await readback.getByText('暂时无法读取关联任务。可以重试，当前详情会保留。', { exact: true }).waitFor();
+    expect(await unbound.getByRole('region', { name: '任务详情读取', exact: true }).count()).toBe(1);
+    await expectFocusInView(readback.getByRole('button', { name: '重试读取任务', exact: true }));
+    await readback.getByRole('button', { name: '关闭读取提示', exact: true }).press('Enter');
+    await expectFocusInView(workspaceLink);
+    await unbound.evaluate(() => { window.failWorkspaceTaskRead = false; });
     await unbound.keyboard.press('Enter');
     await unbound.getByRole('heading', { name: '合成交付文件', exact: true }).waitFor();
     const binding = unbound.locator('details.task-workspace-binding[open]');

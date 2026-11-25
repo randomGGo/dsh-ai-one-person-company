@@ -320,6 +320,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [manualPatrolFeedback, setManualPatrolFeedback] = useState(null);
   const taskOpenAttempt = useRef(null);
   const taskOpenNotice = useRef(null);
+  const taskSectionOrigins = useRef({});
   const [selectedId, setSelectedId] = useState(null);
   const [draft, setDraft] = useState(emptyCard);
   const [editingCard, setEditingCard] = useState(false);
@@ -792,9 +793,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!taskOpenFeedback || !notice) return;
     const active = document.activeElement;
     if (active === document.body || active === taskOpenFeedback.options.returnOrigin?.element || notice.contains(active)) {
-      notice.querySelector('button')?.focus();
+      const control = notice.querySelector('button');
+      if (detailRef.current?.contains(notice) && taskOpenFeedback.sourceTaskId) {
+        revealTaskControl(control, detailRef.current, 'start', notice);
+      } else control?.focus();
     }
   }, [taskOpenFeedback]);
+
+  useEffect(() => { taskSectionOrigins.current = {}; }, [selectedHandoffId]);
 
   // 按当前任务的执行状态只读刷新。旧 Host 仍走原工作区入口。
   // 预览模式不连 Host，因此不建轮询。
@@ -2183,7 +2189,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     const controller = new AbortController();
     taskOpenAttempt.current = controller;
-    const attempt = { summary, options };
+    const sourceTaskId = activeTab === 'todo' && detailRef.current?.contains(options.returnOrigin?.element) ? selectedHandoffId : null;
+    const attempt = { summary, options, sourceTaskId };
     setTaskOpenFeedback({ ...attempt, status: 'loading' });
     let result;
     let readError;
@@ -2221,8 +2228,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!found) {
       const reason = readError ?? '当前任务详情不可用。';
       const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', '任务归属与返工回执不一致。'].includes(reason);
-      setTaskOpenFeedback({ ...attempt, status: 'failed', reason: options.cardHistoryView && !knownReason
-        ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。' : reason });
+      const message = !knownReason && options.cardHistoryView ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
+        : !knownReason && sourceTaskId ? '暂时无法读取关联任务。可以重试，当前详情会保留。' : reason;
+      setTaskOpenFeedback({ ...attempt, status: 'failed', reason: message });
       return false;
     }
     setTaskOpenFeedback(null);
@@ -3434,6 +3442,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
     cardDetailHeadingRef.current?.focus({ preventScroll: true });
   };
+  const returnFromTaskSection = (section) => {
+    const control = taskSectionOrigins.current[section];
+    delete taskSectionOrigins.current[section];
+    if (!control?.isConnected || !control.getClientRects().length) { focusTaskOverview(); return; }
+    revealTaskControl(control, detailRef.current, 'nearest');
+  };
   const focusTaskSection = (section, taskId = selectedTask?.id) => {
     const taskRow = handoffRefs.current.get(taskId);
     if (taskRow) taskRow.open = true;
@@ -3504,6 +3518,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     : manualRefresh?.status === 'slow' ? '仍在从 DSH 读取，当前页面保留。'
     : manualRefresh ? '正在刷新工作台…' : refreshStatus?.text;
   const taskReadFromCardHistory = Boolean(taskOpenFeedback?.options.cardHistoryView);
+  const taskReadFromDetail = Boolean(taskOpenFeedback?.sourceTaskId && taskOpenFeedback.sourceTaskId === selectedHandoffId
+    && activeTab === 'todo' && showTaskDetail && showCardDetail && !needsFullWorkspace && !editingCard);
   const taskReadNotice = taskOpenFeedback && <section ref={taskOpenNotice} className="notice task-read-notice" aria-label="任务详情读取">
     <p role={taskOpenFeedback.status === 'loading' ? 'status' : 'alert'}>
       {taskOpenFeedback.status === 'loading' ? '正在读取任务详情' : '无法打开任务详情'} · {taskGoalPreview(taskOpenFeedback.summary.goal || `任务 ${taskOpenFeedback.summary.id}`)}
@@ -3560,7 +3576,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {!taskReadFromCardHistory && taskReadNotice}
+    {!taskReadFromCardHistory && !taskReadFromDetail && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -3820,12 +3836,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${selectedCard ? draft.title || '业务卡片' : '普通问题'}` : selectedCard ? `业务卡片详情${starterCardIds.has(selectedCard.id) ? ' · 预置卡片' : ''}` : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <div className="task-detail-navigation">
           {todoTaskHeading && returnLink && <button className="button" disabled={busy} type="button"
             aria-label={`返回上一个任务：${taskGoalPreview(returnLink.task.goal)}`}
-            onClick={() => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink })}>返回上一个任务</button>}
+            onClick={(event) => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink, trigger: event.currentTarget })}>返回上一个任务</button>}
           {todoTaskHeading && selectedTask && <TaskNumberControl key={selectedTask.id} id={selectedTask.id} />}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">
             {canReturnToCardHistory ? '返回卡片运行历史' : overviewTaskOrigin ? overviewTaskReturnLabel : todoTaskHeading ? '返回待办' : '关闭详情'}
           </button>
         </div>}</div>
+        {taskReadFromDetail && taskReadNotice}
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
           {selectedTaskStartUnconfirmed ? nativeStartCheck(selectedTask) : <>
             <p role="status"><b>{selectedTaskActivity?.label ?? selectedTaskStatus}</b>
@@ -3865,8 +3882,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </section>}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"
-            onClick={() => focusTaskSection('evidence')}>查看任务证据</button>}
-          {otherHistoryCount > 0 && <button className="button" type="button" onClick={() => revealTaskControl(taskHistoryHeadingRef.current, detailRef.current, 'start')}>
+            onClick={(event) => {
+              if (focusTaskSection('evidence')) taskSectionOrigins.current.evidence = event.currentTarget;
+            }}>查看任务证据</button>}
+          {otherHistoryCount > 0 && <button className="button" type="button" onClick={(event) => {
+            taskSectionOrigins.current.history = event.currentTarget;
+            revealTaskControl(taskHistoryHeadingRef.current, detailRef.current, 'start');
+          }}>
             查看{historyLabel}（{otherHistoryCount} 条）
           </button>}
         </nav>}
@@ -4033,7 +4055,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             return <React.Fragment key={item.id}>
             {showHistoryHeading && <div className="task-history-header">
               <h3 ref={taskHistoryHeadingRef} tabIndex={-1}>{historyLabel}</h3>
-              <button className="button" type="button" onClick={focusTaskOverview}>回到当前任务</button>
+              <button className="button" type="button" onClick={() => returnFromTaskSection('history')}>回到当前任务</button>
             </div>}
             <details className={`handoff-row${hasFirstActions ? ' current-task-record' : ' task-history-record'}`}
             onFocus={() => setFocusedHistoryId(item.id)}
@@ -4113,7 +4135,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 aria-labelledby={showEvidenceHeading ? `task-evidence-heading-${item.id}` : undefined}>
                 {showEvidenceHeading && <div className="task-evidence-heading">
                   <h3 id={`task-evidence-heading-${item.id}`} tabIndex={-1}>任务证据</h3>
-                  <button className="button" type="button" onClick={focusTaskOverview}>回到任务概况</button>
+                  <button className="button" type="button" onClick={() => returnFromTaskSection('evidence')}>回到任务概况</button>
                 </div>}
                 <TaskDeliverablesPanel key={`deliverables-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`}
                   handoff={item} reviewRequests={workspace.reviewRequests ?? []} includeReturnedMetrics={hasFirstActions}

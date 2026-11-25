@@ -655,8 +655,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
         const returnToTop = evidence.getByRole('button', { name: '回到任务概况', exact: true });
         expect(await returnToTop.evaluate(element => element === document.activeElement)).toBe(true);
         await returnToTop.press('Enter');
-        expect(await detail.getByRole('heading', { name: '卡片 A 主任务' })
-          .evaluate(element => element === document.activeElement)).toBe(true);
+        expect(await evidenceLink.evaluate(element => element === document.activeElement)).toBe(true);
       }
       for (const width of [1040, 390]) {
         await page.setViewportSize({ width, height: 1000 });
@@ -675,14 +674,14 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       await page.setViewportSize({ width: 1440, height: 1000 });
     }
     const historyHeading = history.getByRole('heading', { name: '同卡交办记录', exact: true });
-    await detail.getByRole('button', { name: '查看同卡交办记录（1 条）' }).press('Enter');
+    const historyShortcut = detail.getByRole('button', { name: '查看同卡交办记录（1 条）' });
+    await historyShortcut.press('Enter');
     await expect.poll(() => historyHeading.evaluate(element => document.activeElement === element)).toBe(true);
     await page.keyboard.press('Tab');
     const returnToCurrent = history.getByRole('button', { name: '回到当前任务' });
     expect(await returnToCurrent.evaluate(element => document.activeElement === element)).toBe(true);
     await returnToCurrent.press('Enter');
-    const currentHeading = detail.getByRole('heading', { name: '卡片 A 主任务' });
-    expect(await currentHeading.evaluate(element => document.activeElement === element)).toBe(true);
+    expect(await historyShortcut.evaluate(element => document.activeElement === element)).toBe(true);
     expect(await history.getByText('卡片 A 同卡历史…', { exact: true }).count()).toBe(1);
     expect(await history.getByText('卡片 B 关联任务', { exact: true }).count()).toBe(0);
     const rows = history.locator('.handoff-row');
@@ -795,9 +794,10 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await history.getByLabel('同项目任务').inputValue()).toBe('b-one');
     await page.evaluate(() => { window.failNextDetail = 'B'; });
     await conflict.getByRole('button', { name: '打开相关任务' }).click();
-    await page.getByText('合成详情请求失败', { exact: true }).waitFor();
+    const linkedReadback = detail.getByRole('region', { name: '任务详情读取' });
+    await linkedReadback.getByText('暂时无法读取关联任务。可以重试，当前详情会保留。', { exact: true }).waitFor();
     await history.getByText('冻结说明 a-one').waitFor();
-    await conflict.getByRole('button', { name: '打开相关任务' }).click();
+    await linkedReadback.getByRole('button', { name: '重试读取任务' }).press('Enter');
     await history.getByText('冻结说明 b-one').waitFor();
     expect(await history.getByText('卡片 A 同卡历史').count()).toBe(0);
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
