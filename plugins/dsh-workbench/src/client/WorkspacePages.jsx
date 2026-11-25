@@ -115,8 +115,9 @@ export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy
   const emptyHint = scopedCards.length ? '可调整关键词，或清除搜索查看当前范围的卡片。'
     : ownerId ? '清除负责人筛选后可以查看全部卡片。'
     : activeScope ? '切换为「全部卡片」可查看其他卡片。' : '可使用页面上方的“新建业务卡片”添加卡片。';
+  const cardContexts = useMemo(() => cardSelectionContexts(cards, { showProject: true }), [cards]);
   const grouped = matches.some((card) => card.groupName?.trim());
-  const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} />)}</div>;
+  const renderCards = (items) => <div className="business-card-grid">{items.map((card) => <BusinessCard key={card.id} card={card} cardContext={cardContexts.get(card.id)} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} />)}</div>;
   return <section className="graph-overview overview-card-list">
     {onBackToGraph && <div className="overview-card-origin">
       <button className="button" type="button" onClick={onBackToGraph}><span aria-hidden="true">←</span>返回关系画布</button>
@@ -204,6 +205,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
   }, [busy, recoveryAvailable]);
   const today = useLocalToday();
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
+  const cardContexts = useMemo(() => cardSelectionContexts(cards), [cards]);
   const projects = groupCardsByProject(cards, agents, handoffs, statusForTask);
   const progressByName = new Map(projectProgress.map((item) => [item.projectName, item]));
   const needle = query.trim().toLocaleLowerCase();
@@ -349,20 +351,37 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
         {Object.values(project.counts).every((count) => count === 0) && <small>暂无交办</small>}
       </div>
       {project.name !== null && <ProjectCycleView project={project} today={today} progress={progressByName.get(project.name)}
-        view={cycleViews[project.key]} onViewChange={changes => onCycleViewChange(project.key, changes)}
+        view={cycleViews[project.key]} cardContexts={cardContexts} onViewChange={changes => onCycleViewChange(project.key, changes)}
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
-      <div className="business-card-grid">{project.cards.map(({ card }) => <BusinessCard key={card.id} card={card} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} inProject />)}</div>
+      <div className="business-card-grid">{project.cards.map(({ card }) => <BusinessCard key={card.id} card={card} cardContext={cardContexts.get(card.id)} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} inProject />)}</div>
     </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
   </section>;
 }
 
 const PROJECT_CYCLE_PAGE_SIZE = 12;
 
-function ProjectCycleView({ project, today, progress, view, onViewChange, busy, executionStatus, formatDate, onViewHandoff }) {
+function ProjectCycleView({ project, today, progress, view, cardContexts, onViewChange, busy, executionStatus, formatDate, onViewHandoff }) {
   const cycleSummary = useRef(null);
+  const cycleList = useRef(null);
+  const nextFocusIndex = useRef(null);
   const { open = false, days = 7, limit = PROJECT_CYCLE_PAGE_SIZE } = view ?? {};
+  useEffect(() => {
+    if (nextFocusIndex.current === null) return;
+    cycleList.current?.children[nextFocusIndex.current]?.querySelector('button')?.focus();
+    nextFocusIndex.current = null;
+  }, [limit]);
   const cycle = open ? projectCycle(project.handoffs, progress, today, days) : null;
-  const titles = new Map(project.cards.map(({ card }) => [card.id, card.title]));
+  const titles = new Map(project.cards.map(({ card }) => [card.id, [card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')]));
+  const summaryCounts = new Map();
+  const rows = (cycle?.activities ?? []).map(({ handoff, recordedAt }) => {
+    const goal = taskGoalPreview(handoff.goal ?? '') || '未记录任务目标';
+    const card = titles.get(handoff.cardId) ?? handoff.snapshot?.card?.title ?? '业务卡片';
+    const time = formatDate?.(recordedAt) ?? recordedAt;
+    const summary = `${goal} · ${card} · ${time}`;
+    summaryCounts.set(summary, (summaryCounts.get(summary) ?? 0) + 1);
+    return { handoff, goal, card, time, recordedAt, summary };
+  });
+  const remaining = rows.length - limit;
   return <details className="overview-project-cycle" open={open} onToggle={(event) => {
     if (event.currentTarget.open !== open) onViewChange({ open: event.currentTarget.open });
   }}>
@@ -375,16 +394,22 @@ function ProjectCycleView({ project, today, progress, view, onViewChange, busy, 
       <p>{cycle.businessProgress
         ? <>业务进展 · {cycle.businessProgress.lastProgressDate}{cycle.businessProgress.lastProgressNote && ` · ${cycle.businessProgress.lastProgressNote}`}</>
         : '本周期无手工登记的业务进展。'}</p>
-      {cycle.activities.length === 0 ? <p className="empty">本周期无带时间的交办记录。</p> : <ul className="workspace-task-list">
-        {cycle.activities.slice(0, limit).map(({ handoff, recordedAt }) => <li key={handoff.id} className="workspace-task-row">
-          <div className="workspace-task-copy"><div className="workspace-task-title">
-            <b>{handoff.goal}</b>
-            <span className="workspace-task-status">{executionStatus(handoff.execution?.status, handoff)}</span>
-          </div><small>{titles.get(handoff.cardId) ?? handoff.snapshot?.card?.title ?? '业务卡片'} · 最近任务记录 {formatDate?.(recordedAt) ?? recordedAt}</small></div>
-          {onViewHandoff && <button className="button" type="button" disabled={busy} aria-label={`查看交办：${handoff.goal}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'project', overviewTaskFallback: cycleSummary.current })}>查看交办</button>}
-        </li>)}
+      {rows.length === 0 ? <p className="empty">本周期无带时间的交办记录。</p> : <ul className="workspace-task-list" ref={cycleList}>
+        {rows.slice(0, limit).map(({ handoff, goal, card, time, recordedAt, summary }) => {
+          const number = summaryCounts.get(summary) > 1 ? ` · 编号 ${handoff.id}` : '';
+          return <li key={handoff.id} className="workspace-task-row">
+            <div className="workspace-task-copy"><div className="workspace-task-title">
+              <b>{goal}</b>
+              <span className="workspace-task-status">{executionStatus(handoff.execution?.status, handoff)}</span>
+            </div><small>{card} · <time dateTime={recordedAt}>{time}</time>{number}</small></div>
+            {onViewHandoff && <button className="button" type="button" disabled={busy} aria-label={`查看交办：${summary}${number}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'project', overviewTaskFallback: cycleSummary.current })}>查看交办</button>}
+          </li>;
+        })}
       </ul>}
-      {cycle.activities.length > limit && <button className="button" type="button" onClick={() => onViewChange({ limit: limit + PROJECT_CYCLE_PAGE_SIZE })}>再显示 {PROJECT_CYCLE_PAGE_SIZE} 条（共 {cycle.activities.length} 条）</button>}
+      {remaining > 0 && <button className="button" type="button" disabled={busy} onClick={() => {
+        if (onViewHandoff) nextFocusIndex.current = limit;
+        onViewChange({ limit: limit + PROJECT_CYCLE_PAGE_SIZE });
+      }}>显示更多交办（剩余 {remaining} 条）</button>}
     </div>}
   </details>;
 }
@@ -2287,10 +2312,11 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   </section>;
 }
 
-function BusinessCard({ card, starter, agents, handoff, busy, onSelect, onViewHandoff, executionStatus, statusForTask = taskDisplayStatus, inProject = false }) {
+function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSelect, onViewHandoff, executionStatus, statusForTask = taskDisplayStatus, inProject = false }) {
   const contextId = useId();
   const agent = agents.find((item) => item.id === card.responsibleAgentId);
   const { label: ownerLabel } = describeCardAssignee(card, agent);
+  const location = cardContext || (!inProject && (card.projectName || '未归属项目'));
   const summary = card.description?.trim();
   const metric = overviewMetric(card);
   const result = completedResultForHandoff(handoff);
@@ -2308,7 +2334,7 @@ function BusinessCard({ card, starter, agents, handoff, busy, onSelect, onViewHa
     <button className="workspace-card-main" type="button" disabled={busy} aria-label={card.title} aria-describedby={context}
       onClick={(event) => onSelect(card, event.currentTarget)}>
       <span className="workspace-card-title">{card.title}</span>
-      <span id={`${contextId}-owner`} className="workspace-card-project">{starter && '预置卡片 · '}{!inProject && `${card.projectName || '未归属项目'} · `}{ownerLabel}</span>
+      <span id={`${contextId}-owner`} className="workspace-card-project">{starter && '预置卡片 · '}{location && `${location} · `}{ownerLabel}</span>
       {metric?.value != null && <span id={`${contextId}-metric`} className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
       {summary && <span className="workspace-card-summary">{summary}</span>}
       <span className="workspace-card-open-label" aria-hidden="true">→</span>
@@ -2319,7 +2345,7 @@ function BusinessCard({ card, starter, agents, handoff, busy, onSelect, onViewHa
         <span className="workspace-card-task-goal" title={goal || undefined}>{goal || '未记录任务目标'}</span>
       </div>
       {onViewHandoff && <button className="button workspace-card-task-action" type="button" disabled={busy}
-        aria-label={`查看交办：${goal || '未记录任务目标'} · ${card.title}`}
+        aria-label={`查看交办：${goal || '未记录任务目标'} · ${[card.title, location].filter(Boolean).join(' · ')}`}
         aria-describedby={`${contextId}-status`}
         onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'card' })}>查看交办</button>}
       {result?.summary && <span className="workspace-card-result" title={result.summary}>成果 · {result.summary}</span>}
