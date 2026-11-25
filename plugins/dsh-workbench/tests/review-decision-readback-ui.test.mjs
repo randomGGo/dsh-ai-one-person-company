@@ -75,7 +75,7 @@ it('opens the requested evidence from Todo and returns to its original control',
         && group.width === groups[0].width && (index === 0 || group.top >= groups[index - 1].bottom)), `viewport ${width}`).toBe(true);
     }
     for (const [label, selector, title] of [
-      ['查看任务并决定：核对本期播放量并回写指标', '#task-diagnostic-review-fixture-handoff-completed', '结果复核与用户决策'],
+      [/^查看任务并决定：核对本期播放量并回写指标 · .+ · 任务编号末尾 ompleted$/u, '#task-diagnostic-review-fixture-handoff-completed', '结果复核与用户决策'],
       ['查看复核要求：复核内容互动记录', '#task-diagnostic-review-fixture-handoff-completed-user-review', '结果复核与用户决策'],
       ['查看权限范围：合成权限核对', '#task-diagnostic-permissions-synthetic-pending-permission > summary', '权限范围记录（1）'],
       ['核对原会话：合成原会话核对', '#task-diagnostic-recovery-synthetic-interrupted > summary', '分层恢复范围'],
@@ -408,7 +408,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         await page.close();
         continue;
       }
-      await page.getByRole('button', { name: '查看任务并决定：复核内容互动记录', exact: true }).press('Enter');
+      await page.getByRole('button', { name: /^查看任务并决定：复核内容互动记录 · /u }).press('Enter');
       await progress.getByRole('button', { name: '查看验收请求', exact: true }).press('Enter');
       const reason = review.getByRole('textbox', { name: '决定理由', exact: true });
       await reason.fill('合成：对照记录通过');

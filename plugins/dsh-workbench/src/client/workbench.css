@@ -249,6 +249,9 @@
 .workbench .review-queue-row > div { display: grid; gap: 3px; min-width: 0; }
 .workbench .review-queue-row small { color: #91a7b4; font-size: 10px; line-height: 1.4; }
 .workbench .review-queue-row .button { flex: 0 0 auto; }
+.workbench .daily-report .review-queue-row { align-items: flex-start; flex-flow: row wrap; overflow-wrap: anywhere; }
+.workbench .daily-report .review-queue-row > div { flex: 1 1 14rem; }
+.workbench .daily-report .review-queue-row > .button { max-width: 100%; }
 @media (max-width: 560px) {
   .workbench .daily-report > summary { align-items: start; flex-direction: column; }
   .workbench .daily-report-events article { grid-template-columns: 1fr auto; }

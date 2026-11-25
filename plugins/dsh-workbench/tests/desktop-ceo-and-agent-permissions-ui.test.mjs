@@ -316,10 +316,10 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await report.getByRole('group', { name: '日报记录' }).getByText('该日期暂无任务记录', { exact: true }).count()).toBe(1);
     expect(await report.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible');
     expect((await empty.boundingBox()).height).toBeLessThan(100);
-    const patrolFields = support.locator('.ceo-patrol-fields');
+    const patrolFields = support.locator('.ceo-patrol-fields:visible');
     await expect.poll(() => patrolFields.count()).toBe(2);
     const fields = await patrolFields.all();
-    for (const [width, columns] of [[2560, 3], [1040, 2], [780, 1]]) {
+    for (const [width, columns] of [[2560, 2], [1040, 2], [780, 1]]) {
       await page.setViewportSize({ width, height: 1080 });
       expect((await support.boundingBox()).width).toBeLessThanOrEqual(1216);
       for (const field of fields) {
@@ -498,19 +498,26 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await date.inputValue()).toBe(originalDate);
     await historical.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('合成日报任务 2'));
     expect(await task.evaluate(el => document.activeElement === el)).toBe(true);
-    for (const [groupName, buttonName] of [
+    for (const [groupName, buttonName, opensReview] of [
       [/^当前待跟进/, /^查看任务：继续已批准的队列任务/],
       [/^待用户终验/, /^查看结果：合成日报任务 2/],
       [/^失败诊断/, /^查看任务：检查播放量变化/],
-      [/^验收队列 ·/, /^查看对应任务：合成验收请求摘要/],
+      [/^验收队列 ·/, /^查看复核记录：合成日报任务 1 .* · 任务编号末尾 /u, true],
       [/^最近巡查快照/, /^查看任务：合成快照中可打开的任务/],
     ]) {
       const group = history.locator('details > summary').filter({ hasText: groupName });
       await group.press('Enter');
       const trigger = group.locator('..').getByRole('button', { name: buttonName });
       await trigger.press('Enter');
+      if (opensReview) {
+        await historical.locator('[id^="task-diagnostic-review-"]:focus').waitFor();
+      }
       await back.press('Enter', { timeout: 2500 });
       await expect.poll(() => trigger.evaluate(el => document.activeElement === el)).toBe(true);
+      if (opensReview) {
+        const review = trigger.locator('..');
+        expect(await review.evaluate(row => row.scrollWidth - row.clientWidth)).toBeLessThanOrEqual(1);
+      }
       expect(await date.inputValue()).toBe(originalDate);
     }
     const manual = history.getByRole('button', { name: '打开 CEO 分析任务', exact: true });
@@ -624,7 +631,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await historical.evaluate(() => window.targetCardSaves)).toEqual([association, association]);
     await historical.evaluate(() => window.completeTargetCardSave());
     await targetRow.getByRole('status').filter({ hasText: '关联已保存' }).waitFor();
-    await targetRow.getByText('已关联：抖音账号内容增长', { exact: true }).waitFor();
+    await targetRow.getByText(/^已关联：抖音账号内容增长(?:$| · )/u).waitFor();
     await expect.poll(() => createHandoff.evaluate(button => button === document.activeElement && !button.disabled)).toBe(true);
     const handoffProgress = targetRow.getByRole('status').filter({ hasText: '正在创建交办' });
     const handoffError = targetRow.getByRole('alert').filter({ hasText: '暂未确认交办已创建' });

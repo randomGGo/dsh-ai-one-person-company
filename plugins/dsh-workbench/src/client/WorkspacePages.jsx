@@ -2079,6 +2079,12 @@ function IndependentReviewImport({ request, busy, preview, blocked = false, onSu
   </div>;
 }
 
+function reviewTaskContext(handoff, card) {
+  return [card?.title ?? handoff?.snapshot?.card?.title ?? '关联任务不可用',
+    card?.projectName || handoff?.snapshot?.card?.projectName,
+    handoff && `任务编号末尾 ${handoff.id.slice(-8)}`].filter(Boolean).join(' · ');
+}
+
 function ReviewQueues({ reviewRequests, handoffs, cards, busy, onViewHandoff }) {
   const pendingUser = reviewRequests.filter((item) => item.status === 'pending_user' && item.resultBinding !== 'stale');
   const pendingReview = reviewRequests.filter((item) => item.status === 'pending_review' && item.resultBinding !== 'stale');
@@ -2088,8 +2094,18 @@ function ReviewQueues({ reviewRequests, handoffs, cards, busy, onViewHandoff }) 
   const renderRows = (items) => items.map((request) => {
     const handoff = handoffById.get(request.handoffId);
     const card = cardById.get(handoff?.cardId);
-    const title = request.resultSummary || handoff?.goal || '验收请求';
-    return <article className="review-queue-row" key={request.id}><div><b>{title}</b><small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联任务不可用'} · {reviewRiskLabel(request.risk)} · {reviewStatusLabel(request.status)}</small><small>理由：{request.escalationReason || request.rationale || '未提供'} · 授权依据：{request.authorizationRef || '未提供'}{request.originalRisk && '（历史引用）'}</small></div>{handoff && card && <button className="button" disabled={busy} type="button" aria-label={`查看对应任务：${taskGoalPreview(title)} · ${card.title}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget })}>查看对应任务</button>}</article>;
+    const goal = taskGoalPreview(handoff?.goal || '验收请求');
+    const context = reviewTaskContext(handoff, card);
+    return <article className="review-queue-row" key={request.id}>
+      <div><b>{goal}</b><small>{context}</small>
+        <small>{reviewRiskLabel(request.risk)} · {reviewStatusLabel(request.status)}</small>
+        {request.resultSummary && <TaskResultPreview summary={request.resultSummary} />}
+        <small>理由：{request.escalationReason || request.rationale || '未提供'} · 授权依据：{request.authorizationRef || '未提供'}{request.originalRisk && '（历史引用）'}</small>
+      </div>
+      {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看复核记录：${goal} · ${context}`}
+        onClick={(event) => onViewHandoff(handoff, { openTaskSection: 'review', trigger: event.currentTarget })}>查看复核记录</button>
+        : <small>关联任务或卡片不可用。</small>}
+    </article>;
   });
   return <section className="daily-review-queues"><h4>验收队列 <small>{pendingUser.length} 条待用户决策 · {pendingReview.length} 条待独立复核</small></h4><p>队列不随日报日期切换；任务待跟进与失败诊断分别显示。</p>
     <section><h5>待用户决策</h5>{pendingUser.length ? renderRows(pendingUser) : <p className="empty">当前没有待用户决策的验收请求。</p>}</section>
@@ -2224,10 +2240,11 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
           const handoff = handoffById.get(handoffId);
           const card = handoff && cardById.get(handoff.cardId);
           const goal = handoff ? taskGoalPreview(handoff.goal) : '任务尚未读回';
+          const context = reviewTaskContext(handoff, card);
           return <article className="review-queue-row" key={`${handoffId}:${stepId}`}>
-            <div><b>{stepTitle}</b><small>{goal} · 第 {attempt} 轮审核通过，等你确认</small></div>
+            <div><b>{goal}</b><small>{context}</small><small>{stepTitle} · 第 {attempt} 轮审核通过，等你确认</small></div>
             {handoff && card ? <button type="button" className="button" disabled={busy}
-              aria-label={`查看待终验任务：${goal} · ${stepTitle}`} onClick={(event) => onViewHandoff(handoff, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget })}>查看待终验任务</button>
+              aria-label={`查看待终验任务：${goal} · ${context} · ${stepTitle} · 第 ${attempt} 轮`} onClick={(event) => onViewHandoff(handoff, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget })}>查看待终验任务</button>
               : <small>关联任务或卡片不可用。</small>}
           </article>;
         })}
@@ -2236,14 +2253,16 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         const handoff = handoffById.get(request.handoffId);
         const card = handoff ? cardById.get(handoff.cardId) : null;
         const goal = handoff ? taskGoalPreview(handoff.goal) : null;
+        const context = reviewTaskContext(handoff, card);
         return <article className="review-queue-row" key={request.id}>
           <div><b>{goal || '交付验收需要你决定'}</b>
-            <small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联任务不可用'} · 风险：{reviewRiskLabel(request.risk)} · 提交时间：{formatDate(request.escalatedAt ?? request.createdAt)}</small>
+            <small>{context}</small>
+            <small>风险：{reviewRiskLabel(request.risk)} · 提交时间：{formatDate(request.escalatedAt ?? request.createdAt)}</small>
             {handoff && card ? <TaskResultPreview summary={request.resultSummary} />
               : request.resultSummary && <small>成果摘要：{request.resultSummary}</small>}
             <small>理由：{request.escalationReason || request.rationale || request.reason || '未提供'}</small>
           </div>
-          {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看任务并决定：${goal}`} onClick={(event) => onViewHandoff(handoff, { openTaskSection: 'review', trigger: event.currentTarget })}>查看任务并决定</button>
+          {handoff && card ? <button className="button" disabled={busy} type="button" aria-label={`查看任务并决定：${goal} · ${context}`} onClick={(event) => onViewHandoff(handoff, { openTaskSection: 'review', trigger: event.currentTarget })}>查看任务并决定</button>
             : <small>关联任务或卡片不可用，当前无法打开并处理此决定。</small>}
         </article>;
       })}</section>}

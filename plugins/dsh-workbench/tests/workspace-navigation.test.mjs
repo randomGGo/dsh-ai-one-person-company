@@ -66,17 +66,33 @@ describe('workspace navigation data views', () => {
     const resultSummary = '已提交供验收的摘要。' + '合成正文'.repeat(50) + '待决定摘要末尾';
     const task = { id: 'awaiting-review', cardId: 'card', goal: '核对合成任务', execution: { status: 'completed' } };
     const request = { id: 'review', handoffId: task.id, status: 'pending_user', risk: 'ordinary', resultSummary };
-    const props = { handoffs: [task], cards: [{ id: 'card', title: '合成卡片' }], reviewRequests: [request],
+    const props = { handoffs: [task], cards: [{ id: 'card', title: '合成卡片', projectName: '合成项目' }], reviewRequests: [request],
       executionStatus: status => status, formatDate: () => '合成日期' };
     const markup = renderToStaticMarkup(React.createElement(TodoPage, props));
     expect(markup).toContain('<b>核对合成任务</b>');
     expect(markup).toContain('成果摘要：已提交供验收的摘要。');
     expect(markup).not.toContain('待决定摘要末尾');
-    expect(markup).toContain('aria-label="查看任务并决定：核对合成任务"');
+    expect(markup).toContain('aria-label="查看任务并决定：核对合成任务 · 合成卡片 · 合成项目 · 任务编号末尾 g-review"');
 
     const missingCard = renderToStaticMarkup(React.createElement(TodoPage, { ...props, cards: [] }));
     expect(missingCard).toContain('待决定摘要末尾');
     expect(missingCard).toContain('当前无法打开并处理此决定');
+  });
+
+  it('distinguishes same-goal final acceptance entries by task and round', () => {
+    const handoffs = ['first-00000001', 'second-00000002'].map(id => ({
+      id, cardId: 'card', goal: '核对同名交付', execution: { status: 'completed' },
+    }));
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs, cards: [{ id: 'card', title: '合成卡片', projectName: '合成项目' }],
+      pendingDeliveryAcceptances: handoffs.map((task, index) => ({
+        handoffId: task.id, stepId: 'delivery', stepTitle: '文件交付', attempt: index + 1,
+      })), executionStatus: status => status, formatDate: () => '合成日期',
+    }));
+    for (const index of [1, 2]) {
+      expect(markup).toContain(`aria-label="查看待终验任务：核对同名交付 · 合成卡片 · 合成项目 · 任务编号末尾 0000000${index} · 文件交付 · 第 ${index} 轮"`);
+      expect(markup).toContain(`文件交付 · 第 ${index} 轮审核通过，等你确认`);
+    }
   });
 
   it('keeps the local import workflow available behind a closed library disclosure', () => {
