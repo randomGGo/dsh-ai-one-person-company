@@ -173,7 +173,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
   function listActiveWorkflowSteps(handoffs) {
     const roots = new Map(handoffs.filter(canShowActiveWorkflowStep).map(handoff => [handoff.id, handoff]));
     if (!roots.size) return [];
-    const rows = store.db.prepare(`SELECT handoff_id,binding_json,workflow_json FROM workbench_goal_workflows
+    const rows = store.db.prepare(`SELECT handoff_id,binding_json,workflow_json,updated_at FROM workbench_goal_workflows
       WHERE handoff_id IN (SELECT value FROM json_each(?))
         AND CASE WHEN json_valid(workflow_json) THEN
           json_extract(workflow_json,'$.handoffId')=handoff_id
@@ -183,7 +183,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     const steps = [];
     for (const row of rows) {
       if (row.binding_json !== JSON.stringify(bindingForRoot(roots.get(row.handoff_id)))) continue;
-      const step = activeWorkflowStep(JSON.parse(row.workflow_json));
+      const step = activeWorkflowStep(JSON.parse(row.workflow_json), row.updated_at);
       if (step) steps.push(step);
     }
     return steps;

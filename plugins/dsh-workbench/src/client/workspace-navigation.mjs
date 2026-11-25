@@ -246,8 +246,10 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   const stepAction = canShowActiveWorkflowStep(handoff) && activeStep && workflowStepActions[activeStep.status];
   if (stepAction) {
     const [label, next, button] = stepAction;
-    return { ...describe([label, next], { reason: activeStep.title, waiting: activeStep.status !== 'dispatched',
-      nextAction: { ...taskAction(button, 'workflow'), stepId: activeStep.stepId } }), displayStatus: 'workflow_followup' };
+    const reason = activeStep.attempt ? `${activeStep.title} · 第 ${activeStep.attempt} 轮` : activeStep.title;
+    return { ...describe([label, next], { reason, waiting: activeStep.status !== 'dispatched',
+      nextAction: { ...taskAction(button, 'workflow'), stepId: activeStep.stepId } }), displayStatus: 'workflow_followup',
+      recentAt: activeStep.recordedAt ?? null };
   }
   if (!proposal && permission?.status === 'recorded_unverified' && !permission.grant && execution.status === 'pending' && !execution.queue) {
     return describe(['待核对执行权限', '查看已记录的范围，再决定是否批准', '你'], { nextAction: taskAction('查看权限范围', 'permissions') });

@@ -2458,7 +2458,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const summaries = (old.completedWorkflowDeliverySummaries ?? []).filter(item => item.handoffId !== workflow.handoffId);
       if (receipt) summaries.push(receipt);
       const activeSteps = (old.activeWorkflowSteps ?? []).filter(item => item.handoffId !== workflow.handoffId);
-      if (active) activeSteps.push(active);
+      if (active) {
+        const prior = old.activeWorkflowSteps?.find(item => item.handoffId === active.handoffId && item.stepId === active.stepId
+          && item.attempt === active.attempt && item.status === active.status);
+        const recordedAt = !active.recordedAt || Date.parse(prior?.recordedAt) > Date.parse(active.recordedAt)
+          ? prior?.recordedAt ?? active.recordedAt : active.recordedAt;
+        activeSteps.push({ ...active, recordedAt });
+      }
       return {
         ...old, pendingDeliveryAcceptances: [...current, ...old.pendingDeliveryAcceptances.filter(item => item.handoffId !== workflow.handoffId)],
         completedWorkflowDeliverySummaries: summaries, activeWorkflowSteps: activeSteps,
@@ -3834,7 +3840,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {ceoSavedTargetId && <button ref={ceoGoalReceiptButton} className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button>}
           </div>
         </details>}
-        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics}
+        <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []}
+          activeWorkflowByTask={activeWorkflowByTask} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} busy={busy}
+          onViewHandoff={viewOverviewHandoff} executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics}
           manualPatrolFeedback={manualPatrolFeedback} onRunManualPatrol={typeof adapter.runCeoManualPatrol === 'function' ? runCeoManualPatrol : undefined} onRefreshManualPatrol={refreshCeoManualPatrol}
           onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
         {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
@@ -4051,7 +4059,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={() => focusTaskSection('failure')}>查看故障记录</button>}
             {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
             {checkSession && <button className="button" type="button" onClick={() => focusTaskSection('session')}>核对会话与权限</button>}
-            {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>查看成果</button>}
+            {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
             {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
               onClick={() => focusTaskSection('review')}>{selectedTaskReviewAction}</button>}
             {selectedTaskWorkflowAvailable && <button className="button" type="button" onClick={() => {

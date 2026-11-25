@@ -20,17 +20,38 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
         const base = data.handoffs[0];
         const yesterday = new Date();
         yesterday.setDate(yesterday.getDate() - 1);
+        const workflowUpdated = new Date(yesterday);
+        workflowUpdated.setHours(14, 20, 0, 0);
+        const activeStep = { handoffId: 'daily-event-8', stepId: 'review-step', title: '第九条的交付步骤',
+          status: 'submitted', attempt: 2, recordedAt: workflowUpdated.toISOString() };
+        const result = { version: 1, source: 'owner', summary: '合成步骤交付结果' };
+        const pendingAcceptance = { handoffId: 'daily-event-9', stepId: 'acceptance-step', stepTitle: '第十条的终验步骤',
+          attempt: 2, reviewedAt: workflowUpdated.toISOString() };
+        const review = { decision: 'accept', reviewedAt: pendingAcceptance.reviewedAt };
         const handoffs = Array.from({ length: 26 }, (_, i) => {
           const createdAt = new Date(yesterday);
           createdAt.setHours(12, i, 0, 0);
           const goal = '合成日报事件 ' + (i + 1);
           return { ...base, id: 'daily-event-' + i, requestId: 'daily-request-' + i, goal,
             createdAt: createdAt.toISOString(), snapshot: { ...base.snapshot, goal },
-            execution: { status: i === 0 ? 'failed' : 'pending' } };
+            execution: i === 8 ? { status: 'completed', result: { version: 1, summary: '合成协调结果' } }
+              : { status: i === 0 ? 'failed' : 'pending' } };
         });
         createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
-          getWorkspace: async () => ({ ...data, handoffs }),
+          getWorkspace: async () => ({ ...data, handoffs, goalWorkflowCapability: true,
+            activeWorkflowSteps: [activeStep], pendingDeliveryAcceptances: [pendingAcceptance] }),
           getHandoff: async id => handoffs.find(task => task.id === id),
+          getGoalWorkflow: async id => {
+            if (id === activeStep.handoffId) return { handoffId: id, status: 'active',
+              steps: [{ id: activeStep.stepId, title: activeStep.title, status: activeStep.status, attempt: activeStep.attempt,
+                acceptance: '核对合成交付', result, attempts: [{ attempt: activeStep.attempt, result }] }] };
+            if (id === pendingAcceptance.handoffId) return { handoffId: id, status: 'complete',
+              steps: [{ id: pendingAcceptance.stepId, title: pendingAcceptance.stepTitle, status: 'accepted', attempt: pendingAcceptance.attempt,
+                acceptance: '核对合成交付', result, review,
+                attempts: [{ attempt: pendingAcceptance.attempt, result, review, resultDigest: 'a'.repeat(64) }] }] };
+            return null;
+          },
+          recordGoalWorkflowDeliveryAcceptance() { throw new Error('navigation fixture must stay read-only'); },
         }} />);
       });
     ` }, bundle: true, write: false, format: 'iife', platform: 'browser', target: 'esnext', loader: { '.css': 'empty' },
@@ -58,8 +79,8 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     expect(await events.first().innerText()).toContain('合成日报事件 26');
     const queueBeforeDate = await report.evaluate(element => Array.from(element.children).filter(child => child.matches('details, .daily-report-day'))
       .map(child => child.querySelector('summary')?.textContent ?? child.getAttribute('aria-label')));
-    expect(queueBeforeDate).toEqual(expect.arrayContaining(['当前待跟进 · 25 条', '失败诊断 · 1 条', '日报记录']));
-    expect(queueBeforeDate.indexOf('当前待跟进 · 25 条')).toBeLessThan(queueBeforeDate.indexOf('日报记录'));
+    expect(queueBeforeDate).toEqual(expect.arrayContaining(['当前待跟进 · 24 条', '待用户终验 · 1 项任务', '失败诊断 · 1 条', '日报记录']));
+    expect(queueBeforeDate.indexOf('当前待跟进 · 24 条')).toBeLessThan(queueBeforeDate.indexOf('日报记录'));
     expect(queueBeforeDate.indexOf('失败诊断 · 1 条')).toBeLessThan(queueBeforeDate.indexOf('日报记录'));
     expect(await report.getByText('已显示 20 / 26 条', { exact: true }).getAttribute('role')).toBe('status');
     await report.getByRole('button', { name: '显示更早记录（剩余 6 条）' }).press('Enter');
@@ -77,6 +98,24 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     await date.selectOption({ index: 0 });
     await date.selectOption({ index: 1 });
     expect(await events.count()).toBe(20);
+    await report.getByText('当前待跟进 · 24 条', { exact: true }).press('Enter');
+    const workflow = report.locator('article').filter({ hasText: /交付待复核/u });
+    await workflow.getByText('第九条的交付步骤 · 第 2 轮', { exact: true }).waitFor();
+    await workflow.getByText(/^工作流更新 · /u).waitFor();
+    expect(await workflow.getByText(/工作流更新.*14:20/u).count()).toBe(1);
+    await workflow.getByRole('button', { name: /^查看协调结果：合成日报事件 9/u }).waitFor();
+    const stepButton = workflow.getByRole('button', { name: /^查看待复核步骤：合成日报事件 9/u });
+    await stepButton.press('Enter');
+    await page.getByRole('heading', { name: /第九条的交付步骤/u }).and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回 CEO 日报', exact: true }).press('Enter');
+    await stepButton.and(page.locator(':focus')).waitFor();
+    expect(await date.inputValue()).toBe(selectedDate);
+    await report.getByText('待用户终验 · 1 项任务', { exact: true }).press('Enter');
+    const acceptanceButton = report.getByRole('button', { name: /^查看待终验任务：合成日报事件 10/u });
+    await acceptanceButton.press('Enter');
+    await page.getByText('确认接受本轮交付', { exact: true }).and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回 CEO 日报', exact: true }).press('Enter');
+    await acceptanceButton.and(page.locator(':focus')).waitFor();
   } finally { await browser.close(); }
 }, 12_000);
 
