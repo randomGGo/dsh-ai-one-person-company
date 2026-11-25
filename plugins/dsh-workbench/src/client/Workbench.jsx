@@ -345,6 +345,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const activeHandoffSave = handoffSave?.attempt.adapter === adapter ? handoffSave : null;
   const [handoffIntent, setHandoffIntent] = useState(null);
   const [ceoGoal, setCeoGoal] = useState('');
+  const [ceoGoalSaveFeedback, setCeoGoalSaveFeedback] = useState(null);
   const [ceoSavedTargetId, setCeoSavedTargetId] = useState(null);
   const ceoGoalSaveButton = useRef(null);
   const ceoGoalReceiptButton = useRef(null);
@@ -2075,11 +2076,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const saveCeoGoal = () => run(async () => {
     const text = ceoGoal.trim();
-    if (activeTab !== 'overview' || !text || text.length > 500 || hasOtherDraft || temporaryAssignmentDirty || goal.trim()) throw new Error('请填写不超过 500 字的目标，且先保存或放弃其他草稿');
+    if (activeTab !== 'overview' || !text || text.length > 500 || hasOtherDraft || temporaryAssignmentDirty || goal.trim()) {
+      setCeoGoalSaveFeedback({ error: '请填写不超过 500 字的目标，且先保存或放弃其他草稿。' });
+      return;
+    }
+    setCeoGoalSaveFeedback({ saving: true });
+    setCeoSavedTargetId(null);
     const { target } = await persistUnassignedTarget(text, ceoRequestId);
     focusCeoGoalReceipt.current = document.activeElement === ceoGoalSaveButton.current;
-    setCeoGoal(''); ceoRequestId.current = null; setCeoSavedTargetId(target.id);
-  });
+    setCeoGoal(''); ceoRequestId.current = null; setCeoSavedTargetId(target.id); setCeoGoalSaveFeedback(null);
+  }, undefined, (error) => setCeoGoalSaveFeedback({
+    error: `暂未确认目标已保存。输入已保留，可以重试保存。${error ? ` ${error}` : ''}`,
+  }));
 
   const saveUnassignedTargetCard = (target) => run(async () => {
     const draft = unassignedTargetCardDrafts[target.id];
@@ -3708,11 +3716,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="overview-intake-body">
           <form onSubmit={(event) => { event.preventDefault(); saveCeoGoal(); }}>
             <label htmlFor="ceo-goal-input">交办目标</label>
-            <textarea id="ceo-goal-input" aria-describedby={`${overviewSupportId}-goal-hint`} rows={2} value={ceoGoal} maxLength={500} disabled={busy} placeholder="直接写下你希望推进的目标" onChange={(event) => setCeoGoal(event.target.value)} />
+            <textarea id="ceo-goal-input" aria-describedby={`${overviewSupportId}-goal-hint`} rows={2} value={ceoGoal} maxLength={500} disabled={busy} placeholder="直接写下你希望推进的目标" onChange={(event) => {
+              setCeoGoal(event.target.value);
+              setCeoGoalSaveFeedback(null);
+              setCeoSavedTargetId(null);
+            }} />
             <button ref={ceoGoalSaveButton} className="button button-primary" type="submit" aria-disabled={busy || undefined}
               disabled={!ceoGoal.trim() || ceoGoal.trim().length > 500}>保存目标</button>
           </form>
           <p id={`${overviewSupportId}-goal-hint`}>保存后可在待办查看。</p>
+          {ceoGoalSaveFeedback?.saving && <p role="status">正在保存目标…</p>}
+          {ceoGoalSaveFeedback?.error && <div className="notice notice-error" role="alert">{ceoGoalSaveFeedback.error}</div>}
           {ceoSavedTargetId && <div role="status"><span>目标已记录。</span><button ref={ceoGoalReceiptButton} className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button></div>}
           </div>
         </details>}

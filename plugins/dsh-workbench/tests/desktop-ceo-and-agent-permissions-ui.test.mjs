@@ -74,9 +74,11 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
         saveUnassignedTarget: async (input) => {
           if (!window.allowCeoGoalSave) return recordWrite('target')();
           (window.ceoGoalSaves ??= []).push(input);
-          return new Promise(resolve => {
-            window.completeCeoGoalSave = () => resolve({ id: 'synthetic-ceo-target', goal: input.goal,
-              cardId: null, status: 'pending_attribution' });
+          return new Promise((resolve, reject) => {
+            window.completeCeoGoalSave = ({ receiptLost = false } = {}) => {
+              if (receiptLost) reject(Error('合成保存回执未收到'));
+              else resolve({ id: 'synthetic-ceo-target', goal: input.goal, cardId: null, status: 'pending_attribution' });
+            };
           });
         },
         updateAgent: recordWrite('agent'),
@@ -398,16 +400,33 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await historical.evaluate(() => { window.allowCeoGoalSave = true; });
     await historicalSupport.locator('.ceo-goal-intake > summary').press('Enter');
     const goal = '合成 CEO 目标定位';
-    await historicalSupport.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
+    const goalInput = historicalSupport.getByRole('textbox', { name: '交办目标', exact: true });
+    await goalInput.fill(goal);
     const saveGoal = historicalSupport.getByRole('button', { name: '保存目标', exact: true });
+    const saveProgress = historicalSupport.getByRole('status').filter({ hasText: '正在保存目标' });
+    const saveFailure = historicalSupport.getByRole('alert').filter({ hasText: '暂未确认目标已保存' });
+    const receipt = historicalSupport.getByRole('button', { name: '在待办中查看', exact: true });
     await saveGoal.press('Enter');
-    await historical.waitForFunction(() => window.ceoGoalSaves?.length === 1);
+    await saveProgress.waitFor();
     expect(await saveGoal.getAttribute('aria-disabled')).toBe('true');
     expect(await saveGoal.evaluate(button => button === document.activeElement)).toBe(true);
     await historical.keyboard.press('Enter');
     expect(await historical.evaluate(() => window.ceoGoalSaves.length)).toBe(1);
+    await historical.evaluate(() => window.completeCeoGoalSave({ receiptLost: true }));
+    await saveFailure.waitFor();
+    expect(await saveFailure.textContent()).toContain('合成保存回执未收到');
+    expect(await goalInput.inputValue()).toBe(goal);
+    expect(await receipt.count()).toBe(0);
+    expect(await saveGoal.evaluate(button => button === document.activeElement)).toBe(true);
+    await historical.keyboard.press('Enter');
+    await saveProgress.waitFor();
+    expect(await saveFailure.count()).toBe(0);
+    expect(await historical.evaluate(() => window.ceoGoalSaves)).toEqual([
+      expect.objectContaining({ goal, requestId: expect.any(String) }),
+      expect.objectContaining({ goal, requestId: expect.any(String) }),
+    ]);
+    expect(await historical.evaluate(() => window.ceoGoalSaves[0].requestId === window.ceoGoalSaves[1].requestId)).toBe(true);
     await historical.evaluate(() => window.completeCeoGoalSave());
-    const receipt = historicalSupport.getByRole('button', { name: '在待办中查看', exact: true });
     await expect.poll(() => receipt.evaluate(button => button === document.activeElement)).toBe(true);
     await historical.keyboard.press('Enter');
     const targets = historical.getByRole('region', { name: '目标归属记录' });
