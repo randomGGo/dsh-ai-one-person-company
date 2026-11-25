@@ -496,7 +496,23 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
   }, [selectedReportDate, reportDate]);
   const events = useMemo(() => reportExpanded ? dailyReportEvents(handoffs, reportDate).reverse() : [], [reportExpanded, handoffs, reportDate]);
   const eventLimit = reportPage?.date === reportDate ? reportPage.limit : DAILY_REPORT_BATCH_SIZE;
-  const visibleEvents = events.slice(0, eventLimit);
+  const cardsById = useMemo(() => new Map(cards.map(card => [card.id, card])), [cards]);
+  const cardContexts = useMemo(() => cardSelectionContexts(cards), [cards]);
+  const { eventRows, eventLabelCounts } = useMemo(() => {
+    const eventLabelCounts = new Map();
+    const eventRows = events.map(({ handoff, kind, time }) => {
+      const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
+      const timestamp = formatDate(time);
+      const goal = taskGoalPreview(handoff.goal?.trim() || '未记录任务目标');
+      const cardTitle = handoff.snapshot?.card?.title ?? cardsById.get(handoff.cardId)?.title ?? '卡片已不存在';
+      const card = [cardTitle, cardContexts.get(handoff.cardId)].filter(Boolean).join(' · ');
+      const actionLabel = `${goal} · ${card} · ${label} · ${timestamp}`;
+      eventLabelCounts.set(actionLabel, (eventLabelCounts.get(actionLabel) ?? 0) + 1);
+      return { handoff, kind, label, timestamp, goal, card, actionLabel };
+    });
+    return { eventRows, eventLabelCounts };
+  }, [events, formatDate, cardsById, cardContexts]);
+  const visibleEvents = eventRows.slice(0, eventLimit);
   const remainingEvents = events.length - visibleEvents.length;
   useLayoutEffect(() => {
     if (nextEventIndex.current === null) return;
@@ -603,17 +619,14 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
           </select></label>
           <p className="daily-report-source">按本地日期汇总，最近的事件在前。</p>
           {reportExpanded && (events.length ? <>
-            <div className="daily-report-events" ref={reportEvents}>{visibleEvents.map(({ handoff, kind, time }) => {
+            <div className="daily-report-events" ref={reportEvents}>{visibleEvents.map(({ handoff, kind, label, timestamp, goal, card, actionLabel }) => {
               const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
-              const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
-              const timestamp = formatDate(time);
-              const goal = taskGoalPreview(handoff.goal?.trim() || '未记录任务目标');
-              const card = handoff.snapshot?.card?.title ?? cards.find((item) => item.id === handoff.cardId)?.title ?? '卡片已不存在';
+              const number = eventLabelCounts.get(actionLabel) > 1 ? ` · 编号 ${handoff.id}` : '';
               return <article key={`${handoff.id}-${kind}`}>
                 <span>{label} · {timestamp}</span>
-                <div><b>{goal}</b><small>{card} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>
+                <div><b>{goal}</b><small>{card} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}{number}</small>
                   <TaskResultPreview summary={result?.summary} /></div>
-                <button className="button" disabled={busy} type="button" aria-label={`查看任务：${goal} · ${label} · ${timestamp}`}
+                <button className="button" disabled={busy} type="button" aria-label={`查看任务：${actionLabel}${number}`}
                   onClick={(event) => openReportTask(handoff, { trigger: event.currentTarget })}>查看任务</button>
               </article>;
             })}</div>

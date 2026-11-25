@@ -145,6 +145,8 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const [maxOccurrences, setMaxOccurrences] = useState('');
   const [working, setWorking] = useState(false);
   const [actionFeedback, setActionFeedback] = useState(null);
+  const grantProjectControl = useRef(null);
+  const recordsHeading = useRef(null);
   const grantFeedbackControl = useRef(null);
   const focusGrantReceipt = useRef(false);
   const grantHintId = useId();
@@ -311,10 +313,16 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   if (!ready) return null;
   return <><section className="ceo-controlled-patrol wb-ui-surface" aria-label="CEO 受控巡查">
     <header><div><h3>CEO 受控巡查</h3><p>默认关闭。授权、计划和任务运行分别确认；本面板不会自动启动巡查。</p></div>
-      <button type="button" className="button" aria-disabled={reading || working || undefined} onClick={() => {
-        if (reading || working) return;
-        void refresh().catch(() => {});
-      }}>刷新巡查记录</button>
+      <div className="button-row ceo-patrol-header-actions">
+        <button type="button" className="text-link" onClick={() => {
+          recordsHeading.current?.focus();
+          recordsHeading.current?.scrollIntoView({ block: 'nearest' });
+        }}>查看授权与任务记录</button>
+        <button type="button" className="button" aria-disabled={reading || working || undefined} onClick={() => {
+          if (reading || working) return;
+          void refresh().catch(() => {});
+        }}>刷新巡查记录</button>
+      </div>
     </header>
     {reading && <p role="status">正在读取巡查记录…{snapshot && '下方保留上次读取的记录。'}</p>}
     {currentRead?.status === 'failed' && <div className="notice notice-error">
@@ -322,10 +330,11 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       {!currentRead.timedOut && currentRead.detail && <details><summary>查看读取错误</summary><p>{currentRead.detail}</p></details>}
     </div>}
 
+    <div className="ceo-patrol-setup">
     <section className="ceo-patrol-card" aria-label="签发受控巡查授权">
       <h4>签发受控巡查授权</h4>
       <div className="ceo-patrol-fields">
-        <label>项目<select value={projectName} disabled={working} onChange={(event) => {
+        <label>项目<select ref={grantProjectControl} value={projectName} disabled={working} onChange={(event) => {
           invalidate(setProjectName, event.target.value); setCardId('');
         }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
         <label>项目任务卡<select value={cardId} disabled={!projectName || working} onChange={(event) => invalidate(setCardId, event.target.value)}>
@@ -387,6 +396,8 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       </div>
       {scheduleGrant && <PatrolGrantSelection grant={scheduleGrant} cardTitle={grantCardTitle(scheduleGrant)} />}
       {scheduleHint && <p id={scheduleHintId} className="ceo-patrol-form-hint" role={readReady ? 'status' : undefined}>{scheduleHint}</p>}
+      {readReady && scheduleProject && !scheduleGrants.length && <button type="button" className="text-link" disabled={working}
+        onClick={() => grantProjectControl.current?.focus()}>前往授权表单</button>}
       <button type="button" className="button button-primary" disabled={!readReady || working || Boolean(scheduleHint)} aria-describedby={scheduleHint ? scheduleHintId : undefined}
         onClick={() => void createSchedule()}>创建并启用受控计划</button>
       {showActionFeedback('schedule')}
@@ -404,6 +415,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       {snapshot && <PatrolCheckHistory checks={scheduleBinding.recentIntakeReceipts} title="DSH 计划收件记录"
         empty={readReady ? '当前收件会话暂无可核对的回执。' : '上次读取时暂无回执。'} occurrences={state.occurrences} tasksById={tasksById} onViewHandoff={onViewHandoff} />}
     </section>
+    </div>
 
     {lifecycleReady && <section className="ceo-patrol-card">
       <h4>插件生命周期巡查</h4>
@@ -417,6 +429,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       <details className="ceo-lifecycle-settings">
         <summary>生命周期设置</summary>
         <p>默认关闭。启用后插件运行期间按间隔检查；下次插件启动时也检查一次。业务状态变化会尝试创建受控分析任务，可能消耗所选授权的巡查和模型额度，范围仍限于该授权。不创建 DSH Schedule。关闭插件时记录停止状态，不新启动任务。</p>
+        <div className="ceo-patrol-fields">
         <label>生命周期项目<select value={lifecycleProject} disabled={!lifecycleProjectNames.length || working} onChange={(event) => {
           lifecycleDraft.current = true;
           setLifecycleProjectOverride(event.target.value); setLifecycleGrantId('');
@@ -426,13 +439,14 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
         <option value="">选择此项目已签发且有效的授权</option>{lifecycleGrants
           .map((grant) => <option key={grant.grantId} value={grant.grantId}>{grantOptionLabel(grant)}</option>)}
         </select></label>
-        {lifecycleGrant && <PatrolGrantSelection grant={lifecycleGrant} cardTitle={grantCardTitle(lifecycleGrant)} />}
-        {readReady && lifecycleGrantId && !lifecycleGrant && <p role="status">原选生命周期授权已不可用，请重新选择。</p>}
-        {lifecycleEnabled && !lifecycleGrantId && <p role="status">启用前请选择此项目的有效授权。</p>}
         <label>运行间隔<select value={lifecycleIntervalMinutes} disabled={working}
         onChange={(event) => { lifecycleDraft.current = true; setLifecycleIntervalMinutes(Number(event.target.value)); }}>
         <option value={60}>60 分钟（默认）</option><option value={30}>30 分钟</option>
         </select></label>
+        </div>
+        {lifecycleGrant && <PatrolGrantSelection grant={lifecycleGrant} cardTitle={grantCardTitle(lifecycleGrant)} />}
+        {readReady && lifecycleGrantId && !lifecycleGrant && <p role="status">原选生命周期授权已不可用，请重新选择。</p>}
+        {lifecycleEnabled && !lifecycleGrantId && <p role="status">启用前请选择此项目的有效授权。</p>}
         <label className="ceo-patrol-check"><input type="checkbox" checked={lifecycleEnabled} disabled={working}
         onChange={(event) => { lifecycleDraft.current = true; setLifecycleEnabled(event.target.checked); }} />启用插件启动与运行间隔巡查</label>
         <button type="button" className="button button-primary" disabled={!snapshot || working || (lifecycleEnabled && (!readReady || !lifecycleGrant))}
@@ -444,7 +458,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
 
     <section className="ceo-patrol-card" aria-label="授权与任务记录">
       <div className="ceo-patrol-records-heading">
-        <h4>授权与任务记录</h4>
+        <h4 ref={recordsHeading} tabIndex={-1}>授权与任务记录</h4>
         <label>记录项目<select value={recordProjectOverride} disabled={!recordProjectNames.length}
           onChange={(event) => setRecordProjectOverride(event.target.value)}>
           <option value="">{projectName ? `跟随授权表单 · ${projectName}` : '选择项目'}</option>
