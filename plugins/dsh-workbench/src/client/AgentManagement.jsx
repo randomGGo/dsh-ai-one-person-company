@@ -794,7 +794,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
         }}>保存</button>
       <button ref={cancelControl} className="button" type="button" disabled={workbenchBusy} aria-expanded={confirmDiscard} onClick={requestDiscard}>取消</button>
     </div>
-    {modelDraftStatus && <p className="note" id={modelDraftHintId}>{modelDraftStatus === 'saving'
+    {modelDraftStatus && <p className="note agent-model-draft-note" id={modelDraftHintId}>{modelDraftStatus === 'saving'
       ? '正在等待模型保存结果，完成后可继续保存成员资料。'
       : '请先在下方模型设置中保存或放弃模型更改，再保存成员资料。'}</p>}
     {editSaveStatus && <div className="notice agent-edit-save-feedback">

@@ -111,6 +111,7 @@ it('protects both model drafts when saving or leaving the Agent editor', () =>
     const nav = page.getByRole('navigation', { name: '工作台主导航' });
     const todo = nav.getByRole('button', { name: /^待办/ });
     const trigger = form.getByRole('button', { name: /^此 Agent 使用：/ });
+    const project = form.getByRole('combobox', { name: '项目', exact: true });
     const localModel = form.getByRole('combobox', { name: '模型', exact: true });
     const cancel = form.getByRole('button', { name: '取消', exact: true });
     const chooseDshModel = async () => {
@@ -119,6 +120,10 @@ it('protects both model drafts when saving or leaving the Agent editor', () =>
     };
     await chooseDshModel();
     await expect.poll(() => submit.isDisabled()).toBe(true);
+    const nameBox = await name.boundingBox();
+    const projectBox = await project.boundingBox();
+    expect(projectBox.y).toBeCloseTo(nameBox.y);
+    expect(projectBox.x).toBeGreaterThan(nameBox.x);
     await todo.press('Enter');
     const navigationNotice = page.getByRole('status').filter({ hasText: '先在模型设置中保存或放弃模型更改' });
     await navigationNotice.waitFor();

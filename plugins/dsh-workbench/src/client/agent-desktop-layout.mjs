@@ -218,7 +218,7 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   background: var(--agent-desk-bg);
   border-block-end-color: var(--agent-desk-line);
 }
-.workbench .agent-management-form > :is(.agent-discard-draft, .agent-edit-save-feedback) {
+.workbench .agent-management-form > :is(.agent-discard-draft, .agent-edit-save-feedback, .agent-model-draft-note) {
   grid-column: 1 / -1;
   margin: 0;
 }
