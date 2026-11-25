@@ -44,6 +44,7 @@ async function harness(savedSelection = null, { longNames = false, firstRead = '
       listDshAgentModels: async () => {
         const index = ++window.catalogReads;
         if (window.readMode === 'reject') throw new Error('dsh-model-catalog-unavailable');
+        if (window.readMode === 'unavailable') return { available: false, default: null, groups: [], error: 'DSH 模型目录暂不可用。' };
         if (window.readMode === 'hang') await new Promise(resolve => pending.set(index, resolve));
         return catalog;
       },
@@ -307,6 +308,43 @@ describe('Agent DSH model search', () => {
       expect(await page.evaluate(() => window.saves)).toHaveLength(1);
     } finally { await page.close(); }
   }, 10000);
+
+  it('keeps model names and the draft when the Host reports an unavailable catalog', async () => {
+    const page = await harness({ provider: 'a', model: 'deepseek-flash' });
+    try {
+      const trigger = page.getByRole('button', { name: /^此 Agent 使用：/ });
+      const save = page.getByRole('button', { name: '保存模型偏好', exact: true });
+      const refresh = page.getByRole('button', { name: '刷新 DSH 模型列表', exact: true });
+      await trigger.press('Enter');
+      await page.getByRole('group', { name: '供应方乙', exact: true }).getByRole('option').click();
+      await page.evaluate(() => { window.readMode = 'unavailable'; });
+      await refresh.press('Enter');
+      const alert = page.getByRole('alert').filter({ hasText: 'DSH 模型目录暂不可用' });
+      await alert.waitFor();
+      expect(await alert.textContent()).toContain('上次读取');
+      expect(await trigger.textContent()).toContain('供应方乙 · DeepSeek Flash');
+      expect(await page.getByText('DSH 模型列表已刷新。', { exact: true }).count()).toBe(0);
+      expect(await page.getByText(/已保存的模型已不在/).count()).toBe(0);
+      expect(await save.isDisabled()).toBe(true);
+      await refresh.and(page.locator(':focus')).waitFor();
+
+      await page.evaluate(() => { window.readMode = 'ok'; window.selections.synthetic = { provider: 'a', model: 'other' }; });
+      await refresh.press('Enter');
+      const reload = page.getByRole('button', { name: '重新载入已保存选择', exact: true });
+      await reload.waitFor();
+      await page.evaluate(() => { window.readMode = 'unavailable'; });
+      await reload.press('Enter');
+      await alert.waitFor();
+      expect(await trigger.textContent()).toContain('供应方乙 · DeepSeek Flash');
+      await reload.and(page.locator(':focus')).waitFor();
+
+      await page.evaluate(() => { window.readMode = 'ok'; });
+      await reload.press('Enter');
+      await page.getByRole('button', { name: '此 Agent 使用：供应方甲 · 其他模型', exact: true }).and(page.locator(':focus')).waitFor();
+      expect(await alert.count()).toBe(0);
+      expect(await page.evaluate(() => window.saves)).toEqual([]);
+    } finally { await page.close(); }
+  }, 15000);
 
   it('keeps an unavailable saved selection visible while filtering and allows returning to DSH default', async () => {
     const page = await harness({ provider: 'removed', model: 'gone' });

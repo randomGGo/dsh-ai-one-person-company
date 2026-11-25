@@ -18,7 +18,7 @@
 .workbench .notice { margin: 0 0 14px; padding: 10px 12px; border: 1px solid; border-radius: 7px; font-size: 12px; }
 .workbench .notice-error { border-color: #a76060; color: #ffd7d7; background: #422527; }
 .workbench .notice-success { border-color: #477d70; color: #c6f2dc; background: #1a332c; }
-.workbench :is(.workbench-feedback, .workspace-refresh-feedback, .workspace-scoped-read-feedback, .task-save-feedback):empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.workbench :is(.workbench-feedback, .workspace-refresh-feedback, .workspace-scoped-read-feedback, .task-save-feedback, .agent-model-read-status):empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .workbench .task-save-feedback:empty { margin: 0; padding: 0; border: 0; }
 .workbench .workbench-grid { display: grid; flex: 1 1 auto; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; align-items: stretch; min-height: 360px; }
 .workbench .editor { border: 1px solid #273744; border-radius: 11px; background: #151f28; }

@@ -49,15 +49,17 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
       );
       if (readController.current !== controller) return;
       const selection = assigned?.selection ?? null;
-      setCatalog(available);
+      setCatalog((current) => available.available || !current ? available : {
+        ...available, default: current.default, groups: current.groups, retained: current.available || current.retained,
+      });
       if (action === 'refresh') {
         if (pairKey(selection) !== pairKey(expectedSelection)) {
           setSelectionConflict(true);
           setNotice('此 Agent 的已保存选择已在其他位置更新。草稿已保留，重新载入后才能继续保存。');
-        } else {
+        } else if (available.available) {
           setNotice('DSH 模型列表已刷新。');
         }
-      } else {
+      } else if (action !== 'reload' || available.available) {
         setSavedSelection(selection);
         setDraftKey(pairKey(selection));
         setSelectionConflict(false);
@@ -107,7 +109,7 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
   const tabbableOptionKey = focusedOptionKey ?? (matchingKeys.has(draftKey) ? draftKey : (firstResultKey ?? ''));
   const draftModel = models.find(({ key }) => key === draftKey);
   const draftLabel = draftModel ? pairLabel(draftModel.group, draftModel.model)
-    : draftKey ? `${JSON.parse(draftKey).join('/')}（当前不可用）` : '跟随 DSH 默认';
+    : draftKey ? `${JSON.parse(draftKey).join('/')}（${catalog?.available ? '当前不可用' : '暂未核对'}）` : '跟随 DSH 默认';
 
   useEffect(() => {
     const popup = pickerRef.current;
@@ -196,15 +198,15 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
   };
 
   if (!agentId) return null;
-  const staleSelection = savedSelection && !selectedAvailable;
+  const staleSelection = catalog?.available && savedSelection && !selectedAvailable;
   const dirty = draftKey !== pairKey(savedSelection);
   return <section className="agent-local-text-model" aria-label={`${agentName} 的 DSH 模型设置`}>
     <h4>DSH 大模型</h4>
     <p className="note">更改仅用于后续任务；已有会话沿用原配置。</p>
     {!catalog ? (readAction !== 'open' && <button type="button" className="button" aria-disabled={readBlocked}
       onClick={(event) => runRead('retry', event)}>重试读取模型设置</button>) : <>
-      <p>DSH 默认：<span title={catalog?.default ? `${catalog.default.provider}/${catalog.default.model}` : undefined}>{catalog?.available ? defaultLabel : '暂不可核对（目录不可用）'}</span> · 当前保存：{savedSelection ? <>指定 <span title={`${savedSelection.provider}/${savedSelection.model}`}>{models.find(({ key }) => key === pairKey(savedSelection)) ? pairLabel(models.find(({ key }) => key === pairKey(savedSelection)).group, models.find(({ key }) => key === pairKey(savedSelection)).model) : `${savedSelection.provider}/${savedSelection.model}`}</span></> : '跟随默认'}</p>
-      {!catalog?.available && <p role="alert">{catalog?.error || 'DSH 模型目录暂不可用。'}</p>}
+      <p>DSH 默认：<span title={catalog?.default ? `${catalog.default.provider}/${catalog.default.model}` : undefined}>{catalog.available ? defaultLabel : catalog.retained ? `${defaultLabel}（上次读取）` : '暂不可核对'}</span> · 当前保存：{savedSelection ? <>指定 <span title={`${savedSelection.provider}/${savedSelection.model}`}>{models.find(({ key }) => key === pairKey(savedSelection)) ? pairLabel(models.find(({ key }) => key === pairKey(savedSelection)).group, models.find(({ key }) => key === pairKey(savedSelection)).model) : `${savedSelection.provider}/${savedSelection.model}`}</span></> : '跟随默认'}</p>
+      {!catalog.available && <p role="alert">{catalog.error || 'DSH 模型目录暂不可用。'}{catalog.retained && ' 上次读取的列表仍可查看，刷新成功后才能保存指定模型。'}</p>}
       {catalog?.available && models.length === 0 && <p>DSH 当前没有可选模型。</p>}
       <div className="agent-model-selection"><span>此 Agent 使用</span>
         <button ref={triggerRef} className="button agent-model-trigger" type="button" disabled={readBlocked}
@@ -248,6 +250,6 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
         onClick={(event) => runRead('refresh', event)}>刷新 DSH 模型列表</button></div>
     </>}
     {readIssue && <p className="notice notice-error" role="alert">{readIssue}</p>}
-    {(readAction || notice) && <p role="status">{readAction ? `正在${readLabels[readAction]}…` : notice}</p>}
+    <p className="agent-model-read-status" role="status">{readAction ? `正在${readLabels[readAction]}…` : notice}</p>
   </section>;
 }
