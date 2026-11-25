@@ -24,6 +24,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
   const [filterCardId, setFilterCardId] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [offset, setOffset] = useState(0);
+  const [pagingUsed, setPagingUsed] = useState(false);
   const [reload, setReload] = useState(0);
   const [list, setList] = useState({ loading: true, items: [], hasMore: false, error: '' });
   const [selected, setSelected] = useState(null);
@@ -35,6 +36,8 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
   const detailTitle = useRef(null);
   const locked = busy || saving;
   const availableCards = cards.filter((card) => !card.deletedAt);
+  const canGoBack = !locked && !list.loading && offset > 0;
+  const canGoForward = !locked && !list.loading && list.hasMore;
 
   useEffect(() => {
     let current = true;
@@ -49,6 +52,12 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
   }, [adapter, filterCardId, filterStatus, offset, reload]);
 
   useEffect(() => { detailTitle.current?.focus(); }, [selected?.id]);
+
+  function changePage(nextOffset) {
+    setPagingUsed(true);
+    setList((old) => ({ ...old, loading: true, error: '' }));
+    setOffset(nextOffset);
+  }
 
   async function refreshSelectedSuggestion(id) {
     const latest = await readWithDeadline(() => adapter.listReferenceSuggestions({ id }));
@@ -79,7 +88,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
       });
       setSelected(suggestion);
       setFeedbackNeedsRefresh(false);
-      setFilterCardId(suggestion.cardId); setFilterStatus(''); setOffset(0);
+      setFilterCardId(suggestion.cardId); setFilterStatus(''); setOffset(0); setPagingUsed(false);
       setReload((value) => value + 1);
       setNotice(duplicate ? '已打开该卡片下的原建议。原证据和反馈保留。' : '参考建议已保存，等待评估。');
       if (!duplicate) form.reset();
@@ -143,12 +152,12 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
       {!availableCards.length && <p className="note">创建业务卡片后可登记建议。</p>}
     </details>
     <div className="button-row">
-      <label>业务卡片筛选<select value={filterCardId} disabled={locked} onChange={(event) => { setFilterCardId(event.target.value); setOffset(0); }}>
+      <label>业务卡片筛选<select value={filterCardId} disabled={locked} onChange={(event) => { setFilterCardId(event.target.value); setOffset(0); setPagingUsed(false); }}>
         <option value="">全部卡片</option>
         {filterCardId && !availableCards.some((card) => card.id === filterCardId) && <option value={filterCardId}>原业务卡片</option>}
         {availableCards.map((card) => <option key={card.id} value={card.id}>{card.projectName ? `${card.projectName} · ` : ''}{card.title}</option>)}
       </select></label>
-      <label>建议状态筛选<select value={filterStatus} disabled={locked} onChange={(event) => { setFilterStatus(event.target.value); setOffset(0); }}>
+      <label>建议状态筛选<select value={filterStatus} disabled={locked} onChange={(event) => { setFilterStatus(event.target.value); setOffset(0); setPagingUsed(false); }}>
         <option value="">全部状态</option>{Object.entries(STATUSES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
       <button className="button" type="button" aria-disabled={locked || list.loading || undefined}
@@ -161,9 +170,12 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
             onClick={() => { setSelected(suggestion); setFeedbackNeedsRefresh(false); setError(''); setNotice(''); }}>{suggestion.title}</button>
           <p>{STATUSES[suggestion.status]} · {cardLabel(suggestion)} · {formatDate(suggestion.updatedAt)}</p>
         </li>)}</ul> : <p className="empty">当前筛选没有参考建议。</p>)}
-    {(offset > 0 || list.hasMore) && <div className="button-row">
-      <button className="button" type="button" disabled={locked || list.loading || offset === 0} onClick={() => setOffset((value) => value - PAGE_SIZE)}>上一页</button>
-      <button className="button" type="button" disabled={locked || list.loading || !list.hasMore} onClick={() => setOffset((value) => value + PAGE_SIZE)}>下一页</button>
+    {(pagingUsed || offset > 0 || list.hasMore) && <div className="button-row" role="group" aria-label="参考建议翻页">
+      <button className="button" type="button" aria-disabled={!canGoBack || undefined}
+        onClick={() => { if (canGoBack) changePage(offset - PAGE_SIZE); }}>上一页</button>
+      <span role="status">{!list.loading && !list.error && `第 ${Math.floor(offset / PAGE_SIZE) + 1} 页`}</span>
+      <button className="button" type="button" aria-disabled={!canGoForward || undefined}
+        onClick={() => { if (canGoForward) changePage(offset + PAGE_SIZE); }}>下一页</button>
     </div>}
     {selected && <section className="team-workflow-details" aria-label="参考建议详情">
       <h4 ref={detailTitle} tabIndex={-1}>{selected.title}</h4>
@@ -178,7 +190,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
       <p><b>证据与限制</b> · {selected.evidence}</p>
       <p><b>预计验证成本</b> · {selected.verificationCost}</p>
       {selected.latestFeedback && <p><b>最近反馈</b> · {selected.latestFeedback}</p>}
-      {selected.cardAvailable && <form key={selected.id} onSubmit={saveFeedback}>
+      {selected.cardAvailable && <form key={`feedback-form-${selected.id}`} onSubmit={saveFeedback}>
         <fieldset disabled={locked}>
           <legend>登记采纳反馈</legend>
           <label>处理决定<select key={selected.revision} name="status" defaultValue={selected.status}>
@@ -188,7 +200,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
           <button className="button" type="submit" disabled={feedbackNeedsRefresh}>保存反馈</button>
         </fieldset>
       </form>}
-      {selected.revision > 0 && <ReferenceFeedbackHistory key={selected.id} adapter={adapter} id={selected.id}
+      {selected.revision > 0 && <ReferenceFeedbackHistory key={`feedback-history-${selected.id}`} adapter={adapter} id={selected.id}
         revision={selected.revision} formatDate={formatDate} />}
     </section>}
     {notice && <p role="status">{notice}</p>}
@@ -210,34 +222,52 @@ function ReferenceFeedbackPages({ adapter, id, revision, formatDate }) {
   const [page, setPage] = useState({ items: [], nextBeforeRevision: null });
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
-  const readSequence = useRef(0);
+  const [actionUsed, setActionUsed] = useState(false);
+  const activeRead = useRef(null);
   const firstBeforeRevision = revision + 1;
+  const finished = !busy && !error && page.nextBeforeRevision === null;
 
   const load = useCallback(async (beforeRevision, append = false) => {
-    const request = ++readSequence.current;
+    if (activeRead.current) return;
+    const controller = new AbortController();
+    activeRead.current = controller;
     setBusy(true); setError('');
     if (!append) setPage({ items: [], nextBeforeRevision: null });
     try {
-      const next = await adapter.listReferenceSuggestionFeedback({ id, beforeRevision });
-      if (request === readSequence.current) {
+      const next = await readWithDeadline(() => adapter.listReferenceSuggestionFeedback({ id, beforeRevision }), controller);
+      if (activeRead.current === controller) {
         setPage((old) => ({ ...next, items: append ? [...old.items, ...next.items] : next.items }));
       }
-    } catch (reason) { if (request === readSequence.current) setError(errorLabel(reason)); }
-    finally { if (request === readSequence.current) setBusy(false); }
+    } catch (reason) {
+      if (activeRead.current === controller) setError(readErrorLabel(reason, '反馈历史'));
+    } finally {
+      if (activeRead.current === controller) {
+        activeRead.current = null;
+        setBusy(false);
+      }
+    }
   }, [adapter, id]);
   useEffect(() => {
     void load(firstBeforeRevision);
-    return () => { readSequence.current += 1; };
+    return () => {
+      const controller = activeRead.current;
+      activeRead.current = null;
+      controller?.abort();
+    };
   }, [firstBeforeRevision, load]);
 
   return <>
     <p>显示至第 {revision} 版。刷新建议可读取更新的反馈。</p>
     <ol>{page.items.map((entry) => <li key={entry.revision}>{formatDate(entry.recordedAt)} · {STATUSES[entry.status]} · {entry.note}</li>)}</ol>
-    {(error || page.nextBeforeRevision) && <button className="button" type="button" disabled={busy}
-      onClick={() => load(page.nextBeforeRevision ?? firstBeforeRevision, page.nextBeforeRevision !== null)}>
-      {error ? '重试读取反馈' : '查看更多反馈'}
+    {(actionUsed || error || page.nextBeforeRevision !== null) && <button className="button" type="button"
+      aria-disabled={busy || finished || undefined} tabIndex={finished ? -1 : undefined} onClick={() => {
+        if (busy || finished) return;
+        setActionUsed(true);
+        void load(page.nextBeforeRevision ?? firstBeforeRevision, page.nextBeforeRevision !== null);
+      }}>
+      {error ? '重试读取反馈' : finished ? '已显示全部反馈' : '查看更多反馈'}
     </button>}
-    {busy && <p role="status">正在读取反馈…</p>}
+    <div role="status">{busy && <p>正在读取反馈…</p>}</div>
     {error && <p role="alert">{error}</p>}
   </>;
 }
