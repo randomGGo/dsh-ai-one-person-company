@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { readWithDeadline } from './workspace-read.mjs';
 
 const pairKey = (value) => value ? JSON.stringify([value.provider, value.model]) : '';
@@ -17,7 +17,7 @@ const readLabels = {
   reload: '重新载入已保存选择',
 };
 
-export function AgentDshModel({ adapter, agentId, agentName, busy }) {
+export function AgentDshModel({ adapter, agentId, agentName, busy, onDraftStatusChange }) {
   const [catalog, setCatalog] = useState(null);
   const [savedSelection, setSavedSelection] = useState(null);
   const [draftKey, setDraftKey] = useState('');
@@ -35,6 +35,10 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
   const [notice, setNotice] = useState('');
   const [readIssue, setReadIssue] = useState('');
   const [selectionConflict, setSelectionConflict] = useState(false);
+  const dirty = draftKey !== pairKey(savedSelection);
+  const draftStatus = saving ? 'saving' : dirty ? 'dirty' : null;
+  useLayoutEffect(() => { onDraftStatusChange?.('dsh', draftStatus); }, [onDraftStatusChange, draftStatus]);
+  useLayoutEffect(() => () => { onDraftStatusChange?.('dsh', null); }, [onDraftStatusChange]);
 
   const readSettings = useCallback(async (action, expectedSelection) => {
     if (!agentId || readController.current) return;
@@ -122,7 +126,11 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
       maxHeight: `${Math.min(420, Math.max(below, trigger.top - 12))}px`, top: '0px' });
     const close = () => setPickerOpen(false);
     const toggled = (event) => { if (event.newState === 'closed' && !popup.matches(':popover-open')) close(); };
-    const scrolled = (event) => { if (!popup.contains(event.target)) close(); };
+    const scrolled = (event) => {
+      if (popup.contains(event.target)) return;
+      const anchor = triggerRef.current.getBoundingClientRect();
+      if (anchor.top !== trigger.top || anchor.left !== trigger.left) close();
+    };
     popup.addEventListener('toggle', toggled);
     popup.showPopover();
     const height = popup.getBoundingClientRect().height;
@@ -199,7 +207,6 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
 
   if (!agentId) return null;
   const staleSelection = catalog?.available && savedSelection && !selectedAvailable;
-  const dirty = draftKey !== pairKey(savedSelection);
   return <section className="agent-local-text-model" aria-label={`${agentName} 的 DSH 模型设置`}>
     <h4>DSH 大模型</h4>
     <p className="note">更改仅用于后续任务；已有会话沿用原配置。</p>
@@ -247,9 +254,13 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
       {selectionConflict && <button className="button" type="button" aria-disabled={readBlocked}
         onClick={(event) => runRead('reload', event)}>重新载入已保存选择</button>}
       <button className="button" type="button" aria-disabled={readBlocked}
-        onClick={(event) => runRead('refresh', event)}>刷新 DSH 模型列表</button></div>
+        onClick={(event) => runRead('refresh', event)}>刷新 DSH 模型列表</button>
+      {dirty && <button className="button" type="button" disabled={readBlocked} onClick={() => {
+        setDraftKey(pairKey(savedSelection));
+        triggerRef.current?.focus();
+      }}>放弃模型更改</button>}</div>
     </>}
     {readIssue && <p className="notice notice-error" role="alert">{readIssue}</p>}
-    <p className="agent-model-read-status" role="status">{readAction ? `正在${readLabels[readAction]}…` : notice}</p>
+    <p className="agent-model-read-status" role="status">{readAction ? `正在${readLabels[readAction]}…` : saving ? '正在保存模型偏好…' : notice}</p>
   </section>;
 }

@@ -15,6 +15,15 @@ const source = [
   "const adapter = createFixtureAdapter();",
   "const read = adapter.getWorkspace;",
   "const save = adapter.updateAgent;",
+  "if (window.testModelDraft) {",
+  "  adapter.persistentPreview = true;",
+  "  adapter.listDshAgentModels = async () => ({ available: true, default: null, groups: [{ id: 'test', name: '合成供应方', models: [{ id: 'model', name: '合成 DSH 模型' }] }] });",
+  "  adapter.getDshAgentModel = async () => ({ selection: null });",
+  "  window.modelWrites = [];",
+  "  adapter.setDshAgentModel = input => new Promise(resolve => { window.modelWrites.push(input); window.finishModelSave = () => resolve({ selection: input.selection }); });",
+  "  adapter.listLocalTextModels = async () => ({ providerId: 'synthetic', defaultModelId: null, modelIds: ['synthetic-local'] });",
+  "  adapter.getAgentLocalTextModel = async () => ({ modelId: null });",
+  "}",
   "let revision = 'a'.repeat(64);",
   "let grants = [{ path: 'fixture-docs', archiveBindingId: 'fixture-binding', operations: ['read'] }];",
   "window.saveOtherWindow = (path) => { revision = 'b'.repeat(64); grants = path ? [{ ...grants[0], path }] : []; };",
@@ -25,6 +34,7 @@ const source = [
   "adapter.getArchiveLocation = async () => window.testPermissionDraft",
   "  ? new Promise(resolve => window.permissionLocationReads.push(resolve)) : null;",
   "adapter.getWorkspace = async () => {",
+  "  if (window.testModelDraft) return { ...await read(), dshAgentModelsCapability: true, localTextExecutionCapability: true };",
   "  if (window.agentRead === 'offline') throw new Error('fixture read unavailable');",
   "  if (window.testPermissionDraft) {",
   "    const result = await read();",
@@ -47,6 +57,7 @@ const source = [
   "  return read();",
   "};",
   "adapter.updateAgent = async input => {",
+  "  if (window.testModelDraft) { window.editWrites.push(input.id); return save(input); }",
   "  if (window.testPermissionDraft) {",
   "    window.editWrites.push(input);",
   "    savedPermissionGrants = normalizeAgentProfile(input).archiveGrants;",
@@ -83,6 +94,7 @@ async function withAgentEditor(options, test) {
     await page.addStyleTag({ content: styles });
     if (options.conflict) await page.evaluate(() => { window.testConflict = true; });
     if (options.permissionDraft) await page.evaluate(() => { window.testPermissionDraft = true; });
+    if (options.modelDraft) await page.evaluate(() => { window.testModelDraft = true; });
     await page.addScriptTag({ content: bundle });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).press('Enter');
     const edit = page.getByRole('button', { name: '编辑成员：资料整理员' });
@@ -93,6 +105,57 @@ async function withAgentEditor(options, test) {
     await test({ page, form, name, submit });
   } finally { await browser.close(); }
 }
+
+it('protects both model drafts when saving or leaving the Agent editor', () =>
+  withAgentEditor({ modelDraft: true }, async ({ page, form, name, submit }) => {
+    const nav = page.getByRole('navigation', { name: '工作台主导航' });
+    const todo = nav.getByRole('button', { name: /^待办/ });
+    const trigger = form.getByRole('button', { name: /^此 Agent 使用：/ });
+    const localModel = form.getByRole('combobox', { name: '模型', exact: true });
+    const cancel = form.getByRole('button', { name: '取消', exact: true });
+    const chooseDshModel = async () => {
+      await trigger.press('Enter');
+      await page.getByRole('option', { name: '合成 DSH 模型', exact: true }).click();
+    };
+    await chooseDshModel();
+    await expect.poll(() => submit.isDisabled()).toBe(true);
+    await todo.press('Enter');
+    const navigationNotice = page.getByRole('status').filter({ hasText: '先在模型设置中保存或放弃模型更改' });
+    await navigationNotice.waitFor();
+    await cancel.press('Enter');
+    const confirmation = form.getByRole('group', { name: '放弃成员草稿' });
+    await confirmation.getByRole('button', { name: '继续编辑', exact: true }).press('Enter');
+    expect(await trigger.textContent()).toContain('合成 DSH 模型');
+    await name.fill('资料整理员 模型草稿测试');
+    await localModel.selectOption('synthetic-local');
+    await form.getByRole('button', { name: '放弃模型更改', exact: true }).press('Enter');
+    await trigger.and(page.locator(':focus')).waitFor();
+    expect(await submit.isDisabled()).toBe(true);
+    await form.getByRole('button', { name: '放弃本机模型更改', exact: true }).press('Enter');
+    await localModel.and(page.locator(':focus')).waitFor();
+    await navigationNotice.waitFor({ state: 'hidden' });
+    expect(await submit.isEnabled()).toBe(true);
+    expect(await name.inputValue()).toBe('资料整理员 模型草稿测试');
+    expect(await page.evaluate(() => window.editWrites)).toEqual([]);
+
+    await chooseDshModel();
+    await form.getByRole('button', { name: '保存模型偏好', exact: true }).press('Enter');
+    await form.getByRole('status').filter({ hasText: '正在保存模型偏好' }).waitFor();
+    expect(await submit.isDisabled()).toBe(true);
+    await cancel.press('Enter');
+    await confirmation.getByText(/已提交的保存仍可能完成/).waitFor();
+    await confirmation.getByRole('button', { name: '继续编辑', exact: true }).press('Enter');
+    await page.evaluate(() => window.finishModelSave());
+    await form.getByRole('status').filter({ hasText: 'DSH 模型偏好已保存' }).waitFor();
+    expect(await submit.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.modelWrites)).toEqual([
+      { agentId: 'fixture-agent-2', expectedSelection: null, selection: { provider: 'test', model: 'model' } },
+    ]);
+    await submit.press('Enter');
+    await form.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: '编辑成员：资料整理员 模型草稿测试' }).waitFor();
+    expect(await page.evaluate(() => window.editWrites)).toEqual(['fixture-agent-2']);
+  }), 20_000);
 
 it('recovers the Agent archive lookup and validates incomplete permission rows before saving', () =>
   withAgentEditor({ permissionDraft: true, clock: true }, async ({ page, form, name, submit }) => {

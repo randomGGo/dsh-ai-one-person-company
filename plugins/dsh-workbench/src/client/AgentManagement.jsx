@@ -94,7 +94,7 @@ function AgentCanvasReturn({ context, busy }) {
   </div>;
 }
 
-export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
+export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, modelDraftStatus, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [rosterQuery, setRosterQuery] = useState('');
@@ -339,12 +339,12 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     {!draft && canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
     {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
       {canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
-      <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{agentManagementDraftDirty(draft, agents) && <span className="agent-management-dirty">未保存</span>}</div>
+      <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{(modelDraftStatus || agentManagementDraftDirty(draft, agents)) && <span className="agent-management-dirty">未保存</span>}</div>
       {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
       {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
         导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
       </small>}
-      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
+      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus} busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
       {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} />}
       {draft.id && renderExistingAgentSettings?.(draft)}
     </section>}
@@ -644,13 +644,13 @@ function archiveGrantDraftIssue(grant, agentName) {
   return grant.operations?.length ? null : { field: 'operations', message: '请至少选择一项操作，或移除此目录。' };
 }
 
-function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
+function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStatus, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
   const busy = workbenchBusy || Boolean(editSaveStatus);
   const saveNeedsCheck = Boolean(editSaveStatus && editSaveStatus !== 'saving');
   const editConflict = editSaveStatus?.includes('conflict');
   const choosingConflictFields = editSaveStatus === 'resolve-conflict';
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const saveBlocked = busy || confirmDiscard || !draft.name.trim();
+  const saveBlocked = busy || confirmDiscard || Boolean(modelDraftStatus) || !draft.name.trim();
   const continueEditing = useRef(null);
   const saveControl = useRef(null);
   const checkSaveControl = useRef(null);
@@ -673,6 +673,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
   const savedSkills = savedAgent?.skillIds ?? [];
   const grants = draft.archiveGrants ?? [];
   const grantHintId = useId();
+  const modelDraftHintId = useId();
   const grantIssues = grants.map((grant) => archiveGrantDraftIssue(grant, draft.name));
   const incompleteGrant = grantIssues.findIndex(Boolean);
   const matchingReadGrants = grants.filter((grant, index) => !grantIssues[index]
@@ -684,7 +685,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
     JSON.stringify(grants) !== JSON.stringify(savedAgent?.archiveGrants ?? []) ? '权限草稿未保存' : null,
     incompleteGrant !== -1 ? '有未完成项' : null,
   ].filter(Boolean).join(' · ');
-  const draftDirty = agentManagementDraftDirty(draft, agents);
+  const draftDirty = Boolean(modelDraftStatus) || agentManagementDraftDirty(draft, agents);
   const position = organizationCatalog?.positions?.find((item) => item.id === draft.positionId);
   const manager = agents.find((item) => item.id === draft.managerId);
   const organizationSummary = [
@@ -778,6 +779,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
     <div className="agent-management-actions agent-desktop-draft-actions">
       <button ref={saveControl} className="button button-primary" type="button"
         disabled={!workbenchBusy && saveBlocked} aria-disabled={workbenchBusy || undefined}
+        aria-describedby={modelDraftStatus ? modelDraftHintId : undefined}
         onClick={() => {
           if (saveBlocked) return;
           if (incompleteGrant !== -1) {
@@ -792,6 +794,9 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
         }}>保存</button>
       <button ref={cancelControl} className="button" type="button" disabled={workbenchBusy} aria-expanded={confirmDiscard} onClick={requestDiscard}>取消</button>
     </div>
+    {modelDraftStatus && <p className="note" id={modelDraftHintId}>{modelDraftStatus === 'saving'
+      ? '正在等待模型保存结果，完成后可继续保存成员资料。'
+      : '请先在下方模型设置中保存或放弃模型更改，再保存成员资料。'}</p>}
     {editSaveStatus && <div className="notice agent-edit-save-feedback">
       <p role="status">{{ saving: '正在等待 Agent 保存回执…', checking: '正在读取该 Agent 的当前配置…',
         unconfirmed: '保存结果待核对。已保留本次草稿。', different: '当前配置与提交内容仍有差异。已保留草稿，可继续核对。',
@@ -809,7 +814,9 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
       </div>}
     </div>}
     {confirmDiscard && <div className="notice agent-discard-draft" role="group" aria-label="放弃成员草稿">
-      <p>{saveNeedsCheck && !editConflict ? '保存结果仍待确认。放弃会清除本地草稿，服务端请求仍可能完成。' : '这次修改尚未保存。放弃后将清除本次编辑内容。'}</p>
+      <p>{modelDraftStatus === 'saving' ? '模型保存仍在等待回执。放弃会关闭编辑页，已提交的保存仍可能完成。'
+        : saveNeedsCheck && !editConflict ? '保存结果仍待确认。放弃会清除本地草稿，服务端请求仍可能完成。'
+          : '这次修改尚未保存。放弃后将清除本次编辑内容。'}</p>
       <div className="agent-management-actions">
         <button ref={continueEditing} className="button" type="button" onClick={returnToDraft}>继续编辑</button>
         <button className="button button-danger" type="button" onClick={onCancel}>放弃未保存修改</button>

@@ -53,6 +53,10 @@ const HANDOFF_HISTORY_BATCH_SIZE = 50;
 const WORKSPACE_READ_SLOW_MS = 5000;
 const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
 const CARD_DETAIL_READ_TIMEOUT_MS = 15_000;
+const AGENT_MODEL_NAVIGATION_MESSAGE = {
+  saving: '正在等待模型保存结果，完成后可切换视图。',
+  dirty: '请先在模型设置中保存或放弃模型更改，再切换视图。',
+};
 const SESSION_READBACK_COPY = {
   confirmed: { action: '重读任务状态', message: '已确认追读，任务详情暂未读回。' },
   unconfirmed: { action: '核对任务状态', message: '追读回执未确认。请先核对任务状态。' },
@@ -336,6 +340,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [editingAgentId, setEditingAgentId] = useState(null);
   const [editingAgentDraft, setEditingAgentDraft] = useState({ name: '', description: '' });
   const [agentManagementDraft, setAgentManagementDraft] = useState(null);
+  const [agentModelDrafts, setAgentModelDrafts] = useState({ dsh: null, local: null });
+  const updateAgentModelDraft = useCallback((source, status) => {
+    setAgentModelDrafts((previous) => previous[source] === status ? previous : { ...previous, [source]: status });
+  }, []);
   const agentEditBaseline = useRef(null);
   const [agentEditSave, setAgentEditSave] = useState(null);
   const currentAgentEditSave = agentEditSave && agentEditSave.adapter === adapter && agentEditSave.input.id === agentManagementDraft?.id ? agentEditSave : null;
@@ -1041,7 +1049,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const cardAgentDraftDirty = agentEditDirty || agentDraftDirty;
   const cardHasRelatedDraft = metricDirty || cardAgentDraftDirty;
   const cardNeedsSave = !selectedCard || cardDirty;
-  const managedAgentDirty = agentManagementDraftDirty(agentManagementDraft, workspace.agents);
+  const agentModelDraftStatus = Object.values(agentModelDrafts).includes('saving') ? 'saving' : agentModelDrafts.dsh || agentModelDrafts.local;
+  useEffect(() => {
+    setError((previous) => Object.values(AGENT_MODEL_NAVIGATION_MESSAGE).includes(previous)
+      ? AGENT_MODEL_NAVIGATION_MESSAGE[agentModelDraftStatus] ?? '' : previous);
+  }, [agentModelDraftStatus]);
+  const managedAgentDirty = Boolean(agentModelDraftStatus) || agentManagementDraftDirty(agentManagementDraft, workspace.agents);
   const reviewDraftDirty = reviewDraftHandoffIds.size > 0;
   const executionPermissionDraftDirty = executionPermissionDraftHandoffIds.size > 0;
   const temporaryAssignmentDirty = Boolean(temporaryAssignmentDraft.agentId || temporaryAssignmentDraft.reason);
@@ -1800,7 +1813,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   });
 
   const saveAgentManagementDraft = () => {
-    if (!agentManagementDraft || currentAgentEditSave) return;
+    if (!agentManagementDraft || currentAgentEditSave || agentModelDraftStatus) return;
     const input = { ...agentManagementDraft };
     run(async () => {
       const managerId = companyHierarchyEnabled ? (input.id === DEFAULT_CEO_AGENT_ID ? null : input.managerId ?? DEFAULT_CEO_AGENT_ID) : input.managerId;
@@ -3323,6 +3336,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const changeTab = (tabId) => {
     if (tabId === activeTab) return true;
     if (busyRef.current) { setError('操作处理中，完成后再切换视图'); return false; }
+    if (agentModelDraftStatus) {
+      setError(AGENT_MODEL_NAVIGATION_MESSAGE[agentModelDraftStatus]);
+      return false;
+    }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
     if (activeTab === 'aiWork') { setArchiveTaskOrigin(null); setArchiveOpenRequest(null); }
@@ -3820,6 +3837,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onSavePosition={(input, reportError) => saveOrganizationRecord('position', input, reportError)}
         onSaveSkill={(input, reportError) => saveOrganizationRecord('skill', input, reportError)}
         agentManagementDraft={agentManagementDraft} onAgentDraftChange={setAgentManagementDraft}
+        modelDraftStatus={agentModelDraftStatus} onModelDraftStatusChange={updateAgentModelDraft}
         agentEditSaveStatus={currentAgentEditSave?.status} agentEditConflictFields={currentAgentEditSave?.conflicts} onCheckAgentEdit={checkAgentManagementEdit}
         onStartAgentCreate={(initial) => startAgentManagementDraft(null, initial)} onStartAgentEdit={startAgentManagementDraft}
         onCancelAgentDraft={cancelAgentManagementDraft} onSaveAgentDraft={saveAgentManagementDraft}
