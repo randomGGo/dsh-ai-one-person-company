@@ -17,6 +17,7 @@ import { ensureDefaultOrganization } from '../src/host/default-organization.mjs'
 import { suggestGoalWorkflow } from '../src/shared/goal-workflow-suggestions.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 import { goalWorkflowAgentContextDigest, goalWorkflowPlanDigest } from '../src/shared/goal-workflow-plan.mjs';
+import { goalWorkflowOwnerSaveBinding } from '../src/shared/goal-workflow-owner-save.mjs';
 
 const directories = [];
 const stores = [];
@@ -49,6 +50,44 @@ afterEach(() => {
 });
 
 describe('goal workflow lifecycle', () => {
+  it('binds desktop result and review saves to the exact current attempt and receipt', async () => {
+    const { store } = openStore();
+    const root = await createRootHandoff(store);
+    const workflow = createGoalWorkflowService(store);
+    const plan = workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized',
+      steps: [{ title: '合成步骤', acceptance: '可核验' }] });
+    const base = { handoffId: root.id, stepId: plan.steps[0].id };
+    const first = workflow.update({ ...base, action: 'dispatch' }).steps[0];
+    const submit = { ...base, action: 'submit', summary: '第一轮合成结果',
+      ownerSave: { id: randomUUID(), binding: goalWorkflowOwnerSaveBinding(first) } };
+    const submitted = workflow.update(submit).steps[0];
+    expect(submitted.attempts[0].submissionSaveId).toBe(submit.ownerSave.id);
+    expect(submitted.result).not.toHaveProperty('ownerSaveId');
+    expect(() => workflow.update(submit)).toThrow('goal-workflow-owner-step-changed');
+
+    const evidence = { ...base, action: 'review', attempt: 1, resultDigest: submitted.attempts[0].resultDigest, note: '合成证据' };
+    const check = { itemId: submitted.acceptanceItems[0].id, evidence: evidence.note };
+    const pending = { ...evidence, decision: 'pending_verification', checks: [{ ...check, status: 'pending_verification' }],
+      ownerSave: { id: randomUUID(), binding: goalWorkflowOwnerSaveBinding(submitted) } };
+    const reviewed = workflow.update(pending).steps[0];
+    expect(reviewed.review.ownerSaveId).toBe(pending.ownerSave.id);
+    expect(reviewed.status).toBe('submitted');
+    expect(() => workflow.update({ ...pending, ownerSave: { ...pending.ownerSave, id: randomUUID() } }))
+      .toThrow('goal-workflow-owner-step-changed');
+    expect(workflow.get(root.id).steps[0].review.history).toBeUndefined();
+
+    workflow.update({ ...evidence, decision: 'rework', checks: [{ ...check, status: 'rework' }],
+      ownerSave: { id: randomUUID(), binding: goalWorkflowOwnerSaveBinding(reviewed) } });
+    const second = workflow.update({ ...base, action: 'dispatch' }).steps[0];
+    expect(second.attempt).toBe(2);
+    expect(second.childHandoffId).not.toBe(first.childHandoffId);
+    expect(() => workflow.update(submit)).toThrow('goal-workflow-owner-step-changed');
+    expect(workflow.get(root.id).steps[0].status).toBe('dispatched');
+    const legacy = workflow.update({ ...base, action: 'submit', summary: '旧调用提交第二轮结果' }).steps[0];
+    expect(legacy.result.summary).toBe('旧调用提交第二轮结果');
+    expect(legacy.attempts[0].submissionSaveId).toBe(submit.ownerSave.id);
+  });
+
   it('resolves an execution link stored with a Unicode escape in the workflow JSON', async () => {
     const { store } = openStore();
     const root = await createRootHandoff(store);

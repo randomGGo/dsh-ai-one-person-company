@@ -445,6 +445,116 @@ it('keeps related workflow tasks readable and their numbers available in a narro
   } finally { await browser.close(); }
 }, 12_000);
 
+it('recovers Owner result and review saves by receipt without replaying a timed-out write', async () => {
+  const { outputFiles } = await build({
+    stdin: { contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      const agent = { id: 'exec', name: '合成执行者', status: 'enabled', projectName: '合成项目' };
+      const card = { id: 'card', title: '合成卡片', projectName: agent.projectName, responsibleAgentId: agent.id, metrics: [] };
+      const task = (id, goal) => ({ id, goal, cardId: card.id, requestId: id + '-request', agentId: agent.id,
+        createdAt: '2026-11-20T00:00:00Z', execution: { status: 'pending' }, snapshot: { version: 1, card, agent } });
+      const parent = task('parent', '合成人工结果与复核');
+      const child = task('child', '合成执行子任务');
+      const scope = { handoffId: parent.id, status: 'active' };
+      const attempt = { attempt: 1, childHandoffId: child.id, assigneeId: agent.id };
+      let step = { id: 'step', title: '合成步骤', acceptance: '核对结果', status: 'dispatched', attempt: 1,
+        childHandoffId: child.id, assigneeId: agent.id, attempts: [attempt] };
+      const current = () => ({ ...scope, steps: [step] });
+      if (!crypto.randomUUID) {
+        let id = 0;
+        Object.defineProperty(crypto, 'randomUUID', { value: () => '3bd3b44a-18cf-4ee4-8f03-' + String(++id).padStart(12, '0') });
+      }
+      window.ownerWrites = [];
+      const adapter = {
+        getWorkspace: async () => ({ cards: [card], agents: [agent], handoffs: [parent, child], goalWorkflowCapability: true }),
+        getGoalWorkflow: async id => {
+          if (window.ownerReadFailed) throw new Error('fixture read failed');
+          return id === parent.id ? current() : null;
+        },
+        updateGoalWorkflow(input) {
+          window.ownerWrites.push(input);
+          if (input.action === 'submit' && window.saveOwnerResult) {
+            const result = { summary: input.summary, source: 'owner' };
+            step = { ...step, status: 'submitted', result, attempts: [{ ...attempt, result, resultDigest: 'a'.repeat(64), submissionSaveId: input.ownerSave.id }] };
+          } else if (input.action === 'review') {
+            if (window.rejectOwnerReview) throw new Error('goal-workflow-required-files-not-verified');
+            const review = { note: input.note, decision: input.decision, reviewedAt: '2026-11-25T00:00:00.000Z',
+              reviewedBy: { source: 'owner' }, ownerSaveId: '0bd3b44a-18cf-4ee4-8f03-000000000001' };
+            step = { ...step, review, status: 'accepted', attempts: [{ ...step.attempts[0], review }] };
+            return Promise.resolve(current());
+          }
+          return new Promise(() => {});
+        },
+      };
+      createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
+    `, resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx' },
+    bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(3500);
+    await page.route('**/*', route => route.abort());
+    await page.clock.install();
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+    const parentRow = page.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成人工结果与复核' });
+    await parentRow.getByRole('button', { name: /^查看任务/ }).press('Enter');
+    const panel = page.getByRole('region', { name: '目标工作流' });
+    const summary = panel.getByRole('textbox', { name: 'Owner 手动提交结果' });
+    const submit = panel.getByRole('button', { name: '提交结果供复核', exact: true });
+    const reconcile = panel.getByRole('button', { name: '核对保存结果', exact: true });
+    const saving = panel.getByText('正在保存结果提交…', { exact: true });
+    await summary.fill('本轮合成结果');
+    await submit.press('Enter');
+    await saving.waitFor();
+    await page.clock.fastForward(15_100);
+    await reconcile.and(page.locator(':focus')).waitFor();
+    expect(await summary.inputValue()).toBe('本轮合成结果');
+    expect(await submit.isDisabled()).toBe(true);
+    await page.evaluate(() => { window.ownerReadFailed = true; });
+    await reconcile.press('Enter');
+    await panel.getByText('暂时无法读取当前步骤，可以重新核对。', { exact: true }).waitFor();
+    expect(await submit.isDisabled()).toBe(true);
+    await page.evaluate(() => { window.ownerReadFailed = false; });
+    await reconcile.press('Enter');
+    await submit.and(page.locator(':focus')).waitFor();
+    expect(await summary.inputValue()).toBe('本轮合成结果');
+    expect(await page.evaluate(() => window.ownerWrites.length)).toBe(1);
+
+    await page.evaluate(() => { window.saveOwnerResult = true; });
+    await submit.press('Enter');
+    await saving.waitFor();
+    await page.clock.fastForward(15_100);
+    await reconcile.press('Enter');
+    await panel.getByText('已核对第 1 轮结果提交回执。', { exact: true }).waitFor();
+    await panel.getByText('记录 Owner 人工复核', { exact: true }).press('Enter');
+    const note = panel.getByRole('textbox', { name: '复核说明' });
+    const review = panel.getByRole('button', { name: '记录复核通过', exact: true });
+    await note.fill('合成复核说明');
+    await page.evaluate(() => { window.rejectOwnerReview = true; });
+    await review.press('Enter');
+    await panel.getByRole('alert').filter({ hasText: '必交文件尚未核验。请核对本轮文件后再记录通过。' }).waitFor();
+    await review.and(page.locator(':focus')).waitFor();
+    expect(await note.inputValue()).toBe('合成复核说明');
+    await page.evaluate(() => { window.rejectOwnerReview = false; });
+    await review.press('Enter');
+    await reconcile.waitFor();
+    await reconcile.press('Enter');
+    await panel.getByText('当前步骤已有变化。请核对最新轮次和记录。', { exact: true }).waitFor();
+    expect(await panel.getByText('已核对第 1 轮人工复核回执。', { exact: true }).count()).toBe(0);
+    const writes = await page.evaluate(() => window.ownerWrites);
+    expect(writes.map(write => write.action)).toEqual(['submit', 'submit', 'review', 'review']);
+    expect(new Set(writes.map(write => write.ownerSave.id)).size).toBe(4);
+    expect(writes[3].ownerSave.binding).toMatchObject({ childHandoffId: 'child', attempt: 1, resultDigest: 'a'.repeat(64) });
+  } finally { await browser.close(); }
+}, 18_000);
+
 it('reconciles an uncertain collection create before opening the saved task or retrying', async () => {
   const client = fileURLToPath(new URL('../src/client/', import.meta.url));
   const { outputFiles } = await build({

@@ -10,6 +10,7 @@ import { WorkflowRunReproductionDraft, workflowRunReproductionFromDraft } from '
 import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { goalWorkflowOwnerSaveBinding, goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { openWorkflowSourceHandoff, workflowParentLink } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
@@ -232,7 +233,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     if (document.activeElement !== control && document.activeElement !== document.body) return;
     const area = stepId ? Array.from(workflowRegion.current?.querySelectorAll('[data-workflow-step]') ?? [])
       .find((element) => element.dataset.workflowStep === stepId) : workflowRegion.current;
-    const target = area?.querySelector(`[data-workflow-action-focus="${kind}"]:not(:disabled)`) ?? workflowRegion.current;
+    const nextControl = area?.querySelector(`[data-workflow-action-focus="${kind}"]:not(:disabled)`);
+    const target = kind === 'owner-save' && !nextControl?.getClientRects().length
+      ? area?.querySelector('.workflow-step-heading h5') ?? workflowRegion.current : nextControl ?? workflowRegion.current;
     target?.scrollIntoView({ block: 'center', inline: 'nearest' });
     target?.focus({ preventScroll: true });
   }, [actionActivity, busy, scope]);
@@ -369,7 +372,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         if (activity.kind === 'dispatch' && step?.attempt > input.attempt) {
           setDrafts(old => {
             const next = { ...old };
-            delete next[input.stepId];
+            delete next[JSON.stringify([input.stepId, input.attempt, 'result'])];
             return next;
           });
         }
@@ -435,6 +438,71 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       onDeliveryRead?.(latest);
     } catch {
       // A missing response leaves the original write unconfirmed. Read the workflow before another create.
+    } finally {
+      if (actionOperation.current === operation) {
+        actionOperation.current = null;
+        setActionActivity({ ...operation, finished: true });
+      }
+    }
+  };
+  const reconcileOwnerSave = async (step, key, control, submission) => {
+    if (busy || actionOperation.current?.scope === scope) return;
+    const checking = !submission;
+    const pending = checking ? assignments.get(key) : {
+      ...submission, pending: true, status: step.status,
+      intent: { id: globalThis.crypto.randomUUID(), binding: goalWorkflowOwnerSaveBinding(step) },
+    };
+    if (!pending?.pending) return;
+    const reviewing = pending.input.action === 'review';
+    const label = reviewing ? '人工复核' : '结果提交';
+    const request = sequence.current;
+    const operation = { scope, stepId: step.id, control, kind: 'owner-save',
+      label: checking ? `正在核对${label}…` : `正在保存${label}…` };
+    actionOperation.current = operation;
+    setActionActivity(operation);
+    if (!checking) writeAssignment(key, { ...pending, feedback: null, error: null });
+    try {
+      const latest = checking ? await readWithDeadline(() => adapter.getGoalWorkflow(handoff.id))
+        : await onAction({ handoffId: handoff.id, stepId: step.id, ...pending.input, ownerSave: pending.intent });
+      if (request !== sequence.current) return;
+      if (!matchesTaskWorkflow(latest, handoff.id)) throw new Error('goal-workflow-owner-save-unconfirmed');
+      const current = latest.steps.find(item => item.id === step.id);
+      const { id, binding } = pending.intent;
+      const attempt = current?.attempts?.find(item => item.attempt === binding.attempt && item.childHandoffId === binding.childHandoffId);
+      const confirmed = reviewing ? [attempt?.review, ...(attempt?.review?.history ?? [])].some(item => item?.ownerSaveId === id)
+        : attempt?.submissionSaveId === id;
+      if (!confirmed && !checking) throw new Error('goal-workflow-owner-save-unconfirmed');
+      const same = latest.status === 'active' && current?.status === pending.status && goalWorkflowOwnerSaveMatches(current, binding);
+      if (confirmed || same) setDrafts(old => {
+        const next = { ...old };
+        if (confirmed) delete next[pending.draftKey];
+        else next[pending.draftKey] ??= pending.draft;
+        return next;
+      });
+      writeAssignment(key, { pending: false, error: null, draft: !confirmed && same ? pending.draft : null,
+        feedback: confirmed ? `已核对第 ${binding.attempt} 轮${label}回执。` : same ? '本次保存尚无回执。草稿已保留，可继续修改或提交。'
+          : '当前步骤已有变化。请核对最新轮次和记录。' });
+      sequence.current += 1;
+      setWorkflow(latest);
+      onDeliveryRead?.(latest);
+    } catch (reason) {
+      if (request !== sequence.current) return;
+      const code = reason?.message;
+      if (checking) {
+        writeAssignment(key, { error: '暂时无法读取当前步骤，可以重新核对。' });
+      } else if (['goal-workflow-owner-step-changed', 'goal-workflow-step-not-submittable',
+        'goal-workflow-step-not-reviewable', 'goal-workflow-not-active', 'goal-workflow-rework-files-changed'].includes(code)) {
+        writeAssignment(key, { error: '当前步骤、轮次或文件已变化，请核对当前状态。' });
+      } else {
+        const error = code === 'goal-workflow-review-checks-incomplete' ? '请逐项核对验收标准。所有检查通过后才能记录复核通过。'
+          : code === 'goal-workflow-required-files-not-verified' ? '必交文件尚未核验。请核对本轮文件后再记录通过。'
+          : ['goal-workflow-rework-files-binding-required', 'goal-workflow-rework-files-unverified',
+            'manual-workflow-file-review-report-commit-mismatch'].includes(code) ? messageOf(reason) : null;
+        if (error) {
+          setDrafts(old => ({ ...old, [pending.draftKey]: old[pending.draftKey] ?? pending.draft }));
+          writeAssignment(key, { pending: false, error });
+        }
+      }
     } finally {
       if (actionOperation.current === operation) {
         actionOperation.current = null;
@@ -698,7 +766,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const result = child ? completedResultForHandoff(child) : null;
         const canSubmitRecoveredFiles = child?.execution?.status === 'failed' && step.attempt > 1 && step.requiredFiles?.length > 0
           && ['native-text-model-request-not-authorized', 'native-text-model-request-budget-exhausted'].includes(child.execution.diagnostic?.internalNativeError);
-        const draft = drafts[step.id] ?? {};
+        const ownerSaveKey = JSON.stringify([handoff.id, step.id, 'owner-save']);
+        const ownerSave = assignments.get(ownerSaveKey);
+        const pendingOwnerSave = Boolean(ownerSave?.pending);
+        const ownerSaveBlocked = busy || pendingOwnerSave;
+        const resultDraftKey = JSON.stringify([step.id, step.attempt, 'result']);
+        const draft = drafts[resultDraftKey] ?? (ownerSave?.draftKey === resultDraftKey ? ownerSave.draft : null) ?? {};
         const resultDigest = step.attempts?.at(-1)?.resultDigest;
         const dispatchKey = assignmentDraftKey(handoff.id, step.id, step.attempt, 'dispatch');
         const reviewerKey = assignmentDraftKey(handoff.id, step.id, step.attempt, 'review', resultDigest);
@@ -716,12 +789,17 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const assignmentProgress = actionActivity?.scope === scope && actionActivity.stepId === step.id
           && !actionActivity.finished ? actionActivity : null;
         const collectionProgress = assignmentProgress?.kind === 'collection' ? assignmentProgress : null;
+        const ownerSaveProgress = assignmentProgress?.kind === 'owner-save' ? assignmentProgress : null;
         const currentReview = currentWorkflowReview(step);
         const inspectAttemptFile = typeof adapter.inspectGoalWorkflowDeliveryFile === 'function'
           ? observation => adapter.inspectGoalWorkflowDeliveryFile({ handoffId: handoff.id, stepId: step.id, ...observation }) : undefined;
         const deliveryDraftKey = JSON.stringify([handoff.id, step.id, step.attempt, resultDigest]);
         const reviewKey = JSON.stringify([step.id, step.attempt, resultDigest]);
-        const reviewDraft = drafts[reviewKey] ?? {};
+        const reviewDraft = drafts[reviewKey] ?? (ownerSave?.draftKey === reviewKey ? ownerSave.draft : null) ?? {};
+        const submitResult = (event, input) => reconcileOwnerSave(step, ownerSaveKey, event.currentTarget,
+          { input, draft, draftKey: resultDraftKey });
+        const submitReview = (event, input) => reconcileOwnerSave(step, ownerSaveKey, event.currentTarget,
+          { input, draft: reviewDraft, draftKey: reviewKey });
         const checkFor = (id) => reviewDraft.checks?.[id] ?? currentReview?.checks?.find((check) => check.itemId === id)
           ?? { status: 'pending_verification', evidence: '' };
         const editCheck = (id, field, value) => setDrafts((old) => ({
@@ -833,16 +911,17 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               </>}
               {collectionProgress && <p role="status">{collectionProgress.label}</p>}
             </div>}
-            {result ? <button className="button" type="button" disabled={busy || Boolean(collectionProgress)} onClick={() => act({ action: 'submit', stepId: step.id })}>Owner 读取原始结果并提交</button> : <>
-              <label>Owner 手动提交结果<textarea disabled={busy} maxLength={4000} rows={3} value={draft.summary ?? ''} onChange={(event) => changeDraft(step.id, 'summary', event.target.value)} placeholder="填写实际收到的交付结果" /></label>
+            {result ? <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || Boolean(collectionProgress)}
+              onClick={event => submitResult(event, { action: 'submit' })}>Owner 读取原始结果并提交</button> : <>
+              <label>Owner 手动提交结果<textarea disabled={ownerSaveBlocked} maxLength={4000} rows={3} value={draft.summary ?? ''} onChange={(event) => changeDraft(resultDraftKey, 'summary', event.target.value)} placeholder="填写实际收到的交付结果" /></label>
               {canSubmitRecoveredFiles ? <>
                 <p>撤回原授权后，提交返工文件并为执行任务绑定原 Git 工作区。把必交文件和本轮运行报告一并列入绑定范围。提交后仍需独立审核。</p>
-                <button className="button" type="button" disabled={busy || !draft.summary?.trim()} onClick={() => act({
-                  action: 'submit-recovered-files', stepId: step.id, attempt: step.attempt, summary: draft.summary.trim(),
+                <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || !draft.summary?.trim()} onClick={event => submitResult(event, {
+                  action: 'submit-recovered-files', attempt: step.attempt, summary: draft.summary.trim(),
                 })}>提交已落盘的返工文件</button>
               </> : null}
-              <button className="button" type="button" disabled={busy || !draft.summary?.trim()} onClick={() => act({
-                action: 'submit', stepId: step.id, summary: draft.summary.trim(),
+              <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || !draft.summary?.trim()} onClick={event => submitResult(event, {
+                action: 'submit', summary: draft.summary.trim(),
               })}>提交结果供复核</button>
             </>}
           </div>}
@@ -856,7 +935,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                   <option value="">选择与执行者不同的 Agent</option>{eligibleReviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </select></label>
                 <button className={assignment || pendingReview ? 'button' : 'button button-primary'} type="button" data-workflow-action-focus="review"
-                  disabled={busy || !reviewerAgent || Boolean(assignment) || !resultDigest || Boolean(pendingReview)}
+                  disabled={ownerSaveBlocked || !reviewerAgent || Boolean(assignment) || !resultDigest || Boolean(pendingReview)}
                   onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: reviewerAgent.id, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
                 {pendingReview && !assignment && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
                   onClick={event => act({ ...pendingReview, action: 'read-review-assignment' }, event.currentTarget)}>核对复核分配</button>}
@@ -877,17 +956,17 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                 return <div className="workflow-review-check" key={item.id}>
                   <b>{item.criterion}</b>
                   <WorkflowCheckScenario scenario={item.scenario} />
-                  <label>结果<select disabled={busy} value={check.status} onChange={(event) => editCheck(item.id, 'status', event.target.value)}>
+                  <label>结果<select disabled={ownerSaveBlocked} value={check.status} onChange={(event) => editCheck(item.id, 'status', event.target.value)}>
                     {[['passed', '通过'], ['rework', '返工'], ['pending_verification', '待核验'], ['check_failed', '检查失败']]
                       .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select></label>
-                  {mayRecordRun && <label>检查方式<select disabled={busy} value={check.method ?? ''} onChange={(event) => editCheck(item.id, 'method', event.target.value)}>
+                  {mayRecordRun && <label>检查方式<select disabled={ownerSaveBlocked} value={check.method ?? ''} onChange={(event) => editCheck(item.id, 'method', event.target.value)}>
                     <option value="">未登记</option><option value="static">静态审阅</option><option value="run">登记实际运行</option>
                   </select></label>}
                   {mayRecordRun && check.method && <label>受查文件版本{check.method === 'run' ? '（必填）' : '（可选）'}
-                    <input disabled={busy} maxLength={64} value={check.fileVersion ?? ''} onChange={(event) => editCheck(item.id, 'fileVersion', event.target.value)} placeholder="Git 提交号或文件 SHA-256 指纹" />
+                    <input disabled={ownerSaveBlocked} maxLength={64} value={check.fileVersion ?? ''} onChange={(event) => editCheck(item.id, 'fileVersion', event.target.value)} placeholder="Git 提交号或文件 SHA-256 指纹" />
                   </label>}
-                  <label>运行状态<select disabled={busy} value={check.runStatus ?? check.runEvidence?.status ?? ''}
+                  <label>运行状态<select disabled={ownerSaveBlocked} value={check.runStatus ?? check.runEvidence?.status ?? ''}
                     onChange={(event) => editCheck(item.id, 'runStatus', event.target.value)}>
                     <option value="">未登记</option>
                     {mayRecordRun && check.method === 'run'
@@ -895,25 +974,25 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                       : <><option value="skipped">跳过</option><option value="not_run">未运行</option></>}
                   </select></label>
                   {mayRecordRun && check.method === 'run' && <>
-                    <label>运行环境<input disabled={busy} maxLength={240} value={check.runEnvironment ?? check.runEvidence?.environment ?? ''}
+                    <label>运行环境<input disabled={ownerSaveBlocked} maxLength={240} value={check.runEnvironment ?? check.runEvidence?.environment ?? ''}
                       onChange={(event) => editCheck(item.id, 'runEnvironment', event.target.value)} /></label>
-                    <label>运行记录位置<input disabled={busy} maxLength={500} value={check.runReference ?? check.runEvidence?.reference ?? ''}
+                    <label>运行记录位置<input disabled={ownerSaveBlocked} maxLength={500} value={check.runReference ?? check.runEvidence?.reference ?? ''}
                       onChange={(event) => editCheck(item.id, 'runReference', event.target.value)} placeholder="例如 logs/check.txt，可在绑定工作区预览" /></label>
-                    <label>原始运行日志指纹（可选）<input disabled={busy} maxLength={64} value={check.runLogDigest ?? check.runEvidence?.logDigest ?? ''}
+                    <label>原始运行日志指纹（可选）<input disabled={ownerSaveBlocked} maxLength={64} value={check.runLogDigest ?? check.runEvidence?.logDigest ?? ''}
                       onChange={(event) => editCheck(item.id, 'runLogDigest', event.target.value)} placeholder="日志当时记录的 SHA-256，用于核对后来读取的文件" /></label>
                     <small>供独立复核的工作台运行报告使用报告中的 Git 提交号。运行日志的 SHA-256 填入上方日志指纹栏。</small>
-                    <WorkflowRunReproductionDraft value={recordedReproduction} disabled={busy}
+                    <WorkflowRunReproductionDraft value={recordedReproduction} disabled={ownerSaveBlocked}
                       onChange={(value) => editCheck(item.id, 'runReproduction', value)} />
                     {check.status === 'passed' && recordedReproduction && !workflowRunScopeMatches(recordedReproduction)
                       && <small>实际检查范围缺失或有差异时，请记录为待核验。</small>}
                     {(check.runStatus ?? check.runEvidence?.status) === 'failed' && check.status === 'passed'
                       && <small>运行失败时，请将该项结果改为返工。</small>}
                   </>}
-                  <label>证据或待核验原因<textarea disabled={busy} maxLength={2000} rows={2} value={check.evidence ?? ''}
+                  <label>证据或待核验原因<textarea disabled={ownerSaveBlocked} maxLength={2000} rows={2} value={check.evidence ?? ''}
                     onChange={(event) => editCheck(item.id, 'evidence', event.target.value)} placeholder="检查过程、实际结果及可复查的证据位置" /></label>
                 </div>;
               })}</fieldset> : <p>旧工作流未保存逐项标准，继续使用原复核方式。</p>}
-              <label>复核说明<textarea disabled={busy} maxLength={1000} rows={2} value={reviewDraft.note ?? ''} onChange={(event) => changeDraft(reviewKey, 'note', event.target.value)} /></label>
+              <label>复核说明<textarea disabled={ownerSaveBlocked} maxLength={1000} rows={2} value={reviewDraft.note ?? ''} onChange={(event) => changeDraft(reviewKey, 'note', event.target.value)} /></label>
               {(() => {
                 const checkValues = (step.acceptanceItems ?? []).map((item) => {
                   const check = checkFor(item.id);
@@ -941,16 +1020,30 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                   && (check.status !== 'passed' || !check.runEvidence?.reproduction || workflowRunScopeMatches(check.runEvidence.reproduction))
                   && !(check.status === 'passed' && check.runEvidence?.status === 'failed')
                   && (check.method !== 'run' && !check.fileVersion || /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(check.fileVersion ?? '')));
-                const review = (decision) => ({ action: 'review', stepId: step.id, decision, note: reviewDraft.note.trim(),
+                const review = (decision) => ({ action: 'review', decision, note: reviewDraft.note.trim(),
                   ...(checkValues.length ? { attempt: step.attempt, resultDigest, checks: checkValues } : {}) });
                 const canRecordPending = checkValues.some((check) => check.status === 'pending_verification') && !checkValues.some((check) => check.status === 'check_failed');
                 const canRecordFailure = checkValues.some((check) => check.status === 'check_failed');
                 const canRework = checkValues.some((check) => check.status === 'rework') && !checkValues.some((check) => ['pending_verification', 'check_failed'].includes(check.status));
                 const canAccept = checkValues.length > 0 && checkValues.every((check) => check.status === 'passed');
-                return <div className="button-row"><button className="button button-primary" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || (step.acceptanceItems?.length && !canAccept)} onClick={() => act(review('accept'))}>记录复核通过</button><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || (step.acceptanceItems?.length && !canRework)} onClick={() => act(review('rework'))}>记录返工</button>{step.acceptanceItems?.length > 0 && <><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || !canRecordPending} onClick={() => act(review('pending_verification'))}>记录待核验</button><button className="button" type="button" disabled={busy || !reviewDraft.note?.trim() || !checksReady || !canRecordFailure} onClick={() => act(review('check_failed'))}>记录检查失败</button></>}</div>;
+                const reviewBlocked = ownerSaveBlocked || !reviewDraft.note?.trim() || !checksReady;
+                return <div className="button-row">
+                  <button className="button button-primary" type="button" data-workflow-action-focus="owner-save" disabled={reviewBlocked || (step.acceptanceItems?.length && !canAccept)} onClick={event => submitReview(event, review('accept'))}>记录复核通过</button>
+                  <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={reviewBlocked || (step.acceptanceItems?.length && !canRework)} onClick={event => submitReview(event, review('rework'))}>记录返工</button>
+                  {step.acceptanceItems?.length > 0 && <>
+                    <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={reviewBlocked || !canRecordPending} onClick={event => submitReview(event, review('pending_verification'))}>记录待核验</button>
+                    <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={reviewBlocked || !canRecordFailure} onClick={event => submitReview(event, review('check_failed'))}>记录检查失败</button>
+                  </>}
+                </div>;
               })()}
             </details>
           </>}
+          {ownerSaveProgress ? <p role="status">{ownerSaveProgress.label}</p> : pendingOwnerSave ? <div className="workflow-step-actions">
+            <p role={ownerSave.error ? 'alert' : 'status'}>{ownerSave.error ?? '保存结果尚未确认。草稿已保留，请先核对当前步骤。'}</p>
+            <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={busy}
+              onClick={event => reconcileOwnerSave(step, ownerSaveKey, event.currentTarget)}>核对保存结果</button>
+          </div> : ownerSave?.error ? <p role="alert">{ownerSave.error}</p>
+            : ownerSave?.feedback && <p role="status">{ownerSave.feedback}</p>}
           <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
             source={child} agents={agents} statusText={statusText} busy={busy}
             onPreviewFile={step.result && resultDigest && child && inspectAttemptFile

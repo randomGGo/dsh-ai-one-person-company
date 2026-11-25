@@ -2482,6 +2482,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     let dispatch;
     let dispatchDetailUnavailable = false;
     const planning = input.action === 'plan';
+    const savingOwnerStep = input.ownerSave != null;
     const recheckingArchive = input.action === 'read-archive';
     const archiving = input.action === 'archive' || recheckingArchive;
     const recheckingDispatch = input.action === 'read-dispatch';
@@ -2511,7 +2512,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             || !(archived || (recheckingArchive && saved.status === 'complete'))) {
             throw new Error('goal-workflow-archive-unconfirmed');
           }
-        } else if (planning || input.action === 'dispatch' || input.action === 'assign-review') {
+        } else if (planning || savingOwnerStep || input.action === 'dispatch' || input.action === 'assign-review') {
           saved = await readWithDeadline(() => adapter.updateGoalWorkflow(input));
         } else if (!recheckingReview && !recheckingDispatch) {
           saved = await adapter.updateGoalWorkflow(input);
@@ -2522,7 +2523,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           planError = goalWorkflowPlanError(reason);
           return;
         }
-        if (input.action === 'accept-delivery' || archiving) {
+        if (input.action === 'accept-delivery' || archiving || savingOwnerStep) {
           receiptError = reason || new Error(archiving ? 'goal-workflow-archive-unconfirmed' : 'goal-workflow-delivery-acceptance-unconfirmed');
           return;
         }
@@ -2579,11 +2580,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           else dispatchDetailUnavailable = true;
         }
       }
-    }, planning || input.action === 'accept-delivery' || archiving || assigningReview || dispatching ? undefined : '目标工作流已更新');
+    }, planning || savingOwnerStep || input.action === 'accept-delivery' || archiving || assigningReview || dispatching ? undefined : '目标工作流已更新');
     if (planError) throw planError;
     if (receiptError) throw receiptError;
     if (ok) {
-      if (saved?.handoffId === input.handoffId && Array.isArray(saved.steps)) syncWorkflowTodo(saved);
+      if (!savingOwnerStep && saved?.handoffId === input.handoffId && Array.isArray(saved.steps)) syncWorkflowTodo(saved);
       if (dispatching) {
         if (dispatchDetailUnavailable) setMessage('子任务派发已确认，任务详情暂不可用。');
         else if (dispatch) setMessage('已确认本轮子任务派发');
@@ -2603,7 +2604,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         setMessage('已保存本轮交付的用户验收');
       } else if (archiving) {
         setMessage(saved.status === 'archived' ? '工作流已归档' : '工作流尚未归档，可核对后再提交。');
-      } else if (!planning) {
+      } else if (!planning && !savingOwnerStep) {
         setGoalWorkflowRefreshNonce((value) => value + 1);
       }
     }

@@ -5,6 +5,7 @@ import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
 import { isRegisteredTestReport } from './task-deliverables.mjs';
 
@@ -956,9 +957,15 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
   const OWNER_ACTOR = Object.freeze({ actorId: null, source: 'owner' });
 
   function applyUpdate(input, actor, { afterSave = null, readWorkspaceBinding = null } = {}) {
-    if (!ownKeysAre(input, ['handoffId', 'action', 'steps', 'stepId', 'agentId', 'reviewerAgentId', 'summary', 'decision', 'note', 'checks', 'attempt', 'resultDigest', 'acceptanceMode', 'discoverySubjectId'], ['handoffId', 'action'])) throw new Error('invalid-goal-workflow-update');
+    if (!ownKeysAre(input, ['handoffId', 'action', 'steps', 'stepId', 'agentId', 'reviewerAgentId', 'summary', 'decision', 'note', 'checks', 'attempt', 'resultDigest', 'acceptanceMode', 'discoverySubjectId', 'ownerSave'], ['handoffId', 'action'])) throw new Error('invalid-goal-workflow-update');
     const binding = rootBinding(text(input.handoffId, 80, 'invalid-handoff-id'));
     const action = input.action;
+    const { ownerSave } = input;
+    if (ownerSave !== undefined && (actor.source !== 'owner' || !['submit', 'submit-recovered-files', 'review'].includes(action)
+      || !ownKeysAre(ownerSave, ['id', 'binding'], ['id', 'binding']) || typeof ownerSave.id !== 'string'
+      || !ownKeysAre(ownerSave.binding, ['attempt', 'childHandoffId', 'resultDigest', 'reviewedAt', 'reviewSaveId'],
+        ['attempt', 'childHandoffId', 'resultDigest', 'reviewedAt', 'reviewSaveId'])
+      || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(ownerSave.id))) throw new Error('invalid-goal-workflow-owner-save');
     if (action === 'dispatch') {
       const activeContinuation = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuations'").get()
         && store.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuations WHERE root_handoff_id=? LIMIT 1').get(binding.handoffId);
@@ -1114,6 +1121,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       if (workflow.status !== 'active') throw new Error('goal-workflow-not-active');
       const step = workflow.steps.find((item) => item.id === input.stepId);
       if (!step) throw new Error('goal-workflow-step-not-found');
+      if (ownerSave && !goalWorkflowOwnerSaveMatches(step, ownerSave.binding)) throw new Error('goal-workflow-owner-step-changed');
       if (action === 'submit' || action === 'collect-results' || action === 'submit-recovered-files') {
         if (action === 'submit-recovered-files' && step.status === 'submitted' && step.result?.recoveredFiles
           && input.attempt === step.attempt && typeof input.summary === 'string' && input.summary.trim() === step.result.summary
@@ -1162,6 +1170,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
         currentAttempt.status = 'submitted';
         currentAttempt.result = result;
         currentAttempt.resultDigest = createHash('sha256').update(JSON.stringify(result)).digest('hex');
+        if (ownerSave) currentAttempt.submissionSaveId = ownerSave.id;
       } else if (action === 'review') {
         if (step.status !== 'submitted') throw new Error('goal-workflow-step-not-reviewable');
         const recoveryParent = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuations'").get()
@@ -1273,6 +1282,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
         }
         const previousReview = currentAttempt?.review;
         const review = { decision: input.decision, note, reviewedAt: new Date().toISOString(), reviewedBy: actor,
+          ...(ownerSave ? { ownerSaveId: ownerSave.id } : {}),
           ...(fileDelivery ? { fileDelivery } : {}),
           ...(checks ? { attempt: currentAttempt.attempt, resultDigest: currentAttempt.resultDigest, checks } : {}),
           ...(actor.reviewTask ? { reviewTask: actor.reviewTask } : {}),
