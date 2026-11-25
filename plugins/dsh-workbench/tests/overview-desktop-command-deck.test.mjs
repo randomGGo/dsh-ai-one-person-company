@@ -20,6 +20,69 @@ async function centered(page, selector, limit = 1216) {
   expect(area.width, selector).toBeLessThanOrEqual(limit);
 }
 
+it('identifies the representative task on desktop business cards in both list views', async () => {
+  const bundle = (await build({ stdin: { contents: `
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { Workbench } from './Workbench.jsx';
+    import { createFixtureAdapter } from '../preview/fixture.mjs';
+    const adapter = createFixtureAdapter();
+    const read = adapter.getWorkspace;
+    adapter.getWorkspace = async () => {
+      const workspace = await read();
+      const cards = ['执行优先卡', '中断优先卡', '旧记录卡'].map((title, index) => ({
+        ...workspace.cards[0], id: 'audit-card-' + index, title, projectName: '合成交办项目',
+        description: '业务说明', metrics: [],
+      }));
+      const task = (id, index, day, status, goal) => ({
+        ...workspace.handoffs[0], id, cardId: cards[index].id, goal,
+        createdAt: '2026-11-' + day + 'T00:00:00Z',
+        execution: { status, error: status === 'failed' ? 'opaque-synthetic-runtime-error' : null },
+      });
+      return { ...workspace, cards, handoffs: [
+        task('latest-active', 0, '23', 'completed', '较新但已结束的任务'),
+        task('active', 0, '22', 'running', '正在执行的唯一交办目标'.repeat(10)),
+        task('latest-interrupted', 1, '23', 'failed', '较新但已失败的任务'),
+        task('interrupted', 1, '22', 'interrupted', '待核对会话的交办'),
+        task('legacy', 2, '22', 'failed', ''),
+      ] };
+    };
+    createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
+  `, resolveDir: fileURLToPath(client), loader: 'jsx' }, bundle: true, platform: 'browser', format: 'iife',
+  loader: { '.css': 'empty' }, write: false, define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 640 }, serviceWorkers: 'block' });
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
+    await page.addStyleTag({ content: css });
+    await page.addScriptTag({ content: bundle });
+    const tabs = page.getByRole('group', { name: '总览视图', exact: true });
+    for (const name of ['卡片列表', '项目总览']) {
+      await tabs.getByRole('button', { name, exact: true }).press('Enter');
+      const active = page.getByRole('button', { name: '执行优先卡', exact: true });
+      await active.waitFor();
+      expect(await active.getByText('当前交办 · 执行中', { exact: true }).count()).toBe(1);
+      expect(await active.getAttribute('aria-describedby')).toContain('-task');
+      const goal = active.locator('.workspace-card-task-goal');
+      expect(await goal.innerText()).toMatch(/^正在执行的唯一交办目标.*…$/);
+      expect(await goal.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+      expect(await active.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const interrupted = page.getByRole('button', { name: '中断优先卡', exact: true });
+      expect(await interrupted.getByText(/待核对交办 · 中断/).count()).toBe(1);
+      expect(await interrupted.getByText('待核对会话的交办', { exact: true }).count()).toBe(1);
+      const legacy = page.getByRole('button', { name: '旧记录卡', exact: true });
+      expect(await legacy.getByText('最近交办 · 失败', { exact: true }).count()).toBe(1);
+      expect(await legacy.getByText('未记录任务目标', { exact: true }).count()).toBe(1);
+      expect(await legacy.innerText()).not.toContain('opaque-synthetic-runtime-error');
+    }
+  } finally {
+    await browser.close();
+  }
+}, 15_000);
+
 it('keeps the dense overview wide, preserves keyboard focus across views and retains five dedicated camera actions', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';

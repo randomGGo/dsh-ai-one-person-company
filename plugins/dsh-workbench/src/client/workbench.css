@@ -465,7 +465,7 @@
 .workbench .workspace-card-project { color: #97acb9; font-size: 12px; line-height: 1.45; }
 .workbench .workspace-card-project { grid-column: 1; grid-row: 2; }
 .workbench .workspace-card-metric { grid-column: 2; grid-row: 2; align-self: center; color: #aee7dc; font-size: 20px; font-weight: 750; }
-.workbench .workspace-card-status { grid-column: 1 / -1; grid-row: 3; color: #b6d2da; font-size: 12px; }
+.workbench .workspace-card-status { color: #b6d2da; font-size: 12px; }
 .workbench .workspace-card-status.is-running, .workbench .workspace-card-status.is-starting { color: #71ddd4; }
 .workbench .workspace-card-status.is-failed, .workbench .workspace-card-status.is-interrupted { color: #efaa97; }
 .workbench .workspace-card-result { grid-column: 1 / -1; grid-row: 4; color: #bae0d5; font-size: 12px; line-height: 1.5; }
@@ -919,12 +919,14 @@
 .workbench .workspace-card-status.is-failed i, .workbench .workspace-card-status.is-interrupted i { background: var(--ui-red); }
 .workbench .workspace-card-status.is-completed { border-color: #386653; color: #9bdabb; background: #162a25; }
 .workbench .workspace-card-status.is-completed i { background: var(--ui-green); }
-.workbench .workspace-card-open-label { grid-column: 2; grid-row: 3; align-self: center; color: #87cbd2; font-size: 11px; font-weight: 650; }
-.workbench .workspace-card-summary { grid-column: 1 / -1; grid-row: 4; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; color: #b0c0ca; font-size: 11px; line-height: 1.45; }
+.workbench .workspace-card-open-label { position: absolute; inset: 0 0 auto auto; color: #87cbd2; font-size: 11px; font-weight: 650; }
+.workbench .workspace-card-summary { grid-column: 1 / -1; grid-row: 3; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; color: #b0c0ca; font-size: 11px; line-height: 1.45; }
+.workbench .workspace-card-task { grid-column: 1 / -1; grid-row: 4; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.workbench .workspace-card-task-goal { flex: 1 1 9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d8e5ed; font-size: 13px; line-height: 1.5; }
 .workbench .workspace-card-result { grid-row: 5; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; color: #a4c8c0; font-size: 11px; line-height: 1.45; }
-.workbench .workspace-card-status { grid-column: 1; grid-row: 3; }
-.workbench .workspace-card-title { grid-column: 1 / -1; grid-row: 1; }
+.workbench .workspace-card-title { grid-column: 1 / -1; grid-row: 1; padding-inline-end: 23px; }
 .workbench .workspace-card-project { grid-column: 1; grid-row: 2; }
+.workbench .workspace-card-main:not(:has(.workspace-card-metric)) .workspace-card-project { grid-column: 1 / -1; }
 .workbench .workspace-card-metric { grid-column: 2; grid-row: 2; align-self: center; text-align: right; }
 .workbench .workspace-card-main:focus-visible { outline: 2px solid #69d2d3; outline-offset: 3px; border-radius: 6px; }
 .workbench .graph-stage { border-color: #2c465a; border-radius: 9px; background-image: linear-gradient(#27415220 1px, transparent 1px), linear-gradient(90deg, #27415220 1px, transparent 1px), radial-gradient(ellipse at 50% 35%, #102539 0, #091522 48%, #060d16 100%); background-size: 40px 40px, 40px 40px, 100% 100%; }

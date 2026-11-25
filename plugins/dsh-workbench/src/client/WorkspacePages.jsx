@@ -7,6 +7,7 @@ import { AgentCreationAssistant } from './AgentCreationAssistant.jsx';
 import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
 import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
 import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
+import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
 import { canAssignCardAgent, cardsForSearch, completedTaskSummaryMatches, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
@@ -2245,12 +2246,16 @@ function BusinessCard({ card, starter, agents, handoff, busy, onSelect, executio
   const summary = card.description?.trim();
   const metric = overviewMetric(card);
   const result = completedResultForHandoff(handoff);
-  const failure = failedExecutionDetails(handoff);
+  const execution = handoff?.execution;
+  const failure = summarizeTaskFailure(execution);
+  const goal = typeof handoff?.goal === 'string' ? taskGoalPreview(handoff.goal.trim()) : '';
+  const taskLabel = ['starting', 'running'].includes(execution?.status) ? '当前交办'
+    : execution?.status === 'interrupted' ? '待核对交办' : '最近交办';
   const status = (handoff && statusForTask(handoff)) ?? 'idle';
   const context = [
     `${contextId}-owner`,
     metric?.value != null && `${contextId}-metric`,
-    handoff && `${contextId}-status`,
+    handoff && `${contextId}-task`,
   ].filter(Boolean).join(' ');
   return <article className={`workspace-business-card is-${status}`}>
     <button className="workspace-card-main" type="button" disabled={busy} aria-label={card.title} aria-describedby={context}
@@ -2258,10 +2263,13 @@ function BusinessCard({ card, starter, agents, handoff, busy, onSelect, executio
       <span className="workspace-card-title">{card.title}</span>
       <span id={`${contextId}-owner`} className="workspace-card-project">{starter && '预置卡片 · '}{!inProject && `${card.projectName || '未归属项目'} · `}{ownerLabel}</span>
       {metric?.value != null && <span id={`${contextId}-metric`} className="workspace-card-metric">{metric.value}{metric.unit ? ` ${metric.unit}` : ''}<small>{metric.name}</small></span>}
-      {handoff && <span id={`${contextId}-status`} className={`workspace-card-status is-${status}`} title="最近一条任务的状态，不代表业务卡片整体状态"><i aria-hidden="true" />最近任务：{executionStatus(handoff.execution?.status, handoff)}</span>}
       {summary && <span className="workspace-card-summary">{summary}</span>}
-      {result?.summary && <span className="workspace-card-result" title={result.summary}>{result.summary}</span>}
-      {failure && <span className="workspace-card-result is-warning" title={failure.error || failure.reason}>{readableNativeSessionSettingsError(failure.error || failure.reason, failure.error || failure.reason || '任务中断，可打开详情查看')}</span>}
+      {handoff && <span id={`${contextId}-task`} className="workspace-card-task">
+        <span className={`workspace-card-status is-${status}`}><i aria-hidden="true" />{taskLabel} · {executionStatus(execution?.status, handoff)}</span>
+        <span className="workspace-card-task-goal" title={goal || undefined}>{goal || '未记录任务目标'}</span>
+      </span>}
+      {result?.summary && <span className="workspace-card-result" title={result.summary}>成果 · {result.summary}</span>}
+      {failure && <span className="workspace-card-result is-warning" title={failure.nextAction}>{failure.step || '打开卡片查看任务记录'}</span>}
       <span className="workspace-card-open-label" aria-hidden="true">→</span>
     </button>
   </article>;
