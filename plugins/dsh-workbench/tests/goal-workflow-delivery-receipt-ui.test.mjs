@@ -525,11 +525,15 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     const submit = panel.getByRole('button', { name: '提交结果供复核', exact: true });
     const reconcile = panel.getByRole('button', { name: '核对保存结果', exact: true });
     const saving = panel.getByText('正在保存结果提交…', { exact: true });
+    const saveStatus = await panel.locator('.task-save-feedback[role=status]').elementHandle();
+    const saveAlert = await panel.locator('.task-save-feedback[role=alert]').elementHandle();
     await summary.fill('本轮合成结果');
     await submit.press('Enter');
     await saving.waitFor();
+    expect(await saving.evaluate((node, status) => node === status, saveStatus)).toBe(true);
     await page.clock.fastForward(15_100);
     await reconcile.and(page.locator(':focus')).waitFor();
+    expect(await saveStatus.textContent()).toContain('保存结果尚未确认');
     expect(await summary.inputValue()).toBe('本轮合成结果');
     expect(await submit.isDisabled()).toBe(true);
     await page.evaluate(() => { window.ownerReadFailed = true; });
@@ -547,7 +551,9 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await saving.waitFor();
     await page.clock.fastForward(15_100);
     await reconcile.press('Enter');
-    await panel.getByText('已核对第 1 轮结果提交回执。', { exact: true }).waitFor();
+    const resultReceipt = panel.getByText('已核对第 1 轮结果提交回执。', { exact: true });
+    await resultReceipt.waitFor();
+    expect(await resultReceipt.evaluate((node, status) => node === status, saveStatus)).toBe(true);
     await parentRow.getByText('交付待复核', { exact: true }).waitFor();
     await page.getByRole('region', { name: '当前任务进展' }).getByRole('button', { name: '查看待复核步骤', exact: true }).waitFor();
     await panel.getByText('记录 Owner 人工复核', { exact: true }).press('Enter');
@@ -556,7 +562,9 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await note.fill('合成复核说明');
     await page.evaluate(() => { window.rejectOwnerReview = true; });
     await review.press('Enter');
-    await panel.getByRole('alert').filter({ hasText: '必交文件尚未核验。请核对本轮文件后再记录通过。' }).waitFor();
+    const filesRequired = panel.getByRole('alert').filter({ hasText: '必交文件尚未核验。请核对本轮文件后再记录通过。' });
+    await filesRequired.waitFor();
+    expect(await filesRequired.evaluate((node, alert) => node === alert, saveAlert)).toBe(true);
     await review.and(page.locator(':focus')).waitFor();
     expect(await note.inputValue()).toBe('合成复核说明');
     await page.evaluate(() => { window.rejectOwnerReview = false; });

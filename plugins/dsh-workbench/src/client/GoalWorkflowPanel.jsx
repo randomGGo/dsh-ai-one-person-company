@@ -791,6 +791,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           && !actionActivity.finished ? actionActivity : null;
         const collectionProgress = assignmentProgress?.kind === 'collection' ? assignmentProgress : null;
         const ownerSaveProgress = assignmentProgress?.kind === 'owner-save' ? assignmentProgress : null;
+        const canCheckOwnerSave = pendingOwnerSave && !ownerSaveProgress;
+        const ownerSaveError = ownerSaveProgress ? null : ownerSave?.error;
+        const ownerSaveStatus = ownerSaveProgress?.label ?? (pendingOwnerSave
+          ? '保存结果尚未确认。草稿已保留，请先核对当前步骤。' : ownerSave?.feedback);
         const currentReview = currentWorkflowReview(step);
         const inspectAttemptFile = typeof adapter.inspectGoalWorkflowDeliveryFile === 'function'
           ? observation => adapter.inspectGoalWorkflowDeliveryFile({ handoffId: handoff.id, stepId: step.id, ...observation }) : undefined;
@@ -1054,12 +1058,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               })()}
             </details>
           </>}
-          {ownerSaveProgress ? <p role="status">{ownerSaveProgress.label}</p> : pendingOwnerSave ? <div className="workflow-step-actions">
-            <p role={ownerSave.error ? 'alert' : 'status'}>{ownerSave.error ?? '保存结果尚未确认。草稿已保留，请先核对当前步骤。'}</p>
-            <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={busy}
-              onClick={event => reconcileOwnerSave(step, ownerSaveKey, event.currentTarget)}>核对保存结果</button>
-          </div> : ownerSave?.error ? <p role="alert">{ownerSave.error}</p>
-            : ownerSave?.feedback && <p role="status">{ownerSave.feedback}</p>}
+          <div className={canCheckOwnerSave ? 'workflow-step-actions' : undefined}>
+            <p className="task-save-feedback" role="status" aria-atomic="true">{!ownerSaveError && ownerSaveStatus}</p>
+            <p className="task-save-feedback" role="alert">{ownerSaveError}</p>
+            {canCheckOwnerSave && <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={busy}
+              onClick={event => reconcileOwnerSave(step, ownerSaveKey, event.currentTarget)}>核对保存结果</button>}
+          </div>
           {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
             workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}
             inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}
