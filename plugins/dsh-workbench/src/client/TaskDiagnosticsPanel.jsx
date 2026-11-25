@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { failedExecutionDetails } from './actions.mjs';
-import { describeTodoActivity, pendingWorkflowDecisions, todoActionMatchesTask, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { describeTodoActivity, pendingWorkflowDecisions, todoActionMatchesTask, workflowDecisionAppliesToTask, workflowParentLink } from './workspace-navigation.mjs';
 
 const roleLabels = { executor: '执行', reviewer: '独立复核', collector: '结果收集' };
 const stepLabels = { planned: '待派发', dispatched: '已派发', submitted: '待复核', rework: '待返工', accepted: '已验收' };
@@ -41,6 +41,7 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
   const workflow = workflowRead?.workflow;
   const model = buildTaskDiagnostics({ handoff, workflow, workflowProgress, permissions, reviews, decisions, proposal });
   const related = workflow?.status === 'child';
+  const parentLink = workflowParentLink(handoff, workflow);
   const targetId = (kind) => `task-diagnostic-${kind}-${handoff.id}`;
   const sectionLink = (kind, label) => <a className="text-link" href={`#${targetId(kind)}`} onClick={(event) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -73,7 +74,8 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
       {related && <p><b>工作流归属</b> · {model.relation
         ? [roleLabels[model.relation.role], model.relation.stepTitle, model.relation.attempt > 0 && `第 ${model.relation.attempt} 次执行`,
           model.relation.reviewRound > 0 && `第 ${model.relation.reviewRound} 轮复核`].filter(Boolean).join(' · ')
-        : '具体步骤或轮次待核对'} {model.relation && handoffAction(workflow.parentHandoffId, '查看原工作流与验收证据')}</p>}
+        : '具体步骤或轮次待核对'} {parentLink && typeof onViewHandoff === 'function' && <button className="button" type="button"
+          onClick={event => onViewHandoff(parentLink.task, { ...parentLink.options, trigger: event.currentTarget })}>查看原工作流与验收证据</button>}</p>}
       {workflow?.steps?.length > 0 && <details>
         <summary>各步骤的验收与返工轮次</summary>
         <ul>{workflow.steps.map((step) => <li key={step.id}>{step.title} · {stepLabels[step.status] ?? '状态待核对'}

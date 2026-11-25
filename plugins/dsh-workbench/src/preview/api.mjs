@@ -253,7 +253,7 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
     }
     if (method === 'getGoalWorkflow') {
       if (args.length !== 1) throw new Error('invalid-goal-workflow-get');
-      return goalWorkflow.get(args[0]);
+      return goalWorkflow.get(args[0], { includeAssignedStepTitle: true });
     }
     if (method === 'getGoalWorkflowSuggestion') {
       if (args.length !== 1) throw new Error('invalid-goal-workflow-suggestion-get');

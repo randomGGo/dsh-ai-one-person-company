@@ -288,6 +288,17 @@ export function canInspectTaskContinuation(handoff, decisions = []) {
     && decisions.some((decision) => decision.handoffId === handoff.id && decision.controlledWaitSourceValid === true);
 }
 
+export function workflowParentLink(handoff, workflow) {
+  const parentId = workflow?.parentHandoffId;
+  if (workflow?.handoffId !== handoff.id || workflow.status !== 'child' || !workflow.taskRelation
+    || typeof parentId !== 'string' || !parentId || parentId === handoff.id) return null;
+  return {
+    task: { id: parentId, cardId: handoff.cardId },
+    options: { expectedCardId: handoff.cardId, preserveSameCardDraft: true, openTaskSection: 'workflow',
+      workflowStepId: workflow.taskRelation.stepId },
+  };
+}
+
 export function openWorkflowSourceHandoff(action, handoffs = [], onViewHandoff, trigger, onMissing) {
   const source = handoffs.find((item) => todoActionMatchesTask(action, item));
   if (!source || typeof onViewHandoff !== 'function') {

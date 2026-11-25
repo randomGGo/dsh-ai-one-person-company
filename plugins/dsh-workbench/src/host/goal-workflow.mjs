@@ -219,7 +219,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     return summaries;
   }
 
-  function get(handoffId, { persistedRootOnly = false } = {}) {
+  function get(handoffId, { persistedRootOnly = false, includeAssignedStepTitle = false } = {}) {
     if (typeof handoffId !== 'string' || !handoffId.trim() || handoffId.length > 80) throw new Error('invalid-handoff-id');
     const row = store.db.prepare('SELECT binding_json,workflow_json FROM workbench_goal_workflows WHERE handoff_id=?').get(handoffId);
     if (!row) {
@@ -240,6 +240,21 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       const links = [...parents, review, collection].filter(Boolean);
       if (!links.length) return null;
       const { parentHandoffId, ...taskRelation } = links[0];
+      if (includeAssignedStepTitle && links.length === 1 && taskRelation.role !== 'executor') {
+        const parent = store.getHandoff(parentHandoffId);
+        const child = store.db.prepare('SELECT card_id FROM workbench_handoffs WHERE id=?').get(handoffId);
+        if (parent && child?.card_id === parent.cardId) {
+          const saved = store.db.prepare(`SELECT workflow_json FROM workbench_goal_workflows
+            WHERE handoff_id=? AND binding_json=? AND json_valid(workflow_json)`)
+            .get(parentHandoffId, JSON.stringify(bindingForRoot(parent)));
+          const workflow = saved && JSON.parse(saved.workflow_json);
+          if (workflow?.handoffId === parentHandoffId && WORKFLOW_STATUSES.has(workflow.status) && Array.isArray(workflow.steps)) {
+            const matches = workflow.steps.filter(step => step?.id === taskRelation.stepId);
+            const title = matches[0]?.title;
+            if (matches.length === 1 && typeof title === 'string' && title.trim()) taskRelation.stepTitle = title;
+          }
+        }
+      }
       return { handoffId, parentHandoffId, status: 'child', steps: [],
         ...(links.length === 1 ? { taskRelation } : {}) };
     }

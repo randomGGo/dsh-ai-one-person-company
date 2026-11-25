@@ -128,7 +128,7 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
   return {
     getGoalWorkflow(...args) {
       if (args.length !== 1) throw new Error('invalid-goal-workflow-get');
-      return goalWorkflow.get(requireString(args[0], 'invalid-handoff-id'));
+      return goalWorkflow.get(requireString(args[0], 'invalid-handoff-id'), { includeAssignedStepTitle: true });
     },
     getGoalWorkflowSuggestion(...args) {
       if (args.length !== 1) throw new Error('invalid-goal-workflow-suggestion-get');

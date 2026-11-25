@@ -550,7 +550,8 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     const opener = childDiagnostics.getByRole('button', { name: '查看原工作流与验收证据', exact: true });
     await page.getByRole('button', { name: '返回待办', exact: true }).focus();
     await opener.dispatchEvent('click');
-    await page.locator('#task-diagnostic-workflow-parent').and(page.locator(':focus')).waitFor();
+    const originatingStep = page.getByRole('heading', { name: '步骤 1 · 已派发', exact: true });
+    await originatingStep.and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: '返回上一个任务：合成执行子任务', exact: true }).press('Enter');
     await opener.and(page.locator(':focus')).waitFor();
 
@@ -565,7 +566,6 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     const parentShortcut = childWorkflowPanel.getByRole('button', { name: '查看父交办', exact: true });
     await parentShortcut.press('Enter');
     await page.getByRole('heading', { name: '合成父交付', exact: true }).waitFor();
-    const originatingStep = page.getByRole('heading', { name: '步骤 1 · 已派发', exact: true });
     await originatingStep.and(page.locator(':focus')).waitFor();
     expect(await originatingStep.evaluate(element => {
       const box = element.getBoundingClientRect();

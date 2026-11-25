@@ -10,7 +10,7 @@ import { WorkflowRunReproductionDraft, workflowRunReproductionFromDraft } from '
 import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
-import { openWorkflowSourceHandoff } from './workspace-navigation.mjs';
+import { openWorkflowSourceHandoff, workflowParentLink } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
@@ -544,8 +544,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const completedStatus = completedDelivery && completedDelivery.acceptedSteps === completedDelivery.totalSteps
     ? '已全部终验' : '步骤复核已完成';
   const pendingCount = unconfirmedDeliveries.length;
-  const parentTaskId = workflow?.handoffId === handoff.id && workflow.status === 'child' && workflow.taskRelation
-    && typeof workflow.parentHandoffId === 'string' && workflow.parentHandoffId !== handoff.id ? workflow.parentHandoffId : null;
+  const parentLink = workflowParentLink(handoff, workflow);
   return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流"
     onFocus={(event) => {
       if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
@@ -652,11 +651,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       </details>
     </> : workflow.status === 'child' || workflow.parentHandoffId ? <div className="execution-isolation-note">
       <p>{workflow.taskRelation?.stepTitle ? `工作流子任务 · ${workflow.taskRelation.stepTitle}` : '工作流子任务 · 所属步骤待核对'}</p>
-      {parentTaskId && typeof onViewHandoff === 'function' && <button className="button" type="button" disabled={busy}
-        onClick={event => onViewHandoff({ id: parentTaskId, cardId: handoff.cardId }, {
-          expectedCardId: handoff.cardId, preserveSameCardDraft: true, openTaskSection: 'workflow',
-          workflowStepId: workflow.taskRelation.stepId, trigger: event.currentTarget,
-        })}>查看父交办</button>}
+      {parentLink && typeof onViewHandoff === 'function' && <button className="button" type="button" disabled={busy}
+        onClick={event => onViewHandoff(parentLink.task, { ...parentLink.options, trigger: event.currentTarget })}>查看父交办</button>}
     </div> : <>
       <div className="workflow-status-summary">
         <p aria-live="polite" data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>

@@ -69,10 +69,11 @@ describe('independent failed review round reservation', () => {
     expect(store.db.prepare('SELECT * FROM workbench_goal_workflow_reviews WHERE review_handoff_id=?').get(oldId)).toEqual(oldRow);
     expect(workflow.getReviewAssignment(oldId)).toMatchObject({ current: false, reviewRound: 1 });
     expect(workflow.getReviewAssignment(next.id)).toMatchObject({ current: true, reviewRound: 2 });
-    expect(workflow.get(oldId)).toMatchObject({ parentHandoffId: root.id,
-      taskRelation: { role: 'reviewer', stepId, attempt: 1, reviewRound: 1 } });
-    expect(workflow.get(next.id)).toMatchObject({ parentHandoffId: root.id,
-      taskRelation: { role: 'reviewer', stepId, attempt: 1, reviewRound: 2 } });
+    expect(workflow.get(oldId, { includeAssignedStepTitle: true })).toMatchObject({ parentHandoffId: root.id,
+      taskRelation: { role: 'reviewer', stepId, stepTitle: 'deliver', attempt: 1, reviewRound: 1 } });
+    expect(workflow.get(next.id, { includeAssignedStepTitle: true })).toMatchObject({ parentHandoffId: root.id,
+      taskRelation: { role: 'reviewer', stepId, stepTitle: 'deliver', attempt: 1, reviewRound: 2 } });
+    expect(workflow.get(oldId).taskRelation).not.toHaveProperty('stepTitle');
     expect(workflow.get(root.id).steps[0].reviewAssignment).toMatchObject({ handoffId: next.id, reviewRound: 2 });
     const review = { handoffId: root.id, action: 'review', stepId, decision: 'accept', note: 'synthetic checked' };
     expect(() => workflow.updateAsAgent(review, oldId)).toThrow('goal-workflow-agent-context-invalid');
@@ -80,6 +81,8 @@ describe('independent failed review round reservation', () => {
       .run('new-review-session', 'new-review-request', next.id);
     expect(workflow.getTaskContextForPrompt({ handoff: next, sessionId: 'new-review-session', requestId: 'new-review-request' })).toContain(acceptance);
     expect(workflow.updateAsAgent(review, next.id).steps[0].status).toBe('accepted');
+    store.db.prepare('UPDATE workbench_goal_workflow_reviews SET step_id=? WHERE review_handoff_id=?').run(randomUUID(), oldId);
+    expect(workflow.get(oldId, { includeAssignedStepTitle: true }).taskRelation).not.toHaveProperty('stepTitle');
     expect(store.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
   it('rolls back the pending handoff and assignment when continuation reservation fails', async () => {

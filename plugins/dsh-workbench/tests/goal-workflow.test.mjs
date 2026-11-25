@@ -569,6 +569,8 @@ describe('goal workflow lifecycle', () => {
     expect(service.createCollectionHandoff(root.id, step.id).id).toBe(collector.id);
     const assignment = service.getCollectionAssignment(collector.id);
     expect(assignment).toMatchObject({ rootHandoffId: root.id, stepId: step.id, attempt: 1, current: true });
+    expect(service.get(collector.id, { includeAssignedStepTitle: true })).toMatchObject({ parentHandoffId: root.id,
+      taskRelation: { role: 'collector', stepId: step.id, stepTitle: '实际执行', attempt: 1 } });
     store.db.prepare(`UPDATE workbench_handoffs SET execution_status='running',execution_session_id='collector-session',execution_request_id='collector-request' WHERE id=?`).run(collector.id);
     context = { actorId: DEFAULT_CEO_AGENT_ID, sessionId: 'collector-session', taskId: collector.id, role: 'ceo',
       handoffId: collector.id, projectName: '目标项目', parentHandoffId: root.id, stepId: step.id,
