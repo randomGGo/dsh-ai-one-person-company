@@ -643,6 +643,8 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
   const cancelControl = useRef(null);
   const nameControl = useRef(null);
   const beforeDiscard = useRef(null);
+  const permissionsDisclosure = useRef(null);
+  const grantFocusIndex = useRef(null);
   const [downloadError, setDownloadError] = useState('');
   const [retirementPreview, setRetirementPreview] = useState(null);
   const [retirementSuccessorId, setRetirementSuccessorId] = useState('');
@@ -692,6 +694,15 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
   useEffect(() => {
     setRetirementPreview(null); setRetirementSuccessorId('');
   }, [draft.id]);
+  useEffect(() => {
+    const index = grantFocusIndex.current;
+    if (index === null) return;
+    grantFocusIndex.current = null;
+    const disclosure = permissionsDisclosure.current;
+    const target = disclosure?.querySelectorAll('[data-agent-grant-path]')[index]
+      ?? disclosure?.querySelector('[data-agent-grant-add]:enabled') ?? disclosure?.querySelector('summary');
+    target?.focus();
+  }, [grants.length]);
   const updateGrant = (index, grant) => onDraftChange({ ...draft, archiveGrants: grants.map((item, itemIndex) => itemIndex === index ? grant : item) });
   const downloadSkill = async () => {
     setDownloadError('');
@@ -772,7 +783,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
-    <details className="agent-profile-advanced agent-permission-disclosure">
+    <details ref={permissionsDisclosure} className="agent-profile-advanced agent-permission-disclosure">
       <summary>权限设置 <small>· {grants.length ? `${grants.length} 条目录声明` : '未配置档案目录'}</small></summary>
       <fieldset>
         <legend>档案目录权限声明</legend>
@@ -786,12 +797,18 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
         </>}
         {!grants.some((grant) => grant.operations?.includes('read')) && <small>未配置可读目录。</small>}
         {grants.map((grant, index) => <div className="agent-profile-grant" key={index}>
-          <label>档案子目录<input disabled={busy} maxLength={300} value={grant.path} placeholder="例如：02-项目档案/项目名" onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>
+          <label>档案子目录<input data-agent-grant-path="" disabled={busy} maxLength={300} value={grant.path} placeholder="例如：02-项目档案/项目名" onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>
           <small>目录声明：{grant.path || '未填写'}；{!grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效' : !archiveIdentityValid ? '档案目录身份未确认，读取已锁定' : grant.archiveBindingId !== archiveBindingId ? '声明绑定与当前档案不符，声明未生效' : '声明匹配当前档案绑定，读取需核对任务授权'}</small>
           <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy} checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}{value !== 'read' && <small>待启用/审批</small>}</label>)}</div>
-          <button className="button" type="button" disabled={busy} onClick={() => onDraftChange({ ...draft, archiveGrants: grants.filter((_, itemIndex) => itemIndex !== index) })}>移除目录</button>
+          <button className="button" type="button" disabled={busy} aria-label={`移除目录：${grant.path || `第 ${index + 1} 项`}`} onClick={() => {
+            grantFocusIndex.current = Math.max(0, Math.min(index, grants.length - 2));
+            onDraftChange({ ...draft, archiveGrants: grants.filter((_, itemIndex) => itemIndex !== index) });
+          }}>移除目录</button>
         </div>)}
-        <button className="button" type="button" disabled={busy || !archiveBindingId || !archiveIdentityValid} onClick={() => onDraftChange({ ...draft, archiveGrants: [...grants, { path: '', archiveBindingId, operations: [] }] })}>添加档案目录</button>
+        <button data-agent-grant-add="" className="button" type="button" disabled={busy || !archiveBindingId || !archiveIdentityValid} onClick={() => {
+          grantFocusIndex.current = grants.length;
+          onDraftChange({ ...draft, archiveGrants: [...grants, { path: '', archiveBindingId, operations: [] }] });
+        }}>添加档案目录</button>
       </fieldset>
     </details>
     <label className="agent-management-duty">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
