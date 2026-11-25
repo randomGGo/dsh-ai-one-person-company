@@ -94,6 +94,11 @@ function AgentCanvasReturn({ context, busy }) {
   </div>;
 }
 
+function showEditorHeading(heading) {
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: 'start' });
+}
+
 export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, modelDraftStatus, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -349,13 +354,13 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
       </small>}
       <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus}
-        onGoToModelSettings={hasModelSettings ? () => modelSettingsHeading.current?.focus() : undefined}
+        onGoToModelSettings={hasModelSettings ? () => showEditorHeading(modelSettingsHeading.current) : undefined}
         busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
       {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} />}
       {hasModelSettings && <section className="agent-model-settings" aria-labelledby={modelSettingsTitleId}>
         <h4 ref={modelSettingsHeading} id={modelSettingsTitleId} tabIndex={-1}>模型设置</h4>
         {renderExistingAgentSettings(draft)}
-        <button className="text-link agent-draft-return" type="button" onClick={() => editorHeading.current?.focus()}>返回成员资料</button>
+        <button className="text-link agent-draft-return" type="button" onClick={() => showEditorHeading(editorHeading.current)}>返回成员资料</button>
       </section>}
     </section>}
     {!draft && previewHierarchy && creationOpen && <div id="agent-desktop-create" className="agent-creation-options agent-desktop-create" aria-label="选择 Agent 创建方式" onClickCapture={(event) => {

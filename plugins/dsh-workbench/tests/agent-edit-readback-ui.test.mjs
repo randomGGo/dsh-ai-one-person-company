@@ -123,6 +123,9 @@ it('protects both model drafts when saving or leaving the Agent editor', () =>
     };
     await goToModels.press('Enter');
     await modelSettings.getByRole('heading', { name: '模型设置', exact: true }).and(page.locator(':focus')).waitFor();
+    const modelButtonBox = await trigger.boundingBox();
+    expect(modelButtonBox.y).toBeGreaterThanOrEqual(0);
+    expect(modelButtonBox.y + modelButtonBox.height).toBeLessThanOrEqual(page.viewportSize().height);
     await chooseDshModel();
     await expect.poll(() => submit.isDisabled()).toBe(true);
     await modelSettings.getByRole('button', { name: '返回成员资料', exact: true }).press('Enter');
