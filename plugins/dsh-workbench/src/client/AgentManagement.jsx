@@ -106,6 +106,9 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const templatePreviewControl = useRef(null);
   const previewHeading = useRef(null);
   const editorRegion = useRef(null);
+  const editorHeading = useRef(null);
+  const modelSettingsHeading = useRef(null);
+  const modelSettingsTitleId = useId();
   const editorWasOpen = useRef(false);
   const editControls = useRef(new Map());
   const rosterSearch = useRef(null);
@@ -114,6 +117,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     .sort((left, right) => left.localeCompare(right, 'zh-CN'));
   const hasGlobalMembers = agents.some((agent) => !agent.projectName);
   const scopeAvailable = rosterScope === 'global' ? hasGlobalMembers : rosterProjects.some((project) => `project:${project}` === rosterScope);
+  const hasModelSettings = Boolean(draft?.id && renderExistingAgentSettings);
   const activeScope = scopeAvailable ? rosterScope : '';
   const rosterFiltered = Boolean(memberSearch || activeScope);
   const nameCounts = new Map();
@@ -339,14 +343,20 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     {!draft && canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
     {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
       {canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
-      <div className="agent-management-editor-heading"><h4>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{(modelDraftStatus || agentManagementDraftDirty(draft, agents)) && <span className="agent-management-dirty">未保存</span>}</div>
+      <div className="agent-management-editor-heading"><h4 ref={editorHeading} tabIndex={-1}>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{(modelDraftStatus || agentManagementDraftDirty(draft, agents)) && <span className="agent-management-dirty">未保存</span>}</div>
       {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
       {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
         导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
       </small>}
-      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus} busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
+      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus}
+        onGoToModelSettings={hasModelSettings ? () => modelSettingsHeading.current?.focus() : undefined}
+        busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
       {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} />}
-      {draft.id && renderExistingAgentSettings?.(draft)}
+      {hasModelSettings && <section className="agent-model-settings" aria-labelledby={modelSettingsTitleId}>
+        <h4 ref={modelSettingsHeading} id={modelSettingsTitleId} tabIndex={-1}>模型设置</h4>
+        {renderExistingAgentSettings(draft)}
+        <button className="text-link agent-draft-return" type="button" onClick={() => editorHeading.current?.focus()}>返回成员资料</button>
+      </section>}
     </section>}
     {!draft && previewHierarchy && creationOpen && <div id="agent-desktop-create" className="agent-creation-options agent-desktop-create" aria-label="选择 Agent 创建方式" onClickCapture={(event) => {
       const button = event.target.closest('button');
@@ -644,7 +654,7 @@ function archiveGrantDraftIssue(grant, agentName) {
   return grant.operations?.length ? null : { field: 'operations', message: '请至少选择一项操作，或移除此目录。' };
 }
 
-function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStatus, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
+function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStatus, onGoToModelSettings, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
   const busy = workbenchBusy || Boolean(editSaveStatus);
   const saveNeedsCheck = Boolean(editSaveStatus && editSaveStatus !== 'saving');
   const editConflict = editSaveStatus?.includes('conflict');
@@ -793,10 +803,11 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
           onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' });
         }}>保存</button>
       <button ref={cancelControl} className="button" type="button" disabled={workbenchBusy} aria-expanded={confirmDiscard} onClick={requestDiscard}>取消</button>
+      {onGoToModelSettings && <button className="text-link agent-draft-return" type="button" disabled={confirmDiscard} onClick={onGoToModelSettings}>转到模型设置</button>}
     </div>
     {modelDraftStatus && <p className="note agent-model-draft-note" id={modelDraftHintId}>{modelDraftStatus === 'saving'
       ? '正在等待模型保存结果，完成后可继续保存成员资料。'
-      : '请先在下方模型设置中保存或放弃模型更改，再保存成员资料。'}</p>}
+      : '请先在模型设置中保存或放弃模型更改，再保存成员资料。'}</p>}
     {editSaveStatus && <div className="notice agent-edit-save-feedback">
       <p role="status">{{ saving: '正在等待 Agent 保存回执…', checking: '正在读取该 Agent 的当前配置…',
         unconfirmed: '保存结果待核对。已保留本次草稿。', different: '当前配置与提交内容仍有差异。已保留草稿，可继续核对。',

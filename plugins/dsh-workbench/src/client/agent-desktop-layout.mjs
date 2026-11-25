@@ -223,6 +223,14 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   margin: 0;
 }
 .workbench .agent-management .agent-draft-return { justify-self: start; min-height: 32px; }
+.workbench .agent-management .agent-model-settings {
+  display: grid;
+  gap: var(--wb-space-component, 12px);
+  min-inline-size: 0;
+}
+.workbench .agent-management :is(.agent-model-settings, .agent-management-editor-heading) > h4 {
+  scroll-margin-block: var(--wb-space-component, 12px);
+}
 .workbench .agent-management .agent-roster-search {
   display: flex;
   flex-wrap: wrap;

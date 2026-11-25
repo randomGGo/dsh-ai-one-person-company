@@ -114,12 +114,20 @@ it('protects both model drafts when saving or leaving the Agent editor', () =>
     const project = form.getByRole('combobox', { name: '项目', exact: true });
     const localModel = form.getByRole('combobox', { name: '模型', exact: true });
     const cancel = form.getByRole('button', { name: '取消', exact: true });
+    const goToModels = form.getByRole('button', { name: '转到模型设置', exact: true });
+    const modelSettings = form.getByRole('region', { name: '模型设置', exact: true });
+    const memberHeading = form.getByRole('heading', { name: '编辑 Agent', exact: true });
     const chooseDshModel = async () => {
       await trigger.press('Enter');
       await page.getByRole('option', { name: '合成 DSH 模型', exact: true }).click();
     };
+    await goToModels.press('Enter');
+    await modelSettings.getByRole('heading', { name: '模型设置', exact: true }).and(page.locator(':focus')).waitFor();
     await chooseDshModel();
     await expect.poll(() => submit.isDisabled()).toBe(true);
+    await modelSettings.getByRole('button', { name: '返回成员资料', exact: true }).press('Enter');
+    await memberHeading.and(page.locator(':focus')).waitFor();
+    expect(await trigger.textContent()).toContain('合成 DSH 模型');
     const nameBox = await name.boundingBox();
     const projectBox = await project.boundingBox();
     expect(projectBox.y).toBeCloseTo(nameBox.y);
