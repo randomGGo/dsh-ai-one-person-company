@@ -15,6 +15,7 @@
 .workbench .card-run-history-item strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .workbench .card-run-history-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; min-width: 0; overflow-wrap: anywhere; }
 .workbench .card-run-history-state { padding: 1px 6px; border: 1px solid #365863; border-radius: 5px; background: #182c38; color: #c2ddd8; }
+.workbench .card-run-history .card-run-history-excerpt { grid-column: 1; overflow-wrap: anywhere; color: #bad9d7; }
 .workbench .card-run-history-open { grid-column: 2; grid-row: 1 / span 2; color: #aec9d5; font-size: 1.125rem; }
 .workbench .card-run-history-item:hover:not(:disabled) { background: #1a303b; }
 .workbench .card-run-history-item:disabled { opacity: .62; cursor: default; }

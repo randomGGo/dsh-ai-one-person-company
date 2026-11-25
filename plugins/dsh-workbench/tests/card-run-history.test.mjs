@@ -16,7 +16,7 @@ it('keeps card run history separate and filters only the available readback', as
       const tasks = [
         ['newest', repeatedGoal + '保留本次原文末尾', 'completed', '2026-11-23T12:00:00'],
         ['failed', '此卡失败', 'failed', '2026-11-22T12:00:00'],
-        ['older', repeatedGoal + '其他轮次原文末尾', 'completed', '2026-11-23T12:00:00'],
+        ['older', repeatedGoal + '\\n其他轮次原文末尾', 'completed', '2026-11-23T09:30:00'],
         ['extra', '此卡第四条', 'completed', '2026-11-20T12:00:00'],
         ['fifth', '此卡第五条', 'completed', '2026-11-19T12:00:00'],
         ['sixth', '此卡第六条', 'completed', '2026-11-18T12:00:00'],
@@ -54,7 +54,8 @@ it('keeps card run history separate and filters only the available readback', as
     expect(await description(repeated.first())).toContain('合成复核 Agent');
     expect(await description(repeated.last())).toContain('前一轮复核 Agent');
     expect(await repeated.first().locator('time').getAttribute('datetime')).toBe('2026-11-23T12:00:00');
-    expect(await repeated.last().locator('time').innerText()).toBe(await repeated.first().locator('time').innerText());
+    expect(await repeated.last().locator('time').getAttribute('datetime')).toBe('2026-11-23T09:30:00');
+    expect(await repeated.first().locator('time').innerText()).toMatch(/^创建于/);
     for (const [row, taskId] of [[repeated.first(), 'newest'], [repeated.last(), 'older']]) {
       expect(await row.getByText(`编号 ${taskId}`, { exact: true }).count()).toBe(1);
       expect(await history.getByRole('button', { name: new RegExp(`编号 ${taskId}$`, 'u') }).count()).toBe(1);
@@ -79,8 +80,15 @@ it('keeps card run history separate and filters only the available readback', as
     const search = history.getByRole('searchbox', { name: '查找本卡交办', exact: true });
     await search.fill('其他轮次原文末尾');
     expect(await history.getByRole('listitem').count()).toBe(1);
-    await history.getByRole('button', { name: /编号 older$/u }).press('Enter');
+    const matchingRow = history.getByRole('button', { name: /编号 older$/u });
+    expect(await matchingRow.getByText(/匹配内容 · .*其他轮次原文末尾/u).count()).toBe(1);
+    expect(await description(matchingRow)).toContain('其他轮次原文末尾');
+    expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await matchingRow.press('Enter');
     expect(await page.evaluate(() => window.detailsOpened.pop()?.[0])).toBe('older');
+    await search.fill('extr');
+    expect(await history.getByRole('button', { name: /此卡第四条.*编号 extra$/u }).count()).toBe(1);
+    expect(await history.getByText(/^匹配内容/u).count()).toBe(0);
     await search.fill('任务编号：extra');
     expect(await history.getByRole('button', { name: /此卡第四条/u }).count()).toBe(1);
     await search.fill('任务编号：unrelated');

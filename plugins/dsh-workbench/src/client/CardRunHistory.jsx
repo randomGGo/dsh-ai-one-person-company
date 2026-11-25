@@ -6,6 +6,15 @@ import './card-run-history.css';
 
 const BATCH_SIZE = 3;
 
+function goalMatchExcerpt(goal, needle) {
+  const matchAt = goal.toLocaleLowerCase().indexOf(needle);
+  if (matchAt < 0) return '';
+  const start = Math.max(0, matchAt - 10);
+  const end = Math.min(goal.length, matchAt + 58);
+  const excerpt = goal.slice(start, end).replace(/\s+/gu, ' ').trim();
+  return `${start > 0 ? '…' : ''}${excerpt}${end < goal.length ? '…' : ''}`;
+}
+
 export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false }) {
   const [query, setQuery] = useState(restoreView?.query ?? '');
   const [status, setStatus] = useState(restoreView?.status ?? '');
@@ -34,17 +43,16 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
     (row?.querySelector('button:not(:disabled)') ?? row)?.focus();
     nextFocusIndex.current = null;
   }, [limit]);
-  const { history, summaryCounts } = useMemo(() => {
-    const summaryCounts = new Map();
+  const { history, titleCounts } = useMemo(() => {
+    const titleCounts = new Map();
     const history = handoffsForCard(handoffs, cardId).map(task => {
       const goal = typeof task.goal === 'string' ? task.goal : '';
       const title = taskGoalPreview(goal) || '未记录任务目标';
       const time = formatLocalDateTime(task.createdAt);
-      const summary = JSON.stringify([title, time]);
-      summaryCounts.set(summary, (summaryCounts.get(summary) ?? 0) + 1);
-      return { task, goal, title, time, summary, status: describeExecution(task.execution?.status ?? 'pending', task) };
+      titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+      return { task, goal, title, time, status: describeExecution(task.execution?.status ?? 'pending', task) };
     });
-    return { history, summaryCounts };
+    return { history, titleCounts };
   }, [handoffs, cardId, describeExecution]);
   const states = Array.from(new Set(history.map(item => item.status)));
   // A disappearing state never silently changes the chosen filter to all records.
@@ -100,27 +108,33 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
         }}>查看全部 {queryMatches.length} 条匹配</button>}
       </div>
       {matches.length === 0 ? taskNumber !== null && outsideMatches === 0 && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
-        {visible.map(({ task, title, time, summary, status: execution }, index) => {
+        {visible.map(({ task, goal, title, time, status: execution }, index) => {
           const goalId = `${historyId}-goal-${index}`;
           const timeId = `${historyId}-time-${index}`;
           const stateId = `${historyId}-state-${index}`;
           const agentId = `${historyId}-agent-${index}`;
           const numberId = `${historyId}-number-${index}`;
+          const excerptId = `${historyId}-excerpt-${index}`;
           const agent = task.snapshot?.agent?.name;
-          const showNumber = Boolean(taskNumber) || summaryCounts.get(summary) > 1;
+          const matchInGoal = needle && !exactTask && !title.toLocaleLowerCase().includes(needle)
+            ? goalMatchExcerpt(goal, needle) : '';
+          const showNumber = Boolean(taskNumber) || titleCounts.get(title) > 1
+            || Boolean(needle && task.id.toLocaleLowerCase().includes(needle));
+          const description = [stateId, agent && agentId, matchInGoal && excerptId].filter(Boolean).join(' ');
           return <li key={task.id} tabIndex={-1}>
             <button className="card-run-history-item" type="button" disabled={busy}
               ref={task.id === restoreView?.taskId ? restoredRow : undefined}
               onClick={event => onOpen(task, event.currentTarget, { query, status, date, limit, filtersOpen: filterControl.current?.parentElement.open ?? false })}
-              aria-labelledby={`${goalId} ${timeId}${showNumber ? ` ${numberId}` : ''}`} aria-describedby={agent ? `${stateId} ${agentId}` : stateId}>
+              aria-labelledby={`${goalId} ${timeId}${showNumber ? ` ${numberId}` : ''}`} aria-describedby={description}>
               <strong id={goalId}>{title}</strong>
               <small className="card-run-history-context">
                 <span id={stateId} className="card-run-history-state">{execution}</span>
-                <time id={timeId} dateTime={task.createdAt}>{time}</time>
+                <time id={timeId} dateTime={task.createdAt}>创建于 {time}</time>
                 {agent && <span id={agentId}>{agent}</span>}
                 {showNumber && <span id={numberId}>编号 {task.id}</span>}
               </small>
               <span className="card-run-history-open" aria-hidden="true">›</span>
+              {matchInGoal && <small id={excerptId} className="card-run-history-excerpt">匹配内容 · {matchInGoal}</small>}
             </button>
             {readFeedback?.taskId === task.id && readFeedback.content}
           </li>;
