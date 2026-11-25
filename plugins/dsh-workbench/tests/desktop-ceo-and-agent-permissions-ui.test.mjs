@@ -34,6 +34,9 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
           })) : [];
           if (hasHistory) handoffs.push(...data.handoffs.filter(item => ['failed', 'queued_paused'].includes(item.execution.status)));
           return { ...data, handoffs, unassignedTargetHandoffCapability: true, ceoControlledPatrolCapability: true, archiveWorkspaceCapability: true,
+            ...(hasHistory ? { goalWorkflowToolsCapability: true, unassignedTargets: [
+              { id: 'synthetic-attribution-target', goal: '合成 CEO 待判断目标', cardId: null, status: 'pending_attribution' },
+            ] } : {}),
             reviewRequests: hasHistory ? [{ id: 'synthetic-review', handoffId: handoffs[0].id, status: 'pending_user', risk: 'important', resultSummary: '合成验收请求摘要' }] : [],
             pendingDeliveryAcceptances: hasHistory ? [{ handoffId: handoffs[1].id, stepId: 'synthetic-step', attempt: 1, stepTitle: '合成终验环节' }] : [],
             ceoManualReviewHandoff: hasHistory ? handoffs[2] : null,
@@ -103,6 +106,21 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
             window.completeTargetHandoff = ({ receiptLost = false } = {}) => {
               if (receiptLost) reject(Error('合成交办回执未收到'));
               else resolve(window.createdTargetHandoff);
+            };
+          });
+        },
+        createUnassignedTargetAttributionHandoff: async (input) => {
+          const data = await fixture.getWorkspace();
+          const card = data.cards.find(item => item.id === 'dsh-workbench-default-card-v1-workbench');
+          const agent = data.agents.find(item => item.id === card.responsibleAgentId);
+          const goal = '合成 CEO 归属判断任务';
+          (window.targetAttributionRequests ??= []).push(input);
+          window.createdAttributionHandoff ??= { id: 'synthetic-attribution-handoff', goal, cardId: card.id, agentId: agent.id,
+            createdAt: new Date().toISOString(), status: 'pending', execution: { status: 'pending' }, snapshot: { goal, card, agent } };
+          return new Promise((resolve, reject) => {
+            window.completeTargetAttribution = ({ receiptLost = false } = {}) => {
+              if (receiptLost) reject(Error('合成归属任务回执未收到'));
+              else resolve(window.createdAttributionHandoff);
             };
           });
         },
@@ -509,6 +527,27 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await expect.poll(() => openHandoff.evaluate(button => document.activeElement === button)).toBe(true);
     await historical.keyboard.press('Enter');
     await historical.getByRole('heading', { name: goal, exact: true }).waitFor();
+    await historical.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    const attributionRow = targets.getByRole('listitem').filter({ hasText: '合成 CEO 待判断目标' });
+    const createAttribution = attributionRow.getByRole('button', { name: '创建 CEO 归属任务', exact: true });
+    const attributionProgress = attributionRow.getByRole('status').filter({ hasText: '正在创建 CEO 归属任务' });
+    await createAttribution.press('Enter');
+    await attributionProgress.waitFor();
+    expect(await createAttribution.getAttribute('aria-disabled')).toBe('true');
+    expect(await createAttribution.evaluate(button => button === document.activeElement)).toBe(true);
+    await historical.evaluate(() => window.completeTargetAttribution({ receiptLost: true }));
+    await attributionRow.getByRole('alert').filter({ hasText: '暂未确认 CEO 归属任务已创建' }).waitFor();
+    await historical.keyboard.press('Enter');
+    await attributionProgress.waitFor();
+    expect(await historical.evaluate(() => window.targetAttributionRequests)).toEqual([
+      { targetId: 'synthetic-attribution-target' }, { targetId: 'synthetic-attribution-target' },
+    ]);
+    await historical.evaluate(() => window.completeTargetAttribution());
+    await attributionRow.getByRole('status').filter({ hasText: '已关联 CEO 归属任务，状态为待手动执行' }).waitFor();
+    const openAttribution = attributionRow.getByRole('button', { name: '打开 CEO 归属任务', exact: true });
+    await expect.poll(() => openAttribution.evaluate(button => document.activeElement === button)).toBe(true);
+    await historical.keyboard.press('Enter');
+    await historical.getByRole('heading', { name: '合成 CEO 归属判断任务', exact: true }).waitFor();
     expect(await historical.evaluate(() => window.writes)).toEqual([]);
   } finally { await browser.close(); }
 }, 20000);
