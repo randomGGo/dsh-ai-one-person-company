@@ -399,7 +399,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
     <p><b>用户接受</b> · {onAccept ? '待确认' : '未登记（当前只读）'}</p>
     {onAccept && <details ref={acceptanceRef} id={deliveryAcceptanceId(step.id)} data-delivery-files={filesReady ? undefined : fileTargetId}>
       <summary>确认接受本轮交付</summary>
-      <p>第 {attempt.attempt} 轮 · <code>{attempt.resultDigest}</code></p>
+      <p>本次确认对应第 {attempt.attempt} 轮的成果。</p>
       {files.length > 0 && (filesReady ? <p>保存时会重新核对文件版本。</p> : <p>
         <span id={fileRequirementId}>{previewUnavailable ? '当前无法预览必交文件，暂不能终验。' : '请先预览同一工作区版本的全部必交文件。'}</span>{' '}
         <button type="button" className="text-link" aria-describedby={fileRequirementId} onClick={() => focusDeliveryAcceptance(acceptanceRef.current)}>

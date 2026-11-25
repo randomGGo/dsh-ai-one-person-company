@@ -832,6 +832,7 @@
   --wb-command-surface: #191e24;
   --wb-command-raised: #20262d;
   --wb-command-line: #353d46;
+  --wb-command-control-line: #788590;
   --wb-command-text: #f1f3f4;
   --wb-command-muted: #b6bdc5;
   --wb-command-accent: #a2d2bc;
@@ -900,6 +901,15 @@
 .workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row[aria-current="true"] {
   border-color: var(--wb-selection-line);
   background: var(--wb-active-surface);
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .workspace-task-row .button:not(:disabled, .button-primary),
+.workbench.command-workbench .delivery-review .workflow-file-read:not(:disabled),
+.workbench.command-workbench .delivery-review-decision textarea:not(:disabled, :focus) {
+  border-color: var(--wb-command-control-line);
+}
+.workbench.command-workbench .delivery-review-decision .text-link {
+  text-decoration: underline;
+  text-underline-offset: .18em;
 }
 @media (forced-colors: active) {
   .workbench.command-workbench .workbench-command-header .workbench-tab.is-active,
