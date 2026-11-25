@@ -4,6 +4,7 @@ import releaseNotes from '../release/current.json';
 import { ReleasePackageEvidence } from './ReleasePackageEvidence.jsx';
 import { LiveUpdateControls } from './LiveUpdateControls.jsx';
 import { diagnosticEnvironment, SupportDiagnostic, updateDiagnostic } from './SupportDiagnostic.jsx';
+import { readWithDeadline } from './workspace-read.mjs';
 import { RELEASE_REPOSITORY } from '../shared/release-source.mjs';
 import './release-center.css';
 
@@ -30,6 +31,10 @@ const UPDATE_OPERATION_MESSAGES = {
 function savedReadRelease() {
   try { return window.localStorage.getItem(readStateKey); } catch { return null; }
 }
+
+const readUpdateState = (adapter, controller) => readWithDeadline(() => adapter.getUpdateState(), controller);
+const updateStateReadError = (error) => error?.name === 'TimeoutError' ? '本机更新状态读取超时。'
+  : error?.message ?? '无法读取更新状态。';
 
 export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState, metadataRequest = 0 }) {
   const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
@@ -70,6 +75,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   }, [active, onUpdateState, visibleUpdateState]);
   const observedOperation = visibleUpdateState?.operationStatus;
   const staged = visibleUpdateState?.staged;
+  const retainedStage = staged && (staged.version === visibleUpdateState.currentVersion
+    || ['same', 'older'].includes(visibleUpdateState.stagedVersionRelation));
   const checkedRelease = visibleUpdateState?.lastCheckOutcome === 'checked'
     && visibleUpdateState.latest?.channel === visibleUpdateState.channel ? visibleUpdateState.latest : null;
   const availableVersion = visibleUpdateState?.updateAvailable === true ? checkedRelease?.version : null;
@@ -114,8 +121,15 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   useEffect(() => {
     const generation = ++updateGeneration.current;
     const requestSequence = ++updateReadSequence.current;
+    const controller = new AbortController();
     let current = true;
     const isCurrent = () => current && activeRef.current && generation === updateGeneration.current && adapterRef.current === adapter;
+    const cancelRead = () => {
+      current = false;
+      controller.abort();
+      updateStateRefreshRef.current?.abort();
+      if (generation === updateGeneration.current) updateGeneration.current += 1;
+    };
     const adapterChanged = updateStateAdapter !== adapter;
     if (adapterChanged) {
       setUpdateState(null);
@@ -130,21 +144,16 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       setMetadataNotice('');
       setPackageFeedback(null);
       setUpdateStateLoading(false);
-      return () => {
-        current = false;
-        if (generation === updateGeneration.current) updateGeneration.current += 1;
-      };
+      return cancelRead;
     }
     if (!updateAvailable) {
       setUpdateStateLoading(false);
-      return () => {
-        current = false;
-        if (generation === updateGeneration.current) updateGeneration.current += 1;
-      };
+      return cancelRead;
     }
     if (adapterChanged) setUpdateMessage('');
     setUpdateStateLoading(true);
-    adapter.getUpdateState().then((value) => {
+    setUpdateReadMessage('');
+    readUpdateState(adapter, controller).then((value) => {
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
       acceptUpdateState(adapter, value);
       setUpdateBusy(false);
@@ -156,12 +165,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       setUpdateStateLoading(false);
       setUpdateBusy(false);
       setPendingUpdateOperation(null);
-      setUpdateMessage(error?.message ?? '无法读取更新状态。');
+      setUpdateReadMessage(`${updateStateReadError(error)} 可以刷新本机状态后重试。`);
     });
-    return () => {
-      current = false;
-      if (generation === updateGeneration.current) updateGeneration.current += 1;
-    };
+    return cancelRead;
   }, [adapter, active, updateAvailable]);
 
   useEffect(() => {
@@ -169,6 +175,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     const operationStatus = visibleUpdateState?.operationStatus;
     if (!active || !updateAvailable || (!preparingDownload && !WORKING_UPDATE_STATUSES.has(operationStatus))) return undefined;
     let live = true;
+    const controller = new AbortController();
     let timer;
     let refreshCount = 0;
     const pollInterval = preparingDownload ? DOWNLOAD_POLL_INTERVAL : UPDATE_POLL_INTERVAL;
@@ -178,7 +185,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     const refresh = async () => {
       const requestSequence = ++updateReadSequence.current;
       try {
-        const current = await requestAdapter.getUpdateState();
+        const current = await readUpdateState(requestAdapter, controller);
         if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
         acceptUpdateState(requestAdapter, current);
         setUpdateReadMessage('');
@@ -193,12 +200,13 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       } catch (error) {
         if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
         setUpdateStateLoading(false);
-        setUpdateReadMessage(`${error?.message ?? '无法读取更新状态。'} 已保留上次读取状态；可手动刷新状态。`);
+        setUpdateReadMessage(`${updateStateReadError(error)} 已保留上次读取状态；可手动刷新状态。`);
       }
     };
     timer = window.setTimeout(refresh, pollInterval);
     return () => {
       live = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [adapter, active, updateAvailable, updatePollRevision, visibleUpdateState?.operationStatus, preparingDownload]);
@@ -209,12 +217,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     const isCurrent = () => activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
     if (!active || !updateAvailable || updateStateRefreshRef.current) return;
     const requestSequence = ++updateReadSequence.current;
-    const requestToken = {};
+    const requestToken = new AbortController();
     updateStateRefreshRef.current = requestToken;
     setUpdateStateRefreshing(true);
     setUpdateReadMessage('正在只读刷新更新状态…');
     try {
-      const current = await requestAdapter.getUpdateState();
+      const current = await readUpdateState(requestAdapter, requestToken);
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
       acceptUpdateState(requestAdapter, current);
       setUpdateReadMessage('本机更新状态已刷新。');
@@ -224,7 +232,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     } catch (error) {
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
       setUpdateStateLoading(false);
-      setUpdateReadMessage(`${error?.message ?? '无法读取更新状态。'} 已保留上次读取状态；可稍后重试。`);
+      setUpdateReadMessage(`${updateStateReadError(error)}${visibleUpdateState ? ' 已保留上次读取状态；可稍后重试。' : ' 可稍后重试。'}`);
       if (WORKING_UPDATE_STATUSES.has(visibleUpdateState?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } finally {
       if (updateStateRefreshRef.current === requestToken) {
@@ -253,7 +261,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     setPackageFeedback(null);
     setMetadataNotice(metadataOnly ? '正在检查版本信息，不下载更新包…' : '');
     try {
-      const value = await action();
+      const value = await (metadataOnly ? readWithDeadline(action) : action());
       if (!isCurrent()) return;
       updateReadSequence.current += 1;
       acceptUpdateState(requestAdapter, value);
@@ -269,13 +277,14 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     } catch (error) {
       if (!isCurrent()) return;
       if (metadataOnly) {
-        const detail = error?.message?.startsWith('update-') ? updateErrorText(error.message) : '无法检查版本。';
+        const detail = error?.name === 'TimeoutError' ? '检查发行版本超时。'
+          : error?.message?.startsWith('update-') ? updateErrorText(error.message) : '无法检查版本。';
         setMetadataNotice(`${detail} 可重试或导入离线 ZIP。此次未下载更新包。`);
       } else showResult(error?.message ?? '更新操作失败。');
-      if (typeof requestAdapter?.getUpdateState === 'function') {
+      if (!(metadataOnly && error?.name === 'TimeoutError') && typeof requestAdapter?.getUpdateState === 'function') {
         try {
           const requestSequence = ++updateReadSequence.current;
-          const current = await requestAdapter.getUpdateState();
+          const current = await readUpdateState(requestAdapter);
           if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
           acceptUpdateState(requestAdapter, current);
           if (!metadataOnly && !isOnlinePackageAction && current?.message) setUpdateMessage(current.message);
@@ -350,7 +359,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       showImportResult(error?.message ?? '离线包校验失败，暂存包未替换。');
       try {
         const requestSequence = ++updateReadSequence.current;
-        const current = await requestAdapter.getUpdateState();
+        const current = await readUpdateState(requestAdapter);
         if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
         acceptUpdateState(requestAdapter, current);
         if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
@@ -478,7 +487,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         </div>
         {checkedRelease && <p>最近确认的发行版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
         {staged && <div className="release-update-stage" role="status">
-          <b>本机待安装包 {staged.version}（{channelLabel(staged.channel)}）</b>
+          <b>{retainedStage ? '本机保留的暂存记录' : '本机待安装包'} {staged.version}（{channelLabel(staged.channel)}）</b>
           {stagedDsh && <span>包要求 DSH {stagedDsh}{incompatibleDsh ? `，当前更新器要求 DSH ${visibleUpdateState.dshCompatibility}。此包与当前 DSH 要求不匹配。` : ''}</span>}
           <span>{staged.sourceVerification === 'github-release-metadata-and-asset-digest'
             ? '在线获取时已比对固定 GitHub Release 与附件 SHA-256。'

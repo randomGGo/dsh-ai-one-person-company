@@ -582,11 +582,13 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await stage.textContent()).not.toContain(eligible);
       states.set('retained-stage', { ...initial, lastCheckOutcome: 'checked', message: 'update-no-stable-release', currentVersion: '1.2.0', stagedVersionRelation: 'older' });
       await refresh.click();
+      await expectText(stage, '本机保留的暂存记录 1.1.0');
       await expectText(stage, '暂存包低于当前运行版本，仅保留供核对。');
       await expectText(page.locator('.release-update'), '可以读取发行源，但 GitHub 未返回最新稳定版');
       expect(await stage.textContent()).not.toContain(eligible);
       states.set('retained-stage', { ...initial, currentVersion: '1.1.0', stagedVersionRelation: 'same' });
       await refresh.click();
+      await expectText(stage, '本机保留的暂存记录 1.1.0');
       await expectText(stage, '运行版本号与此暂存记录相同。');
       expect(await stage.textContent()).toContain('在线获取时已比对固定 GitHub Release 与附件 SHA-256');
       states.set('retained-stage', { ...initial, stagedVersionRelation: undefined });
@@ -954,6 +956,86 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await context.close();
     }
   }, 30000);
+
+  it('times out version reads, retains staged information and recovers without performing a package operation', async () => {
+    const name = 'version-read-timeouts';
+    const staged = { version: '0.1.2', channel: 'stable' };
+    const idle = { operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1', staged };
+    const states = new Map([[name, idle]]);
+    const held = new Map();
+    let finishInitial;
+    held.set(name, { promise: new Promise(resolve => { finishInitial = resolve; }) });
+    const { context, page, calls, actionCalls } = await createHarness(states, held);
+    let finishMetadata;
+    let checks = 0;
+    try {
+      await page.clock.install();
+      await page.exposeFunction('refreshVersion', () => {
+        checks++;
+        if (checks === 1) return new Promise(resolve => { finishMetadata = resolve; });
+        return { ...idle, lastCheckOutcome: 'checked', latest: { channel: 'stable', status: 'up-to-date', version: '0.1.1' } };
+      });
+      await page.evaluate((key) => {
+        const adapter = window.makeReleaseAdapter(key);
+        adapter.refreshUpdateMetadata = window.refreshVersion;
+        window.mountReleaseCenter(adapter);
+      }, name);
+      const localStatus = page.locator('.release-update-readback');
+      const refresh = page.getByRole('button', { name: '刷新本机状态', exact: true });
+      await expect.poll(() => calls.get(name)).toBe(1);
+      await page.clock.fastForward(15_100);
+      await expectText(localStatus, '本机更新状态读取超时');
+      await refresh.press('Enter');
+      await expectText(page.locator('.release-update'), '本机待安装包 0.1.2');
+      finishInitial({ operationStatus: 'closed', message: 'late-initial-read' });
+
+      let finishManual;
+      held.set(name, { promise: new Promise(resolve => { finishManual = resolve; }) });
+      await refresh.press('Enter');
+      await expect.poll(() => calls.get(name)).toBe(3);
+      await page.clock.fastForward(15_100);
+      await expectText(localStatus, '本机更新状态读取超时');
+      expect(await refresh.isDisabled()).toBe(false);
+      expect(await page.locator('.release-update-stage').textContent()).toContain('0.1.2');
+      await refresh.press('Enter');
+      await expectText(localStatus, '本机更新状态已刷新');
+      finishManual({ operationStatus: 'closed', message: 'late-manual-read' });
+      const check = page.getByRole('button', { name: '检查版本', exact: true });
+      await check.press('Enter');
+      await expect.poll(() => checks).toBe(1);
+      await page.clock.fastForward(15_100);
+      const metadata = page.locator('.release-metadata-feedback');
+      await expectText(metadata, '检查发行版本超时');
+      expect(await check.isDisabled()).toBe(false);
+      await check.press('Enter');
+      await expectText(metadata, '当前已是此渠道的最新版本');
+      finishMetadata({ ...idle, message: 'late-version-read' });
+      await expectText(metadata, '当前已是此渠道的最新版本');
+      expect(await page.locator('.release-center').textContent()).not.toMatch(/late-(initial|manual|version)-read/);
+
+      states.set(name, { ...idle, operationStatus: 'checking' });
+      await refresh.press('Enter');
+      await expectText(localStatus, '后台更新检查进行中');
+      const beforePoll = calls.get(name);
+      let finishPoll;
+      held.set(name, { promise: new Promise(resolve => { finishPoll = resolve; }) });
+      await page.clock.runFor(UPDATE_POLL_INTERVAL + 1);
+      await expect.poll(() => calls.get(name)).toBe(beforePoll + 1);
+      await page.clock.fastForward(15_100);
+      await expectText(localStatus, '本机更新状态读取超时');
+      expect(await check.isDisabled()).toBe(true);
+      expect(await refresh.isDisabled()).toBe(false);
+      states.set(name, idle);
+      await refresh.press('Enter');
+      await expectText(localStatus, '更新器空闲');
+      finishPoll({ operationStatus: 'closed', message: 'late-poll-read' });
+      await expectText(localStatus, '更新器空闲');
+      expect(await page.locator('.release-center').textContent()).not.toContain('late-poll-read');
+      expect(actionCalls.get(name) ?? 0).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }, 12_000);
 
   it('clears initial loading when manual idle state wins over a late initial read', async () => {
     const states = new Map([['initial', { operationStatus: 'idle', channel: 'stable' }]]);
