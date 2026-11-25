@@ -127,7 +127,11 @@ it('attributes declared files only to the bound receipt and previews only reques
     await files.getByRole('heading', { name: '必交文件（2）' }).and(page.locator(':focus')).waitFor();
     await firstFile.press('Enter');
     await files.getByText(/已预览 1 \/ 2/).waitFor();
-    await locateFile.press('Enter');
+    const nextAfterFirst = files.getByRole('button', { name: '核对下一份文件：notes.txt', exact: true });
+    expect(await nextAfterFirst.evaluate(node => node.closest('li').contains(document.activeElement))).toBe(true);
+    await firstFile.press('Tab');
+    await nextAfterFirst.and(page.locator(':focus')).waitFor();
+    await nextAfterFirst.press('Enter');
     await secondFile.and(page.locator(':focus')).waitFor();
     await secondFile.press('Enter');
     const older = firstFile.locator('..').getByText('来自旧工作区版本，请重新预览', { exact: true });
@@ -135,11 +139,13 @@ it('attributes declared files only to the bound receipt and previews only reques
     expect(await secondFile.locator('..').getByText('来自旧工作区版本，请重新预览').count()).toBe(0);
     expect(await firstFile.getAttribute('aria-describedby')).toBe(await older.getAttribute('id'));
     expect(await files.getByRole('button', { name: '继续终验' }).count()).toBe(0);
-    await locateFile.press('Enter');
+    const nextAfterSecond = files.getByRole('button', { name: `核对下一份文件：${longFile}`, exact: true });
+    await nextAfterSecond.press('Enter');
     await firstFile.and(page.locator(':focus')).waitFor();
     await firstFile.press('Enter');
     await files.getByRole('button', { name: '继续终验' }).waitFor();
     await older.waitFor({ state: 'detached' });
+    expect(await files.getByRole('button', { name: /^核对下一份文件/ }).count()).toBe(0);
     expect(await page.evaluate(() => ({ reads: window.reads, writes: window.writes })))
       .toEqual({ reads: [longFile, 'notes.txt', longFile], writes: 0 });
 

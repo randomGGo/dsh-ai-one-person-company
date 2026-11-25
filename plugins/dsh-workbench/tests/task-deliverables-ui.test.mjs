@@ -144,7 +144,7 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
   }
 }, 30000);
 
-it('keeps the previous workspace list available after a refresh times out', async () => {
+it('keeps the previous workspace list for reference after a refresh times out or fails', async () => {
   const { outputFiles } = await build({
     stdin: {
       contents: `
@@ -160,6 +160,8 @@ it('keeps the previous workspace list available after a refresh times out', asyn
           if (window.calls === 1) return list('docs/上次清单.txt');
           if (window.calls === 2) return new Promise(resolve => { window.resolveLate = () => resolve(list('docs/迟到清单.txt')); });
           if (window.calls === 3) return list('docs/当前清单.txt');
+          if (window.calls === 4) throw new Error('synthetic-read-failure');
+          if (window.calls === 5) return { status: 'unavailable', reason: 'git-inspection-failed', artifacts: [] };
           return { status: 'changed', reason: 'workspace-binding-changed', artifacts: [] };
         };
         const root = createRoot(document.getElementById('root'));
@@ -215,9 +217,18 @@ it('keeps the previous workspace list available after a refresh times out', asyn
     expect(await previousListLabel.count()).toBe(0);
 
     await refresh.press('Enter');
+    await feedback.getByText(/文件与差异检查失败/u).waitFor();
+    expect(await currentFile.isVisible()).toBe(true);
+    expect(await previousListLabel.isVisible()).toBe(true);
+    expect(await retry.evaluate(button => button === document.activeElement)).toBe(true);
+    await retry.press('Enter');
+    await feedback.getByText(/Git 只读检查失败/u).waitFor();
+    expect(await currentFile.isVisible()).toBe(true);
+    expect(await previousListLabel.isVisible()).toBe(true);
+    await retry.press('Enter');
     await feedback.getByText(/当前任务工作区绑定已变化/u).waitFor();
     expect(await currentFile.count()).toBe(0);
-    expect(await page.evaluate(() => window.calls)).toBe(4);
+    expect(await page.evaluate(() => window.calls)).toBe(6);
   } finally {
     await browser.close();
     if (ownedPids.length) {

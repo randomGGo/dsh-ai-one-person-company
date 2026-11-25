@@ -53,7 +53,7 @@ function ReadOnlyArtifactText({ artifact, file, openByDefault = false, label = '
   </details>;
 }
 
-function WorkflowFilePreview({ file, onPreview, label, fileControlId, olderRevision, registeredLogDigest, acceptedDigest, reproduction, onObservation, onOpenWorkspace, disabled }) {
+function WorkflowFilePreview({ file, onPreview, label, fileControlId, olderRevision, registeredLogDigest, acceptedDigest, reproduction, onObservation, onOpenWorkspace, nextAction, disabled }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const pending = useRef(null);
@@ -117,6 +117,7 @@ function WorkflowFilePreview({ file, onPreview, label, fileControlId, olderRevis
       {previewButton}
     </div> : previewButton}
     <p className="workflow-file-status" role="status">{notice}</p>
+    {nextAction}
     {canCheckWorkspace && <button type="button" className="button" aria-label={`查看执行任务的工作区：${file}`}
       disabled={disabled} onClick={event => onOpenWorkspace(event.currentTarget)}>查看执行任务的工作区</button>}
     {canShowFile && <>
@@ -431,7 +432,12 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const [fileObservations, setFileObservations] = useState(() => new Map());
   const acceptanceRef = useRef(null);
   const openAcceptance = () => focusDeliveryAcceptance(acceptanceRef.current, onFocusReceipt);
-  const observeFile = (file, observation) => setFileObservations(old => new Map(old).set(file, observation));
+  const observeFile = (file, observation) => setFileObservations((old) => {
+    const next = new Map(old);
+    next.delete(file);
+    if (observation) next.set(file, observation);
+    return next;
+  });
   const attempt = step.attempts?.at(-1);
   const artifactAttempt = step.result && Number.isInteger(step.attempt) && step.attempt > 0 &&
     attempt?.attempt === step.attempt && /^[a-f0-9]{64}$/.test(attempt.resultDigest ?? '') ? attempt : null;
@@ -446,6 +452,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const latestRevision = Math.max(0, ...files.map(file => file?.revision ?? 0));
   const filesReady = files.every(file => file?.revision === latestRevision);
   const needsPreview = files.findIndex(file => file?.revision !== latestRevision);
+  const lastPreviewedFile = [...fileObservations.keys()].at(-1);
   const previewUnavailable = requiredFiles.length > 0 && !onPreviewFile;
   const acceptanceId = deliveryAcceptanceId(step.id);
   const filesId = `${acceptanceId}-files`;
@@ -513,6 +520,9 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
         {onPreviewFile ? <WorkflowFilePreview file={file} onPreview={onPreviewFile} label="预览此文件" fileControlId={`${filesId}-file-${index}`}
           olderRevision={canConfirm && files[index] && files[index].revision < latestRevision}
           onOpenWorkspace={executionSource && onViewWorkspace ? trigger => onViewWorkspace(executionSource, trigger) : undefined}
+          nextAction={canConfirm && needsPreview >= 0 && file === lastPreviewedFile && index !== needsPreview &&
+            <button type="button" className="text-link" aria-label={`核对下一份文件：${requiredFiles[needsPreview]}`}
+              aria-controls={fileTargetId} disabled={busy} onClick={openAcceptance}>核对下一份文件</button>}
           acceptedDigest={acceptedFiles.find(item => item.path === file)?.digest} onObservation={observeFile} disabled={busy} /> : <code>{file}</code>}
       </li>)}</ul>
       {canConfirm && filesReady && <button type="button" className="button button-primary" aria-controls={acceptanceId}
@@ -637,13 +647,15 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
           if (fileRowControl && fileRowControl.ownerDocument.activeElement === fileRowControl) inspectListControl.current?.focus();
           setListResult(null);
         }
-        setResult({ ...result, ...context, checkedAt: new Date().toISOString() });
+        const inspection = { ...result, ...context, checkedAt: new Date().toISOString() };
+        setResult(listing && hasList && result.status === 'unavailable' && result.reason === 'git-inspection-failed'
+          ? { ...list, refreshFailure: inspection } : inspection);
       }
     } catch (reason) {
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
         const timedOut = reason?.name === 'TimeoutError';
         const failure = { status: 'unavailable', reason: timedOut ? 'inspection-timeout' : 'inspection-failed', ...context };
-        setResult(listing && timedOut && hasList ? { ...list, refreshFailure: failure } : failure);
+        setResult(listing && hasList ? { ...list, refreshFailure: failure } : failure);
       }
     } finally {
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) setPendingInspection(null);
