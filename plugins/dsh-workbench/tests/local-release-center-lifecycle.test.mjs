@@ -215,7 +215,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
         message: '更新包已暂存，通过 Release 来源、包内完整性和兼容性检查。' };
       states.set(name, staged);
       finishDownload(staged);
-      await expectText(page.locator('.release-update'), '本机待安装包 0.1.3');
+      await expectText(page.locator('.release-update'), '本机暂存包 0.1.3');
       await expectText(releaseStatus, '更新包已暂存，通过 Release 来源、包内完整性和兼容性检查。');
       expect(await page.getByText(staged.message, { exact: true }).count()).toBe(1);
       expect(await download.count()).toBe(0);
@@ -489,7 +489,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
         window.mountReleaseCenter(adapter);
       });
       await expectText(page.locator('.release-update'), '运行中的宿主组件 1.0.0');
-      await expectText(page.locator('.release-update'), '本机待安装包 1.1.0（稳定版）');
+      await expectText(page.locator('.release-update'), '本机暂存包 1.1.0（稳定版）');
       await expectText(page.locator('.release-update'), '候选包 1.2.0 要求 DSH 0.3.0');
       const notice = page.getByRole('region', { name: '当前更新说明' });
       await notice.getByRole('button', { name: '查看完整更新说明' }).click();
@@ -562,7 +562,8 @@ describe('LocalReleaseCenter update lifecycle', () => {
   });
 
   it('reassesses a retained stage when the running Host changes version or DSH requirements', async () => {
-    const staged = { version: '1.1.0', channel: 'stable', sourceVerification: 'github-release-metadata-and-asset-digest',
+    const staged = { version: '1.1.0', channel: 'stable', status: 'pending-safe-install',
+      archiveDigest: `sha256:${'a'.repeat(64)}`, sourceVerification: 'github-release-metadata-and-asset-digest',
       receipt: { dshCompatibility: '0.2.1-rc.5', reviewedRecovery: true } };
     const initial = { operationStatus: 'idle', channel: 'stable', currentVersion: '1.0.0',
       dshCompatibility: '0.2.1-rc.5', stagedVersionRelation: 'newer', staged };
@@ -586,9 +587,11 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await downloadActions.getByLabel('导入离线 ZIP').count()).toBe(1);
       const eligible = '可在安全启动时重新检查安装条件。';
       await expectText(stage, eligible);
+      await expectText(stage, '本机待安装包 1.1.0');
       states.set('retained-stage', { ...initial, lastCheckOutcome: 'failed', message: 'update-release-source-unavailable', dshCompatibility: '0.3.0' });
       await refresh.click();
       await expectText(stage, '当前更新器要求 DSH 0.3.0。此包与当前 DSH 要求不匹配。');
+      await expectText(stage, '本机暂存包 1.1.0');
       await expectText(page.locator('.release-update'), '无法访问发行源，未能确认最新版本');
       expect(await stage.textContent()).not.toContain(eligible);
       states.set('retained-stage', { ...initial, lastCheckOutcome: 'checked', message: 'update-no-stable-release', currentVersion: '1.2.0', stagedVersionRelation: 'older' });
@@ -706,7 +709,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       });
       const update = page.getByLabel('插件更新');
       const importActions = update.locator('.release-update-download-actions');
-      await expectText(update, '本机待安装包 1.1.0（稳定版）');
+      await expectText(update, '本机暂存包 1.1.0（稳定版）');
       const file = importActions.locator('input[type="file"]');
       await file.setInputFiles({ name: 'damaged.txt', mimeType: 'text/plain', buffer: Buffer.from('fixture') });
       await expectText(importActions.getByRole('status'), '离线包必须是 ZIP 文件');
@@ -723,7 +726,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(duplicatePrevented).toBe(true);
       await page.evaluate(() => window.finishImport.reject(new Error('update-asset-integrity-failed:index.mjs')));
       await expectText(importActions.getByRole('status'), '包内文件的大小或指纹与清单不符，原暂存包未更改。');
-      expect(await update.textContent()).toContain('本机待安装包 1.1.0（稳定版）');
+      expect(await update.textContent()).toContain('本机暂存包 1.1.0（稳定版）');
       expect(await update.textContent()).not.toContain('update-asset-integrity-failed');
       await expect.poll(() => file.isEnabled()).toBe(true);
       await file.setInputFiles({ name: 'repaired.zip', mimeType: 'application/zip', buffer: Buffer.from('fixture') });
@@ -971,7 +974,8 @@ describe('LocalReleaseCenter update lifecycle', () => {
   it('times out version reads, retains staged information and recovers without performing a package operation', async () => {
     const name = 'version-read-timeouts';
     const staged = { version: '0.1.2', channel: 'stable' };
-    const idle = { operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1', staged };
+    const idle = { operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1', staged,
+      lastCheckOutcome: 'checked', updateAvailable: true, latest: { channel: 'stable', status: 'available', version: '0.1.3' } };
     const states = new Map([[name, idle]]);
     const held = new Map();
     let finishInitial;
@@ -984,7 +988,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.exposeFunction('refreshVersion', () => {
         checks++;
         if (checks === 1) return new Promise(resolve => { finishMetadata = resolve; });
-        return { ...idle, lastCheckOutcome: 'checked', latest: { channel: 'stable', status: 'up-to-date', version: '0.1.1' } };
+        return { ...idle, updateAvailable: false, latest: { channel: 'stable', status: 'up-to-date', version: '0.1.1' } };
       });
       await page.evaluate((key) => {
         const adapter = window.makeReleaseAdapter(key);
@@ -997,7 +1001,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.clock.fastForward(15_100);
       await expectText(localStatus, '本机更新状态读取超时');
       await refresh.press('Enter');
-      await expectText(page.locator('.release-update'), '本机待安装包 0.1.2');
+      await expectText(page.locator('.release-update'), '本机暂存包 0.1.2');
       finishInitial({ operationStatus: 'closed', message: 'late-initial-read' });
 
       let finishManual;
@@ -1012,11 +1016,20 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(localStatus, '本机更新状态已刷新');
       finishManual({ operationStatus: 'closed', message: 'late-manual-read' });
       const check = page.getByRole('button', { name: '检查版本', exact: true });
+      const priorDownload = page.getByRole('button', { name: '检查并下载更新包', exact: true });
+      await priorDownload.waitFor();
       await check.press('Enter');
       await expect.poll(() => checks).toBe(1);
       await page.clock.fastForward(15_100);
       const metadata = page.locator('.release-metadata-feedback');
       await expectText(metadata, '检查发行版本超时');
+      const download = page.getByRole('button', { name: '检查并下载更新包', exact: true });
+      expect(await download.count()).toBe(0);
+      await expectText(page.locator('.release-update'), '上次确认的发行版本 0.1.3（稳定版）');
+      await expectText(page.locator('.release-update'), '本次检查尚未确认。请重新检查。');
+      await refresh.press('Enter');
+      await expectText(localStatus, '本机更新状态已刷新');
+      expect(await download.count()).toBe(0);
       expect(await check.isDisabled()).toBe(false);
       await check.press('Enter');
       await expectText(metadata, '当前已是此渠道的最新版本');

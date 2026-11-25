@@ -32,6 +32,12 @@ function savedReadRelease() {
   try { return window.localStorage.getItem(readStateKey); } catch { return null; }
 }
 
+function confirmedRelease(state) {
+  const latest = state?.latest;
+  return state?.lastCheckOutcome === 'checked' && latest?.channel === state.channel && latest?.version
+    && ['up-to-date', 'available', 'downloaded-and-verified'].includes(latest.status) ? latest : null;
+}
+
 const readUpdateState = (adapter, controller) => readWithDeadline(() => adapter.getUpdateState(), controller);
 const updateStateReadError = (error) => error?.name === 'TimeoutError' ? '本机更新状态读取超时。'
   : error?.message ?? '无法读取更新状态。';
@@ -45,6 +51,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const [updateMessage, setUpdateMessage] = useState('');
   const [packageFeedback, setPackageFeedback] = useState(null);
   const [metadataNotice, setMetadataNotice] = useState('');
+  const [metadataUnconfirmed, setMetadataUnconfirmed] = useState(false);
   const consumedMetadataRequest = useRef(0);
   const metadataInFlight = useRef(null);
   const checkButton = useRef(null);
@@ -76,8 +83,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const staged = visibleUpdateState?.staged;
   const retainedStage = staged && (staged.version === visibleUpdateState.currentVersion
     || ['same', 'older'].includes(visibleUpdateState.stagedVersionRelation));
-  const checkedRelease = visibleUpdateState?.lastCheckOutcome === 'checked'
-    && visibleUpdateState.latest?.channel === visibleUpdateState.channel ? visibleUpdateState.latest : null;
+  const checkedRelease = confirmedRelease(visibleUpdateState);
   const stagedDsh = staged?.receipt?.dshCompatibility;
   const incompatibleDsh = stagedDsh && visibleUpdateState?.dshCompatibility && stagedDsh !== visibleUpdateState.dshCompatibility;
   const liveCandidate = staged?.status === 'pending-safe-install' && visibleUpdateState.stagedVersionRelation === 'newer'
@@ -91,7 +97,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     ? observedOperation : observedOperation === 'checking' && ['downloading', 'verifying'].includes(visibleUpdateState.operationPhase)
       ? visibleUpdateState.operationPhase : updateBusy && pendingUpdateOperation ? pendingUpdateOperation : observedOperation;
   const showDownload = preparingDownload
-    || (visibleUpdateState?.updateAvailable === true && checkedRelease?.status === 'available' && Boolean(checkedRelease.version));
+    || (!metadataUnconfirmed && visibleUpdateState?.updateAvailable === true && checkedRelease?.status === 'available');
   const updateOperationBlocksActions = BLOCKING_UPDATE_STATUSES.has(observedOperation)
     || updateStateLoading || updateStateAdapter !== adapter;
   const updateControlsDisabled = updateBusy || updateOperationBlocksActions;
@@ -132,6 +138,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     if (adapterChanged) {
       setUpdateState(null);
       setUpdateStateAdapter(adapter);
+      setMetadataUnconfirmed(false);
       setUpdateBusy(false);
       setPendingUpdateOperation(null);
       setPackageFeedback(null);
@@ -266,16 +273,22 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       acceptUpdateState(requestAdapter, value);
       setUpdateReadMessage('');
       if (metadataOnly) {
-        setMetadataNotice(value?.updateAvailable === true && value?.latest?.version
-          ? '发现新版本 ' + value.latest.version + '。尚未下载。'
-          : value?.lastCheckOutcome === 'checked' && value.latest?.channel === value.channel
-            && value.latest?.status === 'up-to-date' ? '当前已是此渠道的最新版本。'
-            : updateErrorText(value?.message) || '此次检查未确认可用的新版本。未下载更新包。');
-      } else showResult(value?.message ?? '更新状态已刷新。');
+        const latest = confirmedRelease(value);
+        setMetadataUnconfirmed(!latest);
+        setMetadataNotice(latest?.status === 'available' && value.updateAvailable === true
+          ? `发现新版本 ${latest.version}。尚未下载。`
+          : latest?.status === 'up-to-date' ? '当前已是此渠道的最新版本。'
+            : latest?.status === 'downloaded-and-verified' ? '已确认发行版本 ' + latest.version + '。可查看本机暂存记录。'
+              : updateErrorText(value?.message) || '此次检查未确认可用的新版本。未下载更新包。');
+      } else {
+        if (operationStatus === 'changing-channel') setMetadataUnconfirmed(false);
+        showResult(value?.message ?? '更新状态已刷新。');
+      }
       if (WORKING_UPDATE_STATUSES.has(value?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } catch (error) {
       if (!isCurrent()) return;
       if (metadataOnly) {
+        setMetadataUnconfirmed(true);
         const detail = error?.name === 'TimeoutError' ? '检查发行版本超时。'
           : error?.message?.startsWith('update-') ? updateErrorText(error.message) : '无法检查版本。';
         setMetadataNotice(`${detail} 可重试或导入离线 ZIP。此次未下载更新包。`);
@@ -485,9 +498,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         </div>
         {previousUpdateNotice && <p className="release-previous-result"><b>上次更新记录</b> · {previousUpdateNotice}</p>}
         <p className="release-update-status release-live-message" role="status">{updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
-        {checkedRelease && <p>最近确认的发行版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
+        {checkedRelease && <p>{metadataUnconfirmed ? '上次确认的发行版本' : '最近确认的发行版本'} {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）
+          {metadataUnconfirmed && ' · 本次检查尚未确认。请重新检查。'}</p>}
         {staged && <div className="release-update-stage" role="status">
-          <b>{retainedStage ? '本机保留的暂存记录' : '本机待安装包'} {staged.version}（{channelLabel(staged.channel)}）</b>
+          <b>{retainedStage ? '本机保留的暂存记录' : liveCandidate ? '本机待安装包' : '本机暂存包'} {staged.version}（{channelLabel(staged.channel)}）</b>
           {stagedDsh && <span>包要求 DSH {stagedDsh}{incompatibleDsh ? `，当前更新器要求 DSH ${visibleUpdateState.dshCompatibility}。此包与当前 DSH 要求不匹配。` : ''}</span>}
           <span>{staged.sourceVerification === 'github-release-metadata-and-asset-digest'
             ? '在线获取时已比对固定 GitHub Release 与附件 SHA-256。'
