@@ -474,7 +474,7 @@ export function AgentSettingsPage({ adapter, initialTeamProposal, preview = fals
 const DAILY_REPORT_BATCH_SIZE = 20;
 
 export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkflowByTask, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS,
-  busy, onViewHandoff, executionStatus, statusForTask, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, manualPatrolFeedback, onRunManualPatrol, onRefreshManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule }) {
+  busy, onViewHandoff, executionStatus, statusForTask, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, manualPatrolFeedback, onRunManualPatrol, onRefreshManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule, readFeedback }) {
   const [reportExpanded, setReportExpanded] = useState(false);
   const [selectedReportDate, setSelectedReportDate] = useState(null);
   const [reportPage, setReportPage] = useState(null);
@@ -514,6 +514,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
   }, [events, formatDate, cardsById, cardContexts]);
   const visibleEvents = eventRows.slice(0, eventLimit);
   const remainingEvents = events.length - visibleEvents.length;
+  const feedbackOnEvent = readFeedback?.id && visibleEvents.some(({ handoff, kind }) => readFeedback.id === `${handoff.id}-${kind}`);
   useLayoutEffect(() => {
     if (nextEventIndex.current === null) return;
     reportEvents.current?.querySelectorAll('article > button')[nextEventIndex.current]?.focus();
@@ -550,7 +551,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
       : manualPatrolFeedback.retried ? '仍无法读取巡查状态，本次巡查未确认。' : '未能确认本次巡查是否完成，请先重新读取巡查状态。',
     ready: manualPatrolFeedback.confirmed ? (manualPatrolFeedback.retried ? '巡查状态已更新。' : '巡查快照已保存。') : '最近巡查状态已读取，本次巡查仍未确认。',
   }[manualPatrolFeedback.status];
-  return <details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
+  return <><details className="daily-report wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget) setReportExpanded(event.currentTarget.open); }}>
       <summary><span className="overview-support-copy"><b>CEO 日报</b>
         <small className="overview-report-counts">
           <span>{reportDate === today ? '今日' : reportDate} {countEvents(reportDate)} 条记录</span>{' '}
@@ -560,6 +561,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
         </small>
       </span></summary>
       <div className="daily-report-body" role="region" aria-label="CEO 日报内容">
+        {reportExpanded && !feedbackOnEvent && readFeedback?.content}
         <section className="daily-report-current daily-report-manual" aria-label="手动状态巡查">
           <h4>CEO 手动巡查</h4>
           {typeof onRunManualPatrol === 'function' && <button className="button" type="button" ref={patrolButton} aria-disabled={busy || patrolNeedsRead}
@@ -622,12 +624,14 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
             <div className="daily-report-events" ref={reportEvents}>{visibleEvents.map(({ handoff, kind, label, timestamp, goal, card, actionLabel }) => {
               const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
               const number = eventLabelCounts.get(actionLabel) > 1 ? ` · 编号 ${handoff.id}` : '';
-              return <article key={`${handoff.id}-${kind}`}>
+              const eventId = `${handoff.id}-${kind}`;
+              return <article key={eventId}>
                 <span>{label} · {timestamp}</span>
                 <div><b>{goal}</b><small>{card} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}{number}</small>
                   <TaskResultPreview summary={result?.summary} /></div>
                 <button className="button" disabled={busy} type="button" aria-label={`查看任务：${actionLabel}${number}`}
-                  onClick={(event) => openReportTask(handoff, { trigger: event.currentTarget })}>查看任务</button>
+                  onClick={(event) => openReportTask(handoff, { trigger: event.currentTarget, ceoReadLocation: { id: eventId } })}>查看任务</button>
+                {readFeedback?.id === eventId && readFeedback.content}
               </article>;
             })}</div>
             {events.length > DAILY_REPORT_BATCH_SIZE && <div className="button-row">
@@ -682,7 +686,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
         </details>}
         {undated > 0 && <p className="daily-report-note">另有 {undated} 条任务记录缺少可用日期字段，无法归入日报；验收队列按持久记录汇总，不受日期切换影响。</p>}
       </div>
-  </details>;
+  </details>{!reportExpanded && readFeedback?.content}</>;
 }
 
 export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, executionSaveStatus, onRefreshExecutionSettings, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState, onReturnToArchiveTask }) {

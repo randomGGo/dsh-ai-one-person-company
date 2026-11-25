@@ -179,7 +179,8 @@ function captureDetailOrigin(element = globalThis.document?.activeElement) {
 function restoreDetailOrigin(origin, fallback, afterRestore) {
   return requestAnimationFrame(() => {
     const element = origin?.element;
-    if (!element?.isConnected || element.disabled || !element.getClientRects().length) { fallback?.(); return; }
+    if (!element?.isConnected || element.disabled || !element.getClientRects().length
+      || element.closest('details:not([open]) > :not(summary)')) { fallback?.(); return; }
     for (const [parent, top] of origin.scroll) if (parent.isConnected) parent.scrollTop = top;
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1419,10 +1420,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     } else if (section === 'card') {
       restoreDetailOrigin(location, () => (overviewView === 'projects' ? overviewProjectControl : overviewListControl).current?.focus());
     } else {
-      const selector = section === 'patrol' ? '.ceo-controlled-overview > summary' : '.daily-report > summary';
-      restoreDetailOrigin(location, () => overviewSupportRef.current?.querySelector(selector)?.focus());
+      restoreDetailOrigin(location, () => focusCeoTaskSource(section));
     }
     return true;
+  };
+
+  const focusCeoTaskSource = (source) => {
+    const selector = source === 'patrol' ? '.ceo-controlled-overview > summary' : '.daily-report > summary';
+    overviewSupportRef.current?.querySelector(selector)?.focus();
   };
 
   const canReturnToCardHistory = activeTab === 'todo' && selectedHandoffId && cardHistoryOrigin;
@@ -2262,8 +2267,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (activeTab === 'overview' || openMemory) setActiveTab('todo');
     return true;
   };
-  const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView, overviewTaskView, overviewTaskFallback }) => restoreDetailOrigin(returnOrigin, () => {
-    if (overviewTaskView) {
+  const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView, overviewTaskView, overviewTaskSource, overviewTaskFallback }) => restoreDetailOrigin(returnOrigin, () => {
+    if (overviewTaskSource === 'report' || overviewTaskSource === 'patrol') {
+      focusCeoTaskSource(overviewTaskSource);
+    } else if (overviewTaskView) {
       const viewControl = (overviewTaskView === 'projects' ? overviewProjectControl : overviewListControl).current;
       const projectPeriod = overviewTaskFallback?.getClientRects().length ? overviewTaskFallback : null;
       (projectPeriod ?? viewControl)?.focus();
@@ -2278,6 +2285,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const viewOverviewHandoff = async (summary, options) => {
     if (busyRef.current || workspaceBootPending) return false;
     const fromOverviewRow = options?.overviewTaskSource === 'card' || options?.overviewTaskSource === 'project';
+    const fromCeoTaskSource = options?.overviewTaskSource === 'report' || options?.overviewTaskSource === 'patrol';
     options = { returnOrigin: captureDetailOrigin(options?.trigger), overviewTaskView: fromOverviewRow ? overviewView : undefined, ...options };
     const open = (handoff, cards) => {
       const opened = viewHandoff(handoff, options, cards);
@@ -2296,7 +2304,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const cardMismatch = '任务所属卡片与当前来源不一致。';
     const bindingError = (task) => {
       if (options.cardHistoryView && task.cardId !== summary.cardId) return '任务所属卡片与当前历史记录不一致。';
-      if ((fromOverviewRow && task.cardId !== summary.cardId)
+      if (((fromOverviewRow || fromCeoTaskSource) && task.cardId !== summary.cardId)
         || (expectedCardId !== undefined && task.cardId !== expectedCardId)) return cardMismatch;
       if (expectedAgentId && (task.cardId !== summary.cardId || task.agentId !== expectedAgentId)) return '任务归属与返工回执不一致。';
       if (sourceTaskAction && !todoActionMatchesTask(sourceTaskAction, task)) return sourceMismatch;
@@ -2349,7 +2357,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!found) {
       const reason = readError ?? '当前任务详情不可用。';
       const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', cardMismatch, '任务归属与返工回执不一致。', sourceMismatch].includes(reason);
-      const message = !knownReason && (options.cardHistoryView || fromOverviewRow) ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
+      const message = !knownReason && (options.cardHistoryView || fromOverviewRow || fromCeoTaskSource) ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
         : !knownReason && sourceTaskId ? '暂时无法读取关联任务。可以重试，当前详情会保留。' : reason;
       setTaskOpenFeedback({ ...attempt, status: 'failed', reason: message });
       return false;
@@ -3682,6 +3690,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const overviewRowFeedback = activeTab === 'overview' && showOverview && taskOpenFeedback?.options.overviewTaskView === overviewView
     ? { source: taskOpenFeedback.options.overviewTaskSource, taskId: taskOpenFeedback.summary.id, cardId: taskOpenFeedback.summary.cardId, content: taskReadNotice }
     : null;
+  const ceoReadSource = activeTab === 'overview' && showOverview ? taskOpenFeedback?.options.overviewTaskSource : undefined;
+  const ceoReadFeedback = ceoReadSource === 'report' || ceoReadSource === 'patrol'
+    ? { source: ceoReadSource, ...taskOpenFeedback.options.ceoReadLocation, content: taskReadNotice }
+    : null;
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -3725,7 +3737,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {!taskReadFromCardHistory && !taskReadFromDetail && !overviewRowFeedback && taskReadNotice}
+    {!taskReadFromCardHistory && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -3857,12 +3869,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </div>
         </details>}
         <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []}
+          readFeedback={ceoReadFeedback?.source === 'report' ? ceoReadFeedback : null}
           activeWorkflowByTask={activeWorkflowByTask} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} busy={busy}
           onViewHandoff={viewOverviewHandoff} executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics}
           manualPatrolFeedback={manualPatrolFeedback} onRunManualPatrol={typeof adapter.runCeoManualPatrol === 'function' ? runCeoManualPatrol : undefined} onRefreshManualPatrol={refreshCeoManualPatrol}
           onCreateCEOReview={createCeoManualReviewHandoff} onPrepareScheduleIntake={prepareCeoScheduleIntake} onCreateSchedule={createCeoSchedule} onDisableSchedule={disableCeoSchedule} />
         {!preview && workspace.ceoControlledPatrolCapability === true && <CeoControlledPatrolSection
           visible={activeTab === 'overview'} adapter={adapter} cards={workspace.cards} handoffs={overviewHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
+          readFeedback={ceoReadFeedback?.source === 'patrol' ? ceoReadFeedback : null}
           onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
         </section>
       </div>}
