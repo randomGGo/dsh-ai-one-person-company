@@ -402,8 +402,11 @@ it('keeps related workflow tasks readable and their numbers available in a narro
       const review = { id: 'd4895819-c68d-4efa-89b3-915c772badd7', agentId: reviewer.id, cardId: handoff.cardId };
       const collection = { id: '9de6db1a-f46d-48e6-8166-e0b6e3550738', cardId: handoff.cardId };
       const workflow = { handoffId: handoff.id, status: 'active', steps: [{ id: 'step', title: '合成交付', acceptance: '核对样例',
-        status: 'accepted', attempt: 2, attempts: [], reviewAssignment: { handoffId: review.id, reviewerAgentId: reviewer.id, status: 'completed' },
-        collectionAssignment: { handoffId: collection.id, status: 'pending' } }] };
+        status: 'submitted', attempt: 2, requiredFiles: ['result.txt'], attempts: [],
+        reviewAssignment: { handoffId: review.id, reviewerAgentId: reviewer.id, status: 'completed' },
+        collectionAssignment: { handoffId: collection.id, status: 'pending' } },
+        { id: 'unassigned', title: '待分配复核', acceptance: '核对结果', status: 'submitted', attempt: 1, requiredFiles: ['next.txt'],
+          attempts: [{ attempt: 1, resultDigest: 'a'.repeat(64) }] }] };
       window.opened = [];
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
       createRoot(document.getElementById('root')).render(<aside className="detail-panel wb-ui-surface" style={{ width: 320, boxSizing: 'border-box' }}>
@@ -428,6 +431,14 @@ it('keeps related workflow tasks readable and their numbers available in a narro
     const collectionNumber = '9de6db1a-f46d-48e6-8166-e0b6e3550738';
     await reviewRow.getByText('复核人 · 合成复核人', { exact: true }).waitFor();
     await reviewRow.getByText('已完成', { exact: true }).waitFor();
+    const assignedStep = page.locator('[data-workflow-step=step]');
+    expect(await assignedStep.getByRole('combobox', { name: /独立复核人/ }).count()).toBe(0);
+    expect(await reviewRow.evaluate(row => row.previousElementSibling?.getAttribute('aria-label'))).toBe('交付详情');
+    const unassigned = page.locator('[data-workflow-step=unassigned]');
+    const reviewerPicker = unassigned.getByRole('combobox', { name: /独立复核人/ });
+    expect(await reviewerPicker.evaluate(select => select.closest('section').previousElementSibling?.getAttribute('aria-label'))).toBe('交付详情');
+    await reviewerPicker.selectOption('fixture-reviewer');
+    expect(await unassigned.getByRole('button', { name: '创建独立复核任务' }).isEnabled()).toBe(true);
     await collectionRow.getByText('待手动执行', { exact: true }).waitFor();
     expect(await reviewRow.getByText(reviewNumber, { exact: true }).isVisible()).toBe(false);
     expect(await collectionRow.getByText(collectionNumber, { exact: true }).isVisible()).toBe(false);
@@ -1784,12 +1795,14 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       const reviewDetails = panel.getByRole('button', { name: '查看复核任务' });
       expect(await reviewDetails.count()).toBe(confirmed ? 1 : 0);
       if (confirmed) {
-        expect(await panel.getByRole('button', { name: '创建独立复核任务' }).isDisabled()).toBe(true);
+        expect(await panel.getByRole('button', { name: '创建独立复核任务' }).count()).toBe(0);
         await reviewDetails.click();
         await current.getByRole('heading', { name: '本轮合成复核任务', exact: true }).waitFor({ timeout: 3500 });
       }
       if (scenario === 'review-unavailable' || detailOnly) {
-        expect(await panel.getByRole('button', { name: '创建独立复核任务' }).isDisabled()).toBe(true);
+        const createReview = panel.getByRole('button', { name: '创建独立复核任务' });
+        if (detailOnly) expect(await createReview.count()).toBe(0);
+        else expect(await createReview.isDisabled()).toBe(true);
         await current.evaluate(() => { window.allowReviewReadback = true; });
         await panel.getByRole('button', { name: detailOnly ? '读取复核任务详情' : '核对复核分配' }).click();
         await current.getByText('已核对本轮独立复核任务', { exact: true }).waitFor();

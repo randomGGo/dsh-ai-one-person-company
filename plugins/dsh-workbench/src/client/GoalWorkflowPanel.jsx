@@ -840,13 +840,6 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             </details>}
           </details>
           {step.assigneeId && <p>执行人 · {agents.find((agent) => agent.id === step.assigneeId)?.name ?? step.assigneeId}</p>}
-          {assignment && <WorkflowRelatedTask title="独立复核任务" numberLabel="复核任务编号" assignment={assignment}
-            reviewer={agents.find((agent) => agent.id === assignment.reviewerAgentId)}>
-            {reviewTask ? <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
-              onClick={event => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId, trigger: event.currentTarget })}>查看复核任务</button>
-              : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
-                onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button>}
-          </WorkflowRelatedTask>}
           {collection && <WorkflowRelatedTask title="CEO 结果收集任务" numberLabel="收集任务编号" assignment={collection}>
             <button className="button" type="button" disabled={busy} data-workflow-action-focus="collection"
               onClick={event => onViewHandoff(collectionTask ?? { id: collection.handoffId, cardId: handoff.cardId }, {
@@ -926,26 +919,48 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               })}>提交结果供复核</button>
             </>}
           </div>}
+          <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
+            source={child} agents={agents} statusText={statusText} busy={busy}
+            onPreviewFile={step.result && resultDigest && child && inspectAttemptFile
+              ? (file, logDigest) => inspectAttemptFile({ attempt: step.attempt, resultDigest, file, ...(logDigest ? { logDigest } : {}) })
+              : undefined}
+            onPreviewHistoricalFile={inspectAttemptFile}
+            onAccept={canAcceptDelivery
+              ? (input, control) => act({ ...input, action: 'accept-delivery' }, control) : undefined}
+            acceptanceNote={acceptanceNotes.get(deliveryDraftKey) ?? ''}
+            onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
+            onRefresh={control => refreshDelivery(step.id, control)}
+            onFocusReceipt={onFocusDeliveryReceipt}
+            onViewWorkspace={workspaceBindingAvailable
+              ? (source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openWorkspace: true, trigger }) : undefined}
+            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: 'files', trigger })} />
+          {assignment && <WorkflowRelatedTask title="独立复核任务" numberLabel="复核任务编号" assignment={assignment}
+            reviewer={agents.find((agent) => agent.id === assignment.reviewerAgentId)}>
+            {reviewTask ? <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
+              onClick={event => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId, trigger: event.currentTarget })}>查看复核任务</button>
+              : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
+                onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button>}
+          </WorkflowRelatedTask>}
           {step.status === 'submitted' && <>
-            <section className="workflow-step-actions" aria-label={`独立复核 · 步骤 ${index + 1}`}>
+            {!assignment && <section className="workflow-step-actions" aria-label={`独立复核 · 步骤 ${index + 1}`}>
               <h6>安排独立复核</h6>
               <div className="button-row">
                 <label>独立复核人<select aria-label={`独立复核人 · 步骤 ${index + 1}`}
-                  disabled={busy || Boolean(pendingReview) || Boolean(assignment) || !eligibleReviewers.length}
+                  disabled={busy || Boolean(pendingReview) || !eligibleReviewers.length}
                   value={reviewerAgent?.id ?? ''} onChange={(event) => writeAssignment(reviewerKey, { agentId: event.target.value })}>
                   <option value="">选择与执行者不同的 Agent</option>{eligibleReviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </select></label>
-                <button className={assignment || pendingReview ? 'button' : 'button button-primary'} type="button" data-workflow-action-focus="review"
-                  disabled={ownerSaveBlocked || !reviewerAgent || Boolean(assignment) || !resultDigest || Boolean(pendingReview)}
+                <button className={pendingReview ? 'button' : 'button button-primary'} type="button" data-workflow-action-focus="review"
+                  disabled={ownerSaveBlocked || !reviewerAgent || !resultDigest || Boolean(pendingReview)}
                   onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: reviewerAgent.id, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
-                {pendingReview && !assignment && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
+                {pendingReview && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
                   onClick={event => act({ ...pendingReview, action: 'read-review-assignment' }, event.currentTarget)}>核对复核分配</button>}
               </div>
-              {pendingReview && !assignment && !assignmentProgress && <p role="status">上次复核分配尚未核对。请先核对本轮成果。</p>}
-              {!assignment && !pendingReview && !eligibleReviewers.length && <p className="note">此步骤暂无可用的独立复核 Agent。</p>}
-              {!assignment && !pendingReview && eligibleReviewers.length > 0 && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
-              {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}
-            </section>
+              {pendingReview && !assignmentProgress && <p role="status">上次复核分配尚未核对。请先核对本轮成果。</p>}
+              {!pendingReview && !eligibleReviewers.length && <p className="note">此步骤暂无可用的独立复核 Agent。</p>}
+              {!pendingReview && eligibleReviewers.length > 0 && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
+            </section>}
+            {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}
             <details key={reviewKey} className="workflow-owner-review">
               <summary>记录 Owner 人工复核</summary>
               <p>人工复核保存在本步骤。需要 Agent 独立意见时，请先创建独立复核任务。</p>
@@ -1045,21 +1060,6 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               onClick={event => reconcileOwnerSave(step, ownerSaveKey, event.currentTarget)}>核对保存结果</button>
           </div> : ownerSave?.error ? <p role="alert">{ownerSave.error}</p>
             : ownerSave?.feedback && <p role="status">{ownerSave.feedback}</p>}
-          <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
-            source={child} agents={agents} statusText={statusText} busy={busy}
-            onPreviewFile={step.result && resultDigest && child && inspectAttemptFile
-              ? (file, logDigest) => inspectAttemptFile({ attempt: step.attempt, resultDigest, file, ...(logDigest ? { logDigest } : {}) })
-              : undefined}
-            onPreviewHistoricalFile={inspectAttemptFile}
-            onAccept={canAcceptDelivery
-              ? (input, control) => act({ ...input, action: 'accept-delivery' }, control) : undefined}
-            acceptanceNote={acceptanceNotes.get(deliveryDraftKey) ?? ''}
-            onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
-            onRefresh={control => refreshDelivery(step.id, control)}
-            onFocusReceipt={onFocusDeliveryReceipt}
-            onViewWorkspace={workspaceBindingAvailable
-              ? (source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openWorkspace: true, trigger }) : undefined}
-            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: 'files', trigger })} />
           {step.attempts?.length > 0 && <WorkflowAttemptHistory key={JSON.stringify([handoff.id, step.id])}
             workflow={workflow} handoffId={handoff.id} step={step} handoffs={handoffs} statusText={statusText}
             inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}
