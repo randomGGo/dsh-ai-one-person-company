@@ -90,7 +90,23 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
             };
           });
         },
-        createUnassignedTargetHandoff: recordWrite('handoff'),
+        createUnassignedTargetHandoff: async (input) => {
+          const data = await fixture.getWorkspace();
+          const { cardId } = window.targetCardSaves.at(-1);
+          const card = data.cards.find(item => item.id === cardId);
+          const agent = data.agents.find(item => item.id === card.responsibleAgentId);
+          const { goal } = window.ceoGoalSaves.at(-1);
+          (window.targetHandoffRequests ??= []).push(input);
+          window.createdTargetHandoff ??= { id: 'synthetic-ceo-handoff', goal, cardId, agentId: agent.id,
+            createdAt: new Date().toISOString(), status: 'pending', execution: { status: 'pending' }, snapshot: { goal, card, agent } };
+          return new Promise((resolve, reject) => {
+            window.completeTargetHandoff = ({ receiptLost = false } = {}) => {
+              if (receiptLost) reject(Error('合成交办回执未收到'));
+              else resolve(window.createdTargetHandoff);
+            };
+          });
+        },
+        executeHandoff: recordWrite('execute'),
         updateAgent: recordWrite('agent'),
       };
       createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
@@ -471,6 +487,28 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await targetRow.getByRole('status').filter({ hasText: '关联已保存' }).waitFor();
     await targetRow.getByText('已关联：抖音账号内容增长', { exact: true }).waitFor();
     await expect.poll(() => createHandoff.evaluate(button => button === document.activeElement && !button.disabled)).toBe(true);
+    const handoffProgress = targetRow.getByRole('status').filter({ hasText: '正在创建交办' });
+    const handoffError = targetRow.getByRole('alert').filter({ hasText: '暂未确认交办已创建' });
+    await historical.keyboard.press('Enter');
+    await handoffProgress.waitFor();
+    expect(await createHandoff.getAttribute('aria-disabled')).toBe('true');
+    expect(await createHandoff.evaluate(button => button === document.activeElement)).toBe(true);
+    await historical.keyboard.press('Enter');
+    expect(await historical.evaluate(() => window.targetHandoffRequests)).toEqual([{ targetId: association.targetId }]);
+    await historical.evaluate(() => window.completeTargetHandoff({ receiptLost: true }));
+    await handoffError.waitFor();
+    expect(await createHandoff.evaluate(button => button === document.activeElement)).toBe(true);
+    await historical.keyboard.press('Enter');
+    await handoffProgress.waitFor();
+    expect(await historical.evaluate(() => window.targetHandoffRequests)).toEqual([
+      { targetId: association.targetId }, { targetId: association.targetId },
+    ]);
+    await historical.evaluate(() => window.completeTargetHandoff());
+    await targetRow.getByRole('status').filter({ hasText: '已关联交办，状态为待手动执行' }).waitFor();
+    const openHandoff = targetRow.getByRole('button', { name: '打开既有交办', exact: true });
+    await expect.poll(() => openHandoff.evaluate(button => document.activeElement === button)).toBe(true);
+    await historical.keyboard.press('Enter');
+    await historical.getByRole('heading', { name: goal, exact: true }).waitFor();
     expect(await historical.evaluate(() => window.writes)).toEqual([]);
   } finally { await browser.close(); }
 }, 20000);
