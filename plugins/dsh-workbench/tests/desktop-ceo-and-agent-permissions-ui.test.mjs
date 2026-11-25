@@ -8,6 +8,78 @@ const client = new URL('../src/client/', import.meta.url);
 const styles = ['workbench.css', 'interface.css', 'desktop-settings.css', 'CeoControlledPatrolPanel.css', 'graph-canvas.css']
   .map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
 
+it('keeps current CEO follow-up above a busy timeline and returns to an older event', async () => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(client), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      import { createFixtureAdapter } from '../preview/fixture.mjs';
+      const fixture = createFixtureAdapter();
+      fixture.getWorkspace().then(data => {
+        const base = data.handoffs[0];
+        const yesterday = new Date();
+        yesterday.setDate(yesterday.getDate() - 1);
+        const handoffs = Array.from({ length: 26 }, (_, i) => {
+          const createdAt = new Date(yesterday);
+          createdAt.setHours(12, i, 0, 0);
+          const goal = '合成日报事件 ' + (i + 1);
+          return { ...base, id: 'daily-event-' + i, requestId: 'daily-request-' + i, goal,
+            createdAt: createdAt.toISOString(), snapshot: { ...base.snapshot, goal },
+            execution: { status: i === 0 ? 'failed' : 'pending' } };
+        });
+        createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
+          getWorkspace: async () => ({ ...data, handoffs }),
+          getHandoff: async id => handoffs.find(task => task.id === id),
+        }} />);
+      });
+    ` }, bundle: true, write: false, format: 'iife', platform: 'browser', target: 'esnext', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 780, height: 660 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(4000);
+    const fixtureUrl = 'http://127.0.0.1/daily-report-pagination-fixture';
+    await page.route('**/*', route => route.request().url() === fixtureUrl ? route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html lang="zh"><body style="margin:0"><div id="root" style="height:100vh"></div></body></html>',
+    }) : route.abort());
+    await page.goto(fixtureUrl);
+    await page.addStyleTag({ content: styles });
+    await page.addScriptTag({ content: bundle });
+    await page.locator('.daily-report > summary').press('Enter');
+    const report = page.getByRole('region', { name: 'CEO 日报内容' });
+    const date = report.getByRole('combobox', { name: '日报日期' });
+    await date.selectOption({ index: 1 });
+    const events = report.locator('.daily-report-events article');
+    expect(await events.count()).toBe(20);
+    expect(await events.first().innerText()).toContain('合成日报事件 26');
+    const queueBeforeDate = await report.evaluate(element => Array.from(element.children).filter(child => child.matches('details, .daily-report-day'))
+      .map(child => child.querySelector('summary')?.textContent ?? child.getAttribute('aria-label')));
+    expect(queueBeforeDate).toEqual(expect.arrayContaining(['当前待跟进 · 25 条', '失败诊断 · 1 条', '日报记录']));
+    expect(queueBeforeDate.indexOf('当前待跟进 · 25 条')).toBeLessThan(queueBeforeDate.indexOf('日报记录'));
+    expect(queueBeforeDate.indexOf('失败诊断 · 1 条')).toBeLessThan(queueBeforeDate.indexOf('日报记录'));
+    expect(await report.getByText('已显示 20 / 26 条', { exact: true }).getAttribute('role')).toBe('status');
+    await report.getByRole('button', { name: '显示更早记录（剩余 6 条）' }).press('Enter');
+    const older = events.nth(20).getByRole('button');
+    await older.and(page.locator(':focus')).waitFor();
+    expect(await older.getAttribute('aria-label')).toContain('合成日报事件 6');
+    expect(await events.count()).toBe(26);
+    await report.getByText('已显示 26 / 26 条', { exact: true }).waitFor();
+    const selectedDate = await date.inputValue();
+    await older.press('Enter');
+    await page.getByRole('heading', { name: '合成日报事件 6', exact: true }).waitFor();
+    await page.getByRole('button', { name: '返回 CEO 日报', exact: true }).press('Enter');
+    await older.and(page.locator(':focus')).waitFor();
+    expect(await date.inputValue()).toBe(selectedDate);
+    await date.selectOption({ index: 0 });
+    await date.selectOption({ index: 1 });
+    expect(await events.count()).toBe(20);
+  } finally { await browser.close(); }
+}, 12_000);
+
 it('opens compact CEO panels and exposes Agent permission declarations directly from the editor', async () => {
   const bundle = (await build({
     stdin: { resolveDir: fileURLToPath(client), loader: 'jsx', contents: `

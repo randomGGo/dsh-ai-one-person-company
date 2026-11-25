@@ -436,9 +436,14 @@ export function AgentSettingsPage({ adapter, initialTeamProposal, preview = fals
   </section>;
 }
 
+const DAILY_REPORT_BATCH_SIZE = 20;
+
 export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onViewHandoff, executionStatus, statusForTask, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, manualPatrolFeedback, onRunManualPatrol, onRefreshManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule }) {
   const [reportExpanded, setReportExpanded] = useState(false);
   const [selectedReportDate, setSelectedReportDate] = useState(null);
+  const [reportPage, setReportPage] = useState(null);
+  const reportEvents = useRef(null);
+  const nextEventIndex = useRef(null);
   const [scheduleCadence, setScheduleCadence] = useState('daily');
   const [scheduleTime, setScheduleTime] = useState('');
   const [scheduleTimeZone, setScheduleTimeZone] = useState('');
@@ -453,7 +458,15 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
   useEffect(() => {
     if (selectedReportDate && selectedReportDate !== reportDate) setSelectedReportDate(null);
   }, [selectedReportDate, reportDate]);
-  const events = reportExpanded ? dailyReportEvents(handoffs, reportDate) : [];
+  const events = useMemo(() => reportExpanded ? dailyReportEvents(handoffs, reportDate).reverse() : [], [reportExpanded, handoffs, reportDate]);
+  const eventLimit = reportPage?.date === reportDate ? reportPage.limit : DAILY_REPORT_BATCH_SIZE;
+  const visibleEvents = events.slice(0, eventLimit);
+  const remainingEvents = events.length - visibleEvents.length;
+  useLayoutEffect(() => {
+    if (nextEventIndex.current === null) return;
+    reportEvents.current?.querySelectorAll('article > button')[nextEventIndex.current]?.focus();
+    nextEventIndex.current = null;
+  }, [eventLimit]);
   const { followUp, awaitingAcceptance, failed } = currentDailyFollowUp(handoffs, statusForTask);
   const pendingUserReviews = pendingUserDecisionRequests(reviewRequests).length;
   const snapshotTasks = useMemo(() => ceoManualPatrol ? new Map(handoffs.map((item) => [item.id, item])) : null, [ceoManualPatrol, handoffs]);
@@ -519,29 +532,6 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
           <ReviewQueues reviewRequests={reviewRequests} handoffs={handoffs} cards={cards} busy={busy} onViewHandoff={openReportTask} />
           <p>验收记录不代表业务指标变化或正式业务审批。</p>
         </details>}
-        <div className="daily-report-day" role="group" aria-label="日报记录">
-          <label className="daily-report-date">日报日期<select value={reportDate} disabled={!otherDates.length}
-            onChange={(event) => setSelectedReportDate(event.target.value === today ? null : event.target.value)}>
-            <option value={today}>{today}（当前本地日期）</option>
-            {otherDates.map((date) => <option key={date} value={date}>{date}</option>)}
-          </select></label>
-          <p className="daily-report-source">任务创建、开始和结束时间按本地日期汇总。</p>
-          {reportExpanded && (events.length ? <div className="daily-report-events">{events.map(({ handoff, kind, time }, index) => {
-            const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
-            const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
-            const timestamp = formatDate(time);
-            const goal = taskGoalPreview(handoff.goal?.trim() || '未记录任务目标');
-            const card = handoff.snapshot?.card?.title ?? cards.find((item) => item.id === handoff.cardId)?.title ?? '卡片已不存在';
-            return <article key={`${handoff.id}-${kind}-${index}`}>
-              <span>{label} · {timestamp}</span>
-              <div><b>{goal}</b><small>{card} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>
-                <TaskResultPreview summary={result?.summary} /></div>
-              <button className="button" disabled={busy} type="button" aria-label={`查看任务：${goal} · ${label} · ${timestamp}`}
-                onClick={(event) => openReportTask(handoff, { trigger: event.currentTarget })}>查看任务</button>
-            </article>;
-          })}</div> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b>
-            <span>{otherDates.length ? '可切换到有记录的日期查看创建、开始或结束事件。' : '创建任务后，这里会按日期显示任务记录。'}</span></div>)}
-        </div>
         <details className="daily-report-current"><summary>当前待跟进 · {followUp.length} 条</summary><p>包括待手动启动、排队已暂停和执行中断的任务。</p>
           {reportExpanded && (followUp.length ? <TaskList items={followUp} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有待跟进任务。" /> : <p className="empty">当前没有待跟进任务。</p>)}
         </details>
@@ -551,6 +541,41 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], busy, onView
         <details className="daily-report-current"><summary>失败诊断 · {failed.length} 条</summary>
           {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
         </details>
+        <div className="daily-report-day" role="group" aria-label="日报记录">
+          <label className="daily-report-date">日报日期<select value={reportDate} disabled={!otherDates.length}
+            onChange={(event) => {
+              setSelectedReportDate(event.target.value === today ? null : event.target.value);
+              setReportPage(null);
+            }}>
+            <option value={today}>{today}（当前本地日期）</option>
+            {otherDates.map((date) => <option key={date} value={date}>{date}</option>)}
+          </select></label>
+          <p className="daily-report-source">按本地日期汇总，最近的事件在前。</p>
+          {reportExpanded && (events.length ? <>
+            <div className="daily-report-events" ref={reportEvents}>{visibleEvents.map(({ handoff, kind, time }) => {
+              const result = kind === 'ended' && handoff.execution?.status === 'completed' ? completedResultForHandoff(handoff) : null;
+              const label = kind === 'created' ? '任务创建' : kind === 'started' ? '执行开始' : kind === 'interrupted' ? '中断记录' : '执行结束';
+              const timestamp = formatDate(time);
+              const goal = taskGoalPreview(handoff.goal?.trim() || '未记录任务目标');
+              const card = handoff.snapshot?.card?.title ?? cards.find((item) => item.id === handoff.cardId)?.title ?? '卡片已不存在';
+              return <article key={`${handoff.id}-${kind}`}>
+                <span>{label} · {timestamp}</span>
+                <div><b>{goal}</b><small>{card} · {kind === 'ended' || kind === 'interrupted' ? executionStatus(handoff.execution?.status, handoff) : '任务记录'}</small>
+                  <TaskResultPreview summary={result?.summary} /></div>
+                <button className="button" disabled={busy} type="button" aria-label={`查看任务：${goal} · ${label} · ${timestamp}`}
+                  onClick={(event) => openReportTask(handoff, { trigger: event.currentTarget })}>查看任务</button>
+              </article>;
+            })}</div>
+            {events.length > DAILY_REPORT_BATCH_SIZE && <div className="button-row">
+              <span className="daily-report-source" role="status">已显示 {visibleEvents.length} / {events.length} 条</span>
+              {remainingEvents > 0 && <button className="button" type="button" disabled={busy} onClick={() => {
+                nextEventIndex.current = visibleEvents.length;
+                setReportPage({ date: reportDate, limit: eventLimit + DAILY_REPORT_BATCH_SIZE });
+              }}>显示更早记录（剩余 {remainingEvents} 条）</button>}
+            </div>}
+          </> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b>
+            <span>{otherDates.length ? '可切换到有记录的日期查看创建、开始或结束事件。' : '创建任务后，这里会按日期显示任务记录。'}</span></div>)}
+        </div>
         <details className="daily-report-current">
           <summary>运行与效率状态</summary>
           {runtimeDiagnostics?.modelRequests
