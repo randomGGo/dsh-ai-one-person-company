@@ -118,6 +118,9 @@ it('attributes declared files only to the bound receipt and previews only reques
     await inspectList.and(page.locator(':focus')).waitFor();
     expect(await inspectFile.count()).toBe(0);
     const filePath = page.getByRole('textbox', { name: '变更文件的仓库相对路径', exact: true });
+    expect(await filePath.isVisible()).toBe(false);
+    const pathToggle = page.getByText('按路径核验文件', { exact: true });
+    await pathToggle.press('Enter');
     await filePath.fill('src/report.txt');
     await filePath.press('Enter');
     await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
@@ -126,6 +129,10 @@ it('attributes declared files only to the bound receipt and previews only reques
     await page.getByRole('status').filter({ hasText:'工作区证据未核验' }).waitFor();
     expect(await filePath.evaluate(node => node === document.activeElement && !node.readOnly)).toBe(true);
     expect(await page.evaluate(() => window.reads)).toEqual([{ listOnly:true }, 'report.html', 'report.html', 'src/report.txt']);
+    await pathToggle.press('Enter');
+    expect(await filePath.isVisible()).toBe(false);
+    await pathToggle.press('Enter');
+    expect(await filePath.inputValue()).toBe('src/report.txt');
     await inspectList.press('Enter');
     await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
     await page.evaluate(() => window.finishArtifactRead({ status:'unavailable', reason:'inspection-failed' }));

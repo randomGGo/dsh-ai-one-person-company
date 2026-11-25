@@ -638,45 +638,56 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
         <p className="note">执行遇到问题。请先查看任务状态提示，详细记录在本页的「运行记录与诊断」。</p>}
     </section>
 
-    <section aria-label="工作区成果文件与差异">
+    <section className="task-artifact-review" aria-label="工作区成果文件与差异">
       <h4>成果文件与实际改动</h4>
-      <p>检查范围：{handoff?.id ? <>任务 <code>{handoff.id}</code> 的绑定工作区</> : '未登记执行任务'}。
-        文件由哪次运行或步骤产生尚未核实；以下观测可能包含预存 WIP。</p>
+      <p className="note">只读核验绑定工作区。文件归属需结合交付记录核对，列表可能包含原有改动。</p>
       {typeof onInspectArtifacts === 'function' && <>
         <button ref={inspectListControl} className="button" type="button" aria-disabled={loading || undefined} onClick={() => inspectArtifacts()}>
           {listAction}
         </button>
-        <form className="button-row" onSubmit={event => { event.preventDefault(); if (filePath.trim()) void inspectArtifacts(filePath); }}>
-          <label>变更文件的仓库相对路径<input type="text" maxLength={500} value={filePath} readOnly={loading}
-            onChange={event => setFilePath(event.target.value)} placeholder="例如 src/result.txt" /></label>
-          <button className="button" type="submit" disabled={!filePath.trim()} aria-disabled={loading || undefined}>核验此文件</button>
-        </form>
+        <details className="task-artifact-path">
+          <summary>按路径核验文件</summary>
+          <form className="button-row" onSubmit={event => { event.preventDefault(); if (filePath.trim()) void inspectArtifacts(filePath); }}>
+            <label>变更文件的仓库相对路径<input type="text" maxLength={500} value={filePath} readOnly={loading}
+              onChange={event => setFilePath(event.target.value)} placeholder="例如 src/result.txt" /></label>
+            <button className="button" type="submit" disabled={!filePath.trim()} aria-disabled={loading || undefined}>核验此文件</button>
+          </form>
+        </details>
       </>}
       {loading && <p role="status">正在检查工作区…</p>}
       {failure && failure.status !== 'verified' && <p role="status">
         {failure.file && <><code>{failure.file}</code> · </>}工作区证据未核验：{artifactReasonLabel[failure.reason] ?? failure.reason ?? failure.status}
       </p>}
       {verified && <>
-        <p>{list?.status === 'verified' && <>列表时间：<LocalDateTime value={list.checkedAt} /> · </>}
-          {observedFile && <>文件核验时间：<LocalDateTime value={fileInspection.checkedAt} /> · </>}任务结果、会话或工作区绑定变化时失效。</p>
-        <p>绑定工作区 {verified.binding.branch} · {verified.binding.baseCommit.slice(0, 8)} → {verified.binding.currentCommit.slice(0, 8)}</p>
-        <p>工作区状态提示：{verified.workspaceState?.clean === true ? '干净' : verified.workspaceState?.clean === false ? '存在未提交改动' : '未知'}；状态摘要仅作提示。</p>
         {verified.workspaceState?.submodulesExcluded && <p>子模块内容未检查，需单独绑定；此处清单不覆盖子模块内部文件。</p>}
         {(verified.conflicts ?? []).length > 0 && <p role="status">存在 {verified.conflicts.length} 项修改范围交叉，请在工作区面板协调；以下只读证据不代表可以并行修改或已经验收。</p>}
-        {list?.status === 'verified' && (list.artifacts.length ? <ul>{list.artifacts.map(artifact => <li key={artifact.path}>
-          <code>{artifact.path}</code> · {artifact.status === 'candidate' ? <>
-            <button type="button" className="button" aria-disabled={loading || undefined} aria-label={`核验 ${artifact.path}`}
-              onClick={(event) => inspectArtifacts(artifact.path, event.currentTarget)}>
-              {observedFile?.path === artifact.path ? '重新核验' : '核验文件'}
-            </button>
-            {observedFile?.path === artifact.path && <> · <TaskArtifactEvidence artifact={observedFile} /></>}
-          </> : <TaskArtifactEvidence artifact={artifact} />}
+        {list?.status === 'verified' && (list.artifacts.length ? <ul className="task-artifact-list">{list.artifacts.map(artifact => <li key={artifact.path}>
+          <div className="task-artifact-row">
+            <code>{artifact.path}</code>{artifact.status === 'candidate' &&
+              <button type="button" className="button" aria-disabled={loading || undefined} aria-label={`核验 ${artifact.path}`}
+                onClick={(event) => inspectArtifacts(artifact.path, event.currentTarget)}>
+                {observedFile?.path === artifact.path ? '重新核验' : '核验文件'}
+              </button>}
+          </div>
+          {observedFile?.path === artifact.path && artifact.status === 'candidate' && <TaskArtifactEvidence artifact={observedFile} />}
+          {artifact.status !== 'candidate' && <TaskArtifactEvidence artifact={artifact} />}
         </li>)}</ul> : <p>当前绑定范围内没有发现变更文件。</p>)}
         {list?.truncated && <p>列表显示前 25 项。可按相对路径核验其他变更文件。</p>}
         {observedFile && !list?.artifacts?.some(artifact => artifact.path === observedFile.path && artifact.status === 'candidate')
           && <div><code>{observedFile.path}</code> · <TaskArtifactEvidence artifact={observedFile} /></div>}
       </>}
       {!onInspectArtifacts && <p>当前没有已绑定工作区的只读检查入口。</p>}
+      <details className="task-artifact-scope">
+        <summary>检查范围与工作区版本</summary>
+        <p>{handoff?.id ? <>任务 <code>{handoff.id}</code> 的绑定工作区</> : '未登记执行任务'}</p>
+        {verified && <>
+          {list?.status === 'verified' && <p>列表时间：<LocalDateTime value={list.checkedAt} /></p>}
+          {observedFile && <p>文件核验时间：<LocalDateTime value={fileInspection.checkedAt} /></p>}
+          <p>分支 {verified.binding.branch} · {verified.binding.baseCommit.slice(0, 8)} → {verified.binding.currentCommit.slice(0, 8)}</p>
+          <p>工作区状态：{verified.workspaceState?.clean === true ? '干净' : verified.workspaceState?.clean === false ? '存在未提交改动' : '未知'}</p>
+          <small>任务结果、会话或工作区绑定变化时，核验结果失效。</small>
+        </>}
+      </details>
     </section>
 
     <section aria-label="现有审核与验收记录">

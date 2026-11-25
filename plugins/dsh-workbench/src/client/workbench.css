@@ -110,6 +110,17 @@
 .workbench .task-card-snapshot > summary:focus-visible { outline: 2px solid #69d2d3; outline-offset: 2px; border-radius: 4px; }
 .workbench .task-card-snapshot[open] { padding-block-end: 8px; }
 .workbench .task-deliverables .button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }
+.workbench .task-artifact-review { min-inline-size: 0; overflow-wrap: anywhere; }
+.workbench .task-artifact-review :is(.task-artifact-path, .task-artifact-scope) { margin-block: 8px; }
+.workbench .task-artifact-review :is(.task-artifact-path, .task-artifact-scope) > summary { padding-block: 6px; cursor: pointer; }
+.workbench .task-artifact-path > form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block-start: 4px; }
+.workbench .task-artifact-path form > label { flex: 1 1 14rem; min-inline-size: 0; max-inline-size: 27rem; }
+.workbench .task-artifact-path input { display: block; box-sizing: border-box; inline-size: 100%; }
+.workbench .task-artifact-review :is(.task-artifact-path, .task-artifact-row) .button { margin-block-start: 0; }
+.workbench .task-artifact-list { padding: 0; list-style: none; }
+.workbench .task-artifact-list > li { padding-block: 8px; border-block-start: 1px solid var(--wb-quiet-line, #293943); }
+.workbench .task-artifact-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
+.workbench .task-artifact-row > code { min-inline-size: 0; }
 .workbench .card-links { padding-top: 12px; border-top: 1px solid #273744; }
 .workbench .card-links ul { display: grid; gap: 7px; margin: 10px 0; padding: 0; list-style: none; }
 .workbench .card-links li, .workbench .card-link-add { display: flex; align-items: center; gap: 8px; }

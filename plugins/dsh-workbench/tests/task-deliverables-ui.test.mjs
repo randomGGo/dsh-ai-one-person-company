@@ -45,11 +45,14 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
     ownedPids = processes.map(child => child.ProcessId);
     console.info(JSON.stringify({ purpose: 'synthetic-task-deliverables-ui', startedAt, parentPid: process.pid, processes }));
     const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
     await page.setContent('<!doctype html><div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByText('成果、审阅与履历', { exact: true }).click();
     const section = page.getByRole('region', { name: '工作区成果文件与差异' });
     await page.getByRole('region', { name: '任务成果摘要' }).getByText(/合成结果摘要/).waitFor();
+    const scopeToggle = section.getByText('检查范围与工作区版本', { exact: true });
+    expect(await section.getByText('synthetic-task', { exact: true }).isVisible()).toBe(false);
     const executionHistory = page.locator('details.task-execution-history');
     expect(await executionHistory.getAttribute('open')).toBeNull();
     expect(await executionHistory.getByText(/synthetic-session/).isVisible()).toBe(false);
@@ -64,6 +67,11 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
     await section.getByRole('button', { name: '查看变更文件' }).click();
     await first.waitFor();
     await second.waitFor();
+    expect(await section.getByText(/分支 fixture/u).isVisible()).toBe(false);
+    await scopeToggle.press('Enter');
+    await section.getByText('synthetic-task', { exact: true }).waitFor();
+    await section.getByText(/分支 fixture/u).waitFor();
+    await scopeToggle.press('Enter');
     expect(await page.evaluate(() => window.calls)).toEqual([['synthetic-task', { listOnly: true }]]);
     expect(await section.getByText('已核验', { exact: true }).count()).toBe(0);
     expect(await section.getByText('本次核验的文件指纹', { exact: false }).count()).toBe(0);
@@ -71,7 +79,8 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
     await first.click();
     await expect.poll(() => second.isDisabled()).toBe(true);
     await page.evaluate(() => window.finishFile());
-    await first.locator('..').getByText(/本次核验的文件指纹/u).waitFor();
+    await section.getByRole('listitem').filter({ has: page.getByRole('button', { name: '核验 docs/合成 A.txt' }) })
+      .getByText(/本次核验的文件指纹/u).waitFor();
     expect(await section.getByText('合成正文', { exact: true }).count()).toBe(1);
     expect(await page.evaluate(() => window.calls.at(-1))).toEqual(['synthetic-task', 'docs/合成 A.txt']);
     await second.click();
@@ -139,7 +148,7 @@ it('lets the user retry a failed workspace evidence read', async () => {
     await inspectButton.click();
     await section.getByText(/工作区证据未核验：工作区读取超过 15 秒/u).waitFor({ timeout: 20000 });
     expect(await page.evaluate(() => window.calls)).toBe(1);
-    await section.getByRole('button', { name: '刷新变更列表' }).click();
+    await section.getByRole('button', { name: '重试读取变更列表', exact: true }).click();
     await section.getByText(/没有发现变更文件/u).waitFor();
     expect(await page.evaluate(() => window.calls)).toBe(2);
   } finally {
