@@ -23,6 +23,7 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
   const [draftKey, setDraftKey] = useState('');
   const [search, setSearch] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [focusedOptionKey, setFocusedOptionKey] = useState(null);
   const pickerId = useId();
   const triggerRef = useRef(null);
   const pickerRef = useRef(null);
@@ -102,6 +103,8 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
     return searchTerms.every((term) => name.includes(term));
   }) })).filter((group) => group.models.length > 0);
   const matchingKeys = new Set(matchingGroups.flatMap((group) => group.models.map((model) => pairKey({ provider: group.id, model: model.id }))));
+  const firstResultKey = searchTerms.length ? matchingKeys.values().next().value : undefined;
+  const tabbableOptionKey = focusedOptionKey ?? (matchingKeys.has(draftKey) ? draftKey : (firstResultKey ?? ''));
   const draftModel = models.find(({ key }) => key === draftKey);
   const draftLabel = draftModel ? pairLabel(draftModel.group, draftModel.model)
     : draftKey ? `${JSON.parse(draftKey).join('/')}（当前不可用）` : '跟随 DSH 默认';
@@ -142,6 +145,7 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
     triggerRef.current?.focus();
   };
   const navigatePicker = (event) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       setPickerOpen(false);
@@ -209,13 +213,17 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
           <span>{draftLabel}</span><span aria-hidden="true">⌄</span>
         </button>
       </div>
-      <div ref={pickerRef} id={pickerId} popover="auto" role="dialog" aria-label="选择 DSH 大模型" className="agent-model-popup" onKeyDown={navigatePicker}>
+      <div ref={pickerRef} id={pickerId} popover="auto" role="dialog" aria-label="选择 DSH 大模型" className="agent-model-popup" onKeyDown={navigatePicker}
+        onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPickerOpen(false);
+        }}>
         <input ref={searchRef} className="agent-model-search" type="search" aria-label="搜索大模型" placeholder="搜索模型…"
-          value={search} onChange={(event) => setSearch(event.target.value)} />
+          value={search} onFocus={() => setFocusedOptionKey(null)} onChange={(event) => setSearch(event.target.value)} />
         <p className="agent-model-search-status" role="status">{searchTerms.length > 0 && (matchingKeys.size
           ? `找到 ${matchingKeys.size} 个匹配模型。` : '没有匹配的模型，请换个名称或清空搜索。')}</p>
         <div className="agent-model-options" role="listbox" aria-label="DSH 大模型">
-          <button type="button" role="option" aria-selected={!draftKey} onClick={() => choose('')}>
+          <button type="button" role="option" aria-selected={!draftKey} tabIndex={tabbableOptionKey === '' ? 0 : -1}
+            onFocus={() => setFocusedOptionKey('')} onClick={() => choose('')}>
             <span>跟随 DSH 默认</span><span aria-hidden="true">{!draftKey ? '✓' : ''}</span>
           </button>
           {matchingGroups.map((group) => <div role="group" aria-label={group.name} key={group.id}>
@@ -223,7 +231,8 @@ export function AgentDshModel({ adapter, agentId, agentName, busy }) {
             {group.models.map((model) => {
               const value = pairKey({ provider: group.id, model: model.id });
               return <button key={value} type="button" role="option" data-model-option="" aria-selected={value === draftKey}
-                title={`${group.id}/${model.id}`} onClick={() => choose(value)}>
+                tabIndex={tabbableOptionKey === value ? 0 : -1} title={`${group.id}/${model.id}`}
+                onFocus={() => setFocusedOptionKey(value)} onClick={() => choose(value)}>
                 <span>{model.name}</span><span aria-hidden="true">{value === draftKey ? '✓' : ''}</span>
               </button>;
             })}

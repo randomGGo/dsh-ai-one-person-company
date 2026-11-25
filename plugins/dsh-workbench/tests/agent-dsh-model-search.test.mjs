@@ -10,7 +10,7 @@ let browser;
 let processRecord;
 const clientDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client');
 
-async function harness(savedSelection = null, { longNames = false, firstRead = 'ok' } = {}) {
+async function harness(savedSelection = null, { longNames = false, firstRead = 'ok', extraModels = 0 } = {}) {
   if (!browser) {
     const startedAt = new Date().toISOString();
     browser = await chromium.launch({ channel: 'msedge', headless: true,
@@ -31,6 +31,9 @@ async function harness(savedSelection = null, { longNames = false, firstRead = '
     if (${longNames}) catalog.groups[0].models = ['标准版', '兼容版'].map((suffix, index) => ({
       id: 'long-' + index, name: 'EnterpriseContextEvaluationAndReview'.repeat(2) + suffix,
     }));
+    for (let index = 0; index < ${extraModels}; index++) {
+      catalog.groups[0].models.push({ id: 'extra-' + index, name: '补充模型 ' + index });
+    }
     window.selections = { synthetic: ${JSON.stringify(savedSelection)}, alternate: { provider: 'b', model: 'deepseek-flash' } };
     window.readMode = ${JSON.stringify(firstRead)};
     window.catalogReads = 0;
@@ -83,6 +86,46 @@ afterAll(async () => {
 });
 
 describe('Agent DSH model search', () => {
+  it('lets IME finish composing and tabs out of a long picker without changing the selection', async () => {
+    const page = await harness({ provider: 'b', model: 'deepseek-flash' }, { extraModels: 40 });
+    try {
+      const trigger = page.getByRole('button', { name: /^此 Agent 使用：/ });
+      const search = page.getByRole('searchbox', { name: '搜索大模型' });
+      const options = page.getByRole('option');
+      const refresh = page.getByRole('button', { name: '刷新 DSH 模型列表', exact: true });
+      await trigger.press('Enter');
+      await search.fill('其他');
+      for (const key of ['ArrowDown', 'Enter', 'Escape']) {
+        const prevented = await search.evaluate((input, key) => !input.dispatchEvent(new KeyboardEvent('keydown', {
+          key, isComposing: true, bubbles: true, cancelable: true,
+        })), key);
+        expect(prevented).toBe(false);
+        expect(await search.evaluate(input => document.activeElement === input)).toBe(true);
+      }
+      expect(await search.inputValue()).toBe('其他');
+      await page.keyboard.press('Tab');
+      expect(await page.getByRole('option', { name: '其他模型', exact: true })
+        .evaluate(row => document.activeElement === row)).toBe(true);
+      await page.keyboard.press('Shift+Tab');
+      await search.fill('');
+      expect(await options.count()).toBe(44);
+      expect(await options.evaluateAll(rows => rows.filter(row => row.tabIndex === 0).length)).toBe(1);
+      const selected = page.getByRole('option', { selected: true });
+      await page.keyboard.press('Tab');
+      expect(await selected.evaluate(row => document.activeElement === row)).toBe(true);
+      await page.keyboard.press('ArrowUp');
+      expect(await options.nth(42).evaluate(row => document.activeElement === row)).toBe(true);
+      await page.keyboard.press('Shift+Tab');
+      expect(await search.evaluate(input => document.activeElement === input)).toBe(true);
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      expect(await refresh.evaluate(button => document.activeElement === button)).toBe(true);
+      expect(await search.isVisible()).toBe(false);
+      expect(await trigger.textContent()).toContain('供应方乙 · DeepSeek Flash');
+      expect(await page.evaluate(() => window.saves)).toEqual([]);
+    } finally { await page.close(); }
+  }, 15000);
+
   it('filters names and ids without switching the draft, distinguishes providers and saves only explicit choices', async () => {
     const page = await harness();
     try {

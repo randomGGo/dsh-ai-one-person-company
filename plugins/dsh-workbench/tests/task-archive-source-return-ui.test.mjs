@@ -101,6 +101,24 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await page.getByRole('status').filter({hasText:'已定位 · 第 2–2 行'}).waitFor();
       await expect.poll(() => original.evaluate(element => document.activeElement === element)).toBe(true);
       expect(await page.evaluate(() => window.fixture.previews)).toEqual([['资料/合成引用.md','bound']]);
+      if (compact) {
+        await page.addStyleTag({ path: fileURLToPath(new URL('../src/client/archive-workspace.css', import.meta.url)) });
+        await page.addStyleTag({ path: fileURLToPath(new URL('../src/client/interface.css', import.meta.url)) });
+        await page.emulateMedia({ forcedColors: 'active' });
+        const current = page.getByRole('button', { name: /^合成引用\.md/ });
+        const other = page.getByRole('button', { name: /^合成纯文本\.txt/ });
+        await other.press('Shift');
+        expect(await current.getAttribute('aria-current')).toBe('true');
+        expect(await other.getAttribute('aria-current')).toBeNull();
+        const appearance = (row) => row.evaluate((button) => {
+          const style = getComputedStyle(button);
+          return { edge: parseFloat(style.borderInlineStartWidth), focus: button.matches(':focus-visible'),
+            outline: style.outlineStyle };
+        });
+        expect(await appearance(current)).toMatchObject({ edge: 3, focus: false });
+        expect(await appearance(other)).toMatchObject({ edge: 1, focus: true, outline: 'solid' });
+        await page.emulateMedia({ forcedColors: 'none' });
+      }
       await page.evaluate(() => window.finishOldDirectory([]));
       await page.clock.runFor(50);
       await page.getByRole('status').filter({hasText:'已定位 · 第 2–2 行'}).waitFor();
