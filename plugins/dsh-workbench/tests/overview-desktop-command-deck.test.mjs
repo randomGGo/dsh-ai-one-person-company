@@ -437,7 +437,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
   } finally { await browser.close(); }
 }, 30000);
 
-it('keeps card deletion in a secondary menu and keeps cancellation non-mutating', async () => {
+it('keeps card deletion in a secondary menu, preserves pending focus and keeps cancellation non-mutating', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
@@ -448,7 +448,9 @@ it('keeps card deletion in a secondary menu and keeps cancellation non-mutating'
     adapter.getUpdateState = async () => ({ operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1' });
     if (window.allowFixtureDelete) adapter.deleteCard = async id => {
       window.deleteWrites.push(id);
-      throw new Error('Delete writes forbidden in this test');
+      return new Promise((_, reject) => {
+        window.rejectFixtureDelete = () => reject(new Error('Synthetic delete response lost'));
+      });
     };
     else delete adapter.deleteCard;
     createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
@@ -494,6 +496,29 @@ it('keeps card deletion in a secondary menu and keeps cancellation non-mutating'
         expect(await detail.getByText('更多操作', { exact: true }).count()).toBe(0);
       }
       expect(await page.evaluate(() => window.deleteWrites)).toEqual([]);
+      if (allowed && width === 900) {
+        await deleteButton.press('Enter');
+        const prompt = page.getByRole('dialog', { name: '删除业务卡片？' });
+        const confirm = prompt.getByRole('button', { name: '确认删除卡片', exact: true });
+        const cancel = prompt.getByRole('button', { name: '取消', exact: true });
+        await confirm.press('Enter');
+        await prompt.getByRole('status').filter({ hasText: '正在删除卡片' }).waitFor();
+        expect(await cancel.evaluate(button => button === document.activeElement)).toBe(true);
+        expect(await cancel.getAttribute('aria-disabled')).toBe('true');
+        expect(await confirm.isDisabled()).toBe(true);
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Escape');
+        expect(await prompt.isVisible()).toBe(true);
+        expect(await page.evaluate(() => window.deleteWrites.length)).toBe(1);
+        await page.evaluate(() => window.rejectFixtureDelete());
+        await prompt.getByRole('alert').filter({ hasText: '未确认卡片已删除' }).waitFor();
+        expect(await cancel.isEnabled()).toBe(true);
+        expect(await cancel.evaluate(button => button === document.activeElement)).toBe(true);
+        await page.keyboard.press('Enter');
+        expect(await prompt.count()).toBe(0);
+        expect(await deleteButton.evaluate(button => button === document.activeElement)).toBe(true);
+        expect(await detail.isVisible()).toBe(true);
+      }
       await detail.getByRole('button', { name: '关闭详情', exact: true }).click();
       const nav = page.getByRole('navigation', { name: '工作台主导航' });
       for (const [label, selector] of [[/待办/, '.todo-page'], [/Agent 设置/, '.agent-settings-page'], [/工作台设置/, '.desktop-settings']]) {

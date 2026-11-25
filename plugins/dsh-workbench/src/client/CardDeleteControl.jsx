@@ -19,6 +19,7 @@ export function CardDeleteControl({ title, busy, draftPending, onDelete }) {
   const confirm = async () => {
     if (pending.current || busy || draftPending) return;
     pending.current = true;
+    cancel.current?.focus();
     setDeletePending(true);
     setFailed(false);
     try {
@@ -49,10 +50,10 @@ export function CardDeleteControl({ title, busy, draftPending, onDelete }) {
         <p>「{title}」将从业务总览移除。</p>
         <p>卡片之间的关联将清理，关联目标回到「待归属」。已保存的任务和快照可在待办查看。</p>
       </div>
-      {deletePending && <p role="status">正在删除卡片…</p>}
+      <div role="status">{deletePending && <p>正在删除卡片…</p>}</div>
       {failed && <p className="card-delete-failure" role="alert">未确认卡片已删除。可关闭此窗口并刷新工作台核对。</p>}
       <div className="card-delete-dialog-actions">
-        <button ref={cancel} className="button" disabled={deletePending} type="button" onClick={close}>取消</button>
+        <button ref={cancel} className="button" aria-disabled={deletePending || undefined} type="button" onClick={close}>取消</button>
         <button className="button button-danger card-delete-action" disabled={busy || deletePending || draftPending} type="button" onClick={confirm}>确认删除卡片</button>
       </div>
     </dialog>

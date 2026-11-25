@@ -1227,6 +1227,7 @@
 .workbench .archive-reference-dialog p[role="alert"] { color: #ffc0b7; }
 .workbench .card-delete-dialog .card-delete-failure { color: #ffc0b7; }
 .workbench .card-delete-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.workbench .card-delete-dialog-actions .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 .workbench .detail-panel.wb-ui-surface .card-delete-dialog-actions .card-delete-action { border-color: #c27d75; background: #432a2d; }
 @container workbench-pane (max-width: 900px) {
   .workbench.command-workbench > .workbench-grid.has-detail:has(> .overview-content):not(.todo-task-deck) {
