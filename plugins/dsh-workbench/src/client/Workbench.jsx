@@ -275,6 +275,7 @@ function readCardDetail(read, apply) {
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   const cardContexts = useMemo(() => cardSelectionContexts(workspace.cards, { showProject: true }), [workspace.cards]);
+  const cardLabel = (card) => [card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ');
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
   const acceptanceDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
   const workflowPlanDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
@@ -3983,7 +3984,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const feedback = unassignedTargetFeedback?.targetId === item.id ? unassignedTargetFeedback : null;
           const selectedCardId = cardDraft ? cardDraft.cardId ?? '' : item.cardId ?? '';
           const targetCard = workspace.cards.find((card) => card.id === item.cardId);
-          const targetCardLabel = targetCard ? [targetCard.title, cardContexts.get(targetCard.id)].filter(Boolean).join(' · ') : '业务卡片';
+          const targetCardLabel = targetCard ? cardLabel(targetCard) : '业务卡片';
           const workflow = teamWorkflowForGoal(item.goal, targetCard?.projectName, staffingRoster);
           const linkedHandoff = item.handoffId ? todoHandoffs.find((handoff) => handoff.id === item.handoffId) : null;
           const attributionHandoff = item.attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === item.attributionHandoffId) : null;
@@ -3996,7 +3997,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               setUnassignedTargetFeedback((old) => old?.targetId === item.id ? null : old);
             }}>
               <option value="">待归属</option>
-              {workspace.cards.map((card) => <option key={card.id} value={card.id}>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}</option>)}
+              {workspace.cards.map((card) => <option key={card.id} value={card.id}>{cardLabel(card)}</option>)}
             </select></label>
             <button className="button" type="button" aria-disabled={todoBusy || undefined} disabled={!cardDraft || (!todoBusy && cardDraft.cardId === (item.cardId ?? null))}
               onClick={(event) => { if (!todoBusy) saveUnassignedTargetCard(item, event.currentTarget); }}>保存关联</button>
@@ -4138,9 +4139,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {cardLinksStatus === 'loaded' && (cardLinks.length ? <ul>{cardLinks.map((link) => {
               const cardId = link.cardId === selectedCard.id ? link.relatedCardId : link.cardId;
               const card = workspace.cards.find((item) => item.id === cardId);
-              return <li key={`${link.cardId}:${link.relatedCardId}`}><button className="text-link" disabled={busy} type="button" onClick={() => card && selectCard(card)}>{card?.title ?? '卡片已不存在'}</button><button className="button" disabled={busy} type="button" onClick={() => removeCardLink(link)}>移除</button></li>;
+              const label = card ? cardLabel(card) : '卡片已不存在';
+              return <li key={`${link.cardId}:${link.relatedCardId}`}><button className="text-link" disabled={busy} type="button" onClick={() => card && selectCard(card)}>{label}</button><button className="button" disabled={busy} type="button" aria-label={`移除关联：${card ? label : cardId}`} onClick={() => removeCardLink(link)}>移除</button></li>;
             })}</ul> : <p className="empty">暂无关联卡片。</p>)}
-            {cardLinksStatus === 'loaded' && <div className="card-link-add"><select aria-label="选择关联卡片" disabled={busy || workspace.cards.length < 2} value={relatedCardId} onChange={(event) => setRelatedCardId(event.target.value)}><option value="">选择一张卡片</option>{workspace.cards.filter((card) => card.id !== selectedCard.id && !cardLinks.some((link) => link.cardId === card.id && link.relatedCardId === selectedCard.id || link.relatedCardId === card.id && link.cardId === selectedCard.id)).map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select><button className="button" disabled={busy || !relatedCardId} type="button" onClick={addCardLink}>添加关联</button></div>}
+            {cardLinksStatus === 'loaded' && <div className="card-link-add"><select aria-label="选择关联卡片" disabled={busy || workspace.cards.length < 2} value={relatedCardId} onChange={(event) => setRelatedCardId(event.target.value)}><option value="">选择一张卡片</option>{workspace.cards.filter((card) => card.id !== selectedCard.id && !cardLinks.some((link) => link.cardId === card.id && link.relatedCardId === selectedCard.id || link.relatedCardId === card.id && link.cardId === selectedCard.id)).map((card) => <option key={card.id} value={card.id}>{cardLabel(card)}</option>)}</select><button className="button" disabled={busy || !relatedCardId} type="button" onClick={addCardLink}>添加关联</button></div>}
           </details>}
           <div className="section-title detail-section-title"><div><p className="eyebrow">现有记录</p><h3>关键指标</h3></div><span className="muted">{selectedCard.metrics.length} 项</span></div>
           <div className="metric-list">{selectedCard.metrics.slice(0, 2).map(renderCardMetric)}{selectedCard.metrics.length === 0 && <p className="empty">这张卡片还没有指标记录。</p>}</div>

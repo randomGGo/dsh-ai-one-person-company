@@ -3,7 +3,7 @@ import './CeoControlledPatrolPanel.css';
 import { CeoControlledRecoveryActions } from './CeoControlledRecoveryActions.jsx';
 import { LocalDateTime } from './LocalDateTime.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
-import { taskGoalPreview } from './workspace-navigation.mjs';
+import { cardSelectionContexts, taskGoalPreview } from './workspace-navigation.mjs';
 import { formatLocalDateTime } from '../shared/local-dates.mjs';
 
 const MAX_COUNT = 1000;
@@ -151,6 +151,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const scheduleHintId = useId();
   const cardsById = useMemo(() => new Map((Array.isArray(cards) ? cards : EMPTY_CARDS)
     .filter(card => typeof card?.id === 'string').map(card => [card.id, card])), [cards]);
+  const cardContexts = useMemo(() => cardSelectionContexts([...cardsById.values()]), [cardsById]);
   const projectNames = useMemo(() => [...new Set((Array.isArray(cards) ? cards : [])
     .map((card) => card?.projectName).filter((name) => typeof name === 'string' && name.trim()))].sort(), [cards]);
   const projectCards = useMemo(() => (Array.isArray(cards) ? cards : [])
@@ -175,8 +176,11 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const scheduleSelector = scheduleBinding.selector;
   const scheduleGrant = scheduleGrants.find(grant => grant.grantId === scheduleGrantId);
   const boundScheduleGrant = state.grants.find(grant => grant.grantId === scheduleBinding.controlledGrantId);
-  const grantCardTitle = (grant) => cardsById.get(grant.cardId)?.title?.trim()
-    || (grant.cardId ? `卡片 ${grant.cardId}` : '卡片未定位');
+  const labelForCard = (card) => [card.title?.trim() || card.id, cardContexts.get(card.id)].filter(Boolean).join(' · ');
+  const grantCardTitle = (grant) => {
+    const card = cardsById.get(grant.cardId);
+    return card ? labelForCard(card) : grant.cardId ? `卡片 ${grant.cardId}` : '卡片未定位';
+  };
   const grantOptionLabel = (grant) => `${grantCardTitle(grant)} · 到期 ${formatLocalDateTime(grant.expiresAt)} · ${grant.grantId.slice(-8)}`;
   const readHint = !reading && '请刷新巡查记录后继续。';
   const grantHint = readReady ? [
@@ -267,8 +271,11 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
   const currentGrantInput = () => ceoPatrolGrantInput(cardId, { allowArchiveExcerpts, expiresAt, maxPatrols, maxDispatches, maxModelRequests });
   const preview = () => run('grant', async () => {
     setReviewed(null);
-    const next = await readWithDeadline(() => previewCeoPatrolGrant(adapter, currentGrantInput()));
-    setReviewed(next);
+    const input = currentGrantInput();
+    const card = cardsById.get(input.cardId);
+    const cardLabel = card ? labelForCard(card) : input.cardId;
+    const next = await readWithDeadline(() => previewCeoPatrolGrant(adapter, input));
+    setReviewed({ ...next, cardLabel: cardContexts.get(input.cardId) ? cardLabel : `${cardLabel} · ${projectName}` });
     return next.result;
   }, '已生成本次授权预览。', { previewOnly: true });
   const issue = (trigger) => {
@@ -322,7 +329,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
           invalidate(setProjectName, event.target.value); setCardId('');
         }}><option value="">先选择项目</option>{projectNames.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
         <label>项目任务卡<select value={cardId} disabled={!projectName || working} onChange={(event) => invalidate(setCardId, event.target.value)}>
-          <option value="">选择此项目的任务卡</option>{projectCards.map((card) => <option key={card.id} value={card.id}>{card.title || card.id}</option>)}
+          <option value="">选择此项目的任务卡</option>{projectCards.map((card) => <option key={card.id} value={card.id}>{labelForCard(card)}</option>)}
         </select></label>
         <label>授权到期时间<input type="datetime-local" value={expiresAt} disabled={!projectName || working}
           onChange={(event) => invalidate(setExpiresAt, event.target.value)} /></label>
@@ -342,7 +349,7 @@ export function CeoControlledPatrolPanel({ adapter, cards = EMPTY_CARDS, handoff
       {showActionFeedback('grant')}
       {reviewed && <div className="ceo-patrol-preview">
         <h5>本次冻结预览</h5>
-        <p>项目 {projectName} · 卡片 {selectedCard?.title || selectedCard?.id}</p>
+        <p>授权卡片：{reviewed.cardLabel}</p>
         <p>期限 {new Date(reviewed.input.expiresAt).toLocaleString()} · 巡查 {reviewed.input.maxPatrols} 次 · 派发 {reviewed.input.maxDispatches} 次 · 模型请求 {reviewed.input.maxModelRequests} 次</p>
         <p>模型路线：{reviewed.result.modelRoute.provider} / {reviewed.result.modelRoute.model}</p>
         <p>档案正文：{reviewed.input.allowArchiveExcerpts ? '允许受限读取' : '不允许'}</p>

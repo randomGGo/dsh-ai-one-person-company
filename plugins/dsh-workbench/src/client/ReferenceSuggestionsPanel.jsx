@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { REFERENCE_SUGGESTION_PAGE_SIZE as PAGE_SIZE, REFERENCE_SUGGESTION_STATUSES as STATUSES } from '../shared/reference-suggestions.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
+import { cardSelectionContexts } from './workspace-navigation.mjs';
 
 const ERROR_LABELS = {
   'reference-suggestion-invalid': '请核对标题、证据和反馈是否完整。',
@@ -35,7 +36,9 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
   const [error, setError] = useState('');
   const detailTitle = useRef(null);
   const locked = busy || saving;
-  const availableCards = cards.filter((card) => !card.deletedAt);
+  const availableCards = useMemo(() => cards.filter((card) => !card.deletedAt), [cards]);
+  const cardContexts = useMemo(() => cardSelectionContexts(availableCards, { showProject: true }), [availableCards]);
+  const optionLabel = (card) => [cardContexts.get(card.id), card.title].filter(Boolean).join(' · ');
   const canGoBack = !locked && !list.loading && offset > 0;
   const canGoForward = !locked && !list.loading && list.hasMore;
 
@@ -133,7 +136,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
         <fieldset disabled={locked || !availableCards.length}>
           <legend>建议来源和用途</legend>
           <label>关联业务卡片<select name="cardId" defaultValue="" required>
-            <option value="" disabled>选择卡片</option>{availableCards.map((card) => <option key={card.id} value={card.id}>{card.projectName ? `${card.projectName} · ` : ''}{card.title}</option>)}
+            <option value="" disabled>选择卡片</option>{availableCards.map((card) => <option key={card.id} value={card.id}>{optionLabel(card)}</option>)}
           </select></label>
           <label>建议标题<input name="title" required maxLength={160} placeholder="例如：为返工保留两轮文件差异" /></label>
           <label>证据来源类型<select value={sourceKind} onChange={(event) => setSourceKind(event.target.value)}>
@@ -155,7 +158,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
       <label>业务卡片筛选<select value={filterCardId} disabled={locked} onChange={(event) => { setFilterCardId(event.target.value); setOffset(0); setPagingUsed(false); }}>
         <option value="">全部卡片</option>
         {filterCardId && !availableCards.some((card) => card.id === filterCardId) && <option value={filterCardId}>原业务卡片</option>}
-        {availableCards.map((card) => <option key={card.id} value={card.id}>{card.projectName ? `${card.projectName} · ` : ''}{card.title}</option>)}
+        {availableCards.map((card) => <option key={card.id} value={card.id}>{optionLabel(card)}</option>)}
       </select></label>
       <label>建议状态筛选<select value={filterStatus} disabled={locked} onChange={(event) => { setFilterStatus(event.target.value); setOffset(0); setPagingUsed(false); }}>
         <option value="">全部状态</option>{Object.entries(STATUSES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -168,7 +171,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
         : list.items.length ? <ul className="handoff-list">{list.items.map((suggestion) => <li key={suggestion.id} className="handoff-row">
           <button className="button" type="button" disabled={locked} aria-pressed={selected?.id === suggestion.id}
             onClick={() => { setSelected(suggestion); setFeedbackNeedsRefresh(false); setError(''); setNotice(''); }}>{suggestion.title}</button>
-          <p>{STATUSES[suggestion.status]} · {cardLabel(suggestion)} · {formatDate(suggestion.updatedAt)}</p>
+          <p>{STATUSES[suggestion.status]} · {cardLabel(suggestion, cardContexts)} · {formatDate(suggestion.updatedAt)}</p>
         </li>)}</ul> : <p className="empty">当前筛选没有参考建议。</p>)}
     {(pagingUsed || offset > 0 || list.hasMore) && <div className="button-row" role="group" aria-label="参考建议翻页">
       <button className="button" type="button" aria-disabled={!canGoBack || undefined}
@@ -179,7 +182,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
     </div>}
     {selected && <section className="team-workflow-details" aria-label="参考建议详情">
       <h4 ref={detailTitle} tabIndex={-1}>{selected.title}</h4>
-      <p>{cardLabel(selected)} · {STATUSES[selected.status]}</p>
+      <p>{cardLabel(selected, cardContexts)} · {STATUSES[selected.status]}</p>
       <p><b>来源</b> · {selected.source.kind === 'public'
         ? <a href={selected.source.location} target="_blank" rel="noreferrer">{selected.source.location}</a>
         : <><span>{selected.source.location}</span>{' '}
@@ -272,8 +275,9 @@ function ReferenceFeedbackPages({ adapter, id, revision, formatDate }) {
   </>;
 }
 
-function cardLabel(suggestion) {
-  return `${suggestion.projectName ? `${suggestion.projectName} · ` : ''}${suggestion.cardTitle}${suggestion.cardAvailable ? '' : '（卡片已移除）'}`;
+function cardLabel(suggestion, cardContexts) {
+  const context = cardContexts.get(suggestion.cardId) || suggestion.projectName;
+  return `${context ? `${context} · ` : ''}${suggestion.cardTitle}${suggestion.cardAvailable ? '' : '（卡片已移除）'}`;
 }
 
 function errorLabel(error) {
