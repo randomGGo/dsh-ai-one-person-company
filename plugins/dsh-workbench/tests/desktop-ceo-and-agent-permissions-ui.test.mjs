@@ -184,7 +184,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await page.setViewportSize({ width: 2560, height: 1080 });
     await support.locator('.ceo-goal-intake > summary').press('Enter');
     const intakeBody = support.locator('.overview-intake-body');
-    const hintId = await intakeBody.locator('p').getAttribute('id');
+    const hintId = await intakeBody.getByText('保存后可在待办查看。', { exact: true }).getAttribute('id');
     expect(hintId).toBeTruthy();
     expect(await intakeBody.getByRole('textbox', { name: '交办目标' }).getAttribute('aria-describedby')).toBe(hintId);
     expect(await intakeBody.locator('form').evaluate(el => {
@@ -450,14 +450,18 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const saveProgress = historicalSupport.getByRole('status').filter({ hasText: '正在保存目标' });
     const saveFailure = historicalSupport.getByRole('alert').filter({ hasText: '暂未确认目标已保存' });
     const receipt = historicalSupport.getByRole('button', { name: '在待办中查看', exact: true });
+    const goalStatusRegion = await historicalSupport.locator('.ceo-goal-intake [role="status"]').elementHandle();
+    const goalAlertRegion = await historicalSupport.locator('.ceo-goal-intake [role="alert"]').elementHandle();
     await saveGoal.press('Enter');
     await saveProgress.waitFor();
+    expect(await saveProgress.evaluate((node, region) => node === region, goalStatusRegion)).toBe(true);
     expect(await saveGoal.getAttribute('aria-disabled')).toBe('true');
     expect(await saveGoal.evaluate(button => button === document.activeElement)).toBe(true);
     await historical.keyboard.press('Enter');
     expect(await historical.evaluate(() => window.ceoGoalSaves.length)).toBe(1);
     await historical.evaluate(() => window.completeCeoGoalSave({ receiptLost: true }));
     await saveFailure.waitFor();
+    expect(await saveFailure.evaluate((node, region) => node === region, goalAlertRegion)).toBe(true);
     expect(await saveFailure.textContent()).toContain('合成保存回执未收到');
     expect(await goalInput.inputValue()).toBe(goal);
     expect(await receipt.count()).toBe(0);
@@ -472,6 +476,8 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await historical.evaluate(() => window.ceoGoalSaves[0].requestId === window.ceoGoalSaves[1].requestId)).toBe(true);
     await historical.evaluate(() => window.completeCeoGoalSave());
     await expect.poll(() => receipt.evaluate(button => button === document.activeElement)).toBe(true);
+    const savedStatus = historicalSupport.getByRole('status').filter({ hasText: '目标已记录。' });
+    expect(await savedStatus.evaluate((node, region) => node === region && !node.querySelector('button'), goalStatusRegion)).toBe(true);
     await historical.keyboard.press('Enter');
     const targets = historical.getByRole('region', { name: '目标归属记录' });
     const savedGoal = targets.getByText(goal, { exact: true });
@@ -488,13 +494,17 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const createHandoff = targetRow.getByRole('button', { name: '创建交办', exact: true });
     const associationProgress = targetRow.getByRole('status').filter({ hasText: '正在保存关联' });
     const associationError = targetRow.getByRole('alert').filter({ hasText: '暂未确认关联已保存' });
+    const rowStatusRegion = await targetRow.getByRole('status').elementHandle();
+    const rowAlertRegion = await targetRow.getByRole('alert').elementHandle();
     expect(await createHandoff.isDisabled()).toBe(true);
     await cardSelect.selectOption('fixture-card-1');
     await saveAssociation.press('Enter');
     await associationProgress.waitFor();
+    expect(await associationProgress.evaluate((node, region) => node === region, rowStatusRegion)).toBe(true);
     expect(await saveAssociation.evaluate(button => button === document.activeElement)).toBe(true);
     await historical.evaluate(() => window.completeTargetCardSave({ rejectReceipt: true }));
     await associationError.waitFor();
+    expect(await associationError.evaluate((node, region) => node === region, rowAlertRegion)).toBe(true);
     expect(await cardSelect.inputValue()).toBe('fixture-card-1');
     expect(await saveAssociation.evaluate(button => button === document.activeElement)).toBe(true);
     await historical.keyboard.press('Enter');
@@ -509,6 +519,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const handoffError = targetRow.getByRole('alert').filter({ hasText: '暂未确认交办已创建' });
     await historical.keyboard.press('Enter');
     await handoffProgress.waitFor();
+    expect(await handoffProgress.evaluate((node, region) => node === region, rowStatusRegion)).toBe(true);
     expect(await createHandoff.getAttribute('aria-disabled')).toBe('true');
     expect(await createHandoff.evaluate(button => button === document.activeElement)).toBe(true);
     await historical.keyboard.press('Enter');

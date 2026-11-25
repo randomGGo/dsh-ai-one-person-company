@@ -3747,9 +3747,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               disabled={!ceoGoal.trim() || ceoGoal.trim().length > 500}>保存目标</button>
           </form>
           <p id={`${overviewSupportId}-goal-hint`}>保存后可在待办查看。</p>
-          {ceoGoalSaveFeedback?.saving && <p role="status">正在保存目标…</p>}
-          {ceoGoalSaveFeedback?.error && <div className="notice notice-error" role="alert">{ceoGoalSaveFeedback.error}</div>}
-          {ceoSavedTargetId && <div role="status"><span>目标已记录。</span><button ref={ceoGoalReceiptButton} className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button></div>}
+          <p className="task-save-feedback" role="status" aria-atomic="true">
+            {ceoGoalSaveFeedback?.saving ? '正在保存目标…' : ceoSavedTargetId ? '目标已记录。' : null}
+          </p>
+          <div className="notice notice-error task-save-feedback" role="alert">{ceoGoalSaveFeedback?.error}</div>
+          {ceoSavedTargetId && <button ref={ceoGoalReceiptButton} className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button>}
           </div>
         </details>}
         <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} busy={busy} onViewHandoff={viewOverviewHandoff} executionStatus={overviewExecutionStatus} statusForTask={statusForTask} formatDate={formatDate} ceoManualPatrol={workspace.ceoManualPatrol} ceoManualReviewHandoff={workspace.ceoManualReviewHandoff} ceoScheduleAdapter={workspace.ceoScheduleAdapter} ceoScheduleIntake={workspace.ceoScheduleIntake} runtimeDiagnostics={workspace.runtimeDiagnostics}
@@ -3919,8 +3921,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 title={item.cardId ? targetCard?.responsibleAgentId ? '' : '请先为归属卡片指定负责人' : '请先保存卡片关联'}
                 onClick={(event) => { if (!todoBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'handoff'); }}>创建交办</button>)}
           </div>
-          {feedback?.error && <p className="notice notice-error unassigned-target-feedback" role="alert">{feedback.error}</p>}
-          {feedback?.message && <p className="note unassigned-target-feedback" role="status">{feedback.message}</p>}
+          <p className="notice notice-error unassigned-target-feedback task-save-feedback" role="alert">{feedback?.error}</p>
+          <p className="note unassigned-target-feedback task-save-feedback" role="status" aria-atomic="true">{feedback?.message}</p>
           </li>;
         })}</ul></section>}
       </TodoPage>}

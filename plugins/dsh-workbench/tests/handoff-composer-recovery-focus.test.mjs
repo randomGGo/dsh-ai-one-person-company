@@ -16,7 +16,7 @@ it('recovers a lost temporary executor and keeps save recovery focus in context'
         const [saveRecovery, setSaveRecovery] = useState(null);
         const [temporary, setTemporary] = useState({ agentId: 'retired-agent', reason: '上一轮的合成改派' });
         const startCheck = () => { setBusy(true); setSaveRecovery({ phase: 'checking', message: '合成核对中' }); window.finishCheck = () => { setBusy(false); setSaveRecovery({ phase: 'unconfirmed', message: '合成超时' }); }; };
-        const startSave = () => { setBusy(true); window.finishSave = () => { setBusy(false); setSaveRecovery({ phase: 'unconfirmed', message: '合成超时' }); }; };
+        const startSave = () => { setBusy(true); setSaveRecovery({ phase: 'saving' }); window.finishSave = () => { setBusy(false); setSaveRecovery({ phase: 'unconfirmed', message: '合成超时' }); }; };
         return <><HandoffComposer cards={cards} agents={agents} selectedCardId="fixture-card" goal="合成目标" onGoalChange={() => {}} busy={busy} saveRecovery={saveRecovery} onSubmit={startSave} onCheckSave={startCheck} onRetrySave={startSave} onCancelDraft={() => {}}
           temporaryAgentId={temporary.agentId} temporaryReason={temporary.reason} onTemporaryChange={setTemporary} /><button type="button">外部操作</button></>;
       }
@@ -41,9 +41,17 @@ it('recovers a lost temporary executor and keeps save recovery focus in context'
     await expect.poll(() => goal.evaluate(element => document.activeElement === element)).toBe(true);
     expect(await goal.inputValue()).toBe('合成目标');
     expect(await save.isEnabled()).toBe(true);
+    const status = page.getByRole('status');
+    const error = page.getByRole('alert');
+    const statusRegion = await status.elementHandle();
+    const alertRegion = await error.elementHandle();
     await save.focus();
     await save.press('Enter');
+    await status.getByText('正在保存交办…').waitFor();
+    expect(await status.evaluate((node, region) => node === region, statusRegion)).toBe(true);
     await page.evaluate(() => window.finishSave());
+    await error.getByText('合成超时').waitFor();
+    expect(await error.evaluate((node, region) => node === region, alertRegion)).toBe(true);
     const check = page.getByRole('button', { name: '核对保存结果' });
     await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('核对保存结果');
 

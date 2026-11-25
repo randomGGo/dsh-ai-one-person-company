@@ -120,11 +120,12 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
       : card && !responsibleAgent && !temporaryAgent ? <div className="handoff-composer-shortcuts"><span>这张卡片没有可用负责人。设置卡片负责人后可继续交办，已填目标会保留。</span><button className="button" type="button" disabled={fieldsLocked} onClick={() => onOpenCard(card)}>设置卡片负责人</button></div>
         : null}
     <div className="handoff-composer-actions">
-      {saveRecovery && <div className="notice">
-        {recoveryReady
-          ? <p role="alert">{saveRecovery.message}</p>
-          : <p role="status">{saveRecovery.phase === 'checking' ? '正在核对保存结果…' : '正在保存交办…'}</p>}
-      </div>}
+      <p className="notice task-save-feedback" role="status" aria-atomic="true">
+        {saveRecovery && !recoveryReady && (saveRecovery.phase === 'checking' ? '正在核对保存结果…' : '正在保存交办…')}
+      </p>
+      <p className="notice notice-error task-save-feedback" role="alert" id={saveErrorId}>
+        {recoveryReady ? saveRecovery.message : card && saveError && !saveRecovery ? `保存未确认，草稿已保留。可保留原内容重试。${saveError}` : null}
+      </p>
       <div className="button-row">
         {!saveRecovery && <button className="button button-primary" type="button" aria-describedby={card && saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
           disabled={busy || !canSubmit || (card ? !ready : !goal.trim())} onClick={card ? event => {
@@ -152,9 +153,6 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
           <button className="button button-danger" type="button" disabled={busy} onClick={() => { setConfirmDiscard(false); onCancelDraft(); }}>放弃交办草稿</button>
         </div>
       </div>}
-      {card && saveError && !saveRecovery && <p className="notice notice-error" role="alert" id={saveErrorId}>
-        保存未确认，草稿已保留。可保留原内容重试。{saveError}
-      </p>}
     </div>
     {queryReceipt && <p className="handoff-query-receipt" role="status">当前问答记录：{queryReceipt.goal} · {queryReceipt.status}{queryReceipt.summary ? ` · ${queryReceipt.summary}` : ''}</p>}
     {canAskDirectly && <details className="handoff-composer-query handoff-help">
