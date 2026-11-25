@@ -1,5 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { describeCardAssignee } from './workspace-navigation.mjs';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { cardSelectionContexts, describeCardAssignee } from './workspace-navigation.mjs';
 
 export function suggestHandoffIntent(goal) {
   const text = typeof goal === 'string' ? goal : '';
@@ -45,6 +45,9 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     if (!goal.trim()) { setIntentOverride(null); setSaveError(''); onIntentChange(null); }
   }, [goal, onIntentChange]);
   const card = cards.find((item) => item.id === selectedCardId);
+  const cardContexts = useMemo(() => cardSelectionContexts(cards, { showProject: true }), [cards]);
+  const fixedCardContext = card && cards.some((item) => item.id !== card.id && item.title === card.title)
+    ? cardContexts.get(card.id) : '';
   const globalAgents = agents.filter((item) => item.status === 'enabled' && item.projectName == null);
   const directQuestionAgent = globalAgents.find((item) => item.id === directQuestionAgentId);
   const titleMatches = goalIntakeEnabled && !selectedCardId
@@ -75,9 +78,9 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     <label>交办目标<textarea ref={goalField} required readOnly={Boolean(saveRecovery)} disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
     {hasDraft && <p className="note">收起表单会保留草稿。重新载入或关闭工作台会清除草稿。</p>}
     <div className="handoff-composer-controls">
-      {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={fieldsLocked} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={fieldsLocked || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
+      {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? '当前卡片'}{fixedCardContext && ` · ${fixedCardContext}`}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={fieldsLocked} onClick={() => onCardChange('')}>更换卡片</button>}</p> : <label>关联业务卡片<select disabled={fieldsLocked || !cards.length} value={selectedCardId} onChange={(event) => onCardChange(event.target.value)}>
         <option value="">选择已有卡片</option>
-        {cards.map((item) => <option key={item.id} value={item.id}>{item.title}{item.projectName ? ` · ${item.projectName}` : ''}{starterCardIds?.has(item.id) && ' · 预置卡片'}</option>)}
+        {cards.map((item) => <option key={item.id} value={item.id}>{[item.title, cardContexts.get(item.id), starterCardIds?.has(item.id) && '预置卡片'].filter(Boolean).join(' · ')}</option>)}
       </select></label>}
       {assignee && <p className="handoff-composer-agent">卡片默认负责人：{assignee.label}</p>}
       {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建归属卡片</button>}

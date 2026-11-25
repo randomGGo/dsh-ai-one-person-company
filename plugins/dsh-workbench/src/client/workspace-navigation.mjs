@@ -67,6 +67,33 @@ export function describeCardAssignee(card, agent) {
   return { state: 'assigned', label: agent.name };
 }
 
+export function cardSelectionContexts(cards, { showProject = false } = {}) {
+  const titleCounts = new Map();
+  const cardsByPlace = new Map();
+  const placeKey = (card) => JSON.stringify([card.title, card.projectName || '', card.groupName || '']);
+  for (const card of cards) {
+    titleCounts.set(card.title, (titleCounts.get(card.title) ?? 0) + 1);
+    const key = placeKey(card);
+    if (!cardsByPlace.has(key)) cardsByPlace.set(key, []);
+    cardsByPlace.get(key).push(card.id);
+  }
+  return new Map(cards.map((card) => {
+    const sameTitle = titleCounts.get(card.title) > 1;
+    const samePlace = cardsByPlace.get(placeKey(card));
+    let number = '';
+    if (samePlace.length > 1) {
+      const suffix = card.id.slice(-8);
+      const suffixIsUsed = samePlace.some((id) => id !== card.id && id.endsWith(suffix));
+      number = suffixIsUsed ? `卡片编号 ${card.id}` : `卡片编号末尾 ${suffix}`;
+    }
+    return [card.id, [
+      (showProject || sameTitle) && (card.projectName || (sameTitle ? '未归属项目' : '')),
+      sameTitle && card.groupName,
+      number,
+    ].filter(Boolean).join(' · ')];
+  }));
+}
+
 export function cardsForSearch(cards, agents, query = '') {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return [...cards];

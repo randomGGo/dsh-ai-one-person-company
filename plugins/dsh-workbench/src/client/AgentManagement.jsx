@@ -11,6 +11,7 @@ import { agentDraftPreviewFromPresetFile, agentPresetProfileFromFile, presetFile
 import { AgentTemplateCatalog } from './AgentTemplateCatalog.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 import { matchesSkillCatalog, skillCatalogDraft, SkillCatalogDetails, SkillCatalogEditor, SkillCatalogSummary } from './SkillCatalogFields.jsx';
+import { cardSelectionContexts } from './workspace-navigation.mjs';
 
 function memberRosterSummary(agent, positions = []) {
   const role = positions.find((position) => position.id === agent.positionId)?.name
@@ -470,11 +471,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     </div>}
     {shownAgents.length ? <div className="agent-management-grid agent-desktop-roster">{shownAgents.map((agent) => {
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
-      const cardsByTitle = new Map();
-      for (const card of directCards) {
-        if (!cardsByTitle.has(card.title)) cardsByTitle.set(card.title, []);
-        cardsByTitle.get(card.title).push(card);
-      }
+      const cardContexts = cardSelectionContexts(directCards);
       const manager = agents.find((item) => item.id === agent.managerId);
       const roster = memberRosterSummary(agent, organizationCatalog?.positions);
       const managerName = manager?.name ?? (agent.managerId ? '上级配置不可用' : '无上级');
@@ -493,12 +490,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           {directCards.length > 0 ? <details className="agent-management-cards">
             <summary>查看负责的 {directCards.length} 张卡</summary>
             <ul>{directCards.map((card) => {
-              const matchingTitle = cardsByTitle.get(card.title);
-              const sameLocation = matchingTitle.some((other) => other !== card &&
-                (other.projectName || '') === (card.projectName || '') && (other.groupName || '') === (card.groupName || ''));
-              const context = matchingTitle.length > 1 && [
-                card.projectName || '未归属项目', card.groupName, sameLocation && `卡片编号末尾 ${card.id.slice(-8)}`,
-              ].filter(Boolean).join(' · ');
+              const context = cardContexts.get(card.id);
               return <li key={card.id}><button className="agent-management-card-link" type="button" disabled={busy}
                 onClick={(event) => onSelectCard(card, event.currentTarget)}>
                 {card.title}{context && <small>{context}</small>}
