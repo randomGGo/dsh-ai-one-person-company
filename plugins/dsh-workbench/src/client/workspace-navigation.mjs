@@ -132,8 +132,19 @@ export function taskDisplayStatus(handoff, completedWorkflowIds, pendingDelivery
 }
 
 export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask) {
-  return groups.map((group) => ({ ...group,
-    items: handoffs.filter((item) => group.statuses.includes(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask))) }));
+  const result = groups.map((group) => ({ ...group, items: [] }));
+  const groupsByStatus = new Map();
+  for (const group of result) {
+    for (const status of new Set(group.statuses)) {
+      if (!groupsByStatus.has(status)) groupsByStatus.set(status, []);
+      groupsByStatus.get(status).push(group);
+    }
+  }
+  for (const item of handoffs) {
+    const status = taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask);
+    for (const group of groupsByStatus.get(status) ?? []) group.items.push(item);
+  }
+  return result;
 }
 
 const TASK_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -147,9 +158,35 @@ export function taskNumberFromQuery(query) {
   return TASK_UUID.test(id) ? id.toLowerCase() : id;
 }
 
+function completedTaskSummary(task) {
+  return task.execution?.status === 'completed' ? task.execution.result?.summary : null;
+}
+
 export function completedTaskSummaryMatches(task, needle) {
-  const summary = task.execution?.status === 'completed' ? task.execution.result?.summary : null;
+  const summary = completedTaskSummary(task);
   return Boolean(needle && typeof summary === 'string' && summary.toLocaleLowerCase().includes(needle));
+}
+
+export function createTodoSearchMatcher(cards) {
+  const cardById = new Map(cards.map((card) => [card.id, card]));
+  const normalized = new WeakMap();
+  return (task, needle) => {
+    let fields = normalized.get(task);
+    if (!fields) {
+      const card = cardById.get(task.cardId);
+      const frozenCard = task.snapshot?.card;
+      const frozenAgent = task.snapshot?.agent;
+      const context = `${task.id ?? ''} ${task.goal ?? ''} ${card?.title ?? ''} ${card?.projectName ?? ''} ${frozenCard?.title ?? ''} ${frozenCard?.projectName ?? ''} ${frozenAgent?.name ?? ''}`;
+      fields = { context: context.toLocaleLowerCase(), summary: null };
+      normalized.set(task, fields);
+    }
+    if (fields.context.includes(needle)) return true;
+    if (fields.summary === null) {
+      const summary = completedTaskSummary(task);
+      fields.summary = typeof summary === 'string' ? summary.toLocaleLowerCase() : '';
+    }
+    return fields.summary.includes(needle);
+  };
 }
 
 export const RECENT_TODO_LIMIT = 8;
@@ -159,7 +196,7 @@ export function recentTodoTasks(handoffs) {
     .sort((a, b) => b.time - a.time).slice(0, RECENT_TODO_LIMIT).map(({ item }) => item);
 }
 
-export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks, recentTasks) {
+export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks, recentTasks, matchesTask) {
   const taskNumber = taskNumberFromQuery(query);
   if (taskNumber !== undefined) {
     const task = taskNumber && handoffs.find((item) => item.id === taskNumber);
@@ -174,16 +211,10 @@ export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '
     : groups.filter((group) => group.id === filter);
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return visibleGroups.filter((group) => group.items.length > 0);
-  const cardById = new Map(cards.map((card) => [card.id, card]));
+  const matches = matchesTask ?? createTodoSearchMatcher(cards);
   return visibleGroups.map((group) => ({
     ...group,
-    items: group.items.filter((item) => {
-      const card = cardById.get(item.cardId);
-      const frozenCard = item.snapshot?.card;
-      const frozenAgent = item.snapshot?.agent;
-      return `${item.id ?? ''} ${item.goal ?? ''} ${card?.title ?? ''} ${card?.projectName ?? ''} ${frozenCard?.title ?? ''} ${frozenCard?.projectName ?? ''} ${frozenAgent?.name ?? ''}`
-        .toLocaleLowerCase().includes(needle) || completedTaskSummaryMatches(item, needle);
-    }),
+    items: group.items.filter((item) => matches(item, needle)),
   })).filter((group) => group.items.length > 0);
 }
 

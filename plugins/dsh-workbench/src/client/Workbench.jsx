@@ -3373,7 +3373,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const staffingRoster = [...workspace.agents, ...(workspace.teamProposalAgents ?? []).filter(agent => !workspace.agents.some(active => active.id === agent.id))];
   const cardAgentRoster = [...staffingRoster, ...(workspace.organizationCatalog?.inactiveAgents ?? []).filter(agent => !staffingRoster.some(member => member.id === agent.id))];
   const selectedCardAssignee = selectedCard && describeCardAssignee(selectedCard, cardAgentRoster.find((agent) => agent.id === selectedCard.responsibleAgentId));
-  const pendingCount = todoBadgeCount(todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask);
+  const pendingCount = useMemo(() => todoBadgeCount(todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions,
+    workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask),
+  [todoHandoffs, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask]);
   const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab)
     && !(activeTab === 'agentSettings' && graphAgentJourney && !graphAgentJourney.showCard);
   const returnFromGraphAgent = () => {

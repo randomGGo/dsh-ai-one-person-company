@@ -12,12 +12,13 @@ it('keeps first-use Todo compact and restores search when tasks can be looked up
       import React, { useRef, useState } from 'react';
       import { createRoot } from 'react-dom/client';
       import { TodoPage } from './WorkspacePages.jsx';
-      const task = { id: 'completed-task', goal: '合成发布说明', execution: { status: 'completed' } };
+      const task = { id: 'completed-task', goal: '合成发布说明', execution: { status: 'completed', result: { summary: '旧成果检索标记' } } };
+      const updated = { ...task, goal: '更新后的测试目标', execution: { ...task.execution, status: 'failed' } };
       const unreadableTask = { handoffId: 'unreadable-task', goal: '合成不可读任务' };
       function Fixture() {
         const [state, setState] = useState('empty');
         window.setTodoFixture = setState;
-        return <TodoPage handoffs={state === 'readable' ? [task] : []} cards={[]}
+        return <TodoPage handoffs={state === 'readable' ? [task] : state === 'updated' ? [updated] : []} cards={[]}
           unreadableHandoffs={state === 'unreadable' ? [unreadableTask] : []}
           composerTriggerRef={useRef(null)} onCompose={() => {}} executionStatus={String} formatDate={String} />;
       }
@@ -60,6 +61,12 @@ it('keeps first-use Todo compact and restores search when tasks can be looked up
     await search.fill('合成发布说明');
     await page.getByRole('button', { name: '查看全部 1 条匹配', exact: true }).press('Enter');
     await page.getByRole('region', { name: '任务筛选结果' }).getByText('合成发布说明', { exact: true }).waitFor();
+    await search.fill('旧成果检索标记');
+    await page.getByText('成果摘要匹配：旧成果检索标记', { exact: true }).waitFor();
+    await page.evaluate(() => window.setTodoFixture('updated'));
+    await page.getByText('没有匹配的任务', { exact: true }).waitFor();
+    await search.fill('更新后的测试目标');
+    await page.getByRole('region', { name: '任务筛选结果' }).getByText('更新后的测试目标', { exact: true }).waitFor();
   } finally { await browser.close(); }
 }, 12000);
 

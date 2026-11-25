@@ -10,7 +10,7 @@ import { completedResultForHandoff, failedExecutionDetails, readableNativeSessio
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
-import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryMatches, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryMatches, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
@@ -2224,13 +2224,15 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const taskNumber = taskNumberFromQuery(query);
   const exactTask = taskNumber !== undefined;
   const unreadable = exactTask && unreadableHandoffs.some((item) => item.handoffId === taskNumber);
-  const allMatches = !exactTask && filter !== 'all' && query.trim()
-    ? filterTodoGroups(handoffs, cards, 'all', query, activityById, allGroups)
-    : null;
+  const hasKeyword = !exactTask && Boolean(query.trim());
+  const matchesTask = useMemo(() => hasKeyword ? createTodoSearchMatcher(cards) : null, [hasKeyword, cards, handoffs]);
+  const allMatches = useMemo(() => hasKeyword
+    ? filterTodoGroups(handoffs, cards, 'all', query, activityById, allGroups, undefined, matchesTask)
+    : null, [hasKeyword, handoffs, cards, query, activityById, allGroups, matchesTask]);
   const filterByStatus = allMatches && filter !== 'recent' && filter !== 'waiting';
   const groups = filterByStatus
-    ? filterTodoGroups(handoffs, cards, filter, '', activityById, allMatches)
-    : filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups, recentTasks);
+    ? filter === 'all' ? allMatches : filterTodoGroups(handoffs, cards, filter, '', activityById, allMatches)
+    : filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups, recentTasks, matchesTask);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   const allMatchedCount = allMatches?.reduce((count, group) => count + group.items.length, 0) ?? matchedCount;
   const hasMatchesOutsideFilter = allMatchedCount > matchedCount;
