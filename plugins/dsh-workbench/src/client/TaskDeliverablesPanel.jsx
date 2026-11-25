@@ -107,12 +107,15 @@ function WorkflowFilePreview({ file, onPreview, label, fileControlId, olderRevis
     notice = acceptanceMismatch ? '本次预览与终验时的文件指纹不同。展开校验信息可对照。'
       : '本次预览与终验时的文件指纹一致。';
   } else if (observed?.status === 'verified') notice = '已读取文件。';
+  const previewButton = <button id={fileControlId} type="button" className="button workflow-file-read" aria-label={`${label}：${file}`}
+    aria-describedby={olderRevision ? `${fileControlId}-older` : undefined} disabled={disabled} aria-disabled={loading || undefined} onClick={preview}>{label}</button>;
   return <div className={fileControlId ? 'workflow-file-preview workflow-file-compact' : 'workflow-file-preview'}>
-    {fileControlId && <div className="workflow-file-name"><code>{file}</code>
-      {olderRevision && <small id={`${fileControlId}-older`}>来自旧工作区版本，请重新预览</small>}
-    </div>}
-    <button id={fileControlId} type="button" className="button workflow-file-read" aria-label={`${label}：${file}`}
-      aria-describedby={olderRevision ? `${fileControlId}-older` : undefined} disabled={disabled} aria-disabled={loading || undefined} onClick={preview}>{label}</button>
+    {fileControlId ? <div className="workflow-file-controls">
+      <div className="workflow-file-name"><code>{file}</code>
+        {olderRevision && <small id={`${fileControlId}-older`}>来自旧工作区版本，请重新预览</small>}
+      </div>
+      {previewButton}
+    </div> : previewButton}
     <p className="workflow-file-status" role="status">{notice}</p>
     {canCheckWorkspace && <button type="button" className="button" aria-label={`查看执行任务的工作区：${file}`}
       disabled={disabled} onClick={event => onOpenWorkspace(event.currentTarget)}>查看执行任务的工作区</button>}

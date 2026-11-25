@@ -50,23 +50,25 @@ export const deliveryReviewLayout = `
 ${resultPreviewLayout}
 .workbench .delivery-review .delivery-receipt-note { white-space: pre-wrap; }
 .workbench .delivery-review :is(.delivery-review-evidence,.delivery-review-decision) summary { cursor: pointer; padding-block: 4px; }
+.workbench .delivery-review-decision label {
+  display: grid;
+  gap: 4px;
+  max-inline-size: 48rem;
+}
+.workbench .delivery-review-decision textarea { box-sizing: border-box; }
 .workbench .delivery-review .delivery-receipt-files { display: grid; gap: 8px; margin-block: 6px 0; padding: 0; list-style: none; }
 .workbench .delivery-review .delivery-receipt-files > li { min-inline-size: 0; padding-block-start: 6px; border-block-start: 1px solid #2a3e51; }
 .workbench .delivery-review .delivery-receipt-files code { display: block; overflow-wrap: anywhere; }
 .workbench .delivery-review .delivery-receipt-files code + code { color: #a9bfce; }
-.workbench .delivery-review .workflow-file-compact {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+.workbench .delivery-review .workflow-file-compact { margin-block-start: 0; }
+.workbench .delivery-review .workflow-file-controls {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  column-gap: 12px;
-  margin-block-start: 0;
+  gap: 6px 12px;
 }
-.workbench .delivery-review .workflow-file-compact > :not(.workflow-file-name,.workflow-file-read) {
-  grid-column: 1/-1;
-  min-inline-size: 0;
-}
-.workbench .delivery-review .workflow-file-compact > button:not(.workflow-file-read) { justify-self: start; }
-.workbench .delivery-review .workflow-file-compact .workflow-file-status:empty { margin: 0; }
+.workbench .delivery-review .workflow-file-controls .workflow-file-read { flex: none; margin: 0; }
+.workbench .delivery-review .workflow-file-name { min-inline-size: 0; max-inline-size: min(100%, 54rem); }
 .workbench .delivery-review .workflow-file-name code { font-size: 12px; overflow-wrap: anywhere; }
 .workbench .delivery-review .workflow-file-name small { display: block; color: #f1d29c; }
 .workbench .delivery-review .workflow-rework > summary { cursor: pointer; padding-block: 6px; overflow-wrap: anywhere; }
