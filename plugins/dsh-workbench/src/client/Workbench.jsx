@@ -302,7 +302,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const workspaceRetryOrigin = useRef(null);
   const workspaceRetryButton = useRef(null);
   const overviewCreateButton = useRef(null);
+  const workspaceRetryPending = workspaceBootPending && workspaceRetryOrigin.current !== null;
+  const workspaceRetryBlocked = workspaceRetryPending && !workspaceBootSlow;
   const retryWorkspaceBoot = (event) => {
+    if (workspaceRetryBlocked) return;
     workspaceRetryOrigin.current = event.currentTarget;
     setWorkspaceBootAttempt((value) => value + 1);
   };
@@ -3576,7 +3579,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {workspaceBootError
         ? <p role="alert">{workspaceBootError.timedOut ? '读取工作台超时。' : '读取工作台失败。'}请确认 DSH 已就绪，再重试。</p>
         : <span role="status">{workspaceBootSlow ? '工作台仍在从本机读取数据。' : '正在读取工作台…'}</span>}
-      {(workspaceBootSlow || workspaceBootError) && <button ref={workspaceRetryButton} type="button" className="button" onClick={retryWorkspaceBoot}>重新读取工作台</button>}
+      {(workspaceBootSlow || workspaceBootError || workspaceRetryPending) && <button ref={workspaceRetryButton} type="button"
+        className="button workspace-boot-retry" aria-disabled={workspaceRetryBlocked || undefined} onClick={retryWorkspaceBoot}>重新读取工作台</button>}
       {workspaceBootError && !workspaceBootError.timedOut && <details><summary>查看读取错误</summary><p>{workspaceBootError.message}</p></details>}
     </div>}
     {activeTab === 'overview' && firstWorkspace && !editingCard && !selectedCard && <p className="notice workbench-first-use">

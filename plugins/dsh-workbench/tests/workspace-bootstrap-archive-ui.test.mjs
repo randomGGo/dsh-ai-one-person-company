@@ -145,7 +145,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await recovery.evaluate(() => { window.failFirstOverview = true; window.emptyOverview = true; window.mount(); });
       await recovery.getByRole('alert').getByText('读取工作台失败。请确认 DSH 已就绪，再重试。').waitFor();
       expect(await recovery.getByRole('button', { name: '创建第一张业务卡片' }).count()).toBe(0);
-      await recovery.getByRole('button', { name: '重新读取工作台' }).press('Enter');
+      await recovery.evaluate(() => { window.holdInitialOverview = true; });
+      const bootRetry = recovery.getByRole('button', { name: '重新读取工作台' });
+      const retryOrigin = await bootRetry.elementHandle();
+      await bootRetry.press('Enter');
+      await recovery.waitForFunction(() => typeof window.finishInitialOverview === 'function');
+      expect(await retryOrigin.evaluate(button => button === document.activeElement)).toBe(true);
+      expect(await bootRetry.getAttribute('aria-disabled')).toBe('true');
+      await recovery.keyboard.press('Enter');
+      expect(await recovery.evaluate(() => window.todoReads.overview.length)).toBe(2);
+      await recovery.evaluate(() => window.finishInitialOverview());
       const createCard = recovery.getByRole('button', { name: '创建第一张业务卡片' });
       await createCard.waitFor();
       await recovery.waitForFunction((button) => button === document.activeElement, await createCard.elementHandle());
