@@ -674,11 +674,21 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
   const isCeo = draft.id === DEFAULT_CEO_AGENT_ID;
   const selectedCards = new Set(draft.cardIds ?? []);
   const selectedSkills = draft.skillIds ?? [];
-  const savedSkills = agents.find((agent) => agent.id === draft.id)?.skillIds ?? [];
+  const savedAgent = agents.find((agent) => agent.id === draft.id);
+  const savedSkills = savedAgent?.skillIds ?? [];
   const grants = draft.archiveGrants ?? [];
   const grantHintId = useId();
   const grantIssues = grants.map((grant) => archiveGrantDraftIssue(grant, draft.name));
   const incompleteGrant = grantIssues.findIndex(Boolean);
+  const matchingReadGrants = grants.filter((grant, index) => !grantIssues[index]
+    && grant.archiveBindingId === archiveBindingId && grant.operations?.includes('read')).length;
+  const permissionSummary = [
+    grants.length ? `${grants.length} 条目录声明` : '未配置档案目录',
+    archiveReading ? '正在检查档案位置' : !archiveIdentityValid ? '档案位置需核对'
+      : grants.length ? `${matchingReadGrants} 条读取声明匹配当前档案` : null,
+    JSON.stringify(grants) !== JSON.stringify(savedAgent?.archiveGrants ?? []) ? '权限草稿未保存' : null,
+    incompleteGrant !== -1 ? '有未完成项' : null,
+  ].filter(Boolean).join(' · ');
   const draftDirty = agentManagementDraftDirty(draft, agents);
   const position = organizationCatalog?.positions?.find((item) => item.id === draft.positionId);
   const manager = agents.find((item) => item.id === draft.managerId);
@@ -816,7 +826,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
     <details ref={permissionsDisclosure} className="agent-profile-advanced agent-permission-disclosure">
-      <summary>权限设置 <small>· {grants.length ? `${grants.length} 条目录声明` : '未配置档案目录'}{incompleteGrant !== -1 && ' · 有未完成项'}</small></summary>
+      <summary>权限设置 <small>· {permissionSummary}</small></summary>
       <fieldset>
         <legend>档案目录权限声明</legend>
         <p>填写相对于协作档案根目录的路径。保存只记录声明，实际读取需由宿主核对对应任务的授权。新建、修改和删除仍待启用或审批。</p>

@@ -97,6 +97,7 @@ async function withAgentEditor(options, test) {
 it('recovers the Agent archive lookup and validates incomplete permission rows before saving', () =>
   withAgentEditor({ permissionDraft: true, clock: true }, async ({ page, form, name, submit }) => {
     const disclosure = form.locator('.agent-permission-disclosure > summary');
+    expect(await disclosure.innerText()).toContain('正在检查档案位置');
     await disclosure.press('Enter');
     const permissions = form.getByRole('group', { name: '档案目录权限声明' });
     const addDirectory = permissions.getByRole('button', { name: '添加档案目录' });
@@ -106,6 +107,8 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
     await page.waitForFunction(() => window.permissionLocationReads.length === 1);
     await page.clock.fastForward(15_100);
     await permissions.getByText('档案位置读取超时。可在此处重试。', { exact: true }).waitFor();
+    expect(await disclosure.innerText()).toContain('档案位置需核对');
+    expect(await disclosure.innerText()).not.toContain('权限草稿未保存');
     const retry = permissions.getByRole('button', { name: '重新检查档案位置' });
     await retry.press('Enter');
     await page.waitForFunction(() => window.permissionLocationReads.length === 2);
@@ -123,6 +126,7 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
     const read = permissions.getByRole('checkbox', { name: '读取', exact: true });
 
     await disclosure.press('Enter');
+    expect(await disclosure.innerText()).toContain('权限草稿未保存 · 有未完成项');
     await submit.press('Enter');
     await path.and(page.locator(':focus')).waitFor();
     await permissions.getByText('请填写档案子目录。', { exact: true }).waitFor();
@@ -143,11 +147,15 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
     expect(await page.evaluate(() => window.editWrites.length)).toBe(0);
 
     await path.fill('02-项目档案/合成项目');
+    expect(await disclosure.innerText()).toContain('1 条读取声明匹配当前档案 · 权限草稿未保存');
     await submit.press('Enter');
     await form.waitFor({ state: 'hidden' });
     expect(await page.evaluate(() => window.editWrites.map(edit => edit.archiveGrants))).toEqual([
       [{ path: '02-项目档案/合成项目', archiveBindingId: 'fixture-binding', operations: ['read'] }],
     ]);
+    await page.getByRole('button', { name: '编辑成员：资料整理员 合成权限草稿' }).press('Enter');
+    expect(await disclosure.innerText()).toContain('1 条目录声明');
+    expect(await disclosure.innerText()).not.toContain('权限草稿未保存');
   }), 11_000);
 
 it('keeps an Agent draft until the current configuration confirms a delayed edit', () => withAgentEditor({ clock: true }, async ({ page, form, name, submit }) => {
