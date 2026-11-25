@@ -2342,7 +2342,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (opened && detailWorkspace) setWorkspace((old) => workspaceWithDefaults({
       ...detailWorkspace, archiveBindingId: detailWorkspace.archiveBindingId ?? old.archiveBindingId,
     }));
-    else if (opened && (expectedAgentId || sourceTaskAction)) setWorkspace((old) => ({ ...old, handoffs: mergeHandoff(old.handoffs, handoff),
+    else if (opened && (expectedAgentId || expectedCardId !== undefined || sourceTaskAction)) setWorkspace((old) => ({ ...old, handoffs: mergeHandoff(old.handoffs, handoff),
       ...(old.detailCardId === handoff.cardId && Array.isArray(old.detailHandoffIds)
         ? { detailHandoffIds: [...new Set([...old.detailHandoffIds, handoff.id])] } : {}) }));
     return opened;

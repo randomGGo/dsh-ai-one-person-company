@@ -445,6 +445,78 @@ it('keeps related workflow tasks readable and their numbers available in a narro
   } finally { await browser.close(); }
 }, 12_000);
 
+it('reconciles an uncertain collection create before opening the saved task or retrying', async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const { outputFiles } = await build({
+    stdin: { contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
+      const handoff = { id: 'parent', cardId: 'fixture-card', execution: { status: 'completed' }, snapshot: { card: {} } };
+      const child = { id: 'child', cardId: handoff.cardId, execution: { status: 'completed', result: { summary: '合成结果' } } };
+      const step = { id: 'step', title: '合成步骤', acceptance: '可核对', status: 'dispatched', attempt: 2, childHandoffId: child.id, attempts: [] };
+      const collectionAssignment = { handoffId: 'collection', coordinatorAgentId: 'fixture-ceo', status: 'pending', attempt: 2 };
+      window.collectionWrites = [];
+      window.collectionOpens = [];
+      const adapter = {
+        async getGoalWorkflow() {
+          if (window.collectionRead === 'offline') throw new Error('fixture read failed');
+          return { handoffId: handoff.id, status: 'active', steps: [window.collectionRead === 'found' ? { ...step, collectionAssignment } : step] };
+        },
+        createGoalWorkflowCollectionHandoff(input) {
+          window.collectionWrites.push(input);
+          return new Promise(() => {});
+        },
+      };
+      createRoot(document.getElementById('root')).render(<GoalWorkflowPanel adapter={adapter} handoff={handoff} agents={[]} handoffs={[child]} workspaceBindingVersions={{}}
+        onViewHandoff={(task, { expectedCardId, expectedAgentId, trigger }) => window.collectionOpens.push([task.id, expectedCardId, expectedAgentId, trigger.textContent])} />);
+    `, resolveDir: client, loader: 'jsx' }, bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(3500);
+    await page.route('**/*', route => route.abort());
+    await page.clock.install();
+    await page.setContent('<!doctype html><main class="workbench"><div id="root"></div></main>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    const create = page.getByRole('button', { name: '创建 CEO 结果收集任务', exact: true });
+    const check = page.getByRole('button', { name: '核对收集任务', exact: true });
+    const unconfirmed = page.getByText('上次创建结果尚未确认，请先核对当前步骤。', { exact: true });
+    const open = page.getByRole('button', { name: '读取收集任务详情', exact: true });
+    await create.press('Enter');
+    await page.getByText('正在创建收集任务…', { exact: true }).waitFor();
+    expect(await check.isDisabled()).toBe(true);
+    await page.clock.fastForward(15_100);
+    await unconfirmed.waitFor();
+    await check.and(page.locator(':focus')).waitFor();
+    await page.evaluate(() => { window.collectionRead = 'offline'; });
+    await check.press('Enter');
+    await unconfirmed.waitFor();
+    expect(await create.count()).toBe(0);
+
+    await page.evaluate(() => { window.collectionRead = 'missing'; });
+    await check.press('Enter');
+    await page.getByText('本轮尚未关联收集任务，可以创建。', { exact: true }).waitFor();
+    await create.and(page.locator(':focus')).waitFor();
+    expect(await page.evaluate(() => window.collectionWrites)).toEqual([{ handoffId: 'parent', stepId: 'step' }]);
+
+    await create.press('Enter');
+    await page.getByText('正在创建收集任务…', { exact: true }).waitFor();
+    await page.clock.fastForward(15_100);
+    await unconfirmed.waitFor();
+    await page.evaluate(() => { window.collectionRead = 'found'; });
+    await check.press('Enter');
+    await open.and(page.locator(':focus')).waitFor();
+    expect(await create.count()).toBe(0);
+    expect(await page.evaluate(() => ({ writes: window.collectionWrites.length, opens: window.collectionOpens }))).toEqual({ writes: 2, opens: [] });
+    await open.press('Enter');
+    expect(await page.evaluate(() => window.collectionOpens)).toEqual([['collection', 'fixture-card', 'fixture-ceo', '读取收集任务详情']]);
+  } finally { await browser.close(); }
+}, 15_000);
+
 it('returns from workflow child tasks to the actual opener even when it was not focused', async () => {
   const client = fileURLToPath(new URL('../src/client/', import.meta.url));
   const { outputFiles } = await build({
@@ -476,7 +548,7 @@ it('returns from workflow child tasks to the actual opener even when it was not 
         question: '核对合成子任务结果', waitState: 'result-unknown', status: 'pending_user', answerReady: false, version: 1 };
       window.fileInspectionReads = 0;
       const adapter = {
-        getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks,
+        getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks.filter(task => task.id !== collector.id),
           goalWorkflowCapability: true, taskWorkspaceBindingCapability: true, workflowDecisions: [decision] }),
         getHandoff: async id => tasks.find(item => item.id === id),
         inspectTaskDeliverables: async () => { window.fileInspectionReads++; throw new Error('Unexpected inspection'); },
@@ -510,10 +582,11 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     const decisions = page.getByRole('region', { name: '需要你决定' });
     await decisions.getByRole('button', { name: '查看根任务：合成父交付', exact: true }).press('Enter');
     const source = page.getByRole('region', { name: '目标工作流', exact: true });
+    await source.getByRole('button', { name: '读取收集任务详情', exact: true }).waitFor();
     const links = [
       [source.getByRole('button', { name: '查看已派发子任务', exact: true }), '合成执行子任务'],
       [source.getByRole('button', { name: '查看复核任务', exact: true }), '合成独立复核'],
-      [source.getByRole('button', { name: '查看收集任务', exact: true }), '合成结果收集'],
+      [source.getByRole('button', { name: /^(读取收集任务详情|查看收集任务)$/ }), '合成结果收集'],
       [source.getByRole('region', { name: '返工与复核：复核返工', exact: true }).getByRole('button', { name: '查看任务', exact: true }), '合成返工复核'],
     ];
     for (const [trigger, title] of links) {

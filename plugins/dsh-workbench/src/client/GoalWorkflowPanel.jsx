@@ -411,14 +411,36 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     onDeliveryRead(latest);
     setDeliveryReadVersions(old => ({ ...old, [stepId]: (old[stepId] ?? 0) + 1 }));
   };
-  const createCollector = async (step) => {
-    setError('');
+  const reconcileCollector = async (step, control, checking = false) => {
+    if (busy || actionOperation.current?.scope === scope) return;
+    const key = assignmentDraftKey(handoff.id, step.id, step.attempt, 'collection');
+    const request = sequence.current;
+    const operation = { scope, stepId: step.id, control, kind: 'collection',
+      label: checking ? '正在核对收集任务…' : '正在创建收集任务…' };
+    actionOperation.current = operation;
+    setActionActivity(operation);
+    if (!checking) writeAssignment(key, { pending: true });
     try {
-      const collector = await adapter.createGoalWorkflowCollectionHandoff({ handoffId: handoff.id, stepId: step.id });
-      setWorkflow(await adapter.getGoalWorkflow(handoff.id));
-      onViewHandoff(collector);
-      setError('');
-    } catch (reason) { setError(messageOf(reason)); }
+      if (!checking) await readWithDeadline(() => adapter.createGoalWorkflowCollectionHandoff({ handoffId: handoff.id, stepId: step.id }));
+      if (request !== sequence.current) return;
+      const latest = await readWithDeadline(() => adapter.getGoalWorkflow(handoff.id));
+      if (request !== sequence.current || !matchesTaskWorkflow(latest, handoff.id)) return;
+      const current = latest.steps.find(item => item.id === step.id);
+      const sameAttempt = current && current.attempt === step.attempt && current.childHandoffId === step.childHandoffId;
+      if (sameAttempt && !current.collectionAssignment && !checking) return;
+      writeAssignment(key, sameAttempt && current.status === 'dispatched' && !current.collectionAssignment
+        ? { pending: false, verifiedMissing: true } : null);
+      sequence.current += 1;
+      setWorkflow(latest);
+      onDeliveryRead?.(latest);
+    } catch {
+      // A missing response leaves the original write unconfirmed. Read the workflow before another create.
+    } finally {
+      if (actionOperation.current === operation) {
+        actionOperation.current = null;
+        setActionActivity({ ...operation, finished: true });
+      }
+    }
   };
   const runAssignedControl = async (action, readback = false) => {
     if (assignedControlOperation.current) return;
@@ -688,9 +710,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const reviewTask = assignment && handoffs.find((item) => item.id === assignment.handoffId
           && item.agentId === assignment.reviewerAgentId && item.cardId === handoff.cardId);
         const collection = step.collectionAssignment;
-        const collectionTask = collection && handoffs.find((item) => item.id === collection.handoffId);
+        const collectionTask = collection && handoffs.find((item) => item.id === collection.handoffId && item.cardId === handoff.cardId
+          && (!collection.coordinatorAgentId || item.agentId === collection.coordinatorAgentId));
+        const collectionDraft = assignments.get(assignmentDraftKey(handoff.id, step.id, step.attempt, 'collection'));
         const assignmentProgress = actionActivity?.scope === scope && actionActivity.stepId === step.id
           && !actionActivity.finished ? actionActivity : null;
+        const collectionProgress = assignmentProgress?.kind === 'collection' ? assignmentProgress : null;
         const currentReview = currentWorkflowReview(step);
         const inspectAttemptFile = typeof adapter.inspectGoalWorkflowDeliveryFile === 'function'
           ? observation => adapter.inspectGoalWorkflowDeliveryFile({ handoffId: handoff.id, stepId: step.id, ...observation }) : undefined;
@@ -744,8 +769,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                 onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button>}
           </WorkflowRelatedTask>}
           {collection && <WorkflowRelatedTask title="CEO 结果收集任务" numberLabel="收集任务编号" assignment={collection}>
-            {collectionTask && <button className="button" type="button"
-              onClick={event => onViewHandoff(collectionTask, { preserveSameCardDraft: true, trigger: event.currentTarget })}>查看收集任务</button>}
+            <button className="button" type="button" disabled={busy} data-workflow-action-focus="collection"
+              onClick={event => onViewHandoff(collectionTask ?? { id: collection.handoffId, cardId: handoff.cardId }, {
+                preserveSameCardDraft: true, expectedCardId: handoff.cardId, expectedAgentId: collection.coordinatorAgentId, trigger: event.currentTarget,
+              })}>{collectionTask ? '查看收集任务' : '读取收集任务详情'}</button>
           </WorkflowRelatedTask>}
           {['planned', 'rework'].includes(step.status) && <section className="workflow-step-actions" aria-label={`手动派发 · 步骤 ${index + 1}`}>
             <div className="button-row">
@@ -793,8 +820,20 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               </>}
               </>}
             </details>}
-            {result && <button className="button button-primary" type="button" disabled={busy || handoff.execution?.status !== 'completed' || typeof adapter.createGoalWorkflowCollectionHandoff !== 'function'} onClick={() => createCollector(step)}>创建 CEO 结果收集任务</button>}
-            {result ? <button className="button" type="button" disabled={busy} onClick={() => act({ action: 'submit', stepId: step.id })}>Owner 读取原始结果并提交</button> : <>
+            {!collection && (result || collectionDraft?.pending) && <div className="workflow-step-actions">
+              {collectionDraft?.pending ? <>
+                <button className="button" type="button" data-workflow-action-focus="collection" disabled={busy || Boolean(collectionProgress)}
+                  onClick={event => reconcileCollector(step, event.currentTarget, true)}>核对收集任务</button>
+                {!collectionProgress && <p role="status">上次创建结果尚未确认，请先核对当前步骤。</p>}
+              </> : <>
+                <button className="button button-primary" type="button" data-workflow-action-focus="collection"
+                  disabled={busy || handoff.execution?.status !== 'completed' || typeof adapter.createGoalWorkflowCollectionHandoff !== 'function'}
+                  onClick={event => reconcileCollector(step, event.currentTarget)}>创建 CEO 结果收集任务</button>
+                {collectionDraft?.verifiedMissing && <p role="status">本轮尚未关联收集任务，可以创建。</p>}
+              </>}
+              {collectionProgress && <p role="status">{collectionProgress.label}</p>}
+            </div>}
+            {result ? <button className="button" type="button" disabled={busy || Boolean(collectionProgress)} onClick={() => act({ action: 'submit', stepId: step.id })}>Owner 读取原始结果并提交</button> : <>
               <label>Owner 手动提交结果<textarea disabled={busy} maxLength={4000} rows={3} value={draft.summary ?? ''} onChange={(event) => changeDraft(step.id, 'summary', event.target.value)} placeholder="填写实际收到的交付结果" /></label>
               {canSubmitRecoveredFiles ? <>
                 <p>撤回原授权后，提交返工文件并为执行任务绑定原 Git 工作区。把必交文件和本轮运行报告一并列入绑定范围。提交后仍需独立审核。</p>
