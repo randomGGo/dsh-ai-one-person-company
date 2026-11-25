@@ -3854,7 +3854,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
         </section>
       </div>}
-      {!needsFullWorkspace && activeTab === 'agentSettings' && <AgentSettingsPage
+      {!needsAgentCatalog && activeTab === 'agentSettings' && <AgentSettingsPage
         initialTeamProposal={teamProposalRequest}
         canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
         adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId}
