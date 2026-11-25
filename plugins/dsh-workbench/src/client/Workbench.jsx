@@ -19,11 +19,11 @@ import { todoSplitLayout } from './todo-split-layout.mjs';
 import { AiWorkspacePage, AgentSettingsPage, DailyReport, ExecutionPermissionPanel, HandoffReviewPanel, OsActionProposalPanel, OverviewCardList, ProjectOverview, TaskReadScopePanel, TodoPage, TopicExplorationPanel } from './WorkspacePages.jsx';
 import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSessionChoiceBinding, supportsManagedSessionChoice } from './NativeSessionPanels.jsx';
 import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
-import { HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
+import { HandoffCardSearch, HandoffCardSelect, HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
-import { activeWorkflowStepLabel, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { activeWorkflowStepLabel, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -369,6 +369,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const focusCeoGoalReceipt = useRef(false);
   const [temporaryAssignmentDraft, setTemporaryAssignmentDraft] = useState({ cardId: null, agentId: '', reason: '' });
   const [unassignedTargetCardDrafts, setUnassignedTargetCardDrafts] = useState({});
+  const [unassignedCardQuery, setUnassignedCardQuery] = useState('');
   const [unassignedTargetFeedback, setUnassignedTargetFeedback] = useState(null);
   const unassignedTargetFocus = useRef(null);
   const [topicExplorationDraft, setTopicExplorationDraft] = useState({ mode: 'synthetic', topic: '', candidateTitle: '', sourceTitle: '', sourceUrl: '', note: '' });
@@ -3510,6 +3511,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const canSaveQuestion = !preview && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorization === 'function'
     && typeof adapter.getNativeTextAuthorizationPreview === 'function' && typeof adapter.issueNativeTextAuthorization === 'function';
   const composerQuestion = selectedQuestion && selectedTask.cardId === (composerCardId || null) ? selectedTask : null;
+  const unassignedCardMatches = useMemo(() => unassignedCardQuery.trim()
+    ? cardsForSearch(workspace.cards, cardAgentRoster, unassignedCardQuery) : workspace.cards, [workspace.cards, cardAgentRoster, unassignedCardQuery]);
   const todoDetailActive = todoSplit && Boolean(archivedTodoDetail || !needsFullWorkspace && selectedHandoffId && showTaskDetail && showCardDetail);
   const todoTaskGoal = todoDetailActive && selectedHandoffId && !archivedTodoDetail
     ? selectedHandoffs.find(item => item.id === selectedHandoffId)?.goal : null;
@@ -4003,7 +4006,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           setComposerCardId(draft.cardId);
           setComposerOpen(true);
         }} /></details>}
-        {(workspace.unassignedTargets ?? []).length > 0 && <section className="unassigned-targets todo-unassigned-targets" aria-label="目标归属记录"><div className="section-title"><h3>目标归属</h3></div><p className="note">先关联业务卡片，再按需创建交办。保存关联不会自动执行任务。</p><ul>{workspace.unassignedTargets.map((item) => {
+        {(workspace.unassignedTargets ?? []).length > 0 && <section className="unassigned-targets todo-unassigned-targets" aria-label="目标归属记录"><div className="section-title"><h3>目标归属</h3></div><p className="note">先关联业务卡片，再按需创建交办。保存关联不会自动执行任务。</p>
+          {workspace.cards.length > 1 && <HandoffCardSearch query={unassignedCardQuery} onQueryChange={setUnassignedCardQuery}
+            matchCount={unassignedCardMatches.length} disabled={todoBusy} />}
+          <ul>{workspace.unassignedTargets.map((item) => {
           const cardDraft = unassignedTargetCardDrafts[item.id];
           const feedback = unassignedTargetFeedback?.targetId === item.id ? unassignedTargetFeedback : null;
           const selectedCardId = cardDraft ? cardDraft.cardId ?? '' : item.cardId ?? '';
@@ -4015,14 +4021,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           return <li key={item.id} id={`unassigned-target-${item.id}`}><div className="unassigned-target-copy"><strong className="unassigned-target-goal" tabIndex={-1}>{item.goal}</strong><small className="unassigned-target-status">{item.cardId ? `已关联：${targetCardLabel}` : '待归属'}</small>{item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}{workflow && <TeamWorkflowDetails workflow={workflow}
             onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
               ? () => openTeamProposal(workflow, item.goal) : undefined} />}{item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}{item.attributionHandoffId && <small>CEO归属任务：{attributionHandoff ? `${executionStatusText(attributionHandoff.execution?.status)} · ${item.attributionHandoffId}` : item.attributionHandoffId}</small>}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls">
-            <label>关联业务卡片<select aria-label={`关联业务卡片：${item.goal}`} disabled={todoBusy} value={selectedCardId} onChange={(event) => {
-              const cardId = event.target.value || null;
-              setUnassignedTargetCardDrafts((old) => ({ ...old, [item.id]: { cardId, expectedCardId: old[item.id] ? old[item.id].expectedCardId : item.cardId ?? null } }));
-              setUnassignedTargetFeedback((old) => old?.targetId === item.id ? null : old);
-            }}>
-              <option value="">待归属</option>
-              {workspace.cards.map((card) => <option key={card.id} value={card.id}>{cardLabel(card)}</option>)}
-            </select></label>
+            <HandoffCardSelect cards={workspace.cards} matches={unassignedCardMatches} value={selectedCardId}
+              label={`关联业务卡片：${item.goal}`} placeholder="待归属" optionLabel={cardLabel} disabled={todoBusy} onChange={(value) => {
+                const cardId = value || null;
+                setUnassignedTargetCardDrafts((old) => ({ ...old, [item.id]: { cardId, expectedCardId: old[item.id] ? old[item.id].expectedCardId : item.cardId ?? null } }));
+                setUnassignedTargetFeedback((old) => old?.targetId === item.id ? null : old);
+              }} />
             <button className="button" type="button" aria-disabled={todoBusy || undefined} disabled={!cardDraft || (!todoBusy && cardDraft.cardId === (item.cardId ?? null))}
               onClick={(event) => { if (!todoBusy) saveUnassignedTargetCard(item, event.currentTarget); }}>保存关联</button>
             {cardDraft && <button className="button" type="button" disabled={todoBusy} onClick={(event) => {
