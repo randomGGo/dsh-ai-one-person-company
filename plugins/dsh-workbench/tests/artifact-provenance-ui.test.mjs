@@ -10,7 +10,7 @@ it('attributes declared files only to the bound receipt and previews only reques
       contents: `
         import React from 'react';
         import { createRoot } from 'react-dom/client';
-        import { WorkflowDeliveryDetail } from './TaskDeliverablesPanel.jsx';
+        import { TaskDeliverablesPanel, WorkflowDeliveryDetail } from './TaskDeliverablesPanel.jsx';
         const root = createRoot(document.getElementById('root'));
         window.reads = [];
         const digest = 'a'.repeat(64);
@@ -28,6 +28,11 @@ it('attributes declared files only to the bound receipt and previews only reques
                 { status: 'verified', version, file: { status: 'verified', digest, preview: '<img id="must-not-render">', previewTruncated: true } };
             } : undefined} />);
         };
+        window.showTaskArtifacts = () => root.render(<TaskDeliverablesPanel handoff={{ id: 'fixture-task', execution: {} }}
+          onInspectArtifacts={(_id, request) => {
+            window.reads.push(request);
+            return new Promise(resolve => { window.finishArtifactRead = resolve; });
+          }} />);
       `,
       resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
       loader: 'jsx',
@@ -85,6 +90,46 @@ it('attributes declared files only to the bound receipt and previews only reques
     await differentVersion.press('Enter');
     expect(await differentVersion.locator('..').locator('code').allTextContents()).toEqual(['1'.repeat(40), '2'.repeat(40), 'a'.repeat(64)]);
     expect(await page.evaluate(() => window.reads)).toEqual(['report.html', 'bundle.zip', 'no-text.txt']);
+
+    await page.evaluate(() => { window.reads = []; window.showTaskArtifacts(); });
+    await page.getByText('成果、审阅与履历', { exact: true }).press('Enter');
+    const inspectList = page.getByRole('button', { name: '查看变更文件', exact: true });
+    await inspectList.press('Enter');
+    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    expect(await inspectList.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => window.reads)).toEqual([{ listOnly: true }]);
+    await page.evaluate(() => window.finishArtifactRead({ status:'verified',
+      binding:{ branch:'fixture', baseCommit:'1'.repeat(40), currentCommit:'2'.repeat(40) },
+      artifacts:[{ path:'report.html', status:'candidate' }] }));
+    const inspectFile = page.getByRole('button', { name: '核验 report.html', exact: true });
+    await inspectFile.waitFor();
+    expect(await page.getByRole('button', { name: '刷新变更列表', exact: true }).evaluate(node => node === document.activeElement)).toBe(true);
+
+    await inspectFile.press('Enter');
+    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    expect(await inspectFile.evaluate(node => node === document.activeElement)).toBe(true);
+    await page.evaluate(() => window.finishArtifactRead({ status:'unavailable', reason:'inspection-failed' }));
+    await page.getByRole('status').filter({ hasText:'工作区证据未核验' }).waitFor();
+    expect(await inspectFile.evaluate(node => node === document.activeElement)).toBe(true);
+    await inspectFile.press('Enter');
+    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    await page.evaluate(() => window.finishArtifactRead({ status:'changed', reason:'file-changed-during-read' }));
+    await inspectList.and(page.locator(':focus')).waitFor();
+    expect(await inspectFile.count()).toBe(0);
+    const filePath = page.getByRole('textbox', { name: '变更文件的仓库相对路径', exact: true });
+    await filePath.fill('src/report.txt');
+    await filePath.press('Enter');
+    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    expect(await filePath.evaluate(node => node === document.activeElement && node.readOnly)).toBe(true);
+    await page.evaluate(() => window.finishArtifactRead({ status:'unavailable', reason:'inspection-failed' }));
+    await page.getByRole('status').filter({ hasText:'工作区证据未核验' }).waitFor();
+    expect(await filePath.evaluate(node => node === document.activeElement && !node.readOnly)).toBe(true);
+    expect(await page.evaluate(() => window.reads)).toEqual([{ listOnly:true }, 'report.html', 'report.html', 'src/report.txt']);
+    await inspectList.press('Enter');
+    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    await page.evaluate(() => window.finishArtifactRead({ status:'unavailable', reason:'inspection-failed' }));
+    await page.getByRole('button', { name: '重试读取变更列表', exact: true }).and(page.locator(':focus')).waitFor();
   } finally {
     await browser.close();
   }

@@ -4135,8 +4135,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {!hasFirstActions && <p><b>{!isTask ? '回答人' : item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>}
               {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
               {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{!workflowProgress && isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
-              {item.snapshot.card ? <><p><b>卡片：</b>{item.snapshot.card.title} · {item.snapshot.card.projectName || '未归属项目'}</p>
-                <p><b>资料说明：</b>{item.snapshot.card.description || '无'}</p></>
+              {item.snapshot.card ? <TaskCardSnapshot snapshot={item.snapshot} />
                 : <p><b>范围：</b>无卡普通问题；仅问题文本与冻结岗位配置，不读取业务卡片、指标或档案。</p>}
               <section className={showEvidenceHeading ? 'current-task-evidence' : undefined}
                 id={showEvidenceHeading ? `task-diagnostic-evidence-${item.id}` : undefined}
@@ -4198,9 +4197,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {item.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function' && <DouyinHandoffEvidence key={item.id} adapter={adapter} handoffId={item.id} />}
               {item.snapshot?.purpose !== 'query' && workspace.archiveMaintenanceCapability === true && typeof adapter.listArchiveMaintenanceProposals === 'function' && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
               {item.snapshot?.purpose !== 'query' && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}
-              {item.snapshot.card && <><p><b>冻结指标：</b></p>
-                {item.snapshot.card.metrics.length ? item.snapshot.card.metrics.map((metric) => <p key={metric.id} className="snapshot-metric">{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</p>) : <p>无指标记录</p>}</>}
-              <small>冻结于 {formatDate(item.snapshot.capturedAt)}；之后编辑卡片不会改此交办。</small>
+              {!item.snapshot.card && <small>冻结于 {formatDate(item.snapshot.capturedAt)}</small>}
               {item.execution?.sessionId && <p><b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成会话' : item.execution.sessionKind === 'local-text' ? '本机文本会话' : item.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话'}：</b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成试点，不连接 DSH' : <code>{item.execution.sessionId}</code>}</p>}
               {!hasFirstActions && (() => {
                 const result = completedResultForHandoff(item);
@@ -4298,10 +4295,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <div className="handoff-snapshot">
         <p><b>原卡片：</b>{archivedHandoff.snapshot?.card?.title ?? '卡片已删除'} · {archivedHandoff.snapshot?.card?.projectName || '未归属项目'}</p>
         <p><b>冻结 Agent：</b>{archivedHandoff.snapshot?.agent?.name ?? '未知'}</p>
-        <p><b>资料说明：</b>{archivedHandoff.snapshot?.card?.description || '无'}</p>
-        <p><b>冻结指标：</b></p>
-        {(archivedHandoff.snapshot?.card?.metrics ?? []).length ? archivedHandoff.snapshot.card.metrics.map((metric) => <p key={metric.id} className="snapshot-metric">{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未标期间'}</p>) : <p>无指标记录</p>}
-        <small>冻结于 {formatDate(archivedHandoff.snapshot?.capturedAt)}；此处只读保留原始任务快照。</small>
+        {archivedHandoff.snapshot?.card
+          ? <TaskCardSnapshot key={archivedHandoff.id} snapshot={archivedHandoff.snapshot} archived />
+          : <p className="note">这条历史交办没有保留卡片资料。{archivedHandoff.snapshot?.capturedAt
+            && ` 快照时间 ${formatDate(archivedHandoff.snapshot.capturedAt)}。`}</p>}
         {preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={archivedHandoff} archived busy={busy} />}
       </div>
       {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`archived-memory-${archivedHandoff.id}`} adapter={adapter} handoffId={archivedHandoff.id}
@@ -4314,6 +4311,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </section>}
     </div>
   </main>;
+}
+
+function TaskCardSnapshot({ snapshot, archived = false }) {
+  const { card, capturedAt, purpose } = snapshot;
+  const metrics = card.metrics ?? [];
+  return <details className="task-card-snapshot">
+    <summary>{purpose === 'query' ? '提问时的卡片资料' : '交办时的卡片资料'}</summary>
+    {!archived && <p><b>卡片：</b>{card.title} · {card.projectName || '未归属项目'}</p>}
+    {card.description && <p><b>资料说明：</b>{card.description}</p>}
+    {metrics.length > 0 ? <>
+      <p><b>冻结指标</b></p>
+      {metrics.map((metric) => <p key={metric.id} className="snapshot-metric">{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</p>)}
+    </> : !card.description && <p className="note">没有保存卡片说明或指标。</p>}
+    <small>{capturedAt && <>冻结于 {formatDate(capturedAt)}。 </>}此处保留当时的卡片资料。</small>
+  </details>;
 }
 
 function CardAgentEditor({ agent, draft, assigned, locked, dirty, onChange, onSave, onCancel }) {

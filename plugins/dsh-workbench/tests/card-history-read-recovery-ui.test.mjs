@@ -13,7 +13,7 @@ const fixture = `
   const card = { id:'card-a', title:'合成业务卡甲', projectName:'合成项目', metrics:[] };
   const otherCard = { ...card, id:'card-b', title:'合成业务卡乙' };
   const task = { id:'fixture-task-a', requestId:'fixture-create-a', cardId:card.id, agentId:'fixture-agent', goal:'合成卡片交办',
-    createdAt:'2026-11-25T02:00:00Z', snapshot:{ card, agent:{ id:'fixture-agent', name:'合成 Agent' } }, execution:{ status:'completed' } };
+    createdAt:'2026-11-25T02:00:00Z', snapshot:{ card:{ ...card, description:'历史合成交办的冻结资料' }, agent:{ id:'fixture-agent', name:'合成 Agent' } }, execution:{ status:'completed' } };
   const { requestId, ...summary } = task;
   const data = { cards:[card,otherCard], agents:[], handoffs:[], overviewHandoffs:[summary],
     todoOverviewCapability:true, taskDetailScopeCapability:true, taskHistoryBodyScopeCapability:true };
@@ -101,6 +101,10 @@ it('returns to the card list when the card disappears in the authoritative task 
   await open.press('Enter');
   const archive = page.getByRole('region',{ name:'已删除卡片的历史交办详情', exact:true });
   await archive.getByRole('heading',{ name:'合成卡片交办', exact:true }).waitFor();
+  const frozenDescription = archive.getByText('历史合成交办的冻结资料', { exact: false });
+  expect(await frozenDescription.isVisible()).toBe(false);
+  await archive.getByText('交办时的卡片资料', { exact: true }).press('Enter');
+  await frozenDescription.waitFor();
   await archive.getByRole('button',{ name:'返回卡片列表', exact:true }).press('Enter');
   await list.and(page.locator(':focus')).waitFor();
   expect(await cardSearch.inputValue()).toBe('合成业务卡');

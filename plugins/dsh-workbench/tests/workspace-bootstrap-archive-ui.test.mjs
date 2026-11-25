@@ -495,7 +495,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await taskList.getByText('合成交办').waitFor();
     expect(await search.inputValue()).toBe('合成 Agent');
     await todo.getByRole('button', { name: '重新读取', exact: true }).click();
-    await todo.getByRole('region', { name: '交办执行历史' }).getByText('合成冻结说明').waitFor();
+    const snapshot = todo.getByRole('region', { name: '交办执行历史' }).locator('.current-task-record .task-card-snapshot');
+    await snapshot.getByText('交办时的卡片资料', { exact: true }).press('Enter');
+    await snapshot.getByText('合成冻结说明').waitFor();
     expect(await search.inputValue()).toBe('合成 Agent');
     expect(await todo.evaluate(() => window.todoReads.detail)).toEqual(['task', 'task', 'task', 'task']);
     expect(await todo.evaluate(() => window.reads.full)).toBe(2);

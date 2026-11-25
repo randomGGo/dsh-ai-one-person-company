@@ -624,7 +624,16 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     const list = page.getByRole('region', { name: '任务筛选结果' });
     await list.locator('.workspace-task-row').filter({ hasText: '卡片 A 主任务' }).getByRole('button', { name: '查看结果' }).click();
     const history = page.getByRole('region', { name: '交办执行历史' });
-    await history.getByText('冻结说明 a-one').waitFor();
+    const initialSnapshot = history.locator('.current-task-record .task-card-snapshot');
+    const snapshotToggle = initialSnapshot.getByText('交办时的卡片资料', { exact: true });
+    const frozenDescription = initialSnapshot.getByText('冻结说明 a-one', { exact: false });
+    await snapshotToggle.waitFor();
+    expect(await frozenDescription.isVisible()).toBe(false);
+    await snapshotToggle.press('Enter');
+    await frozenDescription.waitFor();
+    await initialSnapshot.getByText(/合成播放量：12 次 · 合成期间/).waitFor();
+    await snapshotToggle.press('Enter');
+    expect(await frozenDescription.isVisible()).toBe(false);
     const detail = page.getByRole('complementary', { name: '业务卡片详情' });
     const styles = await page.addStyleTag({ content: ['workbench.css', 'interface.css']
       .map(file => readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8')).join('\n') });
@@ -634,6 +643,10 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       const evidenceHeading = evidence.getByRole('heading', { name: '任务证据', exact: true });
       for (const width of [1040, 760]) {
         await page.setViewportSize({ width, height: 660 });
+        await snapshotToggle.press('Enter');
+        expect(await frozenDescription.isVisible()).toBe(true);
+        expect(await initialSnapshot.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+        await snapshotToggle.press('Enter');
         await detail.locator('.current-task-record > summary').press('Enter');
         expect(await evidence.isVisible()).toBe(false);
         await evidenceLink.press('Enter');
@@ -740,6 +753,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     } else {
       await otherRow.locator(':scope > summary').press('Enter');
     }
+    await otherRow.getByText('交办时的卡片资料', { exact: true }).press('Enter');
     await otherRow.getByText('冻结说明 a-two').waitFor();
     const fullGoal = otherRow.locator('.task-goal-details > p');
     expect(await fullGoal.isVisible()).toBe(false);
@@ -797,8 +811,9 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await conflict.getByRole('button', { name: '打开相关任务' }).click();
     const linkedReadback = detail.getByRole('region', { name: '任务详情读取' });
     await linkedReadback.getByText('暂时无法读取关联任务。可以重试，当前详情会保留。', { exact: true }).waitFor();
-    await history.getByText('冻结说明 a-one').waitFor();
+    await detail.getByRole('heading', { name: '卡片 A 主任务', exact: true }).waitFor();
     await linkedReadback.getByRole('button', { name: '重试读取任务' }).press('Enter');
+    await history.locator('.current-task-record').getByText('交办时的卡片资料', { exact: true }).press('Enter');
     await history.getByText('冻结说明 b-one').waitFor();
     expect(await history.getByText('卡片 A 同卡历史').count()).toBe(0);
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
@@ -904,7 +919,9 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await search.fill('长列表历史 0');
     await list.locator('.workspace-task-row').filter({ hasText: '长列表历史 0' }).getByRole('button', { name: '查看结果' }).click();
-    await history.getByText('冻结说明 history-0', { exact: false }).waitFor();
+    const oldestSnapshot = history.locator('.current-task-record .task-card-snapshot');
+    await oldestSnapshot.getByText('交办时的卡片资料', { exact: true }).press('Enter');
+    await oldestSnapshot.getByText('冻结说明 history-0', { exact: false }).waitFor();
     expect(await rows.count()).toBe(51);
     expect(await rows.locator(':scope > .handoff-snapshot').count()).toBe(1);
     const oldest = history.locator('.current-task-record');

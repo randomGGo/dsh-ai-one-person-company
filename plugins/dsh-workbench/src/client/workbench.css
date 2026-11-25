@@ -105,6 +105,11 @@
 .workbench .queue-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .workbench .handoff-snapshot .button { margin-top: 10px; }
 .workbench .snapshot-metric { padding-left: 12px; }
+.workbench .task-card-snapshot { margin-block: 8px; padding: 0 10px; border: 1px solid var(--wb-quiet-line, #293943); border-radius: 6px; overflow-wrap: anywhere; }
+.workbench .task-card-snapshot > summary { cursor: pointer; padding-block: 8px; color: var(--wb-command-text, #cbdbe3); }
+.workbench .task-card-snapshot > summary:focus-visible { outline: 2px solid #69d2d3; outline-offset: 2px; border-radius: 4px; }
+.workbench .task-card-snapshot[open] { padding-block-end: 8px; }
+.workbench .task-deliverables .button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }
 .workbench .card-links { padding-top: 12px; border-top: 1px solid #273744; }
 .workbench .card-links ul { display: grid; gap: 7px; margin: 10px 0; padding: 0; list-style: none; }
 .workbench .card-links li, .workbench .card-link-add { display: flex; align-items: center; gap: 8px; }

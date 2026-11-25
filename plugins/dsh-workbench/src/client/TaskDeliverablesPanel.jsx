@@ -573,6 +573,7 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
   const [fileResult, setFileResult] = useState(null);
   const [filePath, setFilePath] = useState('');
   const inspectionRef = useRef(0);
+  const inspectListControl = useRef(null);
   const execution = handoff?.execution ?? {};
   const resultKey = JSON.stringify(execution.result ?? null);
   const taskSnapshotKey = JSON.stringify([handoff?.id, handoff?.goal, execution.status, execution.sessionId, execution.requestId, resultKey, workspaceRevision]);
@@ -593,7 +594,7 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
     return () => { inspectionRef.current += 1; };
   }, [taskSnapshotKey]);
 
-  const inspectArtifacts = async (file) => {
+  const inspectArtifacts = async (file, fileRowControl) => {
     if (loading || typeof onInspectArtifacts !== 'function') return;
     const request = ++inspectionRef.current;
     const taskId = handoff.id;
@@ -607,7 +608,10 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
       const result = await readWithDeadline(() => onInspectArtifacts(taskId, listing ? { listOnly: true } : file));
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
         if (!listing && (result.status === 'changed' || (result.binding && list?.binding
-          && (result.binding.id !== list.binding.id || result.binding.revision !== list.binding.revision)))) setListResult(null);
+          && (result.binding.id !== list.binding.id || result.binding.revision !== list.binding.revision)))) {
+          if (fileRowControl && fileRowControl.ownerDocument.activeElement === fileRowControl) inspectListControl.current?.focus();
+          setListResult(null);
+        }
         setResult({ ...result, file, checkedAt: new Date().toISOString(), taskSnapshot: capturedTaskSnapshot });
       }
     } catch (reason) {
@@ -621,6 +625,7 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
   };
 
   const completedResult = includeReturnedMetrics ? completedResultForHandoff(handoff) : null;
+  const listAction = list?.status === 'verified' ? '刷新变更列表' : list ? '重试读取变更列表' : '查看变更文件';
   return <details className="task-deliverables" id={handoff?.id ? `task-diagnostic-deliverables-${handoff.id}` : undefined}>
     <summary>成果、审阅与履历{requests.length ? ` · ${requests.length} 条验收记录` : ''}</summary>
     <section className="task-output-summary" aria-label="任务成果摘要">
@@ -638,13 +643,13 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
       <p>检查范围：{handoff?.id ? <>任务 <code>{handoff.id}</code> 的绑定工作区</> : '未登记执行任务'}。
         文件由哪次运行或步骤产生尚未核实；以下观测可能包含预存 WIP。</p>
       {typeof onInspectArtifacts === 'function' && <>
-        <button className="button" type="button" disabled={loading} onClick={() => inspectArtifacts()}>
-          {list ? '刷新变更列表' : '查看变更文件'}
+        <button ref={inspectListControl} className="button" type="button" aria-disabled={loading || undefined} onClick={() => inspectArtifacts()}>
+          {listAction}
         </button>
         <form className="button-row" onSubmit={event => { event.preventDefault(); if (filePath.trim()) void inspectArtifacts(filePath); }}>
-          <label>变更文件的仓库相对路径<input type="text" maxLength={500} value={filePath} disabled={loading}
+          <label>变更文件的仓库相对路径<input type="text" maxLength={500} value={filePath} readOnly={loading}
             onChange={event => setFilePath(event.target.value)} placeholder="例如 src/result.txt" /></label>
-          <button className="button" type="submit" disabled={loading || !filePath.trim()}>核验此文件</button>
+          <button className="button" type="submit" disabled={!filePath.trim()} aria-disabled={loading || undefined}>核验此文件</button>
         </form>
       </>}
       {loading && <p role="status">正在检查工作区…</p>}
@@ -660,7 +665,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
         {(verified.conflicts ?? []).length > 0 && <p role="status">存在 {verified.conflicts.length} 项修改范围交叉，请在工作区面板协调；以下只读证据不代表可以并行修改或已经验收。</p>}
         {list?.status === 'verified' && (list.artifacts.length ? <ul>{list.artifacts.map(artifact => <li key={artifact.path}>
           <code>{artifact.path}</code> · {artifact.status === 'candidate' ? <>
-            <button type="button" className="button" disabled={loading} aria-label={`核验 ${artifact.path}`} onClick={() => inspectArtifacts(artifact.path)}>
+            <button type="button" className="button" aria-disabled={loading || undefined} aria-label={`核验 ${artifact.path}`}
+              onClick={(event) => inspectArtifacts(artifact.path, event.currentTarget)}>
               {observedFile?.path === artifact.path ? '重新核验' : '核验文件'}
             </button>
             {observedFile?.path === artifact.path && <> · <TaskArtifactEvidence artifact={observedFile} /></>}
