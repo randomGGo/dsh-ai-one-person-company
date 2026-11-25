@@ -21,9 +21,13 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
           const binding = { id: 'synthetic-binding', revision, branch: 'fixture', baseCommit: '1'.repeat(40), currentCommit: '1'.repeat(40) };
           if (selection.listOnly) return { status: 'verified', binding, artifacts: paths.map(path => ({ path, status: 'candidate' })) };
           if (selection === paths[1]) return { status: 'changed', reason: 'workspace-binding-changed', artifacts: [] };
-          return new Promise(resolve => { window.finishFile = () => resolve({ status: 'verified', binding, artifacts: [{
-            path: selection, status: 'verified', digest: 'a'.repeat(64), preview: '合成正文', diffStatus: 'available', diff: '+合成改动',
-          }] }); });
+          if (!paths.includes(selection)) return { status: 'unavailable', reason: 'file-not-in-observed-changes' };
+          return new Promise((resolve, reject) => {
+            window.failFile = () => reject(new Error('synthetic read failure'));
+            window.finishFile = () => resolve({ status: 'verified', binding, artifacts: [{
+              path: selection, status: 'verified', digest: 'a'.repeat(64), preview: '合成正文', diffStatus: 'available', diff: '+合成改动',
+            }] });
+          });
         };
         const render = () => root.render(<TaskDeliverablesPanel handoff={handoff} workspaceRevision={revision} onInspectArtifacts={inspect} />);
         window.rebind = () => { revision++; render(); };
@@ -63,6 +67,8 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
     await executionHistory.getByText('运行记录与诊断', { exact: true }).press('Enter');
     const first = section.getByRole('button', { name: '核验 docs/合成 A.txt' });
     const second = section.getByRole('button', { name: '核验 docs/合成 B.txt' });
+    const firstRow = section.getByRole('listitem').filter({ has: page.getByRole('button', { name: '核验 docs/合成 A.txt' }) });
+    const secondRow = section.getByRole('listitem').filter({ has: page.getByRole('button', { name: '核验 docs/合成 B.txt' }) });
     expect(await page.evaluate(() => window.calls)).toEqual([]);
     await section.getByRole('button', { name: '查看变更文件' }).click();
     await first.waitFor();
@@ -76,15 +82,32 @@ it('lists changed paths, inspects one at a time, and invalidates evidence across
     expect(await section.getByText('已核验', { exact: true }).count()).toBe(0);
     expect(await section.getByText('本次核验的文件指纹', { exact: false }).count()).toBe(0);
 
-    await first.click();
+    await first.press('Enter');
     await expect.poll(() => second.isDisabled()).toBe(true);
+    expect(await firstRow.getByRole('status').count()).toBe(1);
+    await firstRow.getByRole('status').getByText('正在核验文件…', { exact: true }).waitFor();
+    expect(await secondRow.getByText('正在核验文件…', { exact: true }).count()).toBe(0);
+    await page.evaluate(() => window.failFile());
+    await firstRow.getByRole('status').getByText(/文件与差异检查失败/u).waitFor();
+    expect(await first.evaluate(button => button === document.activeElement)).toBe(true);
+    expect(await section.getByText(/文件与差异检查失败/u).count()).toBe(1);
+    await first.press('Enter');
     await page.evaluate(() => window.finishFile());
-    await section.getByRole('listitem').filter({ has: page.getByRole('button', { name: '核验 docs/合成 A.txt' }) })
-      .getByText(/本次核验的文件指纹/u).waitFor();
+    await firstRow.getByText(/本次核验的文件指纹/u).waitFor();
     expect(await section.getByText('合成正文', { exact: true }).count()).toBe(1);
     expect(await page.evaluate(() => window.calls.at(-1))).toEqual(['synthetic-task', 'docs/合成 A.txt']);
-    await second.click();
-    await section.getByText(/当前任务工作区绑定已变化/u).waitFor();
+
+    const pathForm = section.locator('.task-artifact-path');
+    await pathForm.getByText('按路径核验文件', { exact: true }).press('Enter');
+    await pathForm.getByRole('textbox').fill('docs/其他合成文件.txt');
+    await pathForm.getByRole('button', { name: '核验此文件' }).press('Enter');
+    await pathForm.getByRole('status').getByText(/没有观测到此路径的改动/u).waitFor();
+    expect(await firstRow.getByText(/没有观测到此路径的改动/u).count()).toBe(0);
+
+    await second.press('Enter');
+    const reopenList = section.getByRole('button', { name: '查看变更文件' });
+    await section.locator('.task-artifact-list-feedback').getByText(/当前任务工作区绑定已变化/u).waitFor();
+    expect(await reopenList.evaluate(button => button === document.activeElement)).toBe(true);
     expect(await first.count()).toBe(0);
     expect(await section.getByText('合成正文', { exact: true }).count()).toBe(0);
 

@@ -567,8 +567,16 @@ function TaskArtifactEvidence({ artifact }) {
   </>;
 }
 
+function ArtifactInspectionFeedback({ pending, result, progress = '正在核验文件…', className = '', showPath = false }) {
+  return <p className={`task-artifact-feedback ${className}`.trim()} role="status">
+    {pending ? progress : result && result.status !== 'verified' ? <>
+      {showPath && result.file && <><code>{result.file}</code> · </>}工作区证据未核验：{artifactReasonLabel[result.reason] ?? result.reason ?? result.status}
+    </> : null}
+  </p>;
+}
+
 export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceRevision = null, onInspectArtifacts, includeReturnedMetrics = false }) {
-  const [loading, setLoading] = useState(false);
+  const [pendingInspection, setPendingInspection] = useState(null);
   const [listResult, setListResult] = useState(null);
   const [fileResult, setFileResult] = useState(null);
   const [filePath, setFilePath] = useState('');
@@ -577,11 +585,13 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
   const execution = handoff?.execution ?? {};
   const resultKey = JSON.stringify(execution.result ?? null);
   const taskSnapshotKey = JSON.stringify([handoff?.id, handoff?.goal, execution.status, execution.sessionId, execution.requestId, resultKey, workspaceRevision]);
+  const pending = pendingInspection?.taskSnapshot === taskSnapshotKey ? pendingInspection : null;
+  const loading = Boolean(pending);
   const list = listResult?.taskSnapshot === taskSnapshotKey ? listResult : null;
   const fileInspection = fileResult?.taskSnapshot === taskSnapshotKey ? fileResult : null;
   const observedFile = fileInspection?.status === 'verified' ? fileInspection.artifacts[0] : null;
   const verified = fileInspection?.status === 'verified' ? fileInspection : list?.status === 'verified' ? list : null;
-  const failure = fileInspection ?? list;
+  const rowRemoved = fileInspection?.target === 'row' && !list?.artifacts?.some(artifact => artifact.path === fileInspection.file);
   const activeTaskSnapshot = useRef(taskSnapshotKey);
   activeTaskSnapshot.current = taskSnapshotKey;
   const requests = reviewRequests.filter((item) => item.handoffId === handoff?.id);
@@ -590,7 +600,7 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
     inspectionRef.current += 1;
     setListResult(null);
     setFileResult(null);
-    setLoading(false);
+    setPendingInspection(null);
     return () => { inspectionRef.current += 1; };
   }, [taskSnapshotKey]);
 
@@ -600,8 +610,10 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
     const taskId = handoff.id;
     const capturedTaskSnapshot = taskSnapshotKey;
     const listing = file === undefined;
+    const target = listing ? 'list' : fileRowControl ? 'row' : 'path';
+    const context = { target, file, taskSnapshot: capturedTaskSnapshot };
     const setResult = listing ? setListResult : setFileResult;
-    setLoading(true);
+    setPendingInspection(context);
     setFileResult(null);
     if (listing) setListResult(null);
     try {
@@ -612,15 +624,15 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
           if (fileRowControl && fileRowControl.ownerDocument.activeElement === fileRowControl) inspectListControl.current?.focus();
           setListResult(null);
         }
-        setResult({ ...result, file, checkedAt: new Date().toISOString(), taskSnapshot: capturedTaskSnapshot });
+        setResult({ ...result, ...context, checkedAt: new Date().toISOString() });
       }
     } catch (reason) {
       if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) {
         setResult({ status: 'unavailable', reason: reason?.name === 'TimeoutError' ? 'inspection-timeout' : 'inspection-failed',
-          file, taskSnapshot: capturedTaskSnapshot });
+          ...context });
       }
     } finally {
-      if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) setLoading(false);
+      if (inspectionRef.current === request && activeTaskSnapshot.current === capturedTaskSnapshot) setPendingInspection(null);
     }
   };
 
@@ -645,6 +657,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
         <button ref={inspectListControl} className="button" type="button" aria-disabled={loading || undefined} onClick={() => inspectArtifacts()}>
           {listAction}
         </button>
+        <ArtifactInspectionFeedback className="task-artifact-list-feedback" pending={pending?.target === 'list'}
+          result={rowRemoved ? fileInspection : list} progress="正在读取变更列表…" showPath />
         <details className="task-artifact-path">
           <summary>按路径核验文件</summary>
           <form className="button-row" onSubmit={event => { event.preventDefault(); if (filePath.trim()) void inspectArtifacts(filePath); }}>
@@ -652,12 +666,10 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
               onChange={event => setFilePath(event.target.value)} placeholder="例如 src/result.txt" /></label>
             <button className="button" type="submit" disabled={!filePath.trim()} aria-disabled={loading || undefined}>核验此文件</button>
           </form>
+          <ArtifactInspectionFeedback pending={pending?.target === 'path'}
+            result={fileInspection?.target === 'path' ? fileInspection : null} showPath />
         </details>
       </>}
-      {loading && <p role="status">正在检查工作区…</p>}
-      {failure && failure.status !== 'verified' && <p role="status">
-        {failure.file && <><code>{failure.file}</code> · </>}工作区证据未核验：{artifactReasonLabel[failure.reason] ?? failure.reason ?? failure.status}
-      </p>}
       {verified && <>
         {verified.workspaceState?.submodulesExcluded && <p>子模块内容未检查，需单独绑定；此处清单不覆盖子模块内部文件。</p>}
         {(verified.conflicts ?? []).length > 0 && <p role="status">存在 {verified.conflicts.length} 项修改范围交叉，请在工作区面板协调；以下只读证据不代表可以并行修改或已经验收。</p>}
@@ -669,6 +681,8 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
                 {observedFile?.path === artifact.path ? '重新核验' : '核验文件'}
               </button>}
           </div>
+          {artifact.status === 'candidate' && <ArtifactInspectionFeedback pending={pending?.target === 'row' && pending.file === artifact.path}
+            result={fileInspection?.target === 'row' && fileInspection.file === artifact.path ? fileInspection : null} />}
           {observedFile?.path === artifact.path && artifact.status === 'candidate' && <TaskArtifactEvidence artifact={observedFile} />}
           {artifact.status !== 'candidate' && <TaskArtifactEvidence artifact={artifact} />}
         </li>)}</ul> : <p>当前绑定范围内没有发现变更文件。</p>)}
