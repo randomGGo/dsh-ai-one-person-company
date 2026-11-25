@@ -53,7 +53,7 @@ function ReadOnlyArtifactText({ artifact, file, openByDefault = false, label = '
   </details>;
 }
 
-function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acceptedDigest, reproduction, onObservation, onOpenWorkspace, disabled }) {
+function WorkflowFilePreview({ file, onPreview, label, fileControlId, olderRevision, registeredLogDigest, acceptedDigest, reproduction, onObservation, onOpenWorkspace, disabled }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const pending = useRef(null);
@@ -73,7 +73,8 @@ function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acce
       const observation = await readWithDeadline(() => onPreview(file), controller);
       if (pending.current !== controller) return;
       setResult(observation);
-      if (observation.status === 'verified' && observation.file?.status === 'verified' && observation.file.digest && observation.version) {
+      if (observation.status === 'verified' && observation.file?.status === 'verified' && /^[a-f0-9]{64}$/.test(observation.file.digest ?? '')
+        && Number.isSafeInteger(observation.version?.revision) && observation.version.revision > 0) {
         onObservation?.(file, { path: file, digest: observation.file.digest, revision: observation.version.revision });
       }
     } catch (error) {
@@ -106,8 +107,12 @@ function WorkflowFilePreview({ file, onPreview, label, registeredLogDigest, acce
     notice = acceptanceMismatch ? '本次预览与终验时的文件指纹不同。展开校验信息可对照。'
       : '本次预览与终验时的文件指纹一致。';
   } else if (observed?.status === 'verified') notice = '已读取文件。';
-  return <div className="workflow-file-preview">
-    <button type="button" className="button" aria-label={`${label}：${file}`} disabled={disabled} aria-disabled={loading || undefined} onClick={preview}>{label}</button>
+  return <div className={fileControlId ? 'workflow-file-preview workflow-file-compact' : 'workflow-file-preview'}>
+    {fileControlId && <div className="workflow-file-name"><code>{file}</code>
+      {olderRevision && <small id={`${fileControlId}-older`}>来自旧工作区版本，请重新预览</small>}
+    </div>}
+    <button id={fileControlId} type="button" className="button workflow-file-read" aria-label={`${label}：${file}`}
+      aria-describedby={olderRevision ? `${fileControlId}-older` : undefined} disabled={disabled} aria-disabled={loading || undefined} onClick={preview}>{label}</button>
     <p className="workflow-file-status" role="status">{notice}</p>
     {canCheckWorkspace && <button type="button" className="button" aria-label={`查看执行任务的工作区：${file}`}
       disabled={disabled} onClick={event => onOpenWorkspace(event.currentTarget)}>查看执行任务的工作区</button>}
@@ -434,12 +439,14 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const requiredFiles = step.requiredFiles ?? [];
   const files = requiredFiles.map(file => fileObservations.get(file));
   const previewedFiles = files.filter(Boolean).length;
-  const filesReady = files.every(file => file && file.revision === files[0]?.revision);
+  const latestRevision = Math.max(0, ...files.map(file => file?.revision ?? 0));
+  const filesReady = files.every(file => file?.revision === latestRevision);
+  const needsPreview = files.findIndex(file => file?.revision !== latestRevision);
   const previewUnavailable = requiredFiles.length > 0 && !onPreviewFile;
   const acceptanceId = deliveryAcceptanceId(step.id);
   const filesId = `${acceptanceId}-files`;
   const sourceId = `${acceptanceId}-source`;
-  const fileTargetId = previewUnavailable ? sourceId : filesId;
+  const fileTargetId = previewUnavailable ? sourceId : previewedFiles && needsPreview >= 0 ? `${filesId}-file-${needsPreview}` : filesId;
   const canConfirm = reviewed && !accepted && Boolean(onAccept);
   const executionSource = source?.id && source.id === step.childHandoffId ? source : null;
   const assignment = step.reviewAssignment;
@@ -497,12 +504,12 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       {previewUnavailable && <p>当前没有已绑定的只读预览入口。可在「文件登记与执行任务」核对交付来源。</p>}
       {canConfirm && <p role="status">已预览 {previewedFiles} / {requiredFiles.length} 个必交文件。
         {filesReady ? ' 文件来自同一工作区版本，可以继续终验。'
-          : previewedFiles === files.length ? ' 文件来自不同工作区版本，请重新预览。' : !previewUnavailable && ' 请预览全部必交文件。'}</p>}
-      <ul className="workflow-delivery-files">{requiredFiles.map(file => <li key={file}>
-        <code>{file}</code>
-        {onPreviewFile && <WorkflowFilePreview file={file} onPreview={onPreviewFile} label="预览此文件"
+          : previewedFiles === files.length ? ' 文件来自不同工作区版本，请重新预览标出的文件。' : !previewUnavailable && ' 请预览全部必交文件。'}</p>}
+      <ul className="workflow-delivery-files">{requiredFiles.map((file, index) => <li key={file}>
+        {onPreviewFile ? <WorkflowFilePreview file={file} onPreview={onPreviewFile} label="预览此文件" fileControlId={`${filesId}-file-${index}`}
+          olderRevision={canConfirm && files[index] && files[index].revision < latestRevision}
           onOpenWorkspace={executionSource && onViewWorkspace ? trigger => onViewWorkspace(executionSource, trigger) : undefined}
-          acceptedDigest={acceptedFiles.find(item => item.path === file)?.digest} onObservation={observeFile} disabled={busy} />}
+          acceptedDigest={acceptedFiles.find(item => item.path === file)?.digest} onObservation={observeFile} disabled={busy} /> : <code>{file}</code>}
       </li>)}</ul>
       {canConfirm && filesReady && <button type="button" className="button button-primary" aria-controls={acceptanceId}
         onClick={openAcceptance}>继续终验</button>}

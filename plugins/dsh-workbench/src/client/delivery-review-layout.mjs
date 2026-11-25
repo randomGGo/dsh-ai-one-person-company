@@ -54,6 +54,21 @@ ${resultPreviewLayout}
 .workbench .delivery-review .delivery-receipt-files > li { min-inline-size: 0; padding-block-start: 6px; border-block-start: 1px solid #2a3e51; }
 .workbench .delivery-review .delivery-receipt-files code { display: block; overflow-wrap: anywhere; }
 .workbench .delivery-review .delivery-receipt-files code + code { color: #a9bfce; }
+.workbench .delivery-review .workflow-file-compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  margin-block-start: 0;
+}
+.workbench .delivery-review .workflow-file-compact > :not(.workflow-file-name,.workflow-file-read) {
+  grid-column: 1/-1;
+  min-inline-size: 0;
+}
+.workbench .delivery-review .workflow-file-compact > button:not(.workflow-file-read) { justify-self: start; }
+.workbench .delivery-review .workflow-file-compact .workflow-file-status:empty { margin: 0; }
+.workbench .delivery-review .workflow-file-name code { font-size: 12px; overflow-wrap: anywhere; }
+.workbench .delivery-review .workflow-file-name small { display: block; color: #f1d29c; }
 .workbench .delivery-review .workflow-rework > summary { cursor: pointer; padding-block: 6px; overflow-wrap: anywhere; }
 .workbench .delivery-review .workflow-rework > summary small { display: inline-block; margin-inline-start: 8px; color: #a9bfce; }
 .workbench .delivery-review :is(button,summary,textarea,[tabindex="-1"]):focus-visible { outline: 2px solid #73cdcc; outline-offset: 1px; }

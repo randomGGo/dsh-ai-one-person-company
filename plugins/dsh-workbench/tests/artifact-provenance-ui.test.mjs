@@ -14,6 +14,21 @@ it('attributes declared files only to the bound receipt and previews only reques
         const root = createRoot(document.getElementById('root'));
         window.reads = [];
         const digest = 'a'.repeat(64);
+        window.writes = 0;
+        window.longFile = 'out/' + 'long-project-directory/'.repeat(10) + 'bundle.txt';
+        window.showMixedRevisions = () => {
+          const result = { summary: '合成交付' };
+          const review = { decision: 'accept' };
+          const step = { id: 'mixed', title: '核对必交文件', attempt: 1, status: 'accepted', result, requiredFiles: [window.longFile, 'notes.txt'],
+            attempts: [{ attempt: 1, result, review, resultDigest: digest }] };
+          root.render(<WorkflowDeliveryDetail key="mixed" step={step} review={review} agents={[]} statusText={String}
+            onAccept={() => window.writes++}
+            onPreviewFile={async file => {
+              window.reads.push(file);
+              const revision = window.reads.length === 1 ? 1 : 2;
+              return { status: 'verified', version: { revision }, file: { status: 'verified', digest, preview: '受限合成文本' } };
+            }} />);
+        };
         window.show = (mode) => {
           const step = { id: 'step', title: '整理步骤', attempt: 2, status: 'submitted', childHandoffId: 'child-2',
             result: { summary: '已登记' }, requiredFiles: ['report.html', 'bundle.zip', 'no-text.txt'],
@@ -44,7 +59,8 @@ it('attributes declared files only to the bound receipt and previews only reques
     headless: true, args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
   try {
     const page = await browser.newPage();
-    await page.setContent('<div id="root"></div>');
+    page.setDefaultTimeout(3500);
+    await page.setContent('<main class="workbench"><div id="root"></div></main>');
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.evaluate(() => window.show('unknown'));
     const provenance = page.getByText('文件登记与执行任务', { exact: true });
@@ -91,11 +107,47 @@ it('attributes declared files only to the bound receipt and previews only reques
     expect(await differentVersion.locator('..').locator('code').allTextContents()).toEqual(['1'.repeat(40), '2'.repeat(40), 'a'.repeat(64)]);
     expect(await page.evaluate(() => window.reads)).toEqual(['report.html', 'bundle.zip', 'no-text.txt']);
 
+    await page.setViewportSize({ width: 720, height: 520 });
+    await page.evaluate(() => { window.reads = []; window.showMixedRevisions(); });
+    const longFile = await page.evaluate(() => window.longFile);
+    const files = page.getByRole('region', { name: '必交文件', exact: true });
+    const firstFile = files.getByRole('button', { name: `预览此文件：${longFile}`, exact: true });
+    const secondFile = files.getByRole('button', { name: '预览此文件：notes.txt', exact: true });
+    const locateFile = page.getByRole('button', { name: '先核对必交文件', exact: true });
+    await secondFile.waitFor();
+    const compactRow = await secondFile.evaluate(button => {
+      const row = button.parentElement;
+      const path = row.querySelector('code').getBoundingClientRect();
+      const control = button.getBoundingClientRect();
+      return control.left > path.left && path.top >= control.top - 6 && path.bottom <= control.bottom + 6;
+    });
+    expect(compactRow).toBe(true);
+    expect(await files.evaluate(region => region.scrollWidth <= region.clientWidth)).toBe(true);
+    await locateFile.press('Enter');
+    await files.getByRole('heading', { name: '必交文件（2）' }).and(page.locator(':focus')).waitFor();
+    await firstFile.press('Enter');
+    await files.getByText(/已预览 1 \/ 2/).waitFor();
+    await locateFile.press('Enter');
+    await secondFile.and(page.locator(':focus')).waitFor();
+    await secondFile.press('Enter');
+    const older = firstFile.locator('..').getByText('来自旧工作区版本，请重新预览', { exact: true });
+    await older.waitFor();
+    expect(await secondFile.locator('..').getByText('来自旧工作区版本，请重新预览').count()).toBe(0);
+    expect(await firstFile.getAttribute('aria-describedby')).toBe(await older.getAttribute('id'));
+    expect(await files.getByRole('button', { name: '继续终验' }).count()).toBe(0);
+    await locateFile.press('Enter');
+    await firstFile.and(page.locator(':focus')).waitFor();
+    await firstFile.press('Enter');
+    await files.getByRole('button', { name: '继续终验' }).waitFor();
+    await older.waitFor({ state: 'detached' });
+    expect(await page.evaluate(() => ({ reads: window.reads, writes: window.writes })))
+      .toEqual({ reads: [longFile, 'notes.txt', longFile], writes: 0 });
+
     await page.evaluate(() => { window.reads = []; window.showTaskArtifacts(); });
     await page.getByText('成果、审阅与履历', { exact: true }).press('Enter');
     const inspectList = page.getByRole('button', { name: '查看变更文件', exact: true });
     await inspectList.press('Enter');
-    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '正在读取变更列表' }).waitFor();
     expect(await inspectList.evaluate(node => node === document.activeElement)).toBe(true);
     await page.keyboard.press('Enter');
     expect(await page.evaluate(() => window.reads)).toEqual([{ listOnly: true }]);
@@ -107,13 +159,13 @@ it('attributes declared files only to the bound receipt and previews only reques
     expect(await page.getByRole('button', { name: '刷新变更列表', exact: true }).evaluate(node => node === document.activeElement)).toBe(true);
 
     await inspectFile.press('Enter');
-    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '正在核验文件' }).waitFor();
     expect(await inspectFile.evaluate(node => node === document.activeElement)).toBe(true);
     await page.evaluate(() => window.finishArtifactRead({ status:'unavailable', reason:'inspection-failed' }));
     await page.getByRole('status').filter({ hasText:'工作区证据未核验' }).waitFor();
     expect(await inspectFile.evaluate(node => node === document.activeElement)).toBe(true);
     await inspectFile.press('Enter');
-    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '正在核验文件' }).waitFor();
     await page.evaluate(() => window.finishArtifactRead({ status:'changed', reason:'file-changed-during-read' }));
     await inspectList.and(page.locator(':focus')).waitFor();
     expect(await inspectFile.count()).toBe(0);
@@ -123,7 +175,7 @@ it('attributes declared files only to the bound receipt and previews only reques
     await pathToggle.press('Enter');
     await filePath.fill('src/report.txt');
     await filePath.press('Enter');
-    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '正在核验文件' }).waitFor();
     expect(await filePath.evaluate(node => node === document.activeElement && node.readOnly)).toBe(true);
     await page.evaluate(() => window.finishArtifactRead({ status:'unavailable', reason:'inspection-failed' }));
     await page.getByRole('status').filter({ hasText:'工作区证据未核验' }).waitFor();
@@ -134,7 +186,7 @@ it('attributes declared files only to the bound receipt and previews only reques
     await pathToggle.press('Enter');
     expect(await filePath.inputValue()).toBe('src/report.txt');
     await inspectList.press('Enter');
-    await page.getByRole('status').filter({ hasText: '正在检查工作区' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '正在读取变更列表' }).waitFor();
     await page.evaluate(() => window.finishArtifactRead({ status:'unavailable', reason:'inspection-failed' }));
     await page.getByRole('button', { name: '重试读取变更列表', exact: true }).and(page.locator(':focus')).waitFor();
   } finally {
