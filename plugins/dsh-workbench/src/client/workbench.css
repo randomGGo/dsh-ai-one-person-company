@@ -685,6 +685,7 @@
 .workbench .handoff-card-search { display: flex; flex-wrap: wrap; align-items: end; gap: 4px 10px; min-width: 0; }
 .workbench .handoff-card-search > label { display: grid; gap: 5px; min-width: 0; flex: 1 1 14rem; max-width: 24rem; color: #cbd9e1; font-size: 12px; }
 .workbench .handoff-card-search input { box-sizing: border-box; width: 100%; min-width: 0; }
+.workbench .handoff-card-search .handoff-card-match { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .workbench .handoff-card-search > small { flex-basis: 100%; color: var(--ui-muted, #9fb5c3); }
 .workbench .unassigned-targets > .handoff-card-search { margin-bottom: 8px; }
 .workbench .handoff-composer-preview-guidance { display: grid; grid-column: 1 / -1; gap: 5px; }

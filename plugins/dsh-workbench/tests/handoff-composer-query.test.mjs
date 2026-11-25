@@ -35,6 +35,21 @@ describe('direct query composer entry', () => {
     expect(html).toContain('保存交办');
   });
 
+  it('requires an explicit cleared card before offering a standalone question', () => {
+    const questionProps = { ...props, onDirectQuestion() {} };
+    const missingCard = renderToStaticMarkup(createElement(HandoffComposer, {
+      ...questionProps, selectedCardId: 'missing-card',
+      agents: [{ id: 'global-agent', name: '全局成员', projectName: null, status: 'enabled' }],
+      directQuestionAgentId: 'global-agent',
+    }));
+    expect(missingCard).toContain('原选卡片已不可用');
+    expect(missingCard).not.toContain('保存问题');
+
+    const missingGlobalAgent = renderToStaticMarkup(createElement(HandoffComposer, { ...questionProps, selectedCardId: '' }));
+    expect(missingGlobalAgent).toContain('独立提问需要已启用的全局 Agent');
+    expect(missingGlobalAgent).not.toContain('回答问题的 Agent');
+  });
+
   it('offers a question-only query with an explicitly selected enabled global agent and no card', () => {
     const question = renderToStaticMarkup(createElement(HandoffComposer, {
       ...props,

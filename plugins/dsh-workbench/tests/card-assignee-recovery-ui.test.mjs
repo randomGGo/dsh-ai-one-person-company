@@ -87,6 +87,28 @@ async function withWorkbench(test, { firstUse = false } = {}) {
 
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
 
+it('moves from a fixed card to selection and chooses the only search result without saving', () => withWorkbench(async page => {
+  await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '负责人可用卡', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '交办此卡片', exact: true }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  const goal = composer.getByLabel('交办目标');
+  await goal.fill('保留更换卡片前填写的合成目标');
+  await composer.getByRole('button', { name: '更换卡片', exact: true }).press('Enter');
+  const search = composer.getByRole('searchbox', { name: '筛选卡片选项' });
+  await checkFocus(search);
+  const card = composer.getByLabel('关联业务卡片');
+  await search.fill('无候选成员卡');
+  expect(await card.inputValue()).toBe('');
+  await composer.getByRole('button', { name: /^选择 无候选成员卡/ }).press('Enter');
+  await checkFocus(card);
+  expect(await card.inputValue()).toBe('new-owner');
+  expect(await goal.inputValue()).toBe('保留更换卡片前填写的合成目标');
+  expect(await composer.getByRole('button', { name: '保存交办', exact: true }).isDisabled()).toBe(true);
+  await composer.getByRole('button', { name: '设置卡片负责人' }).waitFor();
+  expect(await page.evaluate(() => [writes.cards.length, writes.handoffs.length, writes.starts])).toEqual([0, 0, 0]);
+}));
+
 it('keeps the first handoff draft when a change of project invalidates the card owner', () => withWorkbench(async page => {
   await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
   await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');

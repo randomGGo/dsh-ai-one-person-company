@@ -1,7 +1,7 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cardSelectionContexts, cardsForSearch, describeCardAssignee } from './workspace-navigation.mjs';
 
-export function HandoffCardSearch({ query, onQueryChange, matchCount, disabled }) {
+export function HandoffCardSearch({ query, onQueryChange, matchCount, disabled, children }) {
   const search = useRef(null);
   return <div className="handoff-card-search">
     <label>筛选卡片选项<input ref={search} type="search" value={query} disabled={disabled}
@@ -10,6 +10,7 @@ export function HandoffCardSearch({ query, onQueryChange, matchCount, disabled }
       onQueryChange('');
       search.current?.focus();
     }}>清除卡片筛选</button>}
+    {children}
     {query.trim() && <small role="status">{matchCount ? `找到 ${matchCount} 张可选卡片` : '没有匹配的卡片。可调整关键词或清除筛选。'}</small>}
   </div>;
 }
@@ -50,12 +51,21 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   const saveErrorId = useId();
   const discardPromptId = useId();
   const goalField = useRef(null);
+  const cardControls = useRef(null);
+  const createCardControl = useRef(null);
+  const focusCardChoice = useRef(false);
   const keepDraftButton = useRef(null);
   const recoveryButton = useRef(null);
   const recoveryFocusOrigin = useRef(null);
   const hasDraft = Boolean(goal.trim() || temporaryAgentId || temporaryReason);
   const fieldsLocked = busy || Boolean(saveRecovery);
   const recoveryReady = saveRecovery?.phase === 'unconfirmed';
+  useLayoutEffect(() => {
+    if (!focusCardChoice.current || fixedCard || fieldsLocked) return;
+    focusCardChoice.current = false;
+    const choice = cardControls.current?.querySelector('input[type="search"], select') ?? createCardControl.current;
+    (choice ?? goalField.current)?.focus();
+  }, [fixedCard, fieldsLocked]);
   useEffect(() => {
     if (!hasDraft) { setConfirmDiscard(false); setCardQuery(''); }
   }, [hasDraft]);
@@ -78,6 +88,8 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   const cardUnavailable = Boolean(selectedCardId && !card);
   const cardContexts = useMemo(() => cardSelectionContexts(cards, { showProject: true }), [cards]);
   const cardMatches = useMemo(() => cardQuery.trim() ? cardsForSearch(cards, agents, cardQuery) : cards, [cards, agents, cardQuery]);
+  const cardOptionLabel = item => [item.title, cardContexts.get(item.id), starterCardIds?.has(item.id) && '预置卡片'].filter(Boolean).join(' · ');
+  const singleMatch = cardQuery.trim() && cardMatches.length === 1 && cardMatches[0].id !== selectedCardId ? cardMatches[0] : null;
   const fixedCardContext = card && cards.some((item) => item.id !== card.id && item.title === card.title)
     ? cardContexts.get(card.id) : '';
   const globalAgents = agents.filter((item) => item.status === 'enabled' && item.projectName == null);
@@ -96,7 +108,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   const temporaryAgent = temporaryCandidates.find((item) => item.id === temporaryAgentId);
   const temporaryAgentUnavailable = Boolean(temporaryAgentId && !temporaryAgent);
   const ready = Boolean(card && goal.trim() && (temporaryAgentId ? temporaryAgent && temporaryReason.trim() : responsibleAgent));
-  const canAskDirectly = typeof (card ? onDirectQuery : onDirectQuestion) === 'function';
+  const canAskDirectly = !cardUnavailable && typeof (card ? onDirectQuery : onDirectQuestion) === 'function';
   let saveHint;
   if (cardUnavailable) saveHint = temporaryAgentId || temporaryReason
     ? '原选卡片已不可用。重新选择时会清除原卡片的临时改派，交办目标会保留。'
@@ -112,14 +124,19 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   return <section className={`handoff-composer${compact ? ' is-compact' : ''}`} aria-label="新建交办">
     <label>交办目标<textarea ref={goalField} required readOnly={Boolean(saveRecovery)} disabled={busy} maxLength={500} rows={compact ? 2 : 3} value={goal} onChange={(event) => onGoalChange(event.target.value)} placeholder="描述希望负责 Agent 处理的目标" /></label>
     {hasDraft && <p className="note">收起表单会保留草稿。重新载入或关闭工作台会清除草稿。</p>}
-    <div className="handoff-composer-controls">
+    <div className="handoff-composer-controls" ref={cardControls}>
       {(compact || fixedCard) ? <p className="handoff-composer-card">业务卡片：{card?.title ?? (cardUnavailable ? '原选卡片已不可用' : '当前卡片')}{fixedCardContext && ` · ${fixedCardContext}`}{starterCardIds?.has(card?.id) && '（预置卡片）'}{fixedCard && !compact && <button className="text-link" type="button" disabled={fieldsLocked} onClick={() => {
-        if (onCardChange('') !== false && cardUnavailable) goalField.current?.focus();
+        focusCardChoice.current = true;
+        if (onCardChange('') === false) focusCardChoice.current = false;
       }}>{cardUnavailable ? '重新选择卡片' : '更换卡片'}</button>}</p> : <>
-        {cards.length > 1 && <HandoffCardSearch query={cardQuery} onQueryChange={setCardQuery} matchCount={cardMatches.length} disabled={fieldsLocked} />}
+        {cards.length > 1 && <HandoffCardSearch query={cardQuery} onQueryChange={setCardQuery} matchCount={cardMatches.length} disabled={fieldsLocked}>
+          {singleMatch && (cardUnavailable || (!temporaryAgentId && !temporaryReason)) && <button className="button handoff-card-match" type="button" disabled={fieldsLocked}
+            onClick={() => { if (onCardChange(singleMatch.id) !== false) cardControls.current?.querySelector('select')?.focus(); }}>
+            选择 {cardOptionLabel(singleMatch)}
+          </button>}
+        </HandoffCardSearch>}
         {(cards.length > 0 || cardUnavailable) && <HandoffCardSelect cards={cards} matches={cardMatches} disabled={fieldsLocked} value={selectedCardId}
-          onChange={onCardChange} placeholder="选择已有卡片"
-          optionLabel={item => [item.title, cardContexts.get(item.id), starterCardIds?.has(item.id) && '预置卡片'].filter(Boolean).join(' · ')} />}
+          onChange={onCardChange} placeholder="选择已有卡片" optionLabel={cardOptionLabel} />}
       </>}
       {assignee && <p className="handoff-composer-agent">卡片默认负责人：{assignee.label}</p>}
       {!compact && !fixedCard && !card && cards.length > 0 && typeof onCreateCard === 'function' && <button className="text-link handoff-new-card-link" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建归属卡片</button>}
@@ -158,7 +175,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
       </> : <p className="note">项目“{card.projectName}”没有可选的其他已启用 Agent。</p>
         : <p className="note">未归属具名项目，不能指定临时执行者。</p>}
     </details>}
-    {cards.length === 0 && !cardUnavailable ? <div className="handoff-composer-shortcuts"><span>还没有业务卡片；可先保存为待归属，或新建卡片后交办。</span><button className="button" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建业务卡片</button></div>
+    {cards.length === 0 && !cardUnavailable ? <div className="handoff-composer-shortcuts"><span>还没有业务卡片；可先保存为待归属，或新建卡片后交办。</span><button ref={createCardControl} className="button" type="button" disabled={fieldsLocked} onClick={onCreateCard}>新建业务卡片</button></div>
       : card && !responsibleAgent && !temporaryAgent ? <div className="handoff-composer-shortcuts"><span>这张卡片没有可用负责人。设置卡片负责人后可继续交办，已填目标会保留。</span><button className="button" type="button" disabled={fieldsLocked} onClick={() => onOpenCard(card)}>设置卡片负责人</button></div>
         : null}
     <div className="handoff-composer-actions">
@@ -200,13 +217,13 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
     {canAskDirectly && <details className="handoff-composer-query handoff-help">
       <summary>向 Agent 提问</summary>
       <div className="handoff-composer-controls">
-        {card ? <p className="handoff-composer-agent">{responsibleAgent ? `上方输入将作为问题，交给此卡片的默认负责人：${responsibleAgent.name}。` : '设置可用负责人后，即可把上方输入作为问题提交。'}</p> : <>
-          <label>回答问题的 Agent<select disabled={fieldsLocked || !globalAgents.length} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
+        {card ? <p className="handoff-composer-agent">{responsibleAgent ? `上方输入将作为问题，交给此卡片的默认负责人：${responsibleAgent.name}。` : '设置可用负责人后，即可把上方输入作为问题提交。'}</p> : globalAgents.length ? <>
+          <label>回答问题的 Agent<select disabled={fieldsLocked} value={directQuestionAgent?.id ?? ''} onChange={(event) => onDirectQuestionAgentChange(event.target.value)}>
             <option value="">选择已启用的全局 Agent</option>
             {globalAgents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select></label>
           <p className="handoff-composer-agent">上方输入将作为问题。回答只使用本问题和所选 Agent 的岗位配置，不读取业务卡片、指标或档案。</p>
-        </>}
+        </> : <p className="note">独立提问需要已启用的全局 Agent。你也可以选择有可用负责人的业务卡片提问。</p>}
         <p>保存后可在任务详情查看问答范围。只有你明确授权并启动后，Agent 才会回答。</p>
         <div className="button-row"><button className="button" type="button"
           disabled={fieldsLocked || !canSubmit || (card ? !ready || Boolean(temporaryAgentId) : !goal.trim() || !directQuestionAgent)}
