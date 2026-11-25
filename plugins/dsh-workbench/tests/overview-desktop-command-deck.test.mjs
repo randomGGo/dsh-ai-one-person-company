@@ -62,21 +62,34 @@ it('identifies the representative task on desktop business cards in both list vi
     const tabs = page.getByRole('group', { name: '总览视图', exact: true });
     for (const name of ['卡片列表', '项目总览']) {
       await tabs.getByRole('button', { name, exact: true }).press('Enter');
-      const active = page.getByRole('button', { name: '执行优先卡', exact: true });
+      const search = page.getByRole('searchbox', { name: name === '卡片列表' ? '查找卡片' : '查找项目', exact: true });
+      await search.fill('合成交办项目');
+      const card = (title) => page.locator('.workspace-business-card')
+        .filter({ has: page.getByRole('button', { name: title, exact: true }) });
+      const active = card('执行优先卡');
       await active.waitFor();
       expect(await active.getByText('当前交办 · 执行中', { exact: true }).count()).toBe(1);
-      expect(await active.getAttribute('aria-describedby')).toContain('-task');
       const goal = active.locator('.workspace-card-task-goal');
       expect(await goal.innerText()).toMatch(/^正在执行的唯一交办目标.*…$/);
       expect(await goal.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
       expect(await active.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-      const interrupted = page.getByRole('button', { name: '中断优先卡', exact: true });
+      const interrupted = card('中断优先卡');
       expect(await interrupted.getByText(/待核对交办 · 中断/).count()).toBe(1);
       expect(await interrupted.getByText('待核对会话的交办', { exact: true }).count()).toBe(1);
-      const legacy = page.getByRole('button', { name: '旧记录卡', exact: true });
+      const legacy = card('旧记录卡');
       expect(await legacy.getByText('最近交办 · 失败', { exact: true }).count()).toBe(1);
       expect(await legacy.getByText('未记录任务目标', { exact: true }).count()).toBe(1);
       expect(await legacy.innerText()).not.toContain('opaque-synthetic-runtime-error');
+      const open = active.getByRole('button', { name: /^查看交办：正在执行的唯一交办目标/ });
+      expect(await open.getAttribute('aria-describedby')).toContain('-status');
+      await active.getByRole('button', { name: '执行优先卡', exact: true }).focus();
+      await page.keyboard.press('Tab');
+      await open.and(page.locator(':focus')).waitFor();
+      await page.keyboard.press('Enter');
+      await page.locator('h2.todo-task-heading').filter({ hasText: /^正在执行的唯一交办目标/ }).waitFor();
+      await page.getByRole('button', { name: '返回业务卡', exact: true }).press('Enter');
+      await open.and(page.locator(':focus')).waitFor();
+      expect(await search.inputValue()).toBe('合成交办项目');
     }
   } finally {
     await browser.close();
