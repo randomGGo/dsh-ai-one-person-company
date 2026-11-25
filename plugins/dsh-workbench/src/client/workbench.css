@@ -756,6 +756,10 @@
 .workbench .agent-profile-advanced fieldset { display: grid; gap: 8px; min-width: 0; border: 1px solid #344652; border-radius: 7px; padding: 10px; }
 .workbench .agent-profile-advanced legend { color: #d7e5eb; font-size: 12px; font-weight: 700; }
 .workbench .agent-profile-cards { max-height: 240px; overflow: auto; }
+.workbench .agent-assignment-search { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 10px; min-width: 0; }
+.workbench .agent-assignment-search > label { min-width: 0; flex: 1 1 14rem; max-width: 24rem; }
+.workbench .agent-assignment-search input { box-sizing: border-box; width: 100%; min-width: 0; }
+.workbench .agent-profile-cards .agent-profile-check span { min-width: 0; overflow-wrap: anywhere; }
 .workbench .agent-profile-skills { grid-column: 1 / -1; max-height: 240px; overflow: auto; border: 1px solid #344652; border-radius: 7px; padding: 10px; }
 .workbench .agent-profile-skills legend { color: #d7e5eb; font-size: 12px; font-weight: 700; }
 .workbench .agent-profile-skills > small { color: #96a7b6; font-size: 11px; }

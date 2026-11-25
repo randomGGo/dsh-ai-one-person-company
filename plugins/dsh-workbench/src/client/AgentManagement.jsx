@@ -1,5 +1,5 @@
 import { PresetSkillReferences, StaffingProposalPanel } from './StaffingProposalPanel.jsx';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AGENT_DESKTOP_LAYOUT_CSS } from './agent-desktop-layout.mjs';
 
 import { AGENT_TEMPLATES, agentCreationDraft, agentManagementDraftDirty, applyAgentProfileVersionToDraft, eligibleAgentManagers } from './agent-management.mjs';
@@ -11,7 +11,7 @@ import { agentDraftPreviewFromPresetFile, agentPresetProfileFromFile, presetFile
 import { AgentTemplateCatalog } from './AgentTemplateCatalog.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 import { matchesSkillCatalog, skillCatalogDraft, SkillCatalogDetails, SkillCatalogEditor, SkillCatalogSummary } from './SkillCatalogFields.jsx';
-import { cardSelectionContexts } from './workspace-navigation.mjs';
+import { cardSelectionContexts, cardsForSearch } from './workspace-navigation.mjs';
 
 function memberRosterSummary(agent, positions = []) {
   const role = positions.find((position) => position.id === agent.positionId)?.name
@@ -686,7 +686,11 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const nameControl = useRef(null);
   const beforeDiscard = useRef(null);
   const permissionsDisclosure = useRef(null);
+  const cardAssignmentsDisclosure = useRef(null);
+  const returnFromOutsideCard = useRef(false);
   const grantFocusIndex = useRef(null);
+  const cardSearch = useRef(null);
+  const [cardQuery, setCardQuery] = useState('');
   const [downloadError, setDownloadError] = useState('');
   const [retirementPreview, setRetirementPreview] = useState(null);
   const [retirementSuccessorId, setRetirementSuccessorId] = useState('');
@@ -698,9 +702,18 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const savedAgent = agents.find((agent) => agent.id === draft.id);
   const savedSkills = savedAgent?.skillIds ?? [];
   const grants = draft.archiveGrants ?? [];
+  const savedGrants = savedAgent?.archiveGrants ?? [];
+  const hasPreviousBinding = (grant) => Boolean(archiveBindingId && grant.archiveBindingId !== archiveBindingId);
+  const previousBindingCount = grants.filter(hasPreviousBinding).length;
   const grantHintId = useId();
   const modelDraftHintId = useId();
-  const grantIssues = grants.map((grant) => archiveGrantDraftIssue(grant, draft.name));
+  const grantIssues = grants.map((grant) => {
+    if (hasPreviousBinding(grant) && !savedGrants.some(saved => saved.path === grant.path
+      && saved.archiveBindingId === grant.archiveBindingId && JSON.stringify(saved.operations) === JSON.stringify(grant.operations))) {
+      return { field: 'remove', message: '档案绑定已更换。请移除此未保存声明，再为当前档案添加目录。' };
+    }
+    return archiveGrantDraftIssue(grant, draft.name);
+  });
   const incompleteGrant = grantIssues.findIndex(Boolean);
   const matchingReadGrants = grants.filter((grant, index) => !grantIssues[index]
     && grant.archiveBindingId === archiveBindingId && grant.operations?.includes('read')).length;
@@ -708,9 +721,23 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
     grants.length ? `${grants.length} 条目录声明` : '未配置档案目录',
     archiveReading ? '正在检查档案位置' : !archiveIdentityValid ? '档案位置需核对'
       : grants.length ? `${matchingReadGrants} 条读取声明匹配当前档案` : null,
-    JSON.stringify(grants) !== JSON.stringify(savedAgent?.archiveGrants ?? []) ? '权限草稿未保存' : null,
+    previousBindingCount ? `${previousBindingCount} 条旧档案声明` : null,
+    JSON.stringify(grants) !== JSON.stringify(savedGrants) ? '权限草稿未保存' : null,
     incompleteGrant !== -1 ? '有未完成项' : null,
   ].filter(Boolean).join(' · ');
+  const project = draft.projectName?.trim();
+  const cardsInScope = useMemo(() => project ? cards.filter(card => card.projectName === project) : cards, [cards, project]);
+  const selectedOutsideProject = project ? cards.filter(card => selectedCards.has(card.id) && card.projectName !== project) : [];
+  const matchedCards = useMemo(() => cardQuery.trim() ? cardsForSearch(cardsInScope, agents, cardQuery) : cardsInScope, [cardsInScope, agents, cardQuery]);
+  const cardContexts = useMemo(() => cardSelectionContexts(cards, { showProject: true }), [cards]);
+  useEffect(() => setCardQuery(''), [draft.id, project]);
+  useEffect(() => {
+    if (!returnFromOutsideCard.current) return;
+    returnFromOutsideCard.current = false;
+    if (document.activeElement !== document.body) return;
+    const disclosure = cardAssignmentsDisclosure.current;
+    (disclosure?.querySelector('[data-outside-project]') ?? cardSearch.current ?? disclosure?.querySelector('summary'))?.focus();
+  }, [selectedOutsideProject.length]);
   const draftDirty = Boolean(modelDraftStatus) || agentManagementDraftDirty(draft, agents);
   const position = organizationCatalog?.positions?.find((item) => item.id === draft.positionId);
   const manager = agents.find((item) => item.id === draft.managerId);
@@ -755,7 +782,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
     if (index === null) return;
     grantFocusIndex.current = null;
     const disclosure = permissionsDisclosure.current;
-    const target = disclosure?.querySelectorAll('[data-agent-grant-path]')[index]
+    const target = disclosure?.querySelectorAll('.agent-profile-grant')[index]?.querySelector('[data-agent-grant-path]:enabled, [data-agent-grant-remove]:enabled')
       ?? disclosure?.querySelector('[data-agent-grant-add]:enabled') ?? disclosure?.querySelector('summary');
     target?.focus();
   }, [grants.length]);
@@ -812,7 +839,15 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
             const disclosure = permissionsDisclosure.current;
             disclosure.open = true;
             const row = disclosure.querySelectorAll('.agent-profile-grant')[incompleteGrant];
-            row?.querySelector(grantIssues[incompleteGrant].field === 'path' ? '[data-agent-grant-path]' : 'input[type="checkbox"]')?.focus();
+            const field = grantIssues[incompleteGrant].field;
+            const control = row?.querySelector(field === 'remove' ? '[data-agent-grant-remove]' : field === 'path' ? '[data-agent-grant-path]' : 'input[type="checkbox"]');
+            (control?.disabled ? row?.querySelector('[data-agent-grant-remove]') : control)?.focus();
+            return;
+          }
+          if (selectedOutsideProject.length) {
+            const disclosure = cardAssignmentsDisclosure.current;
+            disclosure.open = true;
+            disclosure.querySelector('[data-outside-project]')?.focus();
             return;
           }
           moveToSaveCheck.current = document.activeElement === saveControl.current;
@@ -858,7 +893,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       <summary>权限设置 <small>· {permissionSummary}</small></summary>
       <fieldset>
         <legend>档案目录权限声明</legend>
-        <p>填写相对于协作档案根目录的路径。保存只记录声明，实际读取需由宿主核对对应任务的授权。新建、修改和删除仍待启用或审批。</p>
+        <p>填写相对于协作档案根目录的路径。读取需核对对应任务的授权。新建、修改和删除只保存为声明，仍待启用或审批。</p>
         <p role="status">{archiveLocationMessage || '已连接协作档案。'}</p>
         {(onRetryArchiveLocation || onOpenArchiveSettings) && <div className="agent-management-actions">
           {onRetryArchiveLocation && <button className="button" type="button" aria-disabled={busy || archiveReading || undefined}
@@ -873,15 +908,18 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
           const issue = grantIssues[index];
           const hint = `${grantHintId}-${index}`;
           const invalidPath = issue?.field === 'path';
+          const previousBinding = hasPreviousBinding(grant);
           return <div className="agent-profile-grant" key={index}>
-            <label>档案子目录<input data-agent-grant-path="" disabled={busy} maxLength={300} value={grant.path} placeholder="例如：02-项目档案/项目名"
+            <label>档案子目录<input data-agent-grant-path="" disabled={busy || previousBinding} maxLength={300} value={grant.path} placeholder="例如：02-项目档案/项目名"
               aria-invalid={invalidPath || undefined} aria-describedby={hint}
               onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>
-            <small id={hint}>{issue?.message ?? (!grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效' : !archiveIdentityValid ? '档案目录身份未确认，读取已锁定' : grant.archiveBindingId !== archiveBindingId ? '声明绑定与当前档案不符，声明未生效' : '声明匹配当前档案绑定，读取需核对任务授权')}</small>
-            <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy}
+            <small id={hint}>{issue?.message ?? (previousBinding ? '此声明属于旧档案。可以保留或移除；当前档案请另加目录。'
+              : !grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效'
+              : !archiveIdentityValid ? '档案目录身份未确认，读取已锁定' : '声明匹配当前档案绑定，读取需核对任务授权')}</small>
+            <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy || previousBinding}
               aria-describedby={value === 'read' && issue?.field === 'operations' ? hint : undefined}
-              checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}{value !== 'read' && <small>待启用/审批</small>}</label>)}</div>
-            <button className="button" type="button" disabled={busy} aria-label={`移除目录：${grant.path || `第 ${index + 1} 项`}`} onClick={() => {
+              checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}</label>)}</div>
+            <button data-agent-grant-remove="" className="button" type="button" disabled={busy} aria-describedby={previousBinding ? hint : undefined} aria-label={`移除目录：${grant.path || `第 ${index + 1} 项`}`} onClick={() => {
               grantFocusIndex.current = Math.max(0, Math.min(index, grants.length - 2));
               onDraftChange({ ...draft, archiveGrants: grants.filter((_, itemIndex) => itemIndex !== index) });
             }}>移除目录</button>
@@ -926,14 +964,32 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
     </select></label>
       </div>
     </details>
-    <details className="agent-profile-advanced"><summary>业务卡与指令</summary>
+    <details ref={cardAssignmentsDisclosure} className="agent-profile-advanced"><summary>业务卡与指令
+      {selectedOutsideProject.length > 0 && <small> · {selectedOutsideProject.length} 张已选卡片超出项目</small>}</summary>
       <label>画布颜色<input disabled={busy} type="color" value={draft.color ?? '#6cb6b3'} onChange={(event) => onDraftChange({ ...draft, color: event.target.value })} /><small>未选颜色时沿用画布默认配色。</small></label>
-      <fieldset className="agent-profile-cards"><legend>负责的业务卡</legend><p>保存后会把所选卡片负责人设为此 Agent，替换卡片当前列出的负责人；其他 Agent 的下级关系不会变化。</p>
-        {cards.length ? cards.map((card) => <label className="agent-profile-check" key={card.id}><input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)} onChange={(event) => {
-          const next = new Set(selectedCards);
-          if (event.target.checked) next.add(card.id); else next.delete(card.id);
-          onDraftChange({ ...draft, cardIds: [...next] });
-        }} /><span>{card.title} <small>当前负责人：{agents.find((agent) => agent.id === card.responsibleAgentId)?.name ?? '无'}</small></span></label>) : <p>当前没有业务卡。</p>}
+      <fieldset className="agent-profile-cards"><legend>负责的业务卡</legend>
+        <p>保存会把已选卡片负责人设为此 Agent。{project && `当前项目「${project}」· `}已选 {selectedCards.size} 张。</p>
+        {cardsInScope.length > 1 && <div className="agent-assignment-search">
+          <label>查找业务卡片<input ref={cardSearch} type="search" value={cardQuery} disabled={busy}
+            placeholder="名称、项目、分组、负责人或卡片编号" onChange={event => setCardQuery(event.target.value)} /></label>
+          {cardQuery && <button type="button" className="text-link" disabled={busy} onClick={() => {
+            setCardQuery('');
+            cardSearch.current?.focus();
+          }}>清除搜索</button>}
+        </div>}
+        {selectedOutsideProject.length > 0 && <p role="status">请取消超出当前项目的选择，再保存成员。</p>}
+        {!matchedCards.length && <p>{cardsInScope.length ? '没有匹配的可选卡片。' : project ? '此项目暂无业务卡。' : '当前没有业务卡。'}</p>}
+        {[...selectedOutsideProject, ...matchedCards].map((card) => {
+          const outside = Boolean(project && card.projectName !== project);
+          return <label className="agent-profile-check" key={card.id}><input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)}
+            data-outside-project={outside ? '' : undefined} onChange={(event) => {
+              const next = new Set(selectedCards);
+              if (event.target.checked) next.add(card.id); else next.delete(card.id);
+              if (outside) returnFromOutsideCard.current = document.activeElement === event.target;
+              onDraftChange({ ...draft, cardIds: [...next] });
+            }} /><span>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}
+              <small>{outside ? '已选 · 超出当前项目' : `当前负责人：${agents.find((agent) => agent.id === card.responsibleAgentId)?.name ?? '无'}`}</small></span></label>;
+        })}
       </fieldset>
       <label>指令 / 说明 Markdown<textarea disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadSkill}>导出 SKILL.md</button>}
