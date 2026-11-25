@@ -457,8 +457,7 @@
 }
 .workbench .todo-page.wb-ui-surface .todo-toolbar { margin-bottom: 10px; }
 .workbench .todo-page.wb-ui-surface .workspace-task-list {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
-  max-width: 64rem;
+  grid-template-columns: minmax(0, 1fr);
 }
 .workbench .todo-page.wb-ui-surface .workspace-task-row { padding: 10px 12px; gap: 10px; align-items: flex-start; }
 .workbench .todo-page.wb-ui-surface .workspace-task-title { flex-wrap: wrap; justify-content: flex-start; gap: 4px 10px; }

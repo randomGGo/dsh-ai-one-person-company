@@ -63,10 +63,15 @@ it('opens the requested evidence from Todo and returns to its original control',
       await page.setViewportSize({ width, height: 660 });
       const groups = await results.locator('.todo-group').evaluateAll(sections => sections.map(section => {
         const { left, width, bottom, top } = section.getBoundingClientRect();
-        return { left, width, bottom, top, overflow: section.scrollWidth > section.clientWidth };
+        const rows = [...section.querySelectorAll('.workspace-task-row')];
+        const fullWidth = rows.every(row => {
+          const bounds = row.getBoundingClientRect();
+          return bounds.left === left && bounds.width === width;
+        });
+        return { left, width, bottom, top, fullWidth, overflow: section.scrollWidth > section.clientWidth };
       }));
       expect(groups.length).toBeGreaterThan(2);
-      expect(groups.every((group, index) => !group.overflow && group.left === groups[0].left
+      expect(groups.every((group, index) => !group.overflow && group.fullWidth && group.left === groups[0].left
         && group.width === groups[0].width && (index === 0 || group.top >= groups[index - 1].bottom)), `viewport ${width}`).toBe(true);
     }
     for (const [label, selector, title] of [
