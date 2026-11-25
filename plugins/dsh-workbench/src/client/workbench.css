@@ -98,6 +98,12 @@
 .workbench .workflow-step-actions .button-row > .button { align-self: end; margin-block-start: 0; }
 .workbench .workflow-step-actions .button-row > label { flex: 1 1 150px; min-width: 0; max-inline-size: 30rem; }
 .workbench .workflow-step-actions .button-row > label > select { display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; }
+.workbench .workflow-related-task { margin-block: 8px; padding: 8px; border: 1px solid #31434e; border-radius: 6px; background: #16262e; }
+.workbench .workflow-related-task-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.workbench .workflow-related-task-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; flex: 1 1 200px; }
+.workbench .workflow-related-task-summary small { color: var(--ui-muted, #b5c5d1); }
+.workbench .workflow-related-task-number { margin-block-start: 4px; }
+.workbench .workflow-related-task-number > :is(code, small) { display: block; margin: 4px 0; overflow-wrap: anywhere; }
 .workbench .workflow-review-checks { display: grid; gap: 8px; margin: 8px 0; border: 1px solid #31434e; border-radius: 8px; padding: 8px; }
 .workbench .workflow-review-check { display: grid; gap: 6px; border-bottom: 1px solid #263943; padding: 6px 0; }
 .workbench .execution-error { color: #ffb1a5; }

@@ -390,6 +390,61 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
   } finally { await browser.close(); }
 }, 12_000);
 
+it('keeps related workflow tasks readable and their numbers available in a narrow sidebar', async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const { outputFiles } = await build({
+    stdin: { contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
+      const handoff = { id: 'parent', cardId: 'fixture-card', snapshot: { card: { projectName: '合成项目' } } };
+      const reviewer = { id: 'fixture-reviewer', name: '合成复核人', status: 'enabled', projectName: null };
+      const review = { id: 'd4895819-c68d-4efa-89b3-915c772badd7', agentId: reviewer.id, cardId: handoff.cardId };
+      const collection = { id: '9de6db1a-f46d-48e6-8166-e0b6e3550738', cardId: handoff.cardId };
+      const workflow = { handoffId: handoff.id, status: 'active', steps: [{ id: 'step', title: '合成交付', acceptance: '核对样例',
+        status: 'accepted', attempt: 2, attempts: [], reviewAssignment: { handoffId: review.id, reviewerAgentId: reviewer.id, status: 'completed' },
+        collectionAssignment: { handoffId: collection.id, status: 'pending' } }] };
+      window.opened = [];
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
+      createRoot(document.getElementById('root')).render(<aside className="detail-panel wb-ui-surface" style={{ width: 320, boxSizing: 'border-box' }}>
+        <GoalWorkflowPanel adapter={{ getGoalWorkflow: async () => workflow }} handoff={handoff} agents={[reviewer]} handoffs={[review, collection]} workspaceBindingVersions={{}}
+          onViewHandoff={(item, options) => window.opened.push([item.id, options.expectedAgentId ?? null])} />
+      </aside>);
+    `, resolveDir: client, loader: 'jsx' }, bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(3500);
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<!doctype html><main class="workbench"><div id="root"></div></main>');
+    for (const file of ['workbench.css', 'interface.css']) await page.addStyleTag({ content: readFileSync(path.join(client, file), 'utf8') });
+    await page.addScriptTag({ content: outputFiles[0].text });
+    const reviewRow = page.locator('.workflow-related-task').filter({ hasText: '独立复核任务' });
+    const collectionRow = page.locator('.workflow-related-task').filter({ hasText: 'CEO 结果收集任务' });
+    const reviewNumber = 'd4895819-c68d-4efa-89b3-915c772badd7';
+    const collectionNumber = '9de6db1a-f46d-48e6-8166-e0b6e3550738';
+    await reviewRow.getByText('复核人 · 合成复核人', { exact: true }).waitFor();
+    await reviewRow.getByText('已完成', { exact: true }).waitFor();
+    await collectionRow.getByText('待手动执行', { exact: true }).waitFor();
+    expect(await reviewRow.getByText(reviewNumber, { exact: true }).isVisible()).toBe(false);
+    expect(await collectionRow.getByText(collectionNumber, { exact: true }).isVisible()).toBe(false);
+    await reviewRow.getByRole('button', { name: '查看复核任务' }).press('Enter');
+    await collectionRow.getByRole('button', { name: '查看收集任务' }).press('Enter');
+    expect(await page.evaluate(() => window.opened)).toEqual([[reviewNumber, 'fixture-reviewer'], [collectionNumber, null]]);
+    await reviewRow.getByText('复核任务编号', { exact: true }).press('Enter');
+    await reviewRow.getByText(reviewNumber, { exact: true }).waitFor();
+    await reviewRow.getByRole('button', { name: '复制任务编号' }).press('Enter');
+    await reviewRow.getByText('已复制。可粘贴到待办搜索。').waitFor();
+    expect(await page.evaluate(() => window.copied)).toBe('任务编号：' + reviewNumber);
+    await collectionRow.getByText('收集任务编号', { exact: true }).press('Enter');
+    await collectionRow.getByText(collectionNumber, { exact: true }).waitFor();
+    expect(await page.locator('aside').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1)).toBe(true);
+  } finally { await browser.close(); }
+}, 12_000);
+
 it('wraps long review criteria inside a narrow task sidebar and keeps the report reachable by keyboard', async () => {
   const { outputFiles } = await build({
     stdin: {

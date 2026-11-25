@@ -12,10 +12,30 @@ import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evide
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { openWorkflowSourceHandoff } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
+import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
   goalWorkflowPlanInput, goalWorkflowScenarioComplete, goalWorkflowStepDraft, goalWorkflowStepGoalLength, goalWorkflowStepValidation, savedGoalWorkflowMatchesDraft, updateGoalWorkflowDraftAcceptance } from './goal-workflow-plan-draft.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines,
   WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
+
+function WorkflowRelatedTask({ title, numberLabel, assignment, reviewer, children }) {
+  return <div className="workflow-related-task">
+    <div className="workflow-related-task-header">
+      <div className="workflow-related-task-summary">
+        <b>{title}</b>
+        <span className="status-pill">{executionStatusText(assignment.status)}</span>
+        {assignment.reviewerAgentId && <small>复核人 · {reviewer?.name || '资料不可用'}</small>}
+      </div>
+      {children}
+    </div>
+    <details className="workflow-related-task-number">
+      <summary>{numberLabel}</summary>
+      <code>{assignment.handoffId}</code>
+      {assignment.reviewerAgentId && !reviewer?.name && <small>复核人编号 <code>{assignment.reviewerAgentId}</code></small>}
+      <TaskNumberControl key={assignment.handoffId} id={assignment.handoffId} />
+    </details>
+  </div>;
+}
 
 function WorkflowScenarioDraft({ step, disabled, onChange, errorId }) {
   const lines = goalWorkflowAcceptanceLines(step.acceptance);
@@ -645,6 +665,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const assignment = step.reviewAssignment;
         const reviewTask = assignment && handoffs.find((item) => item.id === assignment.handoffId
           && item.agentId === assignment.reviewerAgentId && item.cardId === handoff.cardId);
+        const collection = step.collectionAssignment;
+        const collectionTask = collection && handoffs.find((item) => item.id === collection.handoffId);
         const assignmentProgress = actionActivity?.scope === scope && actionActivity.stepId === step.id
           && !actionActivity.finished ? actionActivity : null;
         const currentReview = currentWorkflowReview(step);
@@ -692,9 +714,16 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             </details>}
           </details>
           {step.assigneeId && <p>执行人 · {agents.find((agent) => agent.id === step.assigneeId)?.name ?? step.assigneeId}</p>}
-          {assignment && <p className="execution-isolation-note">独立复核任务：{assignment.handoffId} · {executionStatusText(assignment.status)} · 复核人 {agents.find((agent) => agent.id === assignment.reviewerAgentId)?.name ?? assignment.reviewerAgentId}{reviewTask ? <> <button className="button" type="button" disabled={busy} data-workflow-action-focus="review" onClick={() => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId })}>查看复核任务</button></> : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <> <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
-            onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button></>}</p>}
-          {step.collectionAssignment && <p className="execution-isolation-note">CEO 结果收集任务：{step.collectionAssignment.handoffId} · {executionStatusText(step.collectionAssignment.status)}{handoffs.find((item) => item.id === step.collectionAssignment.handoffId) && <> <button className="button" type="button" onClick={() => onViewHandoff(handoffs.find((item) => item.id === step.collectionAssignment.handoffId), { preserveSameCardDraft: true })}>查看收集任务</button></>}</p>}
+          {assignment && <WorkflowRelatedTask title="独立复核任务" numberLabel="复核任务编号" assignment={assignment}
+            reviewer={agents.find((agent) => agent.id === assignment.reviewerAgentId)}>
+            {reviewTask ? <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
+              onClick={() => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId })}>查看复核任务</button>
+              : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
+                onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button>}
+          </WorkflowRelatedTask>}
+          {collection && <WorkflowRelatedTask title="CEO 结果收集任务" numberLabel="收集任务编号" assignment={collection}>
+            {collectionTask && <button className="button" type="button" onClick={() => onViewHandoff(collectionTask, { preserveSameCardDraft: true })}>查看收集任务</button>}
+          </WorkflowRelatedTask>}
           {['planned', 'rework'].includes(step.status) && <section className="workflow-step-actions" aria-label={`手动派发 · 步骤 ${index + 1}`}>
             <div className="button-row">
               <label>手动派发执行人<select aria-label={`手动派发执行人 · 步骤 ${index + 1}`} disabled={busy || Boolean(pendingDispatch) || !eligibleAgents.length}
