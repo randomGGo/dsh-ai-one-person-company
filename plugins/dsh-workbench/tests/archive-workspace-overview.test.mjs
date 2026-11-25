@@ -167,7 +167,8 @@ describe('archive workspace overview and safe preview', () => {
       const entryFolder = entries.getByRole('button', { name: /00-入口/ });
       const recheck = page.getByRole('button', { name: '重新检查档案位置' });
       const retry = page.getByRole('button', { name: '重新读取档案' });
-      const sync = page.getByRole('button', { name: '刷新档案并匹配总览卡片' });
+      const refresh = page.getByRole('button', { name: '刷新档案', exact: true });
+      const sync = page.getByRole('button', { name: '匹配总览卡片', exact: true });
       const loading = page.locator('.archive-loading');
       const alert = page.getByRole('alert');
       const heading = page.getByRole('heading', { name: '协作档案', exact: true });
@@ -189,6 +190,7 @@ describe('archive workspace overview and safe preview', () => {
       await loading.getByText('正在读取目录…', { exact: true }).waitFor();
       await page.clock.runFor(15_000);
       await alert.getByText('读取档案目录超时。可在此处重试。').waitFor();
+      await page.getByText('档案读取失败', { exact: true }).waitFor();
       expect(await entries.getByText('此处没有可显示的条目。').count()).toBe(0);
       await retry.press('Enter');
       await entries.getByRole('button', { name: /README\.md/ }).waitFor();
@@ -248,13 +250,22 @@ describe('archive workspace overview and safe preview', () => {
       await loading.getByText('正在读取目录…', { exact: true }).waitFor();
       await page.getByRole('navigation', { name: '档案快捷视图和目录' }).getByRole('button', { name: '入口', exact: true }).press('Enter');
       await loading.waitFor({ state: 'hidden' });
-      await entries.getByRole('button', { name: /README\.md/ }).waitFor();
+      await documentEntry.waitFor();
       releaseRead([]);
       await page.clock.runFor(100);
       expect(await entries.getByRole('button', { name: /README\.md/ }).count()).toBe(1);
 
-      await page.getByRole('button', { name: '档案根目录', exact: true }).press('Enter');
+      const shortcut = page.getByRole('navigation', { name: '档案快捷视图和目录' }).getByRole('button', { name: '入口', exact: true });
+      await refresh.press('Enter');
+      await page.getByText('当前目录已刷新。', { exact: true }).waitFor();
+      await documentEntry.waitFor();
+      expect(await refresh.and(page.locator(':focus')).count()).toBe(1);
+      expect(await shortcut.getAttribute('class')).toBe('is-active');
+      expect(syncs).toBe(0);
+      await sync.press('Enter');
+      await page.getByRole('status').filter({ hasText: '总览匹配完成' }).waitFor();
       await entryFolder.waitFor();
+      expect(syncs).toBe(1);
       await move(original, moved);
       await entryFolder.click();
       await retry.click();
@@ -280,15 +291,17 @@ describe('archive workspace overview and safe preview', () => {
       await recheck.press('Enter');
       await entryFolder.waitFor();
       await page.getByText('档案已恢复读取。', { exact: true }).waitFor();
-      expect(syncs).toBe(0);
+      expect(syncs).toBe(1);
       expect(await adapter.getArchiveLocation()).toMatchObject({ bindingId: originalBinding.bindingId, identityValid: true });
       await entryFolder.click();
       await entries.getByRole('button', { name: /README\.md/ }).click();
       await page.getByLabel('Markdown 原文').filter({ hasText: '正文仅供预览测试 body-only-token' }).waitFor();
 
       await move(original, moved);
-      await sync.click();
+      await refresh.click();
       await recheck.waitFor();
+      expect(syncs).toBe(1);
+      expect(await page.getByRole('status').filter({ hasText: '总览匹配完成' }).count()).toBe(0);
       const directory = page.getByRole('textbox', { name: '档案目录', exact: true });
       const consent = page.getByRole('checkbox', { name: /确认这是同一档案移动后的新位置/ });
       const bind = page.getByRole('button', { name: '绑定此档案位置' });
@@ -308,7 +321,7 @@ describe('archive workspace overview and safe preview', () => {
       expect(relocated).toMatchObject({ root: moved, identityValid: true, linkedPathCount: 1 });
       expect(relocated.bindingId).not.toBe(originalBinding.bindingId);
       expect(await adapter.listCardArchiveLinks('card-synthetic')).toEqual(originalLinks);
-      expect(syncs).toBe(1);
+      expect(syncs).toBe(2);
     } finally { await browser.close(); }
   }, 25_000);
 

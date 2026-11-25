@@ -129,7 +129,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     if (!origin || loadingEntries) return;
     directoryRetryOrigin.current = null;
     if (document.activeElement === origin || document.activeElement === document.body) {
-      (directoryRetryControl.current ?? archiveLocationRecheck.current ?? previewHeadingRef.current ?? archiveHeadingRef.current)?.focus();
+      (directoryRetryControl.current ?? archiveLocationRecheck.current ?? (origin.isConnected ? origin : null) ?? previewHeadingRef.current ?? archiveHeadingRef.current)?.focus();
     }
   }, [loadingEntries, directoryError]);
   useEffect(() => {
@@ -171,8 +171,9 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     }
   };
 
-  const refresh = async ({ resetPathDraft = false, nextFolder = '' } = {}) => {
+  const refresh = async ({ resetPathDraft = false, nextFolder = '', nextSection = '' } = {}) => {
     const sequence = ++listSequence.current;
+    const previousBindingId = bindingRef.current;
     ++previewSequence.current;
     ++searchSequence.current;
     setSelected(null);
@@ -197,8 +198,12 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       setSelected(null);
       setPreview(null);
       setSearchRead(null);
-      setFolder(found.identityValid === false ? '' : nextFolder);
-      setActiveSection('');
+      if (found.identityValid === false || bindingId !== previousBindingId) {
+        nextFolder = '';
+        nextSection = '';
+      }
+      setFolder(nextFolder);
+      setActiveSection(nextSection);
       if (found.identityValid === false) {
         setOverview({ suggestedLocation: null, sections: [] });
         return false;
@@ -270,10 +275,21 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     }
   };
 
-  const refreshArchive = async () => {
-    if (busy) return;
-    if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再刷新并匹配总览卡片。'); return; }
+  const rereadArchive = async (event) => {
+    if (busy || loadingEntries || readNotice) return;
+    directoryRetryOrigin.current = event.currentTarget;
+    setBindingMessage('');
+    setSyncMessage('');
+    setSyncError('');
+    setSyncRefreshError('');
+    if (await refresh({ nextFolder: folder, nextSection: activeSection })) setBindingMessage('当前目录已刷新。');
+  };
+
+  const matchArchiveCards = async () => {
+    if (busy || loadingEntries) return;
+    if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再匹配总览卡片。'); return; }
     setBusy(true);
+    setBindingMessage('');
     setSyncMessage('');
     try {
       if (await refresh()) await syncCards(true);
@@ -527,6 +543,8 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const accessDenied = location?.accessDenied || directoryError?.accessDenied || unavailableSections.length > 0;
   const readNotice = directoryError?.message ?? (!loadingEntries && unavailableSections.length > 0
     ? `无法读取部分快捷视图（${unavailableSections.join('、')}）。${ARCHIVE_PERMISSION_MESSAGE}` : '');
+  const bindingStatus = accessDenied ? '已绑定 · 读取受限'
+    : archiveUnavailable ? '档案暂不可用' : loadingEntries ? '正在读取' : readNotice ? '档案读取失败' : '已绑定档案';
   const returnToTask = onReturnToTask && <button className="button" type="button" disabled={busy}
     onClick={onReturnToTask}>返回原任务</button>;
 
@@ -534,7 +552,13 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     <header className="archive-heading"><div><h2 ref={archiveHeadingRef} tabIndex={-1}>协作档案</h2><p>从本机档案查找资料、预览内容或关联业务卡片。</p></div>
       <div className="archive-heading-actions">
         {!selected && returnToTask}
-        {location?.root && <span className={`archive-binding-status${archiveUnavailable || accessDenied ? ' is-invalid' : ''}`}>{accessDenied ? '已绑定 · 读取受限' : archiveUnavailable ? '档案暂不可用' : '已绑定档案'}</span>}{location?.root && !archiveUnavailable && <button className="button button-primary" type="button" disabled={busy || accessDenied || pathDirty || (typeof adapter.syncArchiveCards === 'function' && !canSyncArchiveCards)} onClick={() => void refreshArchive()}>{typeof adapter.syncArchiveCards === 'function' ? '刷新档案并匹配总览卡片' : '刷新档案'}</button>}
+        {location?.root && <span className={`archive-binding-status${archiveUnavailable || readNotice ? ' is-invalid' : ''}`}>{bindingStatus}</span>}
+        {location?.root && !archiveUnavailable && <>
+          <button className="button button-primary" type="button" aria-disabled={busy || loadingEntries || Boolean(readNotice)} onClick={rereadArchive}>刷新档案</button>
+          {typeof adapter.syncArchiveCards === 'function' && <button className="button" type="button"
+            disabled={busy || loadingEntries || accessDenied || Boolean(readNotice) || pathDirty || !canSyncArchiveCards}
+            onClick={() => void matchArchiveCards()}>匹配总览卡片</button>}
+        </>}
       </div>
     </header>
     {bindingMessage && <p className="notice notice-success" role="status">{bindingMessage}</p>}
@@ -549,7 +573,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
           directoryRetryOrigin.current = event.currentTarget;
           if (directoryError?.sourceRequest) {
             void openSource({ ...directoryError.sourceRequest, key: openRequestKeyRef.current }, directoryError.sourceBindingId);
-          } else void refresh({ nextFolder: directoryError?.folder ?? folder });
+          } else void refresh({ nextFolder: directoryError?.folder ?? folder, nextSection: activeSection });
         }}>{directoryError?.sourceRequest ? '重新打开原文' : '重新读取档案'}</button>
     </div>}
     {archiveUnavailable && !directoryError && <div className="notice notice-error">
