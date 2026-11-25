@@ -1,9 +1,10 @@
 import { PresetSkillReferences, StaffingProposalPanel } from './StaffingProposalPanel.jsx';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { AGENT_DESKTOP_LAYOUT_CSS } from './agent-desktop-layout.mjs';
 
 import { AGENT_TEMPLATES, agentCreationDraft, agentManagementDraftDirty, applyAgentProfileVersionToDraft, eligibleAgentManagers } from './agent-management.mjs';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
+import { normalizeAgentProfile } from '../shared/agent-profile.mjs';
 import { teamProposalForTemplate } from '../shared/team-workflows.mjs';
 import { OrganizationSuggestionsPanel } from './OrganizationSuggestionsPanel.jsx';
 import { agentDraftPreviewFromPresetFile, agentPresetProfileFromFile, presetFileFromAgentDraft } from './agent-preset-file.mjs';
@@ -22,7 +23,7 @@ const DEFAULT_PROJECT_MANAGER_AGENT_ID = 'dsh-workbench-default-org-v1-project-m
 const DEFAULT_HR_AGENT_ID = 'dsh-workbench-preview-hr-v1';
 const DEFAULT_TASK_WORKFLOW_AGENT_ID = 'dsh-workbench-preview-task-workflow-v1';
 
-function roleProfile(agent, cards, archiveLocation, archiveIdentityValid) {
+function roleProfile(agent, cards, archiveLocation, archiveIdentityValid, archiveLocationMessage) {
   const ownedCards = cards.filter((card) => card.responsibleAgentId === agent.id).length;
   if (agent.id === DEFAULT_CEO_AGENT_ID) return {
     title: '公司统筹',
@@ -32,7 +33,7 @@ function roleProfile(agent, cards, archiveLocation, archiveIdentityValid) {
   if (agent.id === DEFAULT_ARCHIVE_AGENT_ID) return {
     title: '协作档案管理',
     summary: '维护协作档案，核对资料来源与版本，并将需要确认的变更交回待办。',
-    scope: `档案位置：${archiveLocation?.root || '尚未绑定'}。Agent 的目录声明：${(agent.archiveGrants ?? []).length} 条；目录身份${archiveIdentityValid ? '有效' : '尚未确认'}。实际读取仍受任务授权校验。`,
+    scope: `${archiveLocation?.root ? `档案位置：${archiveLocation.root}。` : archiveLocationMessage}Agent 的目录声明：${(agent.archiveGrants ?? []).length} 条；目录身份${archiveIdentityValid ? '有效' : '尚未确认'}。实际读取仍受任务授权校验。`,
     archive: true,
   };
   if (agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID) return {
@@ -94,7 +95,7 @@ function AgentCanvasReturn({ context, busy }) {
   </div>;
 }
 
-export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
+export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [rosterQuery, setRosterQuery] = useState('');
@@ -175,6 +176,12 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const [publicSkillBusy, setPublicSkillBusy] = useState(false);
   const hasArchiveBinding = Boolean(archiveLocation?.root && archiveBindingId);
   const archiveIdentityValid = hasArchiveBinding && archiveLocation.identityValid === true;
+  const archiveLocationMessage = {
+    loading: '正在检查档案位置…',
+    failed: '档案位置读取失败。可在此处重试。',
+    timeout: '档案位置读取超时。可在此处重试。',
+    unavailable: '当前宿主无法检查档案位置。',
+  }[archiveReadStatus] ?? (archiveIdentityValid ? '' : archiveBindingId ? '暂无法确认档案目录可用。' : '当前未绑定协作档案。');
   const savedAgent = draft?.id ? agents.find((agent) => agent.id === draft.id) : null;
   const canEditCatalog = organizationCatalog && typeof onSavePosition === 'function' && typeof onSaveSkill === 'function';
   const catalogSkills = organizationCatalog?.skills ?? [];
@@ -338,8 +345,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
         导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
       </small>}
-      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
-      {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} archiveLocation={archiveLocation} archiveIdentityValid={archiveIdentityValid} onOpenArchiveSettings={onOpenArchiveSettings} />}
+      <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
+      {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} archiveLocation={archiveLocation} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} onOpenArchiveSettings={onOpenArchiveSettings} />}
       {draft.id && renderExistingAgentSettings?.(draft)}
     </section>}
     {!draft && previewHierarchy && creationOpen && <div id="agent-desktop-create" className="agent-creation-options agent-desktop-create" aria-label="选择 Agent 创建方式" onClickCapture={(event) => {
@@ -475,7 +482,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       : <p className="empty">还没有成员。可先用「新增 Agent」设置负责第一项工作的成员。</p>}
     <section className="agent-desk-tools" aria-label="团队与权限工具">
       <h4>团队与权限工具</h4>
-    <details className="agent-management-info"><summary>档案与权限状态</summary><p aria-label="工作台档案绑定状态">档案目录：{hasArchiveBinding ? <code>{archiveLocation.root}</code> : '未绑定'} · {!hasArchiveBinding ? '无可用绑定' : archiveIdentityValid ? '身份有效' : '身份无效，读取已锁定'}</p><p aria-label="Agent 执行权限状态">下方目录是此 Agent 的读取声明；声明匹配有效绑定也不等于已授权，运行时仍由宿主按当前任务校验。新建、修改、删除声明待启用或审批，保存配置本身不会授予 Agent 权限。直属上级只表示组织关系；保存所选业务卡后，此 Agent 会成为这些卡片的负责人。</p></details>
+    <details className="agent-management-info"><summary>档案与权限状态</summary><p aria-label="工作台档案绑定状态">{hasArchiveBinding ? <>档案目录：<code>{archiveLocation.root}</code> · {archiveIdentityValid ? '身份有效' : '身份无效，读取已锁定'}</> : archiveLocationMessage}</p><p aria-label="Agent 执行权限状态">下方目录是此 Agent 的读取声明；声明匹配有效绑定也不等于已授权，运行时仍由宿主按当前任务校验。新建、修改、删除声明待启用或审批，保存配置本身不会授予 Agent 权限。直属上级只表示组织关系；保存所选业务卡后，此 Agent 会成为这些卡片的负责人。</p></details>
     {previewHierarchy && organizationCatalog && <OrganizationSuggestionsPanel agents={suggestionAgents} cards={cards} organizationCatalog={organizationCatalog} busy={busy}
       onEditAgentDraft={onOrganizationSuggestionEdit} onCreateAgentDraft={onOrganizationSuggestionCreate} onPrepareTemporaryTask={onOrganizationSuggestionTemporaryTask} />}
     {previewHierarchy && <details className="agent-management-info" ref={teamProposalRef}
@@ -611,8 +618,8 @@ function TeamProposalBuilder({ agents, proposalAgents, busy, projectNames, templ
   </section>;
 }
 
-function AgentRoleSettings({ agent, cards, archiveLocation, archiveIdentityValid, onOpenArchiveSettings }) {
-  const profile = roleProfile(agent, cards, archiveLocation, archiveIdentityValid);
+function AgentRoleSettings({ agent, cards, archiveLocation, archiveIdentityValid, archiveLocationMessage, onOpenArchiveSettings }) {
+  const profile = roleProfile(agent, cards, archiveLocation, archiveIdentityValid, archiveLocationMessage);
   return <section className="agent-role-settings" aria-label={`${agent.name} 的岗位信息`}>
     <div><small>岗位说明</small><h4>{profile.title}</h4><p>{profile.summary}</p></div>
     <p><b>工作范围</b>{profile.scope}</p>
@@ -629,7 +636,20 @@ const EDITABLE_FIELD_LABELS = {
   deliverables: '交付内容', color: '画布颜色', cardIds: '负责的业务卡', archiveGrants: '档案目录权限', instructions: 'Agent 指令',
 };
 
-function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
+function archiveGrantDraftIssue(grant, agentName) {
+  if (!grant.path.trim()) return { field: 'path', message: '请填写档案子目录。' };
+  if (agentName.trim()) {
+    try {
+      normalizeAgentProfile({ name: agentName, archiveGrants: [grant] });
+    } catch (error) {
+      if (error.message !== 'invalid-agent-archive-path') throw error;
+      return { field: 'path', message: '请填写有效的相对目录，例如「02-项目档案/项目名」。' };
+    }
+  }
+  return grant.operations?.length ? null : { field: 'operations', message: '请至少选择一项操作，或移除此目录。' };
+}
+
+function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
   const busy = workbenchBusy || Boolean(editSaveStatus);
   const saveNeedsCheck = Boolean(editSaveStatus && editSaveStatus !== 'saving');
   const editConflict = editSaveStatus?.includes('conflict');
@@ -656,6 +676,9 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
   const selectedSkills = draft.skillIds ?? [];
   const savedSkills = agents.find((agent) => agent.id === draft.id)?.skillIds ?? [];
   const grants = draft.archiveGrants ?? [];
+  const grantHintId = useId();
+  const grantIssues = grants.map((grant) => archiveGrantDraftIssue(grant, draft.name));
+  const incompleteGrant = grantIssues.findIndex(Boolean);
   const draftDirty = agentManagementDraftDirty(draft, agents);
   const position = organizationCatalog?.positions?.find((item) => item.id === draft.positionId);
   const manager = agents.find((item) => item.id === draft.managerId);
@@ -752,6 +775,13 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
         disabled={!workbenchBusy && saveBlocked} aria-disabled={workbenchBusy || undefined}
         onClick={() => {
           if (saveBlocked) return;
+          if (incompleteGrant !== -1) {
+            const disclosure = permissionsDisclosure.current;
+            disclosure.open = true;
+            const row = disclosure.querySelectorAll('.agent-profile-grant')[incompleteGrant];
+            row?.querySelector(grantIssues[incompleteGrant].field === 'path' ? '[data-agent-grant-path]' : 'input[type="checkbox"]')?.focus();
+            return;
+          }
           moveToSaveCheck.current = document.activeElement === saveControl.current;
           onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' });
         }}>保存</button>
@@ -786,27 +816,38 @@ function AgentFields({ draft, agents, cards, organizationCatalog, busy: workbenc
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
     <details ref={permissionsDisclosure} className="agent-profile-advanced agent-permission-disclosure">
-      <summary>权限设置 <small>· {grants.length ? `${grants.length} 条目录声明` : '未配置档案目录'}</small></summary>
+      <summary>权限设置 <small>· {grants.length ? `${grants.length} 条目录声明` : '未配置档案目录'}{incompleteGrant !== -1 && ' · 有未完成项'}</small></summary>
       <fieldset>
         <legend>档案目录权限声明</legend>
         <p>填写相对于协作档案根目录的路径。保存只记录声明，实际读取需由宿主核对对应任务的授权。新建、修改和删除仍待启用或审批。</p>
-        {!archiveIdentityValid && <>
-          <p>{archiveBindingId ? '暂无法确认档案目录可用。' : '当前未绑定协作档案。'}</p>
-          {onOpenArchiveSettings && <div className="agent-management-actions">
+        {archiveLocationMessage && <p role="status">{archiveLocationMessage}</p>}
+        {(onRetryArchiveLocation || (!archiveIdentityValid && onOpenArchiveSettings)) && <div className="agent-management-actions">
+          {onRetryArchiveLocation && <button className="button" type="button" aria-disabled={busy || archiveReading || undefined}
+            onClick={() => { if (!busy && !archiveReading) onRetryArchiveLocation(); }}>重新检查档案位置</button>}
+          {!archiveIdentityValid && onOpenArchiveSettings && <>
             <button className="button" type="button" disabled={busy || draftDirty} onClick={onOpenArchiveSettings}>打开协作档案设置</button>
             {draftDirty && <small>请先保存或放弃当前修改，再打开档案设置。</small>}
-          </div>}
-        </>}
-        {!grants.some((grant) => grant.operations?.includes('read')) && <small>未配置可读目录。</small>}
-        {grants.map((grant, index) => <div className="agent-profile-grant" key={index}>
-          <label>档案子目录<input data-agent-grant-path="" disabled={busy} maxLength={300} value={grant.path} placeholder="例如：02-项目档案/项目名" onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>
-          <small>目录声明：{grant.path || '未填写'}；{!grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效' : !archiveIdentityValid ? '档案目录身份未确认，读取已锁定' : grant.archiveBindingId !== archiveBindingId ? '声明绑定与当前档案不符，声明未生效' : '声明匹配当前档案绑定，读取需核对任务授权'}</small>
-          <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy} checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}{value !== 'read' && <small>待启用/审批</small>}</label>)}</div>
-          <button className="button" type="button" disabled={busy} aria-label={`移除目录：${grant.path || `第 ${index + 1} 项`}`} onClick={() => {
-            grantFocusIndex.current = Math.max(0, Math.min(index, grants.length - 2));
-            onDraftChange({ ...draft, archiveGrants: grants.filter((_, itemIndex) => itemIndex !== index) });
-          }}>移除目录</button>
-        </div>)}
+          </>}
+        </div>}
+        {!grants.some((grant, index) => !grantIssues[index] && grant.operations?.includes('read')) && <small>暂无完整的读取声明。</small>}
+        {grants.map((grant, index) => {
+          const issue = grantIssues[index];
+          const hint = `${grantHintId}-${index}`;
+          const invalidPath = issue?.field === 'path';
+          return <div className="agent-profile-grant" key={index}>
+            <label>档案子目录<input data-agent-grant-path="" disabled={busy} maxLength={300} value={grant.path} placeholder="例如：02-项目档案/项目名"
+              aria-invalid={invalidPath || undefined} aria-describedby={hint}
+              onChange={(event) => updateGrant(index, { ...grant, path: event.target.value })} /></label>
+            <small id={hint}>{issue?.message ?? (!grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效' : !archiveIdentityValid ? '档案目录身份未确认，读取已锁定' : grant.archiveBindingId !== archiveBindingId ? '声明绑定与当前档案不符，声明未生效' : '声明匹配当前档案绑定，读取需核对任务授权')}</small>
+            <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy}
+              aria-describedby={value === 'read' && issue?.field === 'operations' ? hint : undefined}
+              checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}{value !== 'read' && <small>待启用/审批</small>}</label>)}</div>
+            <button className="button" type="button" disabled={busy} aria-label={`移除目录：${grant.path || `第 ${index + 1} 项`}`} onClick={() => {
+              grantFocusIndex.current = Math.max(0, Math.min(index, grants.length - 2));
+              onDraftChange({ ...draft, archiveGrants: grants.filter((_, itemIndex) => itemIndex !== index) });
+            }}>移除目录</button>
+          </div>;
+        })}
         <button data-agent-grant-add="" className="button" type="button" disabled={busy || !archiveBindingId || !archiveIdentityValid} onClick={() => {
           grantFocusIndex.current = grants.length;
           onDraftChange({ ...draft, archiveGrants: [...grants, { path: '', archiveBindingId, operations: [] }] });

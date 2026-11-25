@@ -7,6 +7,7 @@ import { AgentCreationAssistant } from './AgentCreationAssistant.jsx';
 import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
 import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
 import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
 import { canAssignCardAgent, cardsForSearch, completedTaskSummaryMatches, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
@@ -401,16 +402,31 @@ function ProjectProgressSummary({ projectName, today, progress, editing, editBlo
 }
 
 export function AgentSettingsPage({ adapter, initialTeamProposal, preview = false, companyHierarchyCapability = false, localTextExecutionCapability = false, dshAgentModelsCapability = false, agentAssistantCapability = false, archiveBindingId = null, onOpenArchiveSettings, agents, teamProposalAgents = agents, cards, organizationCatalog, busy, retirementBlocked = false, onSelectCard, agentManagementDraft, agentEditSaveStatus, agentEditConflictFields, onCheckAgentEdit, onAgentDraftChange, onStartAgentCreate, onStartAgentEdit, onCancelAgentDraft, onSaveAgentDraft, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, canvasReturn }) {
-  const [archiveLocation, setArchiveLocation] = useState(null);
-  const currentArchiveBindingId = archiveLocation ? archiveLocation.bindingId ?? null : archiveBindingId;
+  const [archiveRead, setArchiveRead] = useState(null);
+  const [archiveReadVersion, retryArchiveLocation] = useState(0);
+  const locationRead = archiveRead?.adapter === adapter ? archiveRead : null;
+  const canReadArchive = typeof adapter?.getArchiveLocation === 'function';
+  const archiveReadStatus = locationRead?.status ?? (canReadArchive ? 'loading' : 'unavailable');
+  const archiveLocation = locationRead?.location ?? null;
+  const currentArchiveBindingId = archiveReadStatus === 'ready' ? archiveLocation?.bindingId ?? null : archiveBindingId;
+  const canRetryArchive = canReadArchive && (archiveReadVersion > 0 || ['failed', 'timeout'].includes(archiveReadStatus));
   useEffect(() => {
-    let active = true;
-    if (typeof adapter?.getArchiveLocation === 'function') adapter.getArchiveLocation().then((location) => { if (active) setArchiveLocation(location); }).catch(() => { if (active) setArchiveLocation(null); });
-    return () => { active = false; };
-  }, [adapter]);
+    if (!canReadArchive) return;
+    const controller = new AbortController();
+    setArchiveRead({ adapter, status: 'loading' });
+    readWithDeadline(() => adapter.getArchiveLocation(), controller).then((location) => {
+      if (!controller.signal.aborted) setArchiveRead({ adapter, status: 'ready', location });
+    }).catch((error) => {
+      if (controller.signal.reason?.name !== 'AbortError') {
+        setArchiveRead({ adapter, status: error?.name === 'TimeoutError' ? 'timeout' : 'failed' });
+      }
+    });
+    return () => controller.abort();
+  }, [adapter, archiveReadVersion, canReadArchive]);
   return <section className="workspace-page agent-settings-page wb-ui-surface">
     <PageHeading title="Agent 设置" description="设置 AI 成员的职责、上级和所用模型。" />
     <AgentManagement canvasReturn={canvasReturn} agents={agents} teamProposalAgents={teamProposalAgents} initialTeamProposal={initialTeamProposal} cards={cards} organizationCatalog={organizationCatalog} draft={agentManagementDraft} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={preview || companyHierarchyCapability} archiveBindingId={currentArchiveBindingId} archiveLocation={archiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onSelectCard={onSelectCard} onDraftChange={onAgentDraftChange} onStartCreate={onStartAgentCreate} onStartEdit={onStartAgentEdit} onCancel={onCancelAgentDraft} onSave={onSaveAgentDraft} editSaveStatus={agentEditSaveStatus} editConflictFields={agentEditConflictFields} onCheckEdit={onCheckAgentEdit} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onPreviewAgentReactivation={onPreviewAgentReactivation} onReactivateAgent={onReactivateAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} onOrganizationSuggestionEdit={onOrganizationSuggestionEdit} onOrganizationSuggestionCreate={onOrganizationSuggestionCreate} onOrganizationSuggestionTemporaryTask={onOrganizationSuggestionTemporaryTask} onSavePosition={onSavePosition} onSaveSkill={onSaveSkill} onCatalogDraftDirtyChange={onCatalogDraftDirtyChange} agentTemplateApi={adapter} onListPublicSkillSources={adapter?.listPublicSkillSources} onPreviewPublicSkillSource={(url) => adapter?.previewPublicSkillSource?.(url)}
+      archiveReadStatus={archiveReadStatus} onRetryArchiveLocation={canRetryArchive ? () => retryArchiveLocation(version => version + 1) : undefined}
       renderCreationAssistant={agentAssistantCapability || preview && adapter?.persistentPreview === true ? ({ onStartCreate, onStartEdit }) => <AgentCreationAssistant adapter={adapter} agents={agents} cards={cards} busy={busy} onUseDraft={onStartCreate} onStartEdit={(agent) => onStartEdit(agent)} /> : undefined}
       renderExistingAgentSettings={dshAgentModelsCapability || localTextExecutionCapability && (!preview || adapter?.persistentPreview === true) ? (draft) => <>
         {dshAgentModelsCapability && <AgentDshModel key={`dsh-${draft.id}`} adapter={adapter} agentId={draft.id} agentName={draft.name} busy={busy} />}

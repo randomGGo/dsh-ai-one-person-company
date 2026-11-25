@@ -11,6 +11,7 @@ const source = [
   "import { createRoot } from 'react-dom/client';",
   "import { Workbench } from './Workbench.jsx';",
   "import { createFixtureAdapter } from '../preview/fixture.mjs';",
+  "import { normalizeAgentProfile } from '../shared/agent-profile.mjs';",
   "const adapter = createFixtureAdapter();",
   "const read = adapter.getWorkspace;",
   "const save = adapter.updateAgent;",
@@ -19,8 +20,17 @@ const source = [
   "window.saveOtherWindow = (path) => { revision = 'b'.repeat(64); grants = path ? [{ ...grants[0], path }] : []; };",
   "let previous;",
   "window.editWrites = [];",
+  "let savedPermissionGrants = [];",
+  "window.permissionLocationReads = [];",
+  "adapter.getArchiveLocation = async () => window.testPermissionDraft",
+  "  ? new Promise(resolve => window.permissionLocationReads.push(resolve)) : null;",
   "adapter.getWorkspace = async () => {",
   "  if (window.agentRead === 'offline') throw new Error('fixture read unavailable');",
+  "  if (window.testPermissionDraft) {",
+  "    const result = await read();",
+  "    result.agents.find(item => item.id === 'fixture-agent-2').archiveGrants = structuredClone(savedPermissionGrants);",
+  "    return { ...result, projectPilotCapability: true, archiveWorkspaceCapability: true };",
+  "  }",
   "  if (window.testConflict) {",
   "    const result = await read();",
   "    const agent = result.agents.find(item => item.id === 'fixture-agent-2');",
@@ -37,6 +47,11 @@ const source = [
   "  return read();",
   "};",
   "adapter.updateAgent = async input => {",
+  "  if (window.testPermissionDraft) {",
+  "    window.editWrites.push(input);",
+  "    savedPermissionGrants = normalizeAgentProfile(input).archiveGrants;",
+  "    return { ...await save(input), archiveGrants: savedPermissionGrants };",
+  "  }",
   "  if (window.testConflict) {",
   "    window.editWrites.push(input);",
   "    if (input.expectedEditRevision !== revision) throw new Error('agent-edit-conflict');",
@@ -67,6 +82,7 @@ async function withAgentEditor(options, test) {
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content: styles });
     if (options.conflict) await page.evaluate(() => { window.testConflict = true; });
+    if (options.permissionDraft) await page.evaluate(() => { window.testPermissionDraft = true; });
     await page.addScriptTag({ content: bundle });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).press('Enter');
     const edit = page.getByRole('button', { name: '编辑成员：资料整理员' });
@@ -77,6 +93,62 @@ async function withAgentEditor(options, test) {
     await test({ page, form, name, submit });
   } finally { await browser.close(); }
 }
+
+it('recovers the Agent archive lookup and validates incomplete permission rows before saving', () =>
+  withAgentEditor({ permissionDraft: true, clock: true }, async ({ page, form, name, submit }) => {
+    const disclosure = form.locator('.agent-permission-disclosure > summary');
+    await disclosure.press('Enter');
+    const permissions = form.getByRole('group', { name: '档案目录权限声明' });
+    const addDirectory = permissions.getByRole('button', { name: '添加档案目录' });
+    await permissions.getByRole('status').filter({ hasText: '正在检查档案位置' }).waitFor();
+    expect(await addDirectory.isDisabled()).toBe(true);
+    await name.fill('资料整理员 合成权限草稿');
+    await page.waitForFunction(() => window.permissionLocationReads.length === 1);
+    await page.clock.fastForward(15_100);
+    await permissions.getByText('档案位置读取超时。可在此处重试。', { exact: true }).waitFor();
+    const retry = permissions.getByRole('button', { name: '重新检查档案位置' });
+    await retry.press('Enter');
+    await page.waitForFunction(() => window.permissionLocationReads.length === 2);
+    await page.evaluate(() => window.permissionLocationReads[0](null));
+    await permissions.getByRole('status').filter({ hasText: '正在检查档案位置' }).waitFor();
+    expect(await retry.getAttribute('aria-disabled')).toBe('true');
+    await page.evaluate(() => window.permissionLocationReads[1]({
+      root: 'fixture-archive', bindingId: 'fixture-binding', identityValid: true,
+    }));
+    await expect.poll(() => addDirectory.isEnabled()).toBe(true);
+    await retry.and(page.locator(':focus')).waitFor();
+    expect(await name.inputValue()).toBe('资料整理员 合成权限草稿');
+    await addDirectory.press('Enter');
+    const path = permissions.getByRole('textbox', { name: '档案子目录' });
+    const read = permissions.getByRole('checkbox', { name: '读取', exact: true });
+
+    await disclosure.press('Enter');
+    await submit.press('Enter');
+    await path.and(page.locator(':focus')).waitFor();
+    await permissions.getByText('请填写档案子目录。', { exact: true }).waitFor();
+    expect(await path.getAttribute('aria-invalid')).toBe('true');
+    expect(await page.evaluate(() => window.editWrites.length)).toBe(0);
+
+    await path.fill('合成目录');
+    await submit.press('Enter');
+    await read.and(page.locator(':focus')).waitFor();
+    await permissions.getByText('请至少选择一项操作，或移除此目录。', { exact: true }).waitFor();
+    expect(await read.evaluate(el => document.getElementById(el.getAttribute('aria-describedby')).textContent)).toContain('至少选择一项操作');
+    await read.press('Space');
+    await path.fill('F:\\合成目录');
+    await submit.press('Enter');
+    await path.and(page.locator(':focus')).waitFor();
+    await permissions.getByText('请填写有效的相对目录，例如「02-项目档案/项目名」。', { exact: true }).waitFor();
+    expect(await permissions.getByText('暂无完整的读取声明。', { exact: true }).isVisible()).toBe(true);
+    expect(await page.evaluate(() => window.editWrites.length)).toBe(0);
+
+    await path.fill('02-项目档案/合成项目');
+    await submit.press('Enter');
+    await form.waitFor({ state: 'hidden' });
+    expect(await page.evaluate(() => window.editWrites.map(edit => edit.archiveGrants))).toEqual([
+      [{ path: '02-项目档案/合成项目', archiveBindingId: 'fixture-binding', operations: ['read'] }],
+    ]);
+  }), 11_000);
 
 it('keeps an Agent draft until the current configuration confirms a delayed edit', () => withAgentEditor({ clock: true }, async ({ page, form, name, submit }) => {
     await name.fill('资料整理员 合成更新');
