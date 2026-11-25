@@ -119,7 +119,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
 }
 
 export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
-  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, renderRelatedSections }) {
+  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
   const [retryRevision, setRetryRevision] = useState(0);
@@ -165,6 +165,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const [archiveRecovery, setArchiveRecovery] = useState(null);
   const [error, setError] = useState('');
   const [deliveryFocusMessage, setDeliveryFocusMessage] = useState('');
+  const [stepFocusMessage, setStepFocusMessage] = useState('');
   const assignedControlOperation = useRef(null);
   const actionOperation = useRef(null);
   const assignedControlReadbackVersion = useRef(0);
@@ -321,6 +322,21 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     }
     onDeliveryFocused(handoff.id, deliveryFocus);
   }, [busy, deliveryFocus, deliveryFocusRevision, loading, workflow, handoff.id, error, readError, onDeliveryFocused, onDeliveryRead]);
+  useEffect(() => {
+    if (!stepFocus || loading || readError) return;
+    const frame = requestAnimationFrame(() => {
+      const region = workflowRegion.current;
+      if (region && region.ownerDocument.activeElement === region) {
+        const step = Array.from(region.querySelectorAll('[data-workflow-step]'))
+          .find(element => element.dataset.workflowStep === stepFocus.stepId);
+        const heading = step?.querySelector('header > h5');
+        setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看父工作流的现有步骤。');
+        if (heading) onFocusDeliveryReceipt?.(heading);
+      }
+      onStepFocused?.(stepFocus);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [stepFocus, loading, readError, onFocusDeliveryReceipt, onStepFocused]);
   const changeDraft = (id, field, value) => setDrafts((old) => ({ ...old, [id]: { ...(old[id] ?? {}), [field]: value } }));
   const act = async (input, focusControl) => {
     const archiving = input.action === 'archive' || input.action === 'read-archive';
@@ -535,6 +551,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
     }}>
     <h4>目标工作流</h4>
+    {stepFocusMessage && <p role="status">{stepFocusMessage}</p>}
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
     {planStatus?.phase === 'complete' && <p role="status">{planStatus.message}</p>}
     {workflow && planDraft && <details className="workflow-suggestion">
@@ -637,7 +654,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       <p>{workflow.taskRelation?.stepTitle ? `工作流子任务 · ${workflow.taskRelation.stepTitle}` : '工作流子任务 · 所属步骤待核对'}</p>
       {parentTaskId && typeof onViewHandoff === 'function' && <button className="button" type="button" disabled={busy}
         onClick={event => onViewHandoff({ id: parentTaskId, cardId: handoff.cardId }, {
-          expectedCardId: handoff.cardId, preserveSameCardDraft: true, openTaskSection: 'workflow', trigger: event.currentTarget,
+          expectedCardId: handoff.cardId, preserveSameCardDraft: true, openTaskSection: 'workflow',
+          workflowStepId: workflow.taskRelation.stepId, trigger: event.currentTarget,
         })}>查看父交办</button>}
     </div> : <>
       <div className="workflow-status-summary">
@@ -704,7 +722,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const reviewerAgent = eligibleReviewers.find(agent => agent.id === reviewerSelection);
         return <li key={step.id} data-workflow-step={step.id}>
           <header className="workflow-step-heading">
-            <h5><span>步骤 {index + 1} · </span><span>{step.title}</span></h5>
+            <h5 tabIndex={-1}><span>步骤 {index + 1} · </span><span>{step.title}</span></h5>
             <div>
               {step.status !== 'accepted' && <span className="status-pill">{statusText(step.status)}</span>}
               <span>{executionKindLabel(step.executionKind ?? 'local_text')}</span>

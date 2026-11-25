@@ -427,6 +427,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [handoffHistoryPage, setHandoffHistoryPage] = useState(null);
   const [focusedHistoryId, setFocusedHistoryId] = useState(null);
   const [handoffFocusRequest, setHandoffFocusRequest] = useState(null);
+  const [workflowStepFocus, setWorkflowStepFocus] = useState(null);
   const [linkedTaskTrail, setLinkedTaskTrail] = useState([]);
   const [deliveryFocusByTask, setDeliveryFocusByTask] = useState({});
   const [executionPreflights, setExecutionPreflights] = useState({});
@@ -1380,6 +1381,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const closeDetails = ({ restoreFocus = true } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再关闭详情'); return; }
     setTaskOpenFeedback(null);
+    setWorkflowStepFocus(null);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
     setLinkedTaskTrail([]);
@@ -2160,11 +2162,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     });
   };
 
-  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openTaskSection, openMemory = false, openWorkspace = false, deliveryAcceptance = null,
+  const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openTaskSection, workflowStepId, openMemory = false, openWorkspace = false, deliveryAcceptance = null,
     returnOrigin = captureDetailOrigin(), returningFromLink = null } = {},
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
     if (handoff.id !== selectedHandoffId && hasUnsavedDraft && !(preserveSameCardDraft && card?.id === selectedId)) { setError('当前有未保存草稿；保存或放弃后再查看其他交办'); return; }
+    setWorkflowStepFocus(workflowStepId ? { handoffId: handoff.id, stepId: workflowStepId } : null);
     const fromTodoList = activeTab === 'todo' && returnOrigin?.element.closest('.todo-page');
     if (fromTodoList || !selectedCard && !archivedHandoff) detailOrigin.current = returnOrigin;
     if (handoff.cardId === null && handoff.snapshot?.purpose === 'query') {
@@ -2375,6 +2378,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const entry = old[handoffId];
     return entry?.target === target ? { ...old, [handoffId]: { ...entry, target: null } } : old;
   }), []);
+  const finishWorkflowStepFocus = useCallback(target => setWorkflowStepFocus(old => old === target ? null : old), []);
   const viewDouyinHandoff = (handoff) => {
     if (!viewHandoff(handoff, { preserveSameCardDraft: true, openDouyinEvidence: true })) return false;
     setWorkspace(old => old.handoffs.some(item => item.id === handoff.id) ? old
@@ -4273,6 +4277,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}
                 onFocusPlanInput={hasFirstActions && canSetDeliveryPlan ? focusPlanControl : undefined}
                 onFocusDeliveryReceipt={focusTaskRegionControl}
+                stepFocus={activeTab === 'todo' && selectedHandoffId === item.id && workflowStepFocus?.handoffId === item.id ? workflowStepFocus : null}
+                onStepFocused={finishWorkflowStepFocus}
                 onRefreshWorkspace={refreshGoalWorkflowWorkspace} onDeliveryRead={syncWorkflowTodo} refreshToken={goalWorkflowRefreshNonce}
                 deliveryFocus={selectedHandoffId === item.id ? deliveryFocusByTask[item.id]?.target : null}
                 deliveryFocusRevision={deliveryFocusByTask[item.id]?.revision ?? 0} onDeliveryFocused={finishDeliveryFocus}

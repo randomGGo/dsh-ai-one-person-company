@@ -471,7 +471,7 @@ it('returns from workflow child tasks to the actual opener even when it was not 
         step('rework', '复核返工', {}),
       ] };
       const childWorkflow = { handoffId: child.id, status: 'child', parentHandoffId: parent.id,
-        taskRelation: { role: 'executor', stepTitle: '已派发', attempt: 1 }, steps: [] };
+        taskRelation: { role: 'executor', stepId: 'dispatch', stepTitle: '已派发', attempt: 1 }, steps: [] };
       const decision = { decisionId: 'synthetic-source-decision', rootHandoffId: parent.id, handoffId: child.id,
         question: '核对合成子任务结果', waitState: 'result-unknown', status: 'pending_user', answerReady: false, version: 1 };
       window.fileInspectionReads = 0;
@@ -565,7 +565,12 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     const parentShortcut = childWorkflowPanel.getByRole('button', { name: '查看父交办', exact: true });
     await parentShortcut.press('Enter');
     await page.getByRole('heading', { name: '合成父交付', exact: true }).waitFor();
-    await page.locator('#task-diagnostic-workflow-parent').and(page.locator(':focus')).waitFor();
+    const originatingStep = page.getByRole('heading', { name: '步骤 1 · 已派发', exact: true });
+    await originatingStep.and(page.locator(':focus')).waitFor();
+    expect(await originatingStep.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    })).toBe(true);
     await page.getByRole('button', { name: '返回上一个任务：合成执行子任务', exact: true }).press('Enter');
     await parentShortcut.and(page.locator(':focus')).waitFor();
     expect(await page.evaluate(() => window.fileInspectionReads)).toBe(0);
