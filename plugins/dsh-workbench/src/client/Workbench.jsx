@@ -3616,6 +3616,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     revealTaskControl(summary ?? heading ?? region, detailRef.current, 'start');
     return true;
   };
+  const focusTaskShortcut = (section, control) => {
+    if (focusTaskSection(section)) taskSectionOrigins.current[section] = control;
+  };
   const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
     <p>{activeRecordSave
       ? '放弃草稿会结束核对。先前提交仍可能已保存，可返回卡片列表查看。'
@@ -4083,7 +4086,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {!selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskNext
               && !(checkAuthorization && selectedTaskNext === '查看启动条件和授权') && <p>{selectedTaskNext}</p>}
             {selectedTaskPaused && <p>{cancelPausedTask ? '当前可查看暂停记录，或取消未启动任务。' : '当前只能查看暂停记录。'}</p>}
-            {selectedTaskPaused && <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看暂停记录</button>}
+            {selectedTaskPaused && <button className="button" type="button" onClick={(event) => focusTaskShortcut('recovery', event.currentTarget)}>查看暂停记录</button>}
             {cancelPausedTask && queueCancelControls(selectedTask)}
             {(selectedTaskInterrupted || selectedSessionReadback) && (confirmOriginalSession
               ? <>
@@ -4094,9 +4097,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </>
               : <>
                 <p>{originalSessionKnown ? '当前环境无法核对原会话。' : '原会话或请求记录不完整，无法核对结果。'}</p>
-                <button className="button" type="button" onClick={() => focusTaskSection('recovery')}>查看恢复记录</button>
+                <button className="button" type="button" onClick={(event) => focusTaskShortcut('recovery', event.currentTarget)}>查看恢复记录</button>
               </>)}
-            {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={() => focusTaskSection('failure')}>查看故障记录</button>}
+            {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={(event) => focusTaskShortcut('failure', event.currentTarget)}>查看故障记录</button>}
             {checkAuthorization && <button className="button" type="button" onClick={() => focusTaskSection('authorization')}>{selectedQuestion ? '查看问答授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
             {checkSession && <button className="button" type="button" onClick={() => focusTaskSection('session')}>核对会话与权限</button>}
             {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={() => focusTaskSection('deliverables')}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
@@ -4111,9 +4114,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </section>}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"
-            onClick={(event) => {
-              if (focusTaskSection('evidence')) taskSectionOrigins.current.evidence = event.currentTarget;
-            }}>查看任务证据</button>}
+            onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>查看任务证据</button>}
           {otherHistoryCount > 0 && <button className="button" type="button" onClick={(event) => {
             taskSectionOrigins.current.history = event.currentTarget;
             revealTaskControl(taskHistoryHeadingRef.current, detailRef.current, 'start');
@@ -4354,7 +4355,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
                 <p><b>下一步：</b>{taskNext}</p>
               </div>}
-              <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment} />
+              <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment}
+                onReturnToOverview={hasFirstActions ? () => returnFromTaskSection('failure') : undefined} />
               {!hasFirstActions && <p><b>{!isTask ? '回答人' : item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>}
               {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
               {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{!workflowProgress && isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
@@ -4372,6 +4374,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   onInspectArtifacts={workspace.taskWorkspaceBindingCapability === true && typeof adapter.inspectTaskDeliverables === 'function'
                     ? (...args) => adapter.inspectTaskDeliverables(...args) : undefined} />
                 <TaskRecoveryPanel key={`recovery-${item.id}-${workspaceBindingVersions[item.id] ?? 0}`} adapter={adapter} handoff={item}
+                  onReturnToOverview={hasFirstActions && (executionPhase === 'queued_paused' || executionPhase === 'interrupted')
+                    ? () => returnFromTaskSection('recovery') : undefined}
                   continuationAvailable={!osActionProposalFor(item) && workspace.taskContinuationCapability === true && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
                     && typeof adapter.inspectTaskContinuation === 'function'}
                   checkpointEnabled={isTask && workspace.contextGovernanceCapability === true}

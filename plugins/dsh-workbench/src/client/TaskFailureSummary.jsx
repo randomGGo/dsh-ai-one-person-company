@@ -32,12 +32,15 @@ function FailureEventContext({ execution }) {
   </section>;
 }
 
-export function TaskFailureSummary({ handoff, showGuidance = true, supportEnvironment, archived = false }) {
+export function TaskFailureSummary({ handoff, showGuidance = true, supportEnvironment, archived = false, onReturnToOverview }) {
   const summary = summarizeTaskFailure(handoff?.execution);
   if (!summary) return null;
   const failure = failedExecutionDetails(handoff);
   return <section id={`task-diagnostic-failure-${handoff.id}`} tabIndex={-1} className="execution-error" aria-label="执行问题摘要">
-    <h4>{showGuidance ? (summary.status === 'failed' ? '执行失败' : '执行中断') : '故障记录'}</h4>
+    <div className={onReturnToOverview ? 'task-evidence-heading' : undefined}>
+      <h4>{showGuidance ? (summary.status === 'failed' ? '执行失败' : '执行中断') : '故障记录'}</h4>
+      {onReturnToOverview && <button className="button" type="button" aria-label="从故障记录回到任务概况" onClick={onReturnToOverview}>回到任务概况</button>}
+    </div>
     <p><b>{summary.status === 'failed' ? '失败环节：' : '中断环节：'}</b>{summary.step ?? '记录未明确指出'}</p>
     {showGuidance && <>
       <p><b>最后确认： </b>{summary.lastConfirmed ?? '没有可确认的步骤记录'}</p>

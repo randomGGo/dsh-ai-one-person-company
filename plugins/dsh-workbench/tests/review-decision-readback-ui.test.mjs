@@ -96,6 +96,25 @@ it('opens the requested evidence from Todo and returns to its original control',
       await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       await opener.and(page.locator(':focus')).waitFor();
     }
+    const progress = page.getByRole('region', { name: '当前任务进展', exact: true });
+    for (const [goal, shortcutLabel, returnLabel] of [
+      ['检查播放量变化', '查看故障记录', '从故障记录回到任务概况'],
+      ['继续已批准的队列任务', '查看暂停记录', '从恢复记录回到任务概况'],
+    ]) {
+      const row = results.getByRole('article').filter({ has: page.getByText(goal, { exact: true }) });
+      await row.getByRole('button', { name: new RegExp('：' + goal) }).press('Enter');
+      const shortcut = progress.getByRole('button', { name: shortcutLabel, exact: true });
+      await shortcut.press('Enter');
+      await page.getByRole('button', { name: returnLabel, exact: true }).press('Enter');
+      await shortcut.and(page.locator(':focus')).waitFor();
+      expect(await shortcut.evaluate(control => {
+        const panel = control.closest('aside');
+        const banner = panel.querySelector(':scope > .todo-sticky-detail-head');
+        const box = control.getBoundingClientRect();
+        return box.top >= banner.getBoundingClientRect().bottom && box.bottom <= panel.getBoundingClientRect().bottom;
+      })).toBe(true);
+      await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    }
     expect(await page.evaluate(() => window.attemptedWrites)).toEqual([]);
   } finally { await browser.close(); }
 }, 25_000);

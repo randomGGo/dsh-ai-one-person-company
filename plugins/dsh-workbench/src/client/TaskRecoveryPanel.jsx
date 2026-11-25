@@ -18,7 +18,7 @@ const systemEvidence = {
 };
 
 export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = false,
-  checkpointEnabled = true, workspaceBindingEnabled = true, reviewRequests = [] }) {
+  checkpointEnabled = true, workspaceBindingEnabled = true, reviewRequests = [], onReturnToOverview }) {
   const [opened, setOpened] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [read, setRead] = useState(null);
@@ -68,6 +68,7 @@ export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = fa
   }}>
     <summary>分层恢复范围</summary>
     {opened && <>
+      {onReturnToOverview && <button className="button" type="button" aria-label="从恢复记录回到任务概况" onClick={onReturnToOverview}>回到任务概况</button>}
       <p>任务状态、DSH 会话连接和代码文件版本是三类不同证据；本区只读展示现有凭证，不执行恢复。</p>
       {loading && <p role="status">正在读取恢复凭证…</p>}
       {readFailures.length > 0 && <p role="status">部分凭证读取{readTimedOut ? '超时' : '失败'}。相关恢复范围尚未核实，可刷新重试。</p>}
