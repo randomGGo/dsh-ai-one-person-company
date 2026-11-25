@@ -1305,12 +1305,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setError(''); setMessage('');
   };
 
-  const selectCard = (card) => {
+  const selectCard = (card, { keepCardHistory = false } = {}) => {
     if (busyRef.current) return false;
     if (card.id === selectedId) { if (!activeHandoffSave) setComposerCardId(card.id); return true; }
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再切换卡片'); return false; }
     setTaskOpenFeedback(null);
-    setCardHistoryOrigin(null);
+    if (!keepCardHistory) setCardHistoryOrigin(null);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
     setComposerCardId(card.id);
@@ -1343,15 +1343,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const canReturnToCardHistory = activeTab === 'todo' && selectedHandoffId && cardHistoryOrigin
-    && cardHistoryOrigin.cardId === selectedCard?.id;
+  const canReturnToCardHistory = activeTab === 'todo' && selectedHandoffId && cardHistoryOrigin;
+  const cardHistoryReturnCard = canReturnToCardHistory && workspace.cards.find((card) => card.id === cardHistoryOrigin.cardId);
   const closeDetails = ({ restoreFocus = true } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再关闭详情'); return; }
     setTaskOpenFeedback(null);
     setArchivedHandoff(null);
     setSelectedHandoffId(null);
     setLinkedTaskTrail([]);
-    if (restoreFocus && canReturnToCardHistory) {
+    if (restoreFocus && cardHistoryReturnCard) {
+      if (cardHistoryReturnCard.id !== selectedId && !selectCard(cardHistoryReturnCard)) return;
       setCardHistoryOrigin({ ...cardHistoryOrigin, restoring: true });
       setActiveTab('overview');
       setError(''); setMessage('');
@@ -1364,6 +1365,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const origin = detailOrigin.current;
     detailOrigin.current = null;
     if (!restoreFocus) return;
+    if (canReturnToCardHistory) {
+      chooseOverviewView('list');
+      setActiveTab('overview');
+      restoreDetailOrigin(null, () => overviewListControl.current?.focus());
+      return;
+    }
     if (returnToOverviewTaskSource()) return;
     if (origin || activeTab === 'todo') restoreDetailOrigin(origin, () => todoResultsRef.current?.focus());
     else overviewRef.current?.scrollIntoView({ block: 'start', behavior: 'auto' });
@@ -2131,10 +2138,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return true;
     }
     setArchivedHandoff(null);
-    if (card.id !== selectedId && !selectCard(card)) return;
     const sourceTask = activeTab === 'todo' && selectedHandoffId !== handoff.id && returnOrigin?.element
       && handoffRefs.current.get(selectedHandoffId)?.contains(returnOrigin.element)
       ? workspace.handoffs.find((item) => item.id === selectedHandoffId) : null;
+    if (card.id !== selectedId && !selectCard(card, { keepCardHistory: Boolean(sourceTask || returningFromLink) })) return;
     setLinkedTaskTrail((trail) => {
       if (returningFromLink) return trail.at(-1) === returningFromLink ? trail.slice(0, -1) : trail;
       if (!sourceTask) return trail.length ? [] : trail;
@@ -3839,7 +3846,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             onClick={(event) => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink, trigger: event.currentTarget })}>返回上一个任务</button>}
           {todoTaskHeading && selectedTask && <TaskNumberControl key={selectedTask.id} id={selectedTask.id} />}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">
-            {canReturnToCardHistory ? '返回卡片运行历史' : overviewTaskOrigin ? overviewTaskReturnLabel : todoTaskHeading ? '返回待办' : '关闭详情'}
+            {canReturnToCardHistory ? (cardHistoryReturnCard ? '返回卡片运行历史' : '返回卡片列表')
+              : overviewTaskOrigin ? overviewTaskReturnLabel : todoTaskHeading ? '返回待办' : '关闭详情'}
           </button>
         </div>}</div>
         {taskReadFromDetail && taskReadNotice}
@@ -4149,7 +4157,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   reviewRequests={workspace.reviewRequests ?? []} />
                 {isTask && workspace.taskWorkspaceBindingCapability === true && <TaskWorkspaceBindingPanel
                   key={`workspace-${item.id}`} adapter={adapter} handoffId={item.id} handoffs={relatedHandoffs} formatDate={formatDate}
-                  onViewHandoff={task => viewOverviewHandoff(task, { preserveSameCardDraft: true })}
+                  onViewHandoff={(task, trigger) => viewOverviewHandoff(task, { preserveSameCardDraft: true, trigger })}
                   onBindingChanged={() => setWorkspaceBindingVersions((old) => ({ ...old, [item.id]: (old[item.id] ?? 0) + 1 }))} />}
               </section>
               {(item.snapshot.agent?.position || (item.snapshot.agent?.skills ?? []).length > 0) && <details className="snapshot-role-skills"><summary>任务冻结的岗位与技能说明</summary>

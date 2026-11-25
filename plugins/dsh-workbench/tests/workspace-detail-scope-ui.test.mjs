@@ -521,7 +521,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
           if (cardId === null) return { ...common, detailCardId: null, overviewHandoffs: undefined,
             handoffs: handoffs.filter(item => item.cardId === null), workspaceRevision: 'detail-null' };
           const readable = handoffs.filter(item => item.cardId === cardId && item.id !== window.omitHistoryTask);
-          return { ...common, detailCardId: cardId, handoffs: readable, agentSessionUsages: readable.map(usageFor),
+          return { ...common, ...(window.hideSourceCard ? { cards: cards.filter(card => card.id !== 'A') } : {}),
+            detailCardId: cardId, handoffs: readable, agentSessionUsages: readable.map(usageFor),
             reviewRequests: [cardId === 'A' ? reviewDetail : review],
             executionPermissionRequests: [cardId === 'A' ? permissionDetail : permission],
             nativeTextAuthorizations: [grantDetail],
@@ -967,6 +968,37 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       await page.evaluate(() => window.releaseOldPreflight());
       await page.clock.runFor(50);
       expect(await host.textContent()).toContain('Windows');
+    }
+    await navigation.getByRole('button', { name: '总览', exact: true }).press('Enter');
+    const cardListView = page.getByRole('group', { name: '总览视图' }).getByRole('button', { name: '卡片列表', exact: true });
+    await cardListView.press('Enter');
+    await page.getByRole('button', { name: '合成卡片 A', exact: true }).press('Enter');
+    const cardHistory = page.getByRole('region', { name: '此卡片的运行历史', exact: true });
+    const cardHistorySearch = cardHistory.getByRole('searchbox', { name: '查找本卡交办', exact: true });
+    const cardHistoryRow = cardHistory.getByRole('button', { name: /^卡片 A 主任务/u });
+    await cardHistorySearch.fill('任务编号：a-one');
+    const sourceBinding = detail.locator('.current-task-record .task-workspace-binding');
+    const openRelatedCard = async (hideSourceCard = false) => {
+      await cardHistoryRow.press('Enter');
+      await detail.getByRole('heading', { name: '卡片 A 主任务', exact: true }).waitFor();
+      await sourceBinding.getByText('代码工作区与修改范围', { exact: true }).press('Enter');
+      await sourceBinding.getByRole('button', { name: '核对当前工作区' }).press('Enter');
+      if (hideSourceCard) await page.evaluate(() => { window.hideSourceCard = true; });
+      await sourceBinding.getByRole('button', { name: '打开相关任务' }).click();
+      await detail.getByRole('heading', { name: '卡片 B 关联任务', exact: true }).waitFor();
+    };
+    await openRelatedCard();
+    expect(await detail.getByRole('button', { name: '返回上一个任务：卡片 A 主任务', exact: true }).isVisible()).toBe(true);
+    await detail.getByRole('button', { name: '返回卡片运行历史', exact: true }).press('Enter');
+    await cardHistoryRow.and(page.locator(':focus')).waitFor();
+    expect(await cardHistorySearch.inputValue()).toBe('任务编号：a-one');
+    expect(await cardHistory.getByText('符合条件 1 条', { exact: true }).isVisible()).toBe(true);
+    if (!bodyScope) {
+      await openRelatedCard(true);
+      await detail.getByRole('button', { name: '返回卡片列表', exact: true }).press('Enter');
+      await cardListView.and(page.locator(':focus')).waitFor();
+      expect(await page.getByRole('button', { name: '合成卡片 A', exact: true }).count()).toBe(0);
+      expect(await page.getByRole('button', { name: '合成卡片 B', exact: true }).isVisible()).toBe(true);
     }
     expect(errors).toEqual([]);
   } finally { await browser.close(); }

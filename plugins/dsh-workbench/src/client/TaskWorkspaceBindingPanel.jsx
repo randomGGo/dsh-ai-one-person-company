@@ -145,7 +145,7 @@ function WorkspaceConflicts({ conflicts = [], handoffs, onViewHandoff }) {
           </li>)}</ul>
           {conflict.observedPathsTruncated && <p>仅显示前 100 条观察到的路径。</p>}
         </>}
-        {task && onViewHandoff && <button className="button" type="button" onClick={() => onViewHandoff(task)}>打开相关任务</button>}
+        {task && onViewHandoff && <button className="button" type="button" onClick={(event) => onViewHandoff(task, event.currentTarget)}>打开相关任务</button>}
       </li>;
     })}</ul>
     <p>先确认各自负责的路径。共用文件或目录时，安排串行处理，或重新分配工作区与修改范围。</p>
