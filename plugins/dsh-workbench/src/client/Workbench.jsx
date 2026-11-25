@@ -3796,11 +3796,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialDisclosure={useScopedModelTrial ? { ...modelTrialRead, loaded: modelTrialWorkspace !== null, onToggle: toggleModelTrial } : undefined}
         modelTrialProps={{ preview, records: modelTrialWorkspace?.modelTrialPreparations ?? [], transportDiagnostics: modelTrialWorkspace?.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy: modelTrialBusy, onPrepare: prepareModelTrial, modelTrialRunAvailable: modelTrialWorkspace?.modelTrialRunAvailable === true, modelTrialReconcileAvailable: modelTrialWorkspace?.modelTrialReconcileAvailable === true, attempts: modelTrialWorkspace?.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: modelTrialWorkspace?.longTermServiceContractDraft ?? null, concurrencyAvailable: modelTrialWorkspace?.longTermServiceContractDraftConcurrencyAvailable === true, busy: modelTrialBusy, onSave: saveLongTermModelContractDraft, preparations: modelTrialWorkspace?.modelTrialPreparations ?? [], attempts: modelTrialWorkspace?.modelTrialAttempts ?? [], confirmations: modelTrialWorkspace?.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}>
-        {workspace.referenceSuggestionsCapability === true && <details className="todo-handoff-fold">
-          <summary>参考建议与采纳反馈</summary>
-          <ReferenceSuggestionsPanel adapter={adapter} cards={workspace.cards} archiveBindingId={workspace.archiveBindingId} busy={todoBusy}
-            onOpenArchive={openArchiveSource} formatDate={formatDate} />
-        </details>}
+        {workspace.referenceSuggestionsCapability === true && <ReferenceSuggestionsPanel adapter={adapter} cards={workspace.cards}
+          archiveBindingId={workspace.archiveBindingId} busy={todoBusy} onOpenArchive={openArchiveSource} formatDate={formatDate} />}
         {!preview && <details className="todo-handoff-fold">
           <summary>手动公开检索（仅合成主题）</summary>
           <p className="note">只检索你在此输入的合成主题。授权与检索是分开的两步；签发授权不会自动发送请求。</p>

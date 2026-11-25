@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { REFERENCE_SUGGESTION_PAGE_SIZE as PAGE_SIZE, REFERENCE_SUGGESTION_STATUSES as STATUSES } from '../shared/reference-suggestions.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 
 const ERROR_LABELS = {
   'reference-suggestion-invalid': '请核对标题、证据和反馈是否完整。',
@@ -9,7 +10,17 @@ const ERROR_LABELS = {
   'reference-suggestion-version-changed': '这条建议已有新反馈，请核对最新记录后再保存。',
 };
 
-export function ReferenceSuggestionsPanel({ adapter, cards, archiveBindingId, busy, onOpenArchive, formatDate }) {
+export function ReferenceSuggestionsPanel(props) {
+  const [visited, setVisited] = useState(false);
+  return <details className="todo-handoff-fold" onToggle={(event) => {
+    if (event.target === event.currentTarget && event.currentTarget.open) setVisited(true);
+  }}>
+    <summary>参考建议与采纳反馈</summary>
+    {visited && <ReferenceSuggestionsBody {...props} />}
+  </details>;
+}
+
+function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOpenArchive, formatDate }) {
   const [filterCardId, setFilterCardId] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [offset, setOffset] = useState(0);
@@ -27,18 +38,20 @@ export function ReferenceSuggestionsPanel({ adapter, cards, archiveBindingId, bu
 
   useEffect(() => {
     let current = true;
+    const controller = new AbortController();
     setList({ loading: true, items: [], hasMore: false, error: '' });
-    adapter.listReferenceSuggestions({ cardId: filterCardId || null, status: filterStatus || null, offset }).then(
-      (page) => { if (current) setList({ ...page, loading: false, error: '' }); },
-      (reason) => { if (current) setList({ loading: false, items: [], hasMore: false, error: errorLabel(reason) }); },
-    );
-    return () => { current = false; };
+    void readWithDeadline(() => adapter.listReferenceSuggestions({ cardId: filterCardId || null, status: filterStatus || null, offset }), controller)
+      .then((page) => { if (current) setList({ ...page, loading: false, error: '' }); })
+      .catch((reason) => {
+        if (current) setList({ loading: false, items: [], hasMore: false, error: readErrorLabel(reason, '参考建议') });
+      });
+    return () => { current = false; controller.abort(); };
   }, [adapter, filterCardId, filterStatus, offset, reload]);
 
   useEffect(() => { detailTitle.current?.focus(); }, [selected?.id]);
 
   async function refreshSelectedSuggestion(id) {
-    const latest = await adapter.listReferenceSuggestions({ id });
+    const latest = await readWithDeadline(() => adapter.listReferenceSuggestions({ id }));
     if (latest.items.length !== 1 || latest.items[0].id !== id) throw new Error('reference-suggestion-not-found');
     setSelected(latest.items[0]);
     setFeedbackNeedsRefresh(false);
@@ -49,7 +62,7 @@ export function ReferenceSuggestionsPanel({ adapter, cards, archiveBindingId, bu
     if (!selected) return;
     setSaving(true); setError(''); setNotice('');
     try { await refreshSelectedSuggestion(selected.id); }
-    catch (reason) { setFeedbackNeedsRefresh(true); setError(errorLabel(reason)); }
+    catch (reason) { setFeedbackNeedsRefresh(true); setError(readErrorLabel(reason, '当前建议')); }
     finally { setSaving(false); }
   }
 
@@ -104,7 +117,7 @@ export function ReferenceSuggestionsPanel({ adapter, cards, archiveBindingId, bu
     } finally { setSaving(false); }
   }
 
-  return <div className="handoff-box">
+  return <div className="handoff-box reference-suggestions-panel">
     <details className="team-workflow-details">
       <summary>记录新建议</summary>
       <form onSubmit={saveSuggestion}>
@@ -138,15 +151,16 @@ export function ReferenceSuggestionsPanel({ adapter, cards, archiveBindingId, bu
       <label>建议状态筛选<select value={filterStatus} disabled={locked} onChange={(event) => { setFilterStatus(event.target.value); setOffset(0); }}>
         <option value="">全部状态</option>{Object.entries(STATUSES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
-      <button className="button" type="button" disabled={locked || list.loading} onClick={() => void refreshSuggestions()}>刷新建议</button>
+      <button className="button" type="button" aria-disabled={locked || list.loading || undefined}
+        onClick={() => { if (!locked && !list.loading) void refreshSuggestions(); }}>{list.error ? '重试读取建议' : '刷新建议'}</button>
     </div>
-    {list.loading ? <p role="status">正在读取参考建议…</p>
-      : list.error ? <p role="alert">{list.error}</p>
+    <div role="status">{list.loading && <p>正在读取参考建议…</p>}</div>
+    {!list.loading && (list.error ? <p role="alert">{list.error}</p>
         : list.items.length ? <ul className="handoff-list">{list.items.map((suggestion) => <li key={suggestion.id} className="handoff-row">
           <button className="button" type="button" disabled={locked} aria-pressed={selected?.id === suggestion.id}
             onClick={() => { setSelected(suggestion); setFeedbackNeedsRefresh(false); setError(''); setNotice(''); }}>{suggestion.title}</button>
           <p>{STATUSES[suggestion.status]} · {cardLabel(suggestion)} · {formatDate(suggestion.updatedAt)}</p>
-        </li>)}</ul> : <p className="empty">当前筛选没有参考建议。</p>}
+        </li>)}</ul> : <p className="empty">当前筛选没有参考建议。</p>)}
     {(offset > 0 || list.hasMore) && <div className="button-row">
       <button className="button" type="button" disabled={locked || list.loading || offset === 0} onClick={() => setOffset((value) => value - PAGE_SIZE)}>上一页</button>
       <button className="button" type="button" disabled={locked || list.loading || !list.hasMore} onClick={() => setOffset((value) => value + PAGE_SIZE)}>下一页</button>
@@ -235,4 +249,8 @@ function cardLabel(suggestion) {
 function errorLabel(error) {
   const code = error instanceof Error ? error.message : '';
   return ERROR_LABELS[code] ?? '参考建议操作失败，请刷新后再试。';
+}
+
+function readErrorLabel(error, subject) {
+  return error?.name === 'TimeoutError' ? `读取${subject}超过 15 秒，请在原处重试。` : errorLabel(error);
 }
