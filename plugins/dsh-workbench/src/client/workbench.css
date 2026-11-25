@@ -149,6 +149,7 @@
 .workbench .overview-project-cycle-body { display: grid; gap: 8px; padding-block: 8px; }
 .workbench .overview-project-cycle-body > p { margin: 0; overflow-wrap: anywhere; }
 .workbench .overview-project-cycle-body > ul { list-style: none; padding: 0; margin: 0; }
+.workbench .overview-view .task-read-notice { margin-block: 8px 0; overflow-wrap: anywhere; }
 .workbench .project-state { width: fit-content; border: 1px solid #3d6659; border-radius: 999px; padding: 3px 7px; color: #b6ddca; background: #1b342d; }
 .workbench .project-state.is-paused { border-color: #8a7546; color: #f0d99a; background: #342e20; }
 .workbench .project-state.is-blocked { border-color: #8a4e4c; color: #f0b0a6; background: #372323; }

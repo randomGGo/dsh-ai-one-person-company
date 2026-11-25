@@ -179,7 +179,7 @@ function captureDetailOrigin(element = globalThis.document?.activeElement) {
 function restoreDetailOrigin(origin, fallback, afterRestore) {
   return requestAnimationFrame(() => {
     const element = origin?.element;
-    if (!element?.isConnected || element.disabled) { fallback?.(); return; }
+    if (!element?.isConnected || element.disabled || !element.getClientRects().length) { fallback?.(); return; }
     for (const [parent, top] of origin.scroll) if (parent.isConnected) parent.scrollTop = top;
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -2262,16 +2262,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (activeTab === 'overview' || openMemory) setActiveTab('todo');
     return true;
   };
-  const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView }) => restoreDetailOrigin(returnOrigin, () => {
-    const fallback = cardHistoryView
-      ? detailRef.current?.querySelector('.card-run-history-search input') ?? cardDetailHeadingRef.current
-      : todoResultsRef.current;
-    fallback?.focus();
+  const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView, overviewTaskView, overviewTaskFallback }) => restoreDetailOrigin(returnOrigin, () => {
+    if (overviewTaskView) {
+      const viewControl = (overviewTaskView === 'projects' ? overviewProjectControl : overviewListControl).current;
+      const projectPeriod = overviewTaskFallback?.getClientRects().length ? overviewTaskFallback : null;
+      (projectPeriod ?? viewControl)?.focus();
+    } else {
+      const fallback = cardHistoryView
+        ? detailRef.current?.querySelector('.card-run-history-search input') ?? cardDetailHeadingRef.current
+        : todoResultsRef.current;
+      fallback?.focus();
+    }
   });
 
   const viewOverviewHandoff = async (summary, options) => {
     if (busyRef.current || workspaceBootPending) return false;
-    options = { returnOrigin: captureDetailOrigin(options?.trigger), ...options };
+    const fromOverviewRow = options?.overviewTaskSource === 'card' || options?.overviewTaskSource === 'project';
+    options = { returnOrigin: captureDetailOrigin(options?.trigger), overviewTaskView: fromOverviewRow ? overviewView : undefined, ...options };
     const open = (handoff, cards) => {
       const opened = viewHandoff(handoff, options, cards);
       if (opened && options.cardHistoryView) {
@@ -2289,7 +2296,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const cardMismatch = '任务所属卡片与当前来源不一致。';
     const bindingError = (task) => {
       if (options.cardHistoryView && task.cardId !== summary.cardId) return '任务所属卡片与当前历史记录不一致。';
-      if ((options.overviewTaskSource === 'card' && task.cardId !== summary.cardId)
+      if ((fromOverviewRow && task.cardId !== summary.cardId)
         || (expectedCardId !== undefined && task.cardId !== expectedCardId)) return cardMismatch;
       if (expectedAgentId && (task.cardId !== summary.cardId || task.agentId !== expectedAgentId)) return '任务归属与返工回执不一致。';
       if (sourceTaskAction && !todoActionMatchesTask(sourceTaskAction, task)) return sourceMismatch;
@@ -2342,7 +2349,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!found) {
       const reason = readError ?? '当前任务详情不可用。';
       const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', cardMismatch, '任务归属与返工回执不一致。', sourceMismatch].includes(reason);
-      const message = !knownReason && (options.cardHistoryView || options.overviewTaskSource === 'card') ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
+      const message = !knownReason && (options.cardHistoryView || fromOverviewRow) ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
         : !knownReason && sourceTaskId ? '暂时无法读取关联任务。可以重试，当前详情会保留。' : reason;
       setTaskOpenFeedback({ ...attempt, status: 'failed', reason: message });
       return false;
@@ -3672,6 +3679,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </div>
       </>}
   </section>;
+  const overviewRowFeedback = activeTab === 'overview' && showOverview && taskOpenFeedback?.options.overviewTaskView === overviewView
+    ? { source: taskOpenFeedback.options.overviewTaskSource, taskId: taskOpenFeedback.summary.id, cardId: taskOpenFeedback.summary.cardId, content: taskReadNotice }
+    : null;
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -3715,7 +3725,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {!taskReadFromCardHistory && !taskReadFromDetail && taskReadNotice}
+    {!taskReadFromCardHistory && !taskReadFromDetail && !overviewRowFeedback && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -3814,7 +3824,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             restoreDetailOrigin(overviewCardJourney.origin, () => overviewGraphControl.current?.focus({ preventScroll: true }), overviewCardJourney.restoreInspector);
           })}
           query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
-          scope={overviewCardScope} onScopeChange={setOverviewCardScope}
+          scope={overviewCardScope} onScopeChange={setOverviewCardScope} readFeedback={overviewRowFeedback}
         /></div>}
         {projectOverviewVisited && <div className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
           cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
@@ -3822,7 +3832,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
             ...old, [key]: { ...old[key], ...changes },
           }))}
-          executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch}
+          executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch} readFeedback={overviewView === 'projects' ? overviewRowFeedback : null}
         /></div>}
         <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}>
         {canSaveUnassignedTarget && <details className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
