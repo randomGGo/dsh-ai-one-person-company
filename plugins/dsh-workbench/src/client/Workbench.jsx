@@ -317,6 +317,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && workspace.cards.every(card => starterCardIds.has(card.id) || (workspace.archiveBindingId && isBoundArchiveSetupCard(card)));
   const [workspaceReadRetry, setWorkspaceReadRetry] = useState(0);
   const [workspaceReadError, setWorkspaceReadError] = useState(null);
+  const [workspaceReadSlow, setWorkspaceReadSlow] = useState(false);
+  const scopedRetryOrigin = useRef(null);
   const [taskOpenFeedback, setTaskOpenFeedback] = useState(null);
   const [sessionReadbacks, setSessionReadbacks] = useState(() => new Map());
   const [sessionFollowupProgress, setSessionFollowupProgress] = useState(null);
@@ -525,6 +527,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const needsAgentCatalog = adapter.scopedOrganizationCatalog === true && canUseTodoOverview
     && activeTab === 'agentSettings' && workspace.organizationCatalog === null;
   const needsFullWorkspace = needsTaskScope || needsAgentCatalog;
+  const scopedReadLabel = needsAgentCatalog && !needsTaskScope ? '岗位与技能目录' : '完整任务记录';
+  const scopeOrigin = scopedRetryOrigin.current;
+  const sameScopedRead = scopeOrigin?.adapter === adapter && scopeOrigin.tab === activeTab && scopeOrigin.cardId === detailCardId;
+  const scopedRetryPending = sameScopedRead && !workspaceReadError;
   const useOverviewForTab = useTodoOverview || useSettingsOverview || (activeTab === 'overview' && useOverviewRead);
   const todoBusy = busy || needsFullWorkspace;
   const modelTrialBusy = todoBusy || (useScopedModelTrial && (modelTrialRead.loading || Boolean(modelTrialRead.error)));
@@ -778,6 +784,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const controller = new AbortController();
     const epoch = writeEpochRef.current;
     setWorkspaceReadError(null);
+    setWorkspaceReadSlow(false);
+    const slow = setTimeout(() => setWorkspaceReadSlow(true), WORKSPACE_READ_SLOW_MS);
     const needsOnlyAgentCatalog = needsAgentCatalog && !needsTaskScope;
     const readCatalog = needsOnlyAgentCatalog && typeof adapter.getOrganizationCatalog === 'function';
     const catalogOnlyOverview = needsOnlyAgentCatalog && detailCardId === undefined;
@@ -794,7 +802,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         throw new Error('岗位与技能目录暂不可用。');
       }
       if (writeEpochRef.current !== epoch) {
-        setWorkspaceReadError('工作区已变化，请重新读取。');
+        setWorkspaceReadError({ message: '工作区已变化，请重新读取。' });
         return;
       }
       writeEpochRef.current += 1;
@@ -805,9 +813,25 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setWorkspace((old) => old.detailCardId !== undefined || Array.isArray(old.overviewHandoffs)
         ? workspaceWithDefaults({ ...next, archiveBindingId: next.archiveBindingId ?? old.archiveBindingId })
         : old);
-    }).catch((reason) => { if (active) setWorkspaceReadError(messageOf(reason)); });
-    return () => { active = false; controller.abort(); };
+    }).catch((reason) => {
+      if (active) setWorkspaceReadError({ message: messageOf(reason), timedOut: reason?.name === 'TimeoutError' });
+    }).finally(() => clearTimeout(slow));
+    return () => { active = false; clearTimeout(slow); controller.abort(); };
   }, [adapter, detailCardId, selectedHandoffId, needsFullWorkspace, needsTaskScope, needsAgentCatalog, readTaskHistory, workspaceReadRetry]);
+
+  useEffect(() => {
+    const origin = scopedRetryOrigin.current;
+    if (!origin) return;
+    if (!sameScopedRead) {
+      scopedRetryOrigin.current = null;
+      return;
+    }
+    if (needsFullWorkspace) return;
+    scopedRetryOrigin.current = null;
+    if (document.activeElement === origin.element || document.activeElement === document.body) {
+      workbenchNav.current?.querySelector('[aria-current="page"]')?.focus();
+    }
+  }, [sameScopedRead, needsFullWorkspace]);
 
   useEffect(() => {
     setTaskOpenFeedback(null);
@@ -3663,10 +3687,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {manualRefresh?.reason && <details><summary>查看刷新错误</summary><p>{manualRefresh.reason}</p></details>}
     </div>
     {todoSplit && <style>{todoSplitLayout}</style>}
+    <div className={needsFullWorkspace ? `notice${workspaceReadError ? ' notice-error' : ''}` : undefined}>
+      <div className="workspace-scoped-read-feedback" role="status">{needsFullWorkspace && (workspaceReadError
+        ? `${scopedReadLabel}读取${workspaceReadError.timedOut ? '超时' : '失败'}。`
+        : `正在读取${scopedReadLabel}…${workspaceReadSlow ? '本机读取耗时较长，可先处理其他事项。' : ''}`)}</div>
+      {needsFullWorkspace && (workspaceReadError || scopedRetryPending) && <button type="button" className="button workspace-boot-retry"
+        aria-disabled={scopedRetryPending || undefined} onClick={(event) => {
+          if (scopedRetryPending) return;
+          scopedRetryOrigin.current = { adapter, tab: activeTab, cardId: detailCardId, element: event.currentTarget };
+          setWorkspaceReadError(null);
+          setWorkspaceReadRetry((old) => old + 1);
+        }}>重新读取</button>}
+      {needsFullWorkspace && workspaceReadError?.message && !workspaceReadError.timedOut
+        && <details><summary>查看读取错误</summary><p>{workspaceReadError.message}</p></details>}
+    </div>
     <div className={`workbench-grid ${(showTaskDetail || editingCard) && showCardDetail ? 'has-detail' : ''}${todoSplit ? ' todo-task-deck' : ''}${todoDetailActive ? ' todo-task-route' : ''}`}>
-      {needsFullWorkspace && <p className="notice" role="status">{workspaceReadError ? <>
-        读取工作区失败：{workspaceReadError} <button className="button" type="button" onClick={() => setWorkspaceReadRetry((old) => old + 1)}>重新读取</button>
-      </> : needsAgentCatalog ? '正在读取岗位与技能目录…' : '正在读取完整任务记录…'}</p>}
       {(activeTab === 'overview' || activeTab === 'agentSettings' && graphAgentJourney
         || activeTab === 'todo' && (overviewTaskOrigin || cardHistoryOrigin)) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
         <style>{overviewDesktopLayout}</style>

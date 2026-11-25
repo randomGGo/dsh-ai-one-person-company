@@ -570,7 +570,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       window.failNextWorkspace = true;
     });
     await readNotice.getByRole('button', { name: '重试读取任务' }).press('Enter');
-    await todo.getByText('读取工作区失败：合成完整读取失败', { exact: false }).waitFor();
+    await todo.getByRole('status').filter({ hasText: '完整任务记录读取失败' }).waitFor();
     await taskList.getByText('合成交办').waitFor();
     expect(await search.inputValue()).toBe('合成 Agent');
     await todo.getByRole('button', { name: '重新读取', exact: true }).click();

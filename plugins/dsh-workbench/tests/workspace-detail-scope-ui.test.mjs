@@ -32,7 +32,7 @@ it('reads the editable organization catalog on entering Agent settings, with a s
         async getOrganizationCatalog() {
           window.catalogReads += 1;
           if (window.catalogReads === 1) throw new Error('合成目录暂不可用');
-          return organizationCatalog;
+          return new Promise(resolve => { window.finishCatalog = () => resolve(organizationCatalog); });
         },
         async getWorkspace() { throw new Error('Unexpected full workspace read'); },
         async updateSkill(input) {
@@ -60,6 +60,7 @@ it('reads the editable organization catalog on entering Agent settings, with a s
     page.setDefaultTimeout(4500);
     await page.route('**/*', route => route.abort());
     await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await page.clock.install();
     await page.addScriptTag({ content: bundle });
     const navigation = page.getByRole('navigation', { name: '工作台主导航' });
     const reads = () => page.evaluate(() => window.overviewReads);
@@ -67,9 +68,24 @@ it('reads the editable organization catalog on entering Agent settings, with a s
     await navigation.getByRole('button', { name: /待办/ }).click();
     expect(await reads()).toEqual([false]);
     expect(await page.evaluate(() => window.catalogReads)).toBe(0);
-    await navigation.getByRole('button', { name: /Agent 设置/ }).click();
-    await page.getByText(/读取工作区失败：合成目录暂不可用/).waitFor();
-    await page.getByRole('button', { name: '重新读取', exact: true }).click();
+    const agentSettings = navigation.getByRole('button', { name: /Agent 设置/ });
+    await agentSettings.press('Enter');
+    const readStatus = page.getByRole('status').filter({ hasText: '岗位与技能目录读取失败' });
+    await readStatus.waitFor();
+    await page.getByText('查看读取错误', { exact: true }).press('Enter');
+    await page.getByText('合成目录暂不可用', { exact: true }).waitFor();
+    const retry = page.getByRole('button', { name: '重新读取', exact: true });
+    await retry.press('Enter');
+    await page.getByRole('status').filter({ hasText: '正在读取岗位与技能目录' }).waitFor();
+    await expect.poll(() => retry.getAttribute('aria-disabled')).toBe('true');
+    await retry.and(page.locator(':focus')).waitFor();
+    await page.waitForFunction(() => typeof window.finishCatalog === 'function');
+    await page.clock.fastForward(5001);
+    await page.getByRole('status').filter({ hasText: '本机读取耗时较长' }).waitFor();
+    await retry.press('Enter');
+    expect(await page.evaluate(() => window.catalogReads)).toBe(2);
+    await page.evaluate(() => window.finishCatalog());
+    await agentSettings.and(page.locator(':focus')).waitFor();
     await page.getByText('岗位与技能配置', { exact: true }).click();
     const position = page.getByRole('button', { name: '编辑岗位 合成项目管理', exact: true });
     expect(await page.getByRole('button', { name: '编辑岗位 合成质量复核', exact: true }).count()).toBe(1);
