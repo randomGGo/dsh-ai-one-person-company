@@ -71,7 +71,11 @@ it('identifies the representative task on desktop business cards in both list vi
       expect(await active.getByText('当前交办 · 执行中', { exact: true }).count()).toBe(1);
       const goal = active.locator('.workspace-card-task-goal');
       expect(await goal.innerText()).toMatch(/^正在执行的唯一交办目标.*…$/);
-      expect(await goal.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+      const meta = active.locator('.workspace-card-task-meta');
+      expect((await goal.boundingBox()).y).toBeLessThan((await meta.boundingBox()).y);
+      expect(await meta.locator('time').getAttribute('datetime')).toBe('2026-11-22T00:00:00Z');
+      expect(await meta.locator('time').innerText()).toMatch(/^创建于 /u);
+      expect(await goal.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       expect(await active.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       const interrupted = card('中断优先卡');
       expect(await interrupted.getByText(/待核对交办 · 中断/).count()).toBe(1);
@@ -81,7 +85,7 @@ it('identifies the representative task on desktop business cards in both list vi
       expect(await legacy.getByText('未记录任务目标', { exact: true }).count()).toBe(1);
       expect(await legacy.innerText()).not.toContain('opaque-synthetic-runtime-error');
       const open = active.getByRole('button', { name: /^查看交办：正在执行的唯一交办目标/ });
-      expect(await open.getAttribute('aria-describedby')).toContain('-status');
+      expect(await open.getAttribute('aria-describedby')).toBe(await meta.getAttribute('id'));
       await active.getByRole('button', { name: '执行优先卡', exact: true }).focus();
       await page.keyboard.press('Tab');
       await open.and(page.locator(':focus')).waitFor();

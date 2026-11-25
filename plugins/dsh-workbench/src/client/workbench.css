@@ -461,6 +461,7 @@
 .workbench .graph-popover-action { margin-top: 12px; }
 .workbench .graph-popover:focus-within { outline: 1px solid #75dce0; }
 .workbench .workspace-page { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; border: 1px solid #2a4050; border-radius: 11px; padding: 18px; background: linear-gradient(135deg, #14212be8, #101922ef); box-shadow: 0 18px 50px #02070d70, inset 0 1px 0 #b5d9ec0d; backdrop-filter: blur(14px); }
+.workbench .agent-settings-page[hidden] { display: none; }
 .workbench .workspace-page-heading { display: flex; flex: 0 0 auto; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 17px; padding-bottom: 12px; border-bottom: 1px solid #304755; }
 .workbench .workspace-page-heading h2 { font-size: 20px; }
 .workbench .workspace-page-heading > p { max-width: 620px; margin: 0; color: #97acb9; font-size: 12px; line-height: 1.5; }
@@ -938,8 +939,9 @@
 .workbench .workspace-card-open-label { position: absolute; inset: 0 0 auto auto; color: #87cbd2; font-size: 11px; font-weight: 650; }
 .workbench .workspace-card-summary { grid-column: 1 / -1; grid-row: 3; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; color: #b0c0ca; font-size: 11px; line-height: 1.45; }
 .workbench .workspace-card-task { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; border-top: 1px solid #31414c; margin-top: 10px; padding-top: 8px; }
-.workbench .workspace-card-task-info { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
-.workbench .workspace-card-task-goal { flex: 1 1 9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d8e5ed; font-size: 13px; line-height: 1.5; }
+.workbench .workspace-card-task-info { display: grid; gap: 4px; min-width: 0; }
+.workbench .workspace-card-task-goal { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: #d8e5ed; font-size: 13px; line-height: 1.5; }
+.workbench .workspace-card-task-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; color: var(--wb-command-muted, #a8b8cc); font-size: .75rem; }
 .workbench .workspace-card-task-action { white-space: nowrap; }
 .workbench .workspace-card-result { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; color: #a4c8c0; font-size: 11px; line-height: 1.45; }
 .workbench .workspace-card-title { grid-column: 1 / -1; grid-row: 1; padding-inline-end: 23px; }

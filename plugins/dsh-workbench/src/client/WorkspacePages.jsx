@@ -12,7 +12,7 @@ import { readWithDeadline } from './workspace-read.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
 import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryMatches, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
-import { localDateKey } from '../shared/local-dates.mjs';
+import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
@@ -445,7 +445,7 @@ function ProjectProgressSummary({ projectName, today, progress, editing, editBlo
   </div>;
 }
 
-export function AgentSettingsPage({ adapter, initialTeamProposal, preview = false, companyHierarchyCapability = false, localTextExecutionCapability = false, dshAgentModelsCapability = false, agentAssistantCapability = false, archiveBindingId = null, onOpenArchiveSettings, agents, teamProposalAgents = agents, cards, organizationCatalog, busy, retirementBlocked = false, onSelectCard, agentManagementDraft, modelDraftStatus, onModelDraftStatusChange, agentEditSaveStatus, agentEditConflictFields, onCheckAgentEdit, onAgentDraftChange, onStartAgentCreate, onStartAgentEdit, onCancelAgentDraft, onSaveAgentDraft, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, canvasReturn }) {
+export function AgentSettingsPage({ adapter, hidden = false, initialTeamProposal, preview = false, companyHierarchyCapability = false, localTextExecutionCapability = false, dshAgentModelsCapability = false, agentAssistantCapability = false, archiveBindingId = null, onOpenArchiveSettings, agents, teamProposalAgents = agents, cards, organizationCatalog, busy, retirementBlocked = false, onSelectCard, agentManagementDraft, modelDraftStatus, onModelDraftStatusChange, agentEditSaveStatus, agentEditConflictFields, onCheckAgentEdit, onAgentDraftChange, onStartAgentCreate, onStartAgentEdit, onCancelAgentDraft, onSaveAgentDraft, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, canvasReturn }) {
   const [archiveRead, setArchiveRead] = useState(null);
   const [archiveReadVersion, retryArchiveLocation] = useState(0);
   const locationRead = archiveRead?.adapter === adapter ? archiveRead : null;
@@ -467,7 +467,7 @@ export function AgentSettingsPage({ adapter, initialTeamProposal, preview = fals
     });
     return () => controller.abort();
   }, [adapter, archiveReadVersion, canReadArchive]);
-  return <section className="workspace-page agent-settings-page wb-ui-surface">
+  return <section className="workspace-page agent-settings-page wb-ui-surface" hidden={hidden}>
     <PageHeading title="Agent 设置" description="设置 AI 成员的职责、上级和所用模型。" />
     <AgentManagement canvasReturn={canvasReturn} agents={agents} teamProposalAgents={teamProposalAgents} initialTeamProposal={initialTeamProposal} cards={cards} organizationCatalog={organizationCatalog} draft={agentManagementDraft} modelDraftStatus={modelDraftStatus} busy={busy} retirementBlocked={retirementBlocked} previewHierarchy={preview || companyHierarchyCapability} archiveBindingId={currentArchiveBindingId} archiveLocation={archiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onSelectCard={onSelectCard} onDraftChange={onAgentDraftChange} onStartCreate={onStartAgentCreate} onStartEdit={onStartAgentEdit} onCancel={onCancelAgentDraft} onSave={onSaveAgentDraft} editSaveStatus={agentEditSaveStatus} editConflictFields={agentEditConflictFields} onCheckEdit={onCheckAgentEdit} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onPreviewAgentReactivation={onPreviewAgentReactivation} onReactivateAgent={onReactivateAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} onOrganizationSuggestionEdit={onOrganizationSuggestionEdit} onOrganizationSuggestionCreate={onOrganizationSuggestionCreate} onOrganizationSuggestionTemporaryTask={onOrganizationSuggestionTemporaryTask} onSavePosition={onSavePosition} onSaveSkill={onSaveSkill} onCatalogDraftDirtyChange={onCatalogDraftDirtyChange} agentTemplateApi={adapter} onListPublicSkillSources={adapter?.listPublicSkillSources} onPreviewPublicSkillSource={(url) => adapter?.previewPublicSkillSource?.(url)}
       archiveReadStatus={archiveReadStatus} onRetryArchiveLocation={canRetryArchive ? () => retryArchiveLocation(version => version + 1) : undefined}
@@ -2400,6 +2400,7 @@ function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSel
   const goal = typeof handoff?.goal === 'string' ? taskGoalPreview(handoff.goal.trim()) : '';
   const taskLabel = ['starting', 'running'].includes(execution?.status) ? '当前交办'
     : execution?.status === 'interrupted' ? '待核对交办' : '最近交办';
+  const hasTaskTime = Boolean(handoff?.createdAt && localDateKey(handoff.createdAt));
   const status = (handoff && statusForTask(handoff)) ?? 'idle';
   const context = [
     `${contextId}-owner`,
@@ -2416,12 +2417,15 @@ function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSel
     </button>
     {handoff && <div className="workspace-card-task">
       <div className="workspace-card-task-info">
-        <span id={`${contextId}-status`} className={`workspace-card-status is-${status}`}><i aria-hidden="true" />{taskLabel} · {executionStatus(execution?.status, handoff)}</span>
         <span className="workspace-card-task-goal" title={goal || undefined}>{goal || '未记录任务目标'}</span>
+        <div className="workspace-card-task-meta" id={`${contextId}-task-meta`}>
+          <span className={`workspace-card-status is-${status}`}><i aria-hidden="true" />{taskLabel} · {executionStatus(execution?.status, handoff)}</span>
+          {hasTaskTime && <time dateTime={handoff.createdAt}>创建于 {formatLocalDateTime(handoff.createdAt)}</time>}
+        </div>
       </div>
       {onViewHandoff && <button className="button workspace-card-task-action" type="button" disabled={busy}
         aria-label={`查看交办：${goal || '未记录任务目标'} · ${[card.title, location].filter(Boolean).join(' · ')}`}
-        aria-describedby={`${contextId}-status`}
+        aria-describedby={`${contextId}-task-meta`}
         onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'card' })}>查看交办</button>}
       {result?.summary && <span className="workspace-card-result" title={result.summary}>成果 · {result.summary}</span>}
       {failure?.step && <span className="workspace-card-result is-warning" title={failure.nextAction}>{failure.step}</span>}

@@ -202,5 +202,24 @@ it('returns from a task to its original run history, keeping the filters and the
     expect(await history.getByRole('listitem').count()).toBe(3);
     expect(await search.inputValue()).toBe('');
     expect(await history.getByRole('button', { name: '清除筛选', exact: true }).count()).toBe(0);
+
+    await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
+    const roster = page.locator('.agent-settings-page');
+    const memberSearch = roster.getByRole('searchbox', { name: '查找成员' });
+    await memberSearch.fill('内容观察员');
+    const owned = roster.locator('.agent-management-cards > summary[aria-label$="：内容观察员"]');
+    await owned.press('Enter');
+    const ownedCard = roster.getByRole('button', { name: '抖音账号内容增长', exact: true });
+    await ownedCard.press('Enter');
+    await search.fill('合成历史目标 3');
+    await row.press('Enter');
+    await detail.getByRole('heading', { name: '合成历史目标 3', exact: true }).waitFor();
+    expect(await roster.isVisible()).toBe(false);
+    await detail.getByRole('button', { name: '返回卡片运行历史', exact: true }).press('Enter');
+    await row.and(page.locator(':focus')).waitFor();
+    expect(await search.inputValue()).toBe('合成历史目标 3');
+    expect(await memberSearch.inputValue()).toBe('内容观察员');
+    await detail.getByRole('button', { name: '关闭详情', exact: true }).press('Enter');
+    await ownedCard.and(page.locator(':focus')).waitFor();
   } finally { await browser.close(); }
 }, 24_000);
