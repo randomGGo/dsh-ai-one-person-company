@@ -560,6 +560,15 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     const recovery = page.locator('#task-diagnostic-recovery-child');
     await recovery.locator(':scope > summary').and(page.locator(':focus')).waitFor();
     expect(await recovery.getAttribute('open')).not.toBeNull();
+    const childWorkflowPanel = page.locator('#task-diagnostic-workflow-child');
+    await childWorkflowPanel.getByText('工作流子任务 · 已派发', { exact: true }).waitFor();
+    const parentShortcut = childWorkflowPanel.getByRole('button', { name: '查看父交办', exact: true });
+    await parentShortcut.press('Enter');
+    await page.getByRole('heading', { name: '合成父交付', exact: true }).waitFor();
+    await page.locator('#task-diagnostic-workflow-parent').and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回上一个任务：合成执行子任务', exact: true }).press('Enter');
+    await parentShortcut.and(page.locator(':focus')).waitFor();
+    expect(await page.evaluate(() => window.fileInspectionReads)).toBe(0);
     await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
     await sourceButton.and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: /^全部任务/ }).press('Enter');

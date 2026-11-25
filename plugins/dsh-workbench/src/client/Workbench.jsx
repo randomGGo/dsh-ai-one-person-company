@@ -2232,16 +2232,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return opened;
     };
     setTaskOpenFeedback(null);
-    const { expectedAgentId, sourceTaskAction } = options;
+    const { expectedAgentId, expectedCardId, sourceTaskAction } = options;
     const sourceMismatch = '来源任务的原执行请求或会话已变化。请刷新工作台后再核对。';
+    const cardMismatch = '任务所属卡片与当前来源不一致。';
     const bindingError = (task) => {
       if (options.cardHistoryView && task.cardId !== summary.cardId) return '任务所属卡片与当前历史记录不一致。';
-      if (options.overviewTaskSource === 'card' && task.cardId !== summary.cardId) return '任务所属卡片与当前来源不一致。';
+      if ((options.overviewTaskSource === 'card' && task.cardId !== summary.cardId)
+        || (expectedCardId !== undefined && task.cardId !== expectedCardId)) return cardMismatch;
       if (expectedAgentId && (task.cardId !== summary.cardId || task.agentId !== expectedAgentId)) return '任务归属与返工回执不一致。';
       if (sourceTaskAction && !todoActionMatchesTask(sourceTaskAction, task)) return sourceMismatch;
       return null;
     };
-    if (!hasPartialWorkspace && !expectedAgentId && !bindingError(summary)) return open(summary);
+    if (!hasPartialWorkspace && !expectedAgentId && expectedCardId === undefined && !bindingError(summary)) return open(summary);
     if (!hasPartialWorkspace || (detailCardId !== undefined && workspace.detailCardId === detailCardId)) {
       const saved = workspace.handoffs.find((task) => task.id === summary.id
         && (!hasPartialWorkspace || task.cardId === workspace.detailCardId));
@@ -2287,7 +2289,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (!found) {
       const reason = readError ?? '当前任务详情不可用。';
-      const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', '任务所属卡片与当前来源不一致。', '任务归属与返工回执不一致。', sourceMismatch].includes(reason);
+      const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', cardMismatch, '任务归属与返工回执不一致。', sourceMismatch].includes(reason);
       const message = !knownReason && (options.cardHistoryView || options.overviewTaskSource === 'card') ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
         : !knownReason && sourceTaskId ? '暂时无法读取关联任务。可以重试，当前详情会保留。' : reason;
       setTaskOpenFeedback({ ...attempt, status: 'failed', reason: message });

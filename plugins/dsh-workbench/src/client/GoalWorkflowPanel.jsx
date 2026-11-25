@@ -528,6 +528,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const completedStatus = completedDelivery && completedDelivery.acceptedSteps === completedDelivery.totalSteps
     ? '已全部终验' : '步骤复核已完成';
   const pendingCount = unconfirmedDeliveries.length;
+  const parentTaskId = workflow?.handoffId === handoff.id && workflow.status === 'child' && workflow.taskRelation
+    && typeof workflow.parentHandoffId === 'string' && workflow.parentHandoffId !== handoff.id ? workflow.parentHandoffId : null;
   return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流"
     onFocus={(event) => {
       if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
@@ -631,7 +633,13 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       <details className="workflow-plan-file-help"><summary>必交文件的派发要求</summary>
         <p>保存计划会记录文件路径。手工派发有必交文件的步骤时，需另行授权文件工具。为执行者新建「工作区内修改」会话，为独立复核者新建同工作区的「仅可查看」会话。</p>
       </details>
-    </> : workflow.status === 'child' || workflow.parentHandoffId ? <p className="execution-isolation-note">这是工作流子任务，不能再创建嵌套工作流。{workflow.parentHandoffId ? ` 所属父任务：${workflow.parentHandoffId}` : ''}</p> : <>
+    </> : workflow.status === 'child' || workflow.parentHandoffId ? <div className="execution-isolation-note">
+      <p>{workflow.taskRelation?.stepTitle ? `工作流子任务 · ${workflow.taskRelation.stepTitle}` : '工作流子任务 · 所属步骤待核对'}</p>
+      {parentTaskId && typeof onViewHandoff === 'function' && <button className="button" type="button" disabled={busy}
+        onClick={event => onViewHandoff({ id: parentTaskId, cardId: handoff.cardId }, {
+          expectedCardId: handoff.cardId, preserveSameCardDraft: true, openTaskSection: 'workflow', trigger: event.currentTarget,
+        })}>查看父交办</button>}
+    </div> : <>
       <div className="workflow-status-summary">
         <p aria-live="polite" data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>
           状态：{archiveUnconfirmed ? '归档结果待核对' : workflow.status === 'complete' ? completedStatus : statusText(workflow.status)}
