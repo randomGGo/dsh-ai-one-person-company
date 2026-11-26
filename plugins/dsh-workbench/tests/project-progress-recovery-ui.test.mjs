@@ -12,6 +12,7 @@ const fixtures = `
   import { Workbench } from './Workbench.jsx';
   import { createFixtureAdapter } from '../preview/fixture.mjs';
   const adapter = createFixtureAdapter();
+  adapter.sharedBridge = Boolean(window.projectStatusFixtures);
   const read = adapter.getWorkspace;
   const save = adapter.saveProjectProgress;
   window.progressWrites = [];
@@ -27,9 +28,12 @@ const fixtures = `
     return { ...data,
       cards: [...data.cards, { ...data.cards[0], id: 'other-project-card', projectName: '隔离的其他项目' }],
       handoffs: [
-        ...data.handoffs.map(item => item !== failed ? item : {
-          ...item, createdAt: '2025-01-05T12:00:00Z',
-          execution: { ...item.execution, startedAt: null, completedAt: '2025-01-05T12:01:00Z' },
+        ...data.handoffs.flatMap(item => {
+          if (item !== failed) return [item];
+          if (window.projectReturnRefresh === 'removed') return [];
+          const status = window.projectReturnRefresh === 'completed' ? 'completed' : 'failed';
+          return [{ ...item, status, createdAt: '2025-01-05T12:00:00Z',
+            execution: { ...item.execution, status, startedAt: null, completedAt: '2025-01-05T12:01:00Z' } }];
         }),
         { ...failed, id: 'undated-project-failure', goal: '没有时间的失败', createdAt: null,
           execution: { ...failed.execution, startedAt: null, completedAt: null } },
@@ -204,3 +208,37 @@ it('returns a project-cycle task to its original control and keeps the search an
   expect(await range.inputValue()).toBe('30');
   expect(await search.inputValue()).toBe('内容运营试验');
 }), 20_000);
+
+it('keeps a return path when a refreshed task leaves the project filter', () => withProjectView(async (page) => {
+  const search = page.getByRole('searchbox', { name: '查找项目', exact: true });
+  await search.fill('内容运营试验');
+  const project = page.locator('.overview-project').filter({ has: page.getByRole('heading', { name: '内容运营试验', exact: true }) });
+  const cycle = project.locator('.overview-project-cycle');
+  await project.getByRole('button', { name: /内容运营试验.*失败交办/ }).press('Enter');
+  await cycle.getByRole('button', { name: /^查看交办：检查播放量变化/ }).press('Enter');
+  const back = page.getByRole('button', { name: '返回项目周期', exact: true });
+  const refresh = page.getByRole('button', { name: '刷新工作台', exact: true });
+  await page.evaluate(() => { window.projectReturnRefresh = 'completed'; });
+  await refresh.press('Enter');
+  await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+  await back.press('Enter');
+  const notice = page.getByRole('region', { name: '刚才的交办已移出原列表', exact: true });
+  const heading = notice.getByRole('heading');
+  await expect.poll(() => heading.evaluate(el => document.activeElement === el)).toBe(true);
+  await notice.getByText('检查播放量变化 · 当前状态：已完成', { exact: true }).waitFor();
+  await cycle.getByRole('heading', { name: '失败交办 · 1 条', exact: true }).waitFor();
+  expect(await search.inputValue()).toBe('内容运营试验');
+  expect(await cycle.getByRole('button', { name: /^查看交办：检查播放量变化/ }).count()).toBe(0);
+  const reopen = notice.getByRole('button', { name: '重新打开交办', exact: true });
+  await reopen.press('Enter');
+  await back.press('Enter');
+  await expect.poll(() => reopen.evaluate(el => document.activeElement === el)).toBe(true);
+  await page.evaluate(() => { window.projectReturnRefresh = 'removed'; });
+  await refresh.press('Enter');
+  const missing = page.getByRole('region', { name: '刚才的交办当前不可用', exact: true });
+  await missing.waitFor();
+  expect(await missing.getByRole('button', { name: '重新打开交办' }).count()).toBe(0);
+  await missing.getByRole('button', { name: '关闭提示', exact: true }).press('Enter');
+  await expect.poll(() => search.evaluate(el => document.activeElement === el)).toBe(true);
+  await missing.waitFor({ state: 'hidden' });
+}, true), 20_000);

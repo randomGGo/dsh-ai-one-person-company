@@ -915,6 +915,11 @@
 .workbench .project-count-action[aria-pressed="true"] { font-weight: 700; }
 .workbench .project-cycle-status-view { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .workbench .project-cycle-status-view h4 { margin: 0; }
+.workbench .project-task-return-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.workbench .project-task-return-copy { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
+.workbench .project-task-return-copy :is(h3, p) { margin: 0; }
+.workbench .project-task-return-copy p { margin-block-start: 4px; }
+.workbench .project-task-return-notice .task-read-notice { flex-basis: 100%; }
 .workbench .overview-project-counts .is-executing { border-color: #347f8b; color: #8be4e5; background: #123039; }
 .workbench .overview-project-counts .is-follow-up { border-color: #79633e; color: #edcb8c; background: #2d271c; }
 .workbench .overview-project-counts .is-failed { border-color: #844c49; color: #f2aaa0; background: #332123; }

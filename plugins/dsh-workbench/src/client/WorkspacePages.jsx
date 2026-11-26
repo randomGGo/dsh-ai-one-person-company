@@ -189,10 +189,14 @@ const PROJECT_ACTION_COUNTS = [
 ];
 const PROJECT_ACTION_LABELS = Object.fromEntries(PROJECT_ACTION_COUNTS.map(([key, label]) => [key, label]));
 
-export function ProjectOverview({ cards, starterCardIds, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask = taskDisplayStatus, formatDate, query, onQueryChange, readFeedback }) {
+export function ProjectOverview({ cards, starterCardIds, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask = taskDisplayStatus, formatDate, query, onQueryChange, readFeedback, returnedTask, onDismissReturnedTask }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
   const [confirmProjectDiscard, setConfirmProjectDiscard] = useState(false);
   const searchInput = useRef(null);
+  const returnedTaskHeading = useRef(null);
+  const returnedTaskHeadingId = useId();
+  const returnedTaskStatusId = useId();
+  useEffect(() => { if (returnedTask) returnedTaskHeading.current?.focus(); }, [returnedTask]);
   const projectEditorFirst = useRef(null);
   const projectEditorOrigin = useRef(null);
   const projectDiscardContinue = useRef(null);
@@ -224,9 +228,13 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
     project,
     visibleCards: matchingIds ? project.cards.filter(({ card }) => matchingIds.has(card.id)) : project.cards,
   })).filter(({ visibleCards }) => visibleCards.length > 0);
-  const feedbackProject = readFeedback && visible.find(({ project, visibleCards }) => readFeedback.source === 'card'
+  const readFromReturnNotice = readFeedback?.source === 'project-return';
+  const feedbackProject = readFeedback && !readFromReturnNotice && visible.find(({ project, visibleCards }) => readFeedback.source === 'card'
     ? visibleCards.some(({ card }) => card.id === readFeedback.cardId)
     : project.name !== null && project.cards.some(({ card }) => card.id === readFeedback.cardId))?.project;
+  const returnedHandoff = returnedTask && cards.some(card => card.id === returnedTask.cardId)
+    ? handoffs.find(handoff => handoff.id === returnedTask.taskId && handoff.cardId === returnedTask.cardId)
+    : null;
   const unassignedCount = visible.find(({ project }) => project.key === null)?.visibleCards.length ?? 0;
   const projectCount = visible.length - Number(unassignedCount > 0);
   const count = searching
@@ -305,7 +313,27 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
       <div className="overview-heading-summary"><h2>项目总览</h2><small role="status">{count}</small></div>
       <WorkspaceSearch label="查找项目" placeholder="项目、卡片、分组、负责人或卡片编号" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
     </header>
-    {!feedbackProject && readFeedback?.content}
+    {!feedbackProject && (!readFromReturnNotice || !returnedTask) && readFeedback?.content}
+    {returnedTask && <section className="notice project-task-return-notice" aria-labelledby={returnedTaskHeadingId}>
+      <div className="project-task-return-copy">
+        <h3 ref={returnedTaskHeading} id={returnedTaskHeadingId} tabIndex={-1} aria-describedby={returnedTaskStatusId}>
+          {returnedHandoff ? '刚才的交办已移出原列表' : '刚才的交办当前不可用'}
+        </h3>
+        <p id={returnedTaskStatusId} aria-live="polite">{taskGoalPreview((returnedHandoff?.goal ?? returnedTask.goal) || '') || '未记录任务目标'}
+          {returnedHandoff ? ` · 当前状态：${executionStatus(returnedHandoff.execution?.status, returnedHandoff)}` : ' · 当前工作台找不到这条交办'}
+        </p>
+      </div>
+      <div className="project-progress-actions">
+        {returnedHandoff && onViewHandoff && <button className="button" type="button" disabled={busy} onClick={event => {
+          onViewHandoff(returnedHandoff, { trigger: event.currentTarget, overviewTaskSource: 'project', projectReturnShortcut: true });
+        }}>重新打开交办</button>}
+        <button className="text-link" type="button" disabled={busy} onClick={() => {
+          onDismissReturnedTask();
+          searchInput.current?.focus();
+        }}>关闭提示</button>
+      </div>
+      {readFromReturnNotice && readFeedback.content}
+    </section>}
     {editingProjectName && <section className="project-progress-editor" aria-label="编辑项目进展" onKeyDown={(event) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || busy
         || event.target.closest('select')) return;
@@ -448,7 +476,7 @@ function ProjectCycleView({ project, today, progress, view, cardContexts, filter
               <span className="workspace-task-status">{executionStatus(handoff.execution?.status, handoff)}</span>
             </div><small>{card} · {recordedAt ? <time dateTime={recordedAt}>{time}</time> : time}{number}</small>
             {readFeedback?.taskId === handoff.id && readFeedback.content}</div>
-            {onViewHandoff && <button className="button" type="button" disabled={busy} aria-label={`查看交办：${summary}${number}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'project', overviewTaskFallback: cycleSummary.current })}>查看交办</button>}
+            {onViewHandoff && <button className="button" type="button" disabled={busy} data-project-handoff-id={handoff.id} aria-label={`查看交办：${summary}${number}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'project', overviewTaskFallback: cycleSummary.current })}>查看交办</button>}
           </li>;
         })}
       </ul>}
