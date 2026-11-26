@@ -764,7 +764,7 @@
 .workbench .agent-management-form > .agent-retirement-preview { grid-column: 1 / -1; min-width: 0; }
 .workbench .agent-profile-advanced fieldset { display: grid; gap: 8px; min-width: 0; border: 1px solid #344652; border-radius: 7px; padding: 10px; }
 .workbench .agent-profile-advanced legend { color: #d7e5eb; font-size: 12px; font-weight: 700; }
-.workbench .agent-profile-cards { max-height: 240px; overflow: auto; }
+.workbench .agent-assignment-list { display: grid; gap: 8px; max-height: 240px; overflow: auto; padding: 4px; }
 .workbench .agent-assignment-search { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 10px; min-width: 0; }
 .workbench .agent-assignment-search > label { min-width: 0; flex: 1 1 14rem; max-width: 24rem; }
 .workbench .agent-assignment-search input { box-sizing: border-box; width: 100%; min-width: 0; }

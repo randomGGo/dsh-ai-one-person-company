@@ -720,7 +720,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const beforeDiscard = useRef(null);
   const permissionsDisclosure = useRef(null);
   const cardAssignmentsDisclosure = useRef(null);
-  const returnFromOutsideCard = useRef(false);
+  const returnFromInvalidCard = useRef(false);
   const grantFocusIndex = useRef(null);
   const cardSearch = useRef(null);
   const [cardQuery, setCardQuery] = useState('');
@@ -760,17 +760,20 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   ].filter(Boolean).join(' · ');
   const project = draft.projectName?.trim();
   const cardsInScope = useMemo(() => project ? cards.filter(card => card.projectName === project) : cards, [cards, project]);
+  const cardsById = useMemo(() => new Map(cards.map(card => [card.id, card])), [cards]);
+  const unavailableCards = [...selectedCards].filter(id => !cardsById.has(id));
   const selectedOutsideProject = project ? cards.filter(card => selectedCards.has(card.id) && card.projectName !== project) : [];
+  const invalidCardIds = [...unavailableCards, ...selectedOutsideProject.map(card => card.id)];
   const matchedCards = useMemo(() => cardQuery.trim() ? cardsForSearch(cardsInScope, agents, cardQuery) : cardsInScope, [cardsInScope, agents, cardQuery]);
   const cardContexts = useMemo(() => cardSelectionContexts(cards, { showProject: true }), [cards]);
   useEffect(() => setCardQuery(''), [draft.id, project]);
   useEffect(() => {
-    if (!returnFromOutsideCard.current) return;
-    returnFromOutsideCard.current = false;
+    if (!returnFromInvalidCard.current) return;
+    returnFromInvalidCard.current = false;
     if (document.activeElement !== document.body) return;
     const disclosure = cardAssignmentsDisclosure.current;
-    (disclosure?.querySelector('[data-outside-project]') ?? cardSearch.current ?? disclosure?.querySelector('summary'))?.focus();
-  }, [selectedOutsideProject.length]);
+    (disclosure?.querySelector('[data-invalid-card]') ?? cardSearch.current ?? disclosure?.querySelector('summary'))?.focus();
+  }, [unavailableCards.length, selectedOutsideProject.length]);
   const draftDirty = Boolean(modelDraftStatus) || agentManagementDraftDirty(draft, agents);
   const position = organizationCatalog?.positions?.find((item) => item.id === draft.positionId);
   const manager = agents.find((item) => item.id === draft.managerId);
@@ -877,10 +880,10 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
             (control?.disabled ? row?.querySelector('[data-agent-grant-remove]') : control)?.focus();
             return;
           }
-          if (selectedOutsideProject.length) {
+          if (invalidCardIds.length) {
             const disclosure = cardAssignmentsDisclosure.current;
             disclosure.open = true;
-            disclosure.querySelector('[data-outside-project]')?.focus();
+            disclosure.querySelector('[data-invalid-card]')?.focus();
             return;
           }
           moveToSaveCheck.current = document.activeElement === saveControl.current;
@@ -998,10 +1001,22 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       </div>
     </details>
     <details ref={cardAssignmentsDisclosure} className="agent-profile-advanced"><summary>业务卡与指令
+      {unavailableCards.length > 0 && <small> · {unavailableCards.length} 张已选卡片不可用</small>}
       {selectedOutsideProject.length > 0 && <small> · {selectedOutsideProject.length} 张已选卡片超出项目</small>}</summary>
       <label>画布颜色<input disabled={busy} type="color" value={draft.color ?? '#6cb6b3'} onChange={(event) => onDraftChange({ ...draft, color: event.target.value })} /><small>未选颜色时沿用画布默认配色。</small></label>
       <fieldset className="agent-profile-cards"><legend>负责的业务卡</legend>
         <p>保存会把已选卡片负责人设为此 Agent。{project && `当前项目「${project}」· `}已选 {selectedCards.size} 张。</p>
+        {invalidCardIds.length > 0 && <p role="status">请取消以下不可用或超出当前项目的选择，再保存成员。</p>}
+        {invalidCardIds.map(id => {
+          const card = cardsById.get(id);
+          return <label className="agent-profile-check" key={id}>
+            <input type="checkbox" disabled={busy} checked data-invalid-card="" onChange={event => {
+              returnFromInvalidCard.current = document.activeElement === event.target;
+              onDraftChange({ ...draft, cardIds: [...selectedCards].filter(cardId => cardId !== id) });
+            }} /><span>{card ? [card.title, cardContexts.get(id)].filter(Boolean).join(' · ') : '不可用的已选卡片'}
+              <small>{card ? '已选 · 超出当前项目' : `卡片编号：${id}`}</small></span>
+          </label>;
+        })}
         {cardsInScope.length > 1 && <div className="agent-assignment-search">
           <label>查找业务卡片<input ref={cardSearch} type="search" value={cardQuery} disabled={busy}
             placeholder="名称、项目、分组、负责人或卡片编号" onChange={event => setCardQuery(event.target.value)} /></label>
@@ -1010,19 +1025,17 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
             cardSearch.current?.focus();
           }}>清除搜索</button>}
         </div>}
-        {selectedOutsideProject.length > 0 && <p role="status">请取消超出当前项目的选择，再保存成员。</p>}
-        {!matchedCards.length && <p>{cardsInScope.length ? '没有匹配的可选卡片。' : project ? '此项目暂无业务卡。' : '当前没有业务卡。'}</p>}
-        {[...selectedOutsideProject, ...matchedCards].map((card) => {
-          const outside = Boolean(project && card.projectName !== project);
-          return <label className="agent-profile-check" key={card.id}><input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)}
-            data-outside-project={outside ? '' : undefined} onChange={(event) => {
+        {!matchedCards.length && <p role="status">{cardsInScope.length ? '没有匹配的可选卡片。' : project ? '此项目暂无业务卡。' : '当前没有业务卡。'}</p>}
+        {matchedCards.length > 0 && <div className="agent-assignment-list">
+          {matchedCards.map(card => <label className="agent-profile-check" key={card.id}>
+            <input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)} onChange={(event) => {
               const next = new Set(selectedCards);
               if (event.target.checked) next.add(card.id); else next.delete(card.id);
-              if (outside) returnFromOutsideCard.current = document.activeElement === event.target;
               onDraftChange({ ...draft, cardIds: [...next] });
             }} /><span>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}
-              <small>{outside ? '已选 · 超出当前项目' : `当前负责人：${agents.find((agent) => agent.id === card.responsibleAgentId)?.name ?? '无'}`}</small></span></label>;
-        })}
+              <small>当前负责人：{agents.find((agent) => agent.id === card.responsibleAgentId)?.name ?? '无'}</small></span>
+          </label>)}
+        </div>}
       </fieldset>
       <label>指令 / 说明 Markdown<textarea disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadSkill}>导出 SKILL.md</button>}
