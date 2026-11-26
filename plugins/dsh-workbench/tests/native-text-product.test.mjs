@@ -1102,13 +1102,16 @@ describe('Native text host product integration', () => {
       await f.executor.dispose(); await f.scheduler.dispose(); await f.toolGate.dispose(); await f.product.close();
     }
   }, 60_000);
-  it('routes decisions through the change driver and continues only the remaining authorized steps', async () => {
+  it.each(['accept', 'rework'])('routes decisions through the change driver after an independent %s review', async (firstReview) => {
+    const needsRework = firstReview === 'rework';
+    const reworkNote = '第一轮须补交合成验收证据';
     const f = await fixture({ allowArchiveExcerpts: false, maxModelRequests: 8 });
+    f.executor.getGoalWorkflowTaskContext = f.product.getGoalWorkflowTaskContext;
     f.executor.onHandoffTerminal = f.product.onHandoffTerminal;
     const reviewer = await f.store.createAgent({ name: '待决后独立审查者', projectName: '合成项目', description: '独立核对待决后结果' });
     const planned = f.product.goalWorkflow.update({ handoffId: f.handoff.id, action: 'plan', acceptanceMode: 'itemized',
       steps: [{ title: '需Owner决定的合成阶段', acceptance: '结果严格JSON且可核验' },
-        { title: '答案后余下的合成阶段', acceptance: '只按已选影响完成并可核验' }] });
+        ...(!needsRework ? [{ title: '答案后余下的合成阶段', acceptance: '只按已选影响完成并可核验' }] : [])] });
     const [step, remainingStep] = planned.steps;
     const assigned = { assigneeAgentIds: Object.fromEntries(planned.steps.map((item) => [item.id, f.employee.id])),
       reviewerAgentIds: Object.fromEntries(planned.steps.map((item) => [item.id, reviewer.id])) };
@@ -1123,7 +1126,7 @@ describe('Native text host product integration', () => {
     try {
       const preview = await f.product.invokeOwnerAction('previewGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned }]);
       const issuing = f.product.invokeOwnerAction('issueGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned,
-        expectedPreviewDigest: preview.previewDigest, expiresAt: Date.now() + 60_000, maxModelRequests: 8, maxDispatches: 4 }]);
+        expectedPreviewDigest: preview.previewDigest, expiresAt: Date.now() + 60_000, maxModelRequests: 8, maxDispatches: preview.maxDispatches }]);
       const requestId = goalWorkflowRequestIdFor(f.handoff.id, step.id, 1);
       let taskHandoffId = null;
       for (let attempt = 0; attempt < 500 && !taskHandoffId; attempt += 1) {
@@ -1185,7 +1188,7 @@ describe('Native text host product integration', () => {
       const settledDecision = f.store.db.prepare('SELECT * FROM workbench_goal_workflow_decisions WHERE decision_id=?').get(row.decision_id);
       const waitingDecision = f.product.invokeOwnerAction('getGoalWorkflowContinuation', [f.handoff.id]).decisions[0];
       expect(waitingDecision).toMatchObject({ workflowState: 'waiting_external', waitState: 'waiting-external', answerReady: true,
-        resultSummary: finalResult.summary, completedSteps: [], remainingSteps: [{ stepId: step.id }, { stepId: remainingStep.id }] });
+        resultSummary: finalResult.summary, completedSteps: [], remainingSteps: planned.steps.map((item) => ({ stepId: item.id })) });
       const modelRequestsAtWait = f.store.getNativeTextAuthorization(taskHandoffId).modelRequests;
       const streamObservationsAtWait = f.scheduler.diagnostics().observations.length;
       expect(await f.product.goalWorkflowChangeDriver.notify(taskHandoffId)).toMatchObject({ status: 'completed' });
@@ -1267,9 +1270,9 @@ describe('Native text host product integration', () => {
       await f.runtime.stream(reviewerPrompt.agent, reviewerRoute, () => (async function* () { yield 'synthetic independent review'; })());
       const submitted = f.product.goalWorkflow.get(f.handoff.id).steps[0];
       await f.runtime.agentRegistry.withInitiator(reviewerPrompt.agent, () => reviewerTool.execute({ operation: 'review',
-        handoffId: f.handoff.id, stepId: step.id, decision: 'accept', note: '待决答复后独立复核通过', attempt: submitted.attempt,
+        handoffId: f.handoff.id, stepId: step.id, decision: firstReview, note: needsRework ? reworkNote : '待决答复后独立复核通过', attempt: submitted.attempt,
         resultDigest: submitted.attempts.at(-1).resultDigest,
-        checks: submitted.acceptanceItems.map((item) => ({ itemId: item.id, status: 'passed', evidence: '合成复核证据' })) },
+        checks: submitted.acceptanceItems.map((item) => ({ itemId: item.id, status: needsRework ? 'rework' : 'passed', evidence: '合成复核证据' })) },
       { agent: reviewerPrompt.agent, name: reviewerTool.name }));
       await f.product.invokeOwnerAction('pauseGoalWorkflowContinuation', [f.handoff.id]);
       reviewerGate.release.resolve({ frames: [
@@ -1277,18 +1280,115 @@ describe('Native text host product integration', () => {
           message: { content: [{ type: 'text', text: JSON.stringify({ version: 1, summary: '独立复核完成', metrics: [] }) }] } } } },
         { type: 'event', event: { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
       ] });
-      for (let attempt = 0; attempt < 100 && f.product.goalWorkflow.get(f.handoff.id).steps[0].status !== 'accepted'; attempt += 1) {
+      for (let attempt = 0; attempt < 100 && f.product.goalWorkflow.get(f.handoff.id).steps[0].status !== (needsRework ? 'rework' : 'accepted'); attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      expect(f.product.goalWorkflow.get(f.handoff.id).steps[0].status).toBe('accepted');
+      expect(f.product.goalWorkflow.get(f.handoff.id).steps[0].status).toBe(needsRework ? 'rework' : 'accepted');
       const firstReviewerHandoffId = f.product.goalWorkflow.get(f.handoff.id).steps[0].review.reviewTask.handoffId;
       for (let attempt = 0; attempt < 200 && f.store.db.prepare('SELECT status FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(firstReviewerHandoffId)?.status !== 'completed'; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       expect(f.store.db.prepare('SELECT status FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(firstReviewerHandoffId)?.status)
         .toBe('completed');
-      expect(f.product.invokeOwnerAction('getGoalWorkflowContinuation', [f.handoff.id])).toMatchObject({ status: 'paused', reason: 'owner-paused' });
+      expect(f.product.invokeOwnerAction('getGoalWorkflowContinuation', [f.handoff.id])).toMatchObject({ status: 'paused',
+        reason: needsRework ? 'independent-review-did-not-accept' : 'owner-paused' });
       const answeredRenewalPreview = await f.product.invokeOwnerAction('previewGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned }]);
+      if (needsRework) {
+        expect(answeredRenewalPreview).toMatchObject({ carriedDecisions: [], usedDispatches: 2, maxDispatches: 4,
+          reworkBindings: [{ stepId: step.id, sourceAttempt: 1, sourceChildHandoffId: taskHandoffId }] });
+        const readDecision = () => f.store.db.prepare('SELECT * FROM workbench_goal_workflow_decisions WHERE decision_id=?').get(row.decision_id);
+        const readEventCount = () => f.store.db.prepare("SELECT COUNT(*) AS count FROM workbench_goal_workflow_continuation_events WHERE event_type='decision-answered' AND root_handoff_id=?")
+          .get(f.handoff.id).count;
+        const receipt = readDecision();
+        const eventCount = readEventCount();
+        expect(receipt).toMatchObject({ status: 'answered', attempt: 1 });
+        expect(eventCount).toBe(1);
+
+        const previewRework = () => f.product.invokeOwnerAction('previewGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned }]);
+        const setDecision = f.store.db.prepare('UPDATE workbench_goal_workflow_decisions SET status=?,answer_json=?,result_digest=? WHERE decision_id=?');
+        try {
+          const answer = JSON.parse(receipt.answer_json);
+          setDecision.run('answered', JSON.stringify({ ...answer, effect: 'stay_paused' }), receipt.result_digest, receipt.decision_id);
+          await expect(previewRework()).rejects.toThrow('goal-workflow-decision-renewal-binding-stale');
+          setDecision.run('pending_user', null, receipt.result_digest, receipt.decision_id);
+          await expect(previewRework()).rejects.toThrow('goal-workflow-decision-renewal-binding-stale');
+          setDecision.run('answered', receipt.answer_json, '0'.repeat(64), receipt.decision_id);
+          await expect(previewRework()).rejects.toThrow('goal-workflow-decision-renewal-binding-stale');
+        } finally { setDecision.run(receipt.status, receipt.answer_json, receipt.result_digest, receipt.decision_id); }
+        const setReviewedResult = f.store.db.prepare('UPDATE workbench_goal_workflow_reviews SET result_digest=? WHERE review_handoff_id=?');
+        try {
+          setReviewedResult.run('0'.repeat(64), firstReviewerHandoffId);
+          await expect(previewRework()).rejects.toThrow('goal-workflow-decision-renewal-binding-stale');
+        } finally { setReviewedResult.run(submitted.attempts.at(-1).resultDigest, firstReviewerHandoffId); }
+        expect(f.sessionController.prompts).toHaveLength(2);
+
+        const issuingRework = f.product.invokeOwnerAction('issueGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned,
+          expectedPreviewDigest: answeredRenewalPreview.previewDigest, expiresAt: Date.now() + 60_000,
+          maxModelRequests: 8, maxDispatches: answeredRenewalPreview.maxDispatches }]);
+        const previousRequests = new Set(f.sessionController.prompts.map((item) => item.requestId));
+        const next = await waitForMatchingPrompt(f, issuingRework, (entry) => !previousRequests.has(entry.request.requestId));
+        const promptText = next.request.content.map((item) => item.text ?? '').join('\n');
+        expect(promptText).toContain(reworkNote);
+        expect(promptText).not.toContain('已核实，条件满足');
+        projectPromptRequest(f, next.agent, next.request);
+        f.sessionController.acceptPrompt(next.request.sessionId);
+        await remainingExecutorGate.started.promise;
+        const newGrant = await issuingRework;
+        const round2 = f.product.goalWorkflow.get(f.handoff.id).steps[0];
+        expect(round2).toMatchObject({ status: 'dispatched', attempt: 2,
+          attempts: [{ attempt: 1, status: 'rework', childHandoffId: taskHandoffId }, { attempt: 2, status: 'dispatched' }] });
+        expect(round2.childHandoffId).not.toBe(taskHandoffId);
+        expect(newGrant).toMatchObject({ dispatches: 3, maxDispatches: 4 });
+        expect(readDecision()).toEqual(receipt);
+        expect(readEventCount()).toBe(eventCount);
+        const duplicate = await f.product.invokeOwnerAction('answerGoalWorkflowDecision', [{ decisionId: row.decision_id,
+          expectedVersion: renewedDecision.version, optionId: 'satisfied' }]);
+        expect(duplicate.alreadyAnswered).toBe(true);
+        expect(f.sessionController.prompts).toHaveLength(3);
+
+        const finish = (gate, summary) => gate.release.resolve({ frames: [
+          { type: 'event', event: { seq: 3, type: 'assistant/message', data: { turn: 1,
+            message: { content: [{ type: 'text', text: JSON.stringify({ version: 1, summary, metrics: [] }) }] } } } },
+          { type: 'event', event: { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
+        ] });
+        const reworkRoute = await f.runtime.request(next.agent, 1);
+        await f.runtime.stream(next.agent, reworkRoute, () => (async function* () { yield 'synthetic rework result'; })());
+        finish(remainingExecutorGate, '第二轮已补交合成证据');
+        previousRequests.add(next.request.requestId);
+        const secondReviewRequest = await vi.waitFor(() => {
+          const request = f.sessionController.prompts.find((item) => !previousRequests.has(item.requestId));
+          expect(request).toBeDefined();
+          return request;
+        }, { timeout: 5_000 });
+        const secondReviewer = f.sessionController.getAgent(secondReviewRequest.sessionId);
+        expect(secondReviewRequest.content.map((item) => item.text ?? '').join('\n')).toContain('第二轮已补交合成证据');
+        projectPromptRequest(f, secondReviewer, secondReviewRequest);
+        f.sessionController.acceptPrompt(secondReviewRequest.sessionId);
+        await remainingReviewerGate.started.promise;
+        const secondReviewTool = secondReviewer.ctx.tools.get('workbench_manage_goal_workflow', secondReviewer);
+        const secondReviewRoute = await f.runtime.request(secondReviewer, 1);
+        await f.runtime.stream(secondReviewer, secondReviewRoute, () => (async function* () { yield 'synthetic second-round independent review'; })());
+        const secondSubmission = f.product.goalWorkflow.get(f.handoff.id).steps[0];
+        await f.runtime.agentRegistry.withInitiator(secondReviewer, () => secondReviewTool.execute({ operation: 'review',
+          handoffId: f.handoff.id, stepId: step.id, decision: 'accept', note: '补交证据已通过独立复核',
+          attempt: 2, resultDigest: secondSubmission.attempts.at(-1).resultDigest,
+          checks: secondSubmission.acceptanceItems.map((item) => ({ itemId: item.id, status: 'passed', evidence: '第二轮合成证据' })) },
+        { agent: secondReviewer, name: secondReviewTool.name }));
+        finish(remainingReviewerGate, '第二轮独立复核完成');
+        await vi.waitFor(() => expect(f.product.goalWorkflowContinuation.get(f.handoff.id).status).toBe('complete'), { timeout: 5_000 });
+        const finalDigest = secondSubmission.attempts.at(-1).resultDigest;
+        expect(() => f.product.invokeOwnerAction('recordGoalWorkflowDeliveryAcceptance', [{ handoffId: f.handoff.id, stepId: step.id,
+          attempt: 1, resultDigest: submitted.attempts.at(-1).resultDigest }])).toThrow('goal-workflow-delivery-acceptance-binding-changed');
+        const final = await f.product.invokeOwnerAction('recordGoalWorkflowDeliveryAcceptance', [{ handoffId: f.handoff.id, stepId: step.id,
+          attempt: 2, resultDigest: finalDigest, note: '合成终验确认第二轮' }]);
+        expect(final.steps[0]).toMatchObject({ status: 'accepted', attempt: 2,
+          attempts: [{ attempt: 1, status: 'rework' },
+            { attempt: 2, status: 'accepted', deliveryAcceptance: { resultDigest: finalDigest, note: '合成终验确认第二轮' } }] });
+        expect(readDecision()).toEqual(receipt);
+        expect(readEventCount()).toBe(eventCount);
+        expect(f.sessionController.prompts).toHaveLength(4);
+        return;
+      }
       expect(answeredRenewalPreview.carriedDecisions).toMatchObject([{ decisionId: row.decision_id, status: 'answered',
         sourceGrantId: row.grant_id, answer: { optionId: 'satisfied' } }]);
       const answeredRenewal = f.product.invokeOwnerAction('issueGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned,

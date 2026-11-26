@@ -366,8 +366,11 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
           WHERE task_handoff_id=? AND task_request_id=? AND session_id=?
             AND event_type='task-terminal-completed' ORDER BY created_at DESC LIMIT 1`)
           .get(decision.task_handoff_id, decision.task_request_id, decision.session_id);
-        let terminalDigest = null;
-        try { terminalDigest = JSON.parse(terminal?.event_json ?? 'null')?.resultDigest ?? null; } catch {}
+        let terminalResult = null;
+        try { terminalResult = JSON.parse(terminal?.event_json ?? 'null'); } catch {}
+        const sourceCompleted = sourceTask?.status === 'completed' && source?.execution?.status === 'completed'
+          && decision.result_digest && digest(source.execution.result) === decision.result_digest
+          && terminalResult?.resultDigest === decision.result_digest;
         let controlledReceipt = null;
         try { controlledReceipt = decision.controlled_wait_json ? JSON.parse(decision.controlled_wait_json) : null; } catch {}
         const controlledWait = Boolean(controlledReceipt?.hostReceipt?.kind === 'native-finalizer-limit-v1'
@@ -376,16 +379,45 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
           && controlledReceipt.taskRequestId === decision.task_request_id
           && controlledReceipt.sourceExecutionRequestId === decision.source_execution_request_id
           && controlledReceipt.sessionId === decision.session_id);
-        const validStepStatus = decision.status === 'answered' ? ['submitted','accepted','dispatched'] : ['submitted','dispatched'];
         if (!sourceTask || sourceTask.request_id !== decision.task_request_id || !controlledWait && sourceTask.grant_id !== decision.source_grant_id
-          || !(sourceTask.status === 'completed' && source?.execution?.status === 'completed' && decision.result_digest
-            && digest(source.execution.result) === decision.result_digest && terminalDigest === decision.result_digest || controlledWait)
+          || !(sourceCompleted || controlledWait)
           || !source || source.execution.sessionId !== decision.session_id || source.execution.requestId !== decision.source_execution_request_id
-          || !validStepStatus.includes(step?.status) || step.attempt !== decision.attempt || step.childHandoffId !== source.id) {
+          || step?.attempt !== decision.attempt || step.childHandoffId !== source.id) {
           throw new Error('goal-workflow-decision-renewal-binding-stale');
         }
-        const version = decision.version + (decision.status === 'pending_user' ? 1 : 0);
         const answer = decision.answer_json ? JSON.parse(decision.answer_json) : null;
+        if (step.status === 'rework' && decision.status === 'answered' && answer?.effect === 'continue'
+          && sourceCompleted && source.execution.result && !decision.controlled_wait_json
+          && (terminalResult.sourceExecutionRequestId ?? terminalResult.requestId) === decision.source_execution_request_id
+          && sourceTask.role === 'executor' && sourceTask.root_handoff_id === handoffId && sourceTask.step_id === step.id
+          && sourceTask.attempt === step.attempt && sourceTask.session_id === decision.session_id
+          && sourceTask.authorization_id === decision.source_authorization_id) {
+          const attempt = step.attempts?.at(-1);
+          const review = attempt?.review?.decision === 'rework' ? attempt.review.reviewTask : null;
+          const assignment = review?.handoffId ? workflow.getReviewAssignment(review.handoffId) : null;
+          const reviewer = assignment && store.getHandoff(review.handoffId);
+          const answerEvent = store.db.prepare(`SELECT event_json FROM workbench_goal_workflow_continuation_events
+            WHERE event_key=? AND event_type='decision-answered' AND root_handoff_id=?
+              AND task_handoff_id=? AND task_request_id=? AND session_id=?`)
+            .get(`${decision.decision_id}:answered:${decision.version}`, handoffId, source.id, sourceTask.request_id, decision.session_id);
+          let recordedAnswer;
+          try { recordedAnswer = JSON.parse(answerEvent?.event_json ?? 'null'); } catch {}
+          const reviewedResult = { ...source.execution.result, source: 'workbench_execution',
+            submittedBy: { source: 'workflow-continuation', grantId: sourceTask.grant_id } };
+          if (recordedAnswer?.optionId === answer.optionId && recordedAnswer.effect === answer.effect
+            && assignment?.rootHandoffId === handoffId && assignment.stepId === step.id && assignment.attempt === step.attempt
+            && assignment.sourceHandoffId === source.id && assignment.resultDigest === attempt.resultDigest
+            && attempt.resultDigest === digest(reviewedResult)
+            && reviewer?.agentId === assignment.reviewerAgentId && reviewer.agentId === review.reviewerAgentId
+            && reviewer.agentId !== source.agentId && reviewer.execution.status === 'completed' && reviewer.execution.result
+            && reviewer.execution.sessionId === review.sessionId && reviewer.execution.requestId === review.requestId) {
+            // The new grant uses the rework binding below. The old answer stays with the returned result.
+            continue;
+          }
+        }
+        const validStepStatus = decision.status === 'answered' ? ['submitted','accepted','dispatched'] : ['submitted','dispatched'];
+        if (!validStepStatus.includes(step.status)) throw new Error('goal-workflow-decision-renewal-binding-stale');
+        const version = decision.version + (decision.status === 'pending_user' ? 1 : 0);
         carriedDecisions.push({ decisionId: decision.decision_id, sourceGrantId: decision.source_grant_id,
           stepId: decision.step_id, attempt: decision.attempt, status: decision.status, waitKind: decision.wait_kind ?? 'user',
           ...(controlledWait ? { controlledWait: true } : {}),
