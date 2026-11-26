@@ -234,6 +234,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
   const [editingProjectName, setEditingProjectName] = useState(null);
   const [confirmProjectDiscard, setConfirmProjectDiscard] = useState(false);
   const searchInput = useRef(null);
+  const projectResultsId = useId();
   const projectEditorFirst = useRef(null);
   const projectEditorOrigin = useRef(null);
   const projectDiscardContinue = useRef(null);
@@ -347,7 +348,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
   return <section className="graph-overview overview-project-list">
       <header className="graph-heading overview-card-heading">
       <div className="overview-heading-summary"><h2>项目总览</h2><small role="status">{count}</small></div>
-      <WorkspaceSearch label="查找项目" placeholder="项目、卡片、分组、负责人或卡片编号" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
+      <WorkspaceSearch label="查找项目" placeholder="项目、卡片、分组、负责人或卡片编号" query={query} onQueryChange={onQueryChange} inputRef={searchInput} resultsId={projectResultsId} />
     </header>
     {!feedbackProject && (!readFromReturnNotice || !returnedTask) && readFeedback?.content}
     {returnedTask && <OverviewTaskReturnNotice task={returnedTask} cards={cards} handoffs={handoffs} busy={busy} executionStatus={executionStatus}
@@ -399,7 +400,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
       </div>}
       {!projectSave && <p className="project-progress-hint">{projectDraftDirty ? '有未保存的进展。先保存记录或取消编辑，再切换视图。' : '日期按本地日历保存。清除操作会随“保存记录”一并写入。'}</p>}
     </section>}
-    {visible.length ? <div className="overview-project-scroll">{visible.map(({ project, visibleCards }) => <section className="overview-project" key={project.key ?? 'unassigned'}>
+    {visible.length ? <div className="overview-project-scroll" id={projectResultsId}>{visible.map(({ project, visibleCards }) => <section className="overview-project" key={project.key ?? 'unassigned'}>
         <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{visibleCards.length < project.cards.length
           ? `匹配 ${visibleCards.length} / 共 ${project.cards.length} 张卡片` : `${project.cards.length} 张卡片`}</small></div>
       </header>
@@ -428,7 +429,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} statusForTask={statusForTask} />}
       <div className="business-card-grid">{visibleCards.map(({ card }) => <BusinessCard key={card.id} card={card} cardContext={cardContexts.get(card.id)} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} inProject
         readNotice={project === feedbackProject && readFeedback.source === 'card' && card.id === readFeedback.cardId ? readFeedback.content : null} />)}</div>
-    </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目或卡片' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
+    </section>)}</div> : <div className="workspace-empty" id={projectResultsId}><b>{projects.length ? '没有匹配的项目或卡片' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
   </section>;
 }
 

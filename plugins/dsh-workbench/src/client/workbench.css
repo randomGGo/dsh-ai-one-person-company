@@ -909,7 +909,7 @@
 }
 
 /* Stage 2: project cards, status hierarchy and purposeful graph motion. */
-.workbench .overview-project-scroll { grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); grid-auto-rows: max-content; align-items: start; gap: 14px; padding: 2px 4px 2px 2px; }
+.workbench .overview-project-scroll { grid-template-columns: repeat(auto-fit, minmax(min(41rem, 100%), 1fr)); grid-auto-rows: max-content; align-items: start; gap: 14px; padding: 2px 4px 2px 2px; }
 .workbench .overview-project { position: relative; overflow: hidden; border-color: #314b60; border-radius: 13px; padding: 16px; background: linear-gradient(145deg, #142333ed, #0e1924f5); box-shadow: 0 12px 30px #02081155, inset 0 1px 0 #d9f4ff0b; }
 .workbench .overview-project::before { content: ''; position: absolute; top: 0; right: 16px; left: 16px; height: 1px; background: linear-gradient(90deg, transparent, #68d5df8c, transparent); }
 .workbench .overview-project > header { margin-bottom: 13px; }
@@ -933,7 +933,7 @@
 .workbench .overview-project-counts .is-follow-up { border-color: #79633e; color: #edcb8c; background: #2d271c; }
 .workbench .overview-project-counts .is-failed { border-color: #844c49; color: #f2aaa0; background: #332123; }
 .workbench .overview-project-counts .is-completed { border-color: #3d725f; color: #9bdfc0; background: #172d28; }
-.workbench .overview-project .business-card-grid { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 10px; }
+.workbench .overview-project .business-card-grid { grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 10px; }
 .workbench .overview-project-progress { border-color: #314c5f; border-radius: 9px; background: #0d1924a8; }
 .workbench .business-card-grid { gap: 14px; }
 .workbench .workspace-business-card { position: relative; overflow: hidden; border-color: #324b5e; border-radius: 12px; padding: 16px; background: linear-gradient(145deg, #172838, #0e1925 76%); box-shadow: 0 9px 24px #02081055, inset 0 1px 0 #d5f2ff0c; }
@@ -967,6 +967,9 @@
 .workbench .workspace-card-task-goal { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: #d8e5ed; font-size: 13px; line-height: 1.5; }
 .workbench .workspace-card-task-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; color: var(--wb-command-muted, #a8b8cc); font-size: .75rem; }
 .workbench .workspace-card-task-action { white-space: nowrap; }
+.workbench .overview-project .workspace-card-task-info { display: contents; }
+.workbench .overview-project .workspace-card-task-goal { grid-column: 1 / -1; }
+.workbench .overview-project .workspace-card-task-meta { align-self: center; min-width: 0; overflow-wrap: anywhere; }
 .workbench .workspace-card-result { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; color: #a4c8c0; font-size: 11px; line-height: 1.45; }
 .workbench .workspace-card-title { grid-column: 1 / -1; grid-row: 1; padding-inline-end: 23px; }
 .workbench .workspace-card-project { grid-column: 1; grid-row: 2; }
@@ -1010,9 +1013,6 @@
 @keyframes graph-ambient-luminance { 50% { opacity: .42; } }
 @keyframes graph-node-arrive { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: blur(0); } }
 @keyframes active-card-breathe { 50% { box-shadow: 0 0 30px color-mix(in srgb, var(--node-accent), transparent 72%), 0 11px 25px #01060bb3; } }
-@media (max-width: 1100px) {
-  .workbench .overview-project-scroll { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 620px) {
   .workbench .overview-project > header { flex-direction: column; gap: 7px; }
   .workbench .business-card-grid { gap: 10px; }

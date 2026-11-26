@@ -14,9 +14,10 @@ export const overviewDesktopLayout = `
 }
 /* Browse layouts share a readable work-area width; the relation canvas stays full width. */
 .workbench .overview-content.overview-command-deck:not([hidden])[data-overview-view]:not([data-overview-view="graph"]) {
-  grid-template-columns: minmax(0, min(100%, 76rem));
+  grid-template-columns: minmax(0, min(100%, var(--overview-browse-width, 76rem)));
   justify-content: center;
 }
+.workbench .overview-command-deck[data-overview-view="projects"] { --overview-browse-width: 88rem; }
 .workbench .overview-command-header {
   display: flex;
   justify-content: space-between;
@@ -94,6 +95,16 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-deck .overview-card-heading { flex-wrap: wrap; gap: 8px; }
 .workbench .overview-command-deck .overview-card-heading h2 { font-size: 16px; color: var(--overview-copy); }
 .workbench .overview-command-deck .overview-card-search input { min-height: 34px; width: min(330px, 42vw); }
+.workbench .overview-command-deck .overview-project-list > .overview-card-heading {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px 24px;
+  margin: 0;
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--overview-edge);
+}
+.workbench .overview-project-list > .overview-card-heading .overview-search-row { flex: 1 1 18rem; max-inline-size: 25rem; }
+.workbench .overview-command-deck .overview-project-list .overview-search-row input { width: 100%; min-height: 40px; }
 .workbench .overview-command-support {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -105,7 +116,7 @@ export const overviewDesktopLayout = `
   box-sizing: border-box;
   min-inline-size: 0;
   inline-size: 100%;
-  max-inline-size: 76rem;
+  max-inline-size: var(--overview-browse-width, 76rem);
   justify-self: start;
 }
 @container workbench-pane (min-width: 901px) {

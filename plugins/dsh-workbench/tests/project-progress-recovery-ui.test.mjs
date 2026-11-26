@@ -133,6 +133,31 @@ it('ends the wait, retains the project draft through a read fault, and reconcile
 
 it('opens actionable project counts across all dates and returns to the original date range', () => withProjectView(async (page) => {
   const search = page.getByRole('searchbox', { name: '查找项目', exact: true });
+  const resultsId = await search.getAttribute('aria-controls');
+  expect(resultsId).toBeTruthy();
+  const results = page.locator(`[id="${resultsId}"]`);
+  const projectGeometry = () => results.evaluate(el => {
+    const [first, second] = [...el.querySelectorAll(':scope > .overview-project')].map(project => project.getBoundingClientRect());
+    const task = el.querySelector('.workspace-card-task:has(.workspace-card-task-action)');
+    const goal = task.querySelector('.workspace-card-task-goal').getBoundingClientRect();
+    const action = task.querySelector('.workspace-card-task-action').getBoundingClientRect();
+    return {
+      projectsSideBySide: second.left >= first.right,
+      goalFullWidth: Math.abs(goal.width - task.clientWidth) < 2,
+      buttonBelowGoal: action.top >= goal.bottom,
+      horizontalOverflow: el.scrollWidth - el.clientWidth,
+    };
+  });
+  await page.setViewportSize({ width: 1680, height: 900 });
+  expect(await projectGeometry()).toEqual({ projectsSideBySide: true, goalFullWidth: true, buttonBelowGoal: true, horizontalOverflow: 0 });
+  await page.setViewportSize({ width: 900, height: 720 });
+  expect(await projectGeometry()).toEqual({ projectsSideBySide: false, goalFullWidth: true, buttonBelowGoal: true, horizontalOverflow: 0 });
+  await search.fill('没有匹配的合成项目');
+  await results.getByText('没有匹配的项目或卡片', { exact: true }).waitFor();
+  const clearSearch = page.getByRole('button', { name: '清除搜索', exact: true });
+  expect(await clearSearch.getAttribute('aria-controls')).toBe(resultsId);
+  await clearSearch.press('Enter');
+  await search.and(page.locator(':focus')).waitFor();
   await search.fill('内容运营试验');
   const project = page.locator('.overview-project').filter({ has: page.getByRole('heading', { name: '内容运营试验', exact: true }) });
   const cycle = project.locator('.overview-project-cycle');
