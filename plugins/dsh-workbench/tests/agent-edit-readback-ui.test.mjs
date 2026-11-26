@@ -27,6 +27,7 @@ const source = [
   "let revision = 'a'.repeat(64);",
   "let grants = [{ path: 'fixture-docs', archiveBindingId: 'fixture-binding', operations: ['read'] }];",
   "window.saveOtherWindow = (path) => { revision = 'b'.repeat(64); grants = path ? [{ ...grants[0], path }] : []; };",
+  "window.renameInOtherWindow = async () => { await save({ id: 'fixture-agent-2', name: '合成新名称' }); revision = 'b'.repeat(64); };",
   "let previous;",
   "window.editWrites = [];",
   "let savedPermissionGrants = [];",
@@ -67,7 +68,7 @@ const source = [
   "    window.editWrites.push(input);",
   "    if (input.expectedEditRevision !== revision) throw new Error('agent-edit-conflict');",
   "    const result = await save(input);",
-  "    grants = structuredClone(input.archiveGrants); revision = 'c'.repeat(64);",
+  "    if (input.archiveGrants) grants = structuredClone(input.archiveGrants); revision = 'c'.repeat(64);",
   "    return { ...result, archiveGrants: grants, editRevision: revision };",
   "  }",
   "  window.editWrites.push(input.id);",
@@ -96,6 +97,7 @@ async function withAgentEditor(options, test) {
     if (options.permissionDraft) await page.evaluate(() => { window.testPermissionDraft = true; });
     if (options.modelDraft) await page.evaluate(() => { window.testModelDraft = true; });
     await page.addScriptTag({ content: bundle });
+    if (options.inline) { await test({ page }); return; }
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).press('Enter');
     const edit = page.getByRole('button', { name: '继续配置成员：资料整理员' });
     await edit.press('Enter');
@@ -105,6 +107,40 @@ async function withAgentEditor(options, test) {
     await test({ page, form, name, submit });
   } finally { await browser.close(); }
 }
+
+it('rejects a stale card Agent edit and merges only the draft fields the user changed', () =>
+  withAgentEditor({ conflict: true, inline: true }, async ({ page }) => {
+    await page.getByRole('button', { name: '卡片列表', exact: true }).click();
+    await page.getByRole('button', { name: '资料归档核对', exact: true }).click();
+    await page.getByRole('button', { name: '编辑卡片资料', exact: true }).click();
+    const card = page.getByRole('complementary', { name: '业务卡片详情', exact: true });
+    await card.locator('summary').filter({ hasText: /^Agent 配置/ }).click();
+    await card.getByRole('button', { name: '编辑当前负责 Agent：资料整理员' }).click();
+    const editor = card.getByRole('group', { name: /的名称与职责$/u });
+    const name = editor.getByRole('textbox', { name: '名称', exact: true });
+    const duty = editor.getByRole('textbox', { name: '职责说明', exact: true });
+    const save = editor.getByRole('button', { name: '保存 Agent 信息', exact: true });
+    await duty.fill('卡片编辑中的合成职责');
+    await page.evaluate(() => window.renameInOtherWindow());
+    await save.click();
+    await editor.getByRole('alert').getByText('你的草稿仍然保留', { exact: false }).waitFor();
+    expect(await duty.inputValue()).toBe('卡片编辑中的合成职责');
+    expect(await save.isDisabled()).toBe(true);
+    await editor.getByRole('button', { name: '核对当前配置' }).click();
+    await editor.getByText('当前保存的名称 · 合成新名称', { exact: true }).waitFor();
+    expect(await name.inputValue()).toBe('资料整理员');
+    await editor.getByRole('button', { name: '以当前版本继续编辑' }).click();
+    expect(await name.inputValue()).toBe('合成新名称');
+    expect(await name.evaluate((input) => input === document.activeElement)).toBe(true);
+    expect(await duty.inputValue()).toBe('卡片编辑中的合成职责');
+    expect(await page.evaluate(() => window.editWrites.length)).toBe(1);
+    await save.click();
+    await editor.waitFor({ state: 'hidden' });
+    expect(await page.evaluate(() => window.editWrites)).toEqual([
+      { id: 'fixture-agent-2', name: '资料整理员', description: '卡片编辑中的合成职责', expectedEditRevision: 'a'.repeat(64) },
+      { id: 'fixture-agent-2', name: '合成新名称', description: '卡片编辑中的合成职责', expectedEditRevision: 'b'.repeat(64) },
+    ]);
+  }), 20_000);
 
 it('protects both model drafts when saving or leaving the Agent editor', () =>
   withAgentEditor({ modelDraft: true }, async ({ page, form, name, submit }) => {

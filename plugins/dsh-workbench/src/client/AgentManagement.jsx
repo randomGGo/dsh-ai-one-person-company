@@ -1125,7 +1125,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       {downloadError && <p className="notice notice-error" role="alert">{downloadError}</p>}
     </details>
     {draft.id && typeof onListAgentProfileVersions === 'function' && typeof onGetAgentProfileVersion === 'function' && <AgentProfileHistory
-      key={draft.id} draft={draft} organizationCatalog={organizationCatalog} busy={busy} draftBlocked={retirementBlocked || draftDirty}
+      key={draft.id} draft={draft} savedAgent={savedAgent} organizationCatalog={organizationCatalog} busy={busy} draftBlocked={retirementBlocked || draftDirty}
       onDraftChange={(restoredDraft) => { onDraftChange(restoredDraft); nameControl.current?.focus(); }}
       onList={onListAgentProfileVersions} onRead={onGetAgentProfileVersion} />}
     {previewHierarchy && isCeo && <p className="note">CEO 是固定组织根节点，不能停用或设置上级。</p>}
@@ -1153,7 +1153,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   </div>;
 }
 
-function AgentProfileHistory({ draft, organizationCatalog, busy, draftBlocked, onDraftChange, onList, onRead }) {
+function AgentProfileHistory({ draft, savedAgent, organizationCatalog, busy, draftBlocked, onDraftChange, onList, onRead }) {
   const [versions, setVersions] = useState(null);
   const [selectedId, setSelectedId] = useState('');
   const [loaded, setLoaded] = useState(null);
@@ -1222,6 +1222,25 @@ function AgentProfileHistory({ draft, organizationCatalog, busy, draftBlocked, o
     }
   };
 
+  const fieldValue = (field, value) => {
+    if (field === 'positionId') return organizationCatalog?.positions?.find((item) => item.id === value)?.name ?? (value ? `当前不可用（${value}）` : '未配置');
+    if (field === 'skillIds') return (value ?? []).map((id) => organizationCatalog?.skills?.find((item) => item.id === id)?.name ?? `当前不可用（${id}）`).join('、') || '未配置';
+    if (field === 'color') return value || '未设置';
+    return value || '未填写';
+  };
+  const differences = loaded && savedAgent ? [
+    ['name', '名称', savedAgent.name, loaded.profile.name],
+    ['description', '职责', savedAgent.description, loaded.profile.description],
+    ['deliverables', '交付内容', savedAgent.deliverables, loaded.profile.deliverables],
+    ['positionId', '岗位', savedAgent.positionId ?? null, loaded.profile.positionId ?? null],
+    ['skillIds', '技能', savedAgent.skillIds ?? [], loaded.profile.skillIds],
+    ['color', '颜色', savedAgent.color ?? null, loaded.profile.color ?? null],
+    ['instructions', '岗位指令', savedAgent.instructions ?? '', loaded.instructions],
+  ].filter(([field, , current, historical]) => Array.isArray(current)
+    ? current.length !== historical.length || current.some((value, index) => value !== historical[index])
+    : current !== historical) : null;
+  const instructionsDiffer = Boolean(loaded && savedAgent && (savedAgent.instructions ?? '') !== loaded.instructions);
+
   return <details className="agent-profile-advanced agent-profile-history">
     <summary>已保存的版本</summary>
     <p>版本记录从后续手动保存开始。选择「带入编辑草稿」后可先检查内容，再保存为新版。带入前后的权限和启用状态相同。</p>
@@ -1243,7 +1262,19 @@ function AgentProfileHistory({ draft, organizationCatalog, busy, draftBlocked, o
       <p>交付内容：{loaded.profile.deliverables || '未填写'}</p>
       <p>岗位：{organizationCatalog?.positions?.find((item) => item.id === loaded.profile.positionId)?.name ?? (loaded.profile.positionId ? `当前不可用（${loaded.profile.positionId}）` : '未配置')}</p>
       <p>技能：{loaded.profile.skillIds.map((id) => organizationCatalog?.skills?.find((item) => item.id === id)?.name ?? `当前不可用（${id}）`).join('、') || '未配置'}</p>
-      <details><summary>查看该版本的岗位指令</summary><pre>{loaded.instructions || '未填写'}</pre></details>
+      <details><summary>查看该版本的岗位指令</summary>
+        {instructionsDiffer ? <div><small>当前已保存</small><pre>{savedAgent.instructions || '未填写'}</pre><small>所选历史版本</small><pre>{loaded.instructions || '未填写'}</pre></div>
+          : <pre>{loaded.instructions || '未填写'}</pre>}
+      </details>
+      <section className="agent-profile-history-differences" aria-label="与当前已保存配置的差异">
+        <h5>与当前已保存配置的差异</h5>
+        {differences !== null && <p>对照以本页读取的已保存配置为准。</p>}
+        {differences === null ? <p>未取得当前已保存配置，暂无法比较差异。</p> : differences.length ? <ul>{differences.map(([field, label, current, historical]) => <li key={field}>
+          <strong>{label}</strong>
+          {field === 'instructions' ? <p><small>当前已保存与所选历史版本不同，内容见上方指令预览</small></p>
+            : <p><small>当前已保存</small> {fieldValue(field, current)}<br /><small>所选历史版本</small> {fieldValue(field, historical)}</p>}
+        </li>)}</ul> : <p>所选版本与当前已保存配置一致。</p>}
+      </section>
     </section>}
   </details>;
 }

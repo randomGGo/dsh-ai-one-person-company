@@ -367,6 +367,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [agentDraft, setAgentDraft] = useState({ name: '', description: '' });
   const [editingAgentId, setEditingAgentId] = useState(null);
   const [editingAgentDraft, setEditingAgentDraft] = useState({ name: '', description: '' });
+  const inlineAgentBaseline = useRef(null);
+  const [inlineAgentConflict, setInlineAgentConflict] = useState(null);
   const [agentManagementDraft, setAgentManagementDraft] = useState(null);
   const [agentModelDrafts, setAgentModelDrafts] = useState({ dsh: null, local: null });
   const updateAgentModelDraft = useCallback((source, status) => {
@@ -1749,28 +1751,65 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }
     } else if (result.origin === 'assignment') {
       if (cardAssignmentOnly && result.cardId === selectedCard?.id) chooseCreatedAgent(agent);
-    } else {setEditingAgentId(agent.id);setEditingAgentDraft(agentDraft.name.trim()?{...agentDraft}:{name:agent.name,description:agent.description??''});setAgentDraft({name:'',description:''});}
+    } else {
+      openInlineAgentEdit(agent, agentDraft.name.trim() ? { ...agentDraft } : undefined);
+      setAgentDraft({ name: '', description: '' });
+    }
   }, '原成员保存已确认；未重复添加。请核对现有成员后继续编辑。');
+
+  const openInlineAgentEdit = (agent, initialDraft = inlineAgentDetails(agent)) => {
+    inlineAgentBaseline.current = { adapter, id: agent.id, revision: agent.editRevision, draft: inlineAgentDetails(agent) };
+    setInlineAgentConflict(null);
+    setEditingAgentId(agent.id);
+    setEditingAgentDraft(initialDraft);
+  };
 
   const beginEditAgent = () => {
     const agent = workspace.agents.find((item) => item.id === draft.responsibleAgentId);
     if (!agent) return;
     cardFocusTarget.current = 'agent';
-    setEditingAgentId(agent.id);
-    setEditingAgentDraft({ name: agent.name, description: agent.description ?? '' });
+    openInlineAgentEdit(agent);
     setError(''); setMessage('');
   };
 
   const cancelEditAgent = () => {
+    inlineAgentBaseline.current = null;
+    setInlineAgentConflict(null);
     setEditingAgentId(null);
     setEditingAgentDraft({ name: '', description: '' });
   };
 
-  const saveAgent = () => run(async () => {
-    const saved = await adapter.updateAgent({ id: editingAgentId, ...editingAgentDraft });
-    setWorkspace((old) => ({ ...old, agents: old.agents.map((item) => item.id === saved.id ? saved : item) }));
-    cancelEditAgent();
-  }, 'Agent 信息已更新，仅影响之后创建的交办；已有快照保持不变');
+  const saveAgent = () => {
+    const baseline = inlineAgentBaseline.current;
+    if (!baseline || baseline.adapter !== adapter || baseline.id !== editingAgentId || inlineAgentConflict) return;
+    return run(async () => {
+      const saved = await adapter.updateAgent({ id: editingAgentId, ...editingAgentDraft,
+        ...(baseline.revision ? { expectedEditRevision: baseline.revision } : {}) });
+      setWorkspace((old) => ({ ...old, agents: old.agents.map((item) => item.id === saved.id ? saved : item) }));
+      cancelEditAgent();
+    }, 'Agent 信息已更新，仅影响之后创建的交办；已有快照保持不变', reason => {
+      if (reason === 'agent-edit-conflict') setInlineAgentConflict({});
+      else setError(reason);
+    });
+  };
+
+  const checkInlineAgent = () => run(async () => {
+    const current = await readWithDeadline(readVisibleWorkspace);
+    const latest = current?.agents?.find((item) => item.id === editingAgentId && item.status === 'enabled' && item.editRevision);
+    setInlineAgentConflict(latest ? { latest } : { error: '未读到原成员的当前配置。请核对成员是否仍启用。草稿仍保留。' });
+  }, undefined, () => setInlineAgentConflict({ error: '无法核对原成员的当前配置。草稿仍保留，可以重试。' }));
+
+  const continueInlineAgent = () => {
+    const latest = inlineAgentConflict?.latest;
+    const baseline = inlineAgentBaseline.current;
+    if (!latest || baseline?.adapter !== adapter || latest.id !== baseline.id) return;
+    const current = inlineAgentDetails(latest);
+    const { draft: rebased } = rebaseAgentManagementDraft(baseline.draft, editingAgentDraft, current, true);
+    inlineAgentBaseline.current = { adapter, id: latest.id, revision: latest.editRevision, draft: current };
+    setWorkspace((old) => ({ ...old, agents: old.agents.map((item) => item.id === latest.id ? latest : item) }));
+    setEditingAgentDraft(rebased);
+    setInlineAgentConflict(null);
+  };
 
   const startAgentManagementDraft = (agent = null, initial = {}) => {
     if(agentSaveIntent.current.pending()&&agentSaveIntent.current.hasPayload()){setError('上次成员保存结果尚未确认，请先重试原保存。');return false;}
@@ -4398,8 +4437,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <summary data-inline-agent-section>Agent 配置 <span>{cardAgentDraftDirty ? '草稿待保存' : '名称、职责与新建 Agent'}</span></summary>
         <div className="section-title agent-title"><div><p className="eyebrow">Agent 配置</p><h3>Agent 名称与职责</h3></div></div>
         {editingAgent ? <CardAgentEditor key={editingAgent.id} agent={editingAgent} draft={editingAgentDraft}
-            assigned={editingAgent.id === draft.responsibleAgentId} locked={recordEditingLocked} dirty={agentEditDirty}
-            onChange={setEditingAgentDraft} onSave={saveAgent} onCancel={() => {
+            assigned={editingAgent.id === draft.responsibleAgentId} locked={recordEditingLocked} dirty={agentEditDirty} conflict={inlineAgentConflict}
+            onCheck={checkInlineAgent} onContinue={continueInlineAgent} onChange={setEditingAgentDraft} onSave={saveAgent} onCancel={() => {
               inlineAgentReturnFocus.current = true;
               cancelEditAgent();
             }} /> : workspace.agents.some((agent) => agent.id === draft.responsibleAgentId) && <div className="agent-edit">
@@ -4710,11 +4749,16 @@ function TaskCardSnapshot({ snapshot, archived = false }) {
   </details>;
 }
 
-function CardAgentEditor({ agent, draft, assigned, locked, dirty, onChange, onSave, onCancel }) {
+function inlineAgentDetails(agent) {
+  return { name: agent.name, description: agent.description ?? '' };
+}
+
+function CardAgentEditor({ agent, draft, assigned, locked, dirty, conflict, onCheck, onContinue, onChange, onSave, onCancel }) {
   const [confirm, setConfirm] = useState(false);
   const keepEditing = useRef(null);
   const previousFocus = useRef(null);
   const cancel = useRef(null);
+  const nameField = useRef(null);
   const ask = () => {
     if (!dirty) { onCancel(); return; }
     previousFocus.current = document.activeElement;
@@ -4735,10 +4779,22 @@ function CardAgentEditor({ agent, draft, assigned, locked, dirty, onChange, onSa
     else ask();
   }}>
     {!assigned && <p className="note">正在编辑原负责人「{agent.name}」的 Agent 草稿。</p>}
-    <label>名称<input disabled={locked} maxLength={80} value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
+    <label>名称<input ref={nameField} disabled={locked} maxLength={80} value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
     <label>职责说明<input disabled={locked} maxLength={600} value={draft.description} onChange={(event) => onChange({ ...draft, description: event.target.value })} /></label>
-    <button className="button button-primary" disabled={locked || confirm || !draft.name.trim()} onClick={onSave} type="button">保存 Agent 信息</button>
+    <button className="button button-primary" disabled={locked || confirm || Boolean(conflict) || !draft.name.trim()} onClick={onSave} type="button">保存 Agent 信息</button>
     <button className="button" ref={cancel} disabled={locked} aria-expanded={confirm} onClick={confirm ? resume : ask} type="button">取消</button>
+    {conflict && <div className="notice inline-agent-conflict">
+      <p role="alert">{conflict.error ?? '当前已保存的 Agent 配置有变化。你的草稿仍然保留。'}</p>
+      {conflict.latest ? <>
+        <p>当前保存的名称 · {conflict.latest.name}</p>
+        <p>当前保存的职责 · {conflict.latest.description || '未填写'}</p>
+        <p>继续后，你修改过的字段保留在草稿，其他字段采用当前保存值。</p>
+        <button className="button" type="button" disabled={locked || confirm} onClick={() => {
+          onContinue();
+          nameField.current?.focus();
+        }}>以当前版本继续编辑</button>
+      </> : <button className="button" type="button" disabled={locked || confirm} onClick={onCheck}>核对当前配置</button>}
+    </div>}
     {confirm && <div className="notice agent-discard-draft" role="group" aria-label={`放弃 ${agent.name} 的草稿`}>
       <p>名称或职责修改尚未保存。放弃后会回到上次保存的内容。</p>
       <div className="agent-management-actions">

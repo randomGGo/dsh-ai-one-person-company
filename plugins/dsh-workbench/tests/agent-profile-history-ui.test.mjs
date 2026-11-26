@@ -45,7 +45,7 @@ it('keeps Agent profile history reads scoped across timeout, retry, and switchin
     page.setDefaultTimeout(4500);
     await page.clock.install();
     await page.route('**/*', route => route.abort());
-    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await page.setContent('<html lang="zh"><head><style>.agent-profile-history-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }</style></head><body><main id="root"></main></body></html>');
     await page.addScriptTag({ content: bundle });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /Agent 设置/ }).click();
 
@@ -107,8 +107,19 @@ it('keeps Agent profile history reads scoped across timeout, retry, and switchin
     await page.evaluate(() => window.resolveHistory('read', 'agent-b', 0, {
       agentId: 'agent-b', versionId: 'b-v1', versionNumber: 1,
       profile: { name: '乙历史草稿', description: '乙历史职责', deliverables: '乙历史交付', color: null, positionId: null, skillIds: [] },
-      instructions: '乙历史指令',
+      instructions: '乙历史指令'.repeat(180),
     }));
+    await page.setViewportSize({ width: 360, height: 800 });
+    const differences = historyB.getByRole('region', { name: '与当前已保存配置的差异' });
+    await differences.getByText('职责', { exact: true }).waitFor();
+    expect(await differences.locator('li > strong').allTextContents()).toEqual(['名称', '职责', '交付内容', '岗位指令']);
+    expect(await differences.getByText('与当前已保存配置的差异', { exact: true }).count()).toBe(1);
+    await historyB.locator('.agent-profile-history-preview').getByText('查看该版本的岗位指令', { exact: true }).click();
+    const instructions = historyB.locator('.agent-profile-history-preview details pre');
+    expect(await instructions.nth(0).textContent()).toBe('合成成员乙指令');
+    expect(await instructions.nth(1).textContent()).toBe('乙历史指令'.repeat(180));
+    expect(await instructions.nth(1).evaluate((node) => getComputedStyle(node).overflowWrap)).toBe('anywhere');
+    expect(await page.evaluate(() => window.profileWrites)).toEqual([]);
     await historyB.getByRole('button', { name: '带入编辑草稿', exact: true }).click();
     await expect.poll(() => page.getByLabel('名称').inputValue()).toBe('乙历史草稿');
     expect(await page.getByLabel('名称').evaluate(el => el === document.activeElement)).toBe(true);
