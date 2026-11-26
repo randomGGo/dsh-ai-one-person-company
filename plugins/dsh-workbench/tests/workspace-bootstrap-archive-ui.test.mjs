@@ -332,7 +332,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const refresh = refreshPage.getByRole('button', { name: '刷新工作台', exact: true });
       await refreshPage.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
       const taskList = refreshPage.getByRole('region', { name: '任务筛选结果' });
-      await taskList.getByText('合成交办').waitFor();
+      await taskList.getByText('合成交办', { exact: true }).waitFor();
       const search = refreshPage.getByRole('searchbox', { name: '搜索任务' });
       await search.fill('合成交办');
       const feedback = refreshPage.locator('.workspace-refresh-feedback[role="status"]');
@@ -351,7 +351,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await feedback.textContent()).toContain('正在刷新工作台');
       await refreshPage.clock.runFor(4500);
       await feedback.getByText(/仍在从 DSH 读取/).waitFor();
-      expect(await taskList.getByText('合成交办').isVisible()).toBe(true);
+      expect(await taskList.getByText('合成交办', { exact: true }).isVisible()).toBe(true);
       await refreshPage.clock.runFor(10_000);
       await feedback.getByText(/本次刷新失败/).waitFor();
       expect(await feedback.locator('time').getAttribute('datetime')).toBe(firstRead);
@@ -373,14 +373,14 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await feedback.textContent()).toBe('');
       await refreshPage.evaluate(() => window.finishLateRefresh());
       await refreshPage.clock.runFor(1000);
-      expect(await taskList.getByText('合成交办').isVisible()).toBe(true);
+      expect(await taskList.getByText('合成交办', { exact: true }).isVisible()).toBe(true);
       expect(await search.inputValue()).toBe('合成交办');
 
       await refreshPage.evaluate(() => { window.partialManualRefresh = true; });
       await refresh.press('Enter');
       await feedback.getByText(/本次刷新失败/).waitFor();
       expect(Date.parse(await feedback.locator('time').getAttribute('datetime'))).toBeGreaterThan(Date.parse(firstRead));
-      expect(await taskList.getByText('合成交办').isVisible()).toBe(true);
+      expect(await taskList.getByText('合成交办', { exact: true }).isVisible()).toBe(true);
       expect(await search.inputValue()).toBe('合成交办');
     } finally { await refreshPage.close(); }
     const timeoutPage = await browser.newPage({ serviceWorkers: 'block' });
@@ -549,19 +549,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await report.getByText(/^当前待跟进 ·/).press('Enter');
     await report.getByText(/^验收队列 ·/).press('Enter');
     await report.locator('.workspace-task-row').getByText('合成交办', { exact: true }).waitFor();
-    await report.locator('.review-queue-row').getByText('合成独立复核', { exact: true }).waitFor();
+    await report.locator('.review-queue-row').getByText('成果摘要：合成独立复核', { exact: true }).waitFor();
     await report.getByRole('heading', { name: /1 条待独立复核/ }).waitFor();
     await report.getByText('队列不随日报日期切换；任务待跟进与失败诊断分别显示。', { exact: true }).waitFor();
     const history = report.locator('.daily-review-queues > section').filter({
       has: todo.getByRole('heading', { name: /历史验收记录/ }),
     });
-    await history.getByText('已失效的合成回执', { exact: true }).waitFor();
+    await history.getByText('成果摘要：已失效的合成回执', { exact: true }).waitFor();
     await report.locator(':scope > summary').press('Enter');
     await report.locator('.workspace-task-row').waitFor({ state: 'detached' });
     expect(await report.locator('.review-queue-row').count()).toBe(0);
     await report.locator(':scope > summary').press('Enter');
     await report.getByText(/^验收队列 ·/).press('Enter');
-    await report.locator('.review-queue-row').getByText('合成独立复核', { exact: true }).waitFor();
+    await report.locator('.review-queue-row').getByText('成果摘要：合成独立复核', { exact: true }).waitFor();
     await report.locator(':scope > summary').press('Enter');
     const initialOverviewReads = await todo.evaluate(() => window.todoReads.overview.length);
     await todo.getByRole('button', { name: '刷新工作台', exact: true }).click();
@@ -570,11 +570,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await todo.evaluate(() => window.reads.full)).toBe(0);
     await todo.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
     const taskList = todo.getByRole('region', { name: '任务筛选结果' });
-    await taskList.getByText('合成交办').waitFor();
+    await taskList.getByText('合成交办', { exact: true }).waitFor();
     expect(await todo.evaluate(() => window.reads.full)).toBe(0);
     const search = todo.getByRole('searchbox', { name: '搜索任务' });
     await search.fill('合成 Agent');
-    await taskList.getByText('合成交办').waitFor();
+    await taskList.getByText('合成交办', { exact: true }).waitFor();
     await todo.waitForFunction(() => window.todoReads.overview.includes('fixture-overview'));
     expect(await todo.evaluate(() => window.todoReads.fullRefresh)).toEqual([]);
     await todo.evaluate(() => { window.returnOnlySummary = true; });
@@ -603,7 +603,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     });
     await open.press('Enter');
     await readNotice.getByText('读取超过 15 秒', { exact: true }).waitFor();
-    await taskList.getByText('合成交办').waitFor();
+    await taskList.getByText('合成交办', { exact: true }).waitFor();
     expect(await todo.getByRole('region', { name: '交办执行历史' }).count()).toBe(0);
 
     await todo.evaluate(() => {
@@ -613,7 +613,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     });
     await readNotice.getByRole('button', { name: '重试读取任务' }).press('Enter');
     await todo.getByRole('status').filter({ hasText: '完整任务记录读取失败' }).waitFor();
-    await taskList.getByText('合成交办').waitFor();
+    await taskList.getByText('合成交办', { exact: true }).waitFor();
     expect(await search.inputValue()).toBe('合成 Agent');
     await todo.getByRole('button', { name: '重新读取', exact: true }).click();
     const snapshot = todo.getByRole('region', { name: '交办执行历史' }).locator('.current-task-record .task-card-snapshot');

@@ -3788,7 +3788,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     : null;
   const ceoReadSource = activeTab === 'overview' && showOverview ? taskOpenFeedback?.options.overviewTaskSource : undefined;
   const ceoReadFeedback = ceoReadSource === 'report' || ceoReadSource === 'patrol'
-    ? { source: ceoReadSource, ...taskOpenFeedback.options.ceoReadLocation, content: taskReadNotice }
+    ? { source: ceoReadSource, ...taskOpenFeedback.options.ceoReadLocation, ...taskOpenFeedback.options.taskReadRow, content: taskReadNotice }
+    : null;
+  const todoRowReadFeedback = activeTab === 'todo' && !taskReadFromDetail && taskOpenFeedback?.options.taskReadRow
+    ? { ...taskOpenFeedback.options.taskReadRow, content: taskReadNotice }
     : null;
   const todoReviewReadFeedback = activeTab === 'todo' && !taskReadFromDetail && taskOpenFeedback?.options.todoReviewReadKey
     ? { key: taskOpenFeedback.options.todoReviewReadKey, content: taskReadNotice }
@@ -3836,7 +3839,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {!taskReadFromCardHistory && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && taskReadNotice}
+    {!taskReadFromCardHistory && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -4056,7 +4059,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           goalControl?.focus({ preventScroll: true });
           goalControl?.scrollIntoView({ block: 'nearest' });
         }); }}
-        reviewReadFeedback={todoReviewReadFeedback}
+        reviewReadFeedback={todoReviewReadFeedback} taskReadFeedback={todoRowReadFeedback}
         composerOpen={composerOpen}
         composerHasDraft={composerHasDraft}
         composerTriggerRef={composerTriggerRef}

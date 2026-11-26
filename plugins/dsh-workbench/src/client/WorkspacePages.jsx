@@ -541,6 +541,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
   busy, onViewHandoff, executionStatus, statusForTask, formatDate, ceoManualPatrol = null, ceoManualReviewHandoff = null, ceoScheduleAdapter = null, ceoScheduleIntake = null, runtimeDiagnostics = null, manualPatrolFeedback, onRunManualPatrol, onRefreshManualPatrol, onCreateCEOReview, onPrepareScheduleIntake, onCreateSchedule, onDisableSchedule, readFeedback }) {
   const [reportExpanded, setReportExpanded] = useState(false);
   const [reviewQueueExpanded, setReviewQueueExpanded] = useState(false);
+  const [expandedTaskLists, setExpandedTaskLists] = useState({});
   const [selectedReportDate, setSelectedReportDate] = useState(null);
   const [reportPage, setReportPage] = useState(null);
   const [reportQuery, setReportQuery] = useState('');
@@ -617,6 +618,14 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
     nextEventIndex.current = null;
   }, [eventLimit]);
   const { followUp, awaitingAcceptance, failed } = currentDailyFollowUp(handoffs, statusForTask);
+  const toggleTaskList = (event, group) => {
+    if (event.target !== event.currentTarget) return;
+    const open = event.currentTarget.open;
+    setExpandedTaskLists(old => ({ ...old, [group]: open }));
+  };
+  const readGroup = readFeedback?.group;
+  const feedbackOnTaskList = reportExpanded && expandedTaskLists[readGroup]
+    && (readGroup !== 'awaiting-acceptance' || awaitingAcceptance.length > 0);
   const pendingUserReviews = pendingUserDecisionRequests(reviewRequests).length;
   const snapshotTasks = useMemo(() => ceoManualPatrol ? new Map(handoffs.map((item) => [item.id, item])) : null, [ceoManualPatrol, handoffs]);
   const { handoffById, activityById } = useMemo(() => {
@@ -661,7 +670,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
         </small>
       </span></summary>
       <div className="daily-report-body" role="region" aria-label="CEO 日报内容">
-        {reportExpanded && !feedbackOnEvent && !feedbackOnReview && readFeedback?.content}
+        {reportExpanded && !feedbackOnEvent && !feedbackOnReview && !feedbackOnTaskList && readFeedback?.content}
         {reportExpanded && <details className="daily-report-current" onToggle={(event) => {
           if (event.target === event.currentTarget) setReviewQueueExpanded(event.currentTarget.open);
         }}>
@@ -670,16 +679,18 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
             readFeedback={feedbackOnReview ? readFeedback : null} />
           <p>验收记录不代表业务指标变化或正式业务审批。</p>
         </details>}
-        <details className="daily-report-current"><summary>当前待跟进 · {followUp.length} 条</summary>
+        <details className="daily-report-current" onToggle={event => toggleTaskList(event, 'follow-up')}><summary>当前待跟进 · {followUp.length} 条</summary>
           {reportExpanded && <TaskList items={followUp} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate}
-            activityById={activityById} handoffById={handoffById} emptyText="当前没有待跟进任务。" />}
+            activityById={activityById} handoffById={handoffById} emptyText="当前没有待跟进任务。"
+            readGroup="follow-up" readFeedback={feedbackOnTaskList ? readFeedback : null} />}
         </details>
-        {awaitingAcceptance.length > 0 && <details className="daily-report-current"><summary>待用户终验 · {awaitingAcceptance.length} 项任务</summary>
+        {awaitingAcceptance.length > 0 && <details className="daily-report-current" onToggle={event => toggleTaskList(event, 'awaiting-acceptance')}><summary>待用户终验 · {awaitingAcceptance.length} 项任务</summary>
           {reportExpanded && <TaskList items={awaitingAcceptance} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate}
-            activityById={activityById} handoffById={handoffById} />}
+            activityById={activityById} handoffById={handoffById} readGroup="awaiting-acceptance" readFeedback={feedbackOnTaskList ? readFeedback : null} />}
         </details>}
-        <details className="daily-report-current"><summary>失败诊断 · {failed.length} 条</summary>
-          {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
+        <details className="daily-report-current" onToggle={event => toggleTaskList(event, 'failed')}><summary>失败诊断 · {failed.length} 条</summary>
+          {reportExpanded && <TaskList items={failed} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate}
+            emptyText="当前没有失败记录。" readGroup="failed" readFeedback={feedbackOnTaskList ? readFeedback : null} />}
         </details>
         <div className="daily-report-day" role="group" aria-label="日报记录">
           <div className="button-row">
@@ -2279,7 +2290,7 @@ function TodoUnreadableResult({ tasks, cards, unreadableCount, onRefresh, refres
   </div>;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2509,8 +2520,11 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       }}>刷新并继续搜索</button>}
       {hasMatchesOutsideFilter && <button className="button" type="button" aria-controls="todo-task-results" onClick={showAllTasks}>查看全部 {allMatchedCount} 条匹配</button>}
     </div>}
-    <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>
+    <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>
+      {taskReadFeedback && !groups.some(group => group.id === taskReadFeedback.group) && taskReadFeedback.content}
+      {groups.map((group) =>
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
+        readFeedback={taskReadFeedback}
         onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} numberKind={numberLookup?.kind} resultNeedle={resultNeedle} fullSummaries={fullSummaries} />
     )}
       {(unreadableMatches.length > 0 || showUnreadableWorkspace) && <TodoUnreadableResult key={query.trim()}
@@ -2615,7 +2629,7 @@ function TaskResultPreview({ summary, matchExcerpt, coordinator = false, id }) {
   return text ? <small className="task-result-preview">{label}：{taskGoalPreview(text)}</small> : null;
 }
 
-function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, numberKind, resultNeedle, fullSummaries }) {
+function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, numberKind, resultNeedle, fullSummaries, readFeedback }) {
   const headingId = useId();
   const [limit, setLimit] = useState(TODO_TASK_BATCH_SIZE);
   const section = useRef(null);
@@ -2631,6 +2645,7 @@ function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate
   return <section className={`todo-group todo-${group.id}`} ref={section} aria-labelledby={headingId}>
     <h3 id={headingId}>{group.label}<span>{total}</span></h3>
     <TaskList items={remaining > 0 ? group.items.slice(0, limit) : group.items} cards={cards} busy={busy} onView={onView}
+      readGroup={group.id} readFeedback={readFeedback}
       executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} emptyText="暂无记录。" numberKind={numberKind} resultNeedle={resultNeedle} fullSummaries={fullSummaries} />
     {remaining > 0 && <button className="button" type="button" aria-label={`加载更多${group.label}任务，剩余 ${remaining} 条`} onClick={() => {
       focusTaskIndex.current = limit;
@@ -2639,10 +2654,12 @@ function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate
   </section>;
 }
 
-function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId, numberKind, resultNeedle, fullSummaries }) {
+function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId, numberKind, resultNeedle, fullSummaries, readGroup, readFeedback }) {
   const listId = useId();
   const cardById = new Map(cards.map((card) => [card.id, card]));
-  if (!items.length) return <p className="empty">{emptyText}</p>;
+  const feedback = readFeedback?.group === readGroup ? readFeedback : null;
+  const fallback = feedback && !items.some(item => item.id === feedback.taskId) ? feedback.content : null;
+  if (!items.length) return <>{fallback}<p className="empty">{emptyText}</p></>;
   const goals = items.map((item) => activityById?.has(item.id) ? taskGoalPreview(item.goal) : item.goal);
   const goalCounts = new Map();
   for (const goal of goals) goalCounts.set(goal, (goalCounts.get(goal) ?? 0) + 1);
@@ -2651,7 +2668,8 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const suffix = item.id.slice(-8).toLowerCase();
     suffixCounts.set(suffix, (suffixCounts.get(suffix) ?? 0) + 1);
   }
-  return <div className="workspace-task-list">{items.map((item, index) => {
+  return <div className="workspace-task-list">{fallback}{items.map((item, index) => {
+    const viewFromRow = (handoff, options) => onView(handoff, { ...options, taskReadRow: { group: readGroup, taskId: item.id } });
     const card = cardById.get(item.cardId);
     const cardLabel = card?.title ?? item.snapshot?.card?.title
       ?? (item.cardId === null && item.snapshot?.purpose === 'query' ? '普通问题' : '卡片已不存在');
@@ -2681,7 +2699,7 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.next && nextId,
       goalExcerpt && matchId, resultExcerpt && resultMatchId, contextId, timeId].filter(Boolean).join(' ');
     const viewLabel = numberKind ? '打开任务' : result ? (workflowFollowUp ? '查看协调结果' : '查看结果') : '查看任务';
-    const viewTask = <button className="button" disabled={busy} type="button" onClick={(event) => onView(item, {
+    const viewTask = <button className="button" disabled={busy} type="button" onClick={(event) => viewFromRow(item, {
       openDeliverables: !numberKind && Boolean(result && activity), trigger: event.currentTarget,
     })} aria-label={`${viewLabel}：${taskName}`} aria-describedby={descriptionId}>{viewLabel}</button>;
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activity ? -1 : undefined}
@@ -2706,12 +2724,13 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
         {nextAction.deliveries ? nextAction.deliveries.map(({ stepId, stepTitle, attempt }) => {
           const label = nextAction.deliveries.length === 1 ? nextAction.label : `查看终验：${stepTitle}`;
           return <button key={stepId} className="button" disabled={busy} type="button" aria-label={`${label}：${taskName}`} aria-describedby={descriptionId}
-            onClick={(event) => onView(target, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget })}>{label}</button>;
+            onClick={(event) => viewFromRow(target, { preserveSameCardDraft: true, deliveryAcceptance: { stepId, attempt }, trigger: event.currentTarget })}>{label}</button>;
         }) : <button className="button" disabled={busy} type="button" aria-label={`${nextAction.label}：${taskName}`} aria-describedby={descriptionId}
-          onClick={(event) => onView(target, { preserveSameCardDraft: true, openTaskSection: nextAction.section, workflowStepId: nextAction.stepId,
+          onClick={(event) => viewFromRow(target, { preserveSameCardDraft: true, openTaskSection: nextAction.section, workflowStepId: nextAction.stepId,
             sourceTaskAction: nextAction, trigger: event.currentTarget })}>{nextAction.label}</button>}
         {result && viewTask}
       </div> : viewTask}
+      {feedback?.taskId === item.id && feedback.content}
     </article>;
   })}</div>;
 }

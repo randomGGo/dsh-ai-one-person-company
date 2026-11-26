@@ -7,7 +7,7 @@ import { expect, it } from 'vitest';
 const css = ['workbench.css', 'interface.css'].map(file =>
   readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8')).join('\n');
 
-it('keeps failed review reads in their source rows and retries only the selected task', async () => {
+it('keeps task and review reads in their source rows and retries only the selected task', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
@@ -16,11 +16,12 @@ it('keeps failed review reads in their source rows and retries only the selected
     const fixture = createFixtureAdapter();
     const decisionTask = 'fixture-handoff-completed';
     const deliveryTask = 'fixture-handoff-completed-user-review';
+    const failedTask = 'fixture-handoff-failed';
     window.reads = [];
     window.writes = 0;
     fixture.getWorkspace().then(base => {
       const full = { ...base,
-        handoffs: base.handoffs.filter(task => [decisionTask, deliveryTask].includes(task.id)),
+        handoffs: base.handoffs.filter(task => [decisionTask, deliveryTask, failedTask].includes(task.id)),
         reviewRequests: [{ id: 'review-fixture', handoffId: decisionTask, status: 'pending_user', risk: 'important' }],
         pendingDeliveryAcceptances: [{ handoffId: deliveryTask, stepId: 'synthetic-delivery', stepTitle: '合成交付', attempt: 2 }],
         todoOverviewCapability: true,
@@ -69,15 +70,52 @@ it('keeps failed review reads in their source rows and retries only the selected
       await trigger.and(page.locator(':focus')).waitFor();
     }
 
+    const search = page.getByRole('searchbox', { name: '搜索任务', exact: true });
+    const results = page.getByRole('region', { name: '任务筛选结果', exact: true });
+    await search.fill('编号 fixture-handoff-failed');
+    const taskTrigger = results.getByRole('button', { name: /^打开任务：/u });
+    const taskRow = taskTrigger.locator('..');
+    await taskTrigger.press('Enter');
+    await taskRow.getByRole('status').filter({ hasText: '正在读取任务详情' }).waitFor();
+    await finish(2, 'fail');
+    await taskRow.getByRole('alert').filter({ hasText: '无法打开任务详情' }).waitFor();
+    await search.fill('无匹配的合成目标');
+    await results.getByRole('region', { name: '任务详情读取' }).getByRole('button', { name: '重试读取任务' }).waitFor();
+    expect(await results.getByRole('article').count()).toBe(0);
+    await search.fill('编号 fixture-handoff-failed');
+    await taskRow.locator('.task-read-notice').waitFor();
+    await taskTrigger.press('Enter');
+    const stop = taskRow.getByRole('button', { name: '停止等待读取', exact: true });
+    await stop.and(page.locator(':focus')).waitFor();
+    await stop.press('Enter');
+    await taskTrigger.and(page.locator(':focus')).waitFor();
+    expect(await notice.count()).toBe(0);
+    await finish(3, 'fail');
+
     await page.getByRole('button', { name: '总览', exact: true }).press('Enter');
     await page.locator('.daily-report > summary').press('Enter');
+    const failedSummary = page.locator('.daily-report summary').filter({ hasText: /^失败诊断 · 1 条$/u });
+    await failedSummary.press('Enter');
+    const failedRow = failedSummary.locator('..').getByRole('article');
+    const failedTrigger = failedRow.getByRole('button', { name: /^查看任务：/u });
+    await failedTrigger.press('Enter');
+    await failedRow.getByRole('status').filter({ hasText: '正在读取任务详情' }).waitFor();
+    await finish(4, 'fail');
+    await failedRow.getByRole('alert').filter({ hasText: '无法打开任务详情' }).waitFor();
+    expect(await failedRow.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await failedSummary.press('Enter');
+    await page.locator('.daily-report-body > .task-read-notice').waitFor();
+    await failedSummary.press('Enter');
+    await failedRow.locator('.task-read-notice').waitFor();
+    await close.press('Enter');
+    await failedTrigger.and(page.locator(':focus')).waitFor();
     const queueSummary = page.locator('.daily-report summary').filter({ hasText: /^验收队列 ·/u });
     await queueSummary.press('Enter');
     const review = page.getByRole('button', { name: /^查看复核记录：/ });
     const row = review.locator('..');
     await review.press('Enter');
     await row.getByRole('button', { name: '停止等待读取' }).waitFor();
-    await finish(2, 'fail');
+    await finish(5, 'fail');
     await row.getByRole('alert').filter({ hasText: '无法打开任务详情' }).waitFor();
     expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await queueSummary.press('Enter');
@@ -85,13 +123,14 @@ it('keeps failed review reads in their source rows and retries only the selected
     await queueSummary.press('Enter');
     await row.locator('.task-read-notice').waitFor();
     await retry.press('Enter');
-    await finish(3, 'complete');
+    await finish(6, 'complete');
     await page.locator('#task-diagnostic-review-fixture-handoff-completed:focus').waitFor();
     await page.getByRole('button', { name: '返回 CEO 日报' }).press('Enter');
     await review.and(page.locator(':focus')).waitFor();
     expect(await notice.count()).toBe(0);
     expect(await page.evaluate(() => window.reads.map(read => read.id))).toEqual([
       'fixture-handoff-completed', 'fixture-handoff-completed-user-review',
+      'fixture-handoff-failed', 'fixture-handoff-failed', 'fixture-handoff-failed',
       'fixture-handoff-completed', 'fixture-handoff-completed',
     ]);
     expect(await page.evaluate(() => window.writes)).toBe(0);

@@ -520,6 +520,15 @@
 .workbench .text-link { width: fit-content; border: 0; padding: 0; color: #80d1d7; background: transparent; text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
 .workbench .workspace-task-list { display: grid; gap: 7px; }
 .workbench .workspace-task-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid #2c414e; border-radius: 7px; padding: 10px 12px; background: #101a22; }
+.workbench .workspace-task-row:has(> .task-read-notice) { flex-wrap: wrap; }
+.workbench .workspace-task-row > .task-read-notice {
+  box-sizing: border-box;
+  flex: 0 0 100%;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .workbench .workspace-task-copy { display: grid; min-width: 0; gap: 4px; }
 .workbench .workspace-task-copy b { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .workbench .workspace-task-copy span, .workbench .workspace-task-copy small { color: #9aafbb; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
