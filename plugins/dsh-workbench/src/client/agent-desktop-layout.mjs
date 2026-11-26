@@ -44,6 +44,8 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-desktop-create .agent-desktop-skill-import { grid-column: 1 / -1; }
 .workbench .agent-preset-import > p { margin-block: var(--wb-space-group, 8px) 0; }
 .workbench .agent-preset-import > p:empty { margin: 0; }
+.workbench .agent-preset-read-feedback:has(> p:not(:empty)) { margin-block-start: var(--wb-space-group, 8px); }
+.workbench .agent-preset-read-feedback > p { margin: 0; }
 .workbench .agent-desktop-organization-fields { display: grid; gap: 12px; padding-block-start: 12px; }
 .workbench .agent-desktop-organization-fields > label { display: grid; gap: 4px; }
 .workbench .agent-management-editor .agent-management-form > .agent-management-duty textarea { min-block-size: 4lh; resize: vertical; }

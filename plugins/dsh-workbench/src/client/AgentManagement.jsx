@@ -186,6 +186,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const presetReading = presetImport?.status === 'reading';
   const importingSkill = readingSkillFile || presetReading;
   const presetReadController = useRef(null);
+  const presetFileControl = useRef(null);
   const [presetSelection, setPresetSelection] = useState(null);
   const [draftPresetOrigin, setDraftPresetOrigin] = useState(null);
   const presetPreview = presetSelection?.profile;
@@ -322,6 +323,17 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     } catch (error) { setPublicSkillError(error.message || '获取公开技能文本失败。'); }
     finally { setPublicSkillBusy(false); }
   };
+  const stopPresetRead = (restoreFocus = false) => {
+    const controller = presetReadController.current;
+    if (!controller) return;
+    presetReadController.current = null;
+    controller.abort();
+    setPresetImport({ status: 'stopped' });
+    if (restoreFocus) {
+      const input = presetFileControl.current;
+      (input?.disabled ? input.closest('details')?.querySelector('summary') : input)?.focus();
+    }
+  };
   const importPreset = async (event) => {
     const input = event.currentTarget;
     const file = input.files?.[0];
@@ -428,9 +440,15 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
             ? { version: previous.origin.version, profile: previous.profile } : null }));
         setAssistantOpen(false);
       }} />
-      <details className="agent-desktop-skill-import agent-preset-import"><summary>导入已有配置</summary>
-        <label className="agent-skill-import">选择 Agent 配置包<input type="file" accept=".json,application/json" disabled={busy || readingSkillFile || templateBusy} onChange={importPreset} /></label>
-        <p role="status">{presetReading ? '正在读取配置包…可以重新选择文件。' : ''}</p>
+      <details className="agent-desktop-skill-import agent-preset-import"><summary onClick={(event) => {
+        if (event.currentTarget.parentElement.open) stopPresetRead();
+      }}>导入已有配置</summary>
+        <label className="agent-skill-import">选择 Agent 配置包<input ref={presetFileControl} type="file" accept=".json,application/json" disabled={busy || readingSkillFile || templateBusy} onChange={importPreset} /></label>
+        <div className="button-row agent-preset-read-feedback">
+          <p role="status">{presetReading ? '正在读取配置包…' : presetImport?.status === 'stopped'
+            ? `已停止等待读取。${presetPreview ? '上一次预览仍可使用。' : '可重新选择文件。'}` : ''}</p>
+          {presetReading && <button className="button" type="button" onClick={() => stopPresetRead(true)}>停止等待读取</button>}
+        </div>
         {presetImport?.status === 'error' && <p className="notice notice-error" role="alert">{presetImport.message}{presetPreview && ' 上一次预览仍可使用。'}</p>}
       </details>
       {skillError && <p className="notice notice-error" role="alert">{skillError}</p>}

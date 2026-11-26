@@ -11,6 +11,7 @@ vi.mock('react', async () => {
     return [hooks.slots[index], value => { hooks.slots[index] = typeof value === 'function' ? value(hooks.slots[index]) : value; }];
   };
   const useRef = initial => useState(() => ({ current: initial }))[0];
+  const useId = () => useState(() => `synthetic-${hooks.cursor}`)[0];
   const useEffect = (effect, dependencies) => {
     const index = hooks.cursor++;
     const old = hooks.slots[index];
@@ -18,7 +19,7 @@ vi.mock('react', async () => {
       hooks.effects.push(() => { old?.cleanup?.(); hooks.slots[index] = { dependencies, cleanup: effect() }; });
     }
   };
-  return { ...actual, useState, useRef, useEffect };
+  return { ...actual, useState, useRef, useId, useEffect };
 });
 import { AgentManagement } from '../src/client/AgentManagement.jsx';
 import { AgentTemplateCatalog } from '../src/client/AgentTemplateCatalog.jsx';
@@ -82,6 +83,32 @@ describe('Agent template preview to editable draft', () => {
     await older;
     expect(text(preview(render(props)))).toContain('最新选择');
     expect(text(preview(render(props)))).not.toContain('过时选择');
+
+    const input = nodes(render(props)).find(node => node.props?.accept === '.json,application/json');
+    const focus = vi.fn();
+    input.props.ref.current = { focus };
+    let resolveStopped;
+    const stopped = choose({ name: 'stopped.json', size: 60, text: () => new Promise(resolve => { resolveStopped = resolve; }) });
+    await Promise.resolve();
+    button(render(props), '停止等待读取').props.onClick();
+    await stopped;
+    resolveStopped(json('已停止的迟到选择'));
+    expect(focus).toHaveBeenCalledOnce();
+    expect(text(render(props))).toContain('已停止等待读取。上一次预览仍可使用。');
+    expect(text(preview(render(props)))).toContain('最新选择');
+    expect(text(preview(render(props)))).not.toContain('已停止的迟到选择');
+
+    let resolveCollapsed;
+    const collapsed = choose({ name: 'collapsed.json', size: 60, text: () => new Promise(resolve => { resolveCollapsed = resolve; }) });
+    await Promise.resolve();
+    const disclosure = nodes(render(props)).find(node => node.type === 'details' && text(node.props.children[0]) === '导入已有配置');
+    disclosure.props.children[0].props.onClick({ currentTarget: { parentElement: { open: true } } });
+    await collapsed;
+    resolveCollapsed(json('折叠后迟到的选择'));
+    expect(focus).toHaveBeenCalledOnce();
+    expect(button(preview(render(props)), '填入可编辑的 Agent 草稿').props.disabled).toBe(false);
+    expect(text(preview(render(props)))).toContain('最新选择');
+    expect(text(preview(render(props)))).not.toContain('折叠后迟到的选择');
     expect(props.onStartCreate).not.toHaveBeenCalled();
     expect(props.onSave).not.toHaveBeenCalled();
   });
