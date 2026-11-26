@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { createTaskDelegationBudgetService } from '../src/host/task-delegation-budget.mjs';
+import { WORKBENCH_SCHEMA_DDL } from '../src/host/store-schema.mjs';
 
 const databases = [];
 const temporary = [];
@@ -20,6 +21,7 @@ const goalDigest = 'a'.repeat(64);
 function fixture({ clock = { value: 10_000 }, owner = true } = {}) {
   const db = new DatabaseSync(':memory:');
   databases.push(db);
+  db.exec(WORKBENCH_SCHEMA_DDL);
   let handoff = { id: handoffId, agentId: employeeId, snapshot: { temporaryAssignment: null },
     execution: { status: 'running', sessionId, requestId, modelSelection } };
   let sessions = [{ employeeId, taskId: handoffId, handoffId, sessionId, isCurrent: true,
@@ -101,6 +103,7 @@ describe('task delegation attempt budget', () => {
     const dbPath = path.join(directory, 'budget.sqlite3');
     const db = new DatabaseSync(dbPath);
     databases.push(db);
+    db.exec(WORKBENCH_SCHEMA_DDL);
     db.exec('PRAGMA busy_timeout=5000');
     const handoff = { id: handoffId, agentId: employeeId, snapshot: { temporaryAssignment: null },
       execution: { status: 'running', sessionId, requestId, modelSelection } };

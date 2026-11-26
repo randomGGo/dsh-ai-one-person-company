@@ -99,6 +99,26 @@ describe('task deliverables workspace inspection', () => {
     expect(service.verifyAcceptanceFiles(task.id, { revision: 1, files: outside })).toBe(false);
   });
 
+  it('reads the same relative path from the task-bound workspace when another workspace has different contents', async () => {
+    const first = createRepo();
+    const second = createRepo();
+    fs.writeFileSync(path.join(first.root, 'docs', 'changed.txt'), 'original-task workspace\n');
+    fs.writeFileSync(path.join(second.root, 'docs', 'changed.txt'), 'other-task workspace\n');
+    const bindings = new Map([
+      ['original-task', resolver(first.root, first.baseCommit)],
+      ['other-task', resolver(second.root, second.baseCommit)],
+    ]);
+    const service = createTaskDeliverablesService({
+      store: { getHandoff: (id) => ({ ...task, id }) },
+      resolveWorkspace: (id) => bindings.get(id)?.(id),
+    });
+
+    const original = await service.inspectTaskDeliverables('original-task', 'docs/changed.txt');
+    const other = await service.inspectTaskDeliverables('other-task', 'docs/changed.txt');
+    expect(original.artifacts[0]).toMatchObject({ status: 'verified', preview: 'original-task workspace\n' });
+    expect(other.artifacts[0]).toMatchObject({ status: 'verified', preview: 'other-task workspace\n' });
+  });
+
   it('rejects a workspace branch change during the final attachment read even when its bytes are unchanged', async () => {
     const { root, baseCommit } = createRepo();
     const file = 'docs/changed.txt';
@@ -437,7 +457,7 @@ describe('task deliverables workspace inspection', () => {
     expect(markup).toContain('已接受');
     expect(markup).toContain('trusted-reviewer');
     expect(markup).toContain('合成验收凭证');
-    expect(markup).toContain('可能包含预存 WIP');
+    expect(markup).toContain('列表可能包含原有改动');
     expect(markup).toContain('任务结果或模型自述不代表已验收');
     expect(inspected).toBe(0);
   });

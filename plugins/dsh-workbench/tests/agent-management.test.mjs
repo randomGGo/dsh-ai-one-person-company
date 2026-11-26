@@ -5,6 +5,7 @@ import { agentDraftFromSkillFile, skillFileFromAgentDraft, skillLicenseSourceUrl
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AgentManagement } from '../src/client/AgentManagement.jsx';
+import { PresetSkillReferences } from '../src/client/StaffingProposalPanel.jsx';
 import { openAgentSettings } from '../src/client/Workbench.jsx';
 import { SAMPLE_POSITIONS, SAMPLE_SKILLS } from '../../../src/shared/org-types.ts';
 
@@ -145,6 +146,8 @@ describe('Agent management draft helpers', () => {
     }));
     expect(markup.match(/<label>项目[\s\S]*?<\/label>/)?.[0]).toContain('新视频项目（已有配置）');
     expect(markup).toContain('>项目<select');
+    expect(markup).toContain('配置包包含名称、职责说明、工作指令、交付要求和已选技能名称');
+    expect(markup).toContain('不包含项目、上级、模型供应方设置、工作区、权限、身份或历史记录');
   });
 });
 
@@ -235,6 +238,7 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('>上级<select');
     expect(markup).toContain('>岗位<select');
     expect(markup).toContain('技能（可多选）');
+    expect(markup).toContain('技能可留空。技能说明只介绍能力');
     expect(markup).toContain('岗位说明用于介绍工作，不改变权限。');
     expect(markup).toContain('技能说明只介绍能力，不加载文件或脚本，也不授予权限。');
     expect(markup).toContain('checked=""');
@@ -248,9 +252,9 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('当前上级配置不可用');
     expect(markup).toContain('>保存</button>');
     expect(markup).toContain('>取消</button>');
-    expect(markup).toContain('>编辑成员</button>');
+    expect(markup).toContain('>继续配置</button>');
     expect(markup.indexOf('agent-management-actions agent-desktop-draft-actions')).toBeLessThan(markup.indexOf('>名称<input'));
-    expect(markup.indexOf('>取消</button>')).toBeLessThan(markup.indexOf('>编辑成员</button>'));
+    expect(markup.indexOf('>取消</button>')).toBeLessThan(markup.indexOf('>继续配置</button>'));
     expect(markup).toContain('查看负责的 2 张卡');
     expect(markup).not.toContain(' · 2 张业务卡');
     expect(markup).toContain('真实职责优先');
@@ -319,6 +323,13 @@ describe('Agent Skills files', () => {
     expect(agentDraftFromSkillFile(file)).toEqual({ name: 'project-review', description: '检查: "任务"', instructions: '## 说明' });
     expect(file).not.toContain('secret');
   });
+});
+
+it('explains how to resolve template skill references without treating missing entries as global absence', () => {
+  const markup = renderToStaticMarkup(React.createElement(PresetSkillReferences, { names: ['示例技能'], skills: [] }));
+  expect(markup).toContain('岗位与技能配置」登记并保存技能');
+  expect(markup).toContain('技能也可留空');
+  expect(markup).toContain('这里按工作台已登记的技能名称匹配');
 });
 
 describe('Agent canvas settings navigation guard', () => {

@@ -49,7 +49,7 @@ it('keeps Agent profile history reads scoped across timeout, retry, and switchin
     await page.addScriptTag({ content: bundle });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /Agent 设置/ }).click();
 
-    const editAgent = (name) => page.getByRole('button', { name: `编辑成员：${name}`, exact: true });
+    const editAgent = (name) => page.getByRole('button', { name: `继续配置成员：${name}`, exact: true });
     await editAgent('合成成员甲').click();
     await page.getByText('已保存的版本', { exact: true }).press('Enter');
     const history = page.locator('.agent-profile-history');

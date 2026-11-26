@@ -97,7 +97,7 @@ async function withAgentEditor(options, test) {
     if (options.modelDraft) await page.evaluate(() => { window.testModelDraft = true; });
     await page.addScriptTag({ content: bundle });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).press('Enter');
-    const edit = page.getByRole('button', { name: '编辑成员：资料整理员' });
+    const edit = page.getByRole('button', { name: '继续配置成员：资料整理员' });
     await edit.press('Enter');
     const form = page.locator('.agent-management-editor');
     const name = form.getByRole('textbox', { name: '名称', exact: true });
@@ -169,8 +169,35 @@ it('protects both model drafts when saving or leaving the Agent editor', () =>
     ]);
     await submit.press('Enter');
     await form.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: '编辑成员：资料整理员 模型草稿测试' }).waitFor();
+    await page.getByRole('button', { name: '继续配置成员：资料整理员 模型草稿测试' }).waitFor();
     expect(await page.evaluate(() => window.editWrites)).toEqual(['fixture-agent-2']);
+  }), 20_000);
+
+it('saves an incomplete role profile, returns to the same list member, and resumes without starting work', () =>
+  withAgentEditor({ modelDraft: true }, async ({ page, form, name, submit }) => {
+    const initialCount = await page.locator('.agent-management-card').count();
+    const roleDescription = form.getByRole('textbox', { name: '职责', exact: true });
+    await name.fill('资料整理员 首用草稿');
+    await roleDescription.fill('负责归档并整理交付。');
+    await submit.press('Enter');
+    await form.waitFor({ state: 'hidden' });
+
+    const resumed = page.getByRole('button', { name: '继续配置成员：资料整理员 首用草稿' });
+    await resumed.waitFor();
+    expect(await page.locator('.agent-management-card').count()).toBe(initialCount);
+    expect(await page.locator('.agent-setup-status').first().innerText()).toContain('连接验证尚无记录');
+    await resumed.press('Enter');
+
+    const reopened = page.locator('.agent-management-editor');
+    expect(await reopened.getByRole('textbox', { name: '名称', exact: true }).inputValue()).toBe('资料整理员 首用草稿');
+    expect(await reopened.getByRole('textbox', { name: '职责', exact: true }).inputValue()).toBe('负责归档并整理交付。');
+    await reopened.getByRole('button', { name: '转到模型设置', exact: true }).press('Enter');
+    await expect.poll(() => reopened.locator('.agent-model-connection-status').count()).toBe(1);
+    const modelStatus = await reopened.locator('.agent-model-connection-status').innerText();
+    expect(modelStatus).toContain('模型选择：跟随 DSH 默认');
+    expect(modelStatus).toContain('连接验证：本工作台未记录');
+    expect(await page.evaluate(() => window.editWrites)).toEqual(['fixture-agent-2']);
+    expect(await page.evaluate(() => window.modelWrites ?? [])).toEqual([]);
   }), 20_000);
 
 it('recovers the Agent archive lookup and validates incomplete permission rows before saving', () =>
@@ -241,7 +268,7 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
     expect(await page.evaluate(() => window.editWrites.map(edit => edit.archiveGrants))).toEqual([
       [{ path: '02-项目档案/合成项目', archiveBindingId: 'fixture-binding', operations: ['read'] }],
     ]);
-    await page.getByRole('button', { name: '编辑成员：资料整理员 合成权限草稿' }).press('Enter');
+    await page.getByRole('button', { name: '继续配置成员：资料整理员 合成权限草稿' }).press('Enter');
     expect(await disclosure.innerText()).toContain('1 条目录声明');
     expect(await disclosure.innerText()).not.toContain('权限草稿未保存');
     await disclosure.press('Enter');
@@ -271,7 +298,7 @@ it('keeps an Agent draft until the current configuration confirms a delayed edit
     await expect.poll(() => verify.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await submit.isDisabled()).toBe(true);
     expect(await name.inputValue()).toBe('资料整理员 合成更新');
-    await page.getByRole('button', { name: '编辑成员：内容观察员' }).press('Enter');
+    await page.getByRole('button', { name: '继续配置成员：内容观察员' }).press('Enter');
     await page.getByText('请先核对当前 Agent 的保存结果。', { exact: true }).waitFor();
     expect(await name.inputValue()).toBe('资料整理员 合成更新');
 
@@ -293,7 +320,7 @@ it('keeps an Agent draft until the current configuration confirms a delayed edit
 
     await page.evaluate(() => { window.agentRead = undefined; });
     await verify.press('Enter');
-    const updated = page.getByRole('button', { name: '编辑成员：资料整理员 合成更新' });
+    const updated = page.getByRole('button', { name: '继续配置成员：资料整理员 合成更新' });
     await updated.waitFor();
     await expect.poll(() => updated.evaluate(el => el === document.activeElement)).toBe(true);
     await page.evaluate(() => window.finishEditReply());
@@ -343,7 +370,7 @@ it.each([
   expect(await page.evaluate(() => window.editWrites.length)).toBe(1);
 
   await submit.press('Enter');
-  const updated = page.getByRole('button', { name: '编辑成员：资料整理员 草稿' });
+  const updated = page.getByRole('button', { name: '继续配置成员：资料整理员 草稿' });
   await updated.waitFor();
   expect(await page.evaluate(() => window.editWrites.map(({ expectedEditRevision, archiveGrants }) => [expectedEditRevision, archiveGrants.map(grant => grant.path)]))).toEqual([
     ['a'.repeat(64), [resolution ? 'my-draft' : 'fixture-docs']],

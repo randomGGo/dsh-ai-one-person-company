@@ -124,6 +124,14 @@ describe('task review evidence draft', () => {
     expect(stale).not.toContain('打开执行任务的成果与差异');
   });
 
+  it('names the original assignee as the next handler when a reviewed delivery is returned for rework', () => {
+    const html = renderToStaticMarkup(React.createElement(WorkflowDeliveryDetail, {
+      step: { id: 'step', title: '合成步骤', attempt: 1, status: 'rework', assigneeId: 'executor', attempts: [] },
+      review: null, agents: [{ id: 'executor', name: '执行员甲' }], statusText: String,
+    }));
+    expect(html).toContain('下一步</b> · 负责人安排返工 · 上轮执行人 执行员甲');
+  });
+
   it('compares recorded results by acceptance item even when evidence is ordered differently', () => {
     const items = [
       { id: 'total', criterion: '按种类合计', scenario: { input: '饮品 12 与 5', action: '汇总', expected: '饮品 17' } },

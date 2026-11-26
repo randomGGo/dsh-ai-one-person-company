@@ -490,7 +490,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         <p>交付内容：{presetPreview.deliverables || '未填写'}</p>
         <PresetSkillReferences names={presetPreview.skills} skills={organizationCatalog?.skills} />
         <details><summary>查看完整指令</summary><pre className="agent-skill-public-preview">{presetPreview.instructions}</pre></details>
-        <p>模板会填好名称、职责、成果要求、指令和已匹配的技能。项目、上级、模型、工作区和权限仍由你在本机确认。</p>
+        <p>模板字段：名称、职责、交付要求、指令和技能名称。项目归属、上级、模型供应方设置、工作区、权限、身份与历史记录留在本机。未匹配技能不会安装或绑定；填入草稿不会恢复授权或启动 Agent。保存后请在 DSH 核对模型配置，连接验证需另行确认。</p>
       </section>}
       <details className="agent-desktop-skill-import"><summary>更多创建与技能工具</summary>
       <details className="agent-desktop-skill-import"><summary>导入技能文件</summary><label className="agent-skill-import">选择 Markdown 技能文件<input type="file" accept=".md,text/markdown" disabled={busy || importingSkill || templateBusy} onChange={importSkill} /></label></details>
@@ -557,6 +557,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
             <div><dt>上级</dt><dd>{managerName}</dd></div>
           </dl>
           <span className="agent-desktop-duty">{displayAgentDescription(agent) || '暂无职责说明'}</span>
+          <small className="agent-setup-status">资料已保存 · 连接验证尚无记录</small>
         </div>
         <footer className="agent-desktop-member-actions">
           {directCards.length > 0 ? <details className="agent-management-cards">
@@ -569,9 +570,9 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
               </button></li>;
             })}</ul>
           </details> : <span className="agent-desk-card-empty">暂无负责卡片</span>}
-          <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`编辑成员：${identity}`} disabled={busy || importingSkill || templateBusy} onClick={() => {
+          <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`继续配置成员：${identity}`} disabled={busy || importingSkill || templateBusy} onClick={() => {
             if (onStartEdit(agent) !== false) returnControl.current = agent.id;
-          }}>编辑成员</button>
+          }}>继续配置</button>
         </footer>
       </article>;
     })}</div> : agents.length > 0
@@ -1069,8 +1070,8 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
             <small>{skill.description || '未填写说明'}</small></span>
         </label>;
       })}
-      {!organizationCatalog?.skills?.length && <p>尚无已保存技能。先在下方岗位与技能配置中保存技能草稿。</p>}
-      <small>技能说明只介绍能力，不加载文件或脚本，也不授予权限。</small>
+      {!organizationCatalog?.skills?.length && <p>尚无已保存技能。可在「岗位与技能配置」登记并保存。</p>}
+      <small>技能可留空。技能说明只介绍能力，不加载文件或脚本，也不授予权限。</small>
     </fieldset>
     <label>上级<select disabled={busy || (previewHierarchy && isCeo)} value={draft.managerId ?? (previewHierarchy && !isCeo ? ceo?.id ?? '' : !isCeo ? ceo?.id ?? '' : '')} onChange={(event) => onDraftChange({ ...draft, managerId: event.target.value || null })}>
       {(!previewHierarchy || isCeo) && <option value="">{isCeo && previewHierarchy ? 'CEO 固定组织根节点' : '无上级'}</option>}
@@ -1120,6 +1121,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       <label>指令 / 说明 Markdown<textarea disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadSkill}>导出 SKILL.md</button>}
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadPreset}>导出 Agent 配置包</button>}
+      {previewHierarchy && <small className="agent-preset-export-hint">配置包包含名称、职责说明、工作指令、交付要求和已选技能名称；不包含项目、上级、模型供应方设置、工作区、权限、身份或历史记录。</small>}
       {downloadError && <p className="notice notice-error" role="alert">{downloadError}</p>}
     </details>
     {draft.id && typeof onListAgentProfileVersions === 'function' && typeof onGetAgentProfileVersion === 'function' && <AgentProfileHistory

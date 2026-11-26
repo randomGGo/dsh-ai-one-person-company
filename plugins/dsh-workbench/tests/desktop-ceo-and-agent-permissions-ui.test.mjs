@@ -462,7 +462,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await patrol.getByRole('checkbox', { name: /允许受限档案正文读取/ }).isChecked()).toBe(false);
 
     await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
-    await page.getByRole('button', { name: '编辑成员：合成权限成员' }).press('Enter');
+    await page.getByRole('button', { name: '继续配置成员：合成权限成员' }).press('Enter');
     const editor = page.locator('.agent-management-editor');
     const permissions = editor.locator('summary').filter({ hasText: /^权限设置/ });
     expect(await permissions.innerText()).toContain('1 条目录声明');
@@ -489,7 +489,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await page.evaluate(() => { location.hash = '#unavailable'; });
     await page.getByRole('button', { name: '总览', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
-    await page.getByRole('button', { name: '编辑成员：合成权限成员' }).press('Enter');
+    await page.getByRole('button', { name: '继续配置成员：合成权限成员' }).press('Enter');
     await permissions.press('Enter');
     expect(await group.getByRole('button', { name: '添加档案目录', exact: true }).isDisabled()).toBe(true);
     expect(await group.getByText(/暂无法确认档案目录可用/).isVisible()).toBe(true);
@@ -551,7 +551,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await recheck.waitFor();
     await expect.poll(() => recheck.evaluate(el => document.activeElement === el)).toBe(true);
     await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
-    if (!await editor.isVisible()) await page.getByRole('button', { name: '编辑成员：合成权限成员' }).press('Enter');
+    if (!await editor.isVisible()) await page.getByRole('button', { name: '继续配置成员：合成权限成员' }).press('Enter');
     if (!await group.isVisible()) await permissions.press('Enter');
     await page.evaluate(() => { window.holdArchiveLocation = true; });
     await goToArchive.press('Enter');

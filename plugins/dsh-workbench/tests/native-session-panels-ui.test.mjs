@@ -12,7 +12,8 @@ it('reads delegation budget again after a parent session change and ignores the 
         import { createRoot } from 'react-dom/client';
         import { TaskDelegationBudgetPanel } from './Workbench.jsx';
         const root = createRoot(document.getElementById('root'));
-        const active = { grantId: 'budget', status: 'active', usedDelegations: 1, maxDelegations: 2, expiresAt: Date.now() + 60000 };
+        const active = { grantId: 'budget', status: 'active', usedDelegations: 3, maxDelegations: 4, expiresAt: Date.now() + 60000,
+          receiptCounts: { inProgress: 1, finished: 1, unconfirmed: 1 } };
         let reads = 0;
         const adapter = {
           getTaskDelegationBudget() {
@@ -44,6 +45,7 @@ it('reads delegation budget again after a parent session change and ignores the 
     await page.setContent('<!doctype html><div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByText('本任务临时子代理额度：已授权', { exact: true }).click();
+    await page.getByText('处理中 1 · 已结束 1 · 结果待核对 1', { exact: true }).waitFor();
     await page.evaluate(() => window.showBinding('second'));
     await page.waitForFunction(() => typeof window.finishOldRead === 'function', undefined, { timeout: 2500 });
     await page.getByText('本任务临时子代理额度：正在核对', { exact: true }).waitFor();
@@ -653,7 +655,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.evaluate(() => { window.allowStartReadback = true; });
     await check.click();
     await page.getByText('已核对任务状态：排队中。', { exact: true }).waitFor();
-    await progress.getByRole('status').getByText('等待执行名额', { exact: true }).waitFor();
+    await progress.getByRole('status').getByText('已排队', { exact: true }).waitFor();
     await page.evaluate(() => { window.releaseStart(); window.releaseQueueRead(); });
     expect(await start.count()).toBe(0);
     expect(await page.evaluate(() => ({ starts: window.nativeStarts, readbacks: window.startReadbacks }))).toEqual({
@@ -668,7 +670,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     const cancel = page.getByRole('button', { name: '取消未启动任务' });
     await cancel.click();
     await page.getByText('本次未取消，请核对最新任务状态', { exact: true }).waitFor();
-    await progress.getByRole('status').getByText('等待执行名额', { exact: true }).waitFor();
+    await progress.getByRole('status').getByText('已排队', { exact: true }).waitFor();
     await page.evaluate(() => { window.cancelBehavior = 'hold'; window.allowStartReadback = false; });
     await cancel.click();
     await page.waitForFunction(() => typeof window.releaseCancel === 'function');

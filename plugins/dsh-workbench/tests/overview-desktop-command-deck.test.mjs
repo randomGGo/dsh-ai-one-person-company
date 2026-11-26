@@ -191,7 +191,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       const projectTab = tabs.getByRole('button', { name: '项目总览', exact: true });
       await projectTab.press('Enter');
       for (const selector of ['.overview-command-header', '.overview-view:not([hidden])', '.overview-command-support']) {
-        await centered(page, selector);
+        await centered(page, selector, 88 * 16);
       }
       const aligned = await page.locator('.overview-project-list').evaluate(el => {
         const x = el.getBoundingClientRect().left;
@@ -432,7 +432,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await memberFilters.getByRole('button', { name: '清除筛选' }).press('Enter');
     await expect.poll(() => memberSearch.evaluate(el => document.activeElement === el)).toBe(true);
     await memberSearch.fill('资料整理员');
-    const editAgent = page.getByRole('button', { name: '编辑成员：资料整理员' });
+    const editAgent = page.getByRole('button', { name: '继续配置成员：资料整理员' });
     await editAgent.press('Enter');
     const formActions = page.locator('.agent-desktop-draft-actions');
     const editorPage = page.locator('.agent-settings-page');

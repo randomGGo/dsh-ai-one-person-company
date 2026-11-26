@@ -88,11 +88,18 @@ export function createTaskDelegationBudgetService({ store, isOwnerAction = null,
 
   function inspectRow(row) {
     if (!row) return null;
-    const used = store.db.prepare('SELECT COUNT(*) AS count FROM workbench_task_delegation_budget_reservations WHERE grant_id=?').get(row.grantId).count;
     let current = null;
     try { current = currentParent(row.handoffId); } catch {}
     const bindingMatches = current !== null && current.employeeId === row.employeeId
       && current.modelSelectionJson === row.modelSelectionJson;
+    const { used, inProgress, finished } = store.db.prepare(`SELECT COUNT(*) AS used,
+      COUNT(CASE WHEN r.status IN ('creating','running') AND r.parent_session_id=? AND r.parent_request_id=? THEN 1 END) AS inProgress,
+      COUNT(CASE WHEN r.status IN ('completed','failed','canceled') THEN 1 END) AS finished
+      FROM workbench_task_delegation_budget_reservations a LEFT JOIN workbench_agent_subagent_runs r
+        ON r.delegation_id=a.delegation_id AND r.authorization_id=a.authorization_id
+        AND r.task_id=a.handoff_id AND r.employee_id=a.employee_id
+        AND r.parent_session_id=a.parent_session_id AND r.parent_request_id=a.parent_request_id AND r.goal_digest=a.goal_digest
+      WHERE a.grant_id=?`).get(bindingMatches ? current.parentSessionId : null, bindingMatches ? current.parentRequestId : null, row.grantId);
     const expired = now() >= row.expiresAt;
     return { grantId: row.grantId, handoffId: row.handoffId, employeeId: row.employeeId,
       parentSessionId: row.parentSessionId, parentRequestId: row.parentRequestId,
@@ -100,6 +107,7 @@ export function createTaskDelegationBudgetService({ store, isOwnerAction = null,
       bindingMode: 'task_employee_frozen_model',
       modelSelection: JSON.parse(row.modelSelectionJson), maxDelegations: row.maxDelegations,
       usedDelegations: used, remainingDelegations: Math.max(0, row.maxDelegations - used),
+      receiptCounts: { inProgress, finished, unconfirmed: used - inProgress - finished },
       expiresAt: row.expiresAt, createdAt: row.createdAt, revokedAt: row.revokedAt,
       status: row.revokedAt !== null ? 'revoked' : expired ? 'expired' : !bindingMatches ? 'stale' : 'active' };
   }

@@ -114,6 +114,11 @@ export function AgentDshModel({ adapter, agentId, agentName, busy, onDraftStatus
   const draftModel = models.find(({ key }) => key === draftKey);
   const draftLabel = draftModel ? pairLabel(draftModel.group, draftModel.model)
     : draftKey ? `${JSON.parse(draftKey).join('/')}（${catalog?.available ? '当前不可用' : '暂未核对'}）` : '跟随 DSH 默认';
+  const savedModel = models.find(({ key }) => key === pairKey(savedSelection));
+  const savedModelLabel = savedSelection
+    ? savedModel ? pairLabel(savedModel.group, savedModel.model)
+      : `${savedSelection.provider}/${savedSelection.model}（${catalog?.available ? '当前不可用' : '暂未核对'}）`
+    : '跟随 DSH 默认';
 
   useEffect(() => {
     const popup = pickerRef.current;
@@ -212,7 +217,8 @@ export function AgentDshModel({ adapter, agentId, agentName, busy, onDraftStatus
     <p className="note">更改仅用于后续任务；已有会话沿用原配置。</p>
     {!catalog ? (readAction !== 'open' && <button type="button" className="button" aria-disabled={readBlocked}
       onClick={(event) => runRead('retry', event)}>重试读取模型设置</button>) : <>
-      <p>DSH 默认：<span title={catalog?.default ? `${catalog.default.provider}/${catalog.default.model}` : undefined}>{catalog.available ? defaultLabel : catalog.retained ? `${defaultLabel}（上次读取）` : '暂不可核对'}</span> · 当前保存：{savedSelection ? <>指定 <span title={`${savedSelection.provider}/${savedSelection.model}`}>{models.find(({ key }) => key === pairKey(savedSelection)) ? pairLabel(models.find(({ key }) => key === pairKey(savedSelection)).group, models.find(({ key }) => key === pairKey(savedSelection)).model) : `${savedSelection.provider}/${savedSelection.model}`}</span></> : '跟随默认'}</p>
+      <p>DSH 默认：<span title={catalog?.default ? `${catalog.default.provider}/${catalog.default.model}` : undefined}>{catalog.available ? defaultLabel : catalog.retained ? `${defaultLabel}（上次读取）` : '暂不可核对'}</span></p>
+      {!readIssue && !readAction && <p className="agent-model-connection-status">已保存模型选择：<span title={savedSelection ? `${savedSelection.provider}/${savedSelection.model}` : undefined}>{savedModelLabel}</span>。连接验证：本工作台未记录。</p>}
       {!catalog.available && <p role="alert">{catalog.error || 'DSH 模型目录暂不可用。'}{catalog.retained && ' 上次读取的列表仍可查看，刷新成功后才能保存指定模型。'}</p>}
       {catalog?.available && models.length === 0 && <p>DSH 当前没有可选模型。</p>}
       <div className="agent-model-selection"><span>此 Agent 使用</span>

@@ -4475,7 +4475,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const renderRelatedSections = (workflowRead) => <>
                 {isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function' &&
                   <ContextGovernancePanel adapter={adapter} handoff={item} handoffs={relatedHandoffs} overviewAvailable={workspace.sessionGovernanceOverviewCapability === true} />}
-                <TaskDiagnosticsPanel workflowRead={workflowRead} handoff={item}
+                <TaskDiagnosticsPanel workflowRead={workflowRead} handoff={item} executionSettings={workspace.executionSettings}
                   platformAvailable={isTask && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function'}
                   permissions={isTask ? workspace.executionPermissionRequests : []}
                   reviews={isTask ? workspace.reviewRequests : []} decisions={workspace.workflowDecisions}
@@ -4937,13 +4937,16 @@ export function TaskDelegationBudgetPanel({ adapter, handoff }) {
   return <details className="team-workflow-details">
     <summary>本任务临时子代理额度：{statusLabel}</summary>
     <p>默认不允许创建子代理。此额度仅限制本任务子代理次数，不授权模型费用、项目文件、终端、网络或系统隔离能力。</p>
-    {grant && <p>已用 {grant.usedDelegations}/{grant.maxDelegations} · 到期 {formatDate(grant.expiresAt)} · 签发时会话 {grant.parentSessionId} / 请求 {grant.parentRequestId}</p>}
+    {grant && <>
+      <p>已占用 {grant.usedDelegations}/{grant.maxDelegations} · 到期 {formatDate(grant.expiresAt)} · 签发时会话 {grant.parentSessionId} / 请求 {grant.parentRequestId}</p>
+      {grant.receiptCounts && <p>处理中 {grant.receiptCounts.inProgress} · 已结束 {grant.receiptCounts.finished} · 结果待核对 {grant.receiptCounts.unconfirmed}</p>}
+    </>}
     {execution?.status === 'running' && <><label>最多子代理次数<input type="number" min="1" max="20" value={maximum} onChange={(event) => setMaximum(event.target.value)} disabled={busy} /></label>
       <label>有效小时数<input type="number" min="1" max="720" value={hours} onChange={(event) => setHours(event.target.value)} disabled={busy} /></label>
       <button className="button" type="button" onClick={issue} disabled={busy || grant === undefined || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 20 || !Number.isSafeInteger(Number(hours)) || Number(hours) < 1 || Number(hours) > 720}>授权此任务</button>
       {grant?.status === 'active' && <button className="button" type="button" onClick={revoke} disabled={busy}>撤回</button>}
     </>}
-    {!busy && grant === undefined && <button className="button" type="button" onClick={() => refresh()}>重新读取额度</button>}
+    {(grant || (!busy && grant === undefined)) && <button className="button" type="button" onClick={() => refresh()}>重新读取额度</button>}
     {observation?.error && <p role="alert">额度状态操作失败：{observation.error}</p>}
     <small>同一任务由同一员工使用原模型继续时，剩余额度可沿用。每次委派仍须匹配当前会话和请求，并通过隔离与模型授权校验。</small>
   </details>;

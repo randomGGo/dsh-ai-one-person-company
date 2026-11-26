@@ -469,7 +469,8 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     && assignment.resultDigest === attempt.resultDigest ? assignment : null;
   const agentName = id => agents.find(agent => agent.id === id)?.name ?? id;
   let next = '负责人准备派发';
-  if (step.status === 'rework') next = '负责人安排返工';
+  if (step.status === 'rework') next = step.assigneeId
+    ? `负责人安排返工 · 上轮执行人 ${agentName(step.assigneeId)}` : '负责人安排返工';
   if (step.status === 'dispatched') {
     next = source?.execution?.status === 'completed' ? '负责人核对并提交成果'
       : ['failed', 'interrupted', 'cancelled'].includes(source?.execution?.status) ? '负责人核对执行记录'

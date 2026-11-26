@@ -12,7 +12,7 @@ export function PresetSkillReferences({ names = [], skills = [], unresolvedSkill
       return items.length > 0 && <p key={status}><b>{label}</b> · {items.join('、')}</p>;
     })}
     {!names.length && <p>待核对技能 · {unresolvedSkills.join('、')}</p>}
-    {(unresolvedSkills.length > 0 || references.some(reference => reference.status !== 'matched')) && <p>可在草稿中手动选择本机技能，或保留为空。</p>}
+    {(unresolvedSkills.length > 0 || references.some(reference => reference.status !== 'matched')) && <p>这里按工作台已登记的技能名称匹配。可在「岗位与技能配置」登记并保存技能，再回草稿选择。技能也可留空。</p>}
   </div>;
 }
 

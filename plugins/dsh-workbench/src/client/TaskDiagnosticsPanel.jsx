@@ -5,7 +5,7 @@ import { describeTodoActivity, pendingWorkflowDecisions, todoActionMatchesTask, 
 const roleLabels = { executor: '执行', reviewer: '独立复核', collector: '结果收集' };
 const stepLabels = { planned: '待派发', dispatched: '已派发', submitted: '待复核', rework: '待返工', accepted: '已验收' };
 
-export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, permissions = [], reviews = [], decisions = [], proposal }) {
+export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, permissions = [], reviews = [], decisions = [], proposal, executionSettings }) {
   const execution = handoff.execution ?? {};
   const proposed = proposal ? describeTodoActivity(handoff, { proposal }) : null;
   const current = proposed?.label ? proposed : workflowProgress ?? describeTodoActivity(handoff);
@@ -15,6 +15,20 @@ export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, perm
   const pendingReview = reviews.find((entry) => entry.handoffId === handoff.id
     && entry.resultBinding !== 'stale' && ['pending_review', 'pending_user'].includes(entry.status));
   const pendingPermissions = permissions.filter((entry) => entry.handoffId === handoff.id && entry.status === 'recorded_unverified');
+  const { activeCount, maxConcurrent } = executionSettings ?? {};
+  const queue = execution.queue;
+  let queueEvidence = null;
+  if (queue?.requestedAt) {
+    let capacity = null;
+    if (execution.status === 'queued') {
+      capacity = !Number.isSafeInteger(activeCount) || activeCount < 0 || !Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1
+        ? '未取得工作区的执行名额记录，暂无法判断排队原因。'
+        : activeCount >= maxConcurrent
+          ? `工作区上次记录的执行名额已满（${activeCount}/${maxConcurrent}），本次是否因此排队仍待核对。`
+          : `工作区上次记录的执行名额有空位（${activeCount}/${maxConcurrent}），Host 尚未领取，具体原因待核对。`;
+    }
+    queueEvidence = { requestedAt: queue.requestedAt, startedAt: execution.startedAt, capacity };
+  }
   const blockers = [];
   if (current.label && (current.waiting === true || failure || proposal)) {
     blockers.push({ key: 'execution', label: current.label,
@@ -32,14 +46,14 @@ export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, perm
     blockers.push({ key: decision.decisionId, label: activity.label, reason: activity.reason, next: activity.next,
       responsible: activity.responsible, attempt: decision.attempt, action: activity.nextAction });
   }
-  return { sessionId: execution.sessionId, requestId: execution.requestId, current, relation, blockers };
+  return { sessionId: execution.sessionId, requestId: execution.requestId, current, relation, blockers, queueEvidence };
 }
 
 export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff, permissions, reviews, decisions, proposal,
-  handoffs, onViewHandoff, onFocusSection, executionLabel, workflowProgress, formatDate }) {
+  handoffs, onViewHandoff, onFocusSection, executionLabel, workflowProgress, formatDate, executionSettings }) {
   const [opened, setOpened] = useState(false);
   const workflow = workflowRead?.workflow;
-  const model = buildTaskDiagnostics({ handoff, workflow, workflowProgress, permissions, reviews, decisions, proposal });
+  const model = buildTaskDiagnostics({ handoff, workflow, workflowProgress, permissions, reviews, decisions, proposal, executionSettings });
   const related = workflow?.status === 'child';
   const parentLink = workflowParentLink(handoff, workflow);
   const targetId = (kind) => `task-diagnostic-${kind}-${handoff.id}`;
@@ -62,6 +76,11 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
     {opened && <>
       <p><b>{workflowProgress ? '当前工作流' : '当前执行'}</b> · {executionLabel}{model.current.recentAt && ` · ${formatDate(model.current.recentAt)}`}</p>
       <p>执行请求 {model.requestId ? <code>{model.requestId}</code> : '未登记'} · 会话 {model.sessionId ? <code>{model.sessionId}</code> : '未登记'}</p>
+      {model.queueEvidence && <>
+        <p>入队 {formatDate(model.queueEvidence.requestedAt)} · 启动 {model.queueEvidence.startedAt
+          ? formatDate(model.queueEvidence.startedAt) : '未记录'}</p>
+        {model.queueEvidence.capacity && <p>{model.queueEvidence.capacity}</p>}
+      </>}
       <div className="button-row">
         {sectionLink('telemetry', '前往请求回执与耗时')}
         {sectionLink('recovery', '核对会话与工作区')}

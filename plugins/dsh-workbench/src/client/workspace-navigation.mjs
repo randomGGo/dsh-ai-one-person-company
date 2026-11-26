@@ -268,7 +268,7 @@ const workflowWaitActions = {
 
 const executionActions = {
   pending: ['待启动', '查看启动条件和授权', '你'],
-  queued: ['等待执行名额', '等候队列分配', 'Host'],
+  queued: ['已排队', '等候 Host 领取任务', 'Host'],
   queued_paused: ['排队已暂停', '核对暂停原因和可用操作。', '你'],
   starting: ['正在启动', '等待 Host 确认启动结果'],
   running: ['正在执行', '查看任务进度'],

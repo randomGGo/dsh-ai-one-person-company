@@ -137,6 +137,7 @@ describe('temporary subagent delegation budget integration', () => {
     });
     expect(harness.service.getGrant({ handoffId: harness.handoff.id })).toMatchObject({
       grantId: harness.grant.grantId, maxDelegations: 2, usedDelegations: 1, remainingDelegations: 1,
+      receiptCounts: { inProgress: 0, finished: 1, unconfirmed: 0 },
     });
     expect(harness.store.getAgentSubagentRuns({ taskId: harness.handoff.id })[0]).toMatchObject({
       employeeId: harness.employee.id, parentSessionId: harness.parent.session.id,
@@ -163,6 +164,34 @@ describe('temporary subagent delegation budget integration', () => {
     harness.disposeTools();
   });
 
+  it('counts only receipts with the matching task and authorization as in progress or finished', async () => {
+    const validation = Promise.withResolvers();
+    const continueValidation = Promise.withResolvers();
+    const harness = await fixture({ afterAuthorize: async ({ phase }) => {
+      if (phase !== 'validate') return;
+      validation.resolve();
+      await continueValidation.promise;
+    } });
+    const tool = harness.definitions.get('workbench_delegate_temporary_subagent');
+    const call = harness.initiators.run(harness.parent, () =>
+      tool.execute({ goal: 'check the receipt while creating' }, { agent: harness.parent, name: tool.name }));
+    const readCounts = () => harness.service.getGrant({ handoffId: harness.handoff.id }).receiptCounts;
+    try {
+      await Promise.race([validation.promise, call]);
+      expect(readCounts()).toEqual({ inProgress: 1, finished: 0, unconfirmed: 0 });
+    } finally {
+      continueValidation.resolve();
+      await call;
+      harness.disposeTools();
+    }
+    expect(readCounts()).toEqual({ inProgress: 0, finished: 1, unconfirmed: 0 });
+    harness.store.db.prepare("UPDATE workbench_agent_subagent_runs SET status='unknown' WHERE task_id=?").run(harness.handoff.id);
+    expect(readCounts()).toEqual({ inProgress: 0, finished: 0, unconfirmed: 1 });
+    harness.store.db.prepare("UPDATE workbench_agent_subagent_runs SET status='completed', authorization_id='other' WHERE task_id=?")
+      .run(harness.handoff.id);
+    expect(readCounts()).toEqual({ inProgress: 0, finished: 0, unconfirmed: 1 });
+  });
+
   it('allows one child when same-scope calls race after both reservations', async () => {
     let reserved = 0;
     let releaseReservations;
@@ -184,7 +213,9 @@ describe('temporary subagent delegation budget integration', () => {
     expect(harness.store.getAgentSubagentRuns({ taskId: harness.handoff.id })).toHaveLength(1);
     expect(harness.createCalls).toBe(1);
     expect(harness.childFollowupCalls).toBe(1);
-    expect(harness.service.getGrant({ handoffId: harness.handoff.id })).toMatchObject({ usedDelegations: 2, remainingDelegations: 0 });
+    expect(harness.service.getGrant({ handoffId: harness.handoff.id })).toMatchObject({ usedDelegations: 2, remainingDelegations: 0,
+      receiptCounts: { inProgress: 0, finished: 1, unconfirmed: 1 },
+    });
     harness.disposeTools();
   });
 });
