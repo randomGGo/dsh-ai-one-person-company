@@ -14,9 +14,19 @@ function readFile(file, maximum) {
   return fs.readFileSync(file);
 }
 
-function readBuild(directory, expectedVersion) {
+function readInstalledFile(file, maximum = 48 * 1024 * 1024) {
+  // pnpm may hard-link files when installing a local package. This reader only reports verified evidence.
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maximum
+    || !samePath(fs.realpathSync(file), file)) throw new Error('installed-release-file-layout-invalid');
+  const bytes = fs.readFileSync(file);
+  if (bytes.length !== stat.size) throw new Error('installed-release-file-changed');
+  return bytes;
+}
+
+function readBuild(directory, expectedVersion, read = readFile) {
   requireDirectory(directory);
-  const files = new Map(INSTALL_ASSETS.map((name) => [name, readFile(path.join(directory, name),
+  const files = new Map(INSTALL_ASSETS.map((name) => [name, read(path.join(directory, name),
     name === 'release-provenance.json' ? 2 * 1024 * 1024 : name.endsWith('.sha256') ? 1024 : undefined)]));
   const bytes = files.get('release-provenance.json');
   const provenance = verifyReleaseProvenanceBytes(bytes, files.get('release-provenance.json.sha256'), (name) => files.get(name));
@@ -48,7 +58,7 @@ function readInstalled({ hostUrl, currentVersion, runningBuildTime }) {
     const host = fs.realpathSync(fileURLToPath(hostUrl));
     const directory = path.dirname(host);
     if (path.basename(host) !== 'index.mjs' || path.basename(directory) !== 'dist') return { status: 'unavailable' };
-    const build = readBuild(directory, currentVersion);
+    const build = readBuild(directory, currentVersion, readInstalledFile);
     if (build.buildTime !== runningBuildTime) return { status: 'different-build' };
     return { status: 'verified-on-disk', build };
   } catch (error) {

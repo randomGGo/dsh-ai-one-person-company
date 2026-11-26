@@ -135,6 +135,38 @@ it('stops before native launch when the installed assets fail verification with 
   expect(system.startDsh).not.toHaveBeenCalled();
 });
 
+it('verifies installed assets with hard links while keeping launch and staged checks strict', async () => {
+  const { dist, layout, run, system } = fixture();
+  const buildTime = '2026-11-27T00:00:00.000Z';
+  const installed = release('1.0.0', 'a'.repeat(40), buildTime);
+  const source = path.join(layout.stateDir, 'pnpm-store');
+  fs.mkdirSync(source);
+  for (const [name, bytes] of installed) {
+    const original = path.join(dist, name);
+    fs.writeFileSync(path.join(source, name), bytes);
+    fs.unlinkSync(original);
+    fs.linkSync(path.join(source, name), original);
+  }
+  const hostUrl = pathToFileURL(path.join(dist, 'index.mjs')).href;
+  const installedEvidence = () => readReleasePackageEvidence({ hostUrl, currentVersion: '1.0.0', runningBuildTime: buildTime }).installed;
+  expect(installedEvidence()).toMatchObject({ status: 'verified-on-disk', build: { version: '1.0.0', buildTime } });
+  expect(await run()).toMatchObject({ status: 'installed-integrity-blocked' });
+  expect(system.startDsh).not.toHaveBeenCalled();
+
+  fs.appendFileSync(path.join(source, 'index.mjs'), '\n// damaged hard-linked asset');
+  expect(installedEvidence()).toEqual({ status: 'verification-failed' });
+
+  const staged = path.join(layout.stateDir, 'staged');
+  fs.mkdirSync(staged);
+  for (const [name, bytes] of release('2.0.0', 'b'.repeat(40), buildTime)) fs.writeFileSync(path.join(staged, name), bytes);
+  fs.writeFileSync(path.join(staged, 'update-manifest.json'), '{}');
+  const stagedEvidence = () => readReleasePackageEvidence({ stageRoot: layout.stateDir, expectedDirectory: staged,
+    staged: { path: staged, version: '2.0.0', channel: 'stable' } }).staged;
+  expect(stagedEvidence()).toMatchObject({ status: 'legacy-record' });
+  fs.linkSync(path.join(staged, 'index.mjs'), path.join(layout.stateDir, 'staged-link'));
+  expect(stagedEvidence()).toMatchObject({ status: 'verification-failed' });
+});
+
 it('rechecks installed assets before falling back after a candidate error', async () => {
   const { run, system, dist } = fixture();
   system.readCandidate.mockImplementationOnce(async () => {
