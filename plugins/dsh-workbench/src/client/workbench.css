@@ -184,6 +184,9 @@
 .workbench .daily-report-body details:not([open]) { display: block; }
 .workbench .daily-report-body > label { display: flex; align-items: center; gap: 9px; color: #b2c5d0; font-size: 12px; }
 .workbench .daily-report-body select { border: 1px solid #3b5968; border-radius: 6px; padding: 5px 8px; color: #d7e5ec; background: #101922; }
+.workbench .daily-report-day { display: grid; gap: 8px; min-width: 0; }
+.workbench .daily-report-date { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.workbench .daily-report-date select { max-width: 100%; }
 .workbench .daily-report-source, .workbench .daily-report-current > p, .workbench .daily-report-note { margin: 0; }
 .workbench .daily-report-events { display: grid; gap: 7px; }
 .workbench .daily-report-events article { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 10px; border: 1px solid #2a4050; border-radius: 7px; padding: 9px 10px; }

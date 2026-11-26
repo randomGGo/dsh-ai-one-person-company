@@ -487,6 +487,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
   const [reviewQueueExpanded, setReviewQueueExpanded] = useState(false);
   const [selectedReportDate, setSelectedReportDate] = useState(null);
   const [reportPage, setReportPage] = useState(null);
+  const reportDateControl = useRef(null);
   const reportEvents = useRef(null);
   const nextEventIndex = useRef(null);
   const [scheduleCadence, setScheduleCadence] = useState('daily');
@@ -500,6 +501,12 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
   const { dates, undated, countEvents } = useMemo(() => dailyReportDates(handoffs), [handoffs, today]);
   const otherDates = dates.filter((date) => date !== today);
   const reportDate = selectedReportDate && dates.includes(selectedReportDate) ? selectedReportDate : today;
+  const eventCount = countEvents(reportDate);
+  const shortcutDate = reportDate !== today ? today : eventCount === 0 ? otherDates[0] : undefined;
+  const chooseReportDate = (date) => {
+    setSelectedReportDate(date === today ? null : date);
+    setReportPage(null);
+  };
   useEffect(() => {
     if (selectedReportDate && selectedReportDate !== reportDate) setSelectedReportDate(null);
   }, [selectedReportDate, reportDate]);
@@ -569,7 +576,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
   }}>
       <summary><span className="overview-support-copy"><b>CEO 日报</b>
         <small className="overview-report-counts">
-          <span>{reportDate === today ? '今日' : reportDate} {countEvents(reportDate)} 条记录</span>{' '}
+          <span>{reportDate === today ? '今日' : reportDate} {eventCount} 条记录</span>{' '}
           {followUp.length > 0 && <span>待跟进 {followUp.length}</span>}{' '}
           {awaitingAcceptance.length > 0 && <span>待终验 {awaitingAcceptance.length}</span>}{' '}
           {pendingUserReviews > 0 && <span>待决策 {pendingUserReviews}</span>}
@@ -629,14 +636,17 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
           {reportExpanded && (failed.length ? <TaskList items={failed} cards={cards} busy={busy} onView={openReportTask} executionStatus={executionStatus} formatDate={formatDate} emptyText="当前没有失败记录。" /> : <p className="empty">当前没有失败记录。</p>)}
         </details>
         <div className="daily-report-day" role="group" aria-label="日报记录">
-          <label className="daily-report-date">日报日期<select value={reportDate} disabled={!otherDates.length}
-            onChange={(event) => {
-              setSelectedReportDate(event.target.value === today ? null : event.target.value);
-              setReportPage(null);
-            }}>
-            <option value={today}>{today}（当前本地日期）</option>
-            {otherDates.map((date) => <option key={date} value={date}>{date}</option>)}
-          </select></label>
+          <div className="button-row">
+            <label className="daily-report-date">日报日期<select ref={reportDateControl} value={reportDate} disabled={!otherDates.length}
+              onChange={(event) => chooseReportDate(event.target.value)}>
+              <option value={today}>{today}（今天，{countEvents(today)} 条记录）</option>
+              {otherDates.map((date) => <option key={date} value={date}>{date} · {countEvents(date)} 条记录</option>)}
+            </select></label>
+            {shortcutDate && <button className="button" type="button" onClick={() => {
+              reportDateControl.current?.focus();
+              chooseReportDate(shortcutDate);
+            }}>{reportDate === today ? '查看最近有记录的日期' : '回到今天'}</button>}
+          </div>
           <p className="daily-report-source">按本地日期汇总，最近的事件在前。</p>
           {reportExpanded && (events.length ? <>
             <div className="daily-report-events" ref={reportEvents}>{visibleEvents.map(({ handoff, kind, label, timestamp, goal, card, actionLabel }) => {
@@ -660,7 +670,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
               }}>显示更早记录（剩余 {remainingEvents} 条）</button>}
             </div>}
           </> : <div className="workspace-empty daily-report-empty"><b>该日期暂无任务记录</b>
-            <span>{otherDates.length ? '可切换到有记录的日期查看创建、开始或结束事件。' : '创建任务后，这里会按日期显示任务记录。'}</span></div>)}
+            {!otherDates.length && <span>创建任务后，这里会按日期显示任务记录。</span>}</div>)}
         </div>
         <details className="daily-report-current">
           <summary>运行与效率状态</summary>
