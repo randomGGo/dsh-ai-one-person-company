@@ -4,6 +4,10 @@ import { stableJsonString as stableJson } from '../shared/stable-json.mjs';
 const MAX_GRANT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const validId = (value) => typeof value === 'string' && value.trim().length > 0 && value.length <= 120;
 
+const grantColumns = `grant_id AS grantId,handoff_id AS handoffId,employee_id AS employeeId,
+      parent_session_id AS parentSessionId,parent_request_id AS parentRequestId,model_selection_json AS modelSelectionJson,
+      max_delegations AS maxDelegations,expires_at AS expiresAt,created_at AS createdAt,revoked_at AS revokedAt`;
+
 const schemaSql = `CREATE TABLE IF NOT EXISTS workbench_task_delegation_budget_grants (
   grant_id TEXT PRIMARY KEY,
   handoff_id TEXT NOT NULL,
@@ -80,36 +84,52 @@ export function createTaskDelegationBudgetService({ store, isOwnerAction = null,
   }
 
   function activeGrant(handoffId) {
-    return store.db.prepare(`SELECT grant_id AS grantId,handoff_id AS handoffId,employee_id AS employeeId,
-      parent_session_id AS parentSessionId,parent_request_id AS parentRequestId,model_selection_json AS modelSelectionJson,
-      max_delegations AS maxDelegations,expires_at AS expiresAt,created_at AS createdAt,revoked_at AS revokedAt
+    return store.db.prepare(`SELECT ${grantColumns}
       FROM workbench_task_delegation_budget_grants WHERE handoff_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`).get(handoffId) ?? null;
   }
 
-  function inspectRow(row) {
-    if (!row) return null;
+  function inspectRows(rows) {
+    if (!rows.length) return [];
     let current = null;
-    try { current = currentParent(row.handoffId); } catch {}
-    const bindingMatches = current !== null && current.employeeId === row.employeeId
-      && current.modelSelectionJson === row.modelSelectionJson;
-    const { used, inProgress, finished } = store.db.prepare(`SELECT COUNT(*) AS used,
+    try { current = currentParent(rows[0].handoffId); } catch {}
+    const counts = store.db.prepare(`SELECT a.grant_id AS grantId, COUNT(*) AS used,
       COUNT(CASE WHEN r.status IN ('creating','running') AND r.parent_session_id=? AND r.parent_request_id=? THEN 1 END) AS inProgress,
       COUNT(CASE WHEN r.status IN ('completed','failed','canceled') THEN 1 END) AS finished
       FROM workbench_task_delegation_budget_reservations a LEFT JOIN workbench_agent_subagent_runs r
         ON r.delegation_id=a.delegation_id AND r.authorization_id=a.authorization_id
         AND r.task_id=a.handoff_id AND r.employee_id=a.employee_id
         AND r.parent_session_id=a.parent_session_id AND r.parent_request_id=a.parent_request_id AND r.goal_digest=a.goal_digest
-      WHERE a.grant_id=?`).get(bindingMatches ? current.parentSessionId : null, bindingMatches ? current.parentRequestId : null, row.grantId);
-    const expired = now() >= row.expiresAt;
-    return { grantId: row.grantId, handoffId: row.handoffId, employeeId: row.employeeId,
-      parentSessionId: row.parentSessionId, parentRequestId: row.parentRequestId,
-      issuedForParentSessionId: row.parentSessionId, issuedForParentRequestId: row.parentRequestId,
-      bindingMode: 'task_employee_frozen_model',
-      modelSelection: JSON.parse(row.modelSelectionJson), maxDelegations: row.maxDelegations,
-      usedDelegations: used, remainingDelegations: Math.max(0, row.maxDelegations - used),
-      receiptCounts: { inProgress, finished, unconfirmed: used - inProgress - finished },
-      expiresAt: row.expiresAt, createdAt: row.createdAt, revokedAt: row.revokedAt,
-      status: row.revokedAt !== null ? 'revoked' : expired ? 'expired' : !bindingMatches ? 'stale' : 'active' };
+      WHERE a.grant_id IN (SELECT value FROM json_each(?)) GROUP BY a.grant_id`)
+      .all(current?.parentSessionId ?? null, current?.parentRequestId ?? null, JSON.stringify(rows.map((row) => row.grantId)));
+    const countsByGrant = new Map(counts.map((item) => [item.grantId, item]));
+    const at = now();
+    return rows.map((row) => {
+      const bindingMatches = current !== null && current.employeeId === row.employeeId
+        && current.modelSelectionJson === row.modelSelectionJson;
+      const counts = countsByGrant.get(row.grantId);
+      const used = counts?.used ?? 0;
+      const inProgress = bindingMatches ? counts?.inProgress ?? 0 : 0;
+      const finished = counts?.finished ?? 0;
+      return { grantId: row.grantId, handoffId: row.handoffId, employeeId: row.employeeId,
+        parentSessionId: row.parentSessionId, parentRequestId: row.parentRequestId,
+        issuedForParentSessionId: row.parentSessionId, issuedForParentRequestId: row.parentRequestId,
+        bindingMode: 'task_employee_frozen_model',
+        modelSelectionJson: row.modelSelectionJson, maxDelegations: row.maxDelegations,
+        usedDelegations: used, remainingDelegations: Math.max(0, row.maxDelegations - used),
+        receiptCounts: { inProgress, finished, unconfirmed: used - inProgress - finished },
+        expiresAt: row.expiresAt, createdAt: row.createdAt, revokedAt: row.revokedAt,
+        status: row.revokedAt !== null ? 'revoked' : at >= row.expiresAt ? 'expired' : !bindingMatches ? 'stale' : 'active' };
+    });
+  }
+
+  function grantDetails(row) {
+    if (!row) return null;
+    const { modelSelectionJson, ...fields } = row;
+    return { ...fields, modelSelection: JSON.parse(modelSelectionJson) };
+  }
+
+  function inspectRow(row) {
+    return row ? grantDetails(inspectRows([row])[0]) : null;
   }
 
   function validateRequest(input) {
@@ -169,6 +189,18 @@ export function createTaskDelegationBudgetService({ store, isOwnerAction = null,
       if (!input || Object.keys(input).some((key) => key !== 'handoffId')) throw new Error('task-delegation-budget-inspect-invalid');
       return inspectRow(activeGrant(input.handoffId));
     },
+    getOverview(input) {
+      owner('inspect');
+      if (!input || Object.keys(input).some((key) => key !== 'handoffId') || !validId(input.handoffId)) {
+        throw new Error('task-delegation-budget-inspect-invalid');
+      }
+      const grants = inspectRows(store.db.prepare(`SELECT ${grantColumns} FROM workbench_task_delegation_budget_grants
+        WHERE handoff_id=? ORDER BY created_at DESC,rowid DESC`).all(input.handoffId));
+      const previous = grants.filter((grant) => grant.revokedAt !== null)
+        .map(({ grantId, createdAt, revokedAt, maxDelegations, usedDelegations, receiptCounts }) =>
+          ({ grantId, createdAt, revokedAt, maxDelegations, usedDelegations, receiptCounts }));
+      return { current: grantDetails(grants.find((grant) => grant.revokedAt === null)), previous };
+    },
     revoke(input) {
       owner('revoke');
       if (!input || Object.keys(input).some((key) => !['handoffId', 'grantId'].includes(key)) || !validId(input.grantId)) {
@@ -180,9 +212,7 @@ export function createTaskDelegationBudgetService({ store, isOwnerAction = null,
       const update = store.db.prepare('UPDATE workbench_task_delegation_budget_grants SET revoked_at=? WHERE grant_id=? AND revoked_at IS NULL')
         .run(revokedAt, row.grantId);
       if (Number(update.changes) !== 1) throw new Error('task-delegation-budget-grant-not-current');
-      return inspectRow(store.db.prepare(`SELECT grant_id AS grantId,handoff_id AS handoffId,employee_id AS employeeId,
-        parent_session_id AS parentSessionId,parent_request_id AS parentRequestId,model_selection_json AS modelSelectionJson,
-        max_delegations AS maxDelegations,expires_at AS expiresAt,created_at AS createdAt,revoked_at AS revokedAt
+      return inspectRow(store.db.prepare(`SELECT ${grantColumns}
         FROM workbench_task_delegation_budget_grants WHERE grant_id=?`).get(row.grantId));
     },
     authorizeSubagentDelegation(input) {

@@ -16,10 +16,13 @@ it('reads delegation budget again after a parent session change and ignores the 
           receiptCounts: { inProgress: 1, finished: 1, unconfirmed: 1 } };
         let reads = 0;
         const adapter = {
-          getTaskDelegationBudget() {
+          getTaskDelegationBudgetOverview() {
             reads++;
-            if (reads === 2) return new Promise(resolve => { window.finishOldRead = () => resolve(active); });
-            return Promise.resolve(reads === 1 ? active : { ...active, status: 'stale' });
+            if (reads === 2) return new Promise(resolve => { window.finishOldRead = () => resolve({ current: active, previous: [] }); });
+            if (reads === 3) return Promise.resolve({ current: { ...active, status: 'stale' }, previous: [] });
+            const previous = [{ ...active, usedDelegations: 2, createdAt: Date.now() - 120_000, revokedAt: Date.now() - 60_000,
+              receiptCounts: { inProgress: 0, finished: 1, unconfirmed: 1 } }];
+            return Promise.resolve(reads === 1 ? { current: active, previous: [] } : { current: null, previous });
           },
         };
         window.showBinding = (sessionId, model = 'original') => root.render(<TaskDelegationBudgetPanel adapter={adapter}
@@ -55,6 +58,13 @@ it('reads delegation budget again after a parent session change and ignores the 
     await stale.waitFor();
     await page.evaluate(async () => { window.finishOldRead(); await new Promise(requestAnimationFrame); });
     expect(await stale.isVisible()).toBe(true);
+    await page.evaluate(() => window.showBinding('after-revocation', 'changed'));
+    await page.getByText('本任务临时子代理额度：未授权', { exact: true }).waitFor();
+    await page.getByText('历史额度（1）', { exact: true }).click();
+    await page.getByText('处理中 0 · 已结束 1 · 结果待核对 1', { exact: true }).waitFor();
+    expect(await page.getByText(/撤回或替换.*已占用 2\/4/).isVisible()).toBe(true);
+    expect(await page.getByRole('button', { name: '撤回', exact: true }).count()).toBe(0);
+    expect(await page.getByRole('button', { name: '重新读取额度' }).isVisible()).toBe(true);
   } finally { await browser.close(); }
 });
 

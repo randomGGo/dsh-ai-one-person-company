@@ -4958,6 +4958,7 @@ export function TaskDelegationBudgetPanel({ adapter, handoff }) {
   const inFlight = useRef(null);
   const observation = read?.scope === scope ? read : null;
   const grant = observation?.grant;
+  const previous = observation?.previous ?? [];
   const busy = !observation || observation.pending;
   const refresh = useCallback(async (action) => {
     if (inFlight.current?.scope === scope) return;
@@ -4970,8 +4971,10 @@ export function TaskDelegationBudgetPanel({ adapter, handoff }) {
     }
     if (inFlight.current !== token) return;
     try {
-      const value = await scope.adapter.getTaskDelegationBudget(scope.handoffId);
-      if (inFlight.current === token) setRead({ scope, grant: value ?? null, error });
+      const value = typeof scope.adapter.getTaskDelegationBudgetOverview === 'function'
+        ? await scope.adapter.getTaskDelegationBudgetOverview(scope.handoffId)
+        : { current: await scope.adapter.getTaskDelegationBudget(scope.handoffId), previous: [] };
+      if (inFlight.current === token) setRead({ scope, grant: value.current ?? null, previous: value.previous, error });
     } catch (reason) {
       if (inFlight.current === token) setRead({ scope, error: error || messageOf(reason) });
     } finally {
@@ -4990,19 +4993,27 @@ export function TaskDelegationBudgetPanel({ adapter, handoff }) {
   const revoke = () => refresh(() => adapter.revokeTaskDelegationBudget({ handoffId: handoff.id, grantId: grant.grantId }));
   const statusLabels = { active: '已授权', stale: '绑定已变化', expired: '已过期', revoked: '已撤回' };
   const statusLabel = busy ? '正在核对' : grant === undefined ? '状态待核对' : grant ? statusLabels[grant.status] : '未授权';
+  const counts = (value) => value.receiptCounts && <p>处理中 {value.receiptCounts.inProgress} · 已结束 {value.receiptCounts.finished} · 结果待核对 {value.receiptCounts.unconfirmed}</p>;
   return <details className="team-workflow-details">
     <summary>本任务临时子代理额度：{statusLabel}</summary>
     <p>默认不允许创建子代理。此额度仅限制本任务子代理次数，不授权模型费用、项目文件、终端、网络或系统隔离能力。</p>
     {grant && <>
       <p>已占用 {grant.usedDelegations}/{grant.maxDelegations} · 到期 {formatDate(grant.expiresAt)} · 签发时会话 {grant.parentSessionId} / 请求 {grant.parentRequestId}</p>
-      {grant.receiptCounts && <p>处理中 {grant.receiptCounts.inProgress} · 已结束 {grant.receiptCounts.finished} · 结果待核对 {grant.receiptCounts.unconfirmed}</p>}
+      {counts(grant)}
     </>}
+    {previous.length > 0 && <details>
+      <summary>历史额度（{previous.length}）</summary>
+      <ul>{previous.map((item) => <li key={item.grantId}>
+        <p>签发 {formatDate(item.createdAt)} · 撤回或替换 {formatDate(item.revokedAt)} · 已占用 {item.usedDelegations}/{item.maxDelegations}</p>
+        {counts(item)}
+      </li>)}</ul>
+    </details>}
     {execution?.status === 'running' && <><label>最多子代理次数<input type="number" min="1" max="20" value={maximum} onChange={(event) => setMaximum(event.target.value)} disabled={busy} /></label>
       <label>有效小时数<input type="number" min="1" max="720" value={hours} onChange={(event) => setHours(event.target.value)} disabled={busy} /></label>
       <button className="button" type="button" onClick={issue} disabled={busy || grant === undefined || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 20 || !Number.isSafeInteger(Number(hours)) || Number(hours) < 1 || Number(hours) > 720}>授权此任务</button>
       {grant?.status === 'active' && <button className="button" type="button" onClick={revoke} disabled={busy}>撤回</button>}
     </>}
-    {(grant || (!busy && grant === undefined)) && <button className="button" type="button" onClick={() => refresh()}>重新读取额度</button>}
+    {(grant || previous.length > 0 || (!busy && grant === undefined)) && <button className="button" type="button" onClick={() => refresh()}>重新读取额度</button>}
     {observation?.error && <p role="alert">额度状态操作失败：{observation.error}</p>}
     <small>同一任务由同一员工使用原模型继续时，剩余额度可沿用。每次委派仍须匹配当前会话和请求，并通过隔离与模型授权校验。</small>
   </details>;

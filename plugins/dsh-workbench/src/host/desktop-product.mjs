@@ -429,8 +429,9 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
       return nativeTextAuthorization.revoke(args[0]);
     },
     getTaskDelegationBudget(...args) {
-      if (args.length !== 1) throw new Error('invalid-task-delegation-budget-query');
-      return taskDelegationBudget.getGrant({ handoffId: requireString(args[0], 'invalid-handoff-id') });
+      if (args.length !== 1 && (args.length !== 2 || args[1] !== true)) throw new Error('invalid-task-delegation-budget-query');
+      const input = { handoffId: requireString(args[0], 'invalid-handoff-id') };
+      return args.length === 2 ? taskDelegationBudget.getOverview(input) : taskDelegationBudget.getGrant(input);
     },
     issueTaskDelegationBudget(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['handoffId', 'maxDelegations', 'expiresAt'])) throw new Error('invalid-task-delegation-budget-grant');

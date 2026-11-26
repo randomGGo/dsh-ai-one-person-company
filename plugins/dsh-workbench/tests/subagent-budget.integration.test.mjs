@@ -112,7 +112,7 @@ async function fixture({ source = 'dsh-default', initialRoute, changeRouteAfterC
       handoffId: handoff.id, sessionId: parent.session.id, requestId: started.execution.requestId }),
   });
   const disposeTools = factory.install(parent, handoff.id, started.execution.requestId);
-  return { store, employee, handoff, service, grant, factory, disposeTools, definitions, initiators,
+  return { stateDir, store, employee, handoff, service, grant, factory, disposeTools, definitions, initiators,
     parent, get child() { return child; }, get childOptions() { return childOptions; },
     get disposed() { return disposed; }, get createCalls() { return createCalls; },
     get childFollowupCalls() { return childFollowupCalls; }, route: () => ({ ...route }) };
@@ -216,6 +216,26 @@ describe('temporary subagent delegation budget integration', () => {
     expect(harness.service.getGrant({ handoffId: harness.handoff.id })).toMatchObject({ usedDelegations: 2, remainingDelegations: 0,
       receiptCounts: { inProgress: 0, finished: 1, unconfirmed: 1 },
     });
+
+    const scope = { handoffId: harness.handoff.id };
+    const replacement = harness.service.issue({ ...scope, maxDelegations: 1, expiresAt: Date.now() + 60_000 });
+    const original = { grantId: harness.grant.grantId, maxDelegations: 2, usedDelegations: 2,
+      receiptCounts: { inProgress: 0, finished: 1, unconfirmed: 1 } };
+    expect(harness.service.getOverview(scope)).toMatchObject({
+      current: { grantId: replacement.grantId, usedDelegations: 0, remainingDelegations: 1 },
+      previous: [original],
+    });
+    expect(harness.service.getOverview({ handoffId: 'different-task' })).toEqual({ current: null, previous: [] });
+    harness.service.revoke({ ...scope, grantId: replacement.grantId });
+    expect(harness.service.getGrant(scope)).toBeNull();
     harness.disposeTools();
+    harness.store.close();
+    const reopenedStore = new WorkbenchStore(harness.stateDir);
+    stores.push(reopenedStore);
+    const reopened = createTaskDelegationBudgetService({ store: reopenedStore, isOwnerAction: () => true });
+    expect(reopened.getOverview(scope)).toMatchObject({
+      current: null, previous: [{ grantId: replacement.grantId, usedDelegations: 0 }, original],
+    });
+    expect(reopenedStore.getAgentSubagentRuns({ taskId: scope.handoffId })).toHaveLength(1);
   });
 });

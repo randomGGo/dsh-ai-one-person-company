@@ -55,6 +55,7 @@ describe('task delegation attempt budget', () => {
   it('requires trusted Owner entry and derives employee, session, request, and frozen model from the live Store binding', () => {
     const f = fixture({ owner: false });
     expect(() => grant(f)).toThrow('task-delegation-budget-owner-required');
+    expect(() => f.service.getOverview({ handoffId })).toThrow('task-delegation-budget-owner-required');
     const owner = fixture();
     const issued = grant(owner, 3);
     expect(issued).toMatchObject({ status: 'active', handoffId, employeeId, parentSessionId: sessionId,

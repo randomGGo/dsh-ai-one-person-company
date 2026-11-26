@@ -21,7 +21,7 @@ const METHOD_ARITY = new Map([
   ['getGoalWorkflow', [1, 1]], ['getGoalWorkflowSuggestion', [1, 1]], ['updateGoalWorkflow', [1, 1]], ['createGoalWorkflowCollectionHandoff', [1, 1]],
   ['getContextGovernance', [1, 1]], ['saveContextCheckpoint', [1, 1]], ['prepareContextRotation', [1, 1]], ['readContextResumePacket', [1, 1]], ['getExecutionPlatformPreflight', [1, 1]],
   ['getSessionGovernanceEvents', [1, 1]], ['getSessionGovernanceOverview', [1, 1]], ['listSessionHistoryReadGrants', [1, 1]], ['issueSessionHistoryReadGrant', [1, 1]], ['revokeSessionHistoryReadGrant', [1, 1]], ['scanRequiredArchiveMaintenanceQueue', [0, 0]],
-  ['getTaskDelegationBudget', [1, 1]], ['issueTaskDelegationBudget', [1, 1]], ['revokeTaskDelegationBudget', [1, 1]],
+  ['getTaskDelegationBudget', [1, 2]], ['issueTaskDelegationBudget', [1, 1]], ['revokeTaskDelegationBudget', [1, 1]],
   ['getNativeTextAuthorizationPreview', [1, 1]], ['issueNativeTextAuthorization', [1, 1]],
   ['getNativeTextAuthorization', [1, 1]], ['revokeNativeTextAuthorization', [1, 1]],
   ['listAgentSessionUsages', [0, 1]],

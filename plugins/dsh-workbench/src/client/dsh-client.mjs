@@ -165,6 +165,7 @@ export async function apply(ctx) {
         readContextResumePacket: (input) => productAction('readContextResumePacket', input),
         getExecutionPlatformPreflight: (input = {}) => productAction('getExecutionPlatformPreflight', input),
         getTaskDelegationBudget: (handoffId) => productAction('getTaskDelegationBudget', handoffId),
+        getTaskDelegationBudgetOverview: (handoffId) => productAction('getTaskDelegationBudget', handoffId, true),
         issueTaskDelegationBudget: (input) => productAction('issueTaskDelegationBudget', input),
         revokeTaskDelegationBudget: (input) => productAction('revokeTaskDelegationBudget', input),
         getNativeTextAuthorizationPreview: (input) => productAction('getNativeTextAuthorizationPreview', input),
