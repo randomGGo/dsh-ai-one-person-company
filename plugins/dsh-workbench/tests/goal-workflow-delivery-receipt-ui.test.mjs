@@ -872,7 +872,7 @@ it('wraps long review criteria inside a narrow task sidebar and keeps the report
   } finally { await browser.close(); }
 }, 12_000);
 
-it('opens the targeted delivery, recovers acceptance receipts and keeps older reports', async () => {
+async function withWorkflowDeliveryFixture(run) {
   const { outputFiles } = await build({
     stdin: {
       contents: `
@@ -1132,6 +1132,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
   try {
     const openTodo = async (acceptanceScenario = null, width = 1200, compact = true) => {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
+      page.setDefaultTimeout(5000);
       await page.setContent('<!doctype html><div id="root"></div>');
       await page.evaluate(({ scenario, compact }) => {
         window.acceptanceScenario = scenario;
@@ -1162,6 +1163,27 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       }
       await page.addStyleTag({ content: 'html, body, #root { width: 100%; height: 100%; margin: 0; }' });
     };
+    await run({ openTodo, openTask, applyWorkspaceStyles });
+  } finally {
+    await browser.close();
+  }
+}
+
+const expectFocusInView = target => expect.poll(() => target.evaluate(element => {
+  const rect = element.getBoundingClientRect();
+  return element === document.activeElement
+    && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+})).toBe(true);
+
+async function reopenFixtureWorkflow(page, action) {
+  await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+  await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
+  await page.getByRole('region', { name: '任务筛选结果' })
+    .getByRole('button', { name: new RegExp(`^(?:${action}|查看任务)：合成交付任务$`, 'u') }).press('Enter');
+}
+
+it('opens the targeted delivery, recovers acceptance receipts and keeps older reports', () =>
+  withWorkflowDeliveryFixture(async ({ openTodo, openTask, applyWorkspaceStyles }) => {
     const compactPage = await openTask();
     await applyWorkspaceStyles(compactPage);
     await compactPage.setViewportSize({ width: 320, height: 256 });
@@ -1177,11 +1199,6 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(narrowWidths.evidenceWidth).toBeGreaterThanOrEqual(224);
     expect(narrowWidths.decisionWidth).toBeGreaterThanOrEqual(224);
     expect(narrowWidths.nextWidth).toBeGreaterThanOrEqual(narrowWidths.evidenceWidth);
-    const expectFocusInView = target => expect.poll(() => target.evaluate(element => {
-      const rect = element.getBoundingClientRect();
-      return element === document.activeElement
-        && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-    })).toBe(true);
     const acceptanceJump = narrowDetail.getByRole('button', { name: '前往终验确认', exact: true });
     const narrowSummary = narrowDelivery.locator('.delivery-review-summary');
     expect(await narrowSummary.getByText(/本轮合成核对说明/).count()).toBe(0);
@@ -1760,6 +1777,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       expect(await current.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 1, writes: 0 });
       await current.close();
     }
+  }), 60_000);
+
+it('recovers review and dispatch requests and reopens the rework linked to its receipt', () =>
+  withWorkflowDeliveryFixture(async ({ openTodo, openTask, applyWorkspaceStyles }) => {
     for (const [scenario, message] of [
       ['review-direct', '已创建独立复核任务'], ['review-lost', '已核对本轮独立复核任务'],
       ['review-stale', '交付轮次或成果已变化。请核对当前轮次再创建独立复核。'],
@@ -1786,10 +1807,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         expect(geometry.gap).toBeGreaterThanOrEqual(0);
         expect(geometry.gap).toBeLessThanOrEqual(12);
         expect(geometry.bottomDifference).toBeLessThanOrEqual(10);
-        await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-        await current.getByRole('button', { name: /^全部任务/ }).press('Enter');
-        await current.getByRole('region', { name: '任务筛选结果' })
-          .getByRole('button', { name: /^(查看待复核步骤|查看任务)：合成交付任务$/u }).press('Enter', { timeout: 4500 });
+        await reopenFixtureWorkflow(current, '查看待复核步骤');
         await reviewer.waitFor();
         expect(await reviewer.inputValue()).toBe('fixture-reviewer');
       }
@@ -1836,8 +1854,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       if (scenario === 'dispatch-not-saved') {
         const executor = panel.getByLabel('手动派发执行人 · 步骤 1', { exact: true });
         await executor.selectOption('fixture-reviewer', { timeout: 3500 });
-        await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-        await row.press('Enter');
+        await reopenFixtureWorkflow(current, '查看待返工步骤');
         await executor.waitFor();
         expect(await executor.inputValue()).toBe('fixture-reviewer');
         await executor.selectOption('fixture-agent');
@@ -1848,8 +1865,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         await reconcile.waitFor({ timeout: 3500 });
         expect(await dispatch.isDisabled()).toBe(true);
         if (scenario === 'dispatch-not-saved') {
-          await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-          await row.press('Enter');
+          await reopenFixtureWorkflow(current, '查看待返工步骤');
           await panel.getByText('上次派发结果尚未核对。请先核对当前步骤。', { exact: true }).waitFor();
           expect(await dispatch.isDisabled()).toBe(true);
         }
@@ -1959,7 +1975,4 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         .toEqual({ full: compact ? 0 : 1, direct: compact ? [] : ['fixture-rework-task'], mutations: [] });
       await current.close();
     }
-  } finally {
-    await browser.close();
-  }
-}, 60_000);
+  }), 60_000);
