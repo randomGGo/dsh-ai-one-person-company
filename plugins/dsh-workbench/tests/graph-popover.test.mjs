@@ -13,6 +13,7 @@ vi.mock('react', () => {
   };
   return {
     default: React,
+    useCallback: (callback) => callback,
     useEffect: (effect) => hooks.effects.push(effect),
     useId: () => 'test-graph',
     useMemo: (callback) => callback(),

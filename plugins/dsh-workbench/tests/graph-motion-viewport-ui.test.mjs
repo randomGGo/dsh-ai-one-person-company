@@ -18,6 +18,7 @@ it('limits dense canvas animation while preserving geometry, keyboard activation
       function Fixture() {
         const [visible, setVisible] = useState(true);
         const [selectedId, setSelectedId] = useState('');
+        const [openedCardVersion, setOpenedCardVersion] = useState('');
         const [dense, setDense] = useState(true);
         const [edited, setEdited] = useState(false);
         const overviewRef = useRef(null);
@@ -27,13 +28,17 @@ it('limits dense canvas animation while preserving geometry, keyboard activation
           const refreshed = structuredClone(current);
           refreshed[0].cards[0].card.description = '单卡刷新后的说明';
           refreshed[0].cards[0].handoff.execution.status = 'failed';
+          refreshed[0].cards.at(-1).card.revisionMarker = 'refreshed card';
           return refreshed;
         }, [dense, edited]);
         return <><button onClick={() => setVisible(old => !old)}>切换画布</button>
-          <button onClick={() => setDense(false)}>小规模画布</button><output id="selected">{selectedId}</output>
+          <button onClick={() => setDense(false)}>小规模画布</button><output id="selected">{selectedId}</output><output hidden id="opened-card-version">{openedCardVersion}</output>
           <button onClick={() => setEdited(true)}>模拟单卡刷新</button>
           <div hidden={!visible}><GraphCanvas groups={shownGroups} selectedId={selectedId} overviewRef={overviewRef} visible={visible}
-            onSelectCard={card => setSelectedId(card.id)} executionStatus={status => status} formatDate={() => ''} /></div></>;
+            onSelectCard={(card, trigger) => {
+              setSelectedId(card.id);
+              setOpenedCardVersion(trigger?.matches('.graph-card-select') ? [edited ? 'current callback' : 'original callback', card.revisionMarker].join(':') : 'missing trigger');
+            }} executionStatus={status => status} formatDate={() => ''} /></div></>;
       }
       createRoot(document.getElementById('app')).render(<Fixture />);
     ` }, define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser', loader: { '.css': 'text' }, write: false,
@@ -231,6 +236,9 @@ it('limits dense canvas animation while preserving geometry, keyboard activation
     expect(await stage.locator('.graph-edge-group.is-cards-trunk.is-warning').count()).toBe(1);
     expect(await cards.first().evaluate((node) => [node.style.left, node.style.top])).toEqual(firstPosition);
     expect(await edgePaths()).toEqual(smallPaths);
+    await lastCard.press('Enter');
+    expect(await page.locator('#opened-card-version').textContent()).toBe('current callback:refreshed card');
+    await page.getByRole('button', { name: '模拟单卡刷新' }).focus();
     const overview = page.getByRole('region', { name: 'Agent 与业务关系画布' });
     const svg = stage.locator('.graph-edges');
     const svgPaused = () => svg.evaluate((element) => element.animationsPaused());
