@@ -189,6 +189,7 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-support .overview-intake-body form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .workbench .overview-command-support .overview-intake-body label { grid-column: 1 / -1; }
 .workbench .overview-command-support .overview-intake-body textarea { inline-size: 100%; box-sizing: border-box; }
+.workbench .overview-command-support .overview-intake-body > .button { justify-self: start; }
 .workbench .overview-command-support .overview-intake-body > p { color: var(--overview-muted); font-size: 12px; }
 .workbench .overview-command-support .daily-report-body { max-height: none; overflow: visible; scrollbar-gutter: auto; padding: 12px 16px; gap: 10px; }
 .workbench .overview-command-support .daily-report-day { display: grid; gap: 8px; border-block: 1px solid var(--overview-edge); padding-block: 12px; }

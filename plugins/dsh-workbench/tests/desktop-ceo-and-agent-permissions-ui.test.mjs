@@ -159,6 +159,9 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
           return { ...data, handoffs, unassignedTargetHandoffCapability: true, ceoControlledPatrolCapability: true, archiveWorkspaceCapability: true,
             ...(hasHistory ? { goalWorkflowToolsCapability: true, unassignedTargets: [
               { id: 'synthetic-attribution-target', goal: '合成 CEO 待判断目标', cardId: null, status: 'pending_attribution' },
+              ...(window.ceoGoalSaves?.length ? [{ id: 'same-text-target', requestId: 'different-request', goal: window.ceoGoalSaves[0].goal,
+                cardId: null, status: 'pending_attribution' }] : []),
+              ...(window.savedCeoGoal ? [window.savedCeoGoal] : []),
             ] } : {}),
             reviewRequests: hasHistory ? [{ id: 'synthetic-review', handoffId: handoffs[0].id, status: 'pending_user', risk: 'important', resultSummary: '合成验收请求摘要' }] : [],
             pendingDeliveryAcceptances: hasHistory ? [{ handoffId: handoffs[1].id, stepId: 'synthetic-step', attempt: 1, stepTitle: '合成终验环节' }] : [],
@@ -202,8 +205,10 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
           (window.ceoGoalSaves ??= []).push(input);
           return new Promise((resolve, reject) => {
             window.completeCeoGoalSave = ({ receiptLost = false } = {}) => {
+              window.savedCeoGoal = { id: 'synthetic-ceo-target', requestId: input.requestId, goal: input.goal,
+                cardId: null, status: 'pending_attribution' };
               if (receiptLost) reject(Error('合成保存回执未收到'));
-              else resolve({ id: 'synthetic-ceo-target', goal: input.goal, cardId: null, status: 'pending_attribution' });
+              else resolve(window.savedCeoGoal);
             };
           });
         },
@@ -627,9 +632,11 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const saveGoal = historicalSupport.getByRole('button', { name: '保存目标', exact: true });
     const saveProgress = historicalSupport.getByRole('status').filter({ hasText: '正在保存目标' });
     const saveFailure = historicalSupport.getByRole('alert').filter({ hasText: '暂未确认目标已保存' });
+    const checkSave = historicalSupport.getByRole('button', { name: '核对本次保存', exact: true });
     const receipt = historicalSupport.getByRole('button', { name: '在待办中查看', exact: true });
     const goalStatusRegion = await historicalSupport.locator('.ceo-goal-intake [role="status"]').elementHandle();
     const goalAlertRegion = await historicalSupport.locator('.ceo-goal-intake [role="alert"]').elementHandle();
+    await historical.clock.install();
     await saveGoal.press('Enter');
     await saveProgress.waitFor();
     expect(await saveProgress.evaluate((node, region) => node === region, goalStatusRegion)).toBe(true);
@@ -637,14 +644,18 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await saveGoal.evaluate(button => button === document.activeElement)).toBe(true);
     await historical.keyboard.press('Enter');
     expect(await historical.evaluate(() => window.ceoGoalSaves.length)).toBe(1);
-    await historical.evaluate(() => window.completeCeoGoalSave({ receiptLost: true }));
+    await historical.clock.runFor(15_001);
     await saveFailure.waitFor();
     expect(await saveFailure.evaluate((node, region) => node === region, goalAlertRegion)).toBe(true);
-    expect(await saveFailure.textContent()).toContain('合成保存回执未收到');
+    expect(await saveFailure.textContent()).toContain('超过 15 秒');
     expect(await goalInput.inputValue()).toBe(goal);
     expect(await receipt.count()).toBe(0);
     expect(await saveGoal.evaluate(button => button === document.activeElement)).toBe(true);
-    await historical.keyboard.press('Enter');
+    await checkSave.press('Enter');
+    await historicalSupport.getByRole('alert').filter({ hasText: '暂未查到本次目标' }).waitFor();
+    expect(await historical.evaluate(() => window.ceoGoalSaves.length)).toBe(1);
+    expect(await goalInput.inputValue()).toBe(goal);
+    await saveGoal.press('Enter');
     await saveProgress.waitFor();
     expect(await saveFailure.count()).toBe(0);
     expect(await historical.evaluate(() => window.ceoGoalSaves)).toEqual([
@@ -652,22 +663,25 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       expect.objectContaining({ goal, requestId: expect.any(String) }),
     ]);
     expect(await historical.evaluate(() => window.ceoGoalSaves[0].requestId === window.ceoGoalSaves[1].requestId)).toBe(true);
-    await historical.evaluate(() => window.completeCeoGoalSave());
+    await historical.evaluate(() => window.completeCeoGoalSave({ receiptLost: true }));
+    await saveFailure.waitFor();
+    await checkSave.press('Enter');
+    expect(await historical.evaluate(() => window.ceoGoalSaves.length)).toBe(2);
     await expect.poll(() => receipt.evaluate(button => button === document.activeElement)).toBe(true);
     const savedStatus = historicalSupport.getByRole('status').filter({ hasText: '目标已记录。' });
     expect(await savedStatus.evaluate((node, region) => node === region && !node.querySelector('button'), goalStatusRegion)).toBe(true);
     await historical.keyboard.press('Enter');
     const targets = historical.getByRole('region', { name: '目标归属记录' });
-    const savedGoal = targets.getByText(goal, { exact: true });
+    const savedGoal = targets.locator('#unassigned-target-synthetic-ceo-target').getByText(goal, { exact: true });
     await expect.poll(() => savedGoal.evaluate(heading => {
       const rect = heading.getBoundingClientRect();
       return heading === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight;
     })).toBe(true);
     await historical.keyboard.press('Tab');
-    const cardSelect = targets.getByRole('combobox', { name: `关联业务卡片：${goal}`, exact: true });
+    const targetRow = targets.locator('#unassigned-target-synthetic-ceo-target');
+    const cardSelect = targetRow.getByRole('combobox', { name: `关联业务卡片：${goal}`, exact: true });
     expect(await cardSelect.evaluate(control => control === document.activeElement)).toBe(true);
 
-    const targetRow = targets.getByRole('listitem').filter({ hasText: goal });
     const saveAssociation = targetRow.getByRole('button', { name: '保存关联', exact: true });
     const createHandoff = targetRow.getByRole('button', { name: '创建交办', exact: true });
     const associationProgress = targetRow.getByRole('status').filter({ hasText: '正在保存关联' });

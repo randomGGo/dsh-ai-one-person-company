@@ -381,6 +381,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [ceoGoalSaveFeedback, setCeoGoalSaveFeedback] = useState(null);
   const [ceoSavedTargetId, setCeoSavedTargetId] = useState(null);
   const ceoGoalSaveButton = useRef(null);
+  const ceoGoalCheckButton = useRef(null);
   const ceoGoalReceiptButton = useRef(null);
   const focusCeoGoalReceipt = useRef(false);
   const [temporaryAssignmentDraft, setTemporaryAssignmentDraft] = useState({ cardId: null, agentId: '', reason: '' });
@@ -2103,21 +2104,26 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     completeHandoffSave(handoff, card, false);
   }, undefined, reportError);
 
-  const persistUnassignedTarget = async (text, targetRequestId, intent = null) => {
+  const persistUnassignedTarget = async (text, targetRequestId, intent = null, bounded = false) => {
     const signature = JSON.stringify(intent ? ['unassigned-target', text, { intent }] : ['unassigned-target', text]);
     if (!targetRequestId.current || targetRequestId.current.signature !== signature) targetRequestId.current = { id: globalThis.crypto.randomUUID(), signature };
-    const target = await adapter.saveUnassignedTarget({ requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}) });
+    const input = { requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}) };
+    const read = bounded ? readWithDeadline : (action) => action();
+    const target = await read(() => adapter.saveUnassignedTarget(input));
+    if (bounded && (!target?.id || target.requestId !== input.requestId || target.goal !== text)) {
+      throw new Error('回执与本次目标不一致。');
+    }
     let refreshedWorkspace = null;
     let teamReadbackFailed = false;
     if (target.teamFormation || target.attributionHandoffId) {
-      try { refreshedWorkspace = workspaceWithDefaults(await adapter.getWorkspace()); }
+      try { refreshedWorkspace = workspaceWithDefaults(await read(() => adapter.getWorkspace())); }
       catch { teamReadbackFailed = true; }
     }
     let associatedCard = null;
     let cardReadbackFailed = false;
     if (target.cardId && !workspace.cards.some((item) => item.id === target.cardId)) {
       try {
-        associatedCard = await adapter.getCard(target.cardId);
+        associatedCard = await read(() => adapter.getCard(target.cardId));
         if (!associatedCard) cardReadbackFailed = true;
       } catch { cardReadbackFailed = true; }
     }
@@ -2195,6 +2201,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setMessage(status);
   });
 
+  const finishCeoGoal = (target, control) => {
+    focusCeoGoalReceipt.current = document.activeElement === control.current;
+    setCeoGoal('');
+    ceoRequestId.current = null;
+    setCeoSavedTargetId(target.id);
+    setCeoGoalSaveFeedback(null);
+  };
+
   const saveCeoGoal = () => run(async () => {
     const text = ceoGoal.trim();
     if (activeTab !== 'overview' || !text || text.length > 500 || hasOtherDraft || temporaryAssignmentDirty || goal.trim()) {
@@ -2203,12 +2217,31 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     setCeoGoalSaveFeedback({ saving: true });
     setCeoSavedTargetId(null);
-    const { target } = await persistUnassignedTarget(text, ceoRequestId);
-    focusCeoGoalReceipt.current = document.activeElement === ceoGoalSaveButton.current;
-    setCeoGoal(''); ceoRequestId.current = null; setCeoSavedTargetId(target.id); setCeoGoalSaveFeedback(null);
+    const { target } = await persistUnassignedTarget(text, ceoRequestId, null, true);
+    finishCeoGoal(target, ceoGoalSaveButton);
   }, undefined, (error) => setCeoGoalSaveFeedback({
-    error: `暂未确认目标已保存。输入已保留，可以重试保存。${error ? ` ${error}` : ''}`,
+    canCheck: true,
+    error: `暂未确认目标已保存。可核对本次保存，或按原内容重试。${error ? ` ${error}` : ''}`,
   }));
+
+  const checkCeoGoalSave = () => run(async () => {
+    const attempt = ceoRequestId.current;
+    const text = ceoGoal.trim();
+    if (!attempt || attempt.signature !== JSON.stringify(['unassigned-target', text])) return;
+    setCeoGoalSaveFeedback({ checking: true, canCheck: true });
+    const latest = await readWithDeadline(() => typeof adapter.getWorkspaceOverview === 'function'
+      ? adapter.getWorkspaceOverview(undefined, false, workspaceRef.current) : adapter.getWorkspace());
+    const target = latest.unassignedTargets?.find(item => item.id && item.requestId === attempt.id && item.goal === text);
+    if (!target) {
+      setCeoGoalSaveFeedback({ canCheck: true, error: '暂未查到本次目标。可再次核对，或按原内容重试。' });
+      return;
+    }
+    setWorkspace((old) => ({
+      ...old,
+      unassignedTargets: [target, ...old.unassignedTargets.filter(item => item.id !== target.id)],
+    }));
+    finishCeoGoal(target, ceoGoalCheckButton);
+  }, undefined, () => setCeoGoalSaveFeedback({ canCheck: true, error: '暂时无法核对本次目标。可再次核对，或按原内容重试。' }));
 
   const saveUnassignedTargetCard = (target, button) => run(async () => {
     const draft = unassignedTargetCardDrafts[target.id];
@@ -3936,9 +3969,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </form>
           <p id={`${overviewSupportId}-goal-hint`}>保存后可在待办查看。</p>
           <p className="task-save-feedback" role="status" aria-atomic="true">
-            {ceoGoalSaveFeedback?.saving ? '正在保存目标…' : ceoSavedTargetId ? '目标已记录。' : null}
+            {ceoGoalSaveFeedback?.saving ? '正在保存目标…' : ceoGoalSaveFeedback?.checking ? '正在核对本次保存…' : ceoSavedTargetId ? '目标已记录。' : null}
           </p>
           <div className="notice notice-error task-save-feedback" role="alert">{ceoGoalSaveFeedback?.error}</div>
+          {ceoGoalSaveFeedback?.canCheck && <button ref={ceoGoalCheckButton} className="button" type="button"
+            aria-disabled={busy || undefined} onClick={checkCeoGoalSave}>核对本次保存</button>}
           {ceoSavedTargetId && <button ref={ceoGoalReceiptButton} className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button>}
           </div>
         </details>}
