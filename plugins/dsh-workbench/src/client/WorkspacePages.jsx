@@ -9,7 +9,7 @@ import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
 import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
-import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
+import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle, projectTaskGroup } from './overview.mjs';
 import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryExcerpt, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, taskSearchMatchExcerpt, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
@@ -182,7 +182,14 @@ function projectProgressGroupText(progress, field) {
   return [PROJECT_BUSINESS_STATUS_LABELS[progress.businessStatus], progress.statusReason].filter(Boolean).join(' · ');
 }
 
-export function ProjectOverview({ cards, starterCardIds, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask, formatDate, query, onQueryChange, readFeedback }) {
+const PROJECT_ACTION_COUNTS = [
+  ['followUp', '待跟进', 'is-follow-up'],
+  ['awaitingAcceptance', '待终验', 'is-follow-up'],
+  ['failed', '失败', 'is-failed'],
+];
+const PROJECT_ACTION_LABELS = Object.fromEntries(PROJECT_ACTION_COUNTS.map(([key, label]) => [key, label]));
+
+export function ProjectOverview({ cards, starterCardIds, agents, handoffs, projectProgress = [], busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {}, cycleViews = {}, onCycleViewChange, executionStatus, statusForTask = taskDisplayStatus, formatDate, query, onQueryChange, readFeedback }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
   const [confirmProjectDiscard, setConfirmProjectDiscard] = useState(false);
   const searchInput = useRef(null);
@@ -354,9 +361,19 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
         <small>{visibleCards.length < project.cards.length ? '任务状态 · 全部卡片' : '任务状态'}</small>
         {project.counts.executing > 0 && <span className="is-executing">执行中 {project.counts.executing}</span>}
         {project.counts.queued > 0 && <span className="is-neutral">系统排队 {project.counts.queued}</span>}
-        {project.counts.followUp > 0 && <span className="is-follow-up">待跟进 {project.counts.followUp}</span>}
-        {project.counts.awaitingAcceptance > 0 && <span className="is-follow-up">待终验 {project.counts.awaitingAcceptance}</span>}
-        {project.counts.failed > 0 && <span className="is-failed">失败 {project.counts.failed}</span>}
+        {PROJECT_ACTION_COUNTS.map(([key, label, style]) => {
+          const total = project.counts[key];
+          if (!total) return null;
+          const pressed = cycleViews[project.key]?.open && cycleViews[project.key]?.status === key;
+          return project.name === null || !onViewHandoff ? <span key={key} className={style}>{label} {total}</span>
+            : <button key={key} className={`project-count-action ${style}`} type="button" disabled={busy}
+              aria-label={`查看项目「${project.name}」的${label}交办（${total} 条）`} aria-pressed={Boolean(pressed)}
+              onClick={event => {
+                const section = event.currentTarget.closest('.overview-project');
+                onCycleViewChange(project.key, { open: true, status: pressed ? null : key, limit: PROJECT_CYCLE_PAGE_SIZE });
+                requestAnimationFrame(() => section?.querySelector(pressed ? '.overview-project-cycle > summary' : '[data-project-action-heading]')?.focus());
+              }}>{label} {total}<span aria-hidden="true">›</span></button>;
+        })}
         {project.counts.completed > 0 && <span className="is-completed">已完成 {project.counts.completed}</span>}
         {project.counts.other > 0 && <span className="is-neutral">已撤回 {project.counts.other}</span>}
         {project.counts.unknown > 0 && <span className="is-neutral">未知 {project.counts.unknown}</span>}
@@ -366,7 +383,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
         view={cycleViews[project.key]} cardContexts={cardContexts} filteredCards={visibleCards.length < project.cards.length}
         onViewChange={changes => onCycleViewChange(project.key, changes)}
         readFeedback={project === feedbackProject && readFeedback.source === 'project' ? readFeedback : null}
-        busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} />}
+        busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} statusForTask={statusForTask} />}
       <div className="business-card-grid">{visibleCards.map(({ card }) => <BusinessCard key={card.id} card={card} cardContext={cardContexts.get(card.id)} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} inProject
         readNotice={project === feedbackProject && readFeedback.source === 'card' && card.id === readFeedback.cardId ? readFeedback.content : null} />)}</div>
     </section>)}</div> : <div className="workspace-empty"><b>{projects.length ? '没有匹配的项目或卡片' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
@@ -375,26 +392,29 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
 
 const PROJECT_CYCLE_PAGE_SIZE = 12;
 
-function ProjectCycleView({ project, today, progress, view, cardContexts, filteredCards, onViewChange, busy, executionStatus, formatDate, onViewHandoff, readFeedback }) {
+function ProjectCycleView({ project, today, progress, view, cardContexts, filteredCards, onViewChange, busy, executionStatus, statusForTask, formatDate, onViewHandoff, readFeedback }) {
   const cycleSummary = useRef(null);
   const cycleList = useRef(null);
   const nextFocusIndex = useRef(null);
-  const { open = false, days = 7, limit = PROJECT_CYCLE_PAGE_SIZE } = view ?? {};
+  const { open = false, days = 7, limit = PROJECT_CYCLE_PAGE_SIZE, status = null } = view ?? {};
+  const statusLabel = PROJECT_ACTION_LABELS[status];
   useEffect(() => {
     if (nextFocusIndex.current === null) return;
     cycleList.current?.children[nextFocusIndex.current]?.querySelector('button')?.focus();
     nextFocusIndex.current = null;
   }, [limit]);
-  const cycle = open ? projectCycle(project.handoffs, progress, today, days) : null;
+  const cycle = open ? projectCycle(statusLabel
+    ? project.handoffs.filter(handoff => projectTaskGroup(statusForTask(handoff)) === status)
+    : project.handoffs, progress, today, statusLabel ? null : days) : null;
   const titles = new Map(project.cards.map(({ card }) => [card.id, [card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')]));
   const summaryCounts = new Map();
-  const rows = (cycle?.activities ?? []).map(({ handoff, recordedAt }) => {
+  const rows = (cycle?.activities ?? []).map(({ handoff, recordedAt, date }) => {
     const goal = taskGoalPreview(handoff.goal ?? '') || '未记录任务目标';
     const card = titles.get(handoff.cardId) ?? handoff.snapshot?.card?.title ?? '业务卡片';
-    const time = formatDate?.(recordedAt) ?? recordedAt;
+    const time = date ? (formatDate?.(recordedAt) ?? recordedAt) : '时间未记录';
     const summary = `${goal} · ${card} · ${time}`;
     summaryCounts.set(summary, (summaryCounts.get(summary) ?? 0) + 1);
-    return { handoff, goal, card, time, recordedAt, summary };
+    return { handoff, goal, card, time, recordedAt: date ? recordedAt : null, summary };
   });
   const remaining = rows.length - limit;
   const visibleRows = rows.slice(0, limit);
@@ -402,23 +422,31 @@ function ProjectCycleView({ project, today, progress, view, cardContexts, filter
   return <><details className="overview-project-cycle" open={open} onToggle={(event) => {
     if (event.currentTarget.open !== open) onViewChange({ open: event.currentTarget.open });
   }}>
-    <summary ref={cycleSummary}>项目周期</summary>
+    <summary ref={cycleSummary} aria-label={`项目周期：${project.name}`}>项目周期</summary>
     {cycle && <div className="overview-project-cycle-body">
-      <label>记录范围<select value={days} onChange={(event) => onViewChange({ days: Number(event.target.value), limit: PROJECT_CYCLE_PAGE_SIZE })}>
-        <option value={7}>最近 7 天</option><option value={30}>最近 30 天</option><option value={90}>最近 90 天</option>
-      </select></label>
-      <small>{cycle.startDate} 至 {today}{filteredCards && ' · 项目全部卡片'}</small>
-      <p>{cycle.businessProgress
-        ? <>业务进展 · {cycle.businessProgress.lastProgressDate}{cycle.businessProgress.lastProgressNote && ` · ${cycle.businessProgress.lastProgressNote}`}</>
-        : '本周期无手工登记的业务进展。'}</p>
-      {rows.length === 0 ? <p className="empty">本周期无带时间的交办记录。</p> : <ul className="workspace-task-list" ref={cycleList}>
+      {statusLabel ? <div className="project-cycle-status-view">
+        <div><h4 tabIndex={-1} data-project-action-heading="">{statusLabel}交办 · {rows.length} 条</h4><small>不限日期</small></div>
+        <button className="text-link" type="button" onClick={() => {
+          cycleSummary.current?.focus();
+          onViewChange({ status: null, limit: PROJECT_CYCLE_PAGE_SIZE });
+        }}>返回按日期查看</button>
+      </div> : <>
+        <label>记录范围<select value={days} onChange={(event) => onViewChange({ days: Number(event.target.value), limit: PROJECT_CYCLE_PAGE_SIZE })}>
+          <option value={7}>最近 7 天</option><option value={30}>最近 30 天</option><option value={90}>最近 90 天</option>
+        </select></label>
+        <small>{cycle.startDate} 至 {today}{filteredCards && ' · 项目全部卡片'}</small>
+        <p>{cycle.businessProgress
+          ? <>业务进展 · {cycle.businessProgress.lastProgressDate}{cycle.businessProgress.lastProgressNote && ` · ${cycle.businessProgress.lastProgressNote}`}</>
+          : '本周期无手工登记的业务进展。'}</p>
+      </>}
+      {rows.length === 0 ? <p className="empty" role="status">{statusLabel ? `此项目当前没有${statusLabel}的交办。` : '本周期无带时间的交办记录。'}</p> : <ul className="workspace-task-list" ref={cycleList}>
         {visibleRows.map(({ handoff, goal, card, time, recordedAt, summary }) => {
           const number = summaryCounts.get(summary) > 1 ? ` · 编号 ${handoff.id}` : '';
           return <li key={handoff.id} className="workspace-task-row">
             <div className="workspace-task-copy"><div className="workspace-task-title">
               <b>{goal}</b>
               <span className="workspace-task-status">{executionStatus(handoff.execution?.status, handoff)}</span>
-            </div><small>{card} · <time dateTime={recordedAt}>{time}</time>{number}</small>
+            </div><small>{card} · {recordedAt ? <time dateTime={recordedAt}>{time}</time> : time}{number}</small>
             {readFeedback?.taskId === handoff.id && readFeedback.content}</div>
             {onViewHandoff && <button className="button" type="button" disabled={busy} aria-label={`查看交办：${summary}${number}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'project', overviewTaskFallback: cycleSummary.current })}>查看交办</button>}
           </li>;

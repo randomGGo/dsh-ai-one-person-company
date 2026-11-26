@@ -37,6 +37,17 @@ export function groupCardsByLabel(cards) {
   return [...groups.values()];
 }
 
+export function projectTaskGroup(status) {
+  if (activeStatuses.has(status)) return 'executing';
+  if (status === 'queued') return 'queued';
+  if (status === 'awaiting_acceptance') return 'awaitingAcceptance';
+  if (status === 'failed') return 'failed';
+  if (TODO_STATUSES.has(status)) return 'followUp';
+  if (status === 'completed') return 'completed';
+  if (status === 'cancelled') return 'other';
+  return 'unknown';
+}
+
 export function groupCardsByProject(cards, agents, handoffs, statusForTask = taskDisplayStatus) {
   const projects = new Map();
   for (const card of cards) {
@@ -54,15 +65,7 @@ export function groupCardsByProject(cards, agents, handoffs, statusForTask = tas
     const project = cardProjects.get(handoff.cardId);
     if (!project) continue;
     project.handoffs.push(handoff);
-    const status = statusForTask(handoff);
-    if (activeStatuses.has(status)) project.counts.executing += 1;
-    else if (status === 'queued') project.counts.queued += 1;
-    else if (status === 'awaiting_acceptance') project.counts.awaitingAcceptance += 1;
-    else if (status === 'failed') project.counts.failed += 1;
-    else if (TODO_STATUSES.has(status)) project.counts.followUp += 1;
-    else if (status === 'completed') project.counts.completed += 1;
-    else if (status === 'cancelled') project.counts.other += 1;
-    else project.counts.unknown += 1;
+    project.counts[projectTaskGroup(statusForTask(handoff))] += 1;
   }
   const agentById = new Map(agents.map((agent) => [agent.id, agent]));
   return [...projects.values()].map((project) => ({
@@ -116,14 +119,18 @@ export function overviewTaskTime(handoff) {
 }
 
 export function projectCycle(handoffs, progress, today, days) {
-  const start = new Date(`${today}T12:00:00`);
-  start.setDate(start.getDate() - days + 1);
-  const startDate = localDateKey(start.toString());
+  let startDate = null;
+  if (days !== null) {
+    const start = new Date(`${today}T12:00:00`);
+    start.setDate(start.getDate() - days + 1);
+    startDate = localDateKey(start.toString());
+  }
   const inPeriod = (date) => date && date >= startDate && date <= today;
   const activities = handoffs.map((handoff) => {
     const recordedAt = describeTodoActivity(handoff).recentAt;
     return { handoff, recordedAt, date: localDateKey(recordedAt) };
-  }).filter((item) => inPeriod(item.date))
-    .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || a.handoff.id.localeCompare(b.handoff.id));
-  return { startDate, activities, businessProgress: inPeriod(progress?.lastProgressDate) ? progress : null };
+  }).filter((item) => days === null || inPeriod(item.date))
+    .sort((a, b) => (b.date ? Date.parse(b.recordedAt) : -Infinity) - (a.date ? Date.parse(a.recordedAt) : -Infinity)
+      || a.handoff.id.localeCompare(b.handoff.id));
+  return { startDate, activities, businessProgress: days !== null && inPeriod(progress?.lastProgressDate) ? progress : null };
 }

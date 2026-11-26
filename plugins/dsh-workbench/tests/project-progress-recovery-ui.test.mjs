@@ -21,7 +21,21 @@ const fixtures = `
   };
   adapter.getWorkspace = async () => {
     if (window.progressReadOffline) throw Error('fixture read failed');
-    return read();
+    const data = await read();
+    if (!window.projectStatusFixtures) return data;
+    const failed = data.handoffs.find(item => item.id === 'fixture-handoff-failed');
+    return { ...data,
+      cards: [...data.cards, { ...data.cards[0], id: 'other-project-card', projectName: '隔离的其他项目' }],
+      handoffs: [
+        ...data.handoffs.map(item => item !== failed ? item : {
+          ...item, createdAt: '2025-01-05T12:00:00Z',
+          execution: { ...item.execution, startedAt: null, completedAt: '2025-01-05T12:01:00Z' },
+        }),
+        { ...failed, id: 'undated-project-failure', goal: '没有时间的失败', createdAt: null,
+          execution: { ...failed.execution, startedAt: null, completedAt: null } },
+        { ...failed, id: 'other-project-failure', goal: '隔离项目的失败', cardId: 'other-project-card' },
+      ],
+    };
   };
   adapter.saveProjectProgress = async input => {
     window.progressWrites.push(input);
@@ -39,7 +53,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withProjectView(test) {
+async function withProjectView(test, projectStatusFixtures = false) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   try {
@@ -49,6 +63,7 @@ async function withProjectView(test) {
     await page.clock.install();
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content: styles });
+    await page.evaluate(value => { window.projectStatusFixtures = value; }, projectStatusFixtures);
     await page.addScriptTag({ content: bundle });
     await page.getByRole('group', { name: '总览视图' }).getByRole('button', { name: '项目总览', exact: true }).press('Enter');
     await test(page);
@@ -90,6 +105,35 @@ it('ends the wait, retains the project draft through a read fault, and reconcile
   expect(await page.evaluate(() => window.progressWrites.length)).toBe(1);
   await page.getByText('独立状态更新', { exact: true }).waitFor();
 }), 20_000);
+
+it('opens actionable project counts across all dates and returns to the original date range', () => withProjectView(async (page) => {
+  const search = page.getByRole('searchbox', { name: '查找项目', exact: true });
+  await search.fill('内容运营试验');
+  const project = page.locator('.overview-project').filter({ has: page.getByRole('heading', { name: '内容运营试验', exact: true }) });
+  const cycle = project.locator('.overview-project-cycle');
+  const summary = cycle.locator('summary');
+  await summary.press('Enter');
+  await cycle.getByRole('combobox', { name: '记录范围' }).selectOption('30');
+  await expect.poll(() => cycle.getByText('检查播放量变化', { exact: true }).count()).toBe(0);
+  const failed = project.getByRole('button', { name: '查看项目「内容运营试验」的失败交办（2 条）', exact: true });
+  await failed.press('Enter');
+  const heading = cycle.getByRole('heading', { name: '失败交办 · 2 条' });
+  await expect.poll(() => heading.evaluate(el => el === document.activeElement)).toBe(true);
+  await cycle.getByText('不限日期', { exact: true }).waitFor();
+  expect(await failed.getAttribute('aria-pressed')).toBe('true');
+  expect(await cycle.locator('.workspace-task-row').count()).toBe(2);
+  await cycle.getByText('没有时间的失败', { exact: true }).waitFor();
+  await cycle.getByText(/时间未记录/).waitFor();
+  expect(await cycle.getByText('隔离项目的失败', { exact: true }).count()).toBe(0);
+  const original = cycle.getByRole('button', { name: /^查看交办：检查播放量变化/ });
+  await original.press('Enter');
+  await page.getByRole('button', { name: '返回项目周期' }).press('Enter');
+  await expect.poll(() => original.evaluate(el => el === document.activeElement)).toBe(true);
+  await cycle.getByRole('button', { name: '返回按日期查看' }).press('Enter');
+  expect(await cycle.getByRole('combobox', { name: '记录范围' }).inputValue()).toBe('30');
+  expect(await search.inputValue()).toBe('内容运营试验');
+  expect(await failed.getAttribute('aria-pressed')).toBe('false');
+}, true), 20_000);
 
 it('explicitly retries the original project input after a read finds no matching write', () => withProjectEditor(async ({ page, form, checkDate, submit }) => {
   await checkDate.fill('2026-12-03');
@@ -152,7 +196,7 @@ it('returns a project-cycle task to its original control and keeps the search an
   await expect.poll(() => cycle.evaluate(el => el.open)).toBe(true);
   const range = cycle.getByRole('combobox', { name: /记录范围/u });
   await range.selectOption('30');
-  const activity = project.getByRole('button', { name: '查看交办：复核内容互动记录', exact: true });
+  const activity = cycle.getByRole('button', { name: /^查看交办：复核内容互动记录 · / });
   await activity.press('Enter');
   const back = page.getByRole('button', { name: '返回项目周期', exact: true });
   await back.press('Enter');
