@@ -322,6 +322,33 @@ describe('LocalReleaseCenter update lifecycle', () => {
     } finally { await context.close(); }
   });
 
+  it('explains queued and settling task handoffs and offers a safe status retry', async () => {
+    for (const [reason, expected] of [
+      ['live-update-queued-handoffs', '已有排队任务，已保留原队列，本次升级在换包前结束'],
+      ['live-update-settling-tasks', '正在启动、执行或直接写入收尾，本次升级在换包前结束'],
+      ['live-update-work-or-host-not-ready', '暂时无法确认工作台或任务状态'],
+    ]) {
+      const name = `live-upgrade-${reason}`;
+      const { context, page } = await createHarness(new Map([[name, { operationStatus: 'idle', channel: 'stable' }]]));
+      let result = { status: 'cancelled', recoveryRequired: false, reason };
+      let reads = 0;
+      try {
+        await page.exposeFunction('readLiveStatus', () => { reads++; return result; });
+        await page.evaluate((key) => {
+          const adapter = window.makeReleaseAdapter(key);
+          adapter.liveUpdate = { getStatus: window.readLiveStatus };
+          window.mountReleaseCenter(adapter);
+        }, name);
+        await expectText(page.locator('.release-update-stage [role="status"]'), expected);
+        const retry = page.getByRole('button', { name: '重新读取升级状态' });
+        await retry.click();
+        await expect.poll(() => reads).toBe(2);
+        expect(await retry.count()).toBe(1);
+        expect(await page.locator('.release-update-stage').textContent()).not.toMatch(/强行取消|启动原任务/);
+      } finally { await context.close(); }
+    }
+  });
+
   it('lets the version gate recover an interrupted update without unlocking workbench actions', async () => {
     const name = 'recover-live-update';
     const host = { runningBuildTime: CLIENT_BUILD_TIME, operationStatus: 'idle', hostInstanceId: 'host-one', maintenance: { active: true } };

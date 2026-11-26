@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { loadRuntimePackage } from '../dsh-workbench/src/host/runtime-sdk.mjs';
 import { readAuthenticatedStagedUpdate } from '../dsh-workbench/src/host/plugin-updater.mjs';
 import { hash, requireDirectory, requireFile, samePath } from '../dsh-workbench/scripts/safe-start-layout.mjs';
-import { readLiveUpdateStatus, runLiveUpdate } from '../dsh-workbench/scripts/live-update-transaction.mjs';
+import { readLiveUpdateStatus, runLiveUpdate, waitForLiveUpdateRuntime } from '../dsh-workbench/scripts/live-update-transaction.mjs';
 import { verifyAssets } from '../dsh-workbench/scripts/safe-start-transaction.mjs';
 
 export const inject = ['typert', 'typertGateway', 'profileContext', 'hmr', 'loader'];
@@ -150,19 +150,7 @@ function createSystem(ctx, peer, layout) {
     endMaintenance: ({ operationId, hostInstanceId }) => invoke('workbench', 'pageEndUpdateMaintenance', {
       input: { operationId }, hostInstanceId,
     }),
-    async waitForRuntime({ hostPid, buildTime, operationId }) {
-      const deadline = Date.now() + 15_000;
-      while (Date.now() < deadline) {
-        const state = await readRuntime().catch(() => null);
-        const activity = state?.maintenance?.execution;
-        if (state?.hostPid === hostPid && state.runningBuildTime === buildTime
-          && state.maintenance?.active === true && state.maintenance.operationId === operationId
-          && state.maintenance.inFlightActions === 0 && activity?.hasQueuedHandoffs === false
-          && ['watches', 'operations', 'preparing', 'launching', 'activeCount'].every((key) => activity[key] === 0)) return state;
-        await delay(150);
-      }
-      throw new Error('live-update-work-or-host-not-ready');
-    },
+    waitForRuntime: (expected) => waitForLiveUpdateRuntime(readRuntime, expected),
     withReloadLock: (operation) => ctx.hmr.runExclusive(operation),
     reloadPlugin: (hashes) => reloadWorkbench(ctx, layout, hashes),
   };

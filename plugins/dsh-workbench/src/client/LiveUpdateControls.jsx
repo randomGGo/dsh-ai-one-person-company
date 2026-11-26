@@ -24,7 +24,9 @@ const STATUS_TEXT = {
 };
 const REASON_TEXT = {
   'live-update-work-in-progress': '工作台仍有正在执行、排队或收尾的任务。待任务处理完毕后再升级。',
-  'live-update-work-or-host-not-ready': '工作台尚未进入可升级状态。请等任务结束，或重新打开工作台后再试。',
+  'live-update-work-or-host-not-ready': '暂时无法确认工作台或任务状态。请重新读取升级状态后再试。',
+  'live-update-queued-handoffs': '工作台已有排队任务，已保留原队列，本次升级在换包前结束。请等队列处理完毕后重新读取状态并重试。',
+  'live-update-settling-tasks': '检测到任务正在启动、执行或直接写入收尾，本次升级在换包前结束。请等这些任务完成后重新读取状态并重试。',
   'workbench-update-automation-active': '工作台的自动任务仍在运行。请停用相关计划后再升级。',
   'live-update-backup-not-accepted': '升级前的一致备份未能验证。请保留当前工作库，并联系维护者。',
   'live-update-workspace-not-ready': '工作库有未解决的状态，或结构与当前发行包不匹配。请先核对本机回退指引。',
@@ -133,7 +135,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
         onClick={() => { void run(connection.recoverUpdate); }}>恢复工作台</button>}
       {allowRefresh && !appliedBuildLoaded && ['accepted', 'restored'].includes(state?.status) && <button className="button" type="button"
         onClick={() => window.location.reload()}>刷新 DSH 页面</button>}
-      {(inProgress || readProblem || state?.status === 'unavailable') && <button className="button" type="button" disabled={submitting}
+      {(inProgress || readProblem || state?.status === 'unavailable' || ['live-update-work-or-host-not-ready', 'live-update-queued-handoffs', 'live-update-settling-tasks'].includes(state?.reason)) && <button className="button" type="button" disabled={submitting}
         onClick={() => setCheck((value) => value + 1)}>重新读取升级状态</button>}
     </div>
   </div>;

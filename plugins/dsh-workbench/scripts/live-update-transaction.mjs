@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { LIVE_UPDATE_PROTOCOL, liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { verifyReleaseProvenance, verifyReleaseProvenanceBytes } from './release-provenance.mjs';
 import { assetHashes, boundPluginRootContract, hash, INSTALL_ASSETS, installedPluginAssets, requireDirectory, requireFile } from './safe-start-layout.mjs';
@@ -52,11 +53,40 @@ function onBuild(runtime, hostPid, target) {
     && UUID.test(runtime.hostInstanceId ?? '') && runtime.runningBuildTime === target.buildTime;
 }
 
-function isQuiet(runtime, id) {
-  const activity = runtime.maintenance?.execution;
-  return runtime.maintenance?.active === true && runtime.maintenance.operationId === id
-    && runtime.maintenance.inFlightActions === 0 && activity?.hasQueuedHandoffs === false
-    && QUIET_COUNTS.every((key) => activity[key] === 0);
+function maintenanceActivity(runtime, operationId) {
+  const maintenance = runtime?.maintenance;
+  if (maintenance?.active !== true || maintenance.operationId !== operationId) return 'unknown';
+  const activity = maintenance.execution;
+  if (activity?.hasQueuedHandoffs === true) return 'queued';
+  if (activity?.hasQueuedHandoffs !== false) return 'unknown';
+  const counts = [maintenance.inFlightActions, ...QUIET_COUNTS.map((key) => activity[key])];
+  if (counts.some((count) => !Number.isSafeInteger(count) || count < 0)) return 'unknown';
+  return counts.every((count) => count === 0) ? 'quiet' : 'settling';
+}
+
+function isQuiet(runtime, operationId) {
+  return maintenanceActivity(runtime, operationId) === 'quiet';
+}
+
+function drainState(runtime, { hostPid, buildTime, operationId, hostInstanceId, previousInstanceId }) {
+  if (!onBuild(runtime, hostPid, { buildTime })
+    || (hostInstanceId && runtime.hostInstanceId !== hostInstanceId)
+    || runtime.hostInstanceId === previousInstanceId) return 'unknown';
+  return maintenanceActivity(runtime, operationId);
+}
+
+export async function waitForLiveUpdateRuntime(readRuntime, expected) {
+  const deadline = Date.now() + 15_000;
+  let runtime;
+  while (Date.now() < deadline) {
+    runtime = await readRuntime().catch(() => null);
+    const state = drainState(runtime, expected);
+    // The maintenance hold prevents the scheduler from taking more queued tasks.
+    // Keep the existing queue by releasing the hold instead of waiting for it to empty.
+    if (state === 'queued' || state === 'quiet') return runtime;
+    await delay(150);
+  }
+  return runtime;
 }
 
 const safeReason = (error) => /^[a-z0-9-]{1,100}$/.test(error?.message ?? '') ? error.message : 'live-update-operation-failed';
@@ -127,7 +157,8 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       verifyAssets(dist, target.hashes);
       const reply = await system.reloadPlugin(target.hashes);
       if (reply?.application !== 'applied') throw new Error('live-update-application-failed');
-      const runtime = await system.waitForRuntime({ hostPid: journal.hostPid, buildTime: target.buildTime, operationId: journal.id });
+      const runtime = await system.waitForRuntime({ hostPid: journal.hostPid, buildTime: target.buildTime,
+        operationId: journal.id, previousInstanceId });
       if (!onBuild(runtime, journal.hostPid, target) || !isQuiet(runtime, journal.id)
         || runtime.hostInstanceId === previousInstanceId) throw new Error('live-update-host-readback-mismatch');
       return runtime;
@@ -247,11 +278,13 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       let before;
       try {
         await system.beginMaintenance({ operationId: journal.id, hostInstanceId: runtime.hostInstanceId });
-        const waitInput = { hostPid: journal.hostPid, buildTime: previousBuild, operationId: journal.id };
+        const waitInput = { hostPid: journal.hostPid, buildTime: previousBuild, operationId: journal.id,
+          hostInstanceId: runtime.hostInstanceId };
         const held = await system.waitForRuntime(waitInput);
-        if (!onBuild(held, journal.hostPid, previous) || held.hostInstanceId !== runtime.hostInstanceId || !isQuiet(held, journal.id)) {
-          throw new Error('live-update-work-in-progress');
-        }
+        const drain = drainState(held, waitInput);
+        if (drain === 'queued') throw new Error('live-update-queued-handoffs');
+        if (drain === 'settling') throw new Error('live-update-settling-tasks');
+        if (drain !== 'quiet') throw new Error('live-update-work-or-host-not-ready');
         before = await inspect(journal);
         const backup = await system.backupDatabase(paths.snapshot);
         if (!cleanDatabase(backup) || backup.backupCreated !== true || backup.schemaHash !== journal.schemaHash || backup.dataHash !== before.dataHash) {

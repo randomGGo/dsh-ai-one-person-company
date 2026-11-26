@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { hash, pluginRootContract } from '../scripts/safe-start-layout.mjs';
 import { runSafeStart } from '../scripts/safe-start-transaction.mjs';
 import { PROCESS_SCAN, preflight } from '../scripts/safe-start-launcher.mjs';
-import { readLiveUpdateStatus, runLiveUpdate } from '../scripts/live-update-transaction.mjs';
+import { readLiveUpdateStatus, runLiveUpdate, waitForLiveUpdateRuntime } from '../scripts/live-update-transaction.mjs';
 import { verifyReleaseProvenance } from '../scripts/release-provenance.mjs';
 import { liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { createUpdateMaintenance } from '../src/host/update-maintenance.mjs';
@@ -420,10 +420,11 @@ function liveFixture() {
   start();
   const previousInstanceId = host.hostInstanceId;
   let busy = false;
+  let queued = false;
   let contextMatches = true;
   const read = () => {
     const maintenance = host.hold.status();
-    if (maintenance.active) maintenance.execution = { watches: Number(busy), operations: 0, launching: 0, preparing: 0, activeCount: 0, hasQueuedHandoffs: false };
+    if (maintenance.active) maintenance.execution = { watches: Number(busy), operations: 0, launching: 0, preparing: 0, activeCount: 0, hasQueuedHandoffs: queued };
     return { hostPid, hostInstanceId: host.hostInstanceId, runningBuildTime: host.runningBuildTime, liveUpdateProtocol: 1, maintenance };
   };
   Object.assign(system, {
@@ -446,7 +447,7 @@ function liveFixture() {
     waitForRuntime: vi.fn(async () => read()),
   });
   return { ...scenario, dbFile, oldTime, newTime, getRuntime: read,
-    setBusy: (value) => { busy = value; }, setContextMatches: (value) => { contextMatches = value; },
+    setBusy: (value) => { busy = value; }, setQueued: (value) => { queued = value; }, setContextMatches: (value) => { contextMatches = value; },
     live: () => runLiveUpdate({ layout, system, expectedArchiveDigest: stage.archiveDigest }), previousInstanceId,
     restartHost: () => { hostPid++; start(); },
     makeLatestWork: () => {
@@ -495,11 +496,43 @@ it('rejects a staged archive digest mismatch before creating a hold or backing u
   expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
 });
 
-it('cancels when the Host still has accepted work and leaves the assets in place', async () => {
+it('reports confirmed work still settling and leaves the assets in place', async () => {
   const scenario = liveFixture();
   scenario.setBusy(true);
-  expect(await scenario.live()).toMatchObject({ status: 'cancelled', reason: 'live-update-work-in-progress' });
+  expect(await scenario.live()).toMatchObject({ status: 'cancelled', reason: 'live-update-settling-tasks' });
   expect(scenario.getRuntime()).toMatchObject({ hostInstanceId: scenario.previousInstanceId, maintenance: { active: false } });
+  expect(scenario.system.reloadPlugin).not.toHaveBeenCalled();
+  expect(scenario.system.backupDatabase).not.toHaveBeenCalled();
+});
+
+it('releases the hold on the first verified queued read and permits a later upgrade after the original work runs', async () => {
+  const scenario = liveFixture();
+  const { layout, system } = scenario;
+  const read = vi.fn(async () => scenario.getRuntime());
+  system.waitForRuntime.mockImplementation((expected) => waitForLiveUpdateRuntime(read, expected));
+  scenario.setQueued(true);
+  expect(await scenario.live()).toMatchObject({ status: 'cancelled', reason: 'live-update-queued-handoffs' });
+  expect(read).toHaveBeenCalledOnce();
+  expect(system.endMaintenance).toHaveBeenCalledOnce();
+  expect(system.reloadPlugin).not.toHaveBeenCalled();
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+  expect(scenario.getRuntime()).toMatchObject({ hostInstanceId: scenario.previousInstanceId, maintenance: { active: false } });
+  expect(readLiveUpdateHold(layout.stateDir)).toBeNull();
+  expect(readLiveUpdateStatus({ layout, hostPid: 4242 })).toMatchObject({ status: 'cancelled', reason: 'live-update-queued-handoffs' });
+
+  scenario.setQueued(false);
+  expect(await scenario.live()).toMatchObject({ status: 'accepted', appliedBuildTime: scenario.newTime });
+  expect(system.reloadPlugin).toHaveBeenCalledOnce();
+});
+
+it('does not report a prior maintenance holder as the source of the current queue', async () => {
+  const scenario = liveFixture();
+  scenario.setQueued(true);
+  scenario.system.waitForRuntime.mockImplementationOnce(async () => {
+    const runtime = scenario.getRuntime();
+    return { ...runtime, maintenance: { ...runtime.maintenance, operationId: randomUUID() } };
+  });
+  expect(await scenario.live()).toMatchObject({ status: 'cancelled', reason: 'live-update-work-or-host-not-ready' });
   expect(scenario.system.reloadPlugin).not.toHaveBeenCalled();
   expect(scenario.system.backupDatabase).not.toHaveBeenCalled();
 });
@@ -588,7 +621,7 @@ it('holds an independently reloaded Host during acquisition and cancels before a
     await system.reloadPlugin();
     expect(scenario.getRuntime().maintenance.operationId).toBe(input.operationId);
   });
-  expect(await scenario.live()).toMatchObject({ status: 'cancelled', reason: 'live-update-work-in-progress' });
+  expect(await scenario.live()).toMatchObject({ status: 'cancelled', reason: 'live-update-work-or-host-not-ready' });
   expect(scenario.getRuntime()).toMatchObject({ runningBuildTime: scenario.oldTime, maintenance: { active: false } });
   expect(scenario.getRuntime().hostInstanceId).not.toBe(scenario.previousInstanceId);
   expect(system.reloadPlugin).toHaveBeenCalledOnce();
