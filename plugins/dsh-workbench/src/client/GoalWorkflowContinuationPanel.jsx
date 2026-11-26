@@ -67,6 +67,7 @@ export function workflowDecisionWaitMessage(decision) {
     'waiting-user': decision.answerReady === true ? '本轮已可靠完成，可以答复。' : '等待宿主确认原任务结果，当前不能答复。',
     'waiting-external': '等待你核实外部条件；Host 不会自动检查外部系统。',
     'result-unknown': '本轮结果未知，请先核对原任务结果。',
+    'binding-review': '原确认的任务、轮次或授权需要核对。此记录目前无法答复，工作流仍在等待处理。',
     failed: '本轮执行失败，请先核对原任务。',
     cancelled: '本轮已取消，请先核对原任务。',
   }[decision.waitState];
@@ -613,7 +614,7 @@ export function WorkflowDecisionCards({ decisions, rootHandoffId, answers, decis
         <div>
           <b>{decision.question}</b>
           <small>决策版本 {decision.version}</small>
-          {!pending && <p role="status">{decision.status === 'answered' ? `已答复：${chosen?.label ?? decision.answer?.optionId ?? decision.answer ?? '记录已保存'}` : '此决策已过期，不能按旧版本答复。'}</p>}
+          {!pending && <p role="status">{decision.status === 'answered' ? `已答复：${chosen?.label ?? decision.answer?.optionId ?? decision.answer ?? '记录已保存'}` : waitMessage && decision.needsBindingReview === true ? waitMessage : '此决策已过期，不能按旧版本答复。'}</p>}
           {pending && !answerReady && <p role="note">{waitMessage ?? 'Host 尚未确认本轮可以答复，请刷新状态后再试。'}</p>}
           {pending && answerReady && waitMessage && <p role="status">{waitMessage}</p>}
           {pending && conditionReceipt && <p role="status">

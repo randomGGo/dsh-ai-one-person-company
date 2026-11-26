@@ -262,6 +262,7 @@ const workflowWaitActions = {
   'waiting-external': ['等待外部条件', '核实外部条件，再到工作流答复', '你'],
   'result-unknown': ['结果待核对', '核对来源任务记录后再决定是否续作', '你'],
   'controlled-wait': ['暂停待核对', '核对原任务的终态及续作条件', '你'],
+  'binding-review': ['待核对原确认', '核对原任务、所属轮次和授权', '你'],
   failed: ['来源任务失败', '查看来源任务记录并决定后续处理', '你'],
   cancelled: ['来源任务已取消', '查看来源任务及已保存结果', '你'],
 };
@@ -326,10 +327,11 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   if (decision) {
     const waitState = decision.controlledWaitSourceValid === true ? 'controlled-wait'
       : decision.waitState === 'waiting-user' && decision.answerReady !== true ? 'result-unknown' : decision.waitState;
-    const answerAtRoot = ['waiting-user', 'waiting-external'].includes(waitState);
+    const openRoot = ['waiting-user', 'waiting-external', 'binding-review'].includes(waitState);
     return describe(workflowWaitActions[waitState] ?? workflowWaitActions['result-unknown'], {
       reason: [...new Set([decision.blockedReason, decision.question].filter(Boolean))].join(' · '),
-      nextAction: answerAtRoot ? { handoffId: decision.rootHandoffId, label: '打开工作流', section: 'workflow' }
+      nextAction: openRoot ? { handoffId: decision.rootHandoffId,
+        label: waitState === 'binding-review' ? '打开工作流核对' : '打开工作流', section: 'workflow' }
         : { handoffId: decision.handoffId, requestId: decision.requestId, sessionId: decision.sessionId,
           label: waitState === 'controlled-wait' ? '打开来源任务并核对续作' : '打开来源任务', section: 'recovery' },
     });
@@ -408,7 +410,8 @@ export function pendingUserDecisionRequests(reviewRequests = []) {
 }
 
 export function pendingWorkflowDecisions(decisions = []) {
-  return decisions.filter((decision) => decision.status === 'pending_user' || decision.controlledWaitSourceValid === true);
+  return decisions.filter((decision) => decision.status === 'pending_user' || decision.needsBindingReview === true
+    || decision.controlledWaitSourceValid === true);
 }
 
 export function canInspectTaskContinuation(handoff, decisions = []) {

@@ -1550,10 +1550,16 @@ describe('Native text host product integration', () => {
       const columns = Object.keys(decision);
       const insertHistory = f.store.db.prepare(`INSERT INTO workbench_goal_workflow_decisions
         (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`);
+      const oldGrant = 'synthetic-superseded-history-grant';
+      f.store.db.prepare(`INSERT INTO workbench_goal_workflow_continuations
+        (rowid,grant_id,root_handoff_id,plan_digest,policy_json,expires_at,max_dispatches,max_model_requests,status,created_at,updated_at)
+        SELECT (SELECT MIN(rowid) - 1 FROM workbench_goal_workflow_continuations),
+          ?,root_handoff_id,plan_digest,policy_json,expires_at,max_dispatches,max_model_requests,'superseded',created_at,updated_at
+        FROM workbench_goal_workflow_continuations WHERE grant_id=?`).run(oldGrant, originalParent.grantId);
       const histories = [
         { ...decision, decision_id: 'synthetic-answered-history', attempt: decision.attempt + 20,
-          status: 'answered', controlled_wait_json: null },
-        { ...decision, decision_id: 'synthetic-stale-history', attempt: decision.attempt + 21, status: 'stale' },
+          grant_id: oldGrant, status: 'answered', controlled_wait_json: null },
+        { ...decision, decision_id: 'synthetic-stale-history', attempt: decision.attempt + 21, grant_id: oldGrant, status: 'stale' },
       ];
       for (const history of histories) insertHistory.run(...columns.map(column => history[column]));
       const readHandoff = vi.spyOn(f.store, 'getHandoff');
@@ -1567,6 +1573,7 @@ describe('Native text host product integration', () => {
       } finally {
         readHandoff.mockRestore();
         for (const history of histories) f.store.db.prepare('DELETE FROM workbench_goal_workflow_decisions WHERE decision_id=?').run(history.decision_id);
+        f.store.db.prepare('DELETE FROM workbench_goal_workflow_continuations WHERE grant_id=?').run(oldGrant);
       }
       expect(f.store.db.prepare('SELECT model_requests AS modelRequests,dispatches FROM workbench_goal_workflow_continuations WHERE grant_id=?')
         .get(originalParent.grantId)).toMatchObject({ modelRequests: originalParent.modelRequests, dispatches: originalParent.dispatches });
@@ -1693,7 +1700,9 @@ describe('Native text host product integration', () => {
       steps: [{ title: '撤销后保持待决', acceptance: '结果仅作来源证据' }] }).steps[0];
     const assigned = { assigneeAgentIds: { [step.id]: f.employee.id }, reviewerAgentIds: { [step.id]: reviewer.id } };
     const gate = { started: deferred(), release: deferred() };
+    const reviewerGate = { started: deferred(), release: deferred() };
     f.sessionController.setNextFollowGate(gate);
+    f.sessionController.setNextFollowGate(reviewerGate);
     try {
       const preview = await f.product.invokeOwnerAction('previewGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned }]);
       const issuing = f.product.invokeOwnerAction('issueGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned,
@@ -1729,8 +1738,27 @@ describe('Native text host product integration', () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       const decision = f.store.db.prepare('SELECT * FROM workbench_goal_workflow_decisions WHERE root_handoff_id=?').get(f.handoff.id);
+      const readDecisions = () => f.product.goalWorkflowContinuation.listWorkspaceDecisions();
+      expect(readDecisions()).toMatchObject([{ decisionId: decision.decision_id, status: 'pending_user', answerReady: true }]);
+      const expiresAt = f.product.goalWorkflowContinuation.get(f.handoff.id).expiresAt;
+      const setGrantExpiry = f.store.db.prepare('UPDATE workbench_goal_workflow_continuations SET expires_at=? WHERE grant_id=?');
+      try {
+        setGrantExpiry.run(Date.now() - 1, decision.grant_id);
+        expect(readDecisions()).toMatchObject([{ decisionId: decision.decision_id, status: 'stale',
+          needsBindingReview: true, waitState: 'binding-review', answerReady: false }]);
+      } finally { setGrantExpiry.run(expiresAt, decision.grant_id); }
+      const setOptions = f.store.db.prepare('UPDATE workbench_goal_workflow_decisions SET options_json=? WHERE decision_id=?');
+      try {
+        setOptions.run('{}', decision.decision_id);
+        expect(readDecisions()).toMatchObject([{ decisionId: decision.decision_id, status: 'stale',
+          reason: 'decision-data-invalid', needsBindingReview: true, answerReady: false }]);
+      } finally { setOptions.run(decision.options_json, decision.decision_id); }
+      const independentReview = f.store.createReviewRequest({ handoffId: childId, risk: 'ordinary',
+        rationale: '独立质量复核保留', authorizationRef: 'synthetic-original-scope' });
       const native = f.store.getNativeTextAuthorization(childId);
       await f.product.invokeOwnerAction('revokeNativeTextAuthorization', [{ handoffId: childId, authorizationId: native.authorizationId }]);
+      expect(readDecisions()).toMatchObject([{ decisionId: decision.decision_id, status: 'pending_user',
+        needsBindingReview: true, waitState: 'binding-review', answerReady: false }]);
       await expect(f.product.invokeOwnerAction('answerGoalWorkflowDecision', [{ decisionId: decision.decision_id,
         expectedVersion: decision.version, optionId: 'continue' }])).rejects.toThrow('goal-workflow-decision-binding-stale');
       expect(f.store.db.prepare('SELECT status FROM workbench_goal_workflow_decisions WHERE decision_id=?').get(decision.decision_id).status).toBe('stale');
@@ -1739,8 +1767,34 @@ describe('Native text host product integration', () => {
       expect(f.store.db.prepare('SELECT COUNT(*) AS count FROM workbench_goal_workflow_continuation_tasks WHERE root_handoff_id=?')
         .get(f.handoff.id).count).toBe(1);
       expect(f.sessionController.prompts).toHaveLength(1);
+      expect(readDecisions()).toMatchObject([{ decisionId: decision.decision_id, status: 'stale',
+        needsBindingReview: true, waitState: 'binding-review', answerReady: false, attempt: 1 }]);
+      expect(f.product.goalWorkflowContinuation.listWorkspaceDecisions(new Set([childId]))).toEqual([]);
+
+      const renewal = await f.product.invokeOwnerAction('previewGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned }]);
+      expect(renewal.carriedDecisions).toEqual([]);
+      const reissuing = f.product.invokeOwnerAction('issueGoalWorkflowContinuation', [{ handoffId: f.handoff.id, ...assigned,
+        expectedPreviewDigest: renewal.previewDigest, expiresAt: Date.now() + 60_000, maxModelRequests: 8, maxDispatches: renewal.maxDispatches }]);
+      const reviewerPrompt = await Promise.race([reissuing.then(() => null),
+        f.sessionController.waitForPrompt((item) => item.request.requestId !== entry.request.requestId)]);
+      expect(reviewerPrompt).toBeTruthy();
+      f.sessionController.acceptPrompt(reviewerPrompt.request.sessionId);
+      await reviewerGate.started.promise;
+      const newGrant = await reissuing;
+      expect(newGrant.grantId).not.toBe(decision.grant_id);
+      expect(readDecisions()).toEqual([]);
+      expect(f.product.goalWorkflowContinuation.get(f.handoff.id).decisions).toMatchObject([{
+        decisionId: decision.decision_id, status: 'stale', grantId: decision.grant_id,
+        attempt: 1, resultSummary: '来源授权撤销前完成', answerReady: false,
+      }]);
+      expect(f.store.listReviewRequests({ handoffIds: [childId] })).toMatchObject([{
+        id: independentReview.id, status: 'pending_review',
+      }]);
+      expect(f.store.getNativeTextAuthorization(childId)).toMatchObject({ authorizationId: native.authorizationId, status: 'revoked' });
+      expect(f.sessionController.prompts).toHaveLength(2);
     } finally {
       gate.release.resolve({ frames: [] });
+      reviewerGate.release.resolve({ frames: [] });
       f.sessionController.acceptPrompt();
       await f.executor.dispose(); await f.scheduler.dispose(); await f.toolGate.dispose(); await f.product.close();
     }

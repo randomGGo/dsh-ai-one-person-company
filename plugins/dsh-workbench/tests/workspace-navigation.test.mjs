@@ -266,6 +266,29 @@ describe('workspace navigation data views', () => {
     expect(markup).toContain('待跟进（0）');
   });
 
+  it('routes an unresolved stale decision to the original workflow while leaving historical confirmations out of Todo', () => {
+    const handoff = { id: 'root', goal: '合成工作流', cardId: 'card', execution: { status: 'completed' } };
+    const unresolved = { decisionId: 'unresolved', rootHandoffId: handoff.id, handoffId: 'source', status: 'stale',
+      needsBindingReview: true, waitState: 'binding-review', answerReady: false, attempt: 2, version: 1, question: '需核对的本轮确认',
+      recommendedOptionId: 'proceed', options: [{ id: 'proceed', label: '旧选项', effect: 'continue' }] };
+    const history = { ...unresolved, decisionId: 'history', needsBindingReview: undefined, question: '以前的历史确认' };
+    expect(pendingWorkflowDecisions([history, unresolved])).toEqual([unresolved]);
+    expect(todoBadgeCount([handoff], [], [history, unresolved])).toBe(1);
+    expect(describeTodoActivity(handoff, { decision: unresolved })).toMatchObject({
+      label: '待核对原确认', nextAction: { handoffId: handoff.id, section: 'workflow', label: '打开工作流核对' },
+    });
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs: [handoff], cards: [{ id: 'card', title: '合成卡片' }], workflowDecisions: [history, unresolved],
+      goalWorkflowDecisionCapability: true, onViewHandoff() {}, executionStatus: (status) => status, formatDate: (value) => value,
+    }));
+    expect(markup).toContain('需要你处理');
+    expect(markup).toContain('需核对的本轮确认');
+    expect(markup).toContain('第 2 轮');
+    expect(markup).toContain('打开工作流核对');
+    expect(markup).not.toContain('以前的历史确认');
+    expect(markup).not.toContain('旧选项');
+  });
+
   it('surfaces decision and execution counts with quick filters on the todo page', () => {
     const handoffs = [
       { id: 'pending', goal: '需要开始的任务', cardId: 'card-a', snapshot: { card: { title: '项目卡片' }, agent: { name: '执行 Agent' } }, execution: { status: 'pending' } },

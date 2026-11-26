@@ -591,14 +591,60 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     catch { return null; }
   }
 
+  function ordinaryDecisionBindingCurrent(found, row, task, handoff, plan, step, root, policy) {
+    if (!row || task?.status !== 'completed' || handoff?.execution.status !== 'completed' || !found.result_digest) return false;
+    const authorization = store.getNativeTextAuthorization(handoff.id);
+    const carriedBinding = policy?.carriedDecisions?.find((item) => item.decisionId === found.decision_id);
+    const carriedDecision = Boolean(carriedBinding && carriedBinding.version === found.version
+      && carriedBinding.bindingDigest === decisionBindingDigest(found));
+    const terminalEvent = store.db.prepare(`SELECT event_json FROM workbench_goal_workflow_continuation_events
+      WHERE task_handoff_id=? AND task_request_id=? AND session_id=? AND event_type='task-terminal-completed'
+      ORDER BY created_at DESC LIMIT 1`)
+      .get(found.task_handoff_id, found.task_request_id, found.session_id);
+    let terminalDigest = null;
+    let terminalRequestId = null;
+    try {
+      const terminalData = JSON.parse(terminalEvent?.event_json ?? 'null');
+      terminalDigest = terminalData?.resultDigest ?? null;
+      terminalRequestId = terminalData?.sourceExecutionRequestId ?? terminalData?.requestId ?? null;
+    } catch {}
+    return Boolean(row && row.grant_id === found.grant_id && row.plan_digest === found.plan_digest
+      && ['active','paused'].includes(row.status) && row.expires_at > Date.now()
+      && row.model_requests <= row.max_model_requests && row.dispatches <= row.max_dispatches
+      && task?.request_id === found.task_request_id && task?.grant_id === (found.source_grant_id ?? found.grant_id)
+      && task?.session_id === found.session_id && task?.status === 'completed'
+      && handoff?.execution.status === 'completed' && handoff.execution.sessionId === found.session_id
+      && handoff.execution.requestId === found.source_execution_request_id && handoff.execution.result !== null
+      && found.result_digest && found.result_digest === digest(handoff.execution.result) && terminalDigest === found.result_digest
+      && terminalRequestId === found.source_execution_request_id
+      && authorization?.authorizationId === task.authorization_id && !authorization.revokedAt
+      && (authorization.expiresAt > Date.now() || carriedDecision)
+      && ['active','exhausted','expired'].includes(authorization.status)
+      && ((found.source_grant_id ?? found.grant_id) === row.grant_id || carriedDecision)
+      && plan?.status === 'active' && goalWorkflowPlanDigest(plan) === found.plan_digest
+      && root && digest(root.snapshot) === policy.snapshotDigest && root.cardId === policy.cardId
+      && (root.snapshot.card?.projectName ?? null) === policy.projectName
+      && step?.status === 'submitted' && step.attempt === found.attempt && step.childHandoffId === found.task_handoff_id);
+  }
+
   function decisionPublic(row) {
     if (!row) return null;
-    let options; let answer; let controlledWait;
-    try { options = JSON.parse(row.options_json); answer = row.answer_json ? JSON.parse(row.answer_json) : null; }
-    catch { return { decisionId: row.decision_id, rootHandoffId: row.root_handoff_id, status: 'stale', reason: 'decision-data-invalid' }; }
-    try { controlledWait = row.controlled_wait_json ? JSON.parse(row.controlled_wait_json) : null; } catch { return { decisionId: row.decision_id, rootHandoffId: row.root_handoff_id, status: 'stale', reason: 'decision-data-invalid' }; }
-    const plan = workflow.get(row.root_handoff_id);
     const parentRow = getRow(row.root_handoff_id);
+    const currentGrant = parentRow?.grant_id === row.grant_id && parentRow.plan_digest === row.plan_digest
+      && ['active','paused'].includes(parentRow.status);
+    let options; let answer; let controlledWait;
+    try {
+      options = JSON.parse(row.options_json);
+      if (!Array.isArray(options)) throw new Error("decision-data-invalid");
+      answer = row.answer_json ? JSON.parse(row.answer_json) : null;
+      controlledWait = row.controlled_wait_json ? JSON.parse(row.controlled_wait_json) : null;
+    } catch {
+      const needsBindingReview = currentGrant && row.status !== 'answered';
+      return { decisionId: row.decision_id, rootHandoffId: row.root_handoff_id, handoffId: row.task_handoff_id,
+        attempt: row.attempt, version: row.version, question: row.question, status: 'stale', reason: 'decision-data-invalid',
+        ...(needsBindingReview ? { needsBindingReview: true, waitState: 'binding-review', answerReady: false } : {}) };
+    }
+    const plan = workflow.get(row.root_handoff_id);
     const rootHandoff = store.getHandoff(row.root_handoff_id);
     const rootGrant = publicGrant(parentRow);
     const currentStep = plan?.steps?.find((item) => item.id === row.step_id);
@@ -635,23 +681,28 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
             : source?.execution?.status === 'interrupted' || source?.execution?.status === 'unknown' ? 'unknown'
               : source?.execution?.status === 'completed' ? 'round_ended'
                   : ['running','starting'].includes(source?.execution?.status) ? 'running' : 'pending';
-    const status = row.status === 'pending_user' && (!rootGrant || rootGrant.grantId !== row.grant_id
-      || !['active','paused'].includes(rootGrant.status) || rootGrant.expiresAt <= Date.now()
-      || row.plan_digest !== rootGrant.policy?.planDigest) ? 'stale' : row.status;
+    const status = pendingUser && (!currentGrant || parentRow.expires_at <= Date.now()) ? 'stale' : row.status;
+    const finishedSource = source?.execution?.status === 'completed' && sourceTask?.status === 'completed' && Boolean(row.result_digest);
+    const answerReady = status === 'pending_user' && (controlledWait
+      ? controlledWaitSourceValid
+      : ordinaryDecisionBindingCurrent(row, parentRow, sourceTask, source, plan, currentStep, rootHandoff, rootGrant?.policy));
+    const needsBindingReview = currentGrant && (status === 'stale'
+      || pendingUser && (finishedSource || controlledWait) && !answerReady);
+    const sourceAttempt = currentStep?.attempts?.find((item) => item.attempt === row.attempt && item.childHandoffId === row.task_handoff_id);
+    const resultSummary = sourceAttempt?.result?.summary ?? (currentStep?.attempt === row.attempt
+      && currentStep.childHandoffId === row.task_handoff_id ? currentStep.result?.summary ?? null : null);
     return { decisionId: row.decision_id, rootHandoffId: row.root_handoff_id, grantId: row.grant_id, sourceGrantId: row.source_grant_id ?? row.grant_id,
       planDigest: row.plan_digest, stepId: row.step_id, attempt: row.attempt, handoffId: row.task_handoff_id,
       taskRequestId: row.task_request_id, requestId: row.source_execution_request_id, sessionId: row.session_id, question: row.question, options,
       recommendedOptionId: row.recommended_option_id, waitKind: row.wait_kind ?? 'user', version: row.version, status, answer,
       conditionReceipt: externalConditionReceipt(row),
-      resultDigest: row.result_digest ?? null, resultSummary: currentStep?.result?.summary ?? null,
+      resultDigest: row.result_digest ?? null, resultSummary,
       controlledWait, controlledWaitSourceValid,
       sourceExecutionStatus: source?.execution?.status ?? 'missing',
       workflowState, checkpointBlockers: checkpointData?.blockers ?? [],
       checkpointNextStep: checkpointData?.nextStep ?? null,
-      answerReady: Boolean(row.status === 'pending_user' && (controlledWait
-        ? controlledWaitSourceValid && sourceTask?.status === 'failed' && source?.execution?.status === 'failed'
-        : row.result_digest && sourceTask?.status === 'completed' && source?.execution?.status === 'completed')),
-      waitState: source?.execution?.status === 'completed' && sourceTask?.status === 'completed' && row.result_digest
+      answerReady, ...(needsBindingReview ? { needsBindingReview: true } : {}),
+      waitState: needsBindingReview ? 'binding-review' : finishedSource
         ? (row.wait_kind === 'external' ? 'waiting-external' : 'waiting-user')
         : ['running','starting'].includes(source?.execution?.status) || source?.execution?.status === 'completed' ? 'waiting-finalization'
           : ['interrupted','unknown'].includes(source?.execution?.status) || sourceTask?.status === 'unknown' ? 'result-unknown'
@@ -789,24 +840,9 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const step = plan?.steps.find((item) => item.id === found.step_id);
     const options = JSON.parse(found.options_json);
     const selected = options.find((item) => item.id === optionId);
-    const authorization = handoff && store.getNativeTextAuthorization(handoff.id);
     if (!selected) throw new Error('goal-workflow-decision-option-invalid');
     const policy = row && JSON.parse(row.policy_json);
-    const carriedBinding = policy?.carriedDecisions?.find((item) => item.decisionId === found.decision_id);
-    const carriedDecision = Boolean(carriedBinding && carriedBinding.version === found.version
-      && carriedBinding.bindingDigest === decisionBindingDigest(found));
     const root = row && store.getHandoff(found.root_handoff_id);
-    const terminalEvent = store.db.prepare(`SELECT event_json FROM workbench_goal_workflow_continuation_events
-      WHERE task_handoff_id=? AND task_request_id=? AND session_id=? AND event_type='task-terminal-completed'
-      ORDER BY created_at DESC LIMIT 1`)
-      .get(found.task_handoff_id, found.task_request_id, found.session_id);
-    let terminalDigest = null;
-    let terminalRequestId = null;
-    try {
-      const terminalData = JSON.parse(terminalEvent?.event_json ?? 'null');
-      terminalDigest = terminalData?.resultDigest ?? null;
-      terminalRequestId = terminalData?.sourceExecutionRequestId ?? terminalData?.requestId ?? null;
-    } catch {}
     const controlledWaitCurrent = Boolean(existingControlledWait && row && task && handoff && plan && root
       && row.grant_id === found.grant_id && row.plan_digest === found.plan_digest && ['active','paused'].includes(row.status)
       && task.request_id === found.task_request_id && task.grant_id === row.grant_id
@@ -822,23 +858,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       && root.cardId === policy.cardId && digest(root.snapshot) === policy.snapshotDigest
       && (root.snapshot.card?.projectName ?? null) === policy.projectName
       && step?.status === 'dispatched' && step.attempt === found.attempt && step.childHandoffId === found.task_handoff_id);
-    const ordinaryBindingCurrent = row && row.grant_id === found.grant_id && row.plan_digest === found.plan_digest
-      && ['active','paused'].includes(row.status) && row.expires_at > Date.now()
-      && row.model_requests <= row.max_model_requests && row.dispatches <= row.max_dispatches
-      && task?.request_id === found.task_request_id && task?.grant_id === (found.source_grant_id ?? found.grant_id)
-      && task?.session_id === found.session_id && task?.status === 'completed'
-      && handoff?.execution.status === 'completed' && handoff.execution.sessionId === found.session_id
-      && handoff.execution.requestId === found.source_execution_request_id && handoff.execution.result !== null
-      && found.result_digest && found.result_digest === digest(handoff.execution.result) && terminalDigest === found.result_digest
-      && terminalRequestId === found.source_execution_request_id
-      && authorization?.authorizationId === task.authorization_id && !authorization.revokedAt
-      && (authorization.expiresAt > Date.now() || carriedDecision)
-      && ['active','exhausted','expired'].includes(authorization.status)
-      && ((found.source_grant_id ?? found.grant_id) === row.grant_id || carriedDecision)
-      && plan?.status === 'active' && goalWorkflowPlanDigest(plan) === found.plan_digest
-      && root && digest(root.snapshot) === policy.snapshotDigest && root.cardId === policy.cardId
-      && (root.snapshot.card?.projectName ?? null) === policy.projectName
-      && step?.status === 'submitted' && step.attempt === found.attempt && step.childHandoffId === found.task_handoff_id;
+    const ordinaryBindingCurrent = ordinaryDecisionBindingCurrent(found, row, task, handoff, plan, step, root, policy);
     const bindingCurrent = Boolean(controlledWaitCurrent || ordinaryBindingCurrent);
     if (!bindingCurrent) {
       store.db.prepare(`UPDATE workbench_goal_workflow_decisions SET status='stale',updated_at=? WHERE decision_id=? AND version=? AND status='pending_user'`)
@@ -889,12 +909,19 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
   }
 
   function listWorkspaceDecisions(unreadableHandoffIds = null) {
-    return store.db.prepare(`SELECT * FROM workbench_goal_workflow_decisions
-      WHERE status='pending_user' OR (status='answered' AND controlled_wait_json IS NOT NULL)
-      ORDER BY updated_at DESC,decision_id`).all()
+    return store.db.prepare(`SELECT d.* FROM workbench_goal_workflow_decisions d
+      WHERE d.status='pending_user' OR (d.status='answered' AND d.controlled_wait_json IS NOT NULL)
+        OR (d.status='stale' AND EXISTS (
+          SELECT 1 FROM workbench_goal_workflow_continuations g
+          WHERE g.grant_id=d.grant_id AND g.root_handoff_id=d.root_handoff_id AND g.plan_digest=d.plan_digest
+            AND g.status IN ('active','paused') AND g.rowid=(
+              SELECT rowid FROM workbench_goal_workflow_continuations
+              WHERE root_handoff_id=d.root_handoff_id ORDER BY rowid DESC LIMIT 1)))
+      ORDER BY d.updated_at DESC,d.decision_id`).all()
       .filter((row) => !unreadableHandoffIds?.has(row.root_handoff_id) && !unreadableHandoffIds?.has(row.task_handoff_id))
       .map((item) => decisionPublic(item))
-      .filter((item) => item.status === 'pending_user' || item.status === 'answered' && item.controlledWaitSourceValid === true);
+      .filter((item) => item.status === 'pending_user' || item.needsBindingReview === true
+        || item.status === 'answered' && item.controlledWaitSourceValid === true);
   }
 
   function getDecisionContextForTask({ handoff, sessionId, requestId } = {}) {

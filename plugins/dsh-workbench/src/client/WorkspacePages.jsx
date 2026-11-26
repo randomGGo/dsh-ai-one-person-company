@@ -2364,6 +2364,8 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
       activeCount, failedCount, queuedCount, activityById, waitingCount };
   }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask]);
+  const decisionHeading = pendingGoalWorkflowDecisions.some((decision) => decision.needsBindingReview === true)
+    ? '需要你处理' : '需要你决定';
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const showRecentTasks = filter === 'recent';
   const recentTasks = useMemo(() => showRecentTasks ? recentTodoTasks(handoffs) : undefined, [handoffs, showRecentTasks]);
@@ -2433,9 +2435,9 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   return <section className="workspace-page todo-page wb-ui-surface">
     <PageHeading title="待办" actions={onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
     {!reviewFeedbackOnRow && reviewReadFeedback?.content}
-    <section className="daily-review-queues" hidden={decisionCount === 0} aria-label="需要你决定">
+    <section className="daily-review-queues" hidden={decisionCount === 0} aria-label={decisionHeading}>
       {decisionCount === 0 ? null : <>
-      <h3>需要你决定 <small>{decisionCount} 项</small></h3>
+      <h3>{decisionHeading} <small>{decisionCount} 项</small></h3>
       {pendingDeliveryAcceptances.length > 0 && <section>
         <h4>待用户终验</h4>
         {pendingDeliveryAcceptances.map(({ handoffId, stepId, stepTitle, attempt }) => {
@@ -2481,12 +2483,12 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         return <article className="review-queue-row" key={decision.decisionId}>
           <div><b>{decision.question}</b>
             <small>{card?.title ?? handoff?.snapshot?.card?.title ?? '关联根任务不可用'} · {handoff ? taskGoalPreview(handoff.goal) : '根任务尚未读回'}</small>
-            <small>决策版本 {decision.version}</small>
+            <small>{decision.attempt ? `第 ${decision.attempt} 轮 · ` : ''}决策版本 {decision.version}</small>
             {decision.waitState && <small role={decision.answerReady === true ? 'status' : 'note'}>{workflowDecisionWaitMessage(decision) ?? '工作流决策当前等待核对。'}</small>}
             {decision.conditionReceipt?.outcome === 'condition-not-satisfied' && <small>已记录外部条件尚未满足 · {formatDate(decision.conditionReceipt.checkedAt)}</small>}
             {decision.controlledWaitSourceValid === true && <small role="note">原收尾请求在受控额度边界后失败；请核对来源任务原终态和续作包，不能把该失败当作业务完成。</small>}
             {decision.blockedReason && <small>阻塞问题：{decision.blockedReason}</small>}
-            {recommended && <small>推荐：{recommended.label} · 影响：{recommended.impact} · {workflowDecisionEffectLabel(recommended.effect)}</small>}
+            {recommended && decision.needsBindingReview !== true && <small>推荐：{recommended.label} · 影响：{recommended.impact} · {workflowDecisionEffectLabel(recommended.effect)}</small>}
             <WorkflowDecisionResult key={decision.version} summary={decision.resultSummary} />
             {(decision.completedSteps ?? []).length > 0 && <small>已完成：{decision.completedSteps.map((step) => step.title ?? step.stepId).join('、')}</small>}
             {(decision.remainingSteps ?? []).length > 0 && <small>答复后剩余动作：{decision.remainingSteps.map((step) => step.title ?? step.stepId).join('、')}</small>}
