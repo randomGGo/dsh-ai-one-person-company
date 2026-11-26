@@ -3,27 +3,25 @@
 <p align="center"><strong>在 DSH 里分派 Agent、跟进任务、验收交付</strong></p>
 
 <p align="center">
-  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.1"><strong>下载 v0.1.1</strong></a> ·
+  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.1">发行记录</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#看看怎么用">看看怎么用</a> ·
   <a href="#协作档案集成">协作档案</a> ·
   <a href="https://github.com/randomGGo/dsh-ai-one-person-company/issues">问题反馈</a>
 </p>
 
-AI一人公司是面向独立开发者和个人经营者的 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 开源插件。把一个项目的目标拆成任务，安排不同的 Agent 执行和审核，在同一处回看交付文件、审核意见和返工记录，最后由你确认接受哪一版成果。
+AI一人公司是面向独立开发者和个人经营者的 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 插件。把一个项目的目标拆成任务，安排不同的 Agent 执行和审核，在同一处回看交付文件、审核意见和返工记录，最后由你确认接受哪一版成果。
 
 ## 快速上手
 
-**公开预览 `v0.1.1`** 已在 Windows 上验证，适用于 DSH `0.2.2-rc.5`。
+**当前开发版适用于 Windows 桌面的 DSH `0.2.2-rc.5`。** 公开下载和匿名在线更新暂停，试用请使用项目提供的离线安装包。有仓库访问权限的协作者可以查看既有发行记录。
 
-| 下载 | 用途 |
-| --- | --- |
-| [AI一人公司工作台](https://github.com/randomGGo/dsh-ai-one-person-company/releases/download/v0.1.1/local-dsh-workbench-0.1.1.tgz) | 管理项目、Agent、任务与成果验收 |
-| [更新协调插件](https://github.com/randomGGo/dsh-ai-one-person-company/releases/download/v0.1.1/local-dsh-workbench-update-0.1.0.tgz) | 在 DSH 内应用兼容的插件更新 |
+1. 在 DSH 的「插件管理」中安装并启用 AI一人公司工作台包 `local-dsh-workbench-0.1.1.tgz`。
+2. 从左侧栏打开「AI一人公司」，进入「待办 → 新建交办」，写下一个目标，例如「整理三条发布说明要点」。
+3. 选择已有业务卡片，或新建卡片并选择负责人。新建时点击「保存卡片并继续交办」，会回到原目标。
+4. 点击「保存交办」。详情页显示任务编号和待启动状态。返回待办后，可以用该编号搜索并打开原任务。
 
-1. 在 DSH 的「插件管理」中安装并启用上面两个 `.tgz`。
-2. 从左侧栏打开「AI一人公司」，进入「总览」，新建一张业务卡片。
-3. 从业务卡片发起交办，写清要交付什么和怎样算通过，再为任务安排执行与审核 Agent。
+保存交办后，由你明确授权并启动任务。协作档案可在需要引用项目资料时配置。
 
 ## 工作台能做什么
 
@@ -55,7 +53,7 @@ flowchart TD
 
 ### 新建或绑定档案
 
-打开「工作台设置 → 协作档案」。已有 Markdown 档案时，选好目录后点「绑定档案位置」。从零开始时，点「在默认文档位置新建并绑定」。`v0.1.1` 会在系统的「文档」位置创建并绑定 `AI一人公司/协作档案` 目录，附带四个空分类目录。项目入口、工作规则和当前状态等 Markdown 文件需要自行准备。
+打开「工作台设置 → 协作档案」。已有 Markdown 档案时，选好目录后点「绑定档案位置」。从零开始时，点「在默认文档位置新建并绑定」。当前开发版会在系统的「文档」位置创建 `AI一人公司/协作档案`，并生成包含项目入口、当前状态、协作规则、决策和执行记录的示例。打开「开始这里」即可找到示例项目和可复制的接续指令。
 
 绑定后，可以搜索正文、预览原文，并把文件或段落关联到业务卡片。按任务确认 Agent 可读的资料，在任务详情回看读取记录。需要更新档案时，可把拟修改的内容登记为维护提案，经授权和审核后写回。
 
@@ -69,7 +67,7 @@ flowchart TD
 
 ## 插件内更新
 
-打开「工作台设置 → 版本与更新」，点「立即检查并下载」。保存草稿并等工作台任务结束后，点「升级到…」。兼容更新可在 DSH 运行时完成，按界面提示刷新页面即可。
+发行源可访问、且已安装并启用更新协调插件 `local-dsh-workbench-update-0.1.0.tgz` 时，打开「工作台设置 → 版本与更新」，点击「立即检查并下载」。保存草稿并等工作台任务结束后，点「升级到…」。兼容更新可在 DSH 运行时完成，按界面提示刷新页面即可。
 
 运行中更新需要本机可调用 Python 3，用来检查和备份工作台数据。
 
