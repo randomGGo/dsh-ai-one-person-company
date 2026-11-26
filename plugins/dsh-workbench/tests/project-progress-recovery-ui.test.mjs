@@ -25,8 +25,14 @@ const fixtures = `
     const data = await read();
     if (!window.projectStatusFixtures) return data;
     const failed = data.handoffs.find(item => item.id === 'fixture-handoff-failed');
+    const recent = new Date();
+    recent.setDate(recent.getDate() - 1);
+    const recentAt = recent.toISOString();
+    const recentTask = (id, goal, status) => ({ ...failed, id, goal, createdAt: recentAt, execution: { status } });
+    const olderWorkflow = { ...recentTask('older-workflow', '近期开启复核的旧交办', 'pending'), createdAt: '2025-01-05T12:00:00Z' };
     return { ...data,
       cards: [...data.cards, { ...data.cards[0], id: 'other-project-card', projectName: '隔离的其他项目' }],
+      activeWorkflowSteps: [...(data.activeWorkflowSteps ?? []), { handoffId: olderWorkflow.id, stepId: 'review-step', status: 'submitted', title: '核对成果', recordedAt: recentAt }],
       handoffs: [
         ...data.handoffs.flatMap(item => {
           if (item !== failed) return [item];
@@ -38,6 +44,10 @@ const fixtures = `
         { ...failed, id: 'undated-project-failure', goal: '没有时间的失败', createdAt: null,
           execution: { ...failed.execution, startedAt: null, completedAt: null } },
         { ...failed, id: 'other-project-failure', goal: '隔离项目的失败', cardId: 'other-project-card' },
+        olderWorkflow,
+        recentTask('active-project-task', '合成执行中交办', 'running'),
+        recentTask('queued-project-task', '合成排队交办', 'queued'),
+        ...Array.from({ length: 13 }, (_, i) => recentTask('completed-project-' + i, '合成完成交办 ' + i, 'completed')),
       ],
     };
   };
@@ -119,6 +129,19 @@ it('opens actionable project counts across all dates and returns to the original
   await summary.press('Enter');
   await cycle.getByRole('combobox', { name: '记录范围' }).selectOption('30');
   await expect.poll(() => cycle.getByText('检查播放量变化', { exact: true }).count()).toBe(0);
+  await cycle.getByRole('button', { name: /^显示更多交办/u }).press('Enter');
+  const dateRowCount = await cycle.locator('.workspace-task-row').count();
+  expect(dateRowCount).toBeGreaterThan(12);
+  await cycle.getByRole('button', { name: /^查看交办：近期开启复核的旧交办.*工作流更新/u }).waitFor();
+  for (const [label, task] of [['执行中', '合成执行中交办'], ['系统排队', '合成排队交办'], ['已完成', '合成完成交办 0']]) {
+    const shortcut = project.getByRole('button', { name: new RegExp('^查看项目「内容运营试验」的' + label + '交办') });
+    await shortcut.press('Enter');
+    await cycle.getByRole('heading', { name: new RegExp('^' + label + '交办') }).waitFor();
+    expect(await shortcut.getAttribute('aria-pressed')).toBe('true');
+    await cycle.getByText(task, { exact: true }).waitFor();
+    await cycle.getByRole('button', { name: '返回按日期查看' }).press('Enter');
+    expect(await cycle.locator('.workspace-task-row').count()).toBe(dateRowCount);
+  }
   const failed = project.getByRole('button', { name: '查看项目「内容运营试验」的失败交办（2 条）', exact: true });
   await failed.press('Enter');
   const heading = cycle.getByRole('heading', { name: '失败交办 · 2 条' });

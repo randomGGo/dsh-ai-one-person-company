@@ -319,7 +319,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const statusForTask = useCallback(handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds), [completedWorkflowIds, pendingDeliveryIds]);
   const activeWorkflowByTask = useMemo(() => new Map(workspace.activeWorkflowSteps?.map(step => [step.handoffId, step])),
     [workspace.activeWorkflowSteps]);
-  const statusForCardTask = handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask);
+  const statusForCardTask = useCallback(handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask),
+    [completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask]);
   const relatedHandoffs = workspace.detailCardId !== undefined ? todoHandoffs : workspace.handoffs;
   const useOverviewRead = !preview && typeof adapter.getWorkspaceOverview === 'function';
   const [workspaceBootPending, setWorkspaceBootPending] = useState(true);
@@ -3943,6 +3944,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
             ...old, [key]: { ...old[key], ...changes },
           }))}
+          activeWorkflowByTask={activeWorkflowByTask} completedDeliveryByTask={completedDeliveryByTask} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances}
           executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch} readFeedback={overviewView === 'projects' ? overviewRowFeedback : null}
           returnedTask={projectTaskReturn} onDismissReturnedTask={() => setProjectTaskReturn(null)}
         /></div>}

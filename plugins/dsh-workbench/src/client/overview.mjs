@@ -118,7 +118,7 @@ export function overviewTaskTime(handoff) {
   return handoff?.execution?.completedAt ?? handoff?.execution?.startedAt ?? handoff?.createdAt ?? null;
 }
 
-export function projectCycle(handoffs, progress, today, days) {
+export function projectCycle(handoffs, progress, today, days, { activeWorkflowByTask, completedDeliveryByTask, deliveriesByTask } = {}) {
   let startDate = null;
   if (days !== null) {
     const start = new Date(`${today}T12:00:00`);
@@ -127,8 +127,16 @@ export function projectCycle(handoffs, progress, today, days) {
   }
   const inPeriod = (date) => date && date >= startDate && date <= today;
   const activities = handoffs.map((handoff) => {
-    const recordedAt = describeTodoActivity(handoff).recentAt;
-    return { handoff, recordedAt, date: localDateKey(recordedAt) };
+    const deliveries = deliveriesByTask?.get(handoff.id);
+    const completedDelivery = completedDeliveryByTask?.get(handoff.id);
+    const { recentAt } = describeTodoActivity(handoff, { deliveries, completedDelivery });
+    const workflowAt = activeWorkflowByTask?.get(handoff.id)?.recordedAt;
+    const workflowIsLatest = Date.parse(workflowAt) >= (recentAt == null ? -Infinity : Date.parse(recentAt));
+    const recordedAt = workflowIsLatest ? workflowAt : recentAt;
+    const activityLabel = workflowIsLatest ? '工作流更新'
+      : recordedAt && completedDelivery?.acceptedAt === recordedAt ? '终验回执'
+      : recordedAt && deliveries?.some(delivery => delivery.reviewedAt === recordedAt) ? '交付复核' : null;
+    return { handoff, recordedAt, activityLabel, date: localDateKey(recordedAt) };
   }).filter((item) => days === null || inPeriod(item.date))
     .sort((a, b) => (b.date ? Date.parse(b.recordedAt) : -Infinity) - (a.date ? Date.parse(a.recordedAt) : -Infinity)
       || a.handoff.id.localeCompare(b.handoff.id));

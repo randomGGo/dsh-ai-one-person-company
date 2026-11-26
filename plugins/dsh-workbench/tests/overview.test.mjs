@@ -97,6 +97,25 @@ describe('Project overview aggregation', () => {
     expect(projectCycle(rows, null, '2026-11-19', 30).activities.map(({ handoff }) => handoff.id)).toEqual(['latest', 'start', 'old']);
   });
 
+  it('uses recent workflow updates and delivery receipts to place earlier tasks in the current period', () => {
+    const rows = ['workflow', 'review', 'final', 'newer-execution', 'unchanged'].map(id => ({
+      id, createdAt: '2026-11-01T09:00:00', execution: { status: 'pending' },
+    }));
+    rows[3].execution = { status: 'completed', completedAt: '2026-11-19T12:00:00' };
+    const cycle = projectCycle(rows, null, '2026-11-19', 7, {
+      activeWorkflowByTask: new Map([
+        ['workflow', { recordedAt: '2026-11-19T11:00:00' }],
+        ['newer-execution', { recordedAt: '2026-11-19T07:00:00' }],
+        ['unchanged', { recordedAt: 'unavailable' }],
+      ]),
+      completedDeliveryByTask: new Map([['final', { acceptedAt: '2026-11-19T13:00:00' }]]),
+      deliveriesByTask: new Map([['review', [{ reviewedAt: '2026-11-18T15:00:00' }]]]),
+    });
+    expect(cycle.activities.map(({ handoff, activityLabel }) => [handoff.id, activityLabel])).toEqual([
+      ['final', '终验回执'], ['newer-execution', null], ['workflow', '工作流更新'], ['review', '交付复核'],
+    ]);
+  });
+
   it('groups exact project names, keeps unassigned cards distinct, counts handoff statuses by current card ownership, and preserves inputs', () => {
     const cards = [
       { id: 'c1', projectName: 'Alpha', responsibleAgentId: 'a1' },
