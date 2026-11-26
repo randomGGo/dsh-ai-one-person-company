@@ -37,6 +37,12 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
             execution: i === 8 ? { status: 'completed', result: { version: 1, summary: '合成协调结果' } }
               : { status: i === 0 ? 'failed' : 'pending' } };
         });
+        const oldDate = new Date(yesterday);
+        oldDate.setDate(oldDate.getDate() - 1);
+        const oldGoal = '跨日期合成目标 ' + '正文'.repeat(55) + ' 末尾匹配词';
+        handoffs.push({ ...base, id: 'daily-older-record', goal: oldGoal, createdAt: oldDate.toISOString(),
+          snapshot: { ...base.snapshot, goal: oldGoal, card: { ...base.snapshot.card, title: '跨日期合成卡片' } },
+          execution: { status: 'completed' } });
         createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
           getWorkspace: async () => ({ ...data, handoffs, goalWorkflowCapability: true,
             activeWorkflowSteps: [activeStep], pendingDeliveryAcceptances: [pendingAcceptance] }),
@@ -97,6 +103,25 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     expect(await events.count()).toBe(26);
     await report.getByText('已显示 26 / 26 条', { exact: true }).waitFor();
     const selectedDate = await date.inputValue();
+    const search = report.getByRole('textbox', { name: '跨日期查找', exact: true });
+    await search.fill('末尾匹配词');
+    await report.getByRole('status').filter({ hasText: '所有日期 · 找到 1 条匹配记录' }).waitFor();
+    expect(await events.first().innerText()).toContain('末尾匹配词');
+    await search.fill('跨日期合成卡片');
+    await report.getByRole('status').filter({ hasText: '所有日期 · 找到 1 条匹配记录' }).waitFor();
+    await search.fill('编号 daily-older-record');
+    const matching = events.getByRole('button', { name: /跨日期合成目标.*编号 daily-older-record$/u });
+    await matching.press('Enter');
+    await page.getByRole('heading', { name: /^跨日期合成目标/u }).waitFor();
+    await page.getByRole('button', { name: '返回 CEO 日报', exact: true }).press('Enter');
+    await matching.and(page.locator(':focus')).waitFor();
+    expect(await search.inputValue()).toBe('编号 daily-older-record');
+    await search.fill('无匹配的查询');
+    await report.getByText('没有匹配的记录', { exact: true }).waitFor();
+    await report.getByRole('button', { name: '清除日报查找', exact: true }).press('Enter');
+    await search.and(page.locator(':focus')).waitFor();
+    expect(await date.inputValue()).toBe(selectedDate);
+    expect(await events.count()).toBe(26);
     await older.press('Enter');
     await page.getByRole('heading', { name: '合成日报事件 6', exact: true }).waitFor();
     await page.getByRole('button', { name: '返回 CEO 日报', exact: true }).press('Enter');

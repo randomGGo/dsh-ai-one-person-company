@@ -213,6 +213,19 @@ export const overviewDesktopLayout = `
 .workbench .overview-command-support .daily-report-snapshot-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; overflow-wrap: anywhere; }
 .workbench .overview-command-support .daily-report-date { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--overview-copy); font-size: 13px; }
 .workbench .overview-command-support .daily-report-date select { inline-size: min(100%, 19rem); }
+.workbench .overview-command-support .daily-report-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 6px 10px;
+}
+.workbench .overview-command-support .daily-report-search label {
+  display: grid;
+  gap: 4px;
+  flex: 0 1 24rem;
+  min-inline-size: 0;
+}
+.workbench .overview-command-support .daily-report-search input { inline-size: 100%; box-sizing: border-box; }
 .workbench .overview-command-support :is(summary,button):focus-visible { outline: 2px solid #78c9ca; outline-offset: -2px; }
 @container workbench-pane (max-width: 580px) {
   .workbench .overview-command-support .overview-intake-body form { grid-template-columns: minmax(0, 1fr); }

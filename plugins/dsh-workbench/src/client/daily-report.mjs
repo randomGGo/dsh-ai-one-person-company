@@ -27,14 +27,16 @@ function isReportDate(date) {
 }
 
 export function dailyReportEvents(handoffs, dateKey) {
-  if (!isReportDate(dateKey)) return [];
+  const allDates = dateKey === undefined;
+  if (!allDates && !isReportDate(dateKey)) return [];
   const events = [];
   for (const handoff of handoffs) {
-    if (localDateKey(handoff.createdAt) === dateKey) events.push({ handoff, kind: 'created', time: Date.parse(handoff.createdAt) });
-    if (localDateKey(handoff.execution?.startedAt) === dateKey) events.push({ handoff, kind: 'started', time: Date.parse(handoff.execution.startedAt) });
-    if (localDateKey(handoff.execution?.completedAt) === dateKey) {
-      const kind = handoff.execution?.status === 'interrupted' ? 'interrupted' : 'ended';
-      events.push({ handoff, kind, time: Date.parse(handoff.execution.completedAt) });
+    const execution = handoff.execution;
+    for (const [kind, timestamp] of [['created', handoff.createdAt], ['started', execution?.startedAt],
+      [execution?.status === 'interrupted' ? 'interrupted' : 'ended', execution?.completedAt]]) {
+      if (!allDates && localDateKey(timestamp) !== dateKey) continue;
+      const time = Date.parse(timestamp);
+      if (Number.isFinite(time)) events.push({ handoff, kind, time });
     }
   }
   return events.sort((left, right) => left.time - right.time);
