@@ -171,13 +171,23 @@ export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflow
 
 const TASK_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-export function taskNumberFromQuery(query) {
+export function parseTaskNumberQuery(query) {
   const text = query.trim();
+  const suffixLabel = text.match(/^(?:任务)?编号末尾(?:\s*[:：]\s*|\s+)/u);
+  if (suffixLabel) {
+    const suffix = text.slice(suffixLabel[0].length);
+    return { kind: 'suffix', value: /^[0-9A-Za-z_-]{1,8}$/.test(suffix) ? suffix.toLowerCase() : null };
+  }
   const label = text.match(/^(?:任务编号\s*[:：]\s*|编号(?:\s*[:：]\s*|\s+))/u);
-  if (!label) return TASK_UUID.test(text) ? text.toLowerCase() : undefined;
+  if (!label) return TASK_UUID.test(text) ? { kind: 'full', value: text.toLowerCase() } : null;
   const id = text.slice(label[0].length);
-  if (!/^[0-9A-Za-z_-]{1,80}$/.test(id)) return null;
-  return TASK_UUID.test(id) ? id.toLowerCase() : id;
+  if (!/^[0-9A-Za-z_-]{1,80}$/.test(id)) return { kind: 'full', value: null };
+  return { kind: 'full', value: TASK_UUID.test(id) ? id.toLowerCase() : id };
+}
+
+export function matchesTaskNumber(lookup, id) {
+  if (!lookup?.value) return false;
+  return lookup.kind === 'suffix' ? id.toLowerCase().endsWith(lookup.value) : id === lookup.value;
 }
 
 function completedTaskSummary(task, summaries) {
@@ -220,9 +230,14 @@ export function recentTodoTasks(handoffs) {
 }
 
 export function filterTodoGroups(handoffs, cards, filter = 'followUp', query = '', activityById = new Map(), groupedTasks, recentTasks, matchesTask) {
-  const taskNumber = taskNumberFromQuery(query);
-  if (taskNumber !== undefined) {
-    const task = taskNumber && handoffs.find((item) => item.id === taskNumber);
+  const lookup = parseTaskNumberQuery(query);
+  if (lookup) {
+    if (!lookup.value) return [];
+    if (lookup.kind === 'suffix') {
+      const items = handoffs.filter(item => matchesTaskNumber(lookup, item.id));
+      return items.length ? [{ id: 'task-number', label: '按编号末尾匹配', items }] : [];
+    }
+    const task = handoffs.find(item => item.id === lookup.value);
     return task ? [{ id: 'task-number', label: '按任务编号匹配', items: [task] }] : [];
   }
   const customGroup = filter === 'recent'

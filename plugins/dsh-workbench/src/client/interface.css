@@ -113,6 +113,7 @@
 .workbench .todo-page.wb-ui-surface .todo-groups { grid-template-columns: minmax(0, 1fr); gap: 24px; }
 .workbench .todo-unreadable-result { display: grid; justify-items: start; gap: 5px; padding: 12px 14px; border: 1px solid #64553a; border-radius: 8px; background: #251f1a; overflow-wrap: anywhere; }
 .workbench .todo-unreadable-result p { margin: 0; }
+.workbench .todo-unreadable-result ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .workbench .todo-unreadable-result button { margin-block-start: 3px; }
 .workbench .todo-page.wb-ui-surface .todo-group { min-width: 0; padding: 0; border: 0; background: transparent; }
 .workbench .todo-page.wb-ui-surface .todo-group > h3 { display: flex; align-items: center; gap: 8px; justify-content: flex-start; margin: 0 0 12px; color: #cbdde9; font-size: 14px; }

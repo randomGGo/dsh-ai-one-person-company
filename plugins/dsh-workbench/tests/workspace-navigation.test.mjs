@@ -456,6 +456,10 @@ describe('workspace navigation data views', () => {
     expect(filterTodoGroups(tasks, [], 'queued', `编号：${id.toUpperCase()}`)[0].items).toEqual([target]);
     expect(filterTodoGroups(tasks, [], 'all', '任务编号：unknown')).toEqual([]);
     expect(filterTodoGroups(tasks, [], 'all', '任务编号：older\nunwanted')).toEqual([]);
+    const sameSuffix = { id: 'second-28011234', goal: '同名任务', execution: { status: 'failed' } };
+    expect(filterTodoGroups([...tasks, sameSuffix], [], 'queued', '编号末尾：28011234')).toEqual([
+      { id: 'task-number', label: '按编号末尾匹配', items: [target, sameSuffix] },
+    ]);
   });
 
   it('collects real manager descendants and blocks tab changes when drafts exist', () => {

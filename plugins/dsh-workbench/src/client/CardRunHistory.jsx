@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { handoffsForCard } from './actions.mjs';
-import { taskGoalPreview, taskNumberFromQuery, taskSearchMatchExcerpt } from './workspace-navigation.mjs';
+import { matchesTaskNumber, parseTaskNumberQuery, taskGoalPreview, taskSearchMatchExcerpt } from './workspace-navigation.mjs';
 import './card-run-history.css';
 
 const BATCH_SIZE = 3;
@@ -52,14 +52,15 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
   // A disappearing state never silently changes the chosen filter to all records.
   const options = status && !states.includes(status) ? [status, ...states] : states;
   const needle = query.trim().toLocaleLowerCase();
-  const taskNumber = taskNumberFromQuery(query);
-  const exactTask = taskNumber !== undefined;
+  const numberLookup = parseTaskNumberQuery(query);
+  const bySuffix = numberLookup?.kind === 'suffix';
   const unreadable = unreadableHandoffs.filter(item => item.cardId === cardId);
-  const unavailableNumber = exactTask && unreadable.find(item => item.handoffId === taskNumber);
   const advancedFilters = [status, date].filter(Boolean).join(' · ');
-  const queryMatches = history.filter(item => exactTask ? item.task.id === taskNumber
+  const queryMatches = history.filter(item => numberLookup ? matchesTaskNumber(numberLookup, item.task.id)
     : !needle || item.goal.toLocaleLowerCase().includes(needle) || item.task.id.toLocaleLowerCase().includes(needle));
-  const matches = exactTask || !advancedFilters ? queryMatches : queryMatches.filter(
+  const unavailableMatches = numberLookup?.value ? unreadable.filter(item => matchesTaskNumber(numberLookup, item.handoffId)
+    && !queryMatches.some(({ task }) => task.id === item.handoffId)) : NO_UNREADABLE_HANDOFFS;
+  const matches = numberLookup || !advancedFilters ? queryMatches : queryMatches.filter(
     item => (!status || item.status === status) && (!date || localDateKey(item.task.createdAt) === date),
   );
   const outsideMatches = needle ? queryMatches.length - matches.length : 0;
@@ -111,10 +112,12 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
         {hasFilters && <button className="text-link" type="button" onClick={clearFilters}>清除筛选</button>}
       </div>
       <div className="card-run-history-controls">
-        <p role="status" className="card-run-history-match">{taskNumber === null ? '任务编号格式无效，请粘贴从任务详情复制的编号。'
-          : unavailableNumber ? '此任务属于本卡，详情暂不可读。'
-          : exactTask ? `按编号查找 · 本卡全部状态和日期 · 匹配 ${matches.length} 条`
+        <p role="status" className="card-run-history-match">{numberLookup && !numberLookup.value
+          ? bySuffix ? '编号末尾格式无效，请核对界面显示的尾号。' : '任务编号格式无效，请粘贴从任务详情复制的编号。'
+          : !bySuffix && unavailableMatches.length > 0 ? '此任务属于本卡，详情暂不可读。'
+          : numberLookup ? `按${bySuffix ? '编号末尾' : '编号'}查找 · 本卡全部状态和日期 · 匹配 ${matches.length} 条`
           : hasFilters ? `符合条件 ${matches.length} 条` : `已读回 ${matches.length} 条`}
+          {bySuffix && unavailableMatches.length > 0 && ` · 另有 ${unavailableMatches.length} 条暂不可读`}
           {outsideMatches > 0 && ` · 筛选外还有 ${outsideMatches} 条`}
           {remaining > 0 && ` · 已显示 ${visible.length} 条`}</p>
         {outsideMatches > 0 && <button className="text-link" type="button" onClick={() => {
@@ -122,8 +125,8 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
           setStatus(''); setDate(''); setLimit(BATCH_SIZE);
         }}>查看全部 {queryMatches.length} 条匹配</button>}
       </div>
-      {unavailableNumber && <p className="note">{taskGoalPreview(unavailableNumber.goal ?? '') || '未记录任务目标'} · 编号 {unavailableNumber.handoffId}</p>}
-      {matches.length === 0 ? taskNumber !== null && outsideMatches === 0 && !unavailableNumber
+      {unavailableMatches.map(item => <p key={item.handoffId} className="note">{taskGoalPreview(item.goal ?? '') || '未记录任务目标'} · 编号 {item.handoffId}</p>)}
+      {matches.length === 0 ? (!numberLookup || numberLookup.value) && outsideMatches === 0 && !unavailableMatches.length
         && (hasFilters || unreadable.length === 0) && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
         {visible.map(({ task, goal, title, time, status: execution }, index) => {
           const goalId = `${historyId}-goal-${index}`;
@@ -133,9 +136,9 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
           const numberId = `${historyId}-number-${index}`;
           const excerptId = `${historyId}-excerpt-${index}`;
           const agent = task.snapshot?.agent?.name;
-          const matchInGoal = needle && !exactTask && !title.toLocaleLowerCase().includes(needle)
+          const matchInGoal = needle && !numberLookup && !title.toLocaleLowerCase().includes(needle)
             ? taskSearchMatchExcerpt(goal, needle) : '';
-          const showNumber = Boolean(taskNumber) || titleCounts.get(title) > 1
+          const showNumber = Boolean(numberLookup?.value) || titleCounts.get(title) > 1
             || Boolean(needle && task.id.toLocaleLowerCase().includes(needle));
           const description = [stateId, agent && agentId, matchInGoal && excerptId].filter(Boolean).join(' ');
           return <li key={task.id} tabIndex={-1}>

@@ -114,6 +114,11 @@ it('keeps card run history separate and filters only the available readback', as
     await history.getByRole('status').filter({ hasText: '按编号查找 · 本卡全部状态和日期 · 匹配 1 条' }).waitFor();
     await history.getByRole('button', { name: /此卡第四条/u }).press('Enter');
     expect(await page.evaluate(() => window.detailsOpened.pop()?.[0])).toBe('extra');
+    await search.fill('编号末尾 XTRA');
+    await history.getByRole('status').filter({ hasText: '按编号末尾查找 · 本卡全部状态和日期 · 匹配 1 条' }).waitFor();
+    await history.getByRole('button', { name: /此卡第四条.*编号 extra$/u }).waitFor();
+    await search.fill('任务编号末尾：RELATED');
+    await history.getByText('当前已读回记录中没有符合条件的交办。').waitFor();
     await search.fill('此卡第四条');
     await history.getByRole('status').filter({ hasText: '筛选外还有 1 条' }).waitFor();
     expect(await history.getByRole('listitem').count()).toBe(0);

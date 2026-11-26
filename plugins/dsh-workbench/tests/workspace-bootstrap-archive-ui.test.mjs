@@ -17,12 +17,17 @@ it('keeps first-use Todo compact and restores search when tasks can be looked up
       const unreadableTask = { handoffId: 'unreadable-task', goal: '合成不可读任务', cardId: 'fixture-card' };
       const repaired = { id: unreadableTask.handoffId, goal: unreadableTask.goal, cardId: unreadableTask.cardId,
         createdAt: '2026-11-25T02:00:00Z', execution: { status: 'completed' } };
+      const collisions = [
+        { ...repaired, id: 'first-ble-task', goal: '同名合成交办' },
+        { ...repaired, id: 'second-ble-task', goal: '同名合成交办', execution: { status: 'pending' } },
+      ];
       function Fixture() {
         const [state, setState] = useState('empty');
         window.setTodoFixture = setState;
-        return <TodoPage handoffs={state === 'readable' ? [task] : state === 'updated' ? [updated] : state === 'repaired' ? [repaired] : []}
-          cards={state === 'unreadable' || state === 'repaired' ? [{ id: 'fixture-card', title: '编号查找合成卡片' }] : []}
-          unreadableHandoffs={state === 'unreadable' ? [unreadableTask] : []}
+        return <TodoPage handoffs={state === 'readable' ? [task] : state === 'updated' ? [updated] : state === 'repaired' ? [repaired] : state === 'collision' ? collisions : []}
+          cards={['unreadable', 'repaired', 'collision'].includes(state) ? [{ id: 'fixture-card', title: '编号查找合成卡片' }] : []}
+          unreadableHandoffs={state === 'unreadable' || state === 'collision' ? [unreadableTask] : []}
+          onViewHandoff={task => { window.selectedTestTask = task.id; }}
           onRefreshWorkspace={async () => {
             if (!window.todoRetrySucceeds) return false;
             setState('repaired');
@@ -71,6 +76,15 @@ it('keeps first-use Todo compact and restores search when tasks can be looked up
     await search.and(page.locator(':focus')).waitFor();
     expect(await search.inputValue()).toBe('编号 unreadable-task');
     expect(await results.getByText('此任务记录暂时无法读取', { exact: true }).count()).toBe(0);
+    await page.evaluate(() => window.setTodoFixture('collision'));
+    await search.fill('任务编号末尾：BLE-TASK');
+    await results.getByRole('heading', { name: /按编号末尾匹配.*2/u }).waitFor();
+    await results.getByRole('button', { name: /打开任务：同名合成交办.*任务编号 first-ble-task$/u }).waitFor();
+    await results.getByRole('button', { name: /打开任务：同名合成交办.*任务编号 second-ble-task$/u }).press('Enter');
+    expect(await page.evaluate(() => window.selectedTestTask)).toBe('second-ble-task');
+    await results.getByText(/编号查找合成卡片 · 编号 unreadable-task/u).waitFor();
+    await search.fill('编号末尾：BLE TASK');
+    await page.getByText('编号末尾格式无效', { exact: true }).waitFor();
     await page.evaluate(() => window.setTodoFixture('empty'));
     await page.getByRole('button', { name: '清除搜索', exact: true }).press('Enter');
     await empty.waitFor();
