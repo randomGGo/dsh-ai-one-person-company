@@ -393,12 +393,10 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           配置包引用 {presetSkillNames.length} 项技能，已选 {presetSkillNames.length - pendingPresetSkills.length} 项。
           {pendingPresetSkills.length > 0 && <small>未选择：{pendingPresetSkills.join('、')}</small>}
         </p>}
-        <div className="button-row">
-          {presetSkillNames.length > 0 && <button className="button" type="button"
-            onClick={() => focusDraftSection('.agent-desktop-organization', '.agent-profile-skills')}>核对技能</button>}
+        {presetSkillNames.length > 0 && <div className="button-row">
           <button className="button" type="button"
-            onClick={() => focusDraftSection('.agent-permission-disclosure', ':scope > summary')}>查看权限设置</button>
-        </div>
+            onClick={() => focusDraftSection('.agent-desktop-organization', '.agent-profile-skills')}>核对技能</button>
+        </div>}
       </section>}
       <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus}
         onGoToModelSettings={hasModelSettings ? () => showEditorHeading(modelSettingsHeading.current) : undefined}
@@ -731,15 +729,40 @@ const EDITABLE_FIELD_LABELS = {
   deliverables: '交付内容', color: '画布颜色', cardIds: '负责的业务卡', archiveGrants: '档案目录权限', instructions: 'Agent 指令',
 };
 
-function archiveGrantDraftIssue(grant, agentName) {
-  if (!grant.path.trim()) return { field: 'path', message: '请填写档案子目录。' };
-  if (agentName.trim()) {
-    try {
-      normalizeAgentProfile({ name: agentName, archiveGrants: [grant] });
-    } catch (error) {
-      if (error.message !== 'invalid-agent-archive-path') throw error;
-      return { field: 'path', message: '请填写有效的相对目录，例如「02-项目档案/项目名」。' };
+const ARCHIVE_GRANT_OPERATIONS = [['read', '读取'], ['create', '新建'], ['update', '修改'], ['delete', '删除']];
+
+function archiveGrantChanges(savedGrants, draftGrants) {
+  const summarize = (grants) => {
+    const byDirectory = new Map();
+    for (const { path, archiveBindingId, operations } of grants) {
+      const key = JSON.stringify([archiveBindingId, path]);
+      if (!byDirectory.has(key)) byDirectory.set(key, { path, archiveBindingId, operations: new Set(), count: 0 });
+      const directory = byDirectory.get(key);
+      operations.forEach(operation => directory.operations.add(operation));
+      directory.count += 1;
     }
+    return byDirectory;
+  };
+  const operationSummary = (directory) => directory
+    ? ARCHIVE_GRANT_OPERATIONS.filter(([key]) => directory.operations.has(key)).map(([, label]) => label).join('、')
+      + (directory.count > 1 ? `（${directory.count} 条声明）` : '')
+    : '无声明';
+  const saved = summarize(savedGrants);
+  const draft = summarize(normalizeAgentProfile({ name: '权限预览', archiveGrants: draftGrants }).archiveGrants);
+  return [...new Set([...saved.keys(), ...draft.keys()])].flatMap(key => {
+    const before = operationSummary(saved.get(key));
+    const after = operationSummary(draft.get(key));
+    return before === after ? [] : [{ key, ...(draft.get(key) ?? saved.get(key)), before, after }];
+  });
+}
+
+function archiveGrantDraftIssue(grant) {
+  if (!grant.path.trim()) return { field: 'path', message: '请填写档案子目录。' };
+  try {
+    normalizeAgentProfile({ name: '权限预览', archiveGrants: [grant] });
+  } catch (error) {
+    if (error.message !== 'invalid-agent-archive-path') throw error;
+    return { field: 'path', message: '请填写有效的相对目录，例如「02-项目档案/项目名」。' };
   }
   return grant.operations?.length ? null : { field: 'operations', message: '请至少选择一项操作，或移除此目录。' };
 }
@@ -779,6 +802,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const savedGrants = savedAgent?.archiveGrants ?? [];
   const hasPreviousBinding = (grant) => Boolean(archiveBindingId && grant.archiveBindingId !== archiveBindingId);
   const previousBindingCount = grants.filter(hasPreviousBinding).length;
+  const permissionId = useId();
   const grantHintId = useId();
   const modelDraftHintId = useId();
   const grantIssues = grants.map((grant) => {
@@ -786,9 +810,11 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       && saved.archiveBindingId === grant.archiveBindingId && JSON.stringify(saved.operations) === JSON.stringify(grant.operations))) {
       return { field: 'remove', message: '档案绑定已更换。请移除此未保存声明，再为当前档案添加目录。' };
     }
-    return archiveGrantDraftIssue(grant, draft.name);
+    return archiveGrantDraftIssue(grant);
   });
   const incompleteGrant = grantIssues.findIndex(Boolean);
+  const permissionDirty = JSON.stringify(grants) !== JSON.stringify(savedGrants);
+  const permissionChanges = permissionDirty && incompleteGrant === -1 ? archiveGrantChanges(savedGrants, grants) : [];
   const matchingReadGrants = grants.filter((grant, index) => !grantIssues[index]
     && grant.archiveBindingId === archiveBindingId && grant.operations?.includes('read')).length;
   const permissionSummary = [
@@ -796,7 +822,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
     archiveReading ? '正在检查档案位置' : !archiveIdentityValid ? '档案位置需核对'
       : grants.length ? `${matchingReadGrants} 条读取声明匹配当前档案` : null,
     previousBindingCount ? `${previousBindingCount} 条旧档案声明` : null,
-    JSON.stringify(grants) !== JSON.stringify(savedGrants) ? '权限草稿未保存' : null,
+    permissionDirty ? '权限草稿未保存' : null,
     incompleteGrant !== -1 ? '有未完成项' : null,
   ].filter(Boolean).join(' · ');
   const project = draft.projectName?.trim();
@@ -931,6 +957,12 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
           onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' });
         }}>保存</button>
       <button ref={cancelControl} className="button" type="button" disabled={workbenchBusy} aria-expanded={confirmDiscard} onClick={requestDiscard}>取消</button>
+      <button className="text-link agent-draft-return" type="button" aria-controls={permissionId} disabled={confirmDiscard}
+        onClick={() => {
+          const section = permissionsDisclosure.current;
+          section.open = true;
+          showEditorHeading(section.querySelector(':scope > summary'));
+        }}>查看权限设置</button>
       {onGoToModelSettings && <button className="text-link agent-draft-return" type="button" disabled={confirmDiscard} onClick={onGoToModelSettings}>转到模型设置</button>}
     </div>
     {modelDraftStatus && <p className="note agent-model-draft-note" id={modelDraftHintId}>{modelDraftStatus === 'saving'
@@ -966,7 +998,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
-    <details ref={permissionsDisclosure} className="agent-profile-advanced agent-permission-disclosure">
+    <details id={permissionId} ref={permissionsDisclosure} className="agent-profile-advanced agent-permission-disclosure">
       <summary>权限设置 <small>· {permissionSummary}</small></summary>
       <fieldset>
         <legend>档案目录权限声明</legend>
@@ -980,6 +1012,13 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
             {draftDirty && <small>请先保存或放弃当前修改，再打开档案设置。</small>}
           </>}
         </div>}
+        {permissionChanges.length > 0 && <section className="notice agent-permission-changes" aria-label="本次目录声明变更">
+          <b>本次目录声明变更</b>
+          <ul>{permissionChanges.map(change => <li key={change.key}>
+            <span>{change.path}{hasPreviousBinding(change) && <small> · 旧档案</small>}</span>
+            <small>已保存 {change.before} → 草稿 {change.after}</small>
+          </li>)}</ul>
+        </section>}
         {!grants.some((grant, index) => !grantIssues[index] && grant.operations?.includes('read')) && <small>暂无完整的读取声明。</small>}
         {grants.map((grant, index) => {
           const issue = grantIssues[index];
@@ -993,7 +1032,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
             <small id={hint}>{issue?.message ?? (previousBinding ? '此声明属于旧档案。可以保留或移除；当前档案请另加目录。'
               : !grant.operations?.includes('read') ? '此目录未声明读取' : !archiveBindingId ? '未绑定档案，声明未生效'
               : !archiveIdentityValid ? '档案目录身份未确认，读取已锁定' : '声明匹配当前档案绑定，读取需核对任务授权')}</small>
-            <div className="agent-profile-operations">{[['read','读取'],['create','新建'],['update','修改'],['delete','删除']].map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy || previousBinding}
+            <div className="agent-profile-operations">{ARCHIVE_GRANT_OPERATIONS.map(([value,label]) => <label className="agent-profile-check" key={value}><input type="checkbox" disabled={busy || previousBinding}
               aria-describedby={value === 'read' && issue?.field === 'operations' ? hint : undefined}
               checked={(grant.operations ?? []).includes(value)} onChange={(event) => updateGrant(index, { ...grant, operations: event.target.checked ? [...new Set([...(grant.operations ?? []), value])] : (grant.operations ?? []).filter((item) => item !== value) })} />{label}</label>)}</div>
             <button data-agent-grant-remove="" className="button" type="button" disabled={busy} aria-describedby={previousBinding ? hint : undefined} aria-label={`移除目录：${grant.path || `第 ${index + 1} 项`}`} onClick={() => {

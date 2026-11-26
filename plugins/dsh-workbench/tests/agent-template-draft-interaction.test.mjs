@@ -139,7 +139,7 @@ describe('Agent template preview to editable draft', () => {
     expect(props.onSave).not.toHaveBeenCalled();
   });
 
-  it('shows the current preset skill selections and takes the draft to skills and permissions', () => {
+  it('shows the current preset skill selections and takes the draft to the skills list', () => {
     const props = fixture();
     const matched = { id: 'local-matched', name: '已有技能' };
     const added = { id: 'local-added', name: '稍后补选技能' };
@@ -158,19 +158,13 @@ describe('Agent template preview to editable draft', () => {
     expect(text(review(view))).toContain('未选择：稍后补选技能');
 
     const skillTarget = { focus: vi.fn(), scrollIntoView: vi.fn() };
-    const permissionTarget = { focus: vi.fn(), scrollIntoView: vi.fn() };
     const skills = { open: false, querySelector: vi.fn(() => skillTarget) };
-    const permissions = { open: false, querySelector: vi.fn(() => permissionTarget) };
     const editor = nodes(view).find(node => node.props?.className === 'agent-management-editor');
-    editor.props.ref.current = { querySelector: selector => selector === '.agent-desktop-organization' ? skills : permissions };
+    editor.props.ref.current = { querySelector: () => skills };
     button(review(view), '核对技能').props.onClick();
-    button(review(view), '查看权限设置').props.onClick();
     expect(skills.open).toBe(true);
     expect(skills.querySelector).toHaveBeenCalledWith('.agent-profile-skills');
     expect(skillTarget.focus).toHaveBeenCalledOnce();
-    expect(permissions.open).toBe(true);
-    expect(permissions.querySelector).toHaveBeenCalledWith(':scope > summary');
-    expect(permissionTarget.focus).toHaveBeenCalledOnce();
 
     props.organizationCatalog = { ...props.organizationCatalog, skills: [matched, added] };
     expect(text(review(render(props)))).toContain('未选择：稍后补选技能');

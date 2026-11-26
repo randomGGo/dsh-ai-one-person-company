@@ -177,7 +177,10 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
   withAgentEditor({ permissionDraft: true, clock: true }, async ({ page, form, name, submit }) => {
     const disclosure = form.locator('.agent-permission-disclosure > summary');
     expect(await disclosure.innerText()).toContain('正在检查档案位置');
-    await disclosure.press('Enter');
+    const permissionShortcut = form.getByRole('button', { name: '查看权限设置', exact: true });
+    expect(await permissionShortcut.getAttribute('aria-controls')).toBe(await disclosure.locator('..').getAttribute('id'));
+    await permissionShortcut.press('Enter');
+    await disclosure.and(page.locator(':focus')).waitFor();
     const permissions = form.getByRole('group', { name: '档案目录权限声明' });
     const addDirectory = permissions.getByRole('button', { name: '添加档案目录' });
     await permissions.getByRole('status').filter({ hasText: '正在检查档案位置' }).waitFor();
@@ -231,6 +234,8 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
 
     await path.fill('02-项目档案/合成项目');
     expect(await disclosure.innerText()).toContain('1 条读取声明匹配当前档案 · 权限草稿未保存');
+    const changes = permissions.getByRole('region', { name: '本次目录声明变更' });
+    await changes.getByText('已保存 无声明 → 草稿 读取', { exact: true }).waitFor();
     await submit.press('Enter');
     await form.waitFor({ state: 'hidden' });
     expect(await page.evaluate(() => window.editWrites.map(edit => edit.archiveGrants))).toEqual([
@@ -241,6 +246,15 @@ it('recovers the Agent archive lookup and validates incomplete permission rows b
     expect(await disclosure.innerText()).not.toContain('权限草稿未保存');
     await disclosure.press('Enter');
     expect(await archiveSettings.isEnabled()).toBe(true);
+    expect(await changes.count()).toBe(0);
+    const writeDeclaration = permissions.getByRole('checkbox', { name: '修改', exact: true });
+    await writeDeclaration.press('Space');
+    await changes.getByText('已保存 读取 → 草稿 读取、修改', { exact: true }).waitFor();
+    await writeDeclaration.press('Space');
+    expect(await changes.count()).toBe(0);
+    await permissions.getByRole('button', { name: '移除目录：02-项目档案/合成项目', exact: true }).press('Enter');
+    await changes.getByText('已保存 读取 → 草稿 无声明', { exact: true }).waitFor();
+    expect(await page.evaluate(() => window.editWrites.length)).toBe(1);
   }), 11_000);
 
 it('keeps an Agent draft until the current configuration confirms a delayed edit', () => withAgentEditor({ clock: true }, async ({ page, form, name, submit }) => {

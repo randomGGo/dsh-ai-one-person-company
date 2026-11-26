@@ -50,6 +50,9 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-preset-draft-review p { margin: 0; overflow-wrap: anywhere; }
 .workbench .agent-preset-draft-review p > small { display: block; margin-block-start: 4px; }
 .workbench .agent-profile-skills:focus-visible { outline: 2px solid var(--wb-focus, #8ce4d8); outline-offset: 2px; }
+.workbench .agent-permission-changes { min-inline-size: 0; overflow-wrap: anywhere; }
+.workbench .agent-permission-changes > ul { display: grid; gap: 6px; margin: 6px 0 0; padding-inline-start: 1.1em; }
+.workbench .agent-permission-changes li > small { display: block; color: var(--agent-desk-muted); }
 .workbench .agent-desktop-organization-fields { display: grid; gap: 12px; padding-block-start: 12px; }
 .workbench .agent-desktop-organization-fields > label { display: grid; gap: 4px; }
 .workbench .agent-management-editor .agent-management-form > .agent-management-duty textarea { min-block-size: 4lh; resize: vertical; }
