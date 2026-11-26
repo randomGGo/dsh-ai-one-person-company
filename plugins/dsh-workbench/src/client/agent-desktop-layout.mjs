@@ -46,6 +46,10 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-preset-import > p:empty { margin: 0; }
 .workbench .agent-preset-read-feedback:has(> p:not(:empty)) { margin-block-start: var(--wb-space-group, 8px); }
 .workbench .agent-preset-read-feedback > p { margin: 0; }
+.workbench .agent-preset-draft-review { display: grid; min-inline-size: 0; gap: 6px; padding-block: 8px; border-block-end: 1px solid #344451; }
+.workbench .agent-preset-draft-review p { margin: 0; overflow-wrap: anywhere; }
+.workbench .agent-preset-draft-review p > small { display: block; margin-block-start: 4px; }
+.workbench .agent-profile-skills:focus-visible { outline: 2px solid var(--wb-focus, #8ce4d8); outline-offset: 2px; }
 .workbench .agent-desktop-organization-fields { display: grid; gap: 12px; padding-block-start: 12px; }
 .workbench .agent-desktop-organization-fields > label { display: grid; gap: 4px; }
 .workbench .agent-management-editor .agent-management-form > .agent-management-duty textarea { min-block-size: 4lh; resize: vertical; }

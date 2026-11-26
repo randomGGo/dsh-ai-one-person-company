@@ -139,6 +139,49 @@ describe('Agent template preview to editable draft', () => {
     expect(props.onSave).not.toHaveBeenCalled();
   });
 
+  it('shows the current preset skill selections and takes the draft to skills and permissions', () => {
+    const props = fixture();
+    const matched = { id: 'local-matched', name: '已有技能' };
+    const added = { id: 'local-added', name: '稍后补选技能' };
+    props.organizationCatalog = { positions: [], skills: [matched] };
+    nodes(render(props)).find(node => node.type === AgentTemplateCatalog).props.onPreview(
+      { ...profile, skills: [matched.name, added.name] }, { kind: 'file', filename: 'synthetic.json' },
+    );
+    props.onStartCreate.mockReturnValue(true);
+    button(preview(render(props)), '填入可编辑的 Agent 草稿').props.onClick();
+    const [created] = props.onStartCreate.mock.calls[0];
+    expect(created.skillIds).toEqual([matched.id]);
+    props.draft = { ...created, id: null };
+    const review = view => nodes(view).find(node => node.props?.['aria-label'] === '配置包草稿核对');
+    const view = render(props);
+    expect(text(review(view))).toContain('配置包引用 2 项技能，已选 1 项。');
+    expect(text(review(view))).toContain('未选择：稍后补选技能');
+
+    const skillTarget = { focus: vi.fn(), scrollIntoView: vi.fn() };
+    const permissionTarget = { focus: vi.fn(), scrollIntoView: vi.fn() };
+    const skills = { open: false, querySelector: vi.fn(() => skillTarget) };
+    const permissions = { open: false, querySelector: vi.fn(() => permissionTarget) };
+    const editor = nodes(view).find(node => node.props?.className === 'agent-management-editor');
+    editor.props.ref.current = { querySelector: selector => selector === '.agent-desktop-organization' ? skills : permissions };
+    button(review(view), '核对技能').props.onClick();
+    button(review(view), '查看权限设置').props.onClick();
+    expect(skills.open).toBe(true);
+    expect(skills.querySelector).toHaveBeenCalledWith('.agent-profile-skills');
+    expect(skillTarget.focus).toHaveBeenCalledOnce();
+    expect(permissions.open).toBe(true);
+    expect(permissions.querySelector).toHaveBeenCalledWith(':scope > summary');
+    expect(permissionTarget.focus).toHaveBeenCalledOnce();
+
+    props.organizationCatalog = { ...props.organizationCatalog, skills: [matched, added] };
+    expect(text(review(render(props)))).toContain('未选择：稍后补选技能');
+    props.draft = { ...props.draft, skillIds: [matched.id, added.id] };
+    expect(text(review(render(props)))).toContain('配置包引用 2 项技能，已选 2 项。');
+    expect(text(review(render(props)))).not.toContain('未选择：');
+    props.organizationCatalog = { ...props.organizationCatalog, skills: [matched, { ...added, catalog: { status: 'disabled' } }] };
+    expect(text(review(render(props)))).toContain('未选择：稍后补选技能');
+    expect(props.onSave).not.toHaveBeenCalled();
+  });
+
   it('dismisses a preview without opening, saving, or cancelling an editor draft', () => {
     const props = fixture();
     button(preview(render(props)), '取消预览').props.onClick();

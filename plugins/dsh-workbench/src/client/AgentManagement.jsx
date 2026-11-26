@@ -153,6 +153,12 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     rosterSearch.current?.focus();
   };
   const rememberCreate = () => { returnControl.current = createControl.current; };
+  const focusDraftSection = (disclosure, target) => {
+    const section = editorRegion.current?.querySelector(disclosure);
+    if (!section) return;
+    section.open = true;
+    showEditorHeading(section.querySelector(target));
+  };
   const cancelPreview = () => {
     setPresetSelection(null);
     const source = previewControl.current;
@@ -209,6 +215,9 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const canEditCatalog = organizationCatalog && typeof onSavePosition === 'function' && typeof onSaveSkill === 'function';
   const catalogSkills = organizationCatalog?.skills ?? [];
   const visibleCatalogSkills = catalogSkills.filter((skill) => matchesSkillCatalog(skill, skillSearch, skillStatus));
+  const presetSkillNames = draft?.id === null ? draftPresetOrigin?.skillNames ?? [] : [];
+  const pendingPresetSkills = presetSkillNames.filter(name => !catalogSkills.some(skill => skill.name === name
+    && skill.catalog?.status !== 'disabled' && draft.skillIds?.includes(skill.id)));
   useEffect(() => {
     if (presetSelection && presetSelection.focusPreview !== false) previewHeading.current?.focus();
   }, [presetSelection]);
@@ -378,10 +387,19 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     {draft && <section ref={editorRegion} className="agent-management-editor" aria-label={draft.id === null ? '新增 Agent' : `编辑 ${draft.name}`}>
       {canvasReturn && <AgentCanvasReturn context={canvasReturn} busy={busy} />}
       <div className="agent-management-editor-heading"><h4 ref={editorHeading} tabIndex={-1}>{draft.id === null ? '新增 Agent' : '编辑 Agent'}</h4>{(modelDraftStatus || agentManagementDraftDirty(draft, agents)) && <span className="agent-management-dirty">未保存</span>}</div>
-      {draft.id === null && draftPresetOrigin && <PresetOrigin origin={draftPresetOrigin} />}
-      {draft.id === null && draftPresetOrigin?.pendingSkills?.length > 0 && <small>
-        导入时待核对的技能 · {draftPresetOrigin.pendingSkills.join('、')}。可在技能设置中手动补齐。
-      </small>}
+      {draft.id === null && draftPresetOrigin && <section className="agent-preset-draft-review" aria-label="配置包草稿核对">
+        <PresetOrigin origin={draftPresetOrigin} />
+        {presetSkillNames.length > 0 && <p role="status">
+          配置包引用 {presetSkillNames.length} 项技能，已选 {presetSkillNames.length - pendingPresetSkills.length} 项。
+          {pendingPresetSkills.length > 0 && <small>未选择：{pendingPresetSkills.join('、')}</small>}
+        </p>}
+        <div className="button-row">
+          {presetSkillNames.length > 0 && <button className="button" type="button"
+            onClick={() => focusDraftSection('.agent-desktop-organization', '.agent-profile-skills')}>核对技能</button>}
+          <button className="button" type="button"
+            onClick={() => focusDraftSection('.agent-permission-disclosure', ':scope > summary')}>查看权限设置</button>
+        </div>
+      </section>}
       <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus}
         onGoToModelSettings={hasModelSettings ? () => showEditorHeading(modelSettingsHeading.current) : undefined}
         busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
@@ -424,7 +442,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         const opened = onStartCreate({...imported.draft,projectName:proposal.projectName});
         if (opened) setDraftPresetOrigin({ kind: proposal.selected?.source?.kind,
           templateId: proposal.selected?.templateId, version: proposal.selected?.version,
-          digest: proposal.selected?.digest, pendingSkills: imported.unresolvedSkills });
+          digest: proposal.selected?.digest, skillNames: imported.profile.skills });
         return opened;
       }} />
       <AgentTemplateCatalog api={agentTemplateApi} profile={presetPreview} busy={busy || importingSkill} onBusyChange={setTemplateBusy} onPreview={(profile, origin) => {
@@ -465,7 +483,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy || !presetDraftPreview} onClick={() => {
           rememberCreate();
           if (onStartCreate(presetDraftPreview.draft)) {
-            setDraftPresetOrigin({ ...presetSelection.origin, pendingSkills: presetDraftPreview.unresolvedSkills });
+            setDraftPresetOrigin({ ...presetSelection.origin, skillNames: presetDraftPreview.profile.skills });
             setPresetSelection(null); setPresetImport(null); setCreationOpen(false); setAssistantOpen(false);
           }
         }}>填入可编辑的 Agent 草稿</button>
@@ -993,7 +1011,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       <option value="">未配置岗位</option>{(organizationCatalog?.positions ?? []).map((position) => <option key={position.id} value={position.id}>{position.name}</option>)}
       {draft.positionId && !organizationCatalog?.positions?.some((item) => item.id === draft.positionId) && <option value={draft.positionId}>当前岗位不可用</option>}
     </select><small>岗位说明用于介绍工作，不改变权限。</small></label>
-    <fieldset className="agent-profile-skills"><legend>技能（可多选）</legend>
+    <fieldset className="agent-profile-skills" tabIndex={-1}><legend>技能（可多选）</legend>
       {(organizationCatalog?.skills ?? []).map((skill) => {
         const checked = selectedSkills.includes(skill.id);
         const saved = savedSkills.includes(skill.id);
