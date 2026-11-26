@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
+import { MAX_CEO_PATROL_GRANT_DAYS } from '../shared/contracts.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 
 const SCHEMA = `
@@ -245,7 +246,8 @@ export function createCeoControlledPatrolService({ store, isOwnerAction, verifyS
     const dataScope = normalizeDataScope(input.dataScope);
     const dataScopeJson = scopeJson(dataScope);
     if (agentId !== DEFAULT_CEO_AGENT_ID
-      || !Number.isSafeInteger(input.expiresAt) || input.expiresAt <= now() || input.expiresAt > now() + 30 * 86400000
+      || !Number.isSafeInteger(input.expiresAt) || input.expiresAt <= now()
+      || input.expiresAt > now() + MAX_CEO_PATROL_GRANT_DAYS * 86_400_000
       || !Number.isSafeInteger(input.maxPatrols) || input.maxPatrols < 1 || input.maxPatrols > 1000
       || !Number.isSafeInteger(input.maxDispatches) || input.maxDispatches < 0 || input.maxDispatches > 1000
       || !Number.isSafeInteger(input.maxModelRequests) || input.maxModelRequests < 1 || input.maxModelRequests > 1000) {

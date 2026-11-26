@@ -1,5 +1,6 @@
 export const PANEL_ID = 'dsh-workbench';
 export const HANDOFF_STATUS = 'pending_execution_adapter';
+export const MAX_CEO_PATROL_GRANT_DAYS = 30;
 
 export function normalizeCardLink(cardId, relatedCardId) {
   const left = Array.from(cardId, (value) => value.codePointAt(0));

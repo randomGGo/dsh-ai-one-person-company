@@ -148,6 +148,8 @@ describe('CEO controlled patrol core', () => {
     await expect(test.previewAndIssue()).rejects.toThrow('ceo-controlled-owner-required');
     test.setActor({ authorized: true, actorId: 'synthetic-owner-principal' });
     const config = baseConfig();
+    await expect(test.service.previewOwnerGrant({ ...config, expiresAt: Date.now() + 31 * 86_400_000 }))
+      .rejects.toThrow('ceo-controlled-grant-invalid');
     const preview = await test.service.previewOwnerGrant(config);
     test.setRoute({ provider: 'synthetic-provider', model: 'changed-model',
       modelSelection: config.modelSelection, dataScopeDigest: 'a'.repeat(64) });

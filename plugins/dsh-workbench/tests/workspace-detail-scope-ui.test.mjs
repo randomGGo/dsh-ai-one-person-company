@@ -144,7 +144,10 @@ it('reads the controlled patrol only while open and recovers without treating an
         ceoControlledPatrolCapability: true, todoOverviewCapability: true, taskDetailScopeCapability: true };
       const adapter = {
         sharedBridge: true,
-        getWorkspaceOverview: async () => overview,
+        getWorkspaceOverview: async () => window.movePatrolCards ? { ...overview,
+          cards: overview.cards.map(item => item === card || item === planCard
+            ? { ...item, projectName: item.projectName + '（已调整）' } : item),
+        } : overview,
         getWorkspaceDetail: async cardId => ({ ...overview, detailCardId: cardId, handoffs: cardId === task.cardId ? [task] : [] }),
         getHandoff: async id => id === task.id ? task : null,
         listCardLinks: async () => ({ links: [] }),
@@ -166,12 +169,14 @@ it('reads the controlled patrol only while open and recovers without treating an
       for (const name of ['previewCeoControlledPatrolGrant', 'issueCeoControlledPatrolGrant', 'revokeCeoControlledPatrolGrant',
         'createCeoControlledSchedule', 'disableCeoSchedule', 'configureCeoLifecyclePatrol'])
         adapter[name] = async () => { window.patrolWrites += 1; throw new Error('Unexpected write'); };
-      const previewResult = (digest) => ({ previewDigest: digest, modelRoute: { provider: 'fixture', model: 'fixture' } });
-      adapter.previewCeoControlledPatrolGrant = async () => {
+      const previewResult = (digest, input) => ({ previewDigest: digest, cardId: input.cardId,
+        projectName: window.previewOtherProject ? '合成另一项目' : card.projectName,
+        modelRoute: { provider: 'fixture', model: 'fixture' } });
+      adapter.previewCeoControlledPatrolGrant = async (input) => {
         if (!window.allowPatrolGrantFixture) throw new Error('Unexpected preview');
         window.patrolPreviews = (window.patrolPreviews ?? 0) + 1;
-        if (window.patrolPreviews === 1) return new Promise(resolve => { window.finishLatePatrolPreview = () => resolve(previewResult('old')); });
-        return previewResult('current');
+        if (window.patrolPreviews === 1) return new Promise(resolve => { window.finishLatePatrolPreview = () => resolve(previewResult('old', input)); });
+        return previewResult('current', input);
       };
       adapter.issueCeoControlledPatrolGrant = async (input) => {
         if (!window.allowPatrolGrantFixture) throw new Error('Unexpected issue');
@@ -228,7 +233,15 @@ it('reads the controlled patrol only while open and recovers without treating an
     const card = panel.getByRole('combobox', { name: '项目任务卡', exact: true });
     await card.selectOption('synthetic-card');
     await grantHint.filter({ hasText: '请选择将来的授权到期时间' }).waitFor();
-    await grantForm.getByLabel('授权到期时间', { exact: true }).fill('2099-12-01T12:00');
+    const expiry = grantForm.getByLabel('授权到期时间', { exact: true });
+    await expiry.fill('2099-12-01T12:00');
+    await grantHint.filter({ hasText: '授权到期时间不能超过 30 天' }).waitFor();
+    expect(await previewGrant.isDisabled()).toBe(true);
+    const validExpiry = await page.evaluate(() => {
+      const deadline = new Date(Date.now() + 86_400_000);
+      return new Date(deadline.getTime() - deadline.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    });
+    await expiry.fill(validExpiry);
     const patrolLimit = panel.getByRole('spinbutton', { name: '最多巡查次数', exact: true });
     await patrolLimit.fill('3');
     await grantHint.filter({ hasText: '最多派发次数请输入 0–1000 的整数' }).waitFor();
@@ -325,7 +338,7 @@ it('reads the controlled patrol only while open and recovers without treating an
     await page.evaluate(() => { window.showPatrolHistory = true; });
     await refresh.press('Enter');
     await recordProject.selectOption('仅有历史记录的项目');
-    const linkedTask = records.getByRole('button', { name: '查看关联任务：合成巡查任务：核对归档回执', exact: true });
+    const linkedTask = records.getByRole('button', { name: /^查看关联任务：合成巡查任务：核对归档回执 · 任务编号末尾 /u });
     await linkedTask.press('Enter');
     await page.getByRole('heading', { name: '合成巡查任务：核对归档回执', exact: true }).waitFor();
     await page.getByRole('button', { name: '返回巡查记录', exact: true }).press('Enter');
@@ -356,6 +369,29 @@ it('reads the controlled patrol only while open and recovers without treating an
     await refresh.press('Enter');
     await expect.poll(() => previewGrant.isEnabled()).toBe(true);
     expect(await receipt.isVisible()).toBe(true);
+    await page.evaluate(() => { window.previewOtherProject = true; });
+    await previewGrant.press('Enter');
+    await grantForm.getByRole('alert').filter({ hasText: '宿主返回的项目或任务卡与当前选择不一致' }).waitFor();
+    expect(await grantForm.getByRole('button', { name: '签发授权（不启动计划）' }).count()).toBe(0);
+    await page.evaluate(() => { window.previewOtherProject = false; });
+    await previewGrant.press('Enter');
+    await grantForm.getByText('本次冻结预览', { exact: true }).waitFor();
+    await page.evaluate(() => { window.movePatrolCards = true; });
+    await page.getByRole('button', { name: '刷新工作台', exact: true }).click();
+    await grantHint.filter({ hasText: '原选授权项目已不可用' }).waitFor();
+    await schedule.getByRole('status').filter({ hasText: '原选计划项目已不可用' }).waitFor();
+    expect(await grantForm.getByText('本次冻结预览', { exact: true }).count()).toBe(0);
+    expect(await grantForm.getByRole('button', { name: '签发授权（不启动计划）' }).count()).toBe(0);
+    expect(await project.inputValue()).toBe('');
+    expect(await scheduleProject.inputValue()).toBe('');
+    expect(await createSchedule.isDisabled()).toBe(true);
+    expect(await expiry.inputValue()).toBe(validExpiry);
+    expect(await patrolLimit.inputValue()).toBe('3');
+    await project.selectOption('合成项目（已调整）');
+    await card.selectOption('synthetic-card');
+    expect(await previewGrant.isEnabled()).toBe(true);
+    expect(await grantForm.getByRole('button', { name: '签发授权（不启动计划）' }).count()).toBe(0);
+    expect(await page.evaluate(() => window.patrolIssueInputs.length)).toBe(1);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();
