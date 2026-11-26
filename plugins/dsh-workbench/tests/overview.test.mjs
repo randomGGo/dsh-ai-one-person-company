@@ -75,6 +75,23 @@ describe('Agent card overview', () => {
     expect(overviewMetric({ metrics })).toBe(metrics[1]);
     expect(overviewMetric({ metrics: [metrics[0]] })).toBe(metrics[0]);
   });
+
+  it('keeps actionable card summaries ahead of newer history when workflow status is supplied', () => {
+    const task = (id, cardId, date, status) => ({ id, cardId, createdAt: `2026-11-${date}T12:00:00Z`, execution: { status } });
+    const rows = [
+      task('new', 'first', '19', 'pending'),
+      task('interrupted', 'first', '18', 'interrupted'),
+      task('acceptance', 'first', '17', 'completed'),
+      task('active', 'second', '17', 'running'),
+      task('acceptance-2', 'second', '18', 'completed'),
+      task('recent', 'third', '19', 'completed'),
+      task('follow-up', 'third', '17', 'pending'),
+    ];
+    const status = item => item.id.startsWith('acceptance') ? 'awaiting_acceptance'
+      : item.id === 'follow-up' ? 'workflow_followup' : item.execution.status;
+    expect([...indexOverviewHandoffsByCard(rows, status).values()].map(item => item.id)).toEqual(['acceptance', 'active', 'follow-up']);
+    expect([...indexOverviewHandoffsByCard(rows).values()].map(item => item.id)).toEqual(['interrupted', 'active', 'recent']);
+  });
 });
 
 describe('Project overview aggregation', () => {

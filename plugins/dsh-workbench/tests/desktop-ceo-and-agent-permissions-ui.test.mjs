@@ -18,6 +18,7 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
       const fixture = createFixtureAdapter();
       fixture.getWorkspace().then(data => {
         const base = data.handoffs[0];
+        const workflowCard = { ...data.cards.find(card => card.id === base.cardId), id: 'synthetic-workflow-card', title: '合成待复核业务卡' };
         const yesterday = new Date();
         yesterday.setDate(yesterday.getDate() - 1);
         const workflowUpdated = new Date(yesterday);
@@ -33,7 +34,8 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
           createdAt.setHours(12, i, 0, 0);
           const goal = '合成日报事件 ' + (i + 1);
           return { ...base, id: 'daily-event-' + i, requestId: 'daily-request-' + i, goal,
-            createdAt: createdAt.toISOString(), snapshot: { ...base.snapshot, goal },
+            cardId: i === 8 ? workflowCard.id : base.cardId, createdAt: createdAt.toISOString(),
+            snapshot: { ...base.snapshot, goal, card: i === 8 ? { ...base.snapshot.card, id: workflowCard.id, title: workflowCard.title } : base.snapshot.card },
             execution: i === 8 ? { status: 'completed', result: { version: 1, summary: '合成协调结果' } }
               : { status: i === 0 ? 'failed' : 'pending' } };
         });
@@ -44,7 +46,7 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
           snapshot: { ...base.snapshot, goal: oldGoal, card: { ...base.snapshot.card, title: '跨日期合成卡片' } },
           execution: { status: 'completed' } });
         createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
-          getWorkspace: async () => ({ ...data, handoffs, goalWorkflowCapability: true,
+          getWorkspace: async () => ({ ...data, cards: [...data.cards, workflowCard], handoffs, goalWorkflowCapability: true,
             activeWorkflowSteps: [activeStep], pendingDeliveryAcceptances: [pendingAcceptance] }),
           getHandoff: async id => handoffs.find(task => task.id === id),
           getGoalWorkflow: async id => {
@@ -153,6 +155,22 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     await page.getByText('确认接受本轮交付', { exact: true }).and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: '返回 CEO 日报', exact: true }).press('Enter');
     await acceptanceButton.and(page.locator(':focus')).waitFor();
+
+    const view = page.getByRole('group', { name: '总览视图', exact: true });
+    await view.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    const cards = page.locator('.overview-card-list');
+    const cardAcceptance = cards.getByRole('button', { name: /^查看待终验：合成日报事件 10/u });
+    await cardAcceptance.press('Enter');
+    await page.getByText('确认接受本轮交付', { exact: true }).and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回业务卡', exact: true }).press('Enter');
+    await cardAcceptance.and(page.locator(':focus')).waitFor();
+
+    await view.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+    const projectWorkflow = page.locator('.overview-project-list').getByRole('button', { name: /^查看工作流：合成日报事件 9/u });
+    await projectWorkflow.press('Enter');
+    await page.getByRole('heading', { name: /第九条的交付步骤/u }).and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回业务卡', exact: true }).press('Enter');
+    await projectWorkflow.and(page.locator(':focus')).waitFor();
   } finally { await browser.close(); }
 }, 12_000);
 

@@ -2370,7 +2370,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const fromCeoTaskSource = options?.overviewTaskSource === 'report' || options?.overviewTaskSource === 'patrol';
     options = { returnOrigin: captureDetailOrigin(options?.trigger), overviewTaskView: fromOverviewRow ? overviewView : undefined, ...options };
     const open = (handoff, cards) => {
-      const opened = viewHandoff(handoff, options, cards);
+      let navigation = options;
+      if (options.overviewTaskSource === 'card') {
+        const status = statusForCardTask(handoff);
+        if (status === 'awaiting_acceptance') {
+          const deliveries = (workspace.pendingDeliveryAcceptances ?? []).filter(item => item.handoffId === handoff.id);
+          const delivery = deliveries.length === 1 ? deliveries[0] : null;
+          navigation = { ...options, openTaskSection: 'workflow',
+            deliveryAcceptance: delivery ? { stepId: delivery.stepId, attempt: delivery.attempt } : null };
+        } else if (status === 'workflow_followup') {
+          navigation = { ...options, openTaskSection: 'workflow', workflowStepId: activeWorkflowByTask.get(handoff.id)?.stepId };
+        }
+      }
+      const opened = viewHandoff(handoff, navigation, cards);
       if (opened && options.cardHistoryView) {
         setCardHistoryOrigin({ tab: activeTab, cardId: summary.cardId, view: { ...options.cardHistoryView, taskId: summary.id } });
       } else if (opened && (options.overviewTaskSource === 'card' || options.returnOrigin?.element.closest('.todo-page'))) {

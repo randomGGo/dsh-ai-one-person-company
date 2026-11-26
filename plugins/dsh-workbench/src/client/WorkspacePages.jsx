@@ -91,7 +91,7 @@ function WorkspaceSearch({ label, placeholder, query, onQueryChange, inputRef, r
 }
 
 export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy, onSelectCard, onViewHandoff, executionStatus, statusForTask, query, onQueryChange, scope = '', onScopeChange, ownerId, onClearOwner, onBackToGraph, readFeedback }) {
-  const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
+  const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs, statusForTask), [handoffs, statusForTask]);
   const heading = useRef(null);
   const searchInput = useRef(null);
   const owner = ownerId ? agents.find((agent) => agent.id === ownerId) : null;
@@ -224,7 +224,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
     if (document.activeElement === saveControl.current || document.activeElement === document.body) recoveryControl.current?.focus();
   }, [busy, recoveryAvailable]);
   const today = useLocalToday();
-  const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs), [handoffs]);
+  const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs, statusForTask), [handoffs, statusForTask]);
   const cardContexts = useMemo(() => cardSelectionContexts(cards), [cards]);
   const projects = useMemo(() => groupCardsByProject(cards, agents, handoffs, statusForTask), [cards, agents, handoffs, statusForTask]);
   const activityEvidence = useMemo(() => ({ activeWorkflowByTask, completedDeliveryByTask, deliveriesByTask: groupPendingDeliveries(pendingDeliveryAcceptances) }),
@@ -2589,10 +2589,12 @@ function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSel
   const execution = handoff?.execution;
   const failure = summarizeTaskFailure(execution);
   const goal = typeof handoff?.goal === 'string' ? taskGoalPreview(handoff.goal.trim()) : '';
-  const taskLabel = ['starting', 'running'].includes(execution?.status) ? '当前交办'
-    : execution?.status === 'interrupted' ? '待核对交办' : '最近交办';
-  const hasTaskTime = Boolean(handoff?.createdAt && localDateKey(handoff.createdAt));
   const status = (handoff && statusForTask(handoff)) ?? 'idle';
+  const actionLabel = status === 'awaiting_acceptance' ? '查看待终验' : status === 'workflow_followup' ? '查看工作流' : '查看交办';
+  const taskLabel = ['starting', 'running'].includes(execution?.status) ? '当前交办'
+    : execution?.status === 'interrupted' ? '待核对交办'
+      : actionLabel === '查看交办' ? '最近交办' : null;
+  const hasTaskTime = Boolean(handoff?.createdAt && localDateKey(handoff.createdAt));
   const context = [
     `${contextId}-owner`,
     metric?.value != null && `${contextId}-metric`,
@@ -2610,14 +2612,14 @@ function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSel
       <div className="workspace-card-task-info">
         <span className="workspace-card-task-goal" title={goal || undefined}>{goal || '未记录任务目标'}</span>
         <div className="workspace-card-task-meta" id={`${contextId}-task-meta`}>
-          <span className={`workspace-card-status is-${status}`}><i aria-hidden="true" />{taskLabel} · {executionStatus(execution?.status, handoff)}</span>
+          <span className={`workspace-card-status is-${status}`}><i aria-hidden="true" />{taskLabel && `${taskLabel} · `}{executionStatus(execution?.status, handoff)}</span>
           {hasTaskTime && <time dateTime={handoff.createdAt}>创建于 {formatLocalDateTime(handoff.createdAt)}</time>}
         </div>
       </div>
       {onViewHandoff && <button className="button workspace-card-task-action" type="button" disabled={busy}
-        aria-label={`查看交办：${goal || '未记录任务目标'} · ${[card.title, location].filter(Boolean).join(' · ')}`}
+        aria-label={`${actionLabel}：${goal || '未记录任务目标'} · ${[card.title, location].filter(Boolean).join(' · ')}`}
         aria-describedby={`${contextId}-task-meta`}
-        onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'card' })}>查看交办</button>}
+        onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'card' })}>{actionLabel}</button>}
       {result?.summary && <span className="workspace-card-result" title={result.summary}>成果 · {result.summary}{execution?.result?.summaryTruncated && '…'}</span>}
       {failure?.step && <span className="workspace-card-result is-warning" title={failure.nextAction}>{failure.step}</span>}
     </div>}

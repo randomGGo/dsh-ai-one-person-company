@@ -92,7 +92,7 @@ export function groupCardsByAgent(cards, agents, handoffs) {
   return [...groups, ...(unassigned.cards.length ? [unassigned] : [])];
 }
 
-export function indexOverviewHandoffsByCard(handoffs) {
+export function indexOverviewHandoffsByCard(handoffs, statusForTask) {
   const byCard = new Map();
   for (const handoff of handoffs) {
     if (!handoff.cardId) continue;
@@ -104,7 +104,9 @@ export function indexOverviewHandoffsByCard(handoffs) {
   for (const [cardId, rows] of byCard) {
     const related = handoffsForCard(rows, cardId);
     representative.set(cardId, related.find((item) => activeStatuses.has(item.execution?.status))
+      ?? (statusForTask && related.find((item) => statusForTask(item) === 'awaiting_acceptance'))
       ?? related.find((item) => interruptedStatuses.has(item.execution?.status))
+      ?? (statusForTask && related.find((item) => statusForTask(item) === 'workflow_followup'))
       ?? related[0]);
   }
   return representative;
