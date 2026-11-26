@@ -35,6 +35,12 @@ const source = [
   "adapter.getArchiveLocation = async () => window.testPermissionDraft",
   "  ? new Promise(resolve => window.permissionLocationReads.push(resolve)) : null;",
   "adapter.getWorkspace = async () => {",
+  "  if (window.testPresetExport) {",
+  "    const result = await read();",
+  "    const agent = result.agents.find(item => item.id === 'fixture-agent-2');",
+  "    Object.assign(agent, { skillIds: ['local-test-skill'], archiveGrants: structuredClone(grants) });",
+  "    return { ...result, organizationCatalog: { positions: [], skills: [{ id: 'local-test-skill', name: '合成技能' }] } };",
+  "  }",
   "  if (window.testModelDraft) return { ...await read(), dshAgentModelsCapability: true, localTextExecutionCapability: true };",
   "  if (window.agentRead === 'offline') throw new Error('fixture read unavailable');",
   "  if (window.testPermissionDraft) {",
@@ -96,6 +102,7 @@ async function withAgentEditor(options, test) {
     if (options.conflict) await page.evaluate(() => { window.testConflict = true; });
     if (options.permissionDraft) await page.evaluate(() => { window.testPermissionDraft = true; });
     if (options.modelDraft) await page.evaluate(() => { window.testModelDraft = true; });
+    if (options.presetExport) await page.evaluate(() => { window.testPresetExport = true; });
     await page.addScriptTag({ content: bundle });
     if (options.inline) { await test({ page }); return; }
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).press('Enter');
@@ -107,6 +114,55 @@ async function withAgentEditor(options, test) {
     await test({ page, form, name, submit });
   } finally { await browser.close(); }
 }
+
+it('previews the exact Agent package, cancels without downloading, and rejects an outdated preview', () =>
+  withAgentEditor({ presetExport: true }, async ({ page, form, name }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    const downloads = [];
+    page.on('download', download => downloads.push(download));
+    await form.getByText(/^业务卡与指令/).click();
+    const instructions = form.getByRole('textbox', { name: /^指令 \/ 说明 Markdown/ });
+    await instructions.fill('仅填入合成测试指令。\n保留原始换行。');
+    await form.getByRole('textbox', { name: '交付内容' }).fill('合成核对清单');
+
+    const openPreview = form.getByRole('button', { name: '预览导出 Agent 配置包' });
+    const preview = form.getByRole('region', { name: 'Agent 配置包导出预览' });
+    await openPreview.press('Enter');
+    const heading = preview.getByRole('heading', { name: '确认导出内容' });
+    await expect.poll(() => heading.evaluate(el => el === document.activeElement)).toBe(true);
+    await preview.getByText('合成技能', { exact: true }).waitFor();
+    await heading.press('Escape');
+    await preview.waitFor({ state: 'hidden' });
+    await expect.poll(() => openPreview.evaluate(el => el === document.activeElement)).toBe(true);
+
+    await openPreview.press('Enter');
+    await name.fill('合成配置接手人');
+    const confirm = preview.getByRole('button', { name: '确认下载配置包' });
+    await confirm.click();
+    await form.getByRole('alert').getByText('拟导出的配置已变化，请重新预览后再下载。').waitFor();
+    expect(downloads).toHaveLength(0);
+
+    await openPreview.press('Enter');
+    await preview.getByText('合成配置接手人', { exact: true }).waitFor();
+    await preview.getByText('查看拟导出的完整指令', { exact: true }).click();
+    const shownInstructions = await preview.locator('pre').textContent();
+    const downloaded = page.waitForEvent('download', { timeout: 3500 });
+    await confirm.press('Enter');
+    const file = await downloaded;
+    expect(file.suggestedFilename()).toBe('agent-preset.json');
+    const chunks = [];
+    for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+    expect(JSON.parse(Buffer.concat(chunks).toString('utf8'))).toEqual({
+      schemaVersion: 1, type: 'agent-preset', profile: {
+        name: '合成配置接手人', description: '核对资料完整性', instructions: shownInstructions,
+        deliverables: '合成核对清单', skills: ['合成技能'],
+      },
+    });
+    expect(shownInstructions).toBe('仅填入合成测试指令。\n保留原始换行。');
+    expect(downloads).toHaveLength(1);
+    expect(await page.evaluate(() => window.editWrites)).toEqual([]);
+    await preview.waitFor({ state: 'hidden' });
+  }), 20_000);
 
 it('rejects a stale card Agent edit and merges only the draft fields the user changed', () =>
   withAgentEditor({ conflict: true, inline: true }, async ({ page }) => {

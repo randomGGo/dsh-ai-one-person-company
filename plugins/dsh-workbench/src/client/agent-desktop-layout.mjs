@@ -240,6 +240,17 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   overflow-wrap: anywhere;
   scroll-margin-block-start: var(--wb-space-component, 12px);
 }
+.workbench .agent-preset-export-preview {
+  margin-block-start: var(--wb-space-group, 8px);
+  padding: var(--wb-space-component, 12px);
+  border: 1px solid var(--agent-desk-line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.workbench .agent-preset-export-preview dd {
+  margin: 0 0 var(--wb-space-group, 8px);
+  white-space: pre-wrap;
+}
 .workbench .agent-desktop-create > :is(.agent-desktop-create-actions, .agent-desktop-create-assistant) { grid-column: 1 / -1; min-inline-size: 0; }
 .workbench .agent-desktop-create .agent-creation-assistant {
   min-inline-size: 0; padding-block-start: var(--wb-space-component, 12px); border-block-start: 1px solid var(--agent-desk-line);

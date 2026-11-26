@@ -790,6 +790,10 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const cardSearch = useRef(null);
   const [cardQuery, setCardQuery] = useState('');
   const [downloadError, setDownloadError] = useState('');
+  const [presetExport, setPresetExport] = useState(null);
+  const presetExportControl = useRef(null);
+  const presetExportHeading = useRef(null);
+  const presetExportId = useId();
   const [retirementPreview, setRetirementPreview] = useState(null);
   const [retirementSuccessorId, setRetirementSuccessorId] = useState('');
   const managers = eligibleAgentManagers(draft.id, agents);
@@ -905,16 +909,37 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       setDownloadError('暂时无法导出技能文件。请重试。');
     }
   };
-  const downloadPreset = () => {
+  useEffect(() => {
+    if (presetExport) showEditorHeading(presetExportHeading.current);
+  }, [presetExport]);
+  const closePresetExport = () => {
+    setPresetExport(null);
+    presetExportControl.current?.focus();
+  };
+  const previewPresetExport = () => {
     setDownloadError('');
     try {
       const text = presetFileFromAgentDraft(draft, organizationCatalog?.skills);
-      const url = URL.createObjectURL(new Blob([text], { type: 'application/json;charset=utf-8' }));
+      setPresetExport({ agentId: draft.id, text, profile: JSON.parse(text).profile });
+    } catch (error) { setDownloadError(error.message || '暂时无法预览配置包。'); }
+  };
+  const downloadPreset = () => {
+    setDownloadError('');
+    let currentText;
+    try { currentText = presetFileFromAgentDraft(draft, organizationCatalog?.skills); } catch { /* The current draft no longer matches a valid preview. */ }
+    if (presetExport.agentId !== draft.id || currentText !== presetExport.text) {
+      closePresetExport();
+      setDownloadError('拟导出的配置已变化，请重新预览后再下载。');
+      return;
+    }
+    try {
+      const url = URL.createObjectURL(new Blob([presetExport.text], { type: 'application/json;charset=utf-8' }));
       const link = document.createElement('a');
       link.href = url;
       link.download = 'agent-preset.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      closePresetExport();
     } catch (error) { setDownloadError(error.message || '暂时无法导出配置包。'); }
   };
   const previewRetirement = async () => {
@@ -1120,8 +1145,32 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       </fieldset>
       <label>指令 / 说明 Markdown<textarea disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadSkill}>导出 SKILL.md</button>}
-      {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadPreset}>导出 Agent 配置包</button>}
-      {previewHierarchy && <small className="agent-preset-export-hint">配置包包含名称、职责说明、工作指令、交付要求和已选技能名称；不包含项目、上级、模型供应方设置、工作区、权限、身份或历史记录。</small>}
+      {previewHierarchy && <button ref={presetExportControl} className="button" type="button"
+        aria-expanded={Boolean(presetExport)} aria-controls={presetExport ? presetExportId : undefined}
+        disabled={busy || !draft.name.trim()} onClick={presetExport ? closePresetExport : previewPresetExport}>预览导出 Agent 配置包</button>}
+      {previewHierarchy && presetExport && <section className="agent-preset-export-preview" id={presetExportId} aria-label="Agent 配置包导出预览" onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closePresetExport();
+      }}>
+        <h4 ref={presetExportHeading} tabIndex={-1}>确认导出内容</h4>
+        <p>本地 JSON 文件 · 配置包格式 v1 · 来自当前编辑内容，含未保存的修改。</p>
+        <dl>
+          <dt>名称</dt><dd>{presetExport.profile.name}</dd>
+          <dt>职责说明</dt><dd>{presetExport.profile.description || '未填写'}</dd>
+          <dt>交付要求</dt><dd>{presetExport.profile.deliverables || '未填写'}</dd>
+          <dt>工作指令</dt><dd>{presetExport.profile.instructions
+            ? <details><summary>查看拟导出的完整指令</summary><pre className="agent-skill-public-preview">{presetExport.profile.instructions}</pre></details>
+            : '未填写'}</dd>
+          <dt>技能名称</dt><dd>{presetExport.profile.skills.join('、') || '无'}</dd>
+        </dl>
+        <p>留在本机的设置包括项目、上级、岗位、业务卡、模型设置、工作区、授权、身份和历史记录。技能仅携带名称。</p>
+        <div className="button-row">
+          <button className="button button-primary" type="button" disabled={busy} onClick={downloadPreset}>确认下载配置包</button>
+          <button className="button" type="button" onClick={closePresetExport}>取消导出</button>
+        </div>
+      </section>}
       {downloadError && <p className="notice notice-error" role="alert">{downloadError}</p>}
     </details>
     {draft.id && typeof onListAgentProfileVersions === 'function' && typeof onGetAgentProfileVersion === 'function' && <AgentProfileHistory
