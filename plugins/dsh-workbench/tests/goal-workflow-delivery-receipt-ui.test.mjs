@@ -1787,7 +1787,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
         expect(geometry.gap).toBeLessThanOrEqual(12);
         expect(geometry.bottomDifference).toBeLessThanOrEqual(10);
         await current.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-        await row.press('Enter');
+        await current.getByRole('button', { name: /^全部任务/ }).press('Enter');
+        await current.getByRole('region', { name: '任务筛选结果' })
+          .getByRole('button', { name: /^(查看待复核步骤|查看任务)：合成交付任务$/u }).press('Enter', { timeout: 4500 });
         await reviewer.waitFor();
         expect(await reviewer.inputValue()).toBe('fixture-reviewer');
       }
