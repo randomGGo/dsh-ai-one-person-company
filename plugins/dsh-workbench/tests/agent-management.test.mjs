@@ -146,8 +146,8 @@ describe('Agent management draft helpers', () => {
     }));
     expect(markup.match(/<label>项目[\s\S]*?<\/label>/)?.[0]).toContain('新视频项目（已有配置）');
     expect(markup).toContain('>项目<select');
-    expect(markup).toContain('配置包包含名称、职责说明、工作指令、交付要求和已选技能名称');
-    expect(markup).toContain('不包含项目、上级、模型供应方设置、工作区、权限、身份或历史记录');
+    expect(markup).toContain('aria-expanded="false">预览导出 Agent 配置包</button>');
+    expect(markup).not.toContain('确认下载配置包');
   });
 });
 

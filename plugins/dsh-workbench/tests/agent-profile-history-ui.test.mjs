@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 
-it('keeps Agent profile history reads scoped across timeout, retry, and switching members', async () => {
+it('scopes Agent history reads and recovers only instructions when an old skill is unavailable', async () => {
   const bundle = (await build({
     stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
       import React from 'react';
@@ -12,8 +12,8 @@ it('keeps Agent profile history reads scoped across timeout, retry, and switchin
       const makeAgent = (id, name) => ({ id, name, description: name + '职责', status: 'enabled', managerId: null,
         projectName: null, positionId: null, skillIds: [], deliverables: name + '交付', color: null,
         cardIds: [], archiveGrants: [], instructions: name + '指令' });
-      const agents = [makeAgent('agent-a', '合成成员甲'), makeAgent('agent-b', '合成成员乙')];
-      const organizationCatalog = { positions: [], skills: [], samplePositions: [], sampleSkills: [] };
+      const agents = [makeAgent('agent-a', '合成成员甲'), { ...makeAgent('agent-b', '合成成员乙'), skillIds: ['skill-current'] }];
+      const organizationCatalog = { positions: [], skills: [{ id: 'skill-current', name: '现用技能' }], samplePositions: [], sampleSkills: [] };
       const pending = { list: { 'agent-a': [], 'agent-b': [] }, read: { 'agent-a': [], 'agent-b': [] } };
       window.historyCalls = { list: [], read: [] };
       window.pendingHistory = pending;
@@ -106,13 +106,13 @@ it('keeps Agent profile history reads scoped across timeout, retry, and switchin
     await expect.poll(() => page.evaluate(() => window.historyCalls.read)).toEqual(['agent-a', 'agent-b']);
     await page.evaluate(() => window.resolveHistory('read', 'agent-b', 0, {
       agentId: 'agent-b', versionId: 'b-v1', versionNumber: 1,
-      profile: { name: '乙历史草稿', description: '乙历史职责', deliverables: '乙历史交付', color: null, positionId: null, skillIds: [] },
+      profile: { name: '乙历史草稿', description: '乙历史职责', deliverables: '乙历史交付', color: null, positionId: null, skillIds: ['skill-unavailable'] },
       instructions: '乙历史指令'.repeat(180),
     }));
     await page.setViewportSize({ width: 360, height: 800 });
     const differences = historyB.getByRole('region', { name: '与当前已保存配置的差异' });
     await differences.getByText('职责', { exact: true }).waitFor();
-    expect(await differences.locator('li > strong').allTextContents()).toEqual(['名称', '职责', '交付内容', '岗位指令']);
+    expect(await differences.locator('li > strong').allTextContents()).toEqual(['名称', '职责', '交付内容', '技能', '岗位指令']);
     expect(await differences.getByText('与当前已保存配置的差异', { exact: true }).count()).toBe(1);
     await historyB.locator('.agent-profile-history-preview').getByText('查看该版本的岗位指令', { exact: true }).click();
     const instructions = historyB.locator('.agent-profile-history-preview details pre');
@@ -121,10 +121,20 @@ it('keeps Agent profile history reads scoped across timeout, retry, and switchin
     expect(await instructions.nth(1).evaluate((node) => getComputedStyle(node).overflowWrap)).toBe('anywhere');
     expect(await page.evaluate(() => window.profileWrites)).toEqual([]);
     await historyB.getByRole('button', { name: '带入编辑草稿', exact: true }).click();
-    await expect.poll(() => page.getByLabel('名称').inputValue()).toBe('乙历史草稿');
-    expect(await page.getByLabel('名称').evaluate(el => el === document.activeElement)).toBe(true);
-    expect(await historyB.getByRole('region', { name: '所选保存版本内容' }).textContent()).toContain('乙历史草稿');
+    await historyB.getByRole('alert').getByText('历史版本引用了当前不可用的岗位或技能', { exact: false }).waitFor();
+    await historyB.getByRole('button', { name: '仅带入岗位指令', exact: true }).press('Enter');
+    const editor = page.locator('.agent-management-editor');
+    const instructionDraft = editor.getByRole('textbox', { name: /^指令 \/ 说明 Markdown/ });
+    expect(await instructionDraft.inputValue()).toBe('乙历史指令'.repeat(180));
+    expect(await instructionDraft.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await editor.getByLabel('名称').inputValue()).toBe('合成成员乙');
+    expect(await editor.getByLabel('职责').inputValue()).toBe('合成成员乙职责');
     expect(await page.evaluate(() => window.profileWrites)).toEqual([]);
+    await editor.getByRole('button', { name: '保存', exact: true }).click();
+    const writes = await page.evaluate(() => window.profileWrites);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ id: 'agent-b', name: '合成成员乙', description: '合成成员乙职责',
+      deliverables: '合成成员乙交付', skillIds: ['skill-current'], instructions: '乙历史指令'.repeat(180) });
     expect(await page.evaluate(() => window.historyCalls)).toEqual({ list: ['agent-a', 'agent-a', 'agent-b', 'agent-b'], read: ['agent-a', 'agent-b'] });
   } finally {
     await browser.close();

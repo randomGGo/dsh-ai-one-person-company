@@ -782,6 +782,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const returnFromConflict = useRef(false);
   const cancelControl = useRef(null);
   const nameControl = useRef(null);
+  const instructionsControl = useRef(null);
   const beforeDiscard = useRef(null);
   const permissionsDisclosure = useRef(null);
   const cardAssignmentsDisclosure = useRef(null);
@@ -1143,7 +1144,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
           </label>)}
         </div>}
       </fieldset>
-      <label>指令 / 说明 Markdown<textarea disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
+      <label>指令 / 说明 Markdown<textarea ref={instructionsControl} disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadSkill}>导出 SKILL.md</button>}
       {previewHierarchy && <button ref={presetExportControl} className="button" type="button"
         aria-expanded={Boolean(presetExport)} aria-controls={presetExport ? presetExportId : undefined}
@@ -1176,6 +1177,11 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
     {draft.id && typeof onListAgentProfileVersions === 'function' && typeof onGetAgentProfileVersion === 'function' && <AgentProfileHistory
       key={draft.id} draft={draft} savedAgent={savedAgent} organizationCatalog={organizationCatalog} busy={busy} draftBlocked={retirementBlocked || draftDirty}
       onDraftChange={(restoredDraft) => { onDraftChange(restoredDraft); nameControl.current?.focus(); }}
+      onUseInstructions={(instructions) => {
+        onDraftChange({ ...draft, instructions });
+        cardAssignmentsDisclosure.current.open = true;
+        instructionsControl.current?.focus();
+      }}
       onList={onListAgentProfileVersions} onRead={onGetAgentProfileVersion} />}
     {previewHierarchy && isCeo && <p className="note">CEO 是固定组织根节点，不能停用或设置上级。</p>}
     <div className="agent-management-actions agent-desktop-retirement">{onPreviewAgentRetirement && onRetireAgent && !isCeo && draft.id && <button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty} onClick={() => { void previewRetirement(); }}>预览停用与交接</button>}</div>
@@ -1202,7 +1208,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   </div>;
 }
 
-function AgentProfileHistory({ draft, savedAgent, organizationCatalog, busy, draftBlocked, onDraftChange, onList, onRead }) {
+function AgentProfileHistory({ draft, savedAgent, organizationCatalog, busy, draftBlocked, onDraftChange, onUseInstructions, onList, onRead }) {
   const [versions, setVersions] = useState(null);
   const [selectedId, setSelectedId] = useState('');
   const [loaded, setLoaded] = useState(null);
@@ -1239,7 +1245,8 @@ function AgentProfileHistory({ draft, savedAgent, organizationCatalog, busy, dra
       } else {
         const version = await readWithDeadline(() => onRead({ agentId: draft.id, versionId: selectedId }), controller);
         if (request.current !== controller) return;
-        if (version?.agentId !== draft.id || version.versionId !== selectedId || !Array.isArray(version.profile?.skillIds)) {
+        if (version?.agentId !== draft.id || version.versionId !== selectedId
+          || !Array.isArray(version.profile?.skillIds) || typeof version.instructions !== 'string') {
           throw new Error('agent-profile-version-mismatch');
         }
         setLoaded(version);
@@ -1312,7 +1319,12 @@ function AgentProfileHistory({ draft, savedAgent, organizationCatalog, busy, dra
       <p>岗位：{organizationCatalog?.positions?.find((item) => item.id === loaded.profile.positionId)?.name ?? (loaded.profile.positionId ? `当前不可用（${loaded.profile.positionId}）` : '未配置')}</p>
       <p>技能：{loaded.profile.skillIds.map((id) => organizationCatalog?.skills?.find((item) => item.id === id)?.name ?? `当前不可用（${id}）`).join('、') || '未配置'}</p>
       <details><summary>查看该版本的岗位指令</summary>
-        {instructionsDiffer ? <div><small>当前已保存</small><pre>{savedAgent.instructions || '未填写'}</pre><small>所选历史版本</small><pre>{loaded.instructions || '未填写'}</pre></div>
+        {instructionsDiffer ? <div><small>当前已保存</small><pre>{savedAgent.instructions || '未填写'}</pre><small>所选历史版本</small><pre>{loaded.instructions || '未填写'}</pre>
+          <button className="button" type="button" disabled={busy || Boolean(phase) || draftBlocked} onClick={() => {
+            setError('');
+            onUseInstructions(loaded.instructions);
+          }}>仅带入岗位指令</button>
+          <p>只替换草稿里的指令。核对后可手动保存为新版。</p></div>
           : <pre>{loaded.instructions || '未填写'}</pre>}
       </details>
       <section className="agent-profile-history-differences" aria-label="与当前已保存配置的差异">
