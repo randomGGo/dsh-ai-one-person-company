@@ -24,6 +24,17 @@ const fixtures = `
     if (window.progressReadOffline) throw Error('fixture read failed');
     const data = await read();
     if (!window.projectStatusFixtures) return data;
+    if (window.projectStatusFixtures === 'card-return') {
+      const base = data.handoffs[0];
+      const card = { ...data.cards.find(card => card.id === base.cardId), title: '隔离交办返位卡', projectName: '隔离交办返位项目' };
+      const priorStatus = window.cardReturnRefresh === 'completed' ? 'completed' : 'interrupted';
+      const handoff = (id, goal, createdAt, status) => ({ ...base, id, requestId: id + '-request', goal, createdAt,
+        snapshot: { ...base.snapshot, goal, card: { ...base.snapshot.card, title: card.title } }, execution: { status } });
+      return { ...data, cards: [card], handoffs: [
+        handoff('newer-summary', '后来的普通交办', '2026-11-21T10:00:00Z', 'pending'),
+        ...(window.cardReturnRefresh === 'removed' ? [] : [handoff('original-summary', '刚看过的交办', '2026-11-20T10:00:00Z', priorStatus)]),
+      ] };
+    }
     const failed = data.handoffs.find(item => item.id === 'fixture-handoff-failed');
     const recent = new Date();
     recent.setDate(recent.getDate() - 1);
@@ -265,3 +276,44 @@ it('keeps a return path when a refreshed task leaves the project filter', () => 
   await expect.poll(() => search.evaluate(el => document.activeElement === el)).toBe(true);
   await missing.waitFor({ state: 'hidden' });
 }, true), 20_000);
+
+it('never returns focus to a replacement task on the same card', () => withProjectView(async (page) => {
+  const navigation = page.getByRole('group', { name: '总览视图', exact: true });
+  const refresh = page.getByRole('button', { name: '刷新工作台', exact: true });
+  const back = page.getByRole('button', { name: '返回业务卡', exact: true });
+  const refreshWith = async state => {
+    await page.evaluate(value => { window.cardReturnRefresh = value; }, state);
+    await refresh.press('Enter');
+    await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+  };
+  for (const [view, searchName, query] of [
+    ['卡片列表', '查找卡片', '隔离交办返位卡'],
+    ['项目总览', '查找项目', '隔离交办返位项目'],
+  ]) {
+    await navigation.getByRole('button', { name: view, exact: true }).press('Enter');
+    await refreshWith(null);
+    const search = page.getByRole('searchbox', { name: searchName, exact: true });
+    await search.fill(query);
+    const card = page.locator('.workspace-business-card:visible');
+    const original = card.getByRole('button', { name: /^查看交办：刚看过的交办/u });
+    await original.press('Enter');
+    await refreshWith('completed');
+    await back.press('Enter');
+    const notice = page.getByRole('region', { name: '刚才的交办已移出原列表', exact: true });
+    await notice.getByRole('heading').and(page.locator(':focus')).waitFor();
+    await notice.getByText('刚看过的交办 · 当前状态：已完成', { exact: true }).waitFor();
+    await card.getByRole('button', { name: /^查看交办：后来的普通交办/u }).waitFor();
+    expect(await search.inputValue()).toBe(query);
+    const reopen = notice.getByRole('button', { name: '重新打开交办', exact: true });
+    await reopen.press('Enter');
+    await page.getByRole('heading', { name: '刚看过的交办', exact: true }).waitFor();
+    await back.press('Enter');
+    await reopen.and(page.locator(':focus')).waitFor();
+    await refreshWith('removed');
+    const missing = page.getByRole('region', { name: '刚才的交办当前不可用', exact: true });
+    await missing.waitFor();
+    expect(await missing.getByRole('button', { name: '重新打开交办', exact: true }).count()).toBe(0);
+    await missing.getByRole('button', { name: '关闭提示', exact: true }).press('Enter');
+    await search.and(page.locator(':focus')).waitFor();
+  }
+}, 'card-return'), 20_000);

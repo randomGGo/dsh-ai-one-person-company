@@ -607,6 +607,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const overviewListControl = useRef(null);
   const overviewProjectControl = useRef(null);
   const overviewProjectPane = useRef(null);
+  const overviewListPane = useRef(null);
   const overviewSupportRef = useRef(null);
   const overviewSupportJump = useRef(null);
   const overviewSupportId = useId();
@@ -624,7 +625,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [activeTab, readingAgentCardHistory, graphAgentJourney]);
   const [overviewProjectSearch, setOverviewProjectSearch] = useState('');
   const [projectCycleViews, setProjectCycleViews] = useState({});
-  const [projectTaskReturn, setProjectTaskReturn] = useState(null);
+  const [overviewTaskReturn, setOverviewTaskReturn] = useState(null);
   const isProjectPilotHandoff = (handoff) => workspace.projectPilotCapability
     && handoff?.cardId === workspace.projectPilotCapability.cardId
     && handoff?.agentId === workspace.projectPilotCapability.agentId;
@@ -1441,19 +1442,26 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!overviewTaskOrigin) return false;
     setOverviewTaskOrigin(null);
     setActiveTab('overview');
-    const { section, location, fallback, projectTask } = overviewTaskOrigin;
-    if (section === 'project') {
-      restoreDetailOrigin(location, () => {
-        if (!projectTask) {
-          (fallback?.isConnected ? fallback : overviewProjectControl.current)?.focus();
+    const { section, location, fallback, task } = overviewTaskOrigin;
+    if (section === 'project' || section === 'card') {
+      const project = section === 'project';
+      const sameTask = location?.element.dataset.overviewHandoffId === task?.taskId
+        && location?.element.dataset.overviewCardId === task?.cardId;
+      const original = project || sameTask ? location : null;
+      restoreDetailOrigin(original, () => {
+        const viewControl = overviewView === 'projects' ? overviewProjectControl : overviewListControl;
+        if (!task) {
+          (fallback?.isConnected ? fallback : viewControl.current)?.focus();
           return;
         }
-        const replacement = overviewProjectPane.current?.querySelector(`[data-project-handoff-id="${CSS.escape(projectTask.taskId)}"]`);
+        const pane = task.view === 'projects' ? overviewProjectPane.current : overviewListPane.current;
+        const id = CSS.escape(task.taskId);
+        const selector = project ? `[data-project-handoff-id="${id}"]`
+          : `[data-overview-handoff-id="${id}"][data-overview-card-id="${CSS.escape(task.cardId)}"]`;
+        const replacement = pane?.querySelector(selector);
         if (replacement?.getClientRects().length && !replacement.disabled) replacement.focus();
-        else setProjectTaskReturn({ ...projectTask });
+        else setOverviewTaskReturn({ ...task });
       });
-    } else if (section === 'card') {
-      restoreDetailOrigin(location, () => (overviewView === 'projects' ? overviewProjectControl : overviewListControl).current?.focus());
     } else {
       restoreDetailOrigin(location, () => focusCeoTaskSource(section),
         () => clearStickyCeoToolbar(location.element, overviewSupportRef.current));
@@ -2389,10 +2397,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         setCardHistoryOrigin(null);
       }
       if (opened && options.overviewTaskSource) {
-        const projectTask = options.overviewTaskSource === 'project'
-          ? { taskId: summary.id, cardId: summary.cardId, goal: summary.goal } : null;
-        if (projectTask && !options.projectReturnShortcut) setProjectTaskReturn(null);
-        setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin, fallback: options.overviewTaskFallback, projectTask });
+        const task = fromOverviewRow ? { view: options.overviewTaskView,
+          section: options.overviewTaskSource, taskId: summary.id, cardId: summary.cardId, goal: summary.goal } : null;
+        if (task && !options.overviewReturnShortcut) setOverviewTaskReturn(null);
+        setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin, fallback: options.overviewTaskFallback, task });
       }
       else if (opened && options.returnOrigin?.element.closest('.todo-page')) setOverviewTaskOrigin(null);
       return opened;
@@ -3796,7 +3804,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </>}
   </section>;
   const overviewRowFeedback = activeTab === 'overview' && showOverview && taskOpenFeedback?.options.overviewTaskView === overviewView
-    ? { source: taskOpenFeedback.options.projectReturnShortcut ? 'project-return' : taskOpenFeedback.options.overviewTaskSource,
+    ? { source: taskOpenFeedback.options.overviewReturnShortcut ? 'overview-return' : taskOpenFeedback.options.overviewTaskSource,
       taskId: taskOpenFeedback.summary.id, cardId: taskOpenFeedback.summary.cardId, content: taskReadNotice }
     : null;
   const ceoReadSource = activeTab === 'overview' && showOverview ? taskOpenFeedback?.options.overviewTaskSource : undefined;
@@ -3929,7 +3937,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           executionStatus={overviewExecutionStatus}
           formatDate={formatDate}
         /></div>
-        {overviewView === 'list' && <div className="overview-view wb-ui-surface"><OverviewCardList
+        {overviewView === 'list' && <div ref={overviewListPane} className="overview-view wb-ui-surface"><OverviewCardList
           cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
           executionStatus={cardExecutionStatus} statusForTask={statusForCardTask}
           ownerId={overviewCardAgentId} onClearOwner={() => setOverviewCardAgentId(null)}
@@ -3949,6 +3957,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           })}
           query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
           scope={overviewCardScope} onScopeChange={setOverviewCardScope} readFeedback={overviewRowFeedback}
+          returnedTask={overviewTaskReturn?.view === 'list' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}
         /></div>}
         {projectOverviewVisited && <div ref={overviewProjectPane} className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
           cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
@@ -3958,7 +3967,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           }))}
           activeWorkflowByTask={activeWorkflowByTask} completedDeliveryByTask={completedDeliveryByTask} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances}
           executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch} readFeedback={overviewView === 'projects' ? overviewRowFeedback : null}
-          returnedTask={projectTaskReturn} onDismissReturnedTask={() => setProjectTaskReturn(null)}
+          returnedTask={overviewTaskReturn?.view === 'projects' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}
         /></div>}
         <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}
           onFocusCapture={keepCeoKeyboardFocusVisible}>
