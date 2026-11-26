@@ -79,7 +79,7 @@ it('keeps read feedback beside its template action and restores focus only when 
       source: { kind: 'local' }, preset: { profile: { name: '迟到结果' } } }));
 
     await page.evaluate(() => { window.readMode = 'versions'; });
-    const versions = templateRow.getByRole('button', { name: '版本记录', exact: true });
+    const versions = templateRow.getByRole('button', { name: '版本记录：合成模板', exact: true });
     await versions.press('Enter');
     await page.getByRole('status').getByText('正在处理模板，请稍候…', { exact: true }).waitFor();
     await page.clock.runFor(15_001);
@@ -98,6 +98,8 @@ it('keeps read feedback beside its template action and restores focus only when 
     await page.evaluate(() => window.resolveHeld('more', { items: [], nextAfterId: null }));
 
     await page.evaluate(() => { window.readMode = ''; });
+    await versions.press('Enter');
+    await templateRow.getByRole('button', { name: '预览 v1：合成模板', exact: true }).waitFor();
     await catalog.locator('.agent-template-save > summary').press('Enter');
     const save = catalog.getByRole('button', { name: '保存到模板库', exact: true });
     await catalog.getByPlaceholder('例如 software-review').fill('synthetic');

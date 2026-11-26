@@ -219,7 +219,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const pendingPresetSkills = presetSkillNames.filter(name => !catalogSkills.some(skill => skill.name === name
     && skill.catalog?.status !== 'disabled' && draft.skillIds?.includes(skill.id)));
   useEffect(() => {
-    if (presetSelection && presetSelection.focusPreview !== false) previewHeading.current?.focus();
+    if (presetSelection && presetSelection.focusPreview !== false) showEditorHeading(previewHeading.current);
   }, [presetSelection]);
   useEffect(() => {
     if (creationOpen && !draft) creationHeading.current?.focus();
@@ -470,8 +470,22 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         {presetImport?.status === 'error' && <p className="notice notice-error" role="alert">{presetImport.message}{presetPreview && ' 上一次预览仍可使用。'}</p>}
       </details>
       {skillError && <p className="notice notice-error" role="alert">{skillError}</p>}
-      {presetPreview && <section className="agent-recommendation" aria-label="Agent 配置包预览">
-        <h4 ref={previewHeading} tabIndex={-1}>{presetPreview.name}</h4><p>{presetPreview.description}</p>
+      {presetPreview && <section className="agent-recommendation agent-preset-preview" aria-label="Agent 配置包预览">
+        <header className="agent-preset-preview-heading">
+          <h4 ref={previewHeading} tabIndex={-1}>{presetPreview.name}</h4>
+          <div className="agent-desktop-create-actions">
+            <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy || !presetDraftPreview} onClick={() => {
+              rememberCreate();
+              if (onStartCreate(presetDraftPreview.draft)) {
+                setDraftPresetOrigin({ ...presetSelection.origin, skillNames: presetDraftPreview.profile.skills });
+                setPresetSelection(null); setPresetImport(null); setCreationOpen(false); setAssistantOpen(false);
+              }
+            }}>填入可编辑的 Agent 草稿</button>
+            <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={cancelPreview}>取消预览</button>
+          </div>
+        </header>
+        {presetDraftError && <p className="notice notice-error" role="alert">{presetDraftError}</p>}
+        <p>{presetPreview.description}</p>
         <PresetOrigin origin={presetSelection.origin} />
         {presetSelection.comparedWith && <PresetVersionChanges profile={presetPreview} previous={presetSelection.comparedWith} />}
         {presetDraftPreview && presetDraftPreview.draft.name !== presetPreview.name && <p>草稿名称 · <b>{presetDraftPreview.draft.name}</b>（与现有成员同名，已加上新建标记，可在草稿中改名）</p>}
@@ -479,15 +493,6 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         <PresetSkillReferences names={presetPreview.skills} skills={organizationCatalog?.skills} />
         <details><summary>查看完整指令</summary><pre className="agent-skill-public-preview">{presetPreview.instructions}</pre></details>
         <p>模板会填好名称、职责、成果要求、指令和已匹配的技能。项目、上级、模型、工作区和权限仍由你在本机确认。</p>
-        {presetDraftError && <p className="notice notice-error" role="alert">{presetDraftError}</p>}
-        <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy || !presetDraftPreview} onClick={() => {
-          rememberCreate();
-          if (onStartCreate(presetDraftPreview.draft)) {
-            setDraftPresetOrigin({ ...presetSelection.origin, skillNames: presetDraftPreview.profile.skills });
-            setPresetSelection(null); setPresetImport(null); setCreationOpen(false); setAssistantOpen(false);
-          }
-        }}>填入可编辑的 Agent 草稿</button>
-        <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={cancelPreview}>取消预览</button>
       </section>}
       <details className="agent-desktop-skill-import"><summary>更多创建与技能工具</summary>
       <details className="agent-desktop-skill-import"><summary>导入技能文件</summary><label className="agent-skill-import">选择 Markdown 技能文件<input type="file" accept=".md,text/markdown" disabled={busy || importingSkill || templateBusy} onChange={importSkill} /></label></details>

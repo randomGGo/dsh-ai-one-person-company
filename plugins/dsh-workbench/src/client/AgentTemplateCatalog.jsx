@@ -146,14 +146,15 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
       <span><b>{item.name}</b><small>{item.description}</small><small>{item.source.kind === 'builtin' ? '内置' : '本机自定义'} · v{item.version}</small></span>
       <button className="button" type="button" aria-label={`预览模板：${item.name}`} disabled={busy || pending} onClick={() => { void select(item); }}>预览模板</button>
       {typeof api?.listAgentTemplateVersions === 'function' && <button className="button" type="button"
-        aria-expanded={history?.templateId === item.templateId} disabled={busy || pending} onClick={() => {
+        aria-label={`版本记录：${item.name}`} aria-expanded={history?.templateId === item.templateId} disabled={busy || pending} onClick={() => {
           if (history?.templateId === item.templateId) setHistory(null);
           else void loadHistory(item.templateId);
         }}>版本记录</button>}
       {history?.templateId === item.templateId && <section className="agent-template-history" aria-label={`${item.name} 的版本记录`}>
         <p>依次预览同一模板的两个版本，可查看哪些字段有变化。</p>
         {history.items.length ? <ul>{history.items.map(version => <li key={version.version}>
-          <button className="text-link" type="button" disabled={busy || pending} onClick={() => { void select(version); }}>预览 v{version.version}</button>
+          <button className="text-link" type="button" aria-label={`预览 v${version.version}：${item.name}`} disabled={busy || pending}
+            onClick={() => { void select(version); }}>预览 v{version.version}</button>
         </li>)}</ul> : <p>没有可读取的版本记录。</p>}
         {history.nextBeforeVersion && <button className="button" type="button" disabled={busy || pending}
           onClick={() => { void loadHistory(item.templateId, history.nextBeforeVersion); }}>查看更早版本</button>}

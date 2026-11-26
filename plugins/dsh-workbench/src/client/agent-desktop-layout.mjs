@@ -224,6 +224,19 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-management .agent-desk-create-heading { grid-column: 1 / -1; }
 .workbench .agent-management .agent-desk-create-heading h4 { color: var(--agent-desk-text); margin: 0; font-size: 17px; }
 .workbench .agent-desktop-create-actions { display: flex; flex-wrap: wrap; gap: var(--wb-space-group, 8px); }
+.workbench .agent-preset-preview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wb-space-group, 8px) var(--wb-space-component, 12px);
+}
+.workbench .agent-preset-preview-heading > h4 {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-block-start: var(--wb-space-component, 12px);
+}
 .workbench .agent-desktop-create > :is(.agent-desktop-create-actions, .agent-desktop-create-assistant) { grid-column: 1 / -1; min-inline-size: 0; }
 .workbench .agent-desktop-create .agent-creation-assistant {
   min-inline-size: 0; padding-block-start: var(--wb-space-component, 12px); border-block-start: 1px solid var(--agent-desk-line);
