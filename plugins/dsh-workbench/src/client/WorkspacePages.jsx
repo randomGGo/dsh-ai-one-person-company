@@ -108,7 +108,8 @@ export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy
   }, [ownerId]);
   const matches = cardsForSearch(scopedCards, agents, query);
   const readFromReturnNotice = readFeedback?.source === 'overview-return';
-  const feedbackCard = readFeedback && !readFromReturnNotice && matches.find((card) => card.id === readFeedback.cardId);
+  const feedbackCard = readFeedback && !readFromReturnNotice && matches.find((card) => card.id === readFeedback.cardId
+    && handoffByCard.get(card.id)?.id === readFeedback.taskId);
   const count = query.trim() ? `匹配 ${matches.length} 张，共 ${scopedCards.length} 张` : `${scopedCards.length} 张`;
   const emptyTitle = scopedCards.length ? '没有匹配的卡片'
     : ownerId ? '此 Agent 暂无负责的业务卡片'
@@ -268,7 +269,7 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, proje
   })).filter(({ visibleCards }) => visibleCards.length > 0);
   const readFromReturnNotice = readFeedback?.source === 'overview-return';
   const feedbackProject = readFeedback && !readFromReturnNotice && visible.find(({ project, visibleCards }) => readFeedback.source === 'card'
-    ? visibleCards.some(({ card }) => card.id === readFeedback.cardId)
+    ? visibleCards.some(({ card }) => card.id === readFeedback.cardId && handoffByCard.get(card.id)?.id === readFeedback.taskId)
     : project.name !== null && project.cards.some(({ card }) => card.id === readFeedback.cardId))?.project;
   const unassignedCount = visible.find(({ project }) => project.key === null)?.visibleCards.length ?? 0;
   const projectCount = visible.length - Number(unassignedCount > 0);
@@ -484,13 +485,14 @@ function ProjectCycleView({ project, today, progress, view, cardContexts, filter
       {rows.length === 0 ? <p className="empty" role="status">{statusLabel ? `此项目当前没有${statusLabel}的交办。` : '本周期无带时间的交办记录。'}</p> : <ul className="workspace-task-list" ref={cycleList}>
         {visibleRows.map(({ handoff, goal, card, time, activityLabel, recordedAt, summary }) => {
           const number = summaryCounts.get(summary) > 1 ? ` · 编号 ${handoff.id}` : '';
+          const actionLabel = overviewTaskActionLabel(statusForTask(handoff));
           return <li key={handoff.id} className="workspace-task-row">
             <div className="workspace-task-copy"><div className="workspace-task-title">
               <b>{goal}</b>
               <span className="workspace-task-status">{executionStatus(handoff.execution?.status, handoff)}</span>
             </div><small>{card} · {activityLabel && `${activityLabel} · `}{recordedAt ? <time dateTime={recordedAt}>{time}</time> : time}{number}</small>
             {readFeedback?.taskId === handoff.id && readFeedback.content}</div>
-            {onViewHandoff && <button className="button" type="button" disabled={busy} data-project-handoff-id={handoff.id} aria-label={`查看交办：${summary}${number}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'project', overviewTaskFallback: cycleSummary.current })}>查看交办</button>}
+            {onViewHandoff && <button className="button" type="button" disabled={busy} data-project-handoff-id={handoff.id} aria-label={`${actionLabel}：${summary}${number}`} onClick={(event) => onViewHandoff(handoff, { trigger: event.currentTarget, overviewTaskSource: 'project', overviewTaskFallback: cycleSummary.current })}>{actionLabel}</button>}
           </li>;
         })}
       </ul>}
@@ -2587,6 +2589,12 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   </section>;
 }
 
+function overviewTaskActionLabel(status) {
+  if (status === 'awaiting_acceptance') return '查看待终验';
+  if (status === 'workflow_followup') return '查看工作流';
+  return '查看交办';
+}
+
 function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSelect, onViewHandoff, executionStatus, statusForTask = taskDisplayStatus, inProject = false, readNotice }) {
   const contextId = useId();
   const agent = agents.find((item) => item.id === card.responsibleAgentId);
@@ -2599,7 +2607,7 @@ function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSel
   const failure = summarizeTaskFailure(execution);
   const goal = typeof handoff?.goal === 'string' ? taskGoalPreview(handoff.goal.trim()) : '';
   const status = (handoff && statusForTask(handoff)) ?? 'idle';
-  const actionLabel = status === 'awaiting_acceptance' ? '查看待终验' : status === 'workflow_followup' ? '查看工作流' : '查看交办';
+  const actionLabel = overviewTaskActionLabel(status);
   const taskLabel = ['starting', 'running'].includes(execution?.status) ? '当前交办'
     : execution?.status === 'interrupted' ? '待核对交办'
       : actionLabel === '查看交办' ? '最近交办' : null;

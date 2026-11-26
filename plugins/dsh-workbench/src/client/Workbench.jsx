@@ -176,6 +176,10 @@ function captureDetailOrigin(element = globalThis.document?.activeElement) {
   return { element, scroll };
 }
 
+function matchesOverviewCardTask(element, taskId, cardId) {
+  return element?.dataset.overviewHandoffId === taskId && element?.dataset.overviewCardId === cardId;
+}
+
 function restoreDetailOrigin(origin, fallback, afterRestore) {
   return requestAnimationFrame(() => {
     const element = origin?.element;
@@ -1445,8 +1449,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const { section, location, fallback, task } = overviewTaskOrigin;
     if (section === 'project' || section === 'card') {
       const project = section === 'project';
-      const sameTask = location?.element.dataset.overviewHandoffId === task?.taskId
-        && location?.element.dataset.overviewCardId === task?.cardId;
+      const sameTask = task && matchesOverviewCardTask(location?.element, task.taskId, task.cardId);
       const original = project || sameTask ? location : null;
       restoreDetailOrigin(original, () => {
         const viewControl = overviewView === 'projects' ? overviewProjectControl : overviewListControl;
@@ -2357,20 +2360,25 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (activeTab === 'overview' || cardHistoryView || openMemory) setActiveTab('todo');
     return true;
   };
-  const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView, overviewTaskView, overviewTaskSource, overviewTaskFallback }) => restoreDetailOrigin(returnOrigin, () => {
-    if (overviewTaskSource === 'report' || overviewTaskSource === 'patrol') {
-      focusCeoTaskSource(overviewTaskSource);
-    } else if (overviewTaskView) {
-      const viewControl = (overviewTaskView === 'projects' ? overviewProjectControl : overviewListControl).current;
-      const projectPeriod = overviewTaskFallback?.getClientRects().length ? overviewTaskFallback : null;
-      (projectPeriod ?? viewControl)?.focus();
-    } else {
-      const fallback = cardHistoryView
-        ? detailRef.current?.querySelector('.card-run-history-search input') ?? cardDetailHeadingRef.current
-        : todoResultsRef.current;
-      fallback?.focus();
-    }
-  }, () => clearStickyCeoToolbar(returnOrigin.element, overviewSupportRef.current));
+  const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView, overviewTaskView, overviewTaskSource, overviewTaskFallback }, task) => {
+    const fromCard = overviewTaskSource === 'card';
+    const origin = fromCard && !matchesOverviewCardTask(returnOrigin?.element, task.id, task.cardId) ? null : returnOrigin;
+    return restoreDetailOrigin(origin, () => {
+      if (overviewTaskSource === 'report' || overviewTaskSource === 'patrol') {
+        focusCeoTaskSource(overviewTaskSource);
+      } else if (overviewTaskView) {
+        const viewControl = (overviewTaskView === 'projects' ? overviewProjectControl : overviewListControl).current;
+        const projectPeriod = overviewTaskFallback?.getClientRects().length ? overviewTaskFallback : null;
+        const pane = overviewTaskView === 'projects' ? overviewProjectPane.current : overviewListPane.current;
+        (projectPeriod ?? (fromCard ? pane?.querySelector('input[type=search]') : null) ?? viewControl)?.focus();
+      } else {
+        const fallback = cardHistoryView
+          ? detailRef.current?.querySelector('.card-run-history-search input') ?? cardDetailHeadingRef.current
+          : todoResultsRef.current;
+        fallback?.focus();
+      }
+    }, () => clearStickyCeoToolbar(origin.element, overviewSupportRef.current));
+  };
 
   const viewOverviewHandoff = async (summary, options) => {
     if (busyRef.current || workspaceBootPending) return false;
@@ -2379,7 +2387,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     options = { returnOrigin: captureDetailOrigin(options?.trigger), overviewTaskView: fromOverviewRow ? overviewView : undefined, ...options };
     const open = (handoff, cards) => {
       let navigation = options;
-      if (options.overviewTaskSource === 'card') {
+      if (fromOverviewRow) {
         const status = statusForCardTask(handoff);
         if (status === 'awaiting_acceptance') {
           const deliveries = (workspace.pendingDeliveryAcceptances ?? []).filter(item => item.handoffId === handoff.id);
@@ -2458,7 +2466,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     taskOpenAttempt.current = null;
     if (controller.signal.reason?.name === 'AbortError') {
       setTaskOpenFeedback(null);
-      restoreTaskReadOrigin(options);
+      restoreTaskReadOrigin(options, summary);
       return false;
     }
     if (!found) {
@@ -3798,7 +3806,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <button className="button" type="button" disabled={busy} onClick={() => viewOverviewHandoff(taskOpenFeedback.summary, taskOpenFeedback.options)}>重试读取任务</button>
           <button className="button" type="button" onClick={() => {
             setTaskOpenFeedback(null);
-            restoreTaskReadOrigin(taskOpenFeedback.options);
+            restoreTaskReadOrigin(taskOpenFeedback.options, taskOpenFeedback.summary);
           }}>关闭读取提示</button>
         </div>
       </>}

@@ -15,7 +15,8 @@ const fixture = `
   const task = { id:'fixture-task-a', requestId:'fixture-create-a', cardId:card.id, agentId:'fixture-agent', goal:'合成卡片交办',
     createdAt:'2026-11-25T02:00:00Z', snapshot:{ card:{ ...card, description:'历史合成交办的冻结资料' }, agent:{ id:'fixture-agent', name:'合成 Agent' } }, execution:{ status:'completed' } };
   const { requestId, ...summary } = task;
-  const data = { cards:[card,otherCard], agents:[], handoffs:[], overviewHandoffs:[summary],
+  const replacement = { ...summary, id:'fixture-task-replacement', goal:'刷新后的另一条交办', execution:{ status:'running' } };
+  const data = { cards:[card,otherCard], agents:[], handoffs:[], overviewHandoffs:[summary], sharedWorkspace:true,
     todoOverviewCapability:true, taskDetailScopeCapability:true, taskHistoryBodyScopeCapability:true };
   const unreadableOnThisCard = { handoffId: task.id, goal: task.goal, cardId: card.id };
   const unreadableOnOtherCard = { handoffId: 'fixture-other-unreadable', goal: '卡片乙不可读交办', cardId: otherCard.id };
@@ -23,6 +24,7 @@ const fixture = `
     if (window.unreadableMode === 'offline') throw Error('合成工作台读取失败');
     if (window.unreadableMode === 'broken') return { ...data, overviewHandoffs: [], unreadableHandoffs: [unreadableOnThisCard, unreadableOnOtherCard] };
     if (window.unreadableMode === 'fixed') return { ...data, unreadableHandoffs: [unreadableOnOtherCard] };
+    if (window.replaceCardSummary) return { ...data, overviewHandoffs: [replacement, summary] };
     return data;
   };
   window.fixtureReadCalls = [];
@@ -51,7 +53,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withHistory(run, unreadableMode = null) {
+async function withCardList(run, unreadableMode = null) {
   const browser = await chromium.launch({ channel:'msedge', headless:true,
     args:['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   try {
@@ -66,13 +68,52 @@ async function withHistory(run, unreadableMode = null) {
     await list.press('Enter');
     const cardSearch = page.getByRole('searchbox',{ name:'查找卡片', exact:true });
     await cardSearch.fill('合成业务卡');
+    await run({ page, list, cardSearch });
+  } finally { await browser.close(); }
+}
+
+async function withHistory(run, unreadableMode = null) {
+  return withCardList(async ({ page, list, cardSearch }) => {
     await page.getByRole('button',{ name:'合成业务卡甲', exact:true }).press('Enter');
     const history = page.getByRole('region',{ name:'此卡片的运行历史', exact:true });
     const open = history.getByRole('button',{ name:/^合成卡片交办/u });
     const search = history.getByRole('searchbox',{ name:'查找本卡交办', exact:true });
     await run({ page, list, cardSearch, history, search, open });
-  } finally { await browser.close(); }
+  }, unreadableMode);
 }
+
+it('keeps read recovery bound to the original task when an overview card starts showing another handoff', () => withCardList(async ({ page }) => {
+  const viewGroup = page.getByRole('group', { name:'总览视图' });
+  const refresh = page.getByRole('button', { name:'刷新工作台', exact:true });
+  for (const [view, searchLabel] of [['卡片列表', '查找卡片'], ['项目总览', '查找项目']]) {
+    await viewGroup.getByRole('button', { name:view, exact:true }).press('Enter');
+    await page.evaluate(() => { window.replaceCardSummary = false; window.historyOutcome = 'failure'; });
+    await refresh.press('Enter');
+    const search = page.getByRole('searchbox', { name:searchLabel, exact:true });
+    await search.fill('合成业务卡甲');
+    const card = page.locator('.workspace-business-card').filter({ has: page.getByRole('button', { name:'合成业务卡甲', exact:true }) });
+    const original = card.getByRole('button', { name:/^查看交办：合成卡片交办/u });
+    const feedback = page.getByRole('region', { name:'任务详情读取', exact:true });
+    await original.press('Enter');
+    await feedback.getByRole('button', { name:'重试读取任务', exact:true }).waitFor();
+    expect(await card.getByRole('region', { name:'任务详情读取', exact:true }).count()).toBe(1);
+    await page.evaluate(() => { window.replaceCardSummary = true; });
+    await refresh.press('Enter');
+    await card.getByRole('button', { name:/^查看交办：刷新后的另一条交办/u }).waitFor();
+    await feedback.getByText(/无法打开任务详情.*合成卡片交办/u).waitFor();
+    expect(await card.getByRole('region', { name:'任务详情读取', exact:true }).count()).toBe(0);
+
+    await page.evaluate(() => { window.historyOutcome = 'held'; });
+    await feedback.getByRole('button', { name:'重试读取任务', exact:true }).press('Enter');
+    await page.waitForFunction(() => typeof window.finishHeldHistory === 'function');
+    await feedback.getByRole('button', { name:'停止等待读取', exact:true }).press('Enter');
+    await search.and(page.locator(':focus')).waitFor();
+    expect(await search.inputValue()).toBe('合成业务卡甲');
+    expect(await page.evaluate(() => window.fixtureReadCalls.at(-1))).toEqual(['card-a', ['fixture-task-a'], 'held']);
+    await page.evaluate(() => { window.finishHeldHistory(); window.finishHeldHistory = undefined; });
+    await feedback.waitFor({ state:'hidden' });
+  }
+}), 20_000);
 
 it('distinguishes unreadable tasks from an empty card, matches its exact number and retries in place', () => withHistory(async ({ page, history, search, open }) => {
   await history.getByRole('status').filter({ hasText: '本卡有 1 条交办暂不可读。' }).waitFor();

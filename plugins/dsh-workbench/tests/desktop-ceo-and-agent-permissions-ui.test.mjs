@@ -171,6 +171,19 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     await page.getByRole('heading', { name: /第九条的交付步骤/u }).and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: '返回业务卡', exact: true }).press('Enter');
     await projectWorkflow.and(page.locator(':focus')).waitFor();
+    const projects = page.locator('.overview-project-list');
+    await projects.getByRole('button', { name: /待终验交办/u }).press('Enter');
+    const projectAcceptance = projects.locator('.overview-project-cycle').getByRole('button', { name: /^查看待终验：合成日报事件 10/u });
+    await projectAcceptance.press('Enter');
+    await page.getByText('确认接受本轮交付', { exact: true }).and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回项目周期', exact: true }).press('Enter');
+    await projectAcceptance.and(page.locator(':focus')).waitFor();
+    await projects.getByRole('button', { name: /待跟进交办/u }).press('Enter');
+    const cycleWorkflow = projects.locator('.overview-project-cycle').getByRole('button', { name: /^查看工作流：合成日报事件 9/u });
+    await cycleWorkflow.press('Enter');
+    await page.getByRole('heading', { name: /第九条的交付步骤/u }).and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回项目周期', exact: true }).press('Enter');
+    await cycleWorkflow.and(page.locator(':focus')).waitFor();
   } finally { await browser.close(); }
 }, 12_000);
 

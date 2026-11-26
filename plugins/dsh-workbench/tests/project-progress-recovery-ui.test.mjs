@@ -143,7 +143,7 @@ it('opens actionable project counts across all dates and returns to the original
   await cycle.getByRole('button', { name: /^显示更多交办/u }).press('Enter');
   const dateRowCount = await cycle.locator('.workspace-task-row').count();
   expect(dateRowCount).toBeGreaterThan(12);
-  await cycle.getByRole('button', { name: /^查看交办：近期开启复核的旧交办.*工作流更新/u }).waitFor();
+  await cycle.getByRole('button', { name: /^查看工作流：近期开启复核的旧交办.*工作流更新/u }).waitFor();
   for (const [label, task] of [['执行中', '合成执行中交办'], ['系统排队', '合成排队交办'], ['已完成', '合成完成交办 0']]) {
     const shortcut = project.getByRole('button', { name: new RegExp('^查看项目「内容运营试验」的' + label + '交办') });
     await shortcut.press('Enter');
