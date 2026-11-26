@@ -10,7 +10,7 @@ import { completedResultForHandoff, failedExecutionDetails, readableNativeSessio
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle } from './overview.mjs';
-import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryMatches, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryExcerpt, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskNumberFromQuery, taskSearchMatchExcerpt, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
@@ -2470,10 +2470,11 @@ function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSel
 
 const TODO_TASK_BATCH_SIZE = 50;
 
-function TaskResultPreview({ summary, matched = false, coordinator = false }) {
-  const text = typeof summary === 'string' ? summary.trim().replace(/\s+/gu, ' ') : '';
+function TaskResultPreview({ summary, matchExcerpt, coordinator = false, id }) {
   const label = coordinator ? '协调结果' : '成果摘要';
-  return text ? <small className="task-result-preview">{label}{matched ? '匹配' : ''}：{taskGoalPreview(text)}</small> : null;
+  if (matchExcerpt) return <small id={id} className="task-result-preview">{label}匹配：{matchExcerpt}</small>;
+  const text = typeof summary === 'string' ? summary.trim().replace(/\s+/gu, ' ') : '';
+  return text ? <small className="task-result-preview">{label}：{taskGoalPreview(text)}</small> : null;
 }
 
 function TodoTaskGroup({ group, cards, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, exactTask, resultNeedle, fullSummaries }) {
@@ -2519,23 +2520,30 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const target = nextAction && handoffById?.get(nextAction.handoffId);
     const canOpenAction = todoActionMatchesTask(nextAction, target) && (!nextAction.deliveries || Boolean(card));
     const goal = goals[index];
-    const taskName = goalCounts.get(goal) > 1 ? `${goal} · ${cardLabel} · 任务编号末尾 ${item.id.slice(-8)}` : goal;
+    const duplicateNumber = goalCounts.get(goal) > 1 ? item.id.slice(-8) : '';
+    const taskName = duplicateNumber ? `${goal} · ${cardLabel} · 任务编号末尾 ${duplicateNumber}` : goal;
+    const goalExcerpt = resultNeedle && !goal.toLocaleLowerCase().includes(resultNeedle) ? taskSearchMatchExcerpt(item.goal, resultNeedle) : '';
+    const resultExcerpt = completedTaskSummaryExcerpt(item, resultNeedle, fullSummaries);
     const titleId = `${listId}-${index}-title`;
     const statusId = `${listId}-${index}-status`;
     const nextId = `${listId}-${index}-next`;
     const acceptanceId = `${listId}-${index}-acceptance`;
     const contextId = `${listId}-${index}-context`;
     const timeId = `${listId}-${index}-time`;
-    const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.next && nextId, contextId, timeId].filter(Boolean).join(' ');
+    const matchId = `${listId}-${index}-match`;
+    const resultMatchId = `${listId}-${index}-result-match`;
+    const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.next && nextId,
+      goalExcerpt && matchId, resultExcerpt && resultMatchId, contextId, timeId].filter(Boolean).join(' ');
     const viewLabel = exactTask ? '打开任务' : result ? (workflowFollowUp ? '查看协调结果' : '查看结果') : '查看任务';
     const viewTask = <button className="button" disabled={busy} type="button" onClick={(event) => onView(item, {
       openDeliverables: !exactTask && Boolean(result && activity), trigger: event.currentTarget,
     })} aria-label={`${viewLabel}：${taskName}`} aria-describedby={descriptionId}>{viewLabel}</button>;
     return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activity ? -1 : undefined}
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
-      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}</span>
+      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}{duplicateNumber && <span aria-hidden="true"> · 编号末尾 {duplicateNumber}</span>}</span>
+        {goalExcerpt && <small id={matchId} className="task-result-preview">目标匹配：{goalExcerpt}</small>}
         {activity?.acceptanceLabel && <small id={acceptanceId}>验收 · {activity.acceptanceLabel}</small>}
-        {activity ? <TaskResultPreview summary={result?.summary} matched={completedTaskSummaryMatches(item, resultNeedle, fullSummaries)} coordinator={workflowFollowUp} />
+        {activity ? <TaskResultPreview id={resultMatchId} summary={result?.summary} matchExcerpt={resultExcerpt} coordinator={workflowFollowUp} />
           : result?.summary && <small>结果：{result.summary}</small>}
         {failure && !activity?.reason && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.reason || (activity ? '可在任务详情查看故障记录。' : failure.error) || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
         {activity?.reason && <small>{activity.reason}</small>}

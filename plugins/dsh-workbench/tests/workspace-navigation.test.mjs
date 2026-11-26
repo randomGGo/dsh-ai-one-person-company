@@ -31,7 +31,8 @@ describe('workspace navigation data views', () => {
   it('bounds the task result preview while searching its complete saved summary', () => {
     const tail = '附件复核标记';
     const summary = `已核对合成成果。${'复核记录包含文件版本和确认日期。'.repeat(12)}\n${tail}`;
-    const task = { id: 'release-result', cardId: 'card', goal: '核对发布说明',
+    const goalTail = '处理方案附注';
+    const task = { id: 'release-result', cardId: 'card', goal: `核对发布说明\n${goalTail}`,
       execution: { status: 'completed', result: { summary } } };
     const props = { handoffs: [task], cards: [{ id: 'card', title: '合成卡片' }],
       searchState: { filter: 'all', query: '' }, executionStatus: status => status, formatDate: () => '合成日期' };
@@ -45,8 +46,13 @@ describe('workspace navigation data views', () => {
     expect(list.indexOf('验收 · 当前成果尚未记录验收')).toBeLessThan(list.indexOf('成果摘要：'));
     expect(filterTodoGroups([task], props.cards, 'failed', tail)).toEqual([]);
     expect(filterTodoGroups([task], props.cards, 'completed', tail)[0].items).toEqual([task]);
-    expect(render(tail)).toContain('成果摘要匹配：已核对合成成果。');
-    expect(render(tail)).toContain('aria-label="查看结果：核对发布说明"');
+    const resultMatch = render(tail);
+    expect(resultMatch).toMatch(/成果摘要匹配：…[^<]{0,20}附件复核标记</u);
+    expect(resultMatch).not.toContain('成果摘要匹配：已核对合成成果。');
+    expect(resultMatch).toContain('aria-label="查看结果：核对发布说明…"');
+    expect(resultMatch).toMatch(/aria-describedby="[^"]*-result-match /u);
+    expect(render(goalTail)).toContain('目标匹配：核对发布说明 处理方案附注');
+    expect(render(goalTail)).toMatch(/aria-describedby="[^"]*-match /u);
     expect(task.execution.result.summary).toBe(summary);
   });
 
@@ -323,6 +329,7 @@ describe('workspace navigation data views', () => {
     expect(preview).toBe(taskGoalPreview(handoffs[1].goal));
     for (const item of handoffs) {
       expect(markup).toContain(`aria-label="查看结果：${preview} · 合成交付卡片 · 任务编号末尾 ${item.id.slice(-8)}"`);
+      expect(markup).toContain(`<span aria-hidden="true"> · 编号末尾 ${item.id.slice(-8)}</span>`);
     }
     expect(markup.match(/>查看结果<\/button>/gu)).toHaveLength(2);
   });

@@ -55,6 +55,28 @@ export function taskGoalPreview(goal) {
   return firstLine === goal && characters.length <= limit ? goal : `${characters.slice(0, limit).join('').trimEnd()}…`;
 }
 
+export function taskSearchMatchExcerpt(text, needle) {
+  if (!needle || typeof text !== 'string') return '';
+  const folded = text.toLocaleLowerCase();
+  const matchAt = folded.indexOf(needle);
+  if (matchAt < 0) return '';
+  let offset = matchAt;
+  if (folded.length !== text.length) {
+    // Case folding can expand a character. Map the hit back to the displayed text.
+    offset = 0;
+    let foldedLength = 0;
+    for (const character of text) {
+      foldedLength += character.toLocaleLowerCase().length;
+      if (foldedLength > matchAt) break;
+      offset += character.length;
+    }
+  }
+  const start = Math.max(0, offset - 10);
+  const end = Math.min(text.length, offset + 58);
+  const excerpt = text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, '').replace(/\s+/gu, ' ').trim();
+  return `${start ? '…' : ''}${excerpt}${end < text.length ? '…' : ''}`;
+}
+
 export function canAssignCardAgent(agent, projectName) {
   return agent?.status === 'enabled' && (agent.projectName == null || agent.projectName === (projectName || null));
 }
@@ -164,9 +186,8 @@ function completedTaskSummary(task, summaries) {
   return result?.summaryTruncated ? summaries?.get(task.id) ?? result.summary : result?.summary;
 }
 
-export function completedTaskSummaryMatches(task, needle, summaries) {
-  const summary = completedTaskSummary(task, summaries);
-  return Boolean(needle && typeof summary === 'string' && summary.toLocaleLowerCase().includes(needle));
+export function completedTaskSummaryExcerpt(task, needle, summaries) {
+  return taskSearchMatchExcerpt(completedTaskSummary(task, summaries), needle);
 }
 
 export function createTodoSearchMatcher(cards, summaries) {

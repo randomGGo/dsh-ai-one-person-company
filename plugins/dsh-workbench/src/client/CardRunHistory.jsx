@@ -1,19 +1,10 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { handoffsForCard } from './actions.mjs';
-import { taskGoalPreview, taskNumberFromQuery } from './workspace-navigation.mjs';
+import { taskGoalPreview, taskNumberFromQuery, taskSearchMatchExcerpt } from './workspace-navigation.mjs';
 import './card-run-history.css';
 
 const BATCH_SIZE = 3;
-
-function goalMatchExcerpt(goal, needle) {
-  const matchAt = goal.toLocaleLowerCase().indexOf(needle);
-  if (matchAt < 0) return '';
-  const start = Math.max(0, matchAt - 10);
-  const end = Math.min(goal.length, matchAt + 58);
-  const excerpt = goal.slice(start, end).replace(/\s+/gu, ' ').trim();
-  return `${start > 0 ? '…' : ''}${excerpt}${end < goal.length ? '…' : ''}`;
-}
 
 export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false }) {
   const [query, setQuery] = useState(restoreView?.query ?? '');
@@ -117,7 +108,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
           const excerptId = `${historyId}-excerpt-${index}`;
           const agent = task.snapshot?.agent?.name;
           const matchInGoal = needle && !exactTask && !title.toLocaleLowerCase().includes(needle)
-            ? goalMatchExcerpt(goal, needle) : '';
+            ? taskSearchMatchExcerpt(goal, needle) : '';
           const showNumber = Boolean(taskNumber) || titleCounts.get(title) > 1
             || Boolean(needle && task.id.toLocaleLowerCase().includes(needle));
           const description = [stateId, agent && agentId, matchInGoal && excerptId].filter(Boolean).join(' ');
