@@ -18,13 +18,15 @@ beforeAll(async () => {
       import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
       function Panels() {
         const [bindingVersion, setBindingVersion] = React.useState(0);
+        const [handoff, setHandoff] = React.useState(window.handoff);
+        React.useEffect(() => { window.setTask = setHandoff; }, []);
         const bindingChanged = () => {
           window.bindingChanges++;
           setBindingVersion(version => version + 1);
         };
         return <>
           <TaskWorkspaceBindingPanel adapter={window.adapter} handoffId="synthetic-task" onBindingChanged={bindingChanged} />
-          <TaskRecoveryPanel adapter={window.adapter} handoff={window.handoff} />
+          <TaskRecoveryPanel adapter={window.adapter} handoff={handoff} />
           <TaskDeliverablesPanel key={bindingVersion} handoff={window.handoff} onInspectArtifacts={window.adapter.inspectTaskDeliverables} />
         </>;
       }
@@ -187,6 +189,7 @@ it('keeps successful recovery evidence visible when another read stalls and allo
     await waitForRequest(page, 'load', 1);
     await waitForRequest(page, 'session', 1);
     await page.evaluate(() => window.requests.load[0].resolve(window.binding));
+    await panel.getByText(/登记分支 synthetic/).waitFor();
     await page.clock.fastForward(15_100);
     await panel.getByRole('status').getByText(/部分凭证读取超时/).waitFor();
     const refresh = panel.getByRole('button', { name: '刷新恢复凭证并核对当前工作区' });
@@ -202,6 +205,54 @@ it('keeps successful recovery evidence visible when another read stalls and allo
     await expect.poll(() => refresh.isEnabled()).toBe(true);
     expect(await panel.getByText('当前目录、分支与登记版本一致。', { exact: true }).count()).toBe(1);
     expect(await panel.getByText(/部分凭证读取超时/).count()).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
+
+it('refreshes the open recovery panel when the same request becomes interrupted', async () => {
+  const page = await fixture();
+  try {
+    await page.waitForFunction(() => typeof window.setTask === 'function');
+    await page.evaluate(() => {
+      window.handoff = { ...window.handoff, execution: { ...window.handoff.execution, status: 'running', requestId: 'request-1' } };
+      window.setTask(window.handoff);
+      window.adapter.getContextGovernance = (...args) => new Promise(resolve => window.requests.checkpoint.push({ args, resolve }));
+      window.requests.checkpoint = [];
+    });
+    const panel = page.locator('.task-recovery-panel');
+    await panel.getByText('分层恢复范围', { exact: true }).press('Enter');
+    await waitForRequest(page, 'checkpoint', 1);
+    await waitForRequest(page, 'load', 1);
+    await waitForRequest(page, 'session', 1);
+    await page.evaluate(() => {
+      window.requests.session[0].resolve({ handoffId: window.handoff.id, sessionId: 'synthetic-session', requestId: 'request-1', status: 'registered' });
+      window.requests.load[0].resolve(window.binding);
+      window.requests.checkpoint[0].resolve({ runtimeSessions: [{ sessionId: 'synthetic-session', requestId: 'request-1', stage: 'running' }] });
+    });
+    await panel.getByText(/当前 Host 可找到原会话/).waitFor();
+    await panel.getByRole('button', { name: '刷新恢复凭证并核对当前工作区' }).press('Enter');
+    await waitForRequest(page, 'inspect', 1);
+    await waitForRequest(page, 'session', 2);
+    await waitForRequest(page, 'checkpoint', 2);
+    await page.evaluate(() => window.setTask({ ...window.handoff, execution: { ...window.handoff.execution, status: 'interrupted' } }));
+    await panel.getByText(/当前记录：已中断/).waitFor();
+    expect(await panel.getByText(/当前 Host 可找到原会话/).count()).toBe(0);
+    await waitForRequest(page, 'checkpoint', 3);
+    await waitForRequest(page, 'load', 2);
+    await waitForRequest(page, 'session', 3);
+    await page.evaluate(() => {
+      window.requests.checkpoint[2].resolve({ runtimeSessions: [{ sessionId: 'synthetic-session', requestId: 'request-1', stage: 'terminal' }] });
+      window.requests.session[2].resolve({ handoffId: window.handoff.id, sessionId: 'synthetic-session', requestId: 'request-1', status: 'not_registered' });
+      window.requests.checkpoint[1].resolve({ runtimeSessions: [{ sessionId: 'synthetic-session', requestId: 'request-1', stage: 'running' }] });
+      window.requests.session[1].resolve({ handoffId: window.handoff.id, sessionId: 'synthetic-session', requestId: 'request-1', status: 'registered' });
+      window.requests.inspect[0].resolve({ status: 'verified', binding: window.binding });
+    });
+    await panel.getByText(/原会话当前未在 Host 中登记/).waitFor();
+    await panel.getByText(/session · 检查点阶段 terminal/).waitFor();
+    expect(await panel.getByText(/检查点阶段 running/).count()).toBe(0);
+    expect(await panel.getByText(/当前目录、分支与登记版本一致/).count()).toBe(0);
+    expect(await page.evaluate(() => window.requests.inspect.length)).toBe(1);
   } finally {
     await page.close();
   }
