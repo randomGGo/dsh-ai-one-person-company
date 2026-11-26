@@ -109,13 +109,32 @@ export const overviewDesktopLayout = `
   justify-self: start;
 }
 @container workbench-pane (min-width: 901px) {
-  .workbench .overview-command-support:not(:has(> details[open])):has(> details:nth-child(2)) {
+  .workbench .overview-command-support:not(:has(> details[open])):has(> details ~ details) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .workbench .overview-command-support:not(:has(> details[open])):has(> details:nth-child(3)) {
+  .workbench .overview-command-support:not(:has(> details[open])):has(> details ~ details ~ details) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+.workbench .overview-support-toolbar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+  padding: 3px 4px;
+  background: var(--wb-command-raised, #20262d);
+}
+.workbench .overview-command-support:has(> details[open]) > .overview-support-toolbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  border-block-end: 1px solid var(--overview-edge);
+}
+.workbench .overview-support-toolbar .button { min-block-size: 32px; padding: 4px 9px; }
+.workbench .overview-support-panel-links { display: none; flex-wrap: wrap; gap: 6px; }
+.workbench .overview-command-support:has(> details[open]) .overview-support-panel-links { display: flex; }
 .workbench .overview-command-support > details.wb-ui-surface {
   display: block;
   min-inline-size: 0;

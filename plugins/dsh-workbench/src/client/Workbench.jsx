@@ -590,6 +590,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const overviewProjectControl = useRef(null);
   const overviewProjectPane = useRef(null);
   const overviewSupportRef = useRef(null);
+  const overviewSupportJump = useRef(null);
   const overviewSupportId = useId();
   const cardOwnerIssueId = useId();
   const archivedFromCardHistory = Boolean(archivedHandoff && cardHistoryOrigin?.cardId === archivedHandoff.cardId);
@@ -1441,9 +1442,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const focusCeoTaskSource = (source) => {
-    const selector = source === 'patrol' ? '.ceo-controlled-overview > summary' : '.daily-report > summary';
-    overviewSupportRef.current?.querySelector(selector)?.focus();
+  const focusOverviewControl = (target) => {
+    target?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    target?.focus({ preventScroll: true });
+  };
+  const focusCeoTaskSource = (source, open = false) => {
+    const selector = source === 'patrol' ? '.ceo-controlled-overview' : source === 'goal' ? '.ceo-goal-intake' : '.daily-report';
+    const panel = overviewSupportRef.current?.querySelector(`:scope > ${selector}`);
+    if (open && panel) panel.open = true;
+    focusOverviewControl(panel?.querySelector(':scope > summary'));
   };
 
   const canReturnToCardHistory = activeTab === 'todo' && selectedHandoffId && cardHistoryOrigin;
@@ -3822,11 +3829,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('list')}>卡片列表</button>
               <button ref={overviewProjectControl} className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
             </div>
-            <button className="button overview-support-jump" type="button" aria-controls={overviewSupportId} onClick={() => {
-              const target = overviewSupportRef.current?.querySelector(':scope > details > summary');
-              target?.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
-              target?.focus({ preventScroll: true });
-            }}>前往 CEO 工作区</button>
+            <button ref={overviewSupportJump} className="button overview-support-jump" type="button" aria-controls={overviewSupportId}
+              onClick={() => focusOverviewControl(overviewSupportRef.current?.querySelector(':scope > details > summary'))}>前往 CEO 工作区</button>
           </div>
         </header>
         <div className="overview-view overview-command-canvas" hidden={overviewView !== 'graph'}><GraphCanvas
@@ -3890,6 +3894,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           returnedTask={projectTaskReturn} onDismissReturnedTask={() => setProjectTaskReturn(null)}
         /></div>}
         <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}>
+        <div className="overview-support-toolbar" role="group" aria-label="CEO 工作区导航">
+          <button className="button overview-support-back" type="button" onClick={() => focusOverviewControl(overviewSupportJump.current)}>返回业务总览</button>
+          <div className="overview-support-panel-links">
+            {canSaveUnassignedTarget && <button className="button" type="button" onClick={() => focusCeoTaskSource('goal', true)}>前往交办目标</button>}
+            <button className="button" type="button" onClick={() => focusCeoTaskSource('report', true)}>前往 CEO 日报</button>
+            {!preview && workspace.ceoControlledPatrolCapability === true && <button className="button" type="button"
+              onClick={() => focusCeoTaskSource('patrol', true)}>前往受控巡查</button>}
+          </div>
+        </div>
         {canSaveUnassignedTarget && <details className="ceo-goal-intake wb-ui-surface" aria-label="给 CEO 交办目标">
           <summary><span className="overview-support-copy"><b>给 CEO 交办</b><small>记录待推进的目标</small></span></summary>
           <div className="overview-intake-body">

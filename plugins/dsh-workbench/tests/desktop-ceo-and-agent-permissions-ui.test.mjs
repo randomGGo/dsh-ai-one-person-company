@@ -291,6 +291,8 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await page.setViewportSize({ width: 780, height: 620 });
     const jump = page.getByRole('button', { name: '前往 CEO 工作区', exact: true });
     const intake = support.locator('.ceo-goal-intake > summary');
+    const toolbar = support.getByRole('group', { name: 'CEO 工作区导航', exact: true });
+    const backToOverview = toolbar.getByRole('button', { name: '返回业务总览', exact: true });
     expect(await support.evaluate(node => node.getBoundingClientRect().bottom > innerHeight)).toBe(true);
     expect(await jump.getAttribute('aria-controls')).toBe(await support.getAttribute('id'));
     await jump.press('Enter');
@@ -300,8 +302,18 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       return node === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight && node.contains(hit);
     })).toBe(true);
     expect(await page.getByRole('button', { name: '关系画布', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    await backToOverview.press('Enter');
+    await jump.and(page.locator(':focus')).waitFor();
     await page.keyboard.press('Enter');
-    await support.getByRole('textbox', { name: '交办目标', exact: true }).waitFor();
+    await page.keyboard.press('Enter');
+    const goalDraftInput = support.getByRole('textbox', { name: '交办目标', exact: true });
+    await goalDraftInput.fill('合成的未提交交办目标');
+    await toolbar.getByRole('button', { name: '前往 CEO 日报', exact: true }).press('Enter');
+    const reportSummary = support.locator('.daily-report > summary');
+    await reportSummary.and(page.locator(':focus')).waitFor();
+    expect(await goalDraftInput.inputValue()).toBe('合成的未提交交办目标');
+    await goalDraftInput.fill('');
+    await reportSummary.press('Space');
     await intake.press('Space');
     expect(await page.evaluate(() => window.writes)).toEqual([]);
     await page.setViewportSize({ width: 2560, height: 1080 });
@@ -332,6 +344,24 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const patrolFields = support.locator('.ceo-patrol-fields:visible');
     await expect.poll(() => patrolFields.count()).toBe(2);
     const fields = await patrolFields.all();
+    await page.setViewportSize({ width: 1040, height: 620 });
+    const zoomStyle = await page.addStyleTag({ content: '.workbench { zoom: 1.25; }' });
+    await fields[1].evaluate(el => el.scrollIntoView({ block: 'center' }));
+    expect(await toolbar.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const group = node.parentElement.getBoundingClientRect();
+      return group.top < rect.top - 10 && rect.top >= 0 && rect.bottom <= innerHeight && node.scrollWidth <= node.clientWidth + 1;
+    })).toBe(true);
+    await toolbar.getByRole('button', { name: '前往受控巡查', exact: true }).press('Enter');
+    const patrolSummary = support.locator('.ceo-controlled-overview > summary');
+    await patrolSummary.and(page.locator(':focus')).waitFor();
+    expect(await patrolSummary.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })).toBe(true);
+    await backToOverview.press('Enter');
+    await jump.and(page.locator(':focus')).waitFor();
+    await zoomStyle.evaluate(node => node.remove());
     for (const [width, columns] of [[2560, 2], [1040, 2], [780, 1]]) {
       await page.setViewportSize({ width, height: 1080 });
       expect((await support.boundingBox()).width).toBeLessThanOrEqual(1216);
