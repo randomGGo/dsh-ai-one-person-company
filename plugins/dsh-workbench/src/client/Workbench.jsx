@@ -232,19 +232,35 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
 
 const taskReviewLabels = { pending_review: '待独立复核', pending_user: '待你决定', accepted: '已记录接受', rejected: '已记录驳回' };
 
-function clearStickyTaskHeader(target, panel) {
-  const header = panel?.querySelector(':scope > .todo-sticky-detail-head');
-  if (!header || header.contains(target) || getComputedStyle(header).position !== 'sticky') return;
+function clearStickyHeader(target, scrollArea, header) {
+  if (!scrollArea || !header || header.contains(target) || getComputedStyle(header).position !== 'sticky') return;
   const offset = target.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 8;
-  if (offset < 0) panel.scrollBy({ top: offset, behavior: 'instant' });
+  if (offset < 0) scrollArea.scrollBy({ top: offset, behavior: 'instant' });
 }
 
-function keepTaskKeyboardFocusVisible({ target, currentTarget: panel }) {
+function clearStickyTaskHeader(target, panel) {
+  clearStickyHeader(target, panel, panel?.querySelector(':scope > .todo-sticky-detail-head'));
+}
+
+function clearStickyCeoToolbar(target, support) {
+  if (!support?.contains(target)) return;
+  clearStickyHeader(target, support.closest('.workbench'), support.querySelector(':scope > .overview-support-toolbar'));
+}
+
+function afterKeyboardFocusScroll(target, callback) {
   if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return;
   // Wait for the browser's own focus scroll before checking the pinned header.
   requestAnimationFrame(() => {
-    if (target.ownerDocument.activeElement === target) clearStickyTaskHeader(target, panel);
+    if (target.ownerDocument.activeElement === target) callback();
   });
+}
+
+function keepTaskKeyboardFocusVisible({ target, currentTarget: panel }) {
+  afterKeyboardFocusScroll(target, () => clearStickyTaskHeader(target, panel));
+}
+
+function keepCeoKeyboardFocusVisible({ target, currentTarget: support }) {
+  afterKeyboardFocusScroll(target, () => clearStickyCeoToolbar(target, support));
 }
 
 function revealTaskControl(target, panel, block, anchor = target) {
@@ -1437,7 +1453,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     } else if (section === 'card') {
       restoreDetailOrigin(location, () => (overviewView === 'projects' ? overviewProjectControl : overviewListControl).current?.focus());
     } else {
-      restoreDetailOrigin(location, () => focusCeoTaskSource(section));
+      restoreDetailOrigin(location, () => focusCeoTaskSource(section),
+        () => clearStickyCeoToolbar(location.element, overviewSupportRef.current));
     }
     return true;
   };
@@ -2311,7 +2328,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         : todoResultsRef.current;
       fallback?.focus();
     }
-  });
+  }, () => clearStickyCeoToolbar(returnOrigin.element, overviewSupportRef.current));
 
   const viewOverviewHandoff = async (summary, options) => {
     if (busyRef.current || workspaceBootPending) return false;
@@ -3893,7 +3910,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch} readFeedback={overviewView === 'projects' ? overviewRowFeedback : null}
           returnedTask={projectTaskReturn} onDismissReturnedTask={() => setProjectTaskReturn(null)}
         /></div>}
-        <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}>
+        <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}
+          onFocusCapture={keepCeoKeyboardFocusVisible}>
         <div className="overview-support-toolbar" role="group" aria-label="CEO 工作区导航">
           <button className="button overview-support-back" type="button" onClick={() => focusOverviewControl(overviewSupportJump.current)}>返回业务总览</button>
           <div className="overview-support-panel-links">

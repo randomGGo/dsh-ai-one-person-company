@@ -352,6 +352,24 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       const group = node.parentElement.getBoundingClientRect();
       return group.top < rect.top - 10 && rect.top >= 0 && rect.bottom <= innerHeight && node.scrollWidth <= node.clientWidth + 1;
     })).toBe(true);
+    const followUpSummary = report.locator(':scope > details > summary').filter({ hasText: '当前待跟进' });
+    expect(await followUpSummary.evaluate(node => {
+      const workbench = node.closest('.workbench');
+      const bar = node.closest('.overview-command-support').querySelector('.overview-support-toolbar');
+      const offset = node.getBoundingClientRect().top - bar.getBoundingClientRect().bottom + 12;
+      workbench.scrollBy({ top: offset / Number(getComputedStyle(workbench).zoom), behavior: 'instant' });
+      const rect = node.getBoundingClientRect();
+      const covered = bar.contains(document.elementFromPoint(rect.left + rect.width / 3, rect.top + 2));
+      node.parentElement.nextElementSibling.querySelector(':scope > summary').focus({ preventScroll: true });
+      return covered;
+    })).toBe(true);
+    await page.keyboard.press('Shift+Tab');
+    await followUpSummary.and(page.locator(':focus')).waitFor();
+    await expect.poll(() => followUpSummary.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const bar = node.closest('.overview-command-support').querySelector('.overview-support-toolbar').getBoundingClientRect();
+      return document.activeElement === node && rect.top >= bar.bottom + 4;
+    })).toBe(true);
     await toolbar.getByRole('button', { name: '前往受控巡查', exact: true }).press('Enter');
     const patrolSummary = support.locator('.ceo-controlled-overview > summary');
     await patrolSummary.and(page.locator(':focus')).waitFor();
