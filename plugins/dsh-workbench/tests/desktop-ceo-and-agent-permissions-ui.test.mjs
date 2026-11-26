@@ -344,7 +344,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(inactiveColors[0]).not.toBe(inactiveColors[1]);
     expect(inactiveColors[1]).toBe(inactiveColors[2]);
     expect(await support.locator('.overview-report-counts > span').allTextContents()).toEqual(['今日 0 条记录']);
-    for (const [width, rows] of [[1366, 1], [1040, 3], [780, 3]]) {
+    for (const [width, rows] of [[1366, 1], [1040, 1], [780, 3]]) {
       await page.setViewportSize({ width, height: 1080 });
       expect(await support.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       expect(await summaries.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().y)).size)).toBe(rows);
@@ -354,6 +354,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const intake = support.locator('.ceo-goal-intake > summary');
     const toolbar = support.getByRole('group', { name: 'CEO 工作区导航', exact: true });
     const backToOverview = toolbar.getByRole('button', { name: '返回业务总览', exact: true });
+    expect(await toolbar.isVisible()).toBe(false);
     expect(await support.evaluate(node => node.getBoundingClientRect().bottom > innerHeight)).toBe(true);
     expect(await jump.getAttribute('aria-controls')).toBe(await support.getAttribute('id'));
     await jump.press('Enter');
@@ -365,6 +366,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await page.getByRole('button', { name: '关系画布', exact: true }).getAttribute('aria-pressed')).toBe('true');
     await backToOverview.press('Enter');
     await jump.and(page.locator(':focus')).waitFor();
+    await toolbar.waitFor({ state: 'hidden' });
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     const goalDraftInput = support.getByRole('textbox', { name: '交办目标', exact: true });
@@ -374,8 +376,13 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await reportSummary.and(page.locator(':focus')).waitFor();
     expect(await goalDraftInput.inputValue()).toBe('合成的未提交交办目标');
     await goalDraftInput.fill('');
-    await reportSummary.press('Space');
     await intake.press('Space');
+    await backToOverview.press('Enter');
+    await jump.press('Enter');
+    await reportSummary.and(page.locator(':focus')).waitFor();
+    await reportSummary.press('Space');
+    await backToOverview.press('Enter');
+    await toolbar.waitFor({ state: 'hidden' });
     expect(await page.evaluate(() => window.writes)).toEqual([]);
     await page.setViewportSize({ width: 2560, height: 1080 });
     await support.locator('.ceo-goal-intake > summary').press('Enter');
@@ -579,7 +586,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await historicalSummaries.last().waitFor();
     const counts = historicalSupport.locator('.overview-report-counts');
     expect(await counts.innerText()).toMatch(/待跟进\s+\d+\s+待终验\s+\d+\s+待决策\s+\d+/u);
-    for (const [width, rows] of [[2560, 1], [1366, 1], [1040, 3], [780, 3]]) {
+    for (const [width, rows] of [[2560, 1], [1366, 1], [1040, 1], [780, 3]]) {
       await historical.setViewportSize({ width, height: 768 });
       expect(await historicalSummaries.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().y)).size)).toBe(rows);
       const layout = await historicalSummaries.evaluateAll(items => items.map(item => {

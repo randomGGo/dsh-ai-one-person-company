@@ -119,7 +119,7 @@ export const overviewDesktopLayout = `
   max-inline-size: var(--overview-browse-width, 76rem);
   justify-self: start;
 }
-@container workbench-pane (min-width: 901px) {
+@container workbench-pane (min-width: 730px) {
   .workbench .overview-command-support:not(:has(> details[open])):has(> details ~ details) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -129,13 +129,16 @@ export const overviewDesktopLayout = `
 }
 .workbench .overview-support-toolbar {
   grid-column: 1 / -1;
-  display: flex;
+  display: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   justify-content: space-between;
   padding: 3px 4px;
   background: var(--wb-command-raised, #20262d);
+}
+.workbench .overview-command-support:is(:focus-within, :has(> details[open])) > .overview-support-toolbar {
+  display: flex;
 }
 .workbench .overview-command-support:has(> details[open]) > .overview-support-toolbar {
   position: sticky;

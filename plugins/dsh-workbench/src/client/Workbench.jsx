@@ -1473,8 +1473,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const focusOverviewControl = (target) => {
-    target?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
   };
   const focusCeoTaskSource = (source, open = false) => {
     const selector = source === 'patrol' ? '.ceo-controlled-overview' : source === 'goal' ? '.ceo-goal-intake' : '.daily-report';
@@ -3912,7 +3912,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               <button ref={overviewProjectControl} className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
             </div>
             <button ref={overviewSupportJump} className="button overview-support-jump" type="button" aria-controls={overviewSupportId}
-              onClick={() => focusOverviewControl(overviewSupportRef.current?.querySelector(':scope > details > summary'))}>前往 CEO 工作区</button>
+              onClick={() => {
+                const support = overviewSupportRef.current;
+                focusOverviewControl(support?.querySelector(':scope > details[open] > summary') ?? support?.querySelector(':scope > details > summary'));
+              }}>前往 CEO 工作区</button>
           </div>
         </header>
         <div className="overview-view overview-command-canvas" hidden={overviewView !== 'graph'}><GraphCanvas
