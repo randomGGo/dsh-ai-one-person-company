@@ -13,7 +13,7 @@ import { createArchiveSemanticSearch } from './archive-semantic-search.mjs';
 import { createPublicSkillCatalog } from './public-skill-catalog.mjs';
 import { createLocalDocumentLibrary } from './local-document-library.mjs';
 import { createReferenceSuggestions } from './reference-suggestions.mjs';
-import { workflowRunFileEvidence } from '../shared/workflow-run-reproduction.mjs';
+import { workflowRunChecks, workflowRunFileEvidence } from '../shared/workflow-run-reproduction.mjs';
 
 const invalid = (name) => { throw new Error(`invalid-${name}-request`); };
 const exactKeys = (value, names) => value && typeof value === 'object' && !Array.isArray(value)
@@ -420,11 +420,12 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
   const workspaceBindingActions = {
     inspectGoalWorkflowDeliveryFile: async (args) => {
       if (isOwnerAction?.() !== true) throw new Error('task-deliverables-owner-required');
-      if (args.length !== 1 || !exactKeys(args[0], ['handoffId', 'stepId', 'attempt', 'resultDigest', 'file', 'logDigest'])) invalid('workflow-delivery-file');
+      if (args.length !== 1 || !exactKeys(args[0], ['handoffId', 'stepId', 'attempt', 'resultDigest', 'file', 'reportReference', 'logDigest'])) invalid('workflow-delivery-file');
       const input = args[0];
       const handoffId = requiredString(input.handoffId, 80, 'task-deliverables-handoff-id');
       const stepId = requiredString(input.stepId, 80, 'goal-workflow-step-id');
       const file = requiredString(input.file, 500, 'task-deliverables-file');
+      if (Object.hasOwn(input, 'reportReference')) requiredString(input.reportReference, 500, 'task-deliverables-report-reference');
       if (!Number.isSafeInteger(input.attempt) || input.attempt < 1
         || typeof input.resultDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.resultDigest)
         || Object.hasOwn(input, 'logDigest') && (typeof input.logDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.logDigest))) invalid('workflow-delivery-version');
@@ -436,19 +437,31 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
         if (!historical && (step.attempt !== input.attempt || !step.result || JSON.stringify(step.result) !== JSON.stringify(attempt.result)
           || step.childHandoffId !== attempt.childHandoffId)) return null;
         const review = historical ? attempt.review : step.review;
-        const { registered, digest } = workflowRunFileEvidence(review, input);
+        if (input.reportReference && !historical) return null;
+        const evidenceInput = input.reportReference ? { ...input, file: input.reportReference } : input;
+        const { registered, digest } = workflowRunFileEvidence(review, evidenceInput);
+        const matchingRun = input.reportReference ? workflowRunChecks(review, input).find(check => check.method === 'run'
+          && check.runEvidence.reference === input.reportReference && check.runEvidence.logDigest === input.logDigest) : null;
         if ((historical || input.logDigest !== undefined) && !digest) return null;
+        if (historical && input.reportReference && (!step.requiredFiles?.includes(file) || !matchingRun
+          || typeof matchingRun.fileVersion !== 'string' || !/^[a-f0-9]{40}$/i.test(matchingRun.fileVersion))) return null;
         if (!historical && !step.requiredFiles?.includes(file) && !registered) return null;
-        return { handoffId: attempt.childHandoffId, historical, registeredTestEvidenceDigest: digest };
+        return { handoffId: attempt.childHandoffId, historical, registeredTestEvidenceDigest: digest,
+          reportReference: input.reportReference, fileVersion: matchingRun?.fileVersion };
       };
       const changed = { status: 'changed', reason: 'workflow-delivery-file-binding-changed', file: null };
       const source = findSource();
       if (!source) return changed;
-      const inspection = await taskDeliverables.inspectTaskDeliverables(source.handoffId, file,
-        { registeredTestEvidenceDigest: source.registeredTestEvidenceDigest, historical: source.historical, verifyLogDigest: input.logDigest !== undefined });
+      const inspection = source.historical && source.reportReference
+        ? taskDeliverables.inspectHistoricalRequiredFile(source.handoffId, file,
+          { reportReference: source.reportReference, logDigest: source.registeredTestEvidenceDigest, fileVersion: source.fileVersion })
+        : await taskDeliverables.inspectTaskDeliverables(source.handoffId, file,
+          { registeredTestEvidenceDigest: source.registeredTestEvidenceDigest, historical: source.historical,
+            verifyLogDigest: input.logDigest !== undefined });
       const current = findSource();
       if (current?.handoffId !== source.handoffId || current.historical !== source.historical
-        || current.registeredTestEvidenceDigest !== source.registeredTestEvidenceDigest) return changed;
+        || current.registeredTestEvidenceDigest !== source.registeredTestEvidenceDigest
+        || current.reportReference !== source.reportReference || current.fileVersion !== source.fileVersion) return changed;
       const binding = inspection.binding;
       return { status: inspection.status, reason: inspection.reason ?? null, file: inspection.artifacts[0] ?? null,
         ...(binding ? { version: { branch: binding.branch, baseCommit: binding.baseCommit,

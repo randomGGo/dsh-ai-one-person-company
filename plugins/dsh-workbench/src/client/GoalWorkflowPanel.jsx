@@ -103,7 +103,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
       </> : attempt.childHandoffId}</p>}
       {attempt.result?.summary && <WorkflowResultPreview text={attempt.result.summary} />}
       <WorkflowHistoricalReview key={attempt.resultDigest} attempt={attempt} current={attempt.attempt === step.attempt}
-        acceptanceItems={step.acceptanceItems} statusText={statusText} onPreviewAttemptFile={inspectAttemptFile} />
+        acceptanceItems={step.acceptanceItems} requiredFiles={step.requiredFiles} statusText={statusText} onPreviewAttemptFile={inspectAttemptFile} />
     </Entry>;
   };
   return <details>

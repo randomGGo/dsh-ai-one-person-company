@@ -648,7 +648,12 @@ it('previews Owner run reports after independent decisions without rebinding old
     const call = async (method, input) => (await owner.invokeProductAction({ method, args: [input] })).value;
     const submitRound = async (reference, runStatus) => {
       const report = path.join(f.workspace, reference);
-      const body = JSON.stringify({ exitCode: runStatus === 'passed' ? 0 : 1 });
+      const fileVersion = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: f.workspace, encoding: 'utf8' }).trim();
+      const requiredDigest = createHash('sha256').update(fs.readFileSync(path.join(f.workspace, required))).digest('hex');
+      const body = JSON.stringify({ schemaVersion: 1, origin: 'dsh-workbench-test-launcher', verificationType: 'offline',
+        exitCode: runStatus === 'passed' ? 0 : 1,
+        source: { commit: fileVersion, dirty: false, finishedCommit: fileVersion, finishedDirty: false },
+        groups: [{ label: 'synthetic run', status: runStatus, files: { [required]: requiredDigest } }] });
       const digest = createHash('sha256').update(body).digest('hex');
       fs.mkdirSync(path.dirname(report), { recursive: true });
       fs.writeFileSync(report, body);
@@ -660,8 +665,8 @@ it('previews Owner run reports after independent decisions without rebinding old
       const version = { handoffId: f.root.id, stepId: f.stepId, attempt: step.attempt, resultDigest: step.attempts.at(-1).resultDigest };
       await call('updateGoalWorkflow', { ...version, action: 'review', decision: 'pending_verification', note: 'Awaiting independent review',
         checks: [{ itemId: step.acceptanceItems[0].id, status: 'pending_verification', evidence: 'Owner run report', method: 'run',
-          fileVersion: digest, runEvidence: { status: runStatus, environment: 'Isolated fixture', reference, logDigest: digest } }] });
-      return { source, version, digest };
+          fileVersion, runEvidence: { status: runStatus, environment: 'Isolated fixture', reference, logDigest: digest } }] });
+      return { source, version, digest, fileVersion };
     };
 
     await f.issue();
@@ -680,13 +685,21 @@ it('previews Owner run reports after independent decisions without rebinding old
     expect(accepted.reviewTask.handoffId).not.toBe(returned.reviewTask.handoffId);
     expect(second.source).not.toBe(first.source);
 
-    const inspect = (version, file) => call('inspectGoalWorkflowDeliveryFile', { ...version, file });
+    const inspect = (version, file, reportReference, logDigest) => call('inspectGoalWorkflowDeliveryFile',
+      { ...version, file, ...(reportReference ? { reportReference, logDigest } : {}) });
+    expect(await inspect(first.version, required, firstReport, first.digest)).toMatchObject({
+      reason: null, file: { status: 'verified', digest: createHash('sha256').update('export const acceptsEmptySkills = false;').digest('hex'), change: 'historical' },
+    });
+    expect(await inspect(first.version, required, firstReport, '0'.repeat(64))).toMatchObject({ status: 'changed', file: null });
+    expect(await inspect(first.version, required, secondReport, second.digest)).toMatchObject({ status: 'changed', file: null });
     expect(await inspect(first.version, firstReport)).toMatchObject({ reason: null, file: { status: 'verified', digest: first.digest } });
     expect((await inspect(second.version, secondReport)).file).toMatchObject({ status: 'verified', digest: second.digest });
     expect(await inspect(second.version, firstReport)).toMatchObject({ status: 'changed', file: null });
     expect(await inspect({ ...first.version, resultDigest: second.version.resultDigest }, firstReport)).toMatchObject({ status: 'changed', file: null });
     fs.writeFileSync(path.join(f.workspace, firstReport), '{"exitCode":0}');
     expect((await inspect(first.version, firstReport)).file).toMatchObject({ status: 'unverified', reason: 'registered-test-evidence-digest-mismatch' });
+    expect(await inspect(first.version, required, firstReport, first.digest)).toMatchObject({ status: 'unavailable',
+      file: { status: 'unverified', reason: 'historical-required-file-unverified' } });
   } finally { await product.close(); }
 }, 45_000);
 

@@ -56,6 +56,34 @@ afterEach(() => {
 });
 
 describe('task deliverables workspace inspection', () => {
+  it('previews only a digest-matched required file from its registered historical commit', () => {
+    const { root, baseCommit } = createRepo();
+    const file = 'docs/changed.txt';
+    const fileBytes = fs.readFileSync(path.join(root, file));
+    const fileDigest = createHash('sha256').update(fileBytes).digest('hex');
+    const fileVersion = baseCommit;
+    const reportReference = '.work/dsh-workbench-test-evidence/run-abc123/run.json';
+    const reportPath = path.join(root, reportReference);
+    fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+    const payload = JSON.stringify({ schemaVersion: 1, origin: 'dsh-workbench-test-launcher', verificationType: 'offline',
+      source: { commit: fileVersion, dirty: false, finishedCommit: fileVersion, finishedDirty: false },
+      groups: [{ files: { [file]: fileDigest } }] });
+    fs.writeFileSync(reportPath, payload);
+    const logDigest = createHash('sha256').update(payload).digest('hex');
+    const resolve = resolver(root, baseCommit, { declaredScope: ['docs', reportReference] });
+    const service = createTaskDeliverablesService({ store: { getHandoff: () => task },
+      resolveWorkspace: resolve, resolveEvidenceWorkspace: resolve });
+    const inspect = (changes = {}) => service.inspectHistoricalRequiredFile(task.id, file,
+      { reportReference, logDigest, fileVersion, ...changes }).artifacts[0];
+    expect(inspect()).toMatchObject({ status: 'verified', digest: fileDigest, preview: 'before\n', change: 'historical' });
+    expect(inspect({ fileVersion: 'f'.repeat(40) }).reason).toBe('historical-required-file-unverified');
+    expect(inspect({ reportReference: 'docs/changed.txt' }).reason).toBe('historical-required-file-unverified');
+    expect(inspect({ logDigest: '0'.repeat(64) }).reason).toBe('historical-required-file-unverified');
+    fs.writeFileSync(reportPath, payload.replace(fileDigest, '0'.repeat(64)));
+    expect(inspect().reason).toBe('historical-required-file-unverified');
+    expect(service.inspectHistoricalRequiredFile(task.id, 'private.txt', { reportReference, logDigest, fileVersion }).status).toBe('unavailable');
+  });
+
   it('reads paths separately when a Git path has a newline', () => {
     const { root, baseCommit } = createRepo();
     const reportedRoot = root + '\ncontinuation';

@@ -341,6 +341,48 @@ export function createTaskDeliverablesService({ store, resolveWorkspace, resolve
         });
       } catch { return null; }
     },
+    inspectHistoricalRequiredFile(handoffId, file, { reportReference, logDigest, fileVersion } = {}) {
+      const reason = 'historical-required-file-unverified';
+      const unavailable = { status: 'unavailable', reason, artifacts: [{ path: file, status: 'unverified', reason }] };
+      if (!resolveEvidenceWorkspace || safeRelativePath(file) !== file || !isRegisteredTestReport(reportReference, logDigest)
+        || !HASH.test(fileVersion ?? '')) return unavailable;
+      try {
+        const resolved = resolveEvidenceWorkspace(handoffId);
+        const before = inspectBinding(handoffId, resolved, true);
+        if (!before) return unavailable;
+        const { workspaceRoot, declaredScope, currentCommit } = before.binding;
+        if (!inScope(file, declaredScope) || !inScope(reportReference, declaredScope) || configuredFilters(workspaceRoot)) return unavailable;
+        const report = readStableFile(workspaceRoot, reportReference, MAX_TEST_REPORT_BYTES, true);
+        if (report.status !== 'verified' || report.digest !== logDigest) return unavailable;
+        const payload = JSON.parse(report.preview);
+        const commit = fileVersion.toLowerCase();
+        if (payload?.schemaVersion !== 1 || payload.origin !== 'dsh-workbench-test-launcher' || payload.verificationType !== 'offline'
+          || payload.source?.dirty !== false || payload.source?.finishedDirty !== false
+          || payload.source?.commit?.toLowerCase() !== commit || payload.source?.finishedCommit?.toLowerCase() !== commit
+          || commit !== currentCommit.toLowerCase() || !Array.isArray(payload.groups) || payload.groups.length > 4) return unavailable;
+        const hashes = payload.groups.flatMap(group => group?.files && Object.hasOwn(group.files, file) ? [group.files[file]] : []);
+        if (!hashes.length || hashes.some(hash => typeof hash !== 'string' || !/^[a-f0-9]{64}$/i.test(hash))
+          || new Set(hashes.map(hash => hash.toLowerCase())).size !== 1) return unavailable;
+        const tree = git(workspaceRoot, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', pathSpec(file, false)]).toString('utf8');
+        const [entry, end] = tree.split('\0');
+        const [metadata, name] = entry.split('\t');
+        const [mode, type, objectId] = metadata.split(' ');
+        if (end !== '' || name !== file || type !== 'blob' || !/^100(?:644|755)$/.test(mode) || !HASH.test(objectId ?? '')) return unavailable;
+        const size = Number(gitText(workspaceRoot, ['cat-file', '-s', objectId]));
+        if (!Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_BYTES) return unavailable;
+        const bytes = git(workspaceRoot, ['cat-file', 'blob', objectId], { maxBuffer: MAX_FILE_BYTES + 1 });
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        if (bytes.length !== size || bytes.includes(0) || digest !== hashes[0].toLowerCase()) return unavailable;
+        const afterReport = readStableFile(workspaceRoot, reportReference, MAX_TEST_REPORT_BYTES, true);
+        const after = inspectBinding(handoffId, resolveEvidenceWorkspace(handoffId), true);
+        if (!after || afterReport.status !== 'verified' || afterReport.digest !== logDigest
+          || bindingSnapshot(before) !== bindingSnapshot(after)) return { ...unavailable, status: 'changed' };
+        const preview = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+        const artifact = { path: file, status: 'verified', change: 'historical', size, digest, preview: preview.slice(0, MAX_PREVIEW_BYTES),
+          previewTruncated: preview.length > MAX_PREVIEW_BYTES };
+        return { status: 'verified', reason: null, binding: before.binding, artifacts: [artifact] };
+      } catch { return unavailable; }
+    },
     verifyAcceptanceFiles(handoffId, { revision, files }, registeredDigests) {
       try {
         const before = inspectBinding(handoffId, resolveWorkspace(handoffId));

@@ -38,6 +38,7 @@ const artifactReasonLabel = {
   'file-not-in-observed-changes': '当前绑定范围内没有观测到此路径的改动',
   'file-not-in-workspace-evidence': '未在绑定仓库中找到该文件',
   'registered-test-evidence-digest-mismatch': '当前本地报告与登记指纹不一致，请查回原始报告',
+  'historical-required-file-unverified': '无法按该轮报告和 Git 提交核验原文件。可展开该轮运行报告查看登记证据。',
   'git-inspection-failed': 'Git 只读检查失败',
   'inspection-timeout': '工作区读取超过 15 秒，请重试',
   'inspection-failed': '文件与差异检查失败',
@@ -219,7 +220,7 @@ export function WorkflowReviewChecks({ review, acceptanceItems, statusText, onPr
   </li>)}</ul>;
 }
 
-export function WorkflowHistoricalReview({ attempt, current, acceptanceItems, statusText, onPreviewAttemptFile }) {
+export function WorkflowHistoricalReview({ attempt, current, acceptanceItems, requiredFiles, statusText, onPreviewAttemptFile }) {
   const { review, attempt: number, resultDigest } = attempt;
   if (!review) return null;
   const onPreviewFile = onPreviewAttemptFile && resultDigest
@@ -229,11 +230,31 @@ export function WorkflowHistoricalReview({ attempt, current, acceptanceItems, st
   return <>
     <p>复核：{statusText(review.decision)}{review.note && <> · {review.note}</>}</p>
     {!current && renderChecks(review)}
+    {!current && <HistoricalRequiredFiles attempt={attempt} files={requiredFiles} onPreview={onPreviewAttemptFile} />}
     {review.history?.map((entry, index) => <details key={index}>
       <summary>此前复核：{statusText(entry.decision)}{entry.note && <> · {entry.note}</>}</summary>
       {renderChecks(entry)}
     </details>)}
   </>;
+}
+
+function HistoricalRequiredFiles({ attempt, files, onPreview }) {
+  const id = useId();
+  if (!files?.length || !onPreview || !attempt.childHandoffId) return null;
+  const registered = workflowRunChecks(attempt.review, attempt).filter(({ method, runEvidence, fileVersion }) => method === 'run'
+    && typeof runEvidence.reference === 'string' && /^\.work\/dsh-workbench-test-evidence\/run-[a-z0-9]{6}\/run\.json$/iu.test(runEvidence.reference)
+    && /^[a-f0-9]{64}$/u.test(runEvidence.logDigest ?? '') && /^[a-f0-9]{40}$/iu.test(fileVersion ?? ''));
+  const reports = [...new Map(registered.map(({ runEvidence }) => [runEvidence.reference, runEvidence])).values()];
+  if (!reports.length) return <p>该轮没有可用于核对原文件的已登记报告。</p>;
+  return <details>
+    <summary>预览第 {attempt.attempt} 轮必交原文件</summary>
+    {reports.map(({ reference, logDigest }, reportIndex) => <section key={reference} aria-label={`报告 ${reportIndex + 1} 登记的必交文件`}>
+      {reports.length > 1 && <p>登记报告 <code>{reference}</code></p>}
+      {files.map((file, index) => <WorkflowFilePreview key={file} file={file} fileControlId={`${id}-${reportIndex}-${index}`}
+        label="预览此轮原文件" onPreview={() => onPreview({ file, reportReference: reference, logDigest,
+          attempt: attempt.attempt, resultDigest: attempt.resultDigest })} />)}
+    </section>)}
+  </details>;
 }
 
 export function WorkflowRoleGuideSnapshot({ guide }) {
@@ -306,6 +327,7 @@ function WorkflowReworkComparison({ step, statusText, onPreviewFile, onPreviewHi
         {attempt.resultDigest && <details>
           <summary>交付结果指纹</summary><code>{attempt.resultDigest}</code>
         </details>}
+        {attempt === prior && <HistoricalRequiredFiles attempt={attempt} files={step.requiredFiles} onPreview={onPreviewHistoricalFile} />}
       </section>)}
     </div>
     {items.length > 0 && <ul className="workflow-review-results">{items.map(item => {
