@@ -3968,7 +3968,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       />}
       {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState}
         resultSummaryRevision={workspace.overviewHandoffsRevision} readResultSummaries={adapter.getOverviewResultSummaries}
-        onRefreshResultSummaries={refreshBlocked ? undefined : refreshWorkbench}
+        onRefreshWorkspace={refreshWorkbench} refreshBlocked={refreshBlocked}
         handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} activeWorkflowByTask={activeWorkflowByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
         if (!composerOpen) {
           if (hasOtherDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }

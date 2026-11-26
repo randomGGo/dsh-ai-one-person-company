@@ -14,12 +14,20 @@ it('keeps first-use Todo compact and restores search when tasks can be looked up
       import { TodoPage } from './WorkspacePages.jsx';
       const task = { id: 'completed-task', goal: '合成发布说明', execution: { status: 'completed', result: { summary: '旧成果检索标记' } } };
       const updated = { ...task, goal: '更新后的测试目标', execution: { ...task.execution, status: 'failed' } };
-      const unreadableTask = { handoffId: 'unreadable-task', goal: '合成不可读任务' };
+      const unreadableTask = { handoffId: 'unreadable-task', goal: '合成不可读任务', cardId: 'fixture-card' };
+      const repaired = { id: unreadableTask.handoffId, goal: unreadableTask.goal, cardId: unreadableTask.cardId,
+        createdAt: '2026-11-25T02:00:00Z', execution: { status: 'completed' } };
       function Fixture() {
         const [state, setState] = useState('empty');
         window.setTodoFixture = setState;
-        return <TodoPage handoffs={state === 'readable' ? [task] : state === 'updated' ? [updated] : []} cards={[]}
+        return <TodoPage handoffs={state === 'readable' ? [task] : state === 'updated' ? [updated] : state === 'repaired' ? [repaired] : []}
+          cards={state === 'unreadable' || state === 'repaired' ? [{ id: 'fixture-card', title: '编号查找合成卡片' }] : []}
           unreadableHandoffs={state === 'unreadable' ? [unreadableTask] : []}
+          onRefreshWorkspace={async () => {
+            if (!window.todoRetrySucceeds) return false;
+            setState('repaired');
+            return true;
+          }}
           composerTriggerRef={useRef(null)} onCompose={() => {}} executionStatus={String} formatDate={String} />;
       }
       createRoot(document.getElementById('root')).render(<Fixture />);
@@ -48,8 +56,21 @@ it('keeps first-use Todo compact and restores search when tasks can be looked up
     expect(await empty.count()).toBe(0);
     expect(await filter.count()).toBe(0);
     expect((await search.boundingBox()).width).toBeGreaterThan(220);
-    await search.fill('任务编号：unreadable-task');
-    await page.getByText('此任务记录暂时无法读取', { exact: true }).waitFor();
+    await search.fill('编号 unreadable-task');
+    const results = page.getByRole('region', { name: '任务筛选结果' });
+    await results.getByText('此任务记录暂时无法读取', { exact: true }).waitFor();
+    await results.getByText('合成不可读任务', { exact: true }).waitFor();
+    await results.getByText(/编号查找合成卡片 · 编号 unreadable-task/u).waitFor();
+    expect(await page.getByText(/匹配 0 条任务/u).count()).toBe(0);
+    const retry = results.getByRole('button', { name: '重新读取任务记录', exact: true });
+    await retry.press('Enter');
+    await results.getByRole('alert').filter({ hasText: '重新读取失败，可以重试。' }).waitFor();
+    await page.evaluate(() => { window.todoRetrySucceeds = true; });
+    await retry.press('Enter');
+    await results.getByText('按任务编号匹配', { exact: false }).waitFor();
+    await search.and(page.locator(':focus')).waitFor();
+    expect(await search.inputValue()).toBe('编号 unreadable-task');
+    expect(await results.getByText('此任务记录暂时无法读取', { exact: true }).count()).toBe(0);
     await page.evaluate(() => window.setTodoFixture('empty'));
     await page.getByRole('button', { name: '清除搜索', exact: true }).press('Enter');
     await empty.waitFor();

@@ -173,7 +173,7 @@ const TASK_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export function taskNumberFromQuery(query) {
   const text = query.trim();
-  const label = text.match(/^任务编号\s*[:：]\s*/u);
+  const label = text.match(/^(?:任务编号\s*[:：]\s*|编号(?:\s*[:：]\s*|\s+))/u);
   if (!label) return TASK_UUID.test(text) ? text.toLowerCase() : undefined;
   const id = text.slice(label[0].length);
   if (!/^[0-9A-Za-z_-]{1,80}$/.test(id)) return null;

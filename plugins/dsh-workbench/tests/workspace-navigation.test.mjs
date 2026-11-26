@@ -452,6 +452,8 @@ describe('workspace navigation data views', () => {
     expect(filterTodoGroups(tasks, [], 'failed', `任务编号：${id.toUpperCase()}`)[0].items).toEqual([target]);
     expect(filterTodoGroups(tasks, [], 'recent', id)[0].items).toEqual([target]);
     expect(filterTodoGroups(tasks, [], 'queued', '任务编号: older')[0].items).toEqual([tasks[1]]);
+    expect(filterTodoGroups(tasks, [], 'queued', '编号 older')[0].items).toEqual([tasks[1]]);
+    expect(filterTodoGroups(tasks, [], 'queued', `编号：${id.toUpperCase()}`)[0].items).toEqual([target]);
     expect(filterTodoGroups(tasks, [], 'all', '任务编号：unknown')).toEqual([]);
     expect(filterTodoGroups(tasks, [], 'all', '任务编号：older\nunwanted')).toEqual([]);
   });

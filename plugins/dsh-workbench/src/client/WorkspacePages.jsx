@@ -2216,7 +2216,31 @@ function groupPendingDeliveries(deliveries) {
   return byTask;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshResultSummaries }) {
+function TodoUnreadableResult({ task, card, unreadableCount, onRefresh, refreshBlocked, onRestoreFocus }) {
+  const [refreshState, setRefreshState] = useState(null);
+  return <div className="todo-unreadable-result">
+    <p role="status"><b>{task ? '此任务记录暂时无法读取' : '暂无可查看的交办记录'}</b></p>
+    {task ? <>
+      <strong>{taskGoalPreview(task.goal ?? '') || '未记录任务目标'}</strong>
+      <p>{card && `${card.title} · `}编号 <code>{task.handoffId}</code></p>
+    </> : <p>{unreadableCount} 条交办暂不可读。</p>}
+    {refreshState === 'failed' && <p role="alert">重新读取失败，可以重试。</p>}
+    {onRefresh && <button className="button" type="button" aria-disabled={refreshBlocked || refreshState === 'reading' || undefined}
+      onClick={async event => {
+        if (refreshBlocked || refreshState === 'reading') return;
+        const control = event.currentTarget;
+        const hadFocus = document.activeElement === control;
+        setRefreshState('reading');
+        const ok = await onRefresh();
+        setRefreshState(ok ? null : 'failed');
+        if (ok && hadFocus) requestAnimationFrame(() => {
+          if (!control.isConnected && document.activeElement === document.body) onRestoreFocus();
+        });
+      }}>{refreshState === 'reading' ? '正在重新读取…' : '重新读取任务记录'}</button>}
+  </div>;
+}
+
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2289,7 +2313,6 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const isQuickFilter = quickFilters.some(({ id }) => id === filter);
   const taskNumber = taskNumberFromQuery(query);
   const exactTask = taskNumber !== undefined;
-  const unreadable = exactTask && unreadableHandoffs.some((item) => item.handoffId === taskNumber);
   const hasKeyword = !exactTask && Boolean(query.trim());
   const hasSummaryPreviews = useMemo(() => handoffs.some((task) => task.execution?.result?.summaryTruncated === true), [handoffs]);
   const needsSummaries = hasKeyword && hasSummaryPreviews && Boolean(resultSummaryRevision && readResultSummaries);
@@ -2322,6 +2345,9 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     ? filter === 'all' ? allMatches : filterTodoGroups(handoffs, cards, filter, '', activityById, allMatches)
     : filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups, recentTasks, matchesTask);
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
+  const unreadableTask = !matchedCount && typeof taskNumber === 'string'
+    ? unreadableHandoffs.find((item) => item.handoffId === taskNumber) : null;
+  const showUnreadableWorkspace = hasUnreadableTasks && !hasReadableTasks && !query.trim() && !composerOpen;
   const allMatchedCount = allMatches?.reduce((count, group) => count + group.items.length, 0) ?? matchedCount;
   const hasMatchesOutsideFilter = allMatchedCount > matchedCount;
   const resultNeedle = exactTask ? '' : query.trim().toLocaleLowerCase();
@@ -2332,7 +2358,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     || pendingUserDecisions.some((request) => `review:${request.id}` === reviewReadFeedback.key)
   );
   const emptyTaskTitle = exactTask
-    ? taskNumber === null ? '任务编号格式无效' : unreadable ? '此任务记录暂时无法读取' : '此工作台找不到该任务编号'
+    ? taskNumber === null ? '任务编号格式无效' : '此工作台找不到该任务编号'
     : hasMatchesOutsideFilter ? '当前筛选没有匹配的任务' : query.trim() ? '没有匹配的任务'
       : filter === 'followUp' ? '没有待跟进的执行任务' : '此状态暂无任务';
   return <section className="workspace-page todo-page wb-ui-surface">
@@ -2426,7 +2452,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       <WorkspaceSearch label="搜索任务" placeholder="任务、编号、卡片、项目、成员或成果" query={query}
         onQueryChange={setQuery} inputRef={searchControl} resultsId="todo-task-results" />
     </div>}
-    {(matchedCount > 0 || query.trim()) && <div className="todo-task-result-summary">
+    {!unreadableTask && (matchedCount > 0 || query.trim()) && <div className="todo-task-result-summary">
       <p className="todo-task-result-count" role="status">{exactTask ? '按编号查找 · 全部状态 · ' : hasMatchesOutsideFilter ? '当前筛选' : ''}{searchIncomplete ? '已匹配' : '匹配'} {matchedCount} 条任务
         {hasMatchesOutsideFilter && ` · 筛选外还有 ${allMatchedCount - matchedCount} 条`}
         {searchIncomplete && (currentSummaryRead?.stale ? ' · 任务有更新，刷新后继续搜索'
@@ -2435,22 +2461,26 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         searchControl.current?.focus();
         setSummaryRead(null);
       }}>重试成果搜索</button>}
-      {searchIncomplete && currentSummaryRead?.stale && <button className="button" type="button" disabled={!onRefreshResultSummaries} onClick={() => {
+      {searchIncomplete && currentSummaryRead?.stale && <button className="button" type="button" disabled={refreshBlocked || !onRefreshWorkspace} onClick={() => {
         searchControl.current?.focus();
-        void onRefreshResultSummaries();
+        void onRefreshWorkspace();
       }}>刷新并继续搜索</button>}
       {hasMatchesOutsideFilter && <button className="button" type="button" aria-controls="todo-task-results" onClick={showAllTasks}>查看全部 {allMatchedCount} 条匹配</button>}
     </div>}
     <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>{groups.map((group) =>
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
         onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} exactTask={exactTask} resultNeedle={resultNeedle} fullSummaries={fullSummaries} />
-    )}</div>
-    {!hasReadableTasks && !query.trim() && !composerOpen && (hasUnreadableTasks
-      ? <p className="workspace-empty"><b>暂无可查看的交办记录</b><span>可刷新工作台后再查找。</span></p>
-      : <p className="workspace-empty"><b>还没有交办记录</b><span>{composerHasDraft ? '点「继续交办草稿」回到已填写的内容。' : `点「新建交办」写下目标。${cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}`}</span></p>)}
-    {(hasReadableTasks || query.trim()) && !matchedCount && !searchIncomplete && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
+    )}
+      {(unreadableTask || showUnreadableWorkspace) && <TodoUnreadableResult key={unreadableTask?.handoffId ?? 'all'}
+        task={unreadableTask} card={unreadableTask?.cardId && cards.find(card => card.id === unreadableTask.cardId)}
+        unreadableCount={unreadableHandoffs.length} onRefresh={onRefreshWorkspace} refreshBlocked={refreshBlocked}
+        onRestoreFocus={() => (searchControl.current ?? composerTriggerRef?.current)?.focus()} />}
+    </div>
+    {!hasReadableTasks && !hasUnreadableTasks && !query.trim() && !composerOpen &&
+      <p className="workspace-empty"><b>还没有交办记录</b><span>{composerHasDraft ? '点「继续交办草稿」回到已填写的内容。' : `点「新建交办」写下目标。${cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}`}</span></p>}
+    {!unreadableTask && (hasReadableTasks || query.trim()) && !matchedCount && !searchIncomplete && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
       {exactTask && <span>{taskNumber === null ? '请粘贴从任务详情复制的完整编号。'
-        : unreadable ? '可刷新工作台后再查找。' : '请检查编号，并确认正在使用原工作台。'}</span>}
+        : '请检查编号，并确认正在使用原工作台。'}</span>}
       {!query.trim() && hasReadableTasks && filter !== 'all' && <button className="text-link" type="button" onClick={showAllTasks}>查看全部任务</button>}
     </div>}
     </section>
