@@ -6051,7 +6051,7 @@ export class WorkbenchStore {
         handoff = toHandoff(row, summary === undefined ? undefined : { summary });
       } catch (error) {
         if (!(error instanceof SyntaxError) || !onInvalidJson) throw error;
-        onInvalidJson({ handoffId: row.id, goal: row.goal });
+        onInvalidJson({ handoffId: row.id, goal: row.goal, cardId: row.card_id });
         return;
       }
       handoffs.push(handoff);

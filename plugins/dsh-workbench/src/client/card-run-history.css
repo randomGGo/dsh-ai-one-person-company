@@ -2,6 +2,7 @@
 .workbench .card-run-history h3, .workbench .card-run-history p { margin: 0; }
 .workbench .card-run-history .card-run-history-match, .workbench .card-run-history small { color: #a4bac9; font-size: .75rem; }
 .workbench .card-run-history-controls { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: start; }
+.workbench .card-run-history-unavailable { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 6px 8px; border-inline-start: 2px solid #d6ae78; background: #222821; overflow-wrap: anywhere; }
 .workbench .card-run-history-filters { flex: 1 1 13rem; min-width: 0; }
 .workbench .card-run-history-filters summary { cursor: pointer; width: fit-content; max-width: 100%; color: #aec9d5; overflow-wrap: anywhere; }
 .workbench .card-run-history-filters summary small { display: block; margin-block-start: 2px; }

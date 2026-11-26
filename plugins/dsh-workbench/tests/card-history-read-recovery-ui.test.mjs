@@ -17,6 +17,14 @@ const fixture = `
   const { requestId, ...summary } = task;
   const data = { cards:[card,otherCard], agents:[], handoffs:[], overviewHandoffs:[summary],
     todoOverviewCapability:true, taskDetailScopeCapability:true, taskHistoryBodyScopeCapability:true };
+  const unreadableOnThisCard = { handoffId: task.id, goal: task.goal, cardId: card.id };
+  const unreadableOnOtherCard = { handoffId: 'fixture-other-unreadable', goal: '卡片乙不可读交办', cardId: otherCard.id };
+  const readFixture = () => {
+    if (window.unreadableMode === 'offline') throw Error('合成工作台读取失败');
+    if (window.unreadableMode === 'broken') return { ...data, overviewHandoffs: [], unreadableHandoffs: [unreadableOnThisCard, unreadableOnOtherCard] };
+    if (window.unreadableMode === 'fixed') return { ...data, unreadableHandoffs: [unreadableOnOtherCard] };
+    return data;
+  };
   window.fixtureReadCalls = [];
   const history = async (cardId, ids) => {
     const mode = window.historyOutcome;
@@ -27,8 +35,8 @@ const fixture = `
     return { ...data, detailCardId:cardId, detailHandoffIds:ids, handoffs:mode === 'wrong-card' ? [] : [task] };
   };
   const adapter = {
-    getWorkspace: async () => ({ ...data, handoffs:[task] }),
-    getWorkspaceOverview: async () => data,
+    getWorkspace: async () => ({ ...readFixture(), handoffs: window.unreadableMode === 'broken' ? [] : [task] }),
+    getWorkspaceOverview: async () => readFixture(),
     getWorkspaceDetail: async (cardId) => history(cardId, [task.id]),
     getWorkspaceTaskHistory: history,
     getHandoff: async () => ({ ...task, cardId:otherCard.id, snapshot:{ ...task.snapshot, card:otherCard } }),
@@ -43,7 +51,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withHistory(run) {
+async function withHistory(run, unreadableMode = null) {
   const browser = await chromium.launch({ channel:'msedge', headless:true,
     args:['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   try {
@@ -52,6 +60,7 @@ async function withHistory(run) {
     await page.route('**/*', route => route.abort());
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content:styles });
+    await page.evaluate(value => { window.unreadableMode = value; }, unreadableMode);
     await page.addScriptTag({ content:bundle });
     const list = page.getByRole('group',{ name:'总览视图' }).getByRole('button',{ name:'卡片列表', exact:true });
     await list.press('Enter');
@@ -64,6 +73,29 @@ async function withHistory(run) {
     await run({ page, list, cardSearch, history, search, open });
   } finally { await browser.close(); }
 }
+
+it('distinguishes unreadable tasks from an empty card, matches its exact number and retries in place', () => withHistory(async ({ page, history, search, open }) => {
+  await history.getByRole('status').filter({ hasText: '本卡有 1 条交办暂不可读。' }).waitFor();
+  expect(await history.getByText('没有已读回的交办记录。', { exact:true }).count()).toBe(0);
+  await search.fill('任务编号：fixture-other-unreadable');
+  await history.getByText(/匹配 0 条/u).waitFor();
+  expect(await history.getByText('卡片乙不可读交办', { exact:false }).count()).toBe(0);
+  await search.fill('任务编号：fixture-task-a');
+  await history.getByText('此任务属于本卡，详情暂不可读。', { exact:true }).waitFor();
+  expect(await open.count()).toBe(0);
+  const retry = history.getByRole('button', { name:'重新读取交办', exact:true });
+  await page.evaluate(() => { window.unreadableMode='offline'; });
+  await retry.press('Enter');
+  await history.getByRole('alert').filter({ hasText: '重新读取失败，请重试。' }).waitFor();
+  expect(await search.inputValue()).toBe('任务编号：fixture-task-a');
+  await page.evaluate(() => { window.unreadableMode='fixed'; });
+  await retry.press('Enter');
+  await open.waitFor();
+  await search.and(page.locator(':focus')).waitFor();
+  expect(await history.getByText(/本卡有.*暂不可读/u).count()).toBe(0);
+  expect(await search.inputValue()).toBe('任务编号：fixture-task-a');
+  expect(await page.evaluate(() => window.fixtureReadCalls.length)).toBe(0);
+}, 'broken'), 20_000);
 
 it('keeps the scoped task read at its row and restores the history search when the row is filtered out', () => withHistory(async ({ page, history, search, open }) => {
   await page.evaluate(() => { window.historyOutcome='failure'; });

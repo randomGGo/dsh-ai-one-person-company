@@ -4167,6 +4167,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{selectedCardAssignee.label}</b></p></div>
           {(activeTab === 'overview' || activeTab === 'agentSettings') && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
             describeExecution={overviewExecutionStatus} busy={busy}
+            unreadableHandoffs={workspace.unreadableHandoffs} onRefresh={refreshWorkbench} refreshBlocked={refreshBlocked}
             readFeedback={taskReadFromCardHistory && taskOpenFeedback.summary.cardId === selectedCard.id
               ? { taskId: taskOpenFeedback.summary.id, content: taskReadNotice } : undefined}
             restoreView={cardHistoryOrigin?.restoring && cardHistoryOrigin.cardId === selectedCard.id ? cardHistoryOrigin.view : undefined}

@@ -649,7 +649,7 @@ describe('conditional workspace refresh', () => {
     const changed = await readOverview(overview.workspaceRevision);
     expect(changed.workspaceRevision).not.toBe(overview.workspaceRevision);
     expect(changed.overviewHandoffs).toEqual([]);
-    expect(changed.unreadableHandoffs).toEqual([{ handoffId: task.id, goal: task.goal }]);
+    expect(changed.unreadableHandoffs).toEqual([{ handoffId: task.id, goal: task.goal, cardId: task.cardId }]);
     await expect(readOverview('invalid')).rejects.toThrow('invalid-workspace-revision');
     const guest = new RemoteService({ invocation: { peer: { principal: { kind: 'guest' } } } }, store, {});
     await expect(guest.invokeProductAction({ method: 'getWorkspaceOverview', args: [] })).rejects.toThrow('owner-required');
@@ -704,7 +704,7 @@ describe('conditional workspace refresh', () => {
     const read = (...args) => remote.invokeProductAction({ method: 'getWorkspaceDetail', args }).then(({ value }) => value);
     const scopeA = await read(first.id);
     expect(scopeA).toMatchObject({ detailCardId: first.id, taskDetailScopeCapability: true,
-      unreadableHandoffs: [{ handoffId: invalid.id, goal: invalid.goal }] });
+      unreadableHandoffs: [{ handoffId: invalid.id, goal: invalid.goal, cardId: second.id }] });
     expect(scopeA.handoffs.map(item => item.id).sort()).toEqual([a.id, sibling.id].sort());
     expect(scopeA.handoffs.every(item => item.snapshot.card.description === 'Frozen A')).toBe(true);
     expect(usage.mock.calls[0][0].map(item => item.id).sort()).toEqual([a.id, sibling.id].sort());
@@ -755,7 +755,7 @@ describe('conditional workspace refresh', () => {
     try {
       const { value } = await remote.invokeProductAction({ method: 'getWorkspaceDetail', args: [card.id] });
       expect(value.handoffs).toEqual([]);
-      expect(value.unreadableHandoffs).toEqual([{ handoffId: task.id, goal: task.goal }]);
+      expect(value.unreadableHandoffs).toEqual([{ handoffId: task.id, goal: task.goal, cardId: card.id }]);
       expect(spy.mock.calls.map(([options]) => options.cardId)).toEqual([card.id, undefined]);
       observer.prepare('UPDATE workbench_handoffs SET snapshot_json=? WHERE id=?').run(JSON.stringify(task.snapshot), task.id);
       expect((await overview()).overviewHandoffs).toEqual([expect.objectContaining({ id: task.id })]);
@@ -786,7 +786,7 @@ describe('conditional workspace refresh', () => {
     expect(cold.agentSessionUsages.map(({ taskId }) => taskId)).toEqual([first.id]);
     expect(cold.handoffs[0].execution.result).toEqual(result);
     expect(cold.overviewHandoffs.find(task => task.id === sibling.id).execution.result).toEqual({ summary: result.summary });
-    expect(cold.unreadableHandoffs).toEqual([{ handoffId: invalid.id, goal: invalid.goal }]);
+    expect(cold.unreadableHandoffs).toEqual([{ handoffId: invalid.id, goal: invalid.goal, cardId: invalid.cardId }]);
     expect(cold.taskHistoryBodyScopeCapability).toBe(true);
     expect(await read(cardId, [invalid.id, first.id, unrelated.id, first.id], cold.workspaceRevision)).toEqual({ unchanged: true });
     const siblingOpen = await read(cardId, [sibling.id], cold.workspaceRevision);
@@ -916,7 +916,7 @@ describe('conditional workspace refresh', () => {
     const refreshed = await remote.getWorkspaceRefresh({ revision: initial.workspaceRevision });
     expect(refreshed.workspaceRevision).not.toBe(initial.workspaceRevision);
     expect(refreshed.handoffs.map(({ id }) => id)).toEqual([healthy.id]);
-    expect(refreshed.unreadableHandoffs).toEqual([{ handoffId: damaged.id, goal: damaged.goal }]);
+    expect(refreshed.unreadableHandoffs).toEqual([{ handoffId: damaged.id, goal: damaged.goal, cardId }]);
     expect(refreshed.reviewRequests).toContainEqual(expect.objectContaining({ id: review.id, resultBinding: 'stale' }));
     expect(await remote.getWorkspace()).toEqual(refreshed);
     expect(await remote.getWorkspaceRefresh({ revision: refreshed.workspaceRevision })).toEqual({ unchanged: true });

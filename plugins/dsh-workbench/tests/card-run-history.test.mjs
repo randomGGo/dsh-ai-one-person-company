@@ -41,7 +41,7 @@ it('keeps card run history separate and filters only the available readback', as
     await page.addStyleTag({ content: await readFile(path.join(client, 'card-run-history.css'), 'utf8') });
     await page.addScriptTag({ content: bundle });
     const history = page.getByRole('region', { name: '此卡片的运行历史' });
-    await history.getByText('已读回 7 条').waitFor();
+    await history.getByText('已读回 7 条 · 已显示 3 条', { exact: true }).waitFor();
     expect(await history.getByRole('listitem').count()).toBe(3);
     expect(await history.getByText('另一张卡片').count()).toBe(0);
     const repeated = history.getByRole('button', { name: /^独立复核合成交付/ });
@@ -70,9 +70,11 @@ it('keeps card run history separate and filters only the available readback', as
     expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     expect(await repeated.first().locator('strong').evaluate(el =>
       el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) * 2 + 1)).toBe(true);
-    const more = history.getByRole('button', { name: '显示更多运行记录' });
+    const more = history.getByRole('button', { name: /^显示更多运行记录/u });
+    expect(await more.innerText()).toContain('剩余 4 条');
     await more.press('Enter');
     expect(await history.getByRole('listitem').count()).toBe(6);
+    expect(await more.innerText()).toContain('剩余 1 条');
     expect(await history.locator('button:focus').textContent()).toContain('此卡第四条');
     await more.press('Enter');
     expect(await history.getByRole('listitem').count()).toBe(7);

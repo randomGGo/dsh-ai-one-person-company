@@ -5,12 +5,15 @@ import { taskGoalPreview, taskNumberFromQuery, taskSearchMatchExcerpt } from './
 import './card-run-history.css';
 
 const BATCH_SIZE = 3;
+const NO_UNREADABLE_HANDOFFS = [];
 
-export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false }) {
+export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false,
+  unreadableHandoffs = NO_UNREADABLE_HANDOFFS, onRefresh, refreshBlocked = false }) {
   const [query, setQuery] = useState(restoreView?.query ?? '');
   const [status, setStatus] = useState(restoreView?.status ?? '');
   const [date, setDate] = useState(restoreView?.date ?? '');
   const [limit, setLimit] = useState(restoreView?.limit ?? BATCH_SIZE);
+  const [refreshState, setRefreshState] = useState(null);
   const historyId = useId();
   const heading = useRef(null);
   const restoredRow = useRef(null);
@@ -51,6 +54,8 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
   const needle = query.trim().toLocaleLowerCase();
   const taskNumber = taskNumberFromQuery(query);
   const exactTask = taskNumber !== undefined;
+  const unreadable = unreadableHandoffs.filter(item => item.cardId === cardId);
+  const unavailableNumber = exactTask && unreadable.find(item => item.handoffId === taskNumber);
   const advancedFilters = [status, date].filter(Boolean).join(' · ');
   const queryMatches = history.filter(item => exactTask ? item.task.id === taskNumber
     : !needle || item.goal.toLocaleLowerCase().includes(needle) || item.task.id.toLocaleLowerCase().includes(needle));
@@ -60,6 +65,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
   const outsideMatches = needle ? queryMatches.length - matches.length : 0;
   const hasFilters = Boolean(needle || advancedFilters);
   const visible = matches.slice(0, limit);
+  const remaining = matches.length - visible.length;
   const showFeedbackByRow = readFeedback && visible.some(({ task }) => task.id === readFeedback.taskId);
   const clearFilters = () => {
     const summary = filterControl.current;
@@ -71,7 +77,23 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
   return <section className="card-run-history" aria-label="此卡片的运行历史">
     <h3 ref={heading} tabIndex={-1}>运行历史</h3>
     {!showFeedbackByRow && readFeedback?.content}
-    {history.length > 0 || hasFilters ? <>
+    {unreadable.length > 0 && <div className="card-run-history-unavailable">
+      <p role="status">本卡有 {unreadable.length} 条交办暂不可读。</p>
+      {refreshState === 'failed' && <p role="alert">重新读取失败，请重试。</p>}
+      {onRefresh && <button className="text-link" type="button" aria-disabled={refreshBlocked || refreshState === 'reading' || undefined}
+        onClick={async event => {
+          if (refreshBlocked || refreshState === 'reading') return;
+          const control = event.currentTarget;
+          const hadFocus = document.activeElement === control;
+          setRefreshState('reading');
+          const ok = await onRefresh();
+          setRefreshState(ok ? null : 'failed');
+          if (ok && hadFocus) requestAnimationFrame(() => {
+            if (!control.isConnected && document.activeElement === document.body) (searchControl.current ?? heading.current)?.focus();
+          });
+        }}>{refreshState === 'reading' ? '正在重新读取…' : '重新读取交办'}</button>}
+    </div>}
+    {history.length > 0 || hasFilters || unreadable.length > 0 ? <>
       <label className="card-run-history-search">查找本卡交办
         <input ref={searchControl} type="search" value={query} placeholder="任务目标或编号" onChange={event => { setQuery(event.target.value); setLimit(BATCH_SIZE); }} />
       </label>
@@ -90,15 +112,19 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
       </div>
       <div className="card-run-history-controls">
         <p role="status" className="card-run-history-match">{taskNumber === null ? '任务编号格式无效，请粘贴从任务详情复制的编号。'
+          : unavailableNumber ? '此任务属于本卡，详情暂不可读。'
           : exactTask ? `按编号查找 · 本卡全部状态和日期 · 匹配 ${matches.length} 条`
           : hasFilters ? `符合条件 ${matches.length} 条` : `已读回 ${matches.length} 条`}
-          {outsideMatches > 0 && ` · 筛选外还有 ${outsideMatches} 条`}</p>
+          {outsideMatches > 0 && ` · 筛选外还有 ${outsideMatches} 条`}
+          {remaining > 0 && ` · 已显示 ${visible.length} 条`}</p>
         {outsideMatches > 0 && <button className="text-link" type="button" onClick={() => {
           searchControl.current?.focus();
           setStatus(''); setDate(''); setLimit(BATCH_SIZE);
         }}>查看全部 {queryMatches.length} 条匹配</button>}
       </div>
-      {matches.length === 0 ? taskNumber !== null && outsideMatches === 0 && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
+      {unavailableNumber && <p className="note">{taskGoalPreview(unavailableNumber.goal ?? '') || '未记录任务目标'} · 编号 {unavailableNumber.handoffId}</p>}
+      {matches.length === 0 ? taskNumber !== null && outsideMatches === 0 && !unavailableNumber
+        && (hasFilters || unreadable.length === 0) && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
         {visible.map(({ task, goal, title, time, status: execution }, index) => {
           const goalId = `${historyId}-goal-${index}`;
           const timeId = `${historyId}-time-${index}`;
@@ -131,10 +157,10 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
           </li>;
         })}
       </ul>}
-      {matches.length > limit && <button className="text-link" type="button" onClick={() => {
+      {remaining > 0 && <button className="text-link" type="button" onClick={() => {
         nextFocusIndex.current = limit;
         setLimit(limit + BATCH_SIZE);
-      }}>显示更多运行记录</button>}
+      }}>显示更多运行记录（剩余 {remaining} 条）</button>}
     </> : <p className="note">没有已读回的交办记录。</p>}
   </section>;
 }
