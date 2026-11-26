@@ -20,7 +20,8 @@ import { createBlockedModelTrial, modelTrialSignature, modelTrialRequestPayload,
 import { normalizeLongTermModelContractDraft, longTermModelContractFingerprintPayload, LONG_TERM_MODEL_CONTRACT_DIGEST_VERSION } from '../shared/long-term-model-contract.mjs';
 import { mergeProjectProgress } from '../shared/project-progress.mjs';
 import { independentReviewPayload, verifyIndependentReviewSignature } from './review-verification.mjs';
-import { cachedReviewSummaryFor, clearReviewDigestCache, listReviewRequests, reviewableResultFromRow, toReviewRequest } from './review-record.mjs';
+import { cachedReviewSummaryFor, clearReviewDigestCache, hasReviewRequestHistory, listReviewRequests,
+  REVIEW_REQUEST_COLUMNS, REVIEW_REQUEST_HISTORY_DDL, reviewableResultFromRow, toReviewRequest } from './review-record.mjs';
 import { SyntheticArchiveDrillService } from './synthetic-archive-drill.mjs';
 import { ARCHIVE_DRILL_JOURNAL_DDL, prepareArchiveDrillJournal, completeArchiveDrillJournal, listPreparedArchiveDrillJournal } from './synthetic-archive-drill-journal.mjs';
 import { SyntheticReadBroker } from '../shared/synthetic-read-grant.mjs';
@@ -6930,6 +6931,7 @@ export class WorkbenchStore {
       if (input.expectedResultDigest !== undefined && input.expectedResultDigest !== current.resultDigest) throw new Error('review-result-stale');
       const existing = this.db.prepare('SELECT * FROM workbench_review_requests WHERE handoff_id=?').get(handoffId);
       if (escalateRequestId) {
+        if (hasReviewRequestHistory(this.db) && this.db.prepare('SELECT 1 FROM workbench_review_request_history WHERE id=?').get(escalateRequestId)) throw new Error('review-result-stale');
         if (!existing || existing.id !== escalateRequestId) throw new Error('review-request-conflict');
         if (existing.session_id !== current.sessionId || existing.result_digest !== current.resultDigest) throw new Error('review-result-stale');
         if (existing.status === 'pending_user' && existing.escalated_at && existing.risk === risk && existing.escalation_reason === rationale) {
@@ -6945,11 +6947,19 @@ export class WorkbenchStore {
         return request;
       }
       if (existing) {
-        if (existing.risk !== risk || existing.rationale !== rationale || existing.authorization_ref !== authorizationRef) throw new Error('review-request-conflict');
-        if (existing.session_id !== current.sessionId || existing.result_digest !== current.resultDigest) throw new Error('review-result-stale');
-        const request = toReviewRequest(existing);
-        onSaved?.(request);
-        return request;
+        if (existing.session_id !== current.sessionId || existing.result_digest !== current.resultDigest) {
+          if (input.expectedResultDigest !== current.resultDigest) throw new Error('review-result-stale');
+          this.db.exec(REVIEW_REQUEST_HISTORY_DDL);
+          this.db.prepare(`INSERT INTO workbench_review_request_history (${REVIEW_REQUEST_COLUMNS},archived_at)
+            SELECT ${REVIEW_REQUEST_COLUMNS},? FROM workbench_review_requests WHERE id=?`)
+            .run(new Date().toISOString(), existing.id);
+          this.db.prepare('DELETE FROM workbench_review_requests WHERE id=?').run(existing.id);
+        } else {
+          if (existing.risk !== risk || existing.rationale !== rationale || existing.authorization_ref !== authorizationRef) throw new Error('review-request-conflict');
+          const request = toReviewRequest(existing);
+          onSaved?.(request);
+          return request;
+        }
       }
       const id = randomUUID();
       this.db.prepare(`INSERT INTO workbench_review_requests
@@ -6971,7 +6981,7 @@ export class WorkbenchStore {
     const reason = requiredText(input.reason, 'review-reason', 1000);
     return this.transaction(() => {
       const request = this.db.prepare('SELECT * FROM workbench_review_requests WHERE id=?').get(id);
-      if (!request) throw new Error('review-request-not-found');
+      if (!request) throw new Error(hasReviewRequestHistory(this.db) && this.db.prepare('SELECT 1 FROM workbench_review_request_history WHERE id=?').get(id) ? 'review-result-stale' : 'review-request-not-found');
       if (request.risk === 'ordinary') throw new Error('review-independent-review-required');
       if (request.status === 'pending_review') throw new Error('review-independent-review-required');
       if (request.status !== 'pending_user') {
@@ -6998,7 +7008,7 @@ export class WorkbenchStore {
     const signature = input.signature;
     return this.transaction(() => {
       const row = this.db.prepare('SELECT * FROM workbench_review_requests WHERE id=?').get(id);
-      if (!row) throw new Error('review-request-not-found');
+      if (!row) throw new Error(hasReviewRequestHistory(this.db) && this.db.prepare('SELECT 1 FROM workbench_review_request_history WHERE id=?').get(id) ? 'review-result-stale' : 'review-request-not-found');
       if (row.risk !== 'ordinary') throw new Error('review-independent-not-allowed');
       if (row.status !== 'pending_review') {
         const expectedStatus = decision === 'accept' ? 'accepted' : 'rejected';

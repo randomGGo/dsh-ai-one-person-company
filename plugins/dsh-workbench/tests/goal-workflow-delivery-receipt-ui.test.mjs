@@ -136,7 +136,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.evaluate(() => window.openWorkflow('stale'));
     await page.waitForFunction(() => typeof window.finishOldRead === 'function');
     await page.evaluate(() => window.openWorkflow('child'));
-    await page.getByText(/这是工作流子任务/).waitFor();
+    await page.getByText(/^工作流子任务 · /u).waitFor();
     await page.evaluate(() => window.finishOldRead());
     await page.evaluate(() => window.openWorkflow('parent'));
     await page.getByText('状态：进行中', { exact: true }).waitFor();
@@ -1063,7 +1063,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
               }
               throw new Error('fixture request did not save');
             }
-            if (acceptanceScenario === 'stale-file' && writeCount === 1) throw new Error('goal-workflow-delivery-file-version-changed');
+            if (acceptanceScenario === 'stale-file' && writeCount === 1) throw new Error('goal-workflow-rework-files-changed');
             const deliveryAcceptance = { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: input.resultDigest, note: input.note,
               ...(input.fileEvidence ? { fileEvidence: input.fileEvidence } : {}) };
             savedWorkflow = { ...workflow, steps: [{ ...step, attempts: [first, second, { ...attempt, deliveryAcceptance }] }] };
@@ -1579,6 +1579,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await previewFile.click();
     await deliveryFile.getByRole('button', { name: '继续终验', exact: true }).click();
     await acceptFile.click();
+    await deliveryFile.getByRole('alert').getByText('成果或验收记录已更新，请打开当前成果重新核对。', { exact: true }).waitFor();
     await deliveryFile.getByRole('button', { name: '打开当前成果' }).click();
     await deliveryFile.getByText('确认接受本轮交付', { exact: true }).click();
     expect(await acceptFile.isDisabled()).toBe(true);
@@ -1627,7 +1628,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await firstFile.isDisabled()).toBe(true);
     await twoFiles.clock.runFor(15_000);
     expect(await firstFile.isEnabled()).toBe(true);
-    const fileState = firstFile.locator('..').getByRole('status');
+    const firstFilePanel = requiredFiles.locator('.workflow-file-preview').filter({
+      has: twoFiles.getByRole('button', { name: '预览此文件：delivery.txt', exact: true }),
+    });
+    const fileState = firstFilePanel.getByRole('status');
     await fileState.filter({ hasText: '工作区读取超过 15 秒，请重试' }).waitFor({ timeout: 3500 });
     await expectFocusInView(firstFile);
     expect(await twoFileDelivery.getByRole('button', { name: '继续终验', exact: true }).count()).toBe(0);
@@ -1642,8 +1646,8 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await twoFiles.evaluate(() => window.deliveryWrites())).toBe(0);
     await firstFile.press('Enter');
     await requiredFiles.getByText(/文件来自同一工作区版本/).waitFor();
-    const textToggle = firstFile.locator('..').getByText('只读文本预览', { exact: true });
-    const textPreview = firstFile.locator('..').getByLabel('文件内容：delivery.txt', { exact: true });
+    const textToggle = firstFilePanel.getByText('只读文本预览', { exact: true });
+    const textPreview = firstFilePanel.getByLabel('文件内容：delivery.txt', { exact: true });
     const readsBeforeCollapse = await twoFiles.evaluate(() => window.fixture.inspected.length);
     expect(await textPreview.isVisible()).toBe(true);
     await textToggle.press('Enter');
@@ -1887,9 +1891,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     for (const scenario of ['dispatch-held', 'review-held']) {
       const isReview = scenario === 'review-held';
       const current = await openTodo(scenario, 720);
-      await current.getByLabel('其他状态').selectOption('recent');
+      await current.getByRole('button', { name: /^全部任务/ }).press('Enter');
       await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
-        .getByRole('button', { name: /^查看任务：/ }).press('Enter');
+        .getByRole('button', { name: '查看任务：合成交付任务', exact: true }).press('Enter', { timeout: 4500 });
       const panel = current.getByRole('region', { name: '目标工作流' });
       if (isReview) await panel.getByLabel('独立复核人').selectOption('fixture-reviewer');
       const submit = panel.getByRole('button', { name: isReview ? '创建独立复核任务' : '派发子任务', exact: true });

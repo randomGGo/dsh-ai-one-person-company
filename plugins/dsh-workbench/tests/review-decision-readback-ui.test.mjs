@@ -265,7 +265,9 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
     const createMode = window.reviewMode.startsWith('create-');
     const signMode = window.reviewMode.startsWith('sign-');
     const escalateMode = window.reviewMode.startsWith('escalate-');
+    const replaceMode = window.reviewMode === 'result-replaced-owner';
     let signed = null;
+    let replacement = null;
     window.commitOtherRequest = () => fixture.createReviewRequest({ handoffId: taskId, risk: 'irreversible', rationale: '合成：另一窗口的请求' });
     window.readSavedRequests = async () => (await fixture.getWorkspace()).reviewRequests;
     const adapter = {
@@ -284,11 +286,22 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         }));
         if (window.readMode === 'changed-result') {
           state.handoffs.find(task => task.id === taskId).execution.result.summary = '合成：同一会话的新成果';
+          if (replaceMode) state.reviewRequests = state.reviewRequests.map(record => ({ ...record, resultBinding: 'stale' }));
+        }
+        if (replaceMode) {
+          state.reviewHistoryCapability = true;
+          if (replacement) state.reviewRequests.unshift(replacement);
         }
         return state;
       },
       createReviewRequest: async (input) => {
         window.creates.push(input);
+        if (replaceMode) {
+          const old = (await fixture.getWorkspace()).reviewRequests[0];
+          replacement = { ...old, id: 'review-for-replacement', resultDigest: input.expectedResultDigest,
+            resultSummary: '合成：同一会话的新成果', rationale: input.rationale };
+          return replacement;
+        }
         if (window.creates.length === 1) {
           const recorded = ['create-recorded', 'escalate-recorded'].includes(window.reviewMode);
           const saved = recorded ? await fixture.createReviewRequest(input) : null;
@@ -316,6 +329,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       },
       decideReviewRequest: async (input) => {
         window.decisions.push(input);
+        if (replaceMode) throw Error('review-result-stale');
         if (window.waitFirstDecision) {
           if (window.decisions.length === 1) await new Promise(resolve => { window.releaseDecision = resolve; });
           return fixture.decideReviewRequest(input);
@@ -345,7 +359,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server'] });
   try {
     for (const mode of ['recorded', 'pending', 'changed', 'unrequested', 'stale',
-      'create-recorded', 'create-pending', 'create-competing', 'create-replaced',
+      'create-recorded', 'create-pending', 'create-competing', 'create-replaced', 'result-replaced-owner',
       'escalate-recorded', 'escalate-pending', 'sign-recorded', 'sign-wrong-receipt', 'sign-rejected', 'sign-competing', 'sign-direct']) {
       const styled = ['sign-recorded', 'sign-direct'].includes(mode);
       const width = styled ? 960 : mode === 'unrequested' || mode === 'stale' ? 800 : 1040;
@@ -509,8 +523,8 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
           await check.press('Enter');
           await review.getByText(/原成果已变化/).waitFor();
           expect(await retry.count()).toBe(0);
-          await review.getByRole('button', { name: '停止核对并放弃草稿', exact: true }).press('Enter');
-          expect(await rationale.inputValue()).toBe('');
+          await review.getByRole('button', { name: '读取当前成果', exact: true }).press('Enter');
+          await expect.poll(() => rationale.inputValue()).toBe('');
         }
         expect(await page.evaluate(() => window.creates.length)).toBe(mode === 'create-pending' ? 2 : 1);
         const saved = await page.evaluate(() => window.readSavedRequests());
@@ -545,6 +559,42 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       const reason = review.getByRole('textbox', { name: '决定理由', exact: true });
       await reason.fill('合成：对照记录通过');
       const accept = review.getByRole('button', { name: '记录接受此验收请求', exact: true });
+      if (mode === 'result-replaced-owner') {
+        const oldBinding = await page.evaluate(async () => (await window.readSavedRequests())[0]);
+        await accept.press('Enter');
+        const readCurrent = review.getByRole('button', { name: '读取当前成果', exact: true });
+        await readCurrent.waitFor();
+        expect(await readCurrent.evaluate(el => el === document.activeElement)).toBe(true);
+        expect(await review.getByRole('button', { name: /核对本次验收决定|按原决定重试/ }).count()).toBe(0);
+        await page.evaluate(() => { window.readMode = 'offline'; });
+        await readCurrent.press('Enter');
+        await review.getByText('暂时无法读取当前成果。可在这里重试。', { exact: true }).waitFor();
+        expect(await reason.isDisabled()).toBe(true);
+        await page.evaluate(() => { window.readMode = 'changed-result'; });
+        await readCurrent.press('Enter');
+        await review.getByText(/拟验收的当前成果：合成：同一会话的新成果/u).waitFor();
+        await review.getByText(/历史状态：/).waitFor();
+        expect(await accept.count()).toBe(0);
+        const newReason = review.getByRole('textbox', { name: '提出理由', exact: true });
+        expect(await newReason.inputValue()).toBe('');
+        const risk = review.getByRole('combobox', { name: '风险类型', exact: true });
+        await risk.selectOption('important');
+        await newReason.fill('合成：只申请验收新内容');
+        await review.getByRole('button', { name: '提交验收请求', exact: true }).press('Enter');
+        await review.getByText('验收请求已保存。', { exact: true }).waitFor();
+        const old = review.locator('article').filter({ hasText: oldBinding.resultSummary });
+        await old.getByText(/历史状态：/).waitFor();
+        const fresh = review.locator('article').filter({ hasText: '合成：同一会话的新成果' });
+        await fresh.getByRole('button', { name: '记录接受此验收请求', exact: true }).waitFor();
+        const writes = await page.evaluate(() => ({ creates: window.creates, decisions: window.decisions }));
+        expect(writes.creates).toHaveLength(1);
+        expect(writes.creates[0].expectedResultDigest).toMatch(/^[a-f0-9]{64}$/u);
+        expect(writes.creates[0].expectedResultDigest).not.toBe(oldBinding.resultDigest);
+        expect(writes.decisions).toEqual([{ id: oldBinding.id, decision: 'accept', reason: '合成：对照记录通过' }]);
+        expect((await page.evaluate(() => window.readSavedRequests()))[0]).toEqual(oldBinding);
+        await page.close();
+        continue;
+      }
       await accept.press('Enter');
       await page.waitForFunction(() => window.releaseDecision);
       await page.clock.fastForward(15_100);

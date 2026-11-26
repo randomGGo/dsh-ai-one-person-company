@@ -1306,7 +1306,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           saved = await readWithDeadline(() => kind === 'sign' ? adapter.submitIndependentReview(input) : adapter.createReviewRequest(input));
         } catch (reason) {
           const message = messageOf(reason);
-          if (kind === 'sign' && (/\b(?:invalid-review-signature|reviewer-not-trusted)\b/u.test(message) || message.includes('预览不执行签名验真'))) {
+          if (isStaleReviewError(reason)) {
+            outcome = { status: 'stale' };
+          } else if (kind === 'sign' && (/\b(?:invalid-review-signature|reviewer-not-trusted)\b/u.test(message) || message.includes('预览不执行签名验真'))) {
             outcome = { status: 'rejected', message: message.includes('reviewer-not-trusted')
               ? 'Host 未信任此复核者。请核对复核者 ID 和已配置的公钥。'
               : message.includes('invalid-review-signature')
@@ -1325,10 +1327,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const execution = task.execution;
       if (execution?.status !== 'completed' || execution.sessionId !== sessionId || !execution.result
         || await digestReviewResultInBrowser(task.id, sessionId, execution.result) !== resultDigest) {
-        outcome = { status: 'unconfirmed', message: '原成果已变化。请停止核对，重新打开任务查看当前成果。' };
+        outcome = { status: 'stale' };
         return;
       }
-      const saved = current.reviewRequests.find(item => item.handoffId === handoffId);
+      const saved = current.reviewRequests.find(item => request ? item.id === request.id
+        : item.handoffId === handoffId && item.resultBinding !== 'stale');
       if (!saved && !request) {
         outcome = { status: 'pending', message: '本次请求尚未记录。可继续核对，或按原内容重试。' };
         return;
@@ -1354,8 +1357,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       let saved;
       try {
         saved = await readWithDeadline(() => adapter.decideReviewRequest(input));
-      } catch {
-        outcome = { status: 'unconfirmed' };
+      } catch (reason) {
+        outcome = { status: isStaleReviewError(reason) ? 'stale' : 'unconfirmed' };
         return;
       }
       if (!matchesReviewDecision(saved, request, input)) {
@@ -1374,8 +1377,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const current = await readWithDeadline(() => readCurrentTaskWorkspace(request.handoffId));
       const task = current.handoffs.find((item) => item.id === request.handoffId);
       const saved = current.reviewRequests?.find((item) => item.id === input.id);
-      if (task?.execution?.status !== 'completed' || task.execution.sessionId !== request.sessionId
-        || !reviewDecisionBindingMatches(saved, request)) {
+      if (task && (task.execution?.status !== 'completed' || task.execution.sessionId !== request.sessionId
+        || !task.execution.result
+        || await digestReviewResultInBrowser(task.id, request.sessionId, task.execution.result) !== request.resultDigest)) {
+        outcome = { status: 'stale' };
+        return;
+      }
+      if (!task || !reviewDecisionBindingMatches(saved, request)) {
         outcome = { status: 'unconfirmed', message: '回执与本次决定的任务或成果绑定不一致。请核对原任务后重试读取。' };
         return;
       }
@@ -1393,6 +1401,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }, undefined, () => {});
     return outcome;
   };
+
+  const readCurrentReviewResult = (source) => run(async () => {
+    const current = await readWithDeadline(() => readCurrentTaskWorkspace(source.id));
+    const latest = current.handoffs.find(task => task.id === source.id && task.cardId === source.cardId
+      && task.requestId === source.requestId);
+    if (!latest || !Array.isArray(current.reviewRequests)) throw new Error('当前成果不可用。');
+    const reviewRequests = current.reviewRequests.filter(request => request.handoffId === source.id);
+    setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, latest),
+      reviewRequests: mergeTaskHistoryRecords(old.reviewRequests, reviewRequests, source.id) }));
+  }, undefined, () => {});
 
   const addCard = (event) => {
     if (hasNonGoalDraft) { setError('请先保存或放弃当前草稿，再新建卡片'); return; }
@@ -4667,6 +4685,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 busy={busy} sessionReadbackLabel={sessionReadback?.action} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
               {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
+                allowNewRequest={!workflowProgress} reviewHistoryAvailable={workspace.reviewHistoryCapability === true}
+                onReadCurrentResult={() => readCurrentReviewResult(item)}
                 onFocusReview={focusTaskRegionControl}
                 onBackToTask={hasFirstActions && selectedTaskReviewAction
                   ? () => {
@@ -5128,6 +5148,10 @@ function reviewDecisionBindingMatches(saved, request) {
 function matchesReviewDecision(saved, request, input) {
   return reviewDecisionBindingMatches(saved, request) && saved.decidedBy === 'owner' && Boolean(saved.decidedAt)
     && saved.status === (input.decision === 'accept' ? 'accepted' : 'rejected') && saved.reason === input.reason;
+}
+
+function isStaleReviewError(reason) {
+  return /\b(?:review-result-stale|review-handoff-not-completed)\b/u.test(messageOf(reason));
 }
 
 function mergeReviewRequest(records, saved) {

@@ -3,6 +3,25 @@ import { digestReviewResult } from './review-verification.mjs';
 const workspaceReviewDigests = new WeakMap();
 const MAX_REVIEW_DIGEST_CACHE_ENTRIES = 4_096;
 const MAX_REVIEW_DIGEST_CACHE_TEXT_LENGTH = 8 * 1024 * 1024;
+export const REVIEW_REQUEST_COLUMNS = 'id,handoff_id,session_id,result_digest,result_summary,risk,rationale,authorization_ref,escalation_reason,escalated_at,status,created_at,decided_at,decided_by,reason,reviewer_id,review_evidence,review_signature,reviewer_key_fingerprint';
+
+export const REVIEW_REQUEST_HISTORY_DDL = `CREATE TABLE IF NOT EXISTS workbench_review_request_history (
+  id TEXT PRIMARY KEY, handoff_id TEXT NOT NULL REFERENCES workbench_handoffs(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL, result_digest TEXT NOT NULL CHECK (length(result_digest)=64), result_summary TEXT NOT NULL,
+  risk TEXT NOT NULL CHECK (risk IN ('ordinary','important','irreversible','outside_scope')),
+  rationale TEXT NOT NULL, authorization_ref TEXT, escalation_reason TEXT, escalated_at TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending_review','pending_user','accepted','rejected')),
+  created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT CHECK (decided_by IN ('owner','independent')),
+  reason TEXT NOT NULL DEFAULT '', reviewer_id TEXT, review_evidence TEXT, review_signature TEXT,
+  reviewer_key_fingerprint TEXT, archived_at TEXT NOT NULL,
+  result_binding TEXT NOT NULL DEFAULT 'stale' CHECK (result_binding='stale')
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_workbench_review_request_history_handoff
+  ON workbench_review_request_history(handoff_id,created_at DESC)`;
+
+export function hasReviewRequestHistory(db) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_review_request_history'").get());
+}
 
 export function cachedReviewSummaryFor(store) {
   const digests = store.db.isTransaction ? null : workspaceReviewDigests.get(store);
@@ -90,10 +109,15 @@ export function listReviewRequests(store, { handoffIds, summary = false, detailC
   const bindings = scopedDetail ? [detailCardId] : [];
   if (scopedTasks) bindings.push(JSON.stringify(detailHandoffIds));
   if (handoffIds !== undefined) bindings.push(JSON.stringify(handoffIds));
-  const rows = db.prepare(`SELECT ${columns}, (${includeDetails}) AS include_details,
-    CASE WHEN h.execution_status='completed' AND h.execution_session_id=r.session_id AND r.session_id<>''
+  const historyExists = hasReviewRequestHistory(db);
+  const sources = historyExists
+    ? `(SELECT ${REVIEW_REQUEST_COLUMNS},0 AS is_history FROM workbench_review_requests UNION ALL SELECT ${REVIEW_REQUEST_COLUMNS},1 AS is_history FROM workbench_review_request_history)`
+    : `(SELECT ${REVIEW_REQUEST_COLUMNS},0 AS is_history FROM workbench_review_requests)`;
+  const rows = db.prepare(`SELECT ${columns}, (${includeDetails}) AS include_details, r.is_history,
+    CASE WHEN r.is_history=0 AND h.execution_status='completed' AND h.execution_session_id=r.session_id AND r.session_id<>''
       THEN h.execution_result_json END AS current_result_json
-    FROM workbench_review_requests r LEFT JOIN workbench_handoffs h ON h.id=r.handoff_id
+    FROM ${sources} r
+    LEFT JOIN workbench_handoffs h ON h.id=r.handoff_id
     ${scope} ORDER BY r.created_at DESC`).all(...bindings);
   const cacheable = summary && handoffIds === undefined && !db.isTransaction;
   const priorDigests = cacheable ? workspaceReviewDigests.get(store) : null;
@@ -101,7 +125,7 @@ export function listReviewRequests(store, { handoffIds, summary = false, detailC
   let cachedTextLength = 0;
   const requests = rows.map((row) => {
     const request = row.include_details ? toReviewRequest(row) : toReviewQueueEntry(row);
-    if (row.current_result_json === null) return { ...request, resultBinding: 'stale' };
+    if (row.is_history || row.current_result_json === null) return { ...request, resultBinding: 'stale' };
     try {
       const text = row.current_result_json;
       let binding = priorDigests?.get(row.handoff_id);

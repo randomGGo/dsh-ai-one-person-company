@@ -1641,6 +1641,9 @@ export function HandoffReviewPanel({
   onSaveRequest,
   onDecide,
   onCheckDecision,
+  allowNewRequest = true,
+  reviewHistoryAvailable = false,
+  onReadCurrentResult,
   onBackToTask,
   onFocusReview = target => target?.focus(),
   onDraftDirtyChange = () => {}
@@ -1655,7 +1658,10 @@ export function HandoffReviewPanel({
   const [decisionPhase, setDecisionPhase] = useState(null);
   const [pendingDecision, setPendingDecision] = useState(null);
   const [decisionMessage, setDecisionMessage] = useState("");
+  const [staleResult, setStaleResult] = useState(false);
+  const [readingResult, setReadingResult] = useState(false);
   const reviewRegion = useRef(null);
+  const currentResultButton = useRef(null);
   const checkDecisionButton = useRef(null);
   const decisionOrigin = useRef(null);
   const checkSubmissionButton = useRef(null);
@@ -1666,7 +1672,11 @@ export function HandoffReviewPanel({
   const [signatureDraft, setSignatureDraft] = useState("");
   const [draftDirty, setDraftDirty] = useState({});
   const draftDirtyRef = useRef({});
+  const draftBinding = useRef(null);
+  const execution = handoff.execution ?? {};
+  const resultBinding = JSON.stringify([execution.status, execution.sessionId, execution.result ?? null]);
   const updateDraftDirty = (key, value) => {
+    if (value && !Object.values(draftDirtyRef.current).some(Boolean)) draftBinding.current = resultBinding;
     const next = {
       ...draftDirtyRef.current,
       [key]: value
@@ -1675,11 +1685,14 @@ export function HandoffReviewPanel({
     setDraftDirty(next);
     onDraftDirtyChange(Object.values(next).some(Boolean));
   };
-  const execution = handoff.execution ?? {};
   const hasResult = execution.status === "completed" && Boolean(execution.sessionId
     && typeof execution.result?.summary === "string" && execution.result.summary.trim());
   const handoffRequests = reviewRequests.filter(item => item.handoffId === handoff.id);
-  const resultChanged = handoffRequests.some(item => item.resultBinding === "stale" || item.sessionId !== execution.sessionId) || handoffRequests.length > 0 && !hasResult;
+  const isHistorical = item => item.resultBinding === "stale" || item.sessionId !== execution.sessionId || !hasResult;
+  const hasHistory = handoffRequests.some(isHistorical);
+  const canCreate = allowNewRequest && hasResult && !handoffRequests.some(item => !isHistorical(item))
+    && (!hasHistory || reviewHistoryAvailable);
+  const needsResultRead = staleResult || (Object.values(draftDirty).some(Boolean) && draftBinding.current !== resultBinding);
   const canSubmit = Boolean(rationale.trim()) && (risk !== "ordinary" || Boolean(authorizationRef.trim()));
   const setCreateDraft = next => {
     setSubmissionMessage("");
@@ -1716,7 +1729,7 @@ export function HandoffReviewPanel({
   };
   const submitReview = async (event, attempt, checking = false) => {
     event.preventDefault();
-    if (busy || submissionRunning.current || (!attempt && (!canSubmit || !hasResult || resultChanged || pendingSubmission))) return;
+    if (busy || needsResultRead || submissionRunning.current || (!attempt && (!canSubmit || !canCreate || pendingSubmission))) return;
     const kind = attempt?.kind ?? "create";
     const button = event.nativeEvent.submitter ?? event.currentTarget;
     submissionOrigin.current = document.activeElement === button ? button : null;
@@ -1735,6 +1748,9 @@ export function HandoffReviewPanel({
         setPendingSubmission(null);
         clearSubmission(kind);
         setSubmissionMessage(outcome.message ?? REVIEW_SUBMISSIONS[kind].saved);
+      } else if (outcome.status === "stale") {
+        setPendingSubmission(null);
+        setStaleResult(true);
       } else if (outcome.status === "rejected") {
         setPendingSubmission(null);
         setSubmissionMessage(outcome.message);
@@ -1749,13 +1765,13 @@ export function HandoffReviewPanel({
       setSubmissionPhase(null);
     }
   };
-  const submissionBlocked = busy || Boolean(submissionPhase) || Boolean(pendingSubmission);
+  const submissionBlocked = busy || needsResultRead || Boolean(submissionPhase) || Boolean(pendingSubmission);
   useLayoutEffect(() => {
     if (submissionPhase || !submissionOrigin.current) return;
     const origin = submissionOrigin.current;
     submissionOrigin.current = null;
     if (document.activeElement === origin || document.activeElement === document.body) {
-      onFocusReview(checkSubmissionButton.current ?? reviewRegion.current, reviewRegion.current);
+      onFocusReview(currentResultButton.current ?? checkSubmissionButton.current ?? reviewRegion.current, reviewRegion.current);
     }
   }, [submissionPhase, submissionMessage, onFocusReview]);
   const clearDecisionDraft = () => {
@@ -1763,7 +1779,7 @@ export function HandoffReviewPanel({
     updateDraftDirty("decision", false);
   };
   const updateDecision = async (event, draft, checking = false) => {
-    if (busy || decisionPhase || !draft.input.reason) return;
+    if (busy || needsResultRead || decisionPhase || !draft.input.reason) return;
     decisionOrigin.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
     setDecisionPhase(checking ? "checking" : "saving");
     setDecisionMessage("");
@@ -1773,6 +1789,9 @@ export function HandoffReviewPanel({
         setPendingDecision(null);
         clearDecisionDraft();
         setDecisionMessage(outcome.message ?? "本次验收决定已核对。");
+      } else if (outcome.status === "stale") {
+        setPendingDecision(null);
+        setStaleResult(true);
       } else {
         if (outcome.status === "unconfirmed" || outcome.status === "pending") {
           setPendingDecision({ ...draft, canRetry: outcome.status === "pending" });
@@ -1787,9 +1806,31 @@ export function HandoffReviewPanel({
     if (!origin || decisionPhase) return;
     decisionOrigin.current = null;
     if (document.activeElement === origin || document.activeElement === document.body) {
-      onFocusReview(checkDecisionButton.current ?? reviewRegion.current, reviewRegion.current);
+      onFocusReview(currentResultButton.current ?? checkDecisionButton.current ?? reviewRegion.current, reviewRegion.current);
     }
   }, [decisionPhase, onFocusReview]);
+  const readCurrentResult = async (event) => {
+    const control = event.currentTarget;
+    const shouldRestoreFocus = control === control.ownerDocument.activeElement;
+    setReadingResult(true);
+    setSubmissionMessage("");
+    setDecisionMessage("");
+    try {
+      if (!await onReadCurrentResult()) {
+        setSubmissionMessage("暂时无法读取当前成果。可在这里重试。");
+        return;
+      }
+      cancelDraft();
+      clearEscalation();
+      setSignatureText("");
+      clearDecisionDraft();
+      setPendingSubmission(null);
+      setPendingDecision(null);
+      setStaleResult(false);
+      setSubmissionMessage("已读取当前任务。请核对当前成果后再提交。");
+      if (shouldRestoreFocus) onFocusReview(reviewRegion.current, reviewRegion.current);
+    } finally { setReadingResult(false); }
+  };
   useEffect(() => () => onDraftDirtyChange(false), [handoff.id]);
   return <section ref={reviewRegion} id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="结果复核与用户决策">
   <div className="review-request-heading">
@@ -1797,7 +1838,12 @@ export function HandoffReviewPanel({
     {onBackToTask && <button className="button" type="button" onClick={onBackToTask}>返回任务进展</button>}
   </div>
   {(submissionPhase || submissionMessage) && <p role="status">{submissionPhase ? REVIEW_SUBMISSIONS[submissionPhase.kind][submissionPhase.operation] : submissionMessage}</p>}
-  {pendingSubmission && <div className="button-row">
+  {needsResultRead && <div className="review-request-warning">
+    <p role="alert">原成果已变化。请重新读取当前成果。重新读取后会清除本页的旧草稿。</p>
+    {onReadCurrentResult && <button ref={currentResultButton} className="button" type="button" disabled={busy || readingResult}
+      onClick={readCurrentResult}>{readingResult ? "正在读取当前成果…" : "读取当前成果"}</button>}
+  </div>}
+  {pendingSubmission && !needsResultRead && <div className="button-row">
     <button ref={checkSubmissionButton} className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={event => { void submitReview(event, pendingSubmission, true); }}>{REVIEW_SUBMISSIONS[pendingSubmission.kind].check}</button>
     {pendingSubmission.canRetry && <button className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={event => { void submitReview(event, pendingSubmission); }}>{REVIEW_SUBMISSIONS[pendingSubmission.kind].retry}</button>}
     <button className="button" type="button" disabled={busy || Boolean(submissionPhase)} onClick={event => {
@@ -1808,13 +1854,13 @@ export function HandoffReviewPanel({
     }}>停止核对并放弃草稿</button>
   </div>}
   {(decisionPhase || decisionMessage) && <p role="status">{decisionPhase === "saving" ? "正在保存验收决定…" : decisionPhase === "checking" ? "正在核对本次验收回执…" : decisionMessage}</p>}
-  {pendingDecision && <div className="button-row">
+  {pendingDecision && !needsResultRead && <div className="button-row">
     <button ref={checkDecisionButton} className="button" type="button" disabled={busy || Boolean(decisionPhase)} onClick={event => { void updateDecision(event, pendingDecision, true); }}>核对本次验收决定</button>
     {pendingDecision.canRetry && <button className="button" type="button" disabled={busy || Boolean(decisionPhase)} onClick={event => { void updateDecision(event, pendingDecision); }}>按原决定重试</button>}
   </div>}
-  {resultChanged && <p className="review-request-warning">该任务已有验收请求，但关联执行会话或成果已变化/不可用。旧请求仅保留作历史凭证，不能决定或复核当前成果。</p>}
-  {handoffRequests.length ? <div className="review-request-list">{handoffRequests.map(request => {
-        const stale = request.resultBinding === "stale" || resultChanged || request.sessionId !== execution.sessionId;
+  {hasHistory && <p className="review-request-warning">旧验收请求保留为历史凭证。</p>}
+  {handoffRequests.length > 0 && <div className="review-request-list">{handoffRequests.map(request => {
+        const stale = isHistorical(request);
         return <article className="review-request-receipt" key={request.id}>
       {<p>
         {<b>{reviewStatusLabel(request.status)}</b>}
@@ -1899,7 +1945,9 @@ export function HandoffReviewPanel({
         </details>}
       </>}
     </article>;
-      })}</div> : hasResult && !resultChanged ? <>
+      })}</div>}
+  {canCreate ? <>
+    {hasHistory && <p><b>拟验收的当前成果：</b>{execution.result.summary}</p>}
     {<p className="review-request-note">提交验收请求只记录待复核或待用户决策状态，不会启动任务、授予权限或写入正式业务档案。</p>}
     {<form className="review-request-form" onSubmit={event => {
         void submitReview(event);
@@ -1924,7 +1972,7 @@ export function HandoffReviewPanel({
         {(rationale || authorizationRef || risk !== "ordinary") && <button className="button" disabled={submissionBlocked} type="button" onClick={() => { cancelDraft(); setSubmissionMessage(""); }}>取消草稿</button>}
       </div>}
     </form>}
-  </> : !resultChanged ? <p className="review-request-note">只有已有完成结果和执行会话的任务可提交验收请求。</p> : null}
+  </> : !handoffRequests.length && allowNewRequest && <p className="review-request-note">只有已有完成结果和执行会话的任务可提交验收请求。</p>}
   {preview && <small className="review-preview-note">合成预览：只模拟验收记录，不执行任务或授予权限。</small>}
 </section>;
 }

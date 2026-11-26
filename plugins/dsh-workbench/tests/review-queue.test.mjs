@@ -345,6 +345,39 @@ describe('host review request queue', () => {
     expect(report).not.toContain('class="review-queue-row"');
   });
 
+  it('archives a stale request only when a new result digest is explicitly bound', async () => {
+    const { store, stateDir } = openStore();
+    expect(store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_review_request_history'").get()).toBeUndefined();
+    const task = await createCompletedHandoff(store, '首次成果');
+    const old = store.createReviewRequest({ handoffId: task.handoff.id, risk: 'ordinary', rationale: '旧成果复核', authorizationRef: 'ticket-old' });
+    store.db.prepare(`UPDATE workbench_review_requests SET status='accepted',decided_at=?,decided_by='independent',reason='旧证据',reviewer_id='reviewer.alpha',review_evidence='签名原文',review_signature='签名值',reviewer_key_fingerprint='指纹' WHERE id=?`)
+      .run(new Date().toISOString(), old.id);
+    store.db.prepare('UPDATE workbench_handoffs SET execution_result_json=? WHERE id=?')
+      .run(JSON.stringify({ summary: '更新成果', metrics: [] }), task.handoff.id);
+    const current = store.getHandoff(task.handoff.id);
+    const expectedResultDigest = digestReviewResult(task.handoff.id, task.sessionId, current.execution.result);
+    expect(() => store.createReviewRequest({ handoffId: task.handoff.id, risk: 'ordinary', rationale: '新成果复核', authorizationRef: 'ticket-new' }))
+      .toThrow('review-result-stale');
+    const replacement = store.createReviewRequest({ handoffId: task.handoff.id, risk: 'ordinary', rationale: '新成果复核', authorizationRef: 'ticket-new', expectedResultDigest });
+    expect(replacement.id).not.toBe(old.id);
+    const listed = store.listReviewRequests({ handoffIds: [task.handoff.id] });
+    expect(listed).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: old.id, status: 'accepted', resultBinding: 'stale', reviewSignature: '签名值', reviewerKeyFingerprint: '指纹' }),
+      expect.objectContaining({ id: replacement.id, status: 'pending_review' }),
+    ]));
+    expect(listed.find((item) => item.id === replacement.id)).not.toHaveProperty('resultBinding');
+    expect(() => store.decideReviewRequest({ id: old.id, decision: 'accept', reason: '旧成果' })).toThrow('review-result-stale');
+    expect(() => store.submitIndependentReview({ id: old.id, reviewerId: 'reviewer.alpha', decision: 'accept', evidence: '旧证据', signature: '签名值' })).toThrow('review-result-stale');
+    expect(store.db.prepare('SELECT COUNT(*) AS count FROM workbench_review_requests WHERE handoff_id=?').get(task.handoff.id).count).toBe(1);
+    closeStore(store);
+    const reopened = new WorkbenchStore(stateDir, { syntheticExecutionIsolation: () => true });
+    stores.push(reopened);
+    expect(reopened.listReviewRequests({ handoffIds: [task.handoff.id] }).find((item) => item.id === old.id))
+      .toMatchObject({ resultBinding: 'stale', reviewSignature: '签名值', reviewerKeyFingerprint: '指纹' });
+    reopened.db.prepare('DELETE FROM workbench_handoffs WHERE id=?').run(task.handoff.id);
+    expect(reopened.db.prepare('SELECT COUNT(*) AS count FROM workbench_review_request_history WHERE handoff_id=?').get(task.handoff.id).count).toBe(0);
+  });
+
   it('allows owner decisions only for pending_user and rejects decision replay', async () => {
     const { store } = openStore();
     const completed = await createCompletedHandoff(store);
@@ -385,7 +418,7 @@ it('keeps the CEO daily report action and date ahead of optional scheduling', ()
     ceoManualReviewHandoff: { id: 'review-1', execution: { status: 'pending' } },
   }));
   expect(markup).toMatch(/<details class="daily-report-current"><summary>定时巡查设置/);
-  expect(markup.indexOf('立即巡查')).toBeLessThan(markup.indexOf('日报日期'));
+  expect(markup.indexOf('日报日期')).toBeLessThan(markup.indexOf('立即巡查'));
   expect(markup.indexOf('日报日期')).toBeLessThan(markup.indexOf('定时巡查设置'));
   expect(markup).toContain('当前工作台不会自动创建 schedule');
   expect(markup).toContain('打开 CEO 分析任务');

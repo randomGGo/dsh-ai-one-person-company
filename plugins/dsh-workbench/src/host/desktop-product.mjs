@@ -2112,6 +2112,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       archiveGovernanceToolsCapability: Boolean(archiveGovernanceTools),
       contextGovernanceCapability: true,
       sessionGovernanceOverviewCapability: true,
+      reviewHistoryCapability: true,
       unassignedTargetHandoffCapability: true,
       ceoManualPatrolCapability: true,
     ceoScheduleAdapterCapability: true,

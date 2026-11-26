@@ -358,7 +358,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
   const recheckButton = useRef(null);
   const actionControl = useRef(null);
   const receipt = attempt.deliveryAcceptance?.resultDigest === attempt.resultDigest ? attempt.deliveryAcceptance : null;
-  const stale = /goal-workflow-(?:binding-changed|delivery-(?:acceptance-binding-changed|file-version-changed|acceptance-already-recorded|already-archived))/.test(error);
+  const stale = /goal-workflow-(?:binding-changed|rework-files-changed|delivery-(?:acceptance-binding-changed|file-version-changed|acceptance-already-recorded|already-archived))/.test(error);
   useEffect(() => {
     if (!error || busy || submitting || refreshing || !actionControl.current) return;
     const control = actionControl.current;
