@@ -2356,7 +2356,7 @@ function TodoUnreadableResult({ tasks, cards, unreadableCount, onRefresh, refres
   </div>;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2433,7 +2433,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const bySuffix = numberLookup?.kind === 'suffix';
   const hasKeyword = !numberLookup && Boolean(query.trim());
   const hasSummaryPreviews = useMemo(() => handoffs.some((task) => task.execution?.result?.summaryTruncated === true), [handoffs]);
-  const needsSummaries = hasKeyword && hasSummaryPreviews && Boolean(resultSummaryRevision && readResultSummaries);
+  const needsSummaries = !focusedGoal && hasKeyword && hasSummaryPreviews && Boolean(resultSummaryRevision && readResultSummaries);
   const [summaryRead, setSummaryRead] = useState(null);
   const currentSummaryRead = summaryRead?.revision === resultSummaryRevision && summaryRead?.reader === readResultSummaries ? summaryRead : null;
   useEffect(() => {
@@ -2481,6 +2481,13 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       : numberLookup.value ? '此工作台找不到该任务编号' : '任务编号格式无效'
     : hasMatchesOutsideFilter ? '当前筛选没有匹配的任务' : query.trim() ? '没有匹配的任务'
       : filter === 'followUp' ? '没有待跟进的执行任务' : '此状态暂无任务';
+  if (focusedGoal) return <section className="workspace-page todo-page wb-ui-surface" aria-label="安排当前任务">
+    <PageHeading title="安排当前任务" actions={<div className="button-row">
+      <button className="button" type="button" disabled={focusedGoal.busy} onClick={focusedGoal.onReturn}>返回交办台</button>
+      <button className="text-link" type="button" disabled={focusedGoal.busy} onClick={focusedGoal.onViewAll}>查看全部待办</button>
+    </div>} />
+    {pendingGoals}
+  </section>;
   return <section className="workspace-page todo-page wb-ui-surface">
     <PageHeading title="待办" actions={onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
     {!reviewFeedbackOnRow && reviewReadFeedback?.content}

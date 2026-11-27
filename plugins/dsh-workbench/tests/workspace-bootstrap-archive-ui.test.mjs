@@ -142,8 +142,14 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         { id: 'older', handoffId: task.id, resultSummary: '已失效的合成回执', status: 'accepted', risk: 'important', resultBinding: 'stale' },
       ];
       if (window.reportReviews) common.reviewRequests = reportReviews;
+      const deskOwner = { id: 'desk-owner', name: '合成负责人', status: 'enabled', projectName: null };
       if (window.assignmentDesk) Object.assign(common, {
+        cards: window.noDeskCards ? [] : [card, { ...card, id: 'other-desk-card', projectName: '另一合成项目' }],
+        agents: [deskOwner],
+        unassignedTargets: [{ id: 'desk-old-target', goal: '较早的合成目标', status: 'pending_attribution' }],
         unassignedTargetHandoffCapability: true,
+        goalWorkflowCapability: true,
+        goalWorkflowToolsCapability: true,
         completedWorkflowHandoffIds: ['desk-completed-1'],
         completedWorkflowDeliverySummaries: [{ handoffId: 'desk-completed-1', acceptedSteps: 2, totalSteps: 2, attempt: null, acceptedAt: '2026-11-27T00:00:00Z' }],
       });
@@ -177,7 +183,32 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             if (!common.cards.some(item => item.id === projectCard.id)) common.cards.push(projectCard);
             return { created: 1, matched: 0, skipped: 0 };
           },
-          saveUnassignedTarget: async input => ({ ...input, id: 'desk-target', status: 'pending', createdAt: '2026-11-27T00:00:00Z' }),
+          saveUnassignedTarget: async input => {
+            const target = { ...input, id: 'desk-target-' + common.unassignedTargets.length, status: 'pending', createdAt: '2026-11-27T00:00:00Z' };
+            if (input.goal === '核对已匹配归属') target.cardId = 'card';
+            common.unassignedTargets = [target, ...common.unassignedTargets];
+            return target;
+          },
+          updateUnassignedTargetCard: async input => {
+            const target = common.unassignedTargets.find(item => item.id === input.targetId);
+            if ((target.cardId ?? null) !== input.expectedCardId) throw new Error('unassigned-target-version-conflict');
+            window.targetAssociation = input;
+            const saved = { ...target, cardId: input.cardId };
+            common.unassignedTargets = common.unassignedTargets.map(item => item.id === target.id ? saved : item);
+            return saved;
+          },
+          createUnassignedTargetAttributionHandoff: async () => { throw new Error('fixture must not call CEO automatically'); },
+          createUnassignedTargetHandoff: async ({ targetId }) => {
+            const target = common.unassignedTargets.find(item => item.id === targetId);
+            const card = common.cards.find(item => item.id === target.cardId);
+            if (!card?.responsibleAgentId) throw new Error('fixture requires a saved owner');
+            const saved = { ...task, id: 'guided-task', cardId: card.id, goal: target.goal, agentId: deskOwner.id,
+              snapshot: { card, agent: deskOwner }, execution: { status: 'pending' } };
+            common.unassignedTargets = common.unassignedTargets.map(item => item.id === targetId ? { ...item, handoffId: saved.id } : item);
+            largeHistory.push(saved);
+            return saved;
+          },
+          getGoalWorkflow: async () => null,
         } : {}),
         ...(window.largeTodo ? {
           getWorkspaceDetail: async (cardId) => scopedHistory(cardId, []),
@@ -223,7 +254,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           window.todoReads.fullRefresh.push(revision);
           return { unchanged: true };
         },
-        saveCard: async (input) => ({ ...input, metrics: [] }),
+        saveCard: async (input) => {
+          const { createOnly, expectedBaseline, ...fields } = input;
+          const saved = { ...fields, metrics: [] };
+          if (window.assignmentDesk) common.cards = [...common.cards.filter(item => item.id !== saved.id), saved];
+          return saved;
+        },
         getHandoff: async (id) => {
           window.todoReads.detail.push(id);
           if (window.holdTaskDetail) {
@@ -425,6 +461,31 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
       await desk.getByText('目标已保存。接下来确认这项任务放在哪张卡片下。', { exact: true }).waitFor();
       await desk.getByRole('button', { name: /合成任务：整理工作台发布说明.*待选业务卡片/u }).waitFor();
+      await desk.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
+      const guided = desk.getByRole('region', { name: '安排当前任务', exact: true });
+      const cardSelect = guided.getByRole('combobox', { name: /整理工作台发布说明/u });
+      await cardSelect.and(desk.locator(':focus')).waitFor();
+      expect(await desk.getByRole('searchbox', { name: '搜索任务', exact: true }).count()).toBe(0);
+      expect(await guided.getByText('较早的合成目标', { exact: true }).count()).toBe(0);
+      await guided.getByRole('button', { name: '请 CEO 判断归属', exact: true }).waitFor();
+      await guided.getByRole('searchbox', { name: '筛选卡片选项' }).fill('另一合成项目');
+      await guided.getByText('找到 1 张可选卡片', { exact: true }).waitFor();
+      await cardSelect.selectOption('other-desk-card');
+      expect(await desk.evaluate(() => window.targetAssociation)).toBeUndefined();
+      await guided.getByRole('button', { name: '确认业务卡片', exact: true }).press('Enter');
+      await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
+      expect(await desk.evaluate(() => window.targetAssociation.cardId)).toBe('other-desk-card');
+      await guided.getByRole('button', { name: '查看全部待办', exact: true }).press('Enter');
+      await desk.getByText('较早的合成目标', { exact: true }).waitFor();
+      await deskTab.press('Enter');
+      await input.fill('核对已匹配归属');
+      await desk.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
+      await desk.getByText('目标已保存。可以核对归属并继续安排。', { exact: true }).waitFor();
+      await desk.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
+      await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
+      expect(await guided.getByRole('combobox', { name: /核对已匹配归属/u }).inputValue()).toBe('card');
+      expect(await guided.getByRole('button', { name: '确认业务卡片', exact: true }).count()).toBe(0);
+      await guided.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await input.fill('帮我生成协作档案');
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
       await desk.getByRole('heading', { name: '创建个人协作档案' }).waitFor();
@@ -509,6 +570,47 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '待办', exact: false }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByRole('textbox', { name: '交办目标' }).waitFor();
     } finally { await desk.close(); }
+    const firstGoal = await browser.newPage({ viewport: { width: 540, height: 660 }, serviceWorkers: 'block' });
+    try {
+      firstGoal.setDefaultTimeout(3500);
+      const fixtureUrl = 'https://archive-fixture.test/first-goal';
+      await firstGoal.route('**/*', route => route.request().url() === fixtureUrl
+        ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
+      await firstGoal.goto(fixtureUrl);
+      for (const file of ['workbench.css', 'interface.css', 'assignment-desk.css']) {
+        await firstGoal.addStyleTag({ content: fs.readFileSync(path.join(client, file), 'utf8') });
+      }
+      await firstGoal.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; window.noDeskCards = true; });
+      await firstGoal.addScriptTag({ content: bundle });
+      await firstGoal.evaluate(() => window.mount());
+      const goal = '整理第一份交付清单';
+      await firstGoal.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
+      await firstGoal.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
+      await firstGoal.getByText('目标已保存。可以继续为这项任务新建业务卡片。', { exact: true }).waitFor();
+      await firstGoal.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
+      const guided = firstGoal.getByRole('region', { name: '安排当前任务', exact: true });
+      const newCard = guided.getByRole('button', { name: '新建业务卡片', exact: true });
+      await newCard.and(firstGoal.locator(':focus')).waitFor();
+      expect(await guided.getByRole('combobox').count()).toBe(0);
+      await newCard.press('Enter');
+      const cardEditor = firstGoal.getByRole('region', { name: '卡片编辑' });
+      await cardEditor.getByLabel('卡片标题').fill('交付工作卡');
+      await cardEditor.getByRole('button', { name: '保存卡片', exact: true }).press('Enter');
+      const confirm = guided.getByRole('button', { name: '确认业务卡片', exact: true });
+      await confirm.and(firstGoal.locator(':focus')).waitFor();
+      expect(await firstGoal.evaluate(() => window.targetAssociation)).toBeUndefined();
+      await confirm.press('Enter');
+      await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
+      const ownerEditor = firstGoal.getByRole('region', { name: '卡片编辑' });
+      await ownerEditor.getByLabel('负责 Agent').selectOption('desk-owner');
+      await ownerEditor.getByRole('button', { name: '保存负责人并返回交办', exact: true }).press('Enter');
+      await guided.getByRole('button', { name: '创建交办', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
+      await guided.getByRole('button', { name: '打开任务并安排分工', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
+      await firstGoal.getByRole('heading', { name: goal, exact: true }).waitFor();
+      await firstGoal.getByRole('button', { name: '查看分工计划', exact: true }).waitFor();
+      await firstGoal.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await firstGoal.getByRole('heading', { name: '我的任务', exact: true }).waitFor();
+    } finally { await firstGoal.close(); }
     const refreshPage = await browser.newPage({ viewport: { width: 720, height: 500 }, serviceWorkers: 'block' });
     try {
       refreshPage.setDefaultTimeout(5000);

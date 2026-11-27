@@ -32,11 +32,11 @@ const archiveFailureText = {
   failed: '暂时无法确认档案状态。可继续交办，或前往档案设置重新检查。',
 };
 
-export function AssignmentGoal({ goal, busy, feedback, savedId, saveButton, checkButton, receiptButton,
+export function AssignmentGoal({ goal, busy, feedback, savedId, savedMessage, saveButton, checkButton, receiptButton,
   onChange, onSave, onCheck, onViewReceipt }) {
   return <section className="assignment-intake" aria-label="给 CEO 交办目标">
     <h2>今天想推进什么？</h2>
-    <p>写一句你想要的结果。保存后，选择业务卡片，再安排分工。</p>
+    <p>写一句你想要的结果，保存后可以继续安排分工。</p>
     <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="assignment-composer">
       <label>交办目标
         <textarea rows={3} value={goal} maxLength={500} disabled={busy}
@@ -44,11 +44,11 @@ export function AssignmentGoal({ goal, busy, feedback, savedId, saveButton, chec
       </label>
       <div className="button-row assignment-composer-actions">
         <button className={savedId ? 'button' : 'button button-primary'} type="submit" ref={saveButton} disabled={busy || !goal.trim()}>交给 CEO</button>
-        {savedId && <button className="button button-primary" type="button" ref={receiptButton} onClick={onViewReceipt}>继续安排任务</button>}
+        {savedId && <button className="button button-primary" type="button" ref={receiptButton} disabled={busy} onClick={onViewReceipt}>继续安排任务</button>}
         {feedback?.canCheck && <button ref={checkButton} className="button" type="button" disabled={busy} onClick={onCheck}>核对本次保存</button>}
       </div>
       {(feedback?.saving || feedback?.checking || savedId) && <p className="task-save-feedback" role="status">
-        {feedback?.saving ? '正在保存目标…' : feedback?.checking ? '正在核对本次保存…' : '目标已保存。接下来确认这项任务放在哪张卡片下。'}
+        {feedback?.saving ? '正在保存目标…' : feedback?.checking ? '正在核对本次保存…' : savedMessage}
       </p>}
       {feedback?.error && <p className="notice notice-error task-save-feedback" role="alert">{feedback.error}</p>}
     </form>
