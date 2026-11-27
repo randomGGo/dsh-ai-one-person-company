@@ -553,7 +553,7 @@ it.each([false, true])('recovers the first unassigned target with retry needed %
   const row = page.locator('#unassigned-target-first-target');
   const saved = row.getByText(original, { exact: true });
   await checkFocus(saved);
-  expect(await row.locator('.unassigned-target-status').textContent()).toBe('待归属');
+  expect(await row.locator('.unassigned-target-status').textContent()).toBe('请选择这项任务所属的业务卡片');
   await row.getByText(/做调研 · Owner选择/).waitFor();
   expect(await goal.inputValue()).toBe('');
   expect(await page.evaluate(() => [writes.cards.length, writes.handoffs.length, writes.starts])).toEqual([0, 0, 0]);
