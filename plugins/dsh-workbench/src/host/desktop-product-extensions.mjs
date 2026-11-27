@@ -13,7 +13,7 @@ import { createArchiveSemanticSearch } from './archive-semantic-search.mjs';
 import { createPublicSkillCatalog } from './public-skill-catalog.mjs';
 import { createLocalDocumentLibrary } from './local-document-library.mjs';
 import { createReferenceSuggestions } from './reference-suggestions.mjs';
-import { workflowRunChecks, workflowRunFileEvidence } from '../shared/workflow-run-reproduction.mjs';
+import { workflowHistoricalFileReports, workflowRunFileEvidence } from '../shared/workflow-run-reproduction.mjs';
 
 const invalid = (name) => { throw new Error(`invalid-${name}-request`); };
 const exactKeys = (value, names) => value && typeof value === 'object' && !Array.isArray(value)
@@ -444,14 +444,13 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
         if (input.reportReference && !historical) return null;
         const evidenceInput = input.reportReference ? { ...input, file: input.reportReference } : input;
         const { registered, digest } = workflowRunFileEvidence(review, evidenceInput);
-        const matchingRun = input.reportReference ? workflowRunChecks(review, input).find(check => check.method === 'run'
-          && check.runEvidence.reference === input.reportReference && check.runEvidence.logDigest === input.logDigest) : null;
+        const matchingReport = input.reportReference ? workflowHistoricalFileReports(review, input)
+          .find(report => report.reference === input.reportReference && report.logDigest === input.logDigest) : null;
         if ((historical || input.logDigest !== undefined) && !digest) return null;
-        if (historical && input.reportReference && (!step.requiredFiles?.includes(file) || !matchingRun
-          || typeof matchingRun.fileVersion !== 'string' || !/^[a-f0-9]{40}$/i.test(matchingRun.fileVersion))) return null;
+        if (historical && input.reportReference && (!step.requiredFiles?.includes(file) || !matchingReport)) return null;
         if (!historical && !step.requiredFiles?.includes(file) && !registered) return null;
         return { handoffId: attempt.childHandoffId, historical, registeredTestEvidenceDigest: digest,
-          reportReference: input.reportReference, fileVersion: matchingRun?.fileVersion };
+          reportReference: input.reportReference, fileVersion: matchingReport?.fileVersion };
       };
       const changed = { status: 'changed', reason: 'workflow-delivery-file-binding-changed', file: null };
       const source = findSource();

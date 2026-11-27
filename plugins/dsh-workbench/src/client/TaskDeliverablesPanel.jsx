@@ -4,7 +4,7 @@ import { deliveryReviewLayout, resultPreviewLayout } from './delivery-review-lay
 import { buildTaskReviewEvidenceDraft, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
 import { WorkflowLocalTestEvidence, WorkflowRunReproduction } from './WorkflowRunReproduction.jsx';
-import { workflowRunChecks } from '../shared/workflow-run-reproduction.mjs';
+import { workflowHistoricalFileReports, workflowRunChecks } from '../shared/workflow-run-reproduction.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { LocalDateTime } from './LocalDateTime.jsx';
 
@@ -240,20 +240,25 @@ export function WorkflowHistoricalReview({ attempt, current, acceptanceItems, re
 
 function HistoricalRequiredFiles({ attempt, files, onPreview }) {
   const id = useId();
+  const [selectedReportId, setSelectedReportId] = useState(null);
   if (!files?.length || !onPreview || !attempt.childHandoffId) return null;
-  const registered = workflowRunChecks(attempt.review, attempt).filter(({ method, runEvidence, fileVersion }) => method === 'run'
-    && typeof runEvidence.reference === 'string' && /^\.work\/dsh-workbench-test-evidence\/run-[a-z0-9]{6}\/run\.json$/iu.test(runEvidence.reference)
-    && /^[a-f0-9]{64}$/u.test(runEvidence.logDigest ?? '') && /^[a-f0-9]{40}$/iu.test(fileVersion ?? ''));
-  const reports = [...new Map(registered.map(({ runEvidence }) => [runEvidence.reference, runEvidence])).values()];
+  const reports = workflowHistoricalFileReports(attempt.review, attempt);
   if (!reports.length) return <p>该轮没有可用于核对原文件的已登记报告。</p>;
+  const report = reports.find(item => item.id === selectedReportId) ?? reports[0];
   return <details>
     <summary>预览第 {attempt.attempt} 轮必交原文件</summary>
-    {reports.map(({ reference, logDigest }, reportIndex) => <section key={reference} aria-label={`报告 ${reportIndex + 1} 登记的必交文件`}>
-      {reports.length > 1 && <p>登记报告 <code>{reference}</code></p>}
-      {files.map((file, index) => <WorkflowFilePreview key={file} file={file} fileControlId={`${id}-${reportIndex}-${index}`}
-        label="预览此轮原文件" onPreview={() => onPreview({ file, reportReference: reference, logDigest,
+    {reports.length > 1 && <label>用于核对原文件的报告
+      <select style={{ maxInlineSize: '100%' }} value={report.id} onChange={event => setSelectedReportId(event.target.value)}>
+        {reports.map(item => <option key={item.id} value={item.id}>
+          {item.reference.split('/').at(-2)} · 指纹 {item.logDigest.slice(0, 12)}
+        </option>)}
+      </select>
+    </label>}
+    <section key={report.id} aria-label="所选报告登记的必交文件">
+      {files.map((file, index) => <WorkflowFilePreview key={file} file={file} fileControlId={`${id}-${index}`}
+        label="预览此轮原文件" onPreview={() => onPreview({ file, reportReference: report.reference, logDigest: report.logDigest,
           attempt: attempt.attempt, resultDigest: attempt.resultDigest })} />)}
-    </section>)}
+    </section>
   </details>;
 }
 

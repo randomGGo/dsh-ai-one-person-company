@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readGitLineEndingArgs } from './git-line-endings.mjs';
 import { readGitWorktreeIdentity } from './git-worktree-identity.mjs';
 import { readLocalTestEvidenceSummary } from './local-test-evidence.mjs';
+import { isRegisteredTestReport } from '../shared/workflow-run-reproduction.mjs';
 
 const HASH = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 const MAX_SCOPE = 100;
@@ -15,9 +16,6 @@ const MAX_TEST_REPORT_BYTES = 512 * 1024;
 const MAX_PREVIEW_BYTES = 8 * 1024;
 const MAX_DIFF_BYTES = 8 * 1024;
 const GIT_TIMEOUT_MS = 3000;
-const TEST_EVIDENCE_PATH = /^\.work\/dsh-workbench-test-evidence\/run-[a-z0-9]{6}\/run\.json$/iu;
-export const isRegisteredTestReport = (file, digest) => typeof file === 'string' && TEST_EVIDENCE_PATH.test(file)
-  && typeof digest === 'string' && /^[a-f0-9]{64}$/u.test(digest);
 
 function git(root, args, { maxBuffer = 256 * 1024, lineEndingArgs = [] } = {}) {
   return execFileSync('git', [

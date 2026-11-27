@@ -3,12 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
-import { WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
+import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowReviewProgress } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
-import { isRegisteredTestReport } from './task-deliverables.mjs';
 
 const WORKFLOW_DDL = `
   CREATE TABLE IF NOT EXISTS workbench_goal_workflows (

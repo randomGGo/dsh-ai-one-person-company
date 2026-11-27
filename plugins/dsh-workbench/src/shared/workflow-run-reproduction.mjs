@@ -8,6 +8,10 @@ export const WORKFLOW_RUN_FIELDS = Object.freeze({
   discoveredScope: { label: '实际发现范围', limit: 24000 },
 });
 
+export const isRegisteredTestReport = (file, digest) => typeof file === 'string'
+  && /^\.work\/dsh-workbench-test-evidence\/run-[a-z0-9]{6}\/run\.json$/iu.test(file)
+  && typeof digest === 'string' && /^[a-f0-9]{64}$/u.test(digest);
+
 const scopeSet = (text) => new Set(text.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean));
 
 export function compareWorkflowRunScopes(reproduction) {
@@ -33,12 +37,16 @@ export function workflowRunReproductionValid(run) {
     }));
 }
 
-export function workflowRunChecks(review, { attempt, resultDigest }) {
+function workflowReviewEntries(review, { attempt, resultDigest }) {
   if (!review || !resultDigest || review.attempt !== attempt || review.resultDigest !== resultDigest) return [];
+  return [review, ...(review.history ?? []).slice().reverse()]
+    .filter(entry => entry.attempt === attempt && entry.resultDigest === resultDigest);
+}
+
+export function workflowRunChecks(review, binding) {
   const checks = new Map();
   // A later static review can decide the outcome without replacing the last run record.
-  for (const entry of [...(review.history ?? []), review].reverse()) {
-    if (entry.attempt !== attempt || entry.resultDigest !== resultDigest) continue;
+  for (const entry of workflowReviewEntries(review, binding)) {
     for (const check of entry.checks ?? []) {
       if (check.runEvidence && !checks.has(check.itemId)) checks.set(check.itemId, check);
     }
@@ -46,11 +54,24 @@ export function workflowRunChecks(review, { attempt, resultDigest }) {
   return [...checks.values()];
 }
 
+export function workflowHistoricalFileReports(review, binding) {
+  const reports = new Map();
+  for (const entry of workflowReviewEntries(review, binding)) {
+    for (const { method, fileVersion, runEvidence } of entry.checks ?? []) {
+      if (method !== 'run' || !isRegisteredTestReport(runEvidence?.reference, runEvidence?.logDigest)
+        || typeof fileVersion !== 'string' || !/^[a-f0-9]{40}$/iu.test(fileVersion)) continue;
+      const { reference, logDigest } = runEvidence;
+      const id = `${reference}:${logDigest}`;
+      if (!reports.has(id)) reports.set(id, { id, reference, logDigest, fileVersion });
+    }
+  }
+  return [...reports.values()];
+}
+
 export function workflowRunFileEvidence(review, { attempt, resultDigest, file, logDigest }) {
   if (logDigest !== undefined) {
-    const registered = Boolean(review && review.attempt === attempt && review.resultDigest === resultDigest
-      && [...(review.history ?? []), review].some(entry => entry.attempt === attempt && entry.resultDigest === resultDigest
-        && entry.checks?.some(check => check.runEvidence?.reference === file && check.runEvidence.logDigest === logDigest)));
+    const registered = workflowReviewEntries(review, { attempt, resultDigest }).some(entry =>
+      entry.checks?.some(check => check.runEvidence?.reference === file && check.runEvidence.logDigest === logDigest));
     return { registered, digest: registered ? logDigest : null };
   }
   const runs = workflowRunChecks(review, { attempt, resultDigest }).filter(check => check.runEvidence.reference === file);

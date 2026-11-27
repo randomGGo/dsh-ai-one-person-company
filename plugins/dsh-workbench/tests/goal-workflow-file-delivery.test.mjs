@@ -630,6 +630,7 @@ it('previews Owner run reports after independent decisions without rebinding old
   const f = await fixture();
   const required = 'agent-preset.mjs';
   const firstReport = '.work/dsh-workbench-test-evidence/run-first1/run.json';
+  const narrowerReport = '.work/dsh-workbench-test-evidence/run-narrow/run.json';
   const secondReport = '.work/dsh-workbench-test-evidence/run-second/run.json';
   ensureDefaultOrganization(f.store);
   const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=', ...args], {
@@ -660,7 +661,8 @@ it('previews Owner run reports after independent decisions without rebinding old
       const source = f.workflow.get(f.root.id).steps[0].childHandoffId;
       await f.complete(source);
       const step = f.workflow.get(f.root.id).steps[0];
-      const binding = await call('previewTaskWorkspaceBinding', { handoffId: source, workspaceRoot: f.workspace, declaredScope: [required, reference] });
+      const binding = await call('previewTaskWorkspaceBinding', { handoffId: source, workspaceRoot: f.workspace,
+        declaredScope: [required, '.work/dsh-workbench-test-evidence'] });
       await call('bindTaskWorkspace', binding.input);
       const version = { handoffId: f.root.id, stepId: f.stepId, attempt: step.attempt, resultDigest: step.attempts.at(-1).resultDigest };
       await call('updateGoalWorkflow', { ...version, action: 'review', decision: 'pending_verification', note: 'Awaiting independent review',
@@ -671,10 +673,23 @@ it('previews Owner run reports after independent decisions without rebinding old
 
     await f.issue();
     const first = await submitRound(firstReport, 'failed');
+    const narrowerFile = path.join(f.workspace, narrowerReport);
+    const narrowerRun = JSON.parse(fs.readFileSync(path.join(f.workspace, firstReport), 'utf8'));
+    narrowerRun.groups[0].files = {};
+    const narrowerBody = JSON.stringify(narrowerRun);
+    const narrowerDigest = createHash('sha256').update(narrowerBody).digest('hex');
+    fs.mkdirSync(path.dirname(narrowerFile), { recursive: true });
+    fs.writeFileSync(narrowerFile, narrowerBody);
+    const firstStep = f.workflow.get(f.root.id).steps[0];
+    await call('updateGoalWorkflow', { ...first.version, action: 'review', decision: 'pending_verification',
+      note: 'Later narrow run', checks: [{ itemId: firstStep.acceptanceItems[0].id, status: 'pending_verification',
+        evidence: 'Narrow run does not cover the required file', method: 'run', fileVersion: first.fileVersion,
+        runEvidence: { status: 'failed', environment: 'Isolated fixture', reference: narrowerReport, logDigest: narrowerDigest } }] });
     const returned = f.review('rework').steps[0].attempts[0].review;
     expect(returned.reviewTask.handoffId).toBe(f.reviewTask().id);
     expect(returned.history).toMatchObject([{ attempt: 1, resultDigest: first.version.resultDigest,
-      checks: [{ runEvidence: { reference: firstReport, logDigest: first.digest } }] }]);
+      checks: [{ runEvidence: { reference: firstReport, logDigest: first.digest } }] },
+    { attempt: 1, resultDigest: first.version.resultDigest, checks: [{ runEvidence: { reference: narrowerReport, logDigest: narrowerDigest } }] }]);
     await f.complete(f.reviewTask().id);
     await f.issue();
     fs.writeFileSync(path.join(f.workspace, required), 'export const acceptsEmptySkills = true;');
@@ -690,14 +705,19 @@ it('previews Owner run reports after independent decisions without rebinding old
     expect(await inspect(first.version, required, firstReport, first.digest)).toMatchObject({
       reason: null, file: { status: 'verified', digest: createHash('sha256').update('export const acceptsEmptySkills = false;').digest('hex'), change: 'historical' },
     });
+    expect(await inspect(first.version, required, narrowerReport, narrowerDigest)).toMatchObject({ status: 'unavailable',
+      file: { status: 'unverified', reason: 'historical-required-file-unverified' } });
+    expect(await inspect(first.version, required, narrowerReport, first.digest)).toMatchObject({ status: 'changed', file: null });
     expect(await inspect(first.version, required, firstReport, '0'.repeat(64))).toMatchObject({ status: 'changed', file: null });
     expect(await inspect(first.version, required, secondReport, second.digest)).toMatchObject({ status: 'changed', file: null });
-    expect(await inspect(first.version, firstReport)).toMatchObject({ reason: null, file: { status: 'verified', digest: first.digest } });
+    expect(await call('inspectGoalWorkflowDeliveryFile', { ...first.version, file: firstReport, logDigest: first.digest }))
+      .toMatchObject({ reason: null, file: { status: 'verified', digest: first.digest } });
     expect((await inspect(second.version, secondReport)).file).toMatchObject({ status: 'verified', digest: second.digest });
     expect(await inspect(second.version, firstReport)).toMatchObject({ status: 'changed', file: null });
     expect(await inspect({ ...first.version, resultDigest: second.version.resultDigest }, firstReport)).toMatchObject({ status: 'changed', file: null });
     fs.writeFileSync(path.join(f.workspace, firstReport), '{"exitCode":0}');
-    expect((await inspect(first.version, firstReport)).file).toMatchObject({ status: 'unverified', reason: 'registered-test-evidence-digest-mismatch' });
+    expect((await call('inspectGoalWorkflowDeliveryFile', { ...first.version, file: firstReport, logDigest: first.digest })).file)
+      .toMatchObject({ status: 'unverified', reason: 'registered-test-evidence-digest-mismatch' });
     expect(await inspect(first.version, required, firstReport, first.digest)).toMatchObject({ status: 'unavailable',
       file: { status: 'unverified', reason: 'historical-required-file-unverified' } });
   } finally { await product.close(); }

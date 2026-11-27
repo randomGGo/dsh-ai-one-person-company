@@ -930,10 +930,13 @@ async function withWorkflowDeliveryFixture(run) {
         const hasHistoricalFiles = acceptanceScenario === 'historical-files';
         const secondResult = '2'.repeat(64);
         const historicalReport = '.work/dsh-workbench-test-evidence/run-abc123/run.json';
+        const narrowHistoricalReport = '.work/dsh-workbench-test-evidence/run-narrow/run.json';
         const second = { attempt: 2, resultDigest: secondResult, status: 'rework',
           result: { summary: '第二轮成果。'.repeat(20) + '\\n第二轮原文末尾' }, review: { decision: 'rework', checks: [] },
           ...(hasHistoricalFiles ? { childHandoffId: historyChild.id, review: { attempt: 2, resultDigest: secondResult, decision: 'rework',
-            checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: historicalReport } }] } } : {}) };
+            checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: narrowHistoricalReport, logDigest: 'c'.repeat(64) } }],
+            history: [{ attempt: 2, resultDigest: secondResult, decision: 'pending_verification',
+              checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: historicalReport } }] }] } } : {}) };
         const reviewScenario = acceptanceScenario?.startsWith('review-');
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
@@ -1063,6 +1066,9 @@ async function withWorkflowDeliveryFixture(run) {
           } : {}),
           inspectGoalWorkflowDeliveryFile: acceptanceScenario === 'no-file-preview' ? undefined : async (input) => {
             window.fixture.inspected.push(input);
+            if (hasHistoricalFiles && input.reportReference === narrowHistoricalReport) {
+              return { status: 'unavailable', reason: 'historical-required-file-unverified', file: null };
+            }
             if (hasHistoricalFiles && input.reportReference === historicalReport) {
               return input.file === 'delivery.txt'
                 ? { status: 'verified', version: { revision: 1 },
@@ -1204,23 +1210,28 @@ async function withWorkflowDeliveryFixture(run) {
   }
 }
 
-it('opens only the old required file identified by the original round report', () =>
+it('can select an earlier report from the same round to verify the original required file', () =>
   withWorkflowDeliveryFixture(async ({ openTask }) => {
     const page = await openTask('historical-files');
     const panel = page.getByRole('region', { name: '交付详情', exact: true });
     await panel.getByText('对照返工前后', { exact: true }).locator('..').press('Enter');
     const historical = panel.getByRole('region', { name: '第 2 轮成果记录', exact: true });
     await historical.getByText('预览第 2 轮必交原文件', { exact: true }).press('Enter');
-    await historical.getByRole('button', { name: '预览此轮原文件：delivery.txt', exact: true }).press('Enter');
-    const preview = historical.getByLabel('文件内容：delivery.txt');
+    const reports = historical.getByRole('combobox', { name: '用于核对原文件的报告', exact: true });
+    await reports.selectOption({ label: 'run-abc123 · 指纹 ' + 'b'.repeat(12) });
+    const files = historical.getByRole('region', { name: '所选报告登记的必交文件' });
+    await files.getByRole('button', { name: '预览此轮原文件：delivery.txt', exact: true }).press('Enter');
+    const preview = files.getByLabel('文件内容：delivery.txt');
     await preview.waitFor();
     expect(await preview.innerText()).toBe('原版的第二轮必交文件');
-    await historical.getByRole('button', { name: '预览此轮原文件：report.txt', exact: true }).press('Enter');
-    await historical.getByText(/无法按该轮报告和 Git 提交核验原文件/).waitFor();
-    expect(await historical.getByLabel('文件内容：report.txt').count()).toBe(0);
-    expect(await page.evaluate(() => window.fixture.inspected)).toEqual(['delivery.txt', 'report.txt'].map(file => ({
-      handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 2, resultDigest: '2'.repeat(64), file,
-      reportReference: '.work/dsh-workbench-test-evidence/run-abc123/run.json', logDigest: 'b'.repeat(64),
+    await reports.selectOption({ label: 'run-narrow · 指纹 ' + 'c'.repeat(12) });
+    expect(await preview.count()).toBe(0);
+    await files.getByRole('button', { name: '预览此轮原文件：delivery.txt', exact: true }).press('Enter');
+    await files.getByText(/无法按该轮报告和 Git 提交核验原文件/).waitFor();
+    expect(await preview.count()).toBe(0);
+    expect(await page.evaluate(() => window.fixture.inspected)).toEqual(['abc123', 'narrow'].map((report, index) => ({
+      handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 2, resultDigest: '2'.repeat(64), file: 'delivery.txt',
+      reportReference: '.work/dsh-workbench-test-evidence/run-' + report + '/run.json', logDigest: (index ? 'c' : 'b').repeat(64),
     })));
     expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
   }), 12_000);
