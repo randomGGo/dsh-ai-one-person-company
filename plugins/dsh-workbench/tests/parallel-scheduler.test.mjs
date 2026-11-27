@@ -189,6 +189,50 @@ describe('managed task concurrency', () => {
     await executor.dispose();
   });
 
+  it('reports why the scheduler stopped on the bound queue head and clears obsolete evidence', async () => {
+    const { store } = openStore({ syntheticExecutionIsolation: () => true });
+    const running = await createHandoff(store, 'running-at-capacity');
+    const waiting = await createHandoff(store, 'waiting-for-host');
+    let nativeReady = true;
+    const launched = [];
+    const scheduler = new HandoffScheduler({ store, canStart: () => nativeReady,
+      runClaimed: async (task) => { launched.push(task.id); store.markHandoffRunning(task.id); } });
+    try {
+      class RemoteBase { constructor(ctx) { this.ctx = ctx; } }
+      const Service = createWorkbenchRemoteService({ Remote: () => () => {}, TypertRemoteService: RemoteBase });
+      const owner = new Service({ invocation: { peer: { principal: { kind: 'owner' } } } },
+        store, { getExecutionQueueWait: () => scheduler.getExecutionQueueWait() });
+      await scheduler.start(running.id);
+      nativeReady = false;
+      const queued = await scheduler.start(waiting.id);
+      const initial = await owner.getWorkspace();
+      const expected = { handoffId: waiting.id, queueSeq: queued.execution.queue.seq, requestedAt: queued.execution.queue.requestedAt };
+      expect(initial.executionQueueWait).toEqual({ ...expected, reason: 'native-not-ready', checkedAt: expect.any(String) });
+      expect(Date.parse(initial.executionQueueWait.checkedAt)).toBeGreaterThanOrEqual(Date.parse(expected.requestedAt));
+      expect(owner.getWorkspaceData({ bridge: true })).not.toHaveProperty('executionQueueWait');
+      const before = owner.workspaceDatabaseVersion();
+      nativeReady = true;
+      await scheduler.pump();
+      expect(owner.workspaceDatabaseVersion()).toBe(before);
+      const next = await owner.getWorkspaceRefresh({ revision: initial.workspaceRevision });
+      expect(next.executionQueueWait).toEqual({ ...expected, reason: 'worker-slot-full', checkedAt: expect.any(String) });
+      expect(next.workspaceRevision).not.toBe(initial.workspaceRevision);
+      expect(launched).toEqual([running.id]);
+      store.db.prepare("UPDATE workbench_execution_queue SET requested_at=? WHERE handoff_id=?")
+        .run('2026-11-27T01:02:03.000Z', waiting.id);
+      expect(scheduler.getExecutionQueueWait()).toBeNull();
+      await scheduler.pump();
+      expect(scheduler.getExecutionQueueWait()?.requestedAt).toBe('2026-11-27T01:02:03.000Z');
+      store.cancelQueuedHandoff(waiting.id);
+      expect(scheduler.getExecutionQueueWait()).toBeNull();
+      expect((await owner.getWorkspace()).executionQueueWait).toBeNull();
+      expect(store.getHandoff(waiting.id).execution).toMatchObject({ status: 'cancelled', sessionId: null });
+    } finally {
+      scheduler.close();
+      await scheduler.idle();
+    }
+  });
+
   it('enforces the persisted cap in the claim transaction across two schedulers sharing one Store', async () => {
     const { store } = openStore({ syntheticExecutionIsolation: () => true });
     const first = await createHandoff(store, 'claim-one');

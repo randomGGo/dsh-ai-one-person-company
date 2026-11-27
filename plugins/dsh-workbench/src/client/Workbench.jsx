@@ -4568,6 +4568,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function' &&
                   <ContextGovernancePanel adapter={adapter} handoff={item} handoffs={relatedHandoffs} overviewAvailable={workspace.sessionGovernanceOverviewCapability === true} />}
                 <TaskDiagnosticsPanel workflowRead={workflowRead} handoff={item} executionSettings={workspace.executionSettings}
+                  executionQueueWait={workspace.executionQueueWait}
                   platformAvailable={isTask && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function'}
                   permissions={isTask ? workspace.executionPermissionRequests : []}
                   reviews={isTask ? workspace.reviewRequests : []} decisions={workspace.workflowDecisions}

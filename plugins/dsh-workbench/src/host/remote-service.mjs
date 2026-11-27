@@ -360,10 +360,11 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       const now = Date.now();
       const cacheKey = detailCardId !== undefined ? 'detailWorkspaceRefresh' : overview ? 'overviewWorkspaceRefresh' : 'workspaceRefresh';
       const cached = this[cacheKey];
+      const executionQueueWait = this.executor.getExecutionQueueWait?.() ?? null;
       const historyScope = detailHandoffIds === undefined ? null : JSON.stringify(detailHandoffIds);
       const fresh = databaseVersion !== undefined && cached?.databaseVersion === databaseVersion && cached.detailCardId === detailCardId
         && cached.historyScope === historyScope && cached.includeCatalog === includeCatalog && cached.includeModelTrial === includeModelTrial
-        && cached.previewSummaries === previewSummaries
+        && cached.previewSummaries === previewSummaries && cached.executionQueueWait === executionQueueWait
         && now >= cached.observedAt && now < cached.recheckAt;
       if (fresh && cached.revision === previousRevision) return { unchanged: true };
 
@@ -380,7 +381,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       const recheckAt = Math.min(now + WORKSPACE_RECHECK_MS, authorizationExpiresAt);
       const revision = fresh ? cached.revision : randomUUID();
       if (databaseVersion !== undefined) {
-        this[cacheKey] = { databaseVersion, revision, detailCardId, historyScope, includeCatalog, includeModelTrial, previewSummaries,
+        this[cacheKey] = { databaseVersion, revision, detailCardId, historyScope, includeCatalog, includeModelTrial, previewSummaries, executionQueueWait,
           observedAt: now, recheckAt: Math.min(recheckAt, fresh ? cached.recheckAt : Infinity) };
       }
       if (workspace.overviewHandoffsRevision) {
@@ -394,7 +395,8 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
           }
         }
       }
-      const response = { ...workspace, workspaceRevision: revision, workspaceAuthorizationExpiresAt: Number.isFinite(authorizationExpiresAt) ? authorizationExpiresAt : null };
+      const response = { ...workspace, executionQueueWait, workspaceRevision: revision,
+        workspaceAuthorizationExpiresAt: Number.isFinite(authorizationExpiresAt) ? authorizationExpiresAt : null };
       if (previewSummaries && response.overviewHandoffsRevision && response.overviewHandoffs) {
         response.overviewHandoffs = response.overviewHandoffs.map(previewOverviewSummary);
       }

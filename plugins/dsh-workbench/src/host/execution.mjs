@@ -585,6 +585,10 @@ export class HandoffExecutor {
       handoff: this.store.getHandoff(handoffId) };
   }
 
+  getExecutionQueueWait() {
+    return this.scheduler.getExecutionQueueWait?.() ?? null;
+  }
+
   async setExecutionConcurrency(maxConcurrent) {
     if (this.closed) throw new Error('execution-adapter-closed');
     const settings = this.store.setExecutionConcurrency(maxConcurrent);

@@ -76,13 +76,33 @@ export class HandoffScheduler {
     this.scannedCapacityRevision = revision;
   }
 
+  getExecutionQueueWait() {
+    const wait = this.queueWait;
+    if (!wait || this.closed) return null;
+    const binding = this.store.getQueuedExecutionBinding(wait.handoffId);
+    return binding?.queueSeq === wait.queueSeq && binding.requestedAt === wait.requestedAt ? wait : null;
+  }
+
+  #rememberQueueWait(handoffId, reason) {
+    const binding = this.store.getQueuedExecutionBinding?.(handoffId);
+    if (binding) this.queueWait = { handoffId, ...binding, checkedAt: new Date().toISOString(), reason };
+  }
+
   #scanQueue() {
+    this.queueWait = null;
     while (!this.closed && this.canAdmit()) {
       const nextId = this.store.nextQueuedHandoffId();
       if (!nextId) return;
-      if (!this.canStart(nextId)) return;
+      if (!this.canStart(nextId)) {
+        this.#rememberQueueWait(nextId, 'native-not-ready');
+        return;
+      }
       try { this.slots.reserve(nextId, 'launch'); }
-      catch (error) { if (error instanceof Later) return; throw error; }
+      catch (error) {
+        if (!(error instanceof Later)) throw error;
+        this.#rememberQueueWait(nextId, 'worker-slot-full');
+        return;
+      }
       let handoff;
       try {
         const selectedSessionId = this.store.getManagedSessionReuseSessionIdForClaim?.(nextId);

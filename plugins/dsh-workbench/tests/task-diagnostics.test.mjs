@@ -45,3 +45,23 @@ it('ties the queue readout to an actual admission record and distinguishes full,
     .toEqual({ requestedAt, startedAt, capacity: null });
   expect(diagnostics({ status: 'pending' }).queueEvidence).toBeNull();
 });
+
+it('shows only a matching Host check for the current queued head and preserves legacy capacity context otherwise', () => {
+  const requestedAt = '2026-11-27T01:02:03.000Z';
+  const checkedAt = '2026-11-27T01:02:04.000Z';
+  const handoff = { id: 'fixture', execution: { status: 'queued', queue: { state: 'queued', seq: 8, requestedAt } } };
+  const wait = { handoffId: 'fixture', queueSeq: 8, requestedAt, checkedAt, reason: 'worker-slot-full' };
+  const diagnostics = (task = handoff, evidence = wait) => buildTaskDiagnostics({
+    handoff: task, executionQueueWait: evidence, executionSettings: { activeCount: 2, maxConcurrent: 2 },
+  }).queueEvidence;
+
+  expect(diagnostics().hostWait).toEqual(wait);
+  expect(diagnostics(handoff, { ...wait, reason: 'native-not-ready' }).hostWait.reason).toBe('native-not-ready');
+  expect(diagnostics(handoff, { ...wait, handoffId: 'other-task' })).not.toHaveProperty('hostWait');
+  expect(diagnostics(handoff, { ...wait, queueSeq: 7 })).not.toHaveProperty('hostWait');
+  expect(diagnostics(handoff, { ...wait, requestedAt: '2026-11-27T01:01:00.000Z' })).not.toHaveProperty('hostWait');
+  expect(diagnostics(handoff, { ...wait, checkedAt: '2026-11-27T01:02:02.000Z' })).not.toHaveProperty('hostWait');
+  expect(diagnostics(handoff, null).capacity).toContain('已满（2/2）');
+  expect(diagnostics({ ...handoff, execution: { ...handoff.execution, status: 'running' } })).not.toHaveProperty('hostWait');
+  expect(diagnostics({ ...handoff, execution: { ...handoff.execution, status: 'queued_paused', queue: { ...handoff.execution.queue, state: 'queued_paused' } } })).not.toHaveProperty('hostWait');
+});

@@ -3927,6 +3927,12 @@ export class WorkbenchStore {
     return Boolean(this.db.prepare("SELECT 1 FROM workbench_execution_queue WHERE state='queued' LIMIT 1").get());
   }
 
+  getQueuedExecutionBinding(handoffId) {
+    return this.db.prepare(`SELECT q.seq AS queueSeq,q.requested_at AS requestedAt
+      FROM workbench_execution_queue q JOIN workbench_handoffs h ON h.id=q.handoff_id
+      WHERE q.handoff_id=? AND q.state='queued' AND h.execution_status='pending'`).get(handoffId) ?? null;
+  }
+
   nextQueuedHandoffId() {
     return this.transaction(() => this.nextRunnableQueuedHandoffId());
   }
