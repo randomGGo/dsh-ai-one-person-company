@@ -139,12 +139,15 @@ export const metricInput = () => z.strictObject({
   expectedBaseline: metricBaselineInput().optional(),
 }).refine((input) => !input.createOnly || (Boolean(input.id) && !Object.hasOwn(input, 'expectedBaseline')), { message: 'invalid-metric-create-only' });
 const handoffIntent = () => z.strictObject({ value: z.enum(['待判断', '记想法', '做调研', '安排执行']), source: z.enum(['suggestion', 'owner']) });
-export const handoffInput = () => z.strictObject({ requestId: z.string().uuid(), goal: goal(), cardId: id().nullable(), agentId: id(), temporaryReason: z.string().trim().min(1).max(240).optional(), query: z.literal(true).optional(), queryScope: z.strictObject({ version: z.literal(1), kind: z.literal('question-only') }).optional(), intent: handoffIntent().optional() }).superRefine((input, ctx) => {
+export const handoffInput = () => z.strictObject({ requestId: z.string().uuid(), goal: goal(), cardId: id().nullable(), agentId: id(),
+  requireCardAssignee: z.literal(true).optional(), temporaryReason: z.string().trim().min(1).max(240).optional(), query: z.literal(true).optional(),
+  queryScope: z.strictObject({ version: z.literal(1), kind: z.literal('question-only') }).optional(), intent: handoffIntent().optional() }).superRefine((input, ctx) => {
   if (input.cardId === null && (input.query !== true || input.queryScope?.version !== 1 || input.queryScope?.kind !== 'question-only' || input.temporaryReason !== undefined)) {
     ctx.addIssue({ code: 'custom', message: 'query-question-only-scope-required' });
   }
   if (input.cardId !== null && input.queryScope !== undefined) ctx.addIssue({ code: 'custom', message: 'invalid-handoff-query-scope' });
   if (input.query === true && (input.intent !== undefined || input.temporaryReason !== undefined)) ctx.addIssue({ code: 'custom', message: 'invalid-query-intent' });
+  if (input.requireCardAssignee && (input.cardId === null || input.temporaryReason !== undefined)) ctx.addIssue({ code: 'custom', message: 'invalid-handoff-card-assignee-check' });
 });
 export const queryFollowupInput = () => z.strictObject({ threadId: id(), requestId: z.string().uuid(), goal: goal() });
 export const unassignedTargetInput = () => z.strictObject({ requestId: z.string().uuid(), goal: goal(), intent: handoffIntent().optional() });

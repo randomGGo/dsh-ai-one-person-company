@@ -2682,6 +2682,9 @@ export class WorkbenchStore {
     if ((!query || cardId !== null) && queryScope !== null) throw new Error('invalid-handoff-query-scope');
     const agentId = requiredText(input.agentId, 'agent-id', 80);
     const temporaryReason = input.temporaryReason === undefined ? null : requiredText(input.temporaryReason, 'temporary-reason', 240);
+    if (input.requireCardAssignee !== undefined && (input.requireCardAssignee !== true || cardId === null || temporaryReason !== null)) {
+      throw new Error('invalid-handoff-card-assignee-check');
+    }
     const requestId = requiredText(input.requestId, 'request-id', 80);
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) throw new Error('invalid-request-id');
     const signature = temporaryReason === null
@@ -2699,6 +2702,7 @@ export class WorkbenchStore {
       const card = cardId === null ? null : this.getCard(cardId);
       if (cardId !== null && !card) throw new Error('card-not-found');
       if (cardId === null && !query) throw new Error('handoff-card-required');
+      if (input.requireCardAssignee && card.responsibleAgentId !== agentId) throw new Error('handoff-card-owner-changed');
       const isTemporary = temporaryReason !== null;
       let agent;
       if (isTemporary) {

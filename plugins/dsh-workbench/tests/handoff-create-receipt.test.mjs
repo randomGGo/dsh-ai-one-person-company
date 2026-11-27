@@ -51,4 +51,26 @@ describe('handoff create receipt readback', () => {
       await product.close();
     }
   });
+
+  it('checks the current default assignee before creating work and still returns the original receipt on retry', async () => {
+    const { store } = fixture();
+    const card = store.saveCard({ title: '合成交办卡片', projectName: '合成项目' });
+    const former = await store.createAgent({ name: '原负责人', projectName: '合成项目' });
+    const current = await store.createAgent({ name: '现负责人', projectName: '合成项目' });
+    store.saveCard({ ...card, responsibleAgentId: former.id });
+    const original = { requestId: randomUUID(), goal: '原交办', cardId: card.id, agentId: former.id, requireCardAssignee: true };
+    const saved = store.createHandoff(original);
+    store.saveCard({ ...card, responsibleAgentId: current.id });
+
+    expect(store.createHandoff(original)).toEqual(saved);
+    for (const input of [{}, { query: true }]) {
+      const requestId = randomUUID();
+      expect(() => store.createHandoff({ ...original, ...input, requestId })).toThrow('handoff-card-owner-changed');
+      expect(store.getHandoffCreateReceipt(requestId)).toBeNull();
+    }
+    const reassigned = store.createHandoff({ ...original, requestId: randomUUID(), agentId: current.id });
+    expect(reassigned).toMatchObject({ agentId: current.id, execution: { status: 'pending' } });
+    const temporary = store.createHandoff({ requestId: randomUUID(), goal: '临时指派', cardId: card.id, agentId: former.id, temporaryReason: '代班' });
+    expect(temporary.snapshot.temporaryAssignment.reason).toBe('代班');
+  });
 });

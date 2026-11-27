@@ -2103,6 +2103,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setMessage(`交办已保存。${next}`);
   };
 
+  const refreshHandoffAssignee = async (source) => {
+    try {
+      const latest = await readWithDeadline(readVisibleWorkspace);
+      if (source === currentSaveAdapter.current) {
+        setWorkspace(old => ({ ...old, cards: latest.cards, agents: latest.agents }));
+      }
+      return '卡片负责人已变更。请核对刚读回的负责人后重新提交。';
+    } catch {
+      return '卡片负责人已变更，暂时无法读取最新负责人。再次提交时会继续核对。';
+    }
+  };
+
   const readOrSaveHandoff = async (attempt, phase, reportError) => {
     setHandoffSave({ attempt, phase });
     try {
@@ -2123,6 +2135,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       completeHandoffSave(saved, attempt.card, Boolean(input.temporaryReason));
     } catch (reason) {
       if (attempt.adapter !== currentSaveAdapter.current) return;
+      if (phase === 'saving' && messageOf(reason) === 'handoff-card-owner-changed') {
+        const hint = await refreshHandoffAssignee(attempt.adapter);
+        if (attempt.adapter !== currentSaveAdapter.current) return;
+        setHandoffSave(null);
+        reportError?.(hint);
+        return;
+      }
       const rejected = phase === 'saving' && handoffSaveRejections.get(messageOf(reason));
       if (rejected) {
         setHandoffSave(null);
@@ -2162,7 +2181,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       goal,
       cardId,
       agentId,
-      ...(temporary ? { temporaryReason: temporary.reason } : {}),
+      ...(temporary ? { temporaryReason: temporary.reason } : { requireCardAssignee: true }),
       ...(intent ? { intent } : {}),
     };
     const douyinDraft = pendingDouyinDraftRef.current;
@@ -2243,7 +2262,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!requestId.current || requestId.current.signature !== signature) {
       requestId.current = { id: globalThis.crypto.randomUUID(), signature };
     }
-    const handoff = await submitHandoff(adapter, { goal, cardId, agentId: agent.id, query: true }, requestId.current.id);
+    let handoff;
+    try {
+      handoff = await submitHandoff(adapter, { goal, cardId, agentId: agent.id, query: true, requireCardAssignee: true }, requestId.current.id);
+    } catch (reason) {
+      if (messageOf(reason) !== 'handoff-card-owner-changed') throw reason;
+      throw new Error(await refreshHandoffAssignee(adapter));
+    }
     setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false);
     setComposerCardId(card.id); showQuestionDetails(handoff);
     setWorkspace((old) => ({ ...old, handoffs: [handoff, ...old.handoffs.filter((item) => item.id !== handoff.id)] }));

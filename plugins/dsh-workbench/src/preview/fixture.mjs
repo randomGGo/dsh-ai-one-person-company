@@ -569,6 +569,7 @@ export function createFixtureAdapter() {
       const agent = workspace.agents.find((row) => row.id === input.agentId);
       const isTemporary = temporaryReason !== null;
       if (!card) throw new Error('card-not-found');
+      if (input.requireCardAssignee && card.responsibleAgentId !== input.agentId) throw new Error('handoff-card-owner-changed');
       if (!agent || agent.status !== 'enabled') throw new Error('agent-unavailable');
       if (isTemporary && agent.id === card.responsibleAgentId) throw new Error('temporary-agent-must-differ');
       if (isTemporary && (!card.projectName?.trim() || agent.projectName !== card.projectName)) throw new Error('temporary-agent-must-belong-to-project');

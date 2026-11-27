@@ -183,7 +183,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
         {saveRecovery && !recoveryReady && (saveRecovery.phase === 'checking' ? '正在核对保存结果…' : '正在保存交办…')}
       </p>
       <p className="notice notice-error task-save-feedback" role="alert" id={saveErrorId}>
-        {recoveryReady ? saveRecovery.message : card && saveError && !saveRecovery ? `保存未确认，草稿已保留。可保留原内容重试。${saveError}` : null}
+        {recoveryReady ? saveRecovery.message : saveError && !saveRecovery ? `交办草稿已保留。${saveError}` : null}
       </p>
       <div className="button-row">
         {!saveRecovery && <button className="button button-primary" type="button" aria-describedby={card && saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
