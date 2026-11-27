@@ -353,7 +353,7 @@ export function workflowDecisionAppliesToTask(decision, handoff) {
   return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
 }
 
-export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, executionQueueWait } = {}) {
+export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, executionQueueWait, arrangeSavedAssignment = false } = {}) {
   const execution = handoff.execution ?? {};
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
     permission?.createdAt, ...deliveries.map(item => item.reviewedAt), completedDelivery?.acceptedAt, execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
@@ -443,6 +443,8 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
       [nativeTextAuthorizationStatus(authorization)];
     if (authorizationIssue) return describe(['待启动', '核对任务范围并重新授权后，才能启动。', '你'],
       { reason: authorizationIssue });
+    if (arrangeSavedAssignment) return describe(['待安排分工', '填写任务标题和验收标准', '你'],
+      { nextAction: { ...taskAction('安排分工', 'workflow'), kind: 'assignment-plan' } });
   }
   const action = executionActions[execution.status];
   if (!action) return context;

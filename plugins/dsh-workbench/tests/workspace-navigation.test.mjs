@@ -242,6 +242,21 @@ describe('workspace navigation data views', () => {
       .toMatchObject({ label: '待启动', reason: '执行授权已过期。', next: '核对任务范围并重新授权后，才能启动。' });
   });
 
+  it('offers planning for a saved assignment while preserving the execution permission and workflow steps', () => {
+    const handoff = { id: 'saved-assignment', execution: { status: 'pending' } };
+    const planning = { arrangeSavedAssignment: true };
+    expect(describeTodoActivity(handoff, planning)).toMatchObject({
+      label: '待安排分工', nextAction: { handoffId: handoff.id, label: '安排分工', section: 'workflow' },
+    });
+    expect(describeTodoActivity(handoff)).toMatchObject({ label: '待启动', next: '查看启动条件和授权' });
+    expect(describeTodoActivity(handoff, { ...planning, permission: { status: 'recorded_unverified' } }))
+      .toMatchObject({ label: '待核对执行权限', nextAction: { section: 'permissions' } });
+    expect(describeTodoActivity(handoff, { ...planning, activeStep: { stepId: 'step-1', status: 'planned' } }))
+      .toMatchObject({ label: '步骤待派发', nextAction: { stepId: 'step-1' } });
+    expect(describeTodoActivity({ ...handoff, execution: { status: 'running' } }, planning))
+      .toMatchObject({ label: '正在执行' });
+  });
+
   it('renders only current user decisions and opens the existing task detail when available', () => {
     const handoff = { id: 'handoff-1', goal: '检查钓鱼视频脚本', cardId: 'card-1', snapshot: { card: { title: '钓鱼视频' } }, execution: { status: 'completed' } };
     const reviewRequests = [
