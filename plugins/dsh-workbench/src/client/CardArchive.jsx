@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
-import { canAssignCardAgent, cardSelectionContexts } from './workspace-navigation.mjs';
+import { canAssignCardAgent, cardSelectionContexts, cardsForSearch } from './workspace-navigation.mjs';
 
 const ARCHIVE_BLOCKER_LABELS = new Map([
   ['unfinished-handoff', '未结束的交办'],
@@ -68,17 +68,20 @@ export function CardArchiveControl({ card, locked, onArchive }) {
   </>;
 }
 
-export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBusy, handoffs, unreadableHandoffs, describeExecution, onRestore, onViewTask, historyReadFeedback }) {
+export function ArchivedCardsPanel({ adapter, agents, searchAgents = agents, revision, busy, historyBusy, handoffs, unreadableHandoffs, describeExecution, onRestore, onViewTask, historyReadFeedback }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState(null);
+  const [query, setQuery] = useState('');
   const [restoreFeedback, setRestoreFeedback] = useState(() => new Map());
   const summary = useRef(null);
   const current = read?.adapter === adapter && read.revision === revision && read.attempt === attempt ? read : null;
-  const contexts = cardSelectionContexts(current?.cards ?? []);
+  const cards = current?.cards ?? [];
+  const matches = cardsForSearch(cards, searchAgents, query);
+  const contexts = cardSelectionContexts(cards);
   const feedbackInHistory = historyReadFeedback && open && expanded === historyReadFeedback.cardId
-    && current?.cards?.some(card => card.id === expanded);
+    && matches.some(card => card.id === expanded);
 
   useEffect(() => {
     if (!open) return;
@@ -103,7 +106,13 @@ export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBus
       {current?.error && <p role="alert">{current.error}</p>}
       {current && <button className="button" type="button" disabled={historyBusy} onClick={() => setAttempt(value => value + 1)}>刷新归档列表</button>}
       {current?.cards?.length === 0 && <p className="empty">暂无已归档的卡片。</p>}
-      {current?.cards?.map(card => {
+      {(cards.length > 0 || query) && <label className="archive-list-search">查找已归档卡片
+        <input type="search" placeholder="标题、项目、分组、负责人或卡片编号" value={query}
+          onChange={event => setQuery(event.target.value)} />
+      </label>}
+      {cards.length > 0 && query.trim() && <p role="status">{matches.length
+        ? `匹配 ${matches.length} 张归档卡片` : '没有匹配的归档卡片。'}</p>}
+      {matches.map(card => {
         const prior = restoreFeedback.get(card.id);
         const feedback = prior?.updatedAt === card.updatedAt ? prior : null;
         const needsCheck = feedback?.needsCheck === true;
@@ -114,15 +123,16 @@ export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBus
           && !eligible.some(agent => agent.id === card.responsibleAgentId)));
         const validChoice = ownerChoice === 'unassigned' || eligible.some(agent => agent.id === ownerChoice);
         const action = needsCheck ? '核对卡片状态' : '恢复卡片';
+        const identity = [card.title, contexts.get(card.id)].filter(Boolean).join(' · ');
         const updateFeedback = (changes) => setRestoreFeedback(previous => new Map(previous)
           .set(card.id, { ...feedback, ...changes, updatedAt: card.updatedAt }));
-        return <section key={card.id} className="overview-archived-card">
+        return <section key={card.id} className="overview-archived-card" aria-label={identity}>
           <div className="button-row">
             <div><b>{card.title}</b><small>{contexts.get(card.id) || [card.projectName, card.groupName].filter(Boolean).join(' · ') || '未归属项目'}</small></div>
             <button className="button" type="button" disabled={historyBusy} aria-expanded={expanded === card.id}
               onClick={() => setExpanded(expanded === card.id ? null : card.id)}>查看历史任务</button>
             <button className="button" type="button" disabled={busy || (!needsCheck && chooseOwner && !validChoice)}
-              aria-label={`${action}：${[card.title, contexts.get(card.id)].filter(Boolean).join(' · ')}`}
+              aria-label={`${action}：${identity}`}
               onClick={async () => {
                 const restoreOwnerId = ownerChoice === 'unassigned' ? null : ownerChoice || undefined;
                 const report = (message, check, needsOwner) => updateFeedback({

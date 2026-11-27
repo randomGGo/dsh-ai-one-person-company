@@ -80,16 +80,18 @@ function AgentLifecycleControls({ input, label, danger, busy, blocked, canConfir
   </>;
 }
 
-function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate, renderHistory }) {
+function AgentReactivationPanel({ agent, role, sameName, hidden, busy, blocked, onPreview, onReactivate, renderHistory }) {
   const [preview, setPreview] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const loadPreview = async () => {
     const next = await onPreview?.(agent.id);
     if (next) setPreview(next);
   };
-  return <section className="agent-retirement-preview" aria-label={`${agent.name} 重新启用`}>
+  const identity = sameName ? `${agent.name} 重新启用 · ${agent.projectName || '全局'} · ${agent.id}` : `${agent.name} 重新启用`;
+  return <section className="agent-retirement-preview" aria-label={identity} hidden={hidden}>
     <h4>{agent.name} · 当前停用</h4>
-    <p>{agent.projectName || '全局'} · 上级：{agent.managerId || '无'} · 岗位：{agent.positionId || '未设置'} · 技能：{(agent.skillIds ?? []).join('、') || '未设置'}</p>
+    <p>{agent.projectName || '全局'} · 上级：{agent.managerId || '无'} · 岗位：{role} · 技能：{(agent.skillIds ?? []).join('、') || '未设置'}</p>
+    {sameName && <p>成员编号 <code>{agent.id}</code></p>}
     {renderHistory && <details onToggle={(event) => {
       if (event.target === event.currentTarget) setHistoryOpen(event.currentTarget.open);
     }}>
@@ -131,6 +133,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const [archiveRequestId, setArchiveRequestId] = useState(null);
   const [rosterQuery, setRosterQuery] = useState('');
   const [rosterScope, setRosterScope] = useState('');
+  const [archivedQuery, setArchivedQuery] = useState('');
   const createControl = useRef(null);
   const creationHeading = useRef(null);
   const assistantPanel = useRef(null);
@@ -199,7 +202,17 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   };
   const teamCardProjectNames = [...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort();
   const proposalRoster = [...teamProposalAgents.filter((agent) => agent.status !== 'enabled' && !agents.some((live) => live.id === agent.id)), ...agents];
-  const suggestionAgents = [...new Map([...agents, ...(organizationCatalog?.inactiveAgents ?? [])].map((agent) => [agent.id, agent])).values()];
+  const inactiveAgents = organizationCatalog?.inactiveAgents ?? [];
+  const suggestionAgents = [...new Map([...agents, ...inactiveAgents].map((agent) => [agent.id, agent])).values()];
+  const archivedNameCounts = new Map();
+  const archivedMembers = inactiveAgents.map(agent => {
+    archivedNameCounts.set(agent.name, (archivedNameCounts.get(agent.name) ?? 0) + 1);
+    return { agent, ...memberRosterSummary(agent, organizationCatalog?.positions) };
+  });
+  const archivedSearch = archivedQuery.trim().toLocaleLowerCase();
+  const archivedMatches = new Set(archivedMembers.filter(({ agent, role, scope }) => !archivedSearch
+    || agent.id.toLocaleLowerCase() === archivedSearch
+    || [agent.name, role, scope].some(value => value.toLocaleLowerCase().includes(archivedSearch))).map(({ agent }) => agent.id));
   const teamProjectNames = [...new Set([...cards.map((card) => card.projectName), ...proposalRoster.map((agent) => agent.projectName)].filter(Boolean))].sort();
   const [teamTemplateId, setTeamTemplateId] = useState(initialTeamProposal?.templateId ?? 'software-build');
   const [teamProjectName, setTeamProjectName] = useState(() => initialTeamProposal?.projectName ?? (teamCardProjectNames.length === 1 ? teamCardProjectNames[0] : teamProjectNames.length === 1 ? teamProjectNames[0] : ''));
@@ -629,10 +642,17 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         projectName={teamProjectName} setProjectName={setTeamProjectName} goal={teamGoal} setGoal={setTeamGoal}
         draftNotice={teamDraftNotice} setDraftNotice={setTeamDraftNotice} onStartCreate={onStartCreate} />
     </details>}
-    {onPreviewAgentReactivation && onReactivateAgent && (organizationCatalog?.inactiveAgents ?? []).length > 0 && <details className="agent-profile-advanced agent-archived-roster" aria-label="已归档或已停用成员恢复">
+    {onPreviewAgentReactivation && onReactivateAgent && inactiveAgents.length > 0 && <details className="agent-profile-advanced agent-archived-roster" aria-label="已归档或已停用成员恢复">
       <summary>已归档 / 已停用</summary>
       <p>重新启用只恢复成员状态；当前卡片责任、上下级关系、配置声明、任务和授权保持原样。</p>
-      {(organizationCatalog.inactiveAgents ?? []).map((agent) => <AgentReactivationPanel key={agent.id} agent={agent}
+      <label className="archive-list-search">查找已归档或已停用成员
+        <input type="search" placeholder="姓名、岗位、项目或完整成员编号" value={archivedQuery}
+          onChange={event => setArchivedQuery(event.target.value)} />
+      </label>
+      {archivedSearch && <p role="status">{archivedMatches.size
+        ? `匹配 ${archivedMatches.size} 位归档或停用成员` : '没有匹配的归档或停用成员。'}</p>}
+      {archivedMembers.map(({ agent, role }) => <AgentReactivationPanel key={agent.id} agent={agent} role={role}
+        hidden={!archivedMatches.has(agent.id)} sameName={archivedNameCounts.get(agent.name) > 1}
         busy={busy} blocked={retirementBlocked} onPreview={onPreviewAgentReactivation} onReactivate={onReactivateAgent}
         renderHistory={renderArchivedAgentHistory} />)}
     </details>}

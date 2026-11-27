@@ -767,6 +767,8 @@
   min-width: 0;
 }
 .workbench .overview-card-archives > button { margin: 0 0 8px; }
+.workbench .archive-list-search { display: grid; gap: 4px; max-width: 26rem; margin-block: 6px 10px; }
+.workbench .archive-list-search input { width: 100%; min-width: 0; box-sizing: border-box; }
 .workbench .overview-archived-card { border-top: 1px solid #344556; padding: 10px 0; }
 .workbench .overview-archived-card > .button-row > div { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .workbench .overview-archived-card > .button-row small { display: block; color: var(--wb-command-muted, #a8b8cc); }

@@ -4268,7 +4268,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           })}
           query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
           scope={overviewCardScope} onScopeChange={setOverviewCardScope} readFeedback={overviewRowFeedback}
-          archivedCards={!overviewCardAgentId && cardArchiveAvailable && <ArchivedCardsPanel adapter={adapter} agents={workspace.agents}
+          archivedCards={!overviewCardAgentId && cardArchiveAvailable && <ArchivedCardsPanel adapter={adapter} agents={workspace.agents} searchAgents={cardAgentRoster}
             revision={cardArchiveRevision} busy={busy || hasUnsavedDraft} historyBusy={busy}
             handoffs={overviewHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} describeExecution={overviewExecutionStatus}
             historyReadFeedback={taskReadFromArchivedCard ? { cardId: taskOpenFeedback.options.expectedCardId,
