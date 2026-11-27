@@ -733,7 +733,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const target = cardFocusTarget.current;
     if (!target || busy || needsFullWorkspace || (target === 'composer' && todoBusy)) return;
     if (editingCard) {
-      const selector = { metric: '.metric-form input', agent: '.agent-edit input', newAgent: '.agent-form input', assignment: '[data-card-editor-focus]' }[target];
+      const selector = { metric: '.metric-form input', agent: '.agent-edit input', newAgent: '.agent-form input', assignment: '[data-card-editor-focus]', owner: '[data-card-editor-owner]' }[target];
       const field = selector && detailRef.current?.querySelector(selector);
       if (field?.getClientRects().length) {
         cardFocusTarget.current = null;
@@ -1784,7 +1784,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (cardAssignmentOnly) {
       if (!canAssignCardAgent(agent, draft.projectName)) throw Error('成员已保存。请为当前项目选择一位可用负责人。');
       cardFocusTarget.current = 'assignment';
-    }
+    } else if (creatingComposerCard) cardFocusTarget.current = 'owner';
     setDraft(old => ({ ...old, responsibleAgentId: agent.id }));
   };
   const createAgent = () => run(async () => {
@@ -4540,7 +4540,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <div className="form-grid">
           <label className="card-title-field">卡片标题<input data-card-editor-focus disabled={recordEditingLocked} maxLength={120} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="例如：整理下一版发布说明" /></label>
           <label>归属项目<input disabled={recordEditingLocked} maxLength={120} value={draft.projectName || ''} onChange={(event) => setDraft({ ...draft, projectName: event.target.value })} placeholder="可留空" /></label>
-          <label>负责 Agent<select disabled={recordEditingLocked} value={draft.responsibleAgentId || ''}
+          <label>负责 Agent<select data-card-editor-owner disabled={recordEditingLocked} value={draft.responsibleAgentId || ''}
             aria-invalid={draftOwnerUnavailable || undefined} aria-describedby={draftOwnerUnavailable ? cardOwnerIssueId : undefined}
             onChange={(event) => setDraft({ ...draft, responsibleAgentId: event.target.value || null })}>
             <option value="">暂不指定</option>
@@ -4549,6 +4549,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </select>{draftOwnerUnavailable
             ? <small id={cardOwnerIssueId} role="status">原选负责人在当前项目不可用。请选择其他负责人，或选「暂不指定」。</small>
             : <small>可选择已启用的本项目 Agent 或全局 Agent。</small>}</label>
+          {creatingComposerCard && !selectedCard && !availableAgents.length && typeof adapter.createAgent === 'function' && <div className="wide-field">
+            <p className="note">当前没有可选负责人。可在这张卡片内新增 Agent，交办目标会保留。</p>
+            <button className="button" type="button" disabled={recordEditingLocked} aria-expanded={agentOpen} onClick={() => {
+              if (agentOpen) revealTaskControl(detailRef.current?.querySelector('.agent-form input'), detailRef.current, 'nearest');
+              else { cardFocusTarget.current = 'newAgent'; setAgentOpen(true); }
+            }}>在此新增负责人</button>
+          </div>}
           <details className="editor-fold wide-field card-extra-fields"><summary>更多资料（分组与说明）</summary>
           <label>卡片分组<input disabled={recordEditingLocked} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
           <label className="wide-field">资料说明 / 指标口径<textarea disabled={recordEditingLocked} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>

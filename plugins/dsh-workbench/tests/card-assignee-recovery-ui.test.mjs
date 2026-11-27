@@ -352,6 +352,47 @@ it('keeps the first handoff draft when a change of project invalidates the card 
     writes.handoffs[0].agentId, writes.starts])).toEqual([1, true, 'other', 0]);
 }, { firstUse: true }));
 
+it('opens the new card owner form without leaving the first handoff', () => withWorkbench(async page => {
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  const goal = composer.getByLabel('交办目标');
+  const originalGoal = '汇总合成订单的分类金额';
+  await goal.fill(originalGoal);
+  await composer.getByRole('button', { name: '新建业务卡片', exact: true }).press('Enter');
+  const editor = page.getByRole('region', { name: '卡片编辑' });
+  await editor.getByLabel('卡片标题').fill('首条订单工作卡');
+  await editor.getByLabel('归属项目').fill('首用订单项目');
+  const owner = editor.getByLabel('负责 Agent');
+  expect(await owner.locator('option').allTextContents()).toEqual(['暂不指定']);
+  const shortcut = editor.getByRole('button', { name: '在此新增负责人' });
+  expect(await shortcut.count()).toBe(1);
+  const name = editor.getByLabel('名称', { exact: true });
+  await shortcut.press('Enter');
+  await checkFocus(name);
+  await shortcut.press('Enter');
+  await checkFocus(name);
+  expect(await page.evaluate(() => [writes.agents.length, writes.cards.length, writes.handoffs.length])).toEqual([0, 0, 0]);
+  await name.fill('示例订单负责人');
+  await editor.getByLabel('职责说明', { exact: true }).fill('核对示例订单并按分类汇总');
+  await editor.getByRole('button', { name: '保存并设为负责 Agent', exact: true }).press('Enter');
+  await checkFocus(owner);
+  expect(await owner.inputValue()).toBe('created');
+  expect(await editor.getByLabel('卡片标题').inputValue()).toBe('首条订单工作卡');
+  expect(await page.evaluate(() => [writes.agents.length, writes.agents[0].projectName, writes.cards.length])).toEqual([1, null, 0]);
+  expect(await shortcut.count()).toBe(0);
+  await editor.getByRole('button', { name: '保存卡片并继续交办' }).press('Enter');
+  await checkFocus(goal);
+  expect(await goal.inputValue()).toBe(originalGoal);
+  await composer.getByText('卡片默认负责人：示例订单负责人', { exact: true }).waitFor();
+  await composer.getByRole('button', { name: '保存交办', exact: true }).press('Enter');
+  await page.getByRole('heading', { name: originalGoal, exact: true }).waitFor();
+  await page.getByRole('region', { name: '当前任务进展', exact: true }).getByText('待启动', { exact: true }).waitFor();
+  expect(await page.evaluate(() => [writes.agents.length, writes.cards.length, writes.handoffs.length,
+    writes.cards[0].projectName, writes.handoffs[0].cardId === writes.cards[0].id, writes.handoffs[0].agentId, writes.starts]))
+    .toEqual([1, 1, 1, '首用订单项目', true, 'created', 0]);
+}, { firstUse: true }), 12_000);
+
 it('finds every unavailable owner in the card list and goes straight to reassignment from the card', () => withWorkbench(async page => {
   await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
   await page.getByLabel('卡片范围').selectOption('unassigned');
