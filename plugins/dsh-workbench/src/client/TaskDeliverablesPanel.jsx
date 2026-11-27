@@ -422,6 +422,11 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
     <p><b>用户接受</b> · 已确认第 {attempt.attempt} 轮交付</p>
     <p>确认时间 <LocalDateTime value={receipt.acceptedAt} /></p>
     {receipt.note && <p className="delivery-receipt-note">交付小结 · {receipt.note}</p>}
+    {note.trim() && note.trim() !== receipt.note && <details>
+      <summary>本窗口未登记的小结</summary>
+      <p className="note">本轮已有终验回执。可复制下方草稿，退出工作台会丢失。</p>
+      <p className="delivery-receipt-note">{note}</p>
+    </details>}
     {receipt.fileVersion && <p>历史手工登记版本 <code>{receipt.fileVersion}</code></p>}
     {receipt.fileEvidence && <details><summary>终验时核对的文件指纹</summary>
       <ul className="delivery-receipt-files">{receipt.fileEvidence.files.map(file =>

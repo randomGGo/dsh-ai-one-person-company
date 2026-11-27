@@ -1106,7 +1106,9 @@ async function withWorkflowDeliveryFixture(run) {
               return savedWorkflow ?? workflow;
             }
             if (acceptanceScenario && window.fixture.accepted) {
-              if (!hasDeliveryFile && window.fixture.reads === 2) throw new Error('fixture workflow reread unavailable');
+              if (!hasDeliveryFile && acceptanceScenario !== 'different-acceptance' && window.fixture.reads === 2) {
+                throw new Error('fixture workflow reread unavailable');
+              }
               return savedWorkflow;
             }
             if (acceptanceScenario?.startsWith('archive-') && window.fixture.archives.length) {
@@ -1169,9 +1171,12 @@ async function withWorkflowDeliveryFixture(run) {
               throw new Error('fixture request did not save');
             }
             if (acceptanceScenario === 'stale-file' && writeCount === 1) throw new Error('goal-workflow-rework-files-changed');
-            const deliveryAcceptance = { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: input.resultDigest, note: input.note,
+            const otherWindow = acceptanceScenario === 'different-acceptance';
+            const deliveryAcceptance = { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: input.resultDigest,
+              note: otherWindow ? '另一个窗口已登记的小结' : input.note,
               ...(input.fileEvidence ? { fileEvidence: input.fileEvidence } : {}) };
             savedWorkflow = { ...workflow, steps: [{ ...step, attempts: [first, second, { ...attempt, deliveryAcceptance }] }] };
+            if (otherWindow) throw new Error('goal-workflow-delivery-acceptance-already-recorded');
             if (acceptanceScenario === 'held-save') {
               const captured = savedWorkflow;
               return new Promise(resolve => { window.finishHeldAcceptance = () => resolve(captured); });
@@ -1694,10 +1699,23 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       expect(await result.getByRole('button', { name: '接受此版本' }).isDisabled()).toBe(true);
       await recheck.click();
       await result.getByText('交付小结 · 回查已保存的终验', { exact: true }).waitFor();
+      expect(await result.getByText('本窗口未登记的小结', { exact: true }).count()).toBe(0);
       await recovery.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
       expect(await recovery.evaluate(() => ({ writes: window.deliveryWrites(), reads: window.fixture.reads }))).toEqual({ writes: 1, reads: 3 });
       await recovery.close();
     }
+    const conflict = await openTask('different-acceptance');
+    const conflictDelivery = conflict.getByLabel('交付详情');
+    await conflictDelivery.getByLabel('交付小结（可选）').fill('本窗口拟提交的另一份小结');
+    await conflictDelivery.getByRole('button', { name: '接受此版本' }).press('Enter');
+    await conflictDelivery.getByRole('button', { name: '打开当前成果' }).press('Enter');
+    const conflictReceipt = conflictDelivery.getByRole('region', { name: '终验回执', exact: true });
+    await conflictReceipt.getByText('交付小结 · 另一个窗口已登记的小结', { exact: true }).waitFor();
+    await conflictReceipt.getByText('本窗口未登记的小结', { exact: true }).press('Enter');
+    await conflictReceipt.getByText('本窗口拟提交的另一份小结', { exact: true }).waitFor();
+    expect(await conflictDelivery.getByRole('button', { name: '接受此版本' }).count()).toBe(0);
+    expect(await conflict.evaluate(() => window.deliveryWrites())).toBe(1);
+    await conflict.close();
     const delayed = await openTask('held-save');
     const delayedDelivery = delayed.getByLabel('交付详情');
     await delayed.setViewportSize({ width: 720, height: 680 });
