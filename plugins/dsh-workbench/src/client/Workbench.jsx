@@ -519,6 +519,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const cardDetailHeadingRef = useRef(null);
   const reviewShortcutRef = useRef(null);
   const cardFocusTarget = useRef(null);
+  const composerOwnerSaveRequest = useRef(null);
   const inlineAgentReturnFocus = useRef(false);
   const keepEditingCardRef = useRef(null);
   const handoffRefs = useRef(new Map());
@@ -1456,6 +1457,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     cardEditorOrigin.current = trigger;
     if (activeTab !== 'todo') detailOrigin.current = captureDetailOrigin(trigger);
     setCardCancelConfirm(false); setCardAssignmentOnly(false);
+    composerOwnerSaveRequest.current = null;
     cardEditBaseline.current = null;
     setCreatingComposerCard(activeTab === 'todo' && composerOpen);
     setArchivedHandoff(null);
@@ -1781,18 +1783,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
   const chooseCreatedAgent = (agent) => {
     setAgentDraft({ name: '', description: '' });
+    if ((cardAssignmentOnly || creatingComposerCard) && !canAssignCardAgent(agent, draftProject)) {
+      throw Error('成员已保存。请为当前项目选择一位可用负责人。');
+    }
     if (cardAssignmentOnly) {
-      if (!canAssignCardAgent(agent, draft.projectName)) throw Error('成员已保存。请为当前项目选择一位可用负责人。');
       cardFocusTarget.current = 'assignment';
     } else if (creatingComposerCard) cardFocusTarget.current = 'owner';
     setDraft(old => ({ ...old, responsibleAgentId: agent.id }));
   };
   const createAgent = () => run(async () => {
     if (cardAssignmentOnly && !selectedCard) throw Error('原卡片已不可用。请返回交办并重新选择卡片。');
-    const result=await agentSaveController.current.run(adapter,{input:{...agentDraft,
+    const intent = agentSaveIntent.current;
+    const newComposerOwnerSave = creatingComposerCard && !selectedCard && !intent.pending();
+    const save = agentSaveController.current.run(adapter,{input:{...agentDraft,
       projectName:selectedCard&&!cardDirty?selectedCard.projectName:null},origin:cardAssignmentOnly ? 'assignment' : 'inline',
       cardId:cardAssignmentOnly ? selectedCard.id : null,
       readWorkspace:cardAssignmentOnly ? readVisibleWorkspace : undefined});
+    if (newComposerOwnerSave && intent.pending()) composerOwnerSaveRequest.current = intent.receiptRequest().requestId;
+    const result = await save;
     chooseCreatedAgent(reconcileAgentSave(result));
   }, 'Agent 配置已保存并核对当前状态');
 
@@ -1806,11 +1814,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }
     } else if (result.origin === 'assignment') {
       if (cardAssignmentOnly && result.cardId === selectedCard?.id) chooseCreatedAgent(agent);
+    } else if (recoveringComposerOwner) {
+      chooseCreatedAgent(agent);
     } else {
       openInlineAgentEdit(agent, agentDraft.name.trim() ? { ...agentDraft } : undefined);
       setAgentDraft({ name: '', description: '' });
     }
-  }, '原成员保存已确认；未重复添加。请核对现有成员后继续编辑。');
+  }, recoveringComposerOwner ? '原成员保存已确认，已选为这张卡片的负责人。' : '原成员保存已确认；未重复添加。请核对现有成员后继续编辑。');
 
   const openInlineAgentEdit = (agent, initialDraft = inlineAgentDetails(agent)) => {
     inlineAgentBaseline.current = { adapter, id: agent.id, revision: agent.editRevision, draft: inlineAgentDetails(agent) };
@@ -3938,12 +3948,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </div>
   </div>;
   const pendingAgentSave = agentSaveIntent.current;
+  const recoveringComposerOwner = creatingComposerCard && !selectedCard && pendingAgentSave.pending()
+    && composerOwnerSaveRequest.current === pendingAgentSave.receiptRequest().requestId;
   const assignmentSaveBlocked = cardAssignmentOnly && (cardCancelConfirm || (pendingAgentSave.pending()
     && (pendingAgentSave.hasPayload() || pendingAgentSave.cardId() !== selectedCard?.id)));
   const renderAgentCreateForm = (buttonLabel) => <div className="agent-form">
-    <label>名称<input data-card-editor-focus={cardAssignmentOnly && !availableAgents.length ? true : undefined} disabled={recordEditingLocked} maxLength={80} value={agentDraft.name} onChange={(event) => setAgentDraft({ ...agentDraft, name: event.target.value })} placeholder="Agent 名称" /></label>
-    <label>职责说明<input disabled={recordEditingLocked} maxLength={600} value={agentDraft.description} onChange={(event) => setAgentDraft({ ...agentDraft, description: event.target.value })} placeholder="描述职责，将作为交办上下文" /></label>
-    <button className={cardAssignmentOnly ? 'button button-primary' : 'button'} disabled={recordEditingLocked || !agentDraft.name.trim() || Boolean(selectedCard && cardDirty) || assignmentSaveBlocked} onClick={createAgent} type="button">{buttonLabel}</button>
+    <label>名称<input data-card-editor-focus={cardAssignmentOnly && !availableAgents.length ? true : undefined} disabled={recordEditingLocked} readOnly={recoveringComposerOwner} maxLength={80} value={agentDraft.name} onChange={(event) => setAgentDraft({ ...agentDraft, name: event.target.value })} placeholder="Agent 名称" /></label>
+    <label>职责说明<input disabled={recordEditingLocked} readOnly={recoveringComposerOwner} maxLength={600} value={agentDraft.description} onChange={(event) => setAgentDraft({ ...agentDraft, description: event.target.value })} placeholder="描述职责，将作为交办上下文" /></label>
+    <button className={cardAssignmentOnly ? 'button button-primary' : 'button'} disabled={recordEditingLocked || recoveringComposerOwner || !agentDraft.name.trim() || Boolean(selectedCard && cardDirty) || assignmentSaveBlocked} onClick={createAgent} type="button">{buttonLabel}</button>
   </div>;
   const agentSaveNotices = <>
     {agentSaveState==='waiting' && <div className="notice" role="status">正在保存并核对成员状态…<button className="button" onClick={()=>agentSaveController.current.stop()}>停止等待</button><span>仅结束本地等待，不取消服务端请求。</span></div>}

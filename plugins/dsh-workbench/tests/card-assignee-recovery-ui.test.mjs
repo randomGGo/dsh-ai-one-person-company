@@ -57,6 +57,7 @@ const fixture = `
   };
   adapter.createAgent = async input => {
     writes.agents.push(input);
+    if (window.failFirstAgentSave && writes.agents.length === 1) throw Error('合成成员写入前断开');
     const saved = agent('created', input.name, input.projectName);
     agents.push(saved);
     receipts.set(input.requestId, saved);
@@ -352,7 +353,7 @@ it('keeps the first handoff draft when a change of project invalidates the card 
     writes.handoffs[0].agentId, writes.starts])).toEqual([1, true, 'other', 0]);
 }, { firstUse: true }));
 
-it('opens the new card owner form without leaving the first handoff', () => withWorkbench(async page => {
+it.each(['normal', 'receipt', 'retry', 'discarded'])('keeps the new card owner in the first handoff: %s', mode => withWorkbench(async page => {
   await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
   await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
   const composer = page.getByRole('region', { name: '新建交办' });
@@ -375,11 +376,39 @@ it('opens the new card owner form without leaving the first handoff', () => with
   expect(await page.evaluate(() => [writes.agents.length, writes.cards.length, writes.handoffs.length])).toEqual([0, 0, 0]);
   await name.fill('示例订单负责人');
   await editor.getByLabel('职责说明', { exact: true }).fill('核对示例订单并按分类汇总');
+  if (mode !== 'normal') await page.evaluate(mode => {
+    window.loseAgentReceipt = mode !== 'retry';
+    window.failFirstAgentSave = mode === 'retry';
+  }, mode);
   await editor.getByRole('button', { name: '保存并设为负责 Agent', exact: true }).press('Enter');
+  if (mode !== 'normal') {
+    const recovery = page.getByRole('button', { name: mode === 'retry' ? '核对并重试原保存' : '只刷新保存结果', exact: true });
+    await recovery.waitFor();
+    expect(await name.getAttribute('readonly')).not.toBeNull();
+    expect(await editor.getByRole('button', { name: '保存并设为负责 Agent', exact: true }).isDisabled()).toBe(true);
+    if (mode === 'discarded') {
+      await editor.getByRole('button', { name: '取消编辑', exact: true }).press('Enter');
+      await editor.getByRole('button', { name: '放弃未保存修改', exact: true }).press('Enter');
+      await composer.getByRole('button', { name: '新建业务卡片', exact: true }).press('Enter');
+      await editor.getByLabel('卡片标题').fill('另一张订单工作卡');
+      await recovery.press('Enter');
+      await owner.locator('option[value="created"]').waitFor({ state: 'attached' });
+      expect(await owner.inputValue()).toBe('');
+      expect(await editor.getByLabel('卡片标题').inputValue()).toBe('另一张订单工作卡');
+      expect(await goal.inputValue()).toBe(originalGoal);
+      expect(await page.evaluate(() => [writes.agents.length, writes.cards.length, writes.handoffs.length, writes.starts])).toEqual([1, 0, 0, 0]);
+      return;
+    }
+    await recovery.press('Enter');
+  }
   await checkFocus(owner);
   expect(await owner.inputValue()).toBe('created');
   expect(await editor.getByLabel('卡片标题').inputValue()).toBe('首条订单工作卡');
-  expect(await page.evaluate(() => [writes.agents.length, writes.agents[0].projectName, writes.cards.length])).toEqual([1, null, 0]);
+  const agentAttempts = await page.evaluate(() => writes.agents);
+  expect(agentAttempts).toHaveLength(mode === 'retry' ? 2 : 1);
+  expect(agentAttempts[0].projectName).toBeNull();
+  if (mode === 'retry') expect(agentAttempts[1]).toEqual(agentAttempts[0]);
+  expect(await page.evaluate(() => writes.cards.length)).toBe(0);
   expect(await shortcut.count()).toBe(0);
   await editor.getByRole('button', { name: '保存卡片并继续交办' }).press('Enter');
   await checkFocus(goal);
@@ -388,9 +417,9 @@ it('opens the new card owner form without leaving the first handoff', () => with
   await composer.getByRole('button', { name: '保存交办', exact: true }).press('Enter');
   await page.getByRole('heading', { name: originalGoal, exact: true }).waitFor();
   await page.getByRole('region', { name: '当前任务进展', exact: true }).getByText('待启动', { exact: true }).waitFor();
-  expect(await page.evaluate(() => [writes.agents.length, writes.cards.length, writes.handoffs.length,
+  expect(await page.evaluate(() => [writes.cards.length, writes.handoffs.length,
     writes.cards[0].projectName, writes.handoffs[0].cardId === writes.cards[0].id, writes.handoffs[0].agentId, writes.starts]))
-    .toEqual([1, 1, 1, '首用订单项目', true, 'created', 0]);
+    .toEqual([1, 1, '首用订单项目', true, 'created', 0]);
 }, { firstUse: true }), 12_000);
 
 it('finds every unavailable owner in the card list and goes straight to reassignment from the card', () => withWorkbench(async page => {
