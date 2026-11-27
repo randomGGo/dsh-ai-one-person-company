@@ -5,7 +5,7 @@ import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
-import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowReviewProgress } from '../shared/active-workflow-step.mjs';
+import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowReviewProgress, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
 
@@ -148,10 +148,6 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     const handoff = store.getHandoff(handoffId);
     if (!handoff) throw new Error('handoff-not-found');
     return bindingForRoot(handoff);
-  }
-
-  function bindingForRoot(handoff) {
-    return { handoffId: handoff.id, goal: handoff.goal, cardId: handoff.cardId, agentId: handoff.agentId, snapshot: handoff.snapshot };
   }
 
   function listCompletedWorkflowHandoffIds(handoffs) {

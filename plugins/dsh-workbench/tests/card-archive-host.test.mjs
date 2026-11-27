@@ -9,6 +9,7 @@ import { WorkbenchStore } from '../src/host/store.mjs';
 import { createDesktopProduct } from '../src/host/desktop-product.mjs';
 import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 
 const stateDirs = [];
 const stores = [];
@@ -164,11 +165,58 @@ describe('card archive Host contract', () => {
       .run(cancelled.id, new Date().toISOString());
     expect(store.setCardArchived({ cardId: cancelledCard.id, archived: true, expectedUpdatedAt: cancelledCard.updatedAt }).archivedAt).toBeTruthy();
 
-    const acceptedRootCard = store.saveCard({ title: '已完成分工卡' });
-    const acceptedRoot = store.createHandoff({ requestId: randomUUID(), goal: '已完成的分工', cardId: acceptedRootCard.id, agentId: agent.id });
-    store.db.prepare('INSERT INTO workbench_goal_workflows VALUES (?,?,?,?)').run(acceptedRoot.id, '{}',
-      JSON.stringify({ handoffId: acceptedRoot.id, status: 'complete', steps: [] }), new Date().toISOString());
-    expect(store.setCardArchived({ cardId: acceptedRootCard.id, archived: true, expectedUpdatedAt: acceptedRootCard.updatedAt }).archivedAt).toBeTruthy();
+  });
+
+  it.each([true, false])('archives the card and original Agent after the workflow is closed (owner accepted: %s)', async (ownerAccepted) => {
+    const { store } = openStore();
+    ensureDefaultOrganization(store);
+    const agent = await store.createAgent({ name: '分工负责人' });
+    const card = store.saveCard({ title: '分工卡', responsibleAgentId: agent.id });
+    const root = store.createHandoff({ requestId: randomUUID(), goal: '分步完成的工作', cardId: card.id, agentId: agent.id });
+    const service = createGoalWorkflowService(store);
+    const plan = service.update({ handoffId: root.id, action: 'plan', steps: [{ title: '核对资料', acceptance: '给出核对结果' }] });
+    const input = { handoffId: root.id, stepId: plan.steps[0].id };
+    const archiveCard = () => store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt });
+    const preview = () => store.previewAgentRetirement(agent.id);
+    expect(preview().retirementAllowed).toBe(false);
+    expect(archiveCard).toThrow('card-archive-blocked');
+
+    const dispatched = service.update({ ...input, action: 'dispatch' }).steps[0];
+    store.db.prepare("UPDATE workbench_handoffs SET execution_status='completed',execution_result_json=? WHERE id=?")
+      .run(JSON.stringify({ version: 1, summary: '离线合成结果', metrics: [] }), dispatched.childHandoffId);
+    service.update({ ...input, action: 'submit' });
+    const reviewed = service.update({ ...input, action: 'review', decision: 'accept', note: '合成复核通过' });
+    expect(reviewed.status).toBe('complete');
+    expect(preview().retirementAllowed).toBe(false);
+    expect(archiveCard).toThrow('card-archive-blocked');
+
+    if (ownerAccepted) {
+      service.recordDeliveryAcceptance({ ...input, attempt: 1, resultDigest: reviewed.steps[0].attempts[0].resultDigest });
+      expect(preview().handoffs).toContainEqual({ id: root.id, status: 'workflow-completed' });
+      expect(store.cardArchiveBlockers(card.id)).toEqual([]);
+    }
+    const closed = service.update({ handoffId: root.id, action: 'archive' });
+    if (!ownerAccepted) expect(closed.steps[0].attempts[0].deliveryAcceptance).toBeUndefined();
+    store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'queued',?)")
+      .run(root.id, new Date().toISOString());
+    expect(preview().blockers).toContainEqual({ kind: 'handoff', id: root.id, status: 'queued' });
+    expect(archiveCard).toThrow('card-archive-blocked');
+    store.db.prepare('DELETE FROM workbench_execution_queue WHERE handoff_id=?').run(root.id);
+
+    const updateBinding = store.db.prepare('UPDATE workbench_goal_workflows SET binding_json=? WHERE handoff_id=?');
+    const binding = store.db.prepare('SELECT binding_json FROM workbench_goal_workflows WHERE handoff_id=?').get(root.id).binding_json;
+    updateBinding.run('{}', root.id);
+    expect(preview().retirementAllowed).toBe(false);
+    expect(archiveCard).toThrow('card-archive-blocked');
+    updateBinding.run(binding, root.id);
+
+    expect(archiveCard().archivedAt).toBeTruthy();
+    const retirement = preview();
+    expect(retirement).toMatchObject({ retirementAllowed: true, blockers: [] });
+    expect(retirement.handoffs).toContainEqual({ id: root.id, status: 'workflow-archived' });
+    expect(store.retireAgent({ agentId: agent.id, expectedPreviewDigest: retirement.previewDigest })).toMatchObject({ retired: true });
+    expect(store.getHandoff(root.id)).toMatchObject({ agentId: agent.id, execution: { status: 'pending', sessionId: null } });
+    expect(service.get(root.id)).toEqual(closed);
   });
 
   it('exposes archive actions only through Owner product actions and advertises Host capability', async () => {

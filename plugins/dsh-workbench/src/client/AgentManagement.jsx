@@ -1245,7 +1245,8 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       <ul>
         {retirementPreview.cards.map((card) => <li key={card.id}>业务卡：{card.title} · {card.projectName || '未绑定项目'} <small>卡片 ID：{card.id}</small></li>)}
         {retirementPreview.reports.map((report) => <li key={report.id}>直属下级：{report.name} · {report.projectName || '全局'} · {report.status} <small>Agent ID：{report.id}</small></li>)}
-        {retirementPreview.handoffs.map((task) => <li key={task.id}>任务：{task.id} · {task.status}</li>)}
+        {retirementPreview.handoffs.map((task) => <li key={task.id}>任务：{task.id} · {task.status === 'workflow-completed' ? '分步任务已完成'
+          : task.status === 'workflow-archived' ? '分步任务已归档' : task.status}</li>)}
         {retirementPreview.subagentRuns.map((task) => <li key={task.delegationId}>子任务：{task.delegationId} · {task.status}</li>)}
         {retirementPreview.continuationReceipts.map((receipt) => <li key={receipt.receiptId}>续作回执：{receipt.receiptId} · {receipt.status} · {receipt.handoffStatus}</li>)}
       </ul>

@@ -6,6 +6,10 @@ export function isIdleTaskExecution(execution) {
     && !execution.sessionId && !execution.requestId && !execution.promptIntentAt && !execution.queue;
 }
 
+export function workflowRootBinding({ id, goal, cardId, agentId, snapshot }) {
+  return { handoffId: id, goal, cardId, agentId, snapshot };
+}
+
 export function canShowActiveWorkflowStep(handoff) {
   return handoff?.execution?.status === 'completed' || isIdleTaskExecution(handoff?.execution);
 }

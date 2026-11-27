@@ -4,7 +4,8 @@ import { captureTaskExecutionHost, compareTaskExecutionHost } from './task-execu
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
-import { pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { isIdleTaskExecution, workflowRootBinding } from '../shared/active-workflow-step.mjs';
 import path from 'node:path';
 import { isPromise } from 'node:util/types';
 import { DatabaseSync } from 'node:sqlite';
@@ -2102,9 +2103,19 @@ export class WorkbenchStore {
       WHEN h.execution_status='pending' AND q.state='queued_paused' THEN 'queued_paused'
       WHEN h.execution_status='pending' AND q.state='cancelled' THEN 'cancelled'
       ELSE h.execution_status END`;
-    const handoffs = this.db.prepare(`SELECT h.id,${executionStatusSql} AS status FROM workbench_handoffs h
-      LEFT JOIN workbench_execution_queue q ON q.handoff_id=h.id WHERE h.agent_id=? ORDER BY h.id`).all(agentId)
-      .map((row) => ({ ...row, status: row.status ?? 'unknown', blocked: !['completed', 'failed', 'cancelled'].includes(row.status) }));
+    const hasWorkflows = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflows'").get());
+    const handoffs = this.db.prepare(`SELECT h.id,${executionStatusSql} AS status${hasWorkflows ? ',w.binding_json,w.workflow_json' : ''}
+      FROM workbench_handoffs h LEFT JOIN workbench_execution_queue q ON q.handoff_id=h.id
+      ${hasWorkflows ? "LEFT JOIN workbench_goal_workflows w ON w.handoff_id=h.id AND h.execution_status='pending' AND q.handoff_id IS NULL" : ''}
+      WHERE h.agent_id=? ORDER BY h.id`).all(agentId).map((row) => {
+      let workflow;
+      if (row.workflow_json) {
+        try { workflow = JSON.parse(row.workflow_json); } catch { workflow = null; }
+      }
+      const closed = this.closedWorkflowRootStatus(row.id, workflow, row.binding_json);
+      return { id: row.id, status: closed ?? row.status ?? 'unknown',
+        blocked: !closed && !['completed', 'failed', 'cancelled'].includes(row.status) };
+    });
     const subagentRuns = this.db.prepare(`SELECT delegation_id AS delegationId,task_id AS taskId,status
       FROM workbench_agent_subagent_runs WHERE employee_id=? ORDER BY delegation_id`).all(agentId).map((run) => ({
       ...run, blocked: !['completed', 'failed', 'canceled'].includes(run.status),
@@ -2421,23 +2432,33 @@ export class WorkbenchStore {
     });
   }
 
+  closedWorkflowRootStatus(handoffId, workflow, bindingJson) {
+    if (workflow?.handoffId !== handoffId || !['complete', 'archived'].includes(workflow.status)
+      || !Array.isArray(workflow.steps) || !workflow.steps.length || workflow.steps.some(step => step?.status !== 'accepted')) return null;
+    if (workflow.status === 'complete' && completedWorkflowDeliverySummary(workflow)?.acceptedSteps !== workflow.steps.length) return null;
+    if (workflow.status === 'archived' && !Number.isFinite(Date.parse(workflow.archivedAt))) return null;
+    const handoff = this.getHandoff(handoffId);
+    if (!isIdleTaskExecution(handoff?.execution) || bindingJson !== JSON.stringify(workflowRootBinding(handoff))) return null;
+    return workflow.status === 'archived' ? 'workflow-archived' : 'workflow-completed';
+  }
+
   cardArchiveBlockers(cardId) {
     const blockers = [];
     const hasWorkflows = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflows'").get());
     const workflows = new Map();
     if (hasWorkflows) {
-      for (const row of this.db.prepare(`SELECT w.handoff_id AS id,w.workflow_json FROM workbench_goal_workflows w
+      for (const row of this.db.prepare(`SELECT w.handoff_id AS id,w.workflow_json,w.binding_json FROM workbench_goal_workflows w
         JOIN workbench_handoffs h ON h.id=w.handoff_id WHERE h.card_id=? ORDER BY w.updated_at,w.handoff_id`).all(cardId)) {
-        try { workflows.set(row.id, JSON.parse(row.workflow_json)); }
-        catch { workflows.set(row.id, null); }
+        try { workflows.set(row.id, { workflow: JSON.parse(row.workflow_json), binding: row.binding_json }); }
+        catch { workflows.set(row.id, {}); }
       }
     }
     for (const row of this.db.prepare(`SELECT h.id,h.execution_status AS status,q.state AS queueState FROM workbench_handoffs h
       LEFT JOIN workbench_execution_queue q ON q.handoff_id=h.id
       WHERE h.card_id=? AND h.execution_status IN ('pending','starting','running','interrupted') ORDER BY h.created_at,h.id`).all(cardId)) {
       if (row.status === 'pending' && row.queueState === 'cancelled') continue;
-      const workflow = workflows.get(row.id);
-      if (row.status === 'pending' && workflow?.status === 'complete' && pendingWorkflowDeliveryAcceptances(workflow).length === 0) continue;
+      const saved = workflows.get(row.id);
+      if (row.status === 'pending' && this.closedWorkflowRootStatus(row.id, saved?.workflow, saved?.binding)) continue;
       blockers.push({ kind: 'unfinished-handoff', id: row.id, status: row.status });
     }
     for (const row of this.db.prepare(`SELECT id,status FROM workbench_unassigned_targets
@@ -2446,7 +2467,7 @@ export class WorkbenchStore {
       JOIN workbench_handoffs h ON h.id=r.handoff_id WHERE h.card_id=? AND r.status IN ('pending_review','pending_user')
       ORDER BY r.created_at,r.id`).all(cardId)) blockers.push({ kind: 'pending-acceptance', id: row.id, status: row.status });
     if (hasWorkflows) {
-      for (const [id, workflow] of workflows) {
+      for (const [id, { workflow }] of workflows) {
         if (!workflow) { blockers.push({ kind: 'workflow-state-unreadable', id }); continue; }
         if (workflow.status === 'active') blockers.push({ kind: 'active-workflow', id, status: workflow.status });
         for (const acceptance of pendingWorkflowDeliveryAcceptances(workflow)) {
