@@ -33,7 +33,8 @@ const TABLES = `
 `;
 
 const SELECT = `SELECT s.*, c.title AS live_card_title, c.project_name AS live_project_name,
-  c.id IS NOT NULL AND c.deleted_at IS NULL AS card_available, f.note AS latest_note
+  c.id IS NOT NULL AND c.deleted_at IS NULL AS card_available,
+  c.archived_at IS NOT NULL AND c.deleted_at IS NULL AS card_archived, f.note AS latest_note
   FROM workbench_reference_suggestions AS s
   LEFT JOIN workbench_cards AS c ON c.id=s.card_id
   LEFT JOIN workbench_reference_suggestion_feedback AS f ON f.suggestion_id=s.id AND f.revision=s.revision`;
@@ -66,6 +67,7 @@ export function createReferenceSuggestions({ store, archiveWorkspace, isOwnerAct
       if (prior) return { suggestion: get(prior.id), duplicate: true };
       const card = store.getCard(cardId);
       if (!card) throw new Error('reference-suggestion-card-unavailable');
+      if (card.archivedAt) throw new Error('reference-suggestion-card-archived');
       const id = randomUUID();
       const at = new Date().toISOString();
       store.db.prepare(`INSERT INTO workbench_reference_suggestions
@@ -135,6 +137,7 @@ function toSuggestion(row) {
   return {
     id: row.id, cardId: row.card_id, cardTitle: row.card_available ? row.live_card_title : row.original_card_title,
     projectName: row.card_available ? row.live_project_name : row.original_project_name, cardAvailable: Boolean(row.card_available),
+    cardArchived: Boolean(row.card_archived),
     title: row.title, source: JSON.parse(row.source_json), rationale: row.rationale, evidence: row.evidence,
     verificationCost: row.verification_cost, status: row.status, revision: row.revision, latestFeedback: row.latest_note,
     createdAt: row.created_at, updatedAt: row.updated_at,

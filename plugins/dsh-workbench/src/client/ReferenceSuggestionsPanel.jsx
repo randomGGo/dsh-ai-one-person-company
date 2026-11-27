@@ -7,6 +7,7 @@ const ERROR_LABELS = {
   'reference-suggestion-invalid': '请核对标题、证据和反馈是否完整。',
   'reference-suggestion-source-invalid': '请核对公开 HTTPS 链接或当前档案中可查看的 Markdown 文件路径。链接可带章节锚点，请去除查询参数。',
   'reference-suggestion-archive-changed': '档案绑定已变化，请核对当前档案位置后再保存。',
+  'reference-suggestion-card-archived': '这张卡片已归档。填写内容已保留，请选择在用卡片，或恢复原卡片后再保存。',
   'reference-suggestion-card-unavailable': '业务卡片已不可用。',
   'reference-suggestion-not-found': '参考建议已不可用。',
   'reference-suggestions-owner-required': '只有工作台负责人可以登记参考建议和反馈。',
@@ -41,7 +42,7 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
   const detailTitle = useRef(null);
   const feedbackButton = useRef(null);
   const locked = busy || saving;
-  const availableCards = useMemo(() => cards.filter((card) => !card.deletedAt), [cards]);
+  const availableCards = useMemo(() => cards.filter((card) => !card.deletedAt && !card.archivedAt), [cards]);
   const cardContexts = useMemo(() => cardSelectionContexts(availableCards, { showProject: true }), [availableCards]);
   const optionLabel = (card) => [cardContexts.get(card.id), card.title].filter(Boolean).join(' · ');
   const canGoBack = !locked && !list.loading && offset > 0;
@@ -348,7 +349,8 @@ function ReferenceFeedbackPages({ adapter, id, revision, formatDate }) {
 
 function cardLabel(suggestion, cardContexts) {
   const context = cardContexts.get(suggestion.cardId) || suggestion.projectName;
-  return `${context ? `${context} · ` : ''}${suggestion.cardTitle}${suggestion.cardAvailable ? '' : '（卡片已移除）'}`;
+  const status = suggestion.cardArchived ? '（卡片已归档）' : suggestion.cardAvailable ? '' : '（卡片已移除）';
+  return `${context ? `${context} · ` : ''}${suggestion.cardTitle}${status}`;
 }
 
 function errorLabel(error) {

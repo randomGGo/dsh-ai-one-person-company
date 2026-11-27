@@ -27,6 +27,7 @@ it('keeps suggestion paging and feedback recovery usable with the keyboard', asy
       const writeHistory = [];
       window.feedbackWrites = [];
       window.createWrites = [];
+      window.archiveSuggestionCard = () => { suggestion = { ...suggestion, cardArchived: true }; };
       window.replaceFeedback = (status, note) => {
         suggestion = { ...suggestion, status, latestFeedback: note, revision: suggestion.revision + 1 };
         writeHistory.unshift({ revision: suggestion.revision, status, note, recordedAt: '2026-11-21T00:00:00Z' });
@@ -40,6 +41,7 @@ it('keeps suggestion paging and feedback recovery usable with the keyboard', asy
       adapter.createReferenceSuggestion = async input => {
         window.createWrites.push(input);
         if (window.createWrites.length === 1) await new Promise(() => {});
+        if (suggestion.cardArchived && input.title !== '原建议回执丢失') throw new Error('reference-suggestion-card-archived');
         return { suggestion, duplicate: true };
       };
       adapter.listReferenceSuggestions = async ({ id, offset }) => {
@@ -243,6 +245,15 @@ it('keeps suggestion paging and feedback recovery usable with the keyboard', asy
     const creates = await page.evaluate(() => window.createWrites);
     expect(creates).toHaveLength(2);
     expect(creates[0]).toEqual(creates[1]);
+
+    await page.evaluate(() => window.archiveSuggestionCard());
+    await title.fill('选卡后归档的合成草稿');
+    await createButton.press('Enter');
+    await disclosure.getByRole('alert').filter({ hasText: '这张卡片已归档。填写内容已保留' }).waitFor();
+    expect(await title.inputValue()).toBe('选卡后归档的合成草稿');
+    await disclosure.getByRole('button', { name: '刷新建议', exact: true }).press('Enter');
+    await detail.getByText(/合成业务卡片（卡片已归档）/).waitFor();
+    await history.getByText(/另一窗口的更新/).waitFor();
   } finally {
     await browser.close();
     expect(readPids()).toBe('');
