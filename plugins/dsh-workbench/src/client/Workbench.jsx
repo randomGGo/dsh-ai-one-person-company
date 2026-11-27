@@ -2612,6 +2612,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return restoreDetailOrigin(origin, () => {
       if (overviewTaskSource === 'report' || overviewTaskSource === 'patrol') {
         focusCeoTaskSource(overviewTaskSource);
+      } else if (overviewTaskSource === 'card-archive') {
+        (overviewListPane.current?.querySelector('.overview-card-archives > summary') ?? overviewListControl.current)?.focus();
       } else if (overviewTaskSource === 'agent-archive') {
         (overviewTaskFallback?.isConnected ? overviewTaskFallback : workbenchNav.current?.querySelector('[aria-current="page"]'))?.focus();
       } else if (overviewTaskView) {
@@ -2721,7 +2723,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!found) {
       const reason = readError ?? '当前任务详情不可用。';
       const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', cardMismatch, agentMismatch, sourceMismatch].includes(reason);
-      const message = !knownReason && (options.cardHistoryView || fromOverviewRow || fromCeoTaskSource || options.overviewTaskSource === 'agent-archive') ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
+      const message = !knownReason && (options.cardHistoryView || fromOverviewRow || fromCeoTaskSource
+        || ['card-archive', 'agent-archive'].includes(options.overviewTaskSource)) ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
         : !knownReason && sourceTaskId ? '暂时无法读取关联任务。可以重试，当前详情会保留。' : reason;
       setTaskOpenFeedback({ ...attempt, status: 'failed', reason: message });
       return false;
@@ -4081,6 +4084,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     : manualRefresh?.status === 'slow' ? '仍在从 DSH 读取，当前页面保留。'
     : manualRefresh ? '正在刷新工作台…' : refreshStatus?.text;
   const taskReadFromCardHistory = Boolean(taskOpenFeedback?.options.cardHistoryView);
+  const taskReadFromArchivedCard = activeTab === 'overview' && showOverview && overviewView === 'list'
+    && !overviewCardAgentId && cardArchiveAvailable && taskOpenFeedback?.options.overviewTaskSource === 'card-archive';
   const taskReadFromArchivedAgent = activeTab === 'agentSettings' && taskOpenFeedback?.options.overviewTaskSource === 'agent-archive';
   const taskReadFromDetail = Boolean(taskOpenFeedback?.sourceTaskId && taskOpenFeedback.sourceTaskId === selectedHandoffId
     && activeTab === 'todo' && showTaskDetail && showCardDetail && !needsFullWorkspace && !editingCard);
@@ -4163,7 +4168,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </details>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {!taskReadFromCardHistory && !taskReadFromArchivedAgent && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
+    {!taskReadFromCardHistory && !taskReadFromArchivedCard && !taskReadFromArchivedAgent && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -4266,6 +4271,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           archivedCards={!overviewCardAgentId && cardArchiveAvailable && <ArchivedCardsPanel adapter={adapter} agents={workspace.agents}
             revision={cardArchiveRevision} busy={busy || hasUnsavedDraft} historyBusy={busy}
             handoffs={overviewHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} describeExecution={overviewExecutionStatus}
+            historyReadFeedback={taskReadFromArchivedCard ? { cardId: taskOpenFeedback.options.expectedCardId,
+              taskId: taskOpenFeedback.summary.id, content: taskReadNotice } : undefined}
             onRestore={(card, onError, check, restoreOwnerId) => changeCardArchive(card, false, onError, check, restoreOwnerId)}
             onViewTask={(task, trigger, card) => viewOverviewHandoff(task, { trigger, expectedCardId: card.id, overviewTaskSource: 'card-archive' })} />}
           returnedTask={overviewTaskReturn?.view === 'list' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}

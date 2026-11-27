@@ -68,7 +68,7 @@ export function CardArchiveControl({ card, locked, onArchive }) {
   </>;
 }
 
-export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBusy, handoffs, unreadableHandoffs, describeExecution, onRestore, onViewTask }) {
+export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBusy, handoffs, unreadableHandoffs, describeExecution, onRestore, onViewTask, historyReadFeedback }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -77,6 +77,8 @@ export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBus
   const summary = useRef(null);
   const current = read?.adapter === adapter && read.revision === revision && read.attempt === attempt ? read : null;
   const contexts = cardSelectionContexts(current?.cards ?? []);
+  const feedbackInHistory = historyReadFeedback && open && expanded === historyReadFeedback.cardId
+    && current?.cards?.some(card => card.id === expanded);
 
   useEffect(() => {
     if (!open) return;
@@ -93,7 +95,7 @@ export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBus
     return () => controller.abort();
   }, [adapter, revision, attempt, open]);
 
-  return <details className="overview-card-archives card-detail-fold" open={open}
+  return <><details className="overview-card-archives card-detail-fold" open={open}
     onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
     <summary ref={summary}>已归档卡片</summary>
     {open && <>
@@ -148,9 +150,10 @@ export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBus
           </label>}
           {feedback?.message && <p className="card-delete-failure" role="alert">{feedback.message}</p>}
           {expanded === card.id && <CardRunHistory cardId={card.id} handoffs={handoffs} unreadableHandoffs={unreadableHandoffs}
+            readFeedback={feedbackInHistory ? historyReadFeedback : undefined}
             describeExecution={describeExecution} busy={historyBusy} onOpen={(task, trigger) => onViewTask(task, trigger, card)} />}
         </section>;
       })}
     </>}
-  </details>;
+  </details>{!feedbackInHistory && historyReadFeedback?.content}</>;
 }

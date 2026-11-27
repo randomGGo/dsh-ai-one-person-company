@@ -20,7 +20,7 @@ const fixture = `
     todoOverviewCapability:true, taskDetailScopeCapability:true, taskHistoryBodyScopeCapability:true };
   const unreadableOnThisCard = { handoffId: task.id, goal: task.goal, cardId: card.id };
   const unreadableOnOtherCard = { handoffId: 'fixture-other-unreadable', goal: '卡片乙不可读交办', cardId: otherCard.id };
-  const lostCard = { ...card, id:'archived-card', title:'同成员的已归档卡片' };
+  const lostCard = { ...card, id:'archived-card', title:'同成员的已归档卡片', archivedAt:'2026-11-26T02:00:00Z' };
   const oldTask = { ...task, id:'fixture-archived-task', requestId:'fixture-create-archived', cardId:lostCard.id, goal:'已归档卡片的原交办',
     snapshot:{...task.snapshot, card:lostCard}, execution:{status:'completed', result:{summary:'归档前的原成果'}} };
   const person = { id:task.agentId, name:'合成 Agent', status:'disabled', projectName:'原归档项目' };
@@ -33,8 +33,11 @@ const fixture = `
     overviewHandoffs:memberTasks.map(({requestId,...entry}) => entry),
     unreadableHandoffs:[{handoffId:'member-broken-task', goal:'原成员暂不可读', cardId:card.id, agentId:person.id},
       {...unreadableOnOtherCard, agentId:sameName.id}] };
+  const archiveWorkspace = { ...data, cardArchiveCapability:true,
+    overviewHandoffs:[oldTask, task].map(({requestId,...entry}) => entry) };
   const readFixture = () => {
     if (window.archivedAgentFixture) return memberWorkspace;
+    if (window.archivedCardFixture) return archiveWorkspace;
     if (window.unreadableMode === 'offline') throw Error('合成工作台读取失败');
     if (window.unreadableMode === 'broken') return { ...data, overviewHandoffs: [], unreadableHandoffs: [unreadableOnThisCard, unreadableOnOtherCard] };
     if (window.unreadableMode === 'fixed') return { ...data, unreadableHandoffs: [unreadableOnOtherCard] };
@@ -50,6 +53,8 @@ const fixture = `
         .map(item => mode === 'wrong-agent' ? {...item, agentId:sameName.id} : item) };
     if (mode === 'failure') throw Error('合成卡片详情读取故障');
     if (mode === 'held') await new Promise(resolve => { window.finishHeldHistory = resolve; });
+    if (window.archivedCardFixture) return { ...archiveWorkspace, detailCardId:cardId, detailHandoffIds:ids,
+      handoffs: mode === 'wrong-card' ? [] : [oldTask] };
     if (mode === 'archived') data.cards = [otherCard];
     return { ...data, detailCardId:cardId, detailHandoffIds:ids, handoffs:mode === 'wrong-card' ? [] : [task] };
   };
@@ -58,7 +63,12 @@ const fixture = `
     getWorkspaceOverview: async () => readFixture(),
     getWorkspaceDetail: async (cardId) => history(cardId, [task.id]),
     getWorkspaceTaskHistory: history,
-    getHandoff: async () => ({ ...task, cardId:otherCard.id, snapshot:{ ...task.snapshot, card:otherCard } }),
+    getHandoff: async () => {
+      const original = window.archivedCardFixture ? oldTask : task;
+      return { ...original, cardId:otherCard.id, snapshot:{ ...original.snapshot, card:otherCard } };
+    },
+    listArchivedCards: async () => [lostCard],
+    setCardArchived: async () => { throw Error('unexpected-card-archive-write'); },
     previewAgentReactivation: async () => { throw Error('unexpected-reactivation-preview'); },
     reactivateAgent: async () => { throw Error('unexpected-reactivation'); },
   };
@@ -72,7 +82,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withCardList(run, unreadableMode = null, archivedAgentFixture = false) {
+async function withCardList(run, unreadableMode = null, archivedAgentFixture = false, archivedCardFixture = false) {
   const browser = await chromium.launch({ channel:'msedge', headless:true,
     args:['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   const context = await browser.newContext({ viewport:{ width:900,height:700 }, serviceWorkers:'block' });
@@ -82,8 +92,7 @@ async function withCardList(run, unreadableMode = null, archivedAgentFixture = f
     await page.route('**/*', route => route.abort());
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content:styles });
-    await page.evaluate(({ unreadableMode, archivedAgentFixture }) => Object.assign(window, { unreadableMode, archivedAgentFixture }),
-      { unreadableMode, archivedAgentFixture });
+    await page.evaluate(flags => Object.assign(window, flags), { unreadableMode, archivedAgentFixture, archivedCardFixture });
     await page.addScriptTag({ content:bundle });
     const list = page.getByRole('group',{ name:'总览视图' }).getByRole('button',{ name:'卡片列表', exact:true });
     await list.press('Enter');
@@ -133,6 +142,49 @@ it('opens original tasks from a disabled member and returns to the same history 
   expect(await search.inputValue()).toBe('已归档卡片的原交办');
   await expect.poll(() => second.evaluate(el => document.activeElement === el)).toBe(true);
 }, null, true), 15000);
+
+it('keeps an archived card’s read and retry on the original task and preserves history on return', () => withCardList(async ({ page, cardSearch }) => {
+  await page.setViewportSize({ width:720, height:690 });
+  const panel = page.locator('.overview-card-archives');
+  const archive = panel.getByText('已归档卡片',{exact:true});
+  await archive.press('Enter');
+  await panel.getByRole('button',{name:'查看历史任务',exact:true}).press('Enter');
+  const history = panel.getByRole('region',{name:'此卡片的运行历史',exact:true});
+  const search = history.getByRole('searchbox',{name:'查找本卡交办',exact:true});
+  await search.fill('任务编号：fixture-archived-task');
+  const taskRow = history.getByRole('listitem').filter({hasText:'已归档卡片的原交办'});
+  const taskButton = taskRow.getByRole('button',{name:/^已归档卡片的原交办/u});
+  const notice = page.getByRole('region',{name:'任务详情读取',exact:true});
+
+  await page.evaluate(() => { window.historyOutcome = 'held'; });
+  await taskButton.press('Enter');
+  await taskRow.getByRole('button',{name:'停止等待读取',exact:true}).waitFor();
+  await archive.press('Enter');
+  await notice.getByRole('button',{name:'停止等待读取',exact:true}).press('Enter');
+  await expect.poll(() => archive.evaluate(element => document.activeElement === element)).toBe(true);
+  await page.evaluate(() => window.finishHeldHistory());
+
+  await archive.press('Enter');
+  await search.fill('任务编号：fixture-archived-task');
+  await page.evaluate(() => { window.historyOutcome = 'failure'; });
+  await taskButton.press('Enter');
+  await taskRow.getByText('暂时无法读取这条交办。可以在此重试，当前筛选会保留。',{exact:true}).waitFor();
+  expect(await notice.count()).toBe(1);
+  await page.evaluate(() => { window.historyOutcome = 'wrong-card'; });
+  const retry = taskRow.getByRole('button',{name:'重试读取任务',exact:true});
+  await retry.press('Enter');
+  await taskRow.getByText('任务所属卡片与当前来源不一致。',{exact:true}).waitFor();
+  await page.evaluate(() => { window.historyOutcome = null; });
+  await retry.press('Enter');
+  const detail = page.getByRole('region',{name:'已归档卡片的历史交办详情',exact:true});
+  await detail.getByText('归档前的原成果',{exact:false}).waitFor();
+  await detail.getByRole('button',{name:'返回已归档卡片',exact:true}).press('Enter');
+  expect(await search.inputValue()).toBe('任务编号：fixture-archived-task');
+  expect(await cardSearch.inputValue()).toBe('合成业务卡');
+  await expect.poll(() => taskButton.evaluate(element => document.activeElement === element)).toBe(true);
+  expect(await page.evaluate(() => window.fixtureReadCalls)).toEqual(['held','failure','wrong-card',null]
+    .map(mode => ['archived-card',['fixture-archived-task'],mode]));
+}, null, false, true), 15000);
 
 it('keeps read recovery bound to the original task when an overview card starts showing another handoff', () => withCardList(async ({ page }) => {
   const viewGroup = page.getByRole('group', { name:'总览视图' });
