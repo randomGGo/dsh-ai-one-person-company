@@ -8,7 +8,7 @@ import {
   graphMotionIntersects, graphMotionViewport, reconcileGraphGeometry,
   DEFAULT_GRAPH_ROOT_NAME, MAX_GRAPH_ROOT_NAME_LENGTH, readGraphRootName, resetGraphView, resetGraphZoom, shouldInitializeGraphView, writeGraphRootName, writeGraphView, zoomGraphView,
 } from './graph-view.mjs';
-import { agentBranchIds, taskGoalPreview } from './workspace-navigation.mjs';
+import { agentBranchIds, taskGoalPreview, taskGoalText } from './workspace-navigation.mjs';
 import { displayAgentDescription, displayCardDescription } from '../shared/default-organization.mjs';
 import * as graphCanvasStyles from './graph-canvas.css';
 
@@ -18,7 +18,7 @@ const GRAPH_MOTION_IDLE_MS = 12_000;
 const CARDS_PER_BATCH = 20;
 const CARD_BATCH_PAINT_MARGIN = 96;
 
-export function GraphCanvas({ groups, agents = groups.map((group) => group.agent).filter(Boolean), handoffs = [], starterCardIds, selectedId, busy, visible = true, overviewRef, onSelectCard, onEditAgent, onOpenAgentCards, executionStatus, formatDate }) {
+export function GraphCanvas({ groups, agents = groups.map((group) => group.agent).filter(Boolean), handoffs = [], displayGoals, starterCardIds, selectedId, busy, visible = true, overviewRef, onSelectCard, onEditAgent, onOpenAgentCards, executionStatus, formatDate }) {
   const graphId = useId();
   const stageRef = useRef(null);
   const viewRef = useRef(null);
@@ -569,6 +569,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     </aside>
     </div>
     {hoverTarget && <GraphPopover
+      displayGoals={displayGoals}
       ref={popoverRef}
       target={hoverTarget}
       groups={groups}
@@ -617,7 +618,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
   </section>;
 }
 
-export const GraphPopover = React.forwardRef(function GraphPopover({ target, groups, agents, handoffs, busy, executionStatus, formatDate, onSelectCard, onOpenAgentCards, onEditAgent, rootName = DEFAULT_GRAPH_ROOT_NAME, style, onPointerEnter, onPointerLeave, onFocus, onBlur }, ref) {
+export const GraphPopover = React.forwardRef(function GraphPopover({ target, groups, agents, handoffs, displayGoals, busy, executionStatus, formatDate, onSelectCard, onOpenAgentCards, onEditAgent, rootName = DEFAULT_GRAPH_ROOT_NAME, style, onPointerEnter, onPointerLeave, onFocus, onBlur }, ref) {
   const cardEntry = target.type === 'card'
     ? groups.flatMap((group) => group.cards).find(({ card }) => card.id === target.id)
     : null;
@@ -661,15 +662,15 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
           aria-label={`编辑 ${title}`} onClick={() => onEditAgent(agent)}>编辑 Agent</button>}
       </div>}
     </>}
-    <PopoverTasks records={records} cards={cardEntry ? null : branchCards} executionStatus={executionStatus} formatDate={formatDate} />
+    <PopoverTasks records={records} cards={cardEntry ? null : branchCards} displayGoals={displayGoals} executionStatus={executionStatus} formatDate={formatDate} />
   </aside>;
 });
 
-function PopoverTasks({ records, cards, executionStatus, formatDate }) {
+function PopoverTasks({ records, cards, displayGoals, executionStatus, formatDate }) {
   if (!records.length) return null;
   return <div className="graph-popover-section"><b>最近交办 · 共 {records.length} 条</b>
     <ul className="graph-popover-tasks">{records.slice(0, 4).map((item) => {
-      const goal = typeof item.goal === 'string' ? taskGoalPreview(item.goal.trim()) : '';
+      const goal = taskGoalPreview(taskGoalText(item, displayGoals).trim());
       const cardTitle = cards?.find(card => card.id === item.cardId)?.title;
       return <li className="graph-popover-task" key={item.id}>
         <strong title={goal || undefined}>{goal || '未记录任务目标'}</strong>

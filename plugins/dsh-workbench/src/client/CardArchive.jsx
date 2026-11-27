@@ -69,7 +69,7 @@ export function CardArchiveControl({ card, locked, onArchive }) {
   </>;
 }
 
-export function ArchivedCardsPanel({ adapter, agents, searchAgents = agents, revision, busy, historyBusy, handoffs, unreadableHandoffs, describeExecution, onRestore, onViewTask, historyReadFeedback }) {
+export function ArchivedCardsPanel({ adapter, agents, searchAgents = agents, revision, busy, historyBusy, handoffs, displayGoals, unreadableHandoffs, describeExecution, onRestore, onViewTask, historyReadFeedback }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -162,7 +162,7 @@ export function ArchivedCardsPanel({ adapter, agents, searchAgents = agents, rev
             </select>
           </label>}
           {feedback?.message && <p className="card-delete-failure" role="alert">{feedback.message}</p>}
-          {expanded === card.id && <CardRunHistory cardId={card.id} handoffs={handoffs} unreadableHandoffs={unreadableHandoffs}
+          {expanded === card.id && <CardRunHistory cardId={card.id} handoffs={handoffs} displayGoals={displayGoals} unreadableHandoffs={unreadableHandoffs}
             readFeedback={feedbackInHistory ? historyReadFeedback : undefined}
             describeExecution={describeExecution} busy={historyBusy} onOpen={(task, trigger) => onViewTask(task, trigger, card)} />}
         </section>;

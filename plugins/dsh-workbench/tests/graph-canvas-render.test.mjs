@@ -181,10 +181,13 @@ describe('GraphCanvas async workspace rendering', () => {
     const pendingCard = renderCanvas(pendingGroups, [pending], formatStatus);
     const pendingPopover = renderToStaticMarkup(React.createElement(GraphPopover, {
       target: { type: 'card', id: card.id, nodeId: 'card:handoff-card' }, groups: pendingGroups, agents: [agent], handoffs: [pending],
+      displayGoals: new Map([[pending.id, 'CEO 判断归属 · 合成原目标']]),
       executionStatus: formatStatus, formatDate: () => '合成时间', onSelectCard() {}, style: { left: 0, top: 0, placement: 'left' },
     }));
     expect(pendingCard).toContain('待权限隔离');
     expect(pendingPopover).toContain('待权限隔离');
+    expect(pendingPopover).toContain('CEO 判断归属 · 合成原目标');
+    expect(pendingPopover).not.toContain(pending.goal);
     expect(pendingCard).not.toContain('待手动执行');
     expect(pendingPopover).not.toContain('待手动执行');
 

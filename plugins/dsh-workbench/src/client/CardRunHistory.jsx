@@ -1,13 +1,13 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { handoffsForCard } from './actions.mjs';
-import { matchesTaskNumber, parseTaskNumberQuery, taskGoalPreview, taskSearchMatchExcerpt } from './workspace-navigation.mjs';
+import { matchesTaskNumber, parseTaskNumberQuery, taskGoalPreview, taskGoalText, taskSearchMatchExcerpt } from './workspace-navigation.mjs';
 import './card-run-history.css';
 
 const BATCH_SIZE = 3;
 const NO_UNREADABLE_HANDOFFS = [];
 
-export function CardRunHistory({ cardId, agentId, handoffs, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false,
+export function CardRunHistory({ cardId, agentId, handoffs, displayGoals, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false,
   unreadableHandoffs = NO_UNREADABLE_HANDOFFS, onRefresh, refreshBlocked = false }) {
   const agentHistory = agentId !== undefined;
   const scope = agentHistory ? '该成员' : '本卡';
@@ -44,14 +44,14 @@ export function CardRunHistory({ cardId, agentId, handoffs, describeExecution, o
     const scoped = agentHistory ? handoffs.filter(task => task.agentId === agentId)
       .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)) : handoffsForCard(handoffs, cardId);
     const history = scoped.map(task => {
-      const goal = typeof task.goal === 'string' ? task.goal : '';
+      const goal = taskGoalText(task, displayGoals);
       const title = taskGoalPreview(goal) || '未记录任务目标';
       const time = formatLocalDateTime(task.createdAt);
       titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
       return { task, goal, title, time, status: describeExecution(task.execution?.status ?? 'pending', task) };
     });
     return { history, titleCounts };
-  }, [handoffs, cardId, agentId, agentHistory, describeExecution]);
+  }, [handoffs, cardId, agentId, agentHistory, describeExecution, displayGoals]);
   const states = Array.from(new Set(history.map(item => item.status)));
   // A disappearing state never silently changes the chosen filter to all records.
   const options = status && !states.includes(status) ? [status, ...states] : states;
@@ -129,7 +129,7 @@ export function CardRunHistory({ cardId, agentId, handoffs, describeExecution, o
           setStatus(''); setDate(''); setLimit(BATCH_SIZE);
         }}>查看全部 {queryMatches.length} 条匹配</button>}
       </div>
-      {unavailableMatches.map(item => <p key={item.handoffId} className="note">{taskGoalPreview(item.goal ?? '') || '未记录任务目标'} · 编号 {item.handoffId}</p>)}
+      {unavailableMatches.map(item => <p key={item.handoffId} className="note">{taskGoalPreview(displayGoals?.get(item.handoffId) ?? item.goal ?? '') || '未记录任务目标'} · 编号 {item.handoffId}</p>)}
       {matches.length === 0 ? (!numberLookup || numberLookup.value) && outsideMatches === 0 && !unavailableMatches.length
         && (hasFilters || unreadable.length === 0) && <p className="note">当前已读回记录中没有符合条件的交办。</p> : <ul ref={historyList}>
         {visible.map(({ task, goal, title, time, status: execution }, index) => {

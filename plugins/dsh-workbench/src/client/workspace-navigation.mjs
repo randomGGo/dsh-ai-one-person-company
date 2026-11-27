@@ -77,6 +77,10 @@ export const TASK_GROUPS = [
 
 export const TODO_STATUSES = new Set(['workflow_followup', 'pending', 'queued_paused', 'interrupted', 'failed']);
 
+export function taskGoalText(task, displayGoals) {
+  return displayGoals?.get(task?.id) ?? (typeof task?.goal === 'string' ? task.goal : '');
+}
+
 export function taskGoalPreview(goal) {
   const firstLine = goal.split(/\r?\n/u, 1)[0].trim();
   const characters = Array.from(firstLine);
@@ -229,7 +233,7 @@ export function completedTaskSummaryExcerpt(task, needle, summaries) {
   return taskSearchMatchExcerpt(completedTaskSummary(task, summaries), needle);
 }
 
-export function createTodoSearchMatcher(cards, summaries) {
+export function createTodoSearchMatcher(cards, summaries, displayGoals) {
   const cardById = new Map(cards.map((card) => [card.id, card]));
   const normalized = new WeakMap();
   return (task, needle) => {
@@ -238,7 +242,7 @@ export function createTodoSearchMatcher(cards, summaries) {
       const card = cardById.get(task.cardId);
       const frozenCard = task.snapshot?.card;
       const frozenAgent = task.snapshot?.agent;
-      const context = `${task.id ?? ''} ${task.goal ?? ''} ${card?.title ?? ''} ${card?.projectName ?? ''} ${frozenCard?.title ?? ''} ${frozenCard?.projectName ?? ''} ${frozenAgent?.name ?? ''}`;
+      const context = `${task.id ?? ''} ${taskGoalText(task, displayGoals)} ${card?.title ?? ''} ${card?.projectName ?? ''} ${frozenCard?.title ?? ''} ${frozenCard?.projectName ?? ''} ${frozenAgent?.name ?? ''}`;
       fields = { context: context.toLocaleLowerCase(), summary: null };
       normalized.set(task, fields);
     }
