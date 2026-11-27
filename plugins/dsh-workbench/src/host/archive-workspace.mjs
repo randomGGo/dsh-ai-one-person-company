@@ -9,6 +9,7 @@ import { ACTIVE_PROJECT_NAME, BOUND_ARCHIVE_CARD_DESCRIPTION, DEFAULT_ARCHIVE_CA
 import { archiveDocumentLines, validArchiveLineRange } from '../shared/archive-passage.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 import { archiveStarterTemplates } from './archive-starter-templates.mjs';
+import { buildPersonalArchiveFiles } from '../shared/personal-archive.mjs';
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.avif']);
 const IMAGE_MIME_TYPES = Object.freeze({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif' });
@@ -27,6 +28,11 @@ const ARCHIVE_SECTIONS = Object.freeze([
   { id: 'personal', label: '个人档案', relativePath: '01-个人档案' },
   { id: 'projects', label: '项目档案', relativePath: '02-项目档案' },
   { id: 'rules', label: '规则与方法', relativePath: '03-通用方法' },
+]);
+const ARCHIVE_OVERVIEW_SECTIONS = Object.freeze([
+  ...ARCHIVE_SECTIONS,
+  { id: 'personal-rules', label: '通用规则', relativePath: '03-通用规则' },
+  { id: 'projects-v2', label: '项目档案（新版）', relativePath: '04-项目档案' },
 ]);
 const DEFAULT_SUBDIRS = [
   '00-入口', '02-项目档案', '03-通用方法', '04-推广', '90-历史归档',
@@ -414,7 +420,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         const before = await requireRoot();
         const sections = [];
         const unavailableSections = [];
-        for (const definition of ARCHIVE_SECTIONS) {
+        for (const definition of ARCHIVE_OVERVIEW_SECTIONS) {
           const absolute = path.join(before.root, definition.relativePath);
           try {
             const stat = await fs.lstat(absolute, { bigint: true });
@@ -436,7 +442,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       catch (error) { if (error.message !== 'archive-documents-folder-unavailable') throw error; }
       const candidates = [
         ...discoveryRoots.filter((candidate) => typeof candidate === 'string' && path.isAbsolute(candidate)).slice(0, 4),
-        ...(docs ? [path.join(docs, ACTIVE_PROJECT_NAME, '协作档案'), ...LEGACY_ACTIVE_PROJECT_NAMES.map((name) => path.join(docs, name, '协作档案'))] : []),
+        ...(docs ? [path.join(docs, 'AI协作档案'), path.join(docs, ACTIVE_PROJECT_NAME, '协作档案'), ...LEGACY_ACTIVE_PROJECT_NAMES.map((name) => path.join(docs, name, '协作档案'))] : []),
       ];
       const seen = new Set();
       for (const candidate of candidates) {
@@ -451,7 +457,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
           if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
           await assertNoLinkComponents(root);
           let recognized = 0;
-          for (const section of ARCHIVE_SECTIONS) {
+          for (const section of ARCHIVE_OVERVIEW_SECTIONS) {
             try {
               const child = await fs.lstat(path.join(root, section.relativePath), { bigint: true });
               if (child.isDirectory() && !child.isSymbolicLink()) recognized++;
@@ -522,6 +528,67 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       await assertNoLinkComponents(docs, path.relative(docs, root).split(path.sep).join('/'));
       await setRoot(root);
       return { root, created: !existing };
+    }); },
+    async createPersonalArchive(input) { return serializeMutation(async () => {
+      const fields = ['background', 'preference', 'goal', 'status', 'bounds', 'project'];
+      if (!input || typeof input !== 'object' || Array.isArray(input)
+        || Reflect.ownKeys(input).some((key) => typeof key !== 'string' || !fields.includes(key))) throw new Error('archive-personal-input-invalid');
+      const values = {};
+      for (const field of fields) {
+        const item = input[field] ?? '';
+        if (typeof item !== 'string' || item.length > 600 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(item)) throw new Error('archive-personal-input-invalid');
+        values[field] = item.trim();
+      }
+      if (readLocation.get()) throw new Error('archive-personal-existing-binding');
+      const docs = checkedLocation(await resolveDocumentsDir(documentsDir));
+      await assertSafeRoot(docs);
+      await assertNoLinkComponents(docs);
+      const root = checkedLocation(path.join(docs, 'AI协作档案'));
+      await assertSafeRoot(root);
+      const files = buildPersonalArchiveFiles(values);
+      const created = new Map();
+      let bound = false;
+      try { await fs.mkdir(root); }
+      catch (error) { if (error.code === 'EEXIST') throw new Error('archive-personal-destination-exists', { cause: error }); throw error; }
+      try {
+        created.set(root, await fs.lstat(root, { bigint: true }));
+        const directories = new Set(Object.keys(files).flatMap((relative) => {
+          const parts = relative.split('/');
+          return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/'));
+        }));
+        for (const relative of [...directories].sort()) {
+          const directory = path.join(root, ...relative.split('/'));
+          await assertNoLinkComponents(docs, path.relative(docs, path.dirname(directory)).split(path.sep).join('/'));
+          await fs.mkdir(directory);
+          created.set(directory, await fs.lstat(directory, { bigint: true }));
+        }
+        for (const [relative, contents] of Object.entries(files)) {
+          const file = path.join(root, ...relative.split('/'));
+          await assertNoLinkComponents(docs, path.relative(docs, path.dirname(file)).split(path.sep).join('/'));
+          const handle = await fs.open(file, 'wx', 0o600);
+          try { await handle.writeFile(contents, 'utf8'); }
+          finally {
+            try { created.set(file, await handle.stat({ bigint: true })); }
+            finally { await handle.close(); }
+          }
+        }
+        if (readLocation.get()) throw new Error('archive-personal-existing-binding');
+        await setRoot(root);
+        bound = true;
+        const identity = await requireRoot();
+        return { root: identity.root, created: true, bindingId: identity.bindingId };
+      } catch (error) {
+        for (const [target, original] of (bound ? [] : [...created].reverse())) {
+          try {
+            await assertNoLinkComponents(docs, path.relative(docs, path.dirname(target)).split(path.sep).join('/'));
+            const current = await fs.lstat(target, { bigint: true });
+            if (current.dev !== original.dev || current.ino !== original.ino || current.isSymbolicLink()) continue;
+            if (original.isDirectory()) await fs.rmdir(target);
+            else if (current.size === original.size && current.mtimeNs === original.mtimeNs) await fs.unlink(target);
+          } catch { /* Preserve anything that no longer matches our exclusive creation. */ }
+        }
+        throw error;
+      }
     }); },
     async bindArchiveLocation(input, { movedArchive = false, switchArchive = false } = {}) { return serializeMutation(async () => {
       const root = checkedLocation(input);

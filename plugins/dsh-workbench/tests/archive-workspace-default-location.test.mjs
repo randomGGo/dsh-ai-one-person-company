@@ -21,6 +21,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 });
 
 import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
+import { advancePersonalArchive, buildPersonalArchiveFiles, personalArchiveQuestions } from '../src/shared/personal-archive.mjs';
 
 const temporary = [];
 const databases = [];
@@ -33,7 +34,7 @@ afterEach(async () => {
   for (const folder of temporary.splice(0)) await fs.rm(folder, { recursive: true, force: true });
 });
 
-async function fixture({ withDocuments = false } = {}) {
+async function fixture({ withDocuments = false, withDiscovery = true } = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'archive-default-location-'));
   temporary.push(base);
   const stateDir = path.join(base, 'state');
@@ -50,7 +51,7 @@ async function fixture({ withDocuments = false } = {}) {
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE workbench_cards(id TEXT PRIMARY KEY, title TEXT, project_name TEXT, responsible_agent_id TEXT, description TEXT, created_at TEXT, updated_at TEXT, deleted_at TEXT);
     CREATE TABLE archive_workspace_card_sources(card_id TEXT, relative_path TEXT, label TEXT, binding_id TEXT, stable_key TEXT, created_at TEXT, PRIMARY KEY(card_id,relative_path,binding_id));`);
-  const adapter = createArchiveWorkspace({ store: { db }, stateDir, servedRoot, documentsDir: withDocuments ? documentsDir : null, discoveryRoots: [archiveRoot], directoryPicker: async () => null });
+  const adapter = createArchiveWorkspace({ store: { db }, stateDir, servedRoot, documentsDir: withDocuments ? documentsDir : null, discoveryRoots: withDiscovery ? [archiveRoot] : [], directoryPicker: async () => null });
   return { adapter, archiveRoot, base };
 }
 
@@ -165,5 +166,94 @@ describe('default archive initialization', () => {
 
     failure.mockRestore();
     await expect(adapter.createArchiveLocation()).resolves.toEqual({ root, created: true });
+  });
+
+  it('creates a separate personal archive only when no archive is bound', async () => {
+    const { adapter, base } = await fixture({ withDocuments: true });
+    const input = { background: '合成背景', preference: '先列清单', goal: '整理任务', status: '刚开始', bounds: '只用合成资料', project: '样例项目' };
+    const result = await adapter.createPersonalArchive(input);
+    expect(result).toMatchObject({ created: true, bindingId: expect.any(String) });
+    expect(result.root).toBe(path.join(base, 'Documents', 'AI协作档案'));
+    await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root: result.root, bindingId: result.bindingId, identityValid: true });
+    await expect(adapter.getArchiveOverview()).resolves.toMatchObject({ sections: expect.arrayContaining([
+      expect.objectContaining({ id: 'entry' }), expect.objectContaining({ id: 'personal-rules' }), expect.objectContaining({ id: 'projects-v2' }),
+    ]) });
+    await expect(fs.readFile(path.join(result.root, '01-个人档案', '01-个人背景.md'), 'utf8')).resolves.toContain('合成背景');
+    await expect(fs.readFile(path.join(result.root, '01-个人档案', '02-AI协作偏好.md'), 'utf8')).resolves.toContain('先列清单');
+    await expect(fs.readFile(path.join(result.root, '04-项目档案', '当前任务', '02-当前状态.md'), 'utf8')).resolves.toContain('刚开始');
+    await expect(fs.readFile(path.join(result.root, '04-项目档案', '当前任务', '01-任务背景与目标.md'), 'utf8')).resolves.toContain('只用合成资料');
+    await expect(fs.readFile(path.join(result.root, '04-项目档案', '当前项目', '00-项目入口.md'), 'utf8')).resolves.toContain('样例项目');
+    await expect(fs.readFile(path.join(result.root, '03-通用规则', '01-AI执行与交付规则.md'), 'utf8')).resolves.toContain('费用');
+    await expect(adapter.createPersonalArchive(input)).rejects.toThrow('archive-personal-existing-binding');
+    await expect(fs.readdir(path.join(base, 'Documents'))).resolves.toEqual(['AI协作档案']);
+  });
+
+  it('rejects invalid personal fields before touching the Documents folder', async () => {
+    const { adapter, base } = await fixture({ withDocuments: true });
+    await expect(adapter.createPersonalArchive({ goal: 'x'.repeat(601) })).rejects.toThrow('archive-personal-input-invalid');
+    await expect(fs.readdir(path.join(base, 'Documents'))).resolves.toEqual([]);
+    await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root: null });
+  });
+
+  it('creates thirteen linked anchors, plus five task and four project files when supplied', () => {
+    const anchors = buildPersonalArchiveFiles({});
+    expect(Object.keys(anchors)).toHaveLength(13);
+    const complete = buildPersonalArchiveFiles({ background: '合成背景', preference: '先列清单', goal: '合成任务', project: '合成]项目\n第二行' });
+    expect(Object.keys(complete)).toHaveLength(22);
+    for (const [file, contents] of Object.entries(complete)) {
+      for (const [, target] of contents.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), target));
+        expect(Object.hasOwn(complete, resolved), `${file} -> ${target}`).toBe(true);
+      }
+    }
+    expect(complete['01-个人档案/01-个人背景.md']).toContain('合成背景');
+    expect(complete['01-个人档案/01-个人背景.md']).not.toContain('先列清单');
+    expect(complete['01-个人档案/02-AI协作偏好.md']).toContain('先列清单');
+    expect(complete['01-个人档案/02-AI协作偏好.md']).not.toContain('合成背景');
+    expect(complete['04-项目档案/当前任务/02-当前状态.md']).toContain('（待补充）');
+    expect(complete['00-入口/03-项目索引.md']).toContain('[当前项目](../04-项目档案/当前项目/00-项目入口.md)');
+  });
+
+  it('keeps all six intake answers local until the final preview state', () => {
+    let answers = Object.fromEntries(personalArchiveQuestions.map(({ key }) => [key, '']));
+    let draft = null;
+    for (let step = 0; step < personalArchiveQuestions.length; step += 1) {
+      const result = advancePersonalArchive(answers, step, step === 2 ? '' : `第${step + 1}项合成答案`);
+      answers = result.answers;
+      draft = result.draft;
+      expect(draft === null).toBe(step < personalArchiveQuestions.length - 1);
+    }
+    expect(draft).toMatchObject({ background: '第1项合成答案', preference: '第2项合成答案', goal: '', status: '第4项合成答案' });
+    expect(Object.keys(buildPersonalArchiveFiles(draft))).toHaveLength(17);
+  });
+
+  it('protects an existing binding and an occupied destination', async () => {
+    const { adapter, base, archiveRoot } = await fixture({ withDocuments: true });
+    const entry = path.join(archiveRoot, '00-入口', '00-开始这里.md');
+    const original = await fs.readFile(entry);
+    await adapter.bindArchiveLocation(archiveRoot);
+    await expect(adapter.createPersonalArchive({ goal: '合成目标' })).rejects.toThrow('archive-personal-existing-binding');
+    await expect(fs.readFile(entry)).resolves.toEqual(original);
+    await expect(fs.readdir(path.join(base, 'Documents'))).resolves.toEqual([]);
+
+    const unbound = await fixture({ withDocuments: true });
+    const occupiedRoot = path.join(unbound.base, 'Documents', 'AI协作档案');
+    await fs.mkdir(occupiedRoot);
+    const sentinel = path.join(occupiedRoot, '保留.md');
+    await fs.writeFile(sentinel, '合成占位');
+    await expect(unbound.adapter.createPersonalArchive({ goal: '合成目标' })).rejects.toThrow('archive-personal-destination-exists');
+    await expect(fs.readFile(sentinel, 'utf8')).resolves.toBe('合成占位');
+  });
+
+  it('discovers the newer directory layout while leaving the legacy layout available', async () => {
+    const { adapter, base, archiveRoot } = await fixture({ withDocuments: true, withDiscovery: false });
+    const root = path.join(base, 'Documents', 'AI协作档案');
+    for (const directory of ['00-入口', '01-个人档案', '03-通用规则', '04-项目档案']) await fs.mkdir(path.join(root, directory), { recursive: true });
+    await fs.writeFile(path.join(root, '00-入口', '00-开始这里.md'), '# 合成入口');
+    await expect(adapter.getArchiveOverview()).resolves.toMatchObject({ suggestedLocation: root });
+    await expect(adapter.bindArchiveLocation(archiveRoot)).resolves.toMatchObject({ root: archiveRoot });
+    await expect(adapter.getArchiveOverview()).resolves.toMatchObject({ sections: expect.arrayContaining([
+      expect.objectContaining({ id: 'rules', relativePath: '03-通用方法' }),
+    ]) });
   });
 });

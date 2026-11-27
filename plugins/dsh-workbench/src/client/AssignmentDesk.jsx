@@ -1,0 +1,193 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { taskGoalPreview } from './workspace-navigation.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
+import './assignment-desk.css';
+
+const taskGroups = {
+  attention: '待我处理',
+  running: '进行中',
+  done: '已完成',
+};
+const statuses = {
+  pending: ['attention', '待启动'],
+  failed: ['attention', '执行失败'],
+  interrupted: ['attention', '执行中断'],
+  queued_paused: ['attention', '排队已暂停'],
+  awaiting_acceptance: ['attention', '待你验收'],
+  workflow_followup: ['attention', '待跟进工作流'],
+  queued: ['running', '排队中'],
+  starting: ['running', '正在启动'],
+  running: ['running', '执行中'],
+  completed: ['done', '已完成'],
+};
+const archiveFailureText = {
+  unbound: '还没有绑定协作档案。可先交办，通用档案会整理已保存的任务和项目记录。',
+  unavailable: '原档案暂时无法读取。可继续交办，或前往档案设置处理原绑定。',
+  failed: '暂时无法确认档案状态。可继续交办，或前往档案设置重新检查。',
+};
+
+export function AssignmentGoal({ goal, busy, feedback, savedId, saveButton, checkButton, receiptButton,
+  onChange, onSave, onCheck, onViewReceipt }) {
+  return <section className="assignment-intake" aria-label="给 CEO 交办目标">
+    <h2>今天想推进什么？</h2>
+    <p>写下你想要的结果。保存后可以核对归属，再确认分工和启动。</p>
+    <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="assignment-composer">
+      <label>交办目标
+        <textarea rows={3} value={goal} maxLength={500} disabled={busy}
+          placeholder="例如：整理一份安装指南，写完请另一位 Agent 检查。" onChange={(event) => onChange(event.target.value)} />
+      </label>
+      <div className="button-row assignment-composer-actions">
+        <button className="button button-primary" type="submit" ref={saveButton} disabled={busy || !goal.trim()}>交给 CEO</button>
+        {savedId && <button className="button" type="button" ref={receiptButton} onClick={onViewReceipt}>去待办确认归属与分工</button>}
+        {feedback?.canCheck && <button ref={checkButton} className="button" type="button" disabled={busy} onClick={onCheck}>核对本次保存</button>}
+      </div>
+      {(feedback?.saving || feedback?.checking || savedId) && <p className="task-save-feedback" role="status">
+        {feedback?.saving ? '正在保存目标…' : feedback?.checking ? '正在核对本次保存…' : '目标已保存。'}
+      </p>}
+      {feedback?.error && <p className="notice notice-error task-save-feedback" role="alert">{feedback.error}</p>}
+    </form>
+  </section>;
+}
+
+export function AssignmentTasks({ handoffs, targets, statusForTask, needsDecision, group, onGroupChange, onOpenTask, onOpenTarget, busy, headingRef }) {
+  const rows = [...targets.filter(target => !target.handoffId).map(target => ({
+    key: 'target:' + target.id, goal: target.goal, group: 'attention', status: target.cardId ? '待确认分工' : '待确认归属', target,
+  })), ...handoffs.flatMap(handoff => {
+    const status = statuses[statusForTask(handoff)];
+    if (needsDecision.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '需要你决定', handoff }];
+    if (!status) return [];
+    return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], handoff }];
+  })];
+  const visible = rows.filter(row => row.group === group);
+  return <section className="assignment-tasks wb-ui-surface" aria-labelledby="assignment-tasks-title">
+    <div className="assignment-section-title"><h2 id="assignment-tasks-title" tabIndex={-1} ref={headingRef}>我的任务</h2></div>
+    <div role="group" aria-label="筛选任务状态" className="assignment-filters">
+      {Object.entries(taskGroups).map(([id, label]) => (
+        <button type="button" key={id} className="button" aria-pressed={group === id} onClick={() => onGroupChange(id)}>
+          {label} <span>{rows.filter(row => row.group === id).length}</span>
+        </button>
+      ))}
+    </div>
+    {visible.length ? <ul className="assignment-task-list">
+      {visible.slice(0, 8).map(row => <li key={row.key}>
+        <button type="button" className="assignment-task" disabled={busy}
+          onClick={(event) => row.target ? onOpenTarget(row.target, event.currentTarget) : onOpenTask(row.handoff, event.currentTarget)}>
+          <span>{taskGoalPreview(row.goal)}</span><span className="assignment-task-state">{row.status}</span>
+        </button>
+      </li>)}
+    </ul> : <p className="empty">当前没有{group === 'attention' ? '需要你处理的' : group === 'running' ? '进行中的' : '已完成的'}任务。</p>}
+    {visible.length > 8 && <p className="note">这里显示前 8 项，全部任务可在「待办」中查看。</p>}
+  </section>;
+}
+
+export function AssignmentArchive({ adapter, archiveState, revision, visible, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
+  const [expanded, setExpanded] = useState(false);
+  const [snapshot, setSnapshot] = useState(null);
+  const [file, setFile] = useState(null);
+  const [issue, setIssue] = useState('');
+  const [loadedPreference, setLoadedPreference] = useState(null);
+  const [preference, setPreference] = useState('');
+  const [preferenceFeedback, setPreferenceFeedback] = useState('');
+  const [pending, setPending] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const waiting = useRef(false);
+  const request = useRef(0);
+  const shownNotice = archiveFailureText[archiveState] && !noticeDismissed;
+  const checkGenericArchive = archiveState === 'unbound' || archiveState === 'unavailable' || expanded;
+
+  useEffect(() => {
+    if (!visible || !checkGenericArchive) return;
+    let current = true;
+    readWithDeadline(() => adapter.getGenericArchiveState()).then((data) => {
+      if (!current) return;
+      setSnapshot(data);
+      setIssue(data?.status === 'unavailable' ? '暂时无法读取通用档案，可以重新检查。' : '');
+    }).catch(() => {
+      if (!current) return;
+      setIssue('暂时无法读取通用档案，可以重新检查。');
+    });
+    return () => { current = false; };
+  }, [adapter, visible, checkGenericArchive, revision, retry]);
+
+  useEffect(() => {
+    if (loadedPreference === null && snapshot?.status === 'ready') {
+      setLoadedPreference(snapshot.preference || '');
+      setPreference(snapshot.preference || '');
+    }
+  }, [loadedPreference, snapshot]);
+
+  async function previewFile(path) {
+    const sequence = ++request.current;
+    setFile(null);
+    setIssue('');
+    try {
+      const next = await readWithDeadline(() => adapter.previewGenericArchiveFile({ path }));
+      if (sequence === request.current) setFile(next);
+    } catch {
+      if (sequence === request.current) setIssue('文件暂时读不到，可以重新打开。');
+    }
+  }
+
+  async function savePreference(event) {
+    event.preventDefault();
+    if (waiting.current) return;
+    waiting.current = true;
+    setPending(true);
+    setPreferenceFeedback('正在保存偏好…');
+    try {
+      const result = await adapter.saveGenericArchivePreference({ preference: preference.trim() });
+      if (!result?.saved) throw new Error();
+      setLoadedPreference(result.preference);
+      setPreference(result.preference);
+      setPreferenceFeedback('已保存到通用协作档案。');
+      setFile(null);
+      setRetry(value => value + 1);
+    } catch {
+      setPreferenceFeedback('未能确认保存结果。重新打开通用档案可核对已保存的偏好。');
+    } finally {
+      setPending(false);
+      waiting.current = false;
+    }
+  }
+
+  return <>
+    {shownNotice && <section className="assignment-archive-hint wb-ui-surface" aria-label="协作档案提示">
+      <div><strong>{archiveState === 'unbound' && snapshot?.status === 'ready' ? '已准备通用协作档案' : '协作档案'}</strong>
+        <p>{archiveFailureText[archiveState]}</p></div>
+      <div className="button-row">
+        {archiveState === 'unbound' && onCreate && <button className="button button-primary" type="button" disabled={busy} onClick={onCreate}>创建个人档案</button>}
+        <button className="button" type="button" disabled={busy} onClick={onSettings}>{archiveState === 'unbound' ? '导入已有档案' : '打开档案设置'}</button>
+        <button className="button" type="button" onClick={onDismiss}>稍后再说</button>
+      </div>
+    </section>}
+    <details className="assignment-generic wb-ui-surface" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>查看通用协作档案</summary>
+      {expanded && <>
+        {issue && <p className="notice notice-error" role="alert">{issue}</p>}
+        {!snapshot || snapshot.status !== 'ready' ? <div className="assignment-archive-empty">
+          {!issue && <p className="note">{snapshot ? '当前没有可查看的通用档案。' : '正在读取通用档案…'}</p>}
+          {issue && <button className="button" type="button" onClick={() => setRetry(value => value + 1)}>重新检查</button>}
+        </div> : <>
+          <div className="assignment-file-list">
+            <label>档案文件
+              <select value={file?.path ?? ''} onChange={(event) => { if (event.target.value) void previewFile(event.target.value); }}>
+                <option value="">选择文件查看</option>
+                {snapshot.files.map(item => <option value={item.path} key={item.path}>{item.path}</option>)}
+              </select>
+            </label>
+            {file && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>}
+          </div>
+          <form onSubmit={savePreference} className="assignment-preference">
+            <label>希望 AI 以后怎么和你配合？
+              <textarea value={preference} maxLength={600} rows={2} disabled={pending} onChange={(event) => setPreference(event.target.value)} />
+            </label>
+            <div className="button-row">
+              <button className="button" type="submit" disabled={pending || preference.trim() === loadedPreference}>确认保存偏好</button>
+              {preferenceFeedback && <span role="status">{preferenceFeedback}</span>}
+            </div>
+          </form>
+        </>}
+      </>}
+    </details>
+  </>;
+}

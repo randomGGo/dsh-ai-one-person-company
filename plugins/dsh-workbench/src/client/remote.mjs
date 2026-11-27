@@ -15,6 +15,14 @@ const productActionInput = () => z.object({
   method: z.string().min(1).max(100),
   args: z.array(z.unknown()).max(3),
 }).strict();
+const genericArchiveFileInput = () => z.object({ path: z.string().min(1).max(240) }).strict();
+const genericArchivePreferenceInput = () => z.object({ preference: z.string().max(600) }).strict();
+const genericArchiveUsageInput = () => z.object({ handoffId: z.string().min(1).max(120), source: z.enum(['manual', 'ceo']) }).strict();
+const personalArchiveInput = () => z.object({
+  background: z.string().max(600).nullable(), preference: z.string().max(600).nullable(),
+  goal: z.string().max(600).nullable(), status: z.string().max(600).nullable(),
+  bounds: z.string().max(600).nullable(), project: z.string().max(600).nullable(),
+}).strict();
 
 const executionConcurrencyInput = () => z.object({ maxConcurrent: z.number().int().min(1) }).strict();
 const workspaceRefreshInput = () => z.object({ revision: z.string().uuid() }).strict();
@@ -41,6 +49,11 @@ const workbenchMethods = Object.fromEntries([
     ['importOfflineUpdatePackage', [{ name: 'input', source: 'json', codec: objectArg('OfflineUpdateInput', offlineUpdateInput), strictCodec: objectArg('OfflineUpdateInput', offlineUpdateInput) }], 'UpdateState'],
     ['setExecutionConcurrency', [{ name: 'input', source: 'json', codec: objectArg('ExecutionConcurrencyInput', executionConcurrencyInput), strictCodec: objectArg('ExecutionConcurrencyInput', executionConcurrencyInput) }], 'ExecutionSettings'],
     ['invokeProductAction', [{ name: 'input', source: 'json', codec: objectArg('ProductActionInput', productActionInput), strictCodec: objectArg('ProductActionInput', productActionInput) }], 'ProductActionResult'],
+    ['getGenericArchiveState', [], 'GenericArchiveState'],
+    ['previewGenericArchiveFile', [{ name: 'input', source: 'json', codec: objectArg('GenericArchiveFileInput', genericArchiveFileInput), strictCodec: objectArg('GenericArchiveFileInput', genericArchiveFileInput) }], 'GenericArchiveFilePreview'],
+    ['saveGenericArchivePreference', [{ name: 'input', source: 'json', codec: objectArg('GenericArchivePreferenceInput', genericArchivePreferenceInput), strictCodec: objectArg('GenericArchivePreferenceInput', genericArchivePreferenceInput) }], 'GenericArchivePreferenceSave'],
+    ['recordGenericArchiveUsage', [{ name: 'input', source: 'json', codec: objectArg('GenericArchiveUsageInput', genericArchiveUsageInput), strictCodec: objectArg('GenericArchiveUsageInput', genericArchiveUsageInput) }], 'GenericArchiveUsageReceipt'],
+    ['createPersonalArchive', [{ name: 'input', source: 'json', codec: objectArg('PersonalArchiveInput', personalArchiveInput), strictCodec: objectArg('PersonalArchiveInput', personalArchiveInput) }], 'PersonalArchiveLocation'],
     ['saveProjectProgress', [{ name: 'input', source: 'json', codec: objectArg('ProjectProgressInput', projectProgressInput), strictCodec: objectArg('ProjectProgressInput', projectProgressInput) }], 'ProjectProgress'],
     ['exploreTopic', [{ name: 'input', source: 'json', codec: objectArg('TopicExplorationInput', topicExplorationInput), strictCodec: objectArg('TopicExplorationInput', topicExplorationInput) }], 'TopicExplorationReceipt'],
     ['searchPublicTopicOnce', [{ name: 'input', source: 'json', codec: objectArg('PublicTopicSearchInput', publicTopicSearchInput), strictCodec: objectArg('PublicTopicSearchInput', publicTopicSearchInput) }], 'TopicExplorationReceipt'],

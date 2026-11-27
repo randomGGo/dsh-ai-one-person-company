@@ -702,6 +702,22 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       return this.withPage(hostInstanceId, () => this.getHandoffData(handoffId, { includeSessionUsage: true }));
     }
 
+    async getGenericArchiveState(hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.product.invokeOwnerAction('getGenericArchiveState', []), true);
+    }
+    async previewGenericArchiveFile(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.product.invokeOwnerAction('previewGenericArchiveFile', [input]));
+    }
+    async saveGenericArchivePreference(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.product.invokeOwnerAction('saveGenericArchivePreference', [input]), true);
+    }
+    async recordGenericArchiveUsage(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.product.invokeOwnerAction('recordGenericArchiveUsage', [input]), true);
+    }
+    async createPersonalArchive(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => this.product.invokeOwnerAction('createPersonalArchive', [input]), true);
+    }
+
     getHandoffData(handoffId, options) {
       const handoff = this.store.getHandoff(handoffId, options);
       if (!handoff) throw new Error('handoff-not-found');
@@ -709,7 +725,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
     }
   }
 
-  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdateMetadata', 'refreshUpdateMetadata', 'checkForUpdates', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance']) {
+  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getGenericArchiveState', 'previewGenericArchiveFile', 'saveGenericArchivePreference', 'recordGenericArchiveUsage', 'createPersonalArchive', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdateMetadata', 'refreshUpdateMetadata', 'checkForUpdates', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance']) {
     Remote(workbenchPageEndpoint(method))(WorkbenchRemoteService.prototype[method], {
       kind: 'method', name: method, static: false, private: false,
       addInitializer(initializer) { methodInitializers.push(initializer); },

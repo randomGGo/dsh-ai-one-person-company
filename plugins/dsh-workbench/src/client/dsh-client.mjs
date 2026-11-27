@@ -6,6 +6,8 @@ import cardRunHistoryCss from './card-run-history.css';
 import archiveWorkspaceCss from './archive-workspace.css';
 import releaseCenterCss from './release-center.css';
 import ceoControlledPatrolCss from './CeoControlledPatrolPanel.css';
+import assignmentDeskCss from './assignment-desk.css';
+import archivePersonalIntakeCss from './archive-personal-intake.css';
 import { TYPERT_REMOTE } from './remote.mjs';
 import { callRemote } from './actions.mjs';
 import { Workbench } from './Workbench.jsx';
@@ -22,7 +24,7 @@ export async function apply(ctx) {
   const unmountRemote = await ctx.remote.$mount(TYPERT_REMOTE);
   const style = document.createElement('style');
   style.dataset.dshWorkbench = '';
-  style.textContent = [workbenchCss, archiveWorkspaceCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss, cardRunHistoryCss].join('\n');
+  style.textContent = [workbenchCss, archiveWorkspaceCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss, cardRunHistoryCss, assignmentDeskCss, archivePersonalIntakeCss].join('\n');
   document.head.append(style);
   const panelFiber = ctx.inject(['remote.workbench', 'remote.workbenchUpdate'], (scope) => {
     const readUpdateState = () => callRemote(() => scope.remote.workbench.getUpdateState());
@@ -103,6 +105,11 @@ export async function apply(ctx) {
         getWorkspaceDetail: (cardId, revision, includeCatalog) => readWorkspace(revision, false, cardId, undefined, includeCatalog),
         getWorkspaceTaskHistory: (cardId, handoffIds, revision, includeCatalog, knownOverview) =>
           readWorkspace(revision, false, cardId, handoffIds, includeCatalog, knownOverview),
+        getGenericArchiveState: () => callPage('getGenericArchiveState'),
+        previewGenericArchiveFile: (input) => callPage('previewGenericArchiveFile', input),
+        saveGenericArchivePreference: (input) => callPage('saveGenericArchivePreference', input),
+        recordGenericArchiveUsage: (input) => callPage('recordGenericArchiveUsage', input),
+        createPersonalArchive: (input) => callPage('createPersonalArchive', input),
         getTaskHistoryEntry: (handoffId) => productAction('getTaskHistoryEntry', handoffId),
         getUpdateState: readUpdateState,
         liveUpdate,

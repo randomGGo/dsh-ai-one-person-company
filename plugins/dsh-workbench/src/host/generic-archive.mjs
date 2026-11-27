@@ -1,0 +1,300 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+
+const ROOT_NAME = 'generic-collaboration-archive';
+const USAGE_FILE = 'usage.json';
+const PREFERENCE_FILE = '01-个人档案/02-AI协作偏好.md';
+const OBSERVATION_FILE = '01-个人档案/03-使用习惯观察.md';
+const MAX_PREFERENCE = 600;
+const MAX_ARCHIVE_FILES = 2000;
+const MAX_ARCHIVE_FILE_BYTES = 256 * 1024;
+const SOURCE_LABELS = Object.freeze({ manual: '手动交办', ceo: 'CEO 交办' });
+const TASK_STATUS = Object.freeze({
+  pending: '等待启动', queued: '排队中', queued_paused: '队列已暂停', starting: '启动中', running: '执行中',
+  completed: '已完成', failed: '执行失败', cancelled: '已取消', interrupted: '已中断',
+});
+
+function text(value) {
+  return typeof value === 'string' ? value.trim().replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu, '') : '';
+}
+
+function safeMarkdown(value) {
+  return text(value).replace(/((?:密码|验证码|证件号码|银行卡号|API[ _-]?Key|Access[ _-]?Token|Secret)\s*[:：=]\s*)\S+/giu, '$1[已省略]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,})\b/gu, '[已省略]')
+    .replace(/(?:[A-Z]:\\(?:[^\\\s<>:"|?*]+\\)*[^\\\s<>:"|?*]*|\\\\[^\\\s]+\\[^\\\s]+(?:\\[^\\\s<>:"|?*]+)*)/giu, '[本机路径已省略]');
+}
+
+function escapeCell(value) { return safeMarkdown(value).replace(/[|\r\n]+/gu, ' '); }
+function summary(value, limit = 160) { return safeMarkdown(value).replace(/\s+/gu, ' ').slice(0, limit); }
+function usableBinding(binding) {
+  return typeof binding?.root === 'string' && binding.identityValid === true && binding.accessDenied !== true;
+}
+function stateError(error) {
+  if (error?.message === 'generic-archive-path-unsafe') return '通用档案路径不安全';
+  if (error?.message === 'generic-archive-state-unavailable') return '本机状态目录不可用';
+  return '通用档案读取失败';
+}
+
+function idName(value) {
+  const slug = text(value).normalize('NFKC').replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 64) || 'record';
+  const digest = createHash('sha256').update(String(value), 'utf8').digest('hex').slice(0, 12);
+  return `${slug}-${digest}`;
+}
+
+function readPreference(markdown) {
+  const prefix = '# 已确认的协作偏好\n\n';
+  if (!markdown.startsWith(prefix)) return '';
+  const value = markdown.slice(prefix.length).trim();
+  return value === '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。' ? '' : value;
+}
+
+function markdownFiles({ handoffs, cards, progress, usage, unassigned, preference, now }) {
+  const files = new Map();
+  files.set('README.md', '# 通用协作档案\n\n本机工作台自动维护的协作副本。它与已绑定档案分开保存，可随时回看。\n\n- [任务索引](00-入口/02-任务索引.md)\n- [项目索引](00-入口/03-项目索引.md)\n- [使用习惯观察](01-个人档案/03-使用习惯观察.md)\n- [已确认的协作偏好](01-个人档案/02-AI协作偏好.md)\n');
+  files.set('00-入口/02-任务索引.md', `# 工作台任务索引\n\n${handoffs.length ? handoffs.map((item) => `- [${escapeCell(item.id)}](../02-任务档案/${idName(item.id)}.md) · ${TASK_STATUS[item.execution?.status] ?? '【待确认】状态不可识别'}`).join('\n') : '暂无已保存任务。'}\n`);
+  const projects = [...new Set(cards.map((card) => text(card.projectName)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  files.set('00-入口/03-项目索引.md', `# 工作台项目索引\n\n${projects.length ? projects.map((name) => `- [${escapeCell(name)}](../02-项目档案/${idName(name)}.md)`).join('\n') : '暂无已纳管项目。'}\n`);
+  files.set('00-入口/04-待归属目标.md', `# 待归属目标索引\n\n${unassigned.length ? unassigned.map((item) => `- ${escapeCell(item.id)} · ${escapeCell(item.status)} · ${escapeCell(safeMarkdown(item.goal).slice(0, 100))}`).join('\n') : '暂无待归属目标。'}\n`);
+  const usageCounts = { manual: 0, ceo: 0 };
+  for (const item of usage) if (SOURCE_LABELS[item.source]) usageCounts[item.source] += 1;
+  files.set(PREFERENCE_FILE, `# 已确认的协作偏好\n\n${preference || '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。'}\n`);
+  files.set(OBSERVATION_FILE, `# 使用习惯观察\n\n以下内容来自成功保存的工作台任务和使用动作，仅表示观察，不代表长期偏好。长期偏好需由用户明确保存，见 [已确认的协作偏好](02-AI协作偏好.md)。\n\n截至 ${now.toISOString().slice(0, 10)}，来源：本机工作台任务库及通用档案使用记录。\n\n- 工作台中已保存任务：${handoffs.length}\n- 已纳入的项目：${projects.length}\n- 手动交办成功保存：${usageCounts.manual} 次\n- CEO 交办成功保存：${usageCounts.ceo} 次\n`);
+  for (const handoff of handoffs) {
+    const rel = `02-任务档案/${idName(handoff.id)}.md`;
+    const card = cards.find((item) => item.id === handoff.cardId);
+    const status = TASK_STATUS[handoff.execution?.status] ?? '【待确认】状态不可识别';
+    files.set(rel, `# 工作台任务 ${escapeCell(handoff.id)}\n\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 当前状态：${status}\n- 状态来源：工作台任务库（只读投影）\n\n## 任务目标摘要\n\n${summary(handoff.goal) || '【待确认】工作台未提供任务目标。'}\n`);
+  }
+  const progressByProject = new Map(progress.map((item) => [item.projectName, item]));
+  for (const projectName of projects) {
+    const relatedCards = cards.filter((item) => item.projectName === projectName);
+    const relatedHandoffs = handoffs.filter((item) => relatedCards.some((card) => card.id === item.cardId));
+    const saved = progressByProject.get(projectName);
+    const rel = `02-项目档案/${idName(projectName)}.md`;
+    files.set(rel, `# 项目 ${escapeCell(projectName)}\n\n来源：工作台中当前纳管的项目卡片。\n\n## 已保存进展\n\n${saved ? [
+      `- 业务状态：${escapeCell(saved.businessStatus)}`,
+      saved.lastProgressDate ? `- 最近进展日期：${escapeCell(saved.lastProgressDate)}` : '',
+    ].filter(Boolean).join('\n') : '【待确认】工作台尚无已保存的项目进展。'}\n\n## 关联任务\n\n${relatedHandoffs.length ? relatedHandoffs.map((item) => `- [${escapeCell(item.id)}](../02-任务档案/${idName(item.id)}.md) · ${TASK_STATUS[item.execution?.status] ?? '【待确认】状态不可识别'}`).join('\n') : '暂无关联任务。'}\n`);
+  }
+  return files;
+}
+
+export function createGenericArchive({ store, stateDir, archiveWorkspace, now = () => new Date() } = {}) {
+  if (!store || typeof store.listHandoffs !== 'function' || typeof store.listCards !== 'function'
+    || typeof store.listProjectProgress !== 'function' || typeof stateDir !== 'string' || !path.isAbsolute(stateDir)
+    || typeof archiveWorkspace?.getArchiveLocation !== 'function') throw new Error('generic-archive-dependencies-invalid');
+
+  const root = path.join(path.resolve(stateDir), ROOT_NAME);
+  let mutation = Promise.resolve();
+  const serialize = (operation) => {
+    const result = mutation.then(operation, operation);
+    mutation = result.catch(() => {});
+    return result;
+  };
+
+  async function ensureRoot(create) {
+    const state = await fs.realpath(stateDir);
+    if (path.resolve(root) !== path.join(state, ROOT_NAME)) throw new Error('generic-archive-path-invalid');
+    try {
+      const stat = await fs.lstat(root);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('generic-archive-path-unsafe');
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || !create) throw error;
+      try { await fs.mkdir(root, { mode: 0o700 }); }
+      catch (mkdirError) { if (mkdirError?.code !== 'EEXIST') throw mkdirError; }
+      const stat = await fs.lstat(root);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('generic-archive-path-unsafe');
+    }
+    const actual = await fs.realpath(root);
+    if (actual !== path.join(state, ROOT_NAME)) throw new Error('generic-archive-path-unsafe');
+    return actual;
+  }
+
+  async function safeReadMarkdown(dir, relative) {
+    const parts = relative.split('/');
+    let cursor = dir;
+    for (const part of parts.slice(0, -1)) {
+      cursor = path.join(cursor, part);
+      try {
+        const stat = await fs.lstat(cursor);
+        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('generic-archive-path-unsafe');
+      } catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
+    }
+    const target = path.join(cursor, parts.at(-1));
+    try {
+      const stat = await fs.lstat(target);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error('generic-archive-path-unsafe');
+      return await fs.readFile(target, 'utf8');
+    } catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
+  }
+
+  async function listExistingMarkdown(dir) {
+    const files = new Map();
+    async function walk(relative = '') {
+      const directory = relative ? path.join(dir, ...relative.split('/')) : dir;
+      const stat = await fs.lstat(directory);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('generic-archive-path-unsafe');
+      const entries = await fs.readdir(directory, { withFileTypes: true });
+      for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+        if (entry.name.startsWith('.')) continue;
+        const child = relative ? `${relative}/${entry.name}` : entry.name;
+        const target = path.join(dir, ...child.split('/'));
+        const childStat = await fs.lstat(target);
+        if (childStat.isSymbolicLink()) throw new Error('generic-archive-path-unsafe');
+        if (childStat.isDirectory()) await walk(child);
+        else if (childStat.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+          if (childStat.nlink !== 1 || childStat.size > MAX_ARCHIVE_FILE_BYTES) throw new Error('generic-archive-path-unsafe');
+          if (files.size >= MAX_ARCHIVE_FILES) throw new Error('generic-archive-files-limit');
+          const content = await safeReadMarkdown(dir, child);
+          if (content !== null) files.set(child, content);
+        }
+      }
+    }
+    await walk();
+    return files;
+  }
+
+  async function readUsage(dir) {
+    try {
+      const target = path.join(dir, USAGE_FILE);
+      const stat = await fs.lstat(target);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error('generic-archive-path-unsafe');
+      const parsed = JSON.parse(await fs.readFile(target, 'utf8'));
+      return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.handoffId === 'string'
+        && Object.hasOwn(SOURCE_LABELS, item.source) && typeof item.at === 'string') : [];
+    } catch (error) { if (error?.code === 'ENOENT') return []; throw new Error('generic-archive-read-failed'); }
+  }
+
+  async function atomicWrite(target, contents) {
+    const directory = path.dirname(target);
+    const rootPath = await ensureRoot(true);
+    const relativeDirectory = path.relative(rootPath, directory);
+    if (relativeDirectory.startsWith('..') || path.isAbsolute(relativeDirectory)) throw new Error('generic-archive-path-invalid');
+    let cursor = rootPath;
+    for (const part of relativeDirectory ? relativeDirectory.split(path.sep) : []) {
+      cursor = path.join(cursor, part);
+      try { await fs.mkdir(cursor, { mode: 0o700 }); }
+      catch (error) { if (error?.code !== 'EEXIST') throw error; }
+      const stat = await fs.lstat(cursor);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('generic-archive-path-unsafe');
+    }
+    try {
+      const stat = await fs.lstat(target);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error('generic-archive-path-unsafe');
+      if (await fs.readFile(target, 'utf8') === contents) return;
+    } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+    const temp = path.join(directory, `.tmp-${process.pid}-${createHash('sha256').update(`${target}:${now().getTime()}`).digest('hex').slice(0, 12)}`);
+    const handle = await fs.open(temp, 'wx', 0o600);
+    try { await handle.writeFile(contents, 'utf8'); await handle.sync(); }
+    catch (error) { await handle.close(); await fs.rm(temp, { force: true }); throw error; }
+    await handle.close();
+    try { await fs.rename(temp, target); }
+    catch (error) { await fs.rm(temp, { force: true }); throw error; }
+  }
+
+  async function syncFiles(dir) {
+    const [handoffs, cards, progress, usage, unassigned] = await Promise.all([
+      Promise.resolve().then(() => store.listHandoffs({ includeNativeUsage: false })),
+      Promise.resolve().then(() => store.listCards()),
+      Promise.resolve().then(() => store.listProjectProgress()),
+      readUsage(dir),
+      Promise.resolve().then(() => typeof store.listUnassignedTargets === 'function' ? store.listUnassignedTargets() : []),
+    ]);
+    const ids = new Set(handoffs.map((item) => item.id));
+    const validUsage = usage.filter((item) => ids.has(item.handoffId));
+    const generated = markdownFiles({ handoffs, cards, progress, usage: validUsage, unassigned, preference: '', now: now() });
+    let preference = '';
+    try { preference = readPreference((await safeReadMarkdown(dir, PREFERENCE_FILE)) ?? ''); }
+    catch { throw new Error('generic-archive-read-failed'); }
+    generated.set(PREFERENCE_FILE, `# 已确认的协作偏好\n\n${preference || '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。'}\n`);
+    for (const [relative, contents] of generated) await atomicWrite(path.join(dir, ...relative.split('/')), contents);
+  }
+
+  async function getState() {
+    return serialize(async () => {
+      await fs.realpath(stateDir).catch(() => { throw new Error('generic-archive-state-unavailable'); });
+      let binding;
+      try { binding = await archiveWorkspace.getArchiveLocation(); }
+      catch (error) { return { status: 'unavailable', files: [], preference: '', error: stateError(error) }; }
+      const boundAndReadable = usableBinding(binding);
+      let dir;
+      try { dir = await ensureRoot(!boundAndReadable); }
+      catch (error) {
+        if (boundAndReadable && error?.code === 'ENOENT') return { status: 'empty', files: [], preference: '' };
+        return { status: 'unavailable', files: [], preference: '', error: stateError(error) };
+      }
+      if (boundAndReadable) {
+        try { await fs.access(dir); }
+        catch (error) { if (error?.code === 'ENOENT') return { status: 'empty', files: [], preference: '' }; throw error; }
+      }
+      try {
+        if (!boundAndReadable) await syncFiles(dir);
+        const files = await listExistingMarkdown(dir);
+        const preference = readPreference(files.get(PREFERENCE_FILE) ?? '');
+        return { status: 'ready', files: [...files].map(([file, content]) => ({
+          path: file, title: content.split('\n')[0].replace(/^#\s*/, ''), category: file.split('/')[0] ?? 'root', bytes: Buffer.byteLength(content, 'utf8'),
+        })), preference };
+      } catch (error) {
+        return { status: 'unavailable', files: [], preference: '', error: stateError(error) };
+      }
+    });
+  }
+
+  async function previewFile(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1
+      || typeof input.path !== 'string' || input.path.length > 240 || input.path.split('/').some((part) => !part || part === '.' || part === '..' || part.startsWith('.'))) {
+      throw new Error('generic-archive-file-invalid');
+    }
+    return serialize(async () => {
+      const dir = await ensureRoot(false);
+      const files = await listExistingMarkdown(dir);
+      const content = files.get(input.path);
+      if (content === undefined) throw new Error('generic-archive-file-not-found');
+      return { path: input.path, content };
+    });
+  }
+
+  async function savePreference(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1
+      || typeof input.preference !== 'string' || input.preference.trim().length > MAX_PREFERENCE) throw new Error('generic-archive-preference-invalid');
+    return serialize(async () => {
+      const boundAndReadable = usableBinding(await archiveWorkspace.getArchiveLocation());
+      const dir = await ensureRoot(!boundAndReadable);
+      const preference = safeMarkdown(input.preference).slice(0, MAX_PREFERENCE);
+      if (!boundAndReadable) await syncFiles(dir);
+      await atomicWrite(path.join(dir, ...PREFERENCE_FILE.split('/')), `# 已确认的协作偏好\n\n${preference || '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。'}\n`);
+      return { saved: true, preference };
+    });
+  }
+
+  async function recordUsage(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 2
+      || typeof input.handoffId !== 'string' || !input.handoffId.trim() || input.handoffId.length > 120
+      || !Object.hasOwn(SOURCE_LABELS, input.source)) throw new Error('generic-archive-usage-invalid');
+    return serialize(async () => {
+      const handoff = store.getHandoff(input.handoffId);
+      if (!handoff) return { recorded: false, reason: 'task-not-found' };
+      if (usableBinding(await archiveWorkspace.getArchiveLocation())) return { recorded: false, reason: 'personal-archive-bound' };
+      const dir = await ensureRoot(true);
+      const usage = await readUsage(dir);
+      if (usage.some((item) => item.handoffId === handoff.id && item.source === input.source)) return { recorded: true, duplicate: true };
+      usage.push({ handoffId: handoff.id, source: input.source, at: now().toISOString() });
+      await atomicWrite(path.join(dir, USAGE_FILE), `${JSON.stringify(usage)}\n`);
+      await syncFiles(dir);
+      return { recorded: true, duplicate: false };
+    });
+  }
+
+  async function createPersonalArchive(input) {
+    const fields = ['background', 'preference', 'goal', 'status', 'bounds', 'project'];
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== fields.length
+      || fields.some((field) => !Object.hasOwn(input, field) || input[field] !== null
+        && (typeof input[field] !== 'string' || input[field].length > 600))) throw new Error('personal-archive-input-invalid');
+    if (typeof archiveWorkspace.createPersonalArchive !== 'function') throw new Error('personal-archive-service-unavailable');
+    const result = await archiveWorkspace.createPersonalArchive(input);
+    return { root: result.root, created: result.created === true };
+  }
+
+  return Object.freeze({ getState, previewFile, savePreference, recordUsage, createPersonalArchive });
+}

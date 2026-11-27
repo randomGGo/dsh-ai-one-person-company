@@ -13,6 +13,7 @@ import { createArchiveSemanticSearch } from './archive-semantic-search.mjs';
 import { createPublicSkillCatalog } from './public-skill-catalog.mjs';
 import { createLocalDocumentLibrary } from './local-document-library.mjs';
 import { createReferenceSuggestions } from './reference-suggestions.mjs';
+import { createGenericArchive } from './generic-archive.mjs';
 import { workflowHistoricalFileReports, workflowRunFileEvidence } from '../shared/workflow-run-reproduction.mjs';
 import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
 
@@ -47,6 +48,7 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
   const taskDeliverables = createTaskDeliverablesService({ store, resolveWorkspace: workspaceBindings.inspect,
     resolveEvidenceWorkspace: workspaceBindings.inspectEvidenceWorkspace });
   const archiveWorkspace = suppliedArchiveWorkspace ?? createArchiveWorkspace({ store, stateDir, discoveryRoots: [] });
+  const genericArchive = createGenericArchive({ store, stateDir, archiveWorkspace });
   const referenceSuggestions = createReferenceSuggestions({ store, archiveWorkspace, isOwnerAction });
   const semanticSearch = createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAction });
   const localDocumentLibrary = createLocalDocumentLibrary({ stateDir, isOwnerAction,
@@ -210,6 +212,11 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
       const bindingId = args.length === 2 ? requiredString(args[1], 120, 'archive-binding') : null;
       return archiveWorkspace.listArchiveCardSources(requiredString(args[0], 80, 'card-id'), bindingId);
     },
+    getGenericArchiveState: (args) => { if (args.length) invalid('generic-archive-state'); return genericArchive.getState(); },
+    previewGenericArchiveFile: (args) => { if (args.length !== 1) invalid('generic-archive-preview'); return genericArchive.previewFile(args[0]); },
+    saveGenericArchivePreference: (args) => { if (args.length !== 1) invalid('generic-archive-preference'); return genericArchive.savePreference(args[0]); },
+    recordGenericArchiveUsage: (args) => { if (args.length !== 1) invalid('generic-archive-usage'); return genericArchive.recordUsage(args[0]); },
+    createPersonalArchive: (args) => { if (args.length !== 1) invalid('personal-archive-create'); return genericArchive.createPersonalArchive(args[0]); },
   };
 
   const importedDocuments = {

@@ -15,8 +15,8 @@ for (const key of ['changes', 'limitations', 'installSteps', 'rollbackSteps']) {
     throw new Error(`Release ${key} must contain at least one non-empty instruction.`);
   }
 }
-if (release.channel !== 'local-internal') throw new Error('This release center only accepts a local internal release record.');
+if (!['local-internal', 'stable', 'test'].includes(release.channel)) throw new Error('Release channel is invalid.');
 if (!dshPeerVersions.length || dshPeerVersions.some((version) => version !== release.dshCompatibility)) {
   throw new Error(`Release DSH compatibility ${release.dshCompatibility} does not match all package peer versions.`);
 }
-process.stdout.write(`release metadata matches ${pkg.name} ${pkg.version}; DSH ${release.dshCompatibility}; local-internal channel\n`);
+process.stdout.write(`release metadata matches ${pkg.name} ${pkg.version}; DSH ${release.dshCompatibility}; ${release.channel} channel\n`);

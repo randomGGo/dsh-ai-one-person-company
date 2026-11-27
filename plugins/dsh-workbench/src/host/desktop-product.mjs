@@ -2338,7 +2338,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         'listPublicSkillSources', 'previewPublicSkillSource',
         'registerAgentTemplate', 'listAgentTemplates', 'listAgentTemplateVersions', 'getAgentTemplate', 'previewAgentTemplate',
         'listStaffingProposals', 'previewStaffingProposal', 'confirmStaffingProposalDraft', 'getAgentCreateReceipt', 'getHandoffCreateReceipt',
-        'getImportedDocumentLibrary', 'configureImportedDocumentOcr', 'previewImportedDocument', 'cancelImportedDocumentPreview', 'confirmImportedDocument', 'listImportedDocuments', 'searchImportedDocuments', 'readImportedDocument', 'readImportedDocumentSource', 'getMobileSharingPreview']);
+        'getImportedDocumentLibrary', 'configureImportedDocumentOcr', 'previewImportedDocument', 'cancelImportedDocumentPreview', 'confirmImportedDocument', 'listImportedDocuments', 'searchImportedDocuments', 'readImportedDocument', 'readImportedDocumentSource', 'getMobileSharingPreview',
+        'getGenericArchiveState', 'previewGenericArchiveFile', 'saveGenericArchivePreference', 'recordGenericArchiveUsage', 'createPersonalArchive']);
       for (const method of ['getSemanticSearchStatus', 'configureSemanticSearchModel', 'indexSemanticDocuments', 'searchSemanticDocuments', 'cancelSemanticOperation']) ownerMethods.add(method);
       for (const method of ['getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace']) ownerMethods.add(method);
       ownerMethods.add('cardArchivePassages');

@@ -220,7 +220,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await page.getByText(staged.message, { exact: true }).count()).toBe(1);
       expect(await download.count()).toBe(0);
       expect(await check.evaluate(el => el === document.activeElement)).toBe(true);
-      expect(await page.locator('.release-version').textContent()).toContain('已安装客户端 0.1.1');
+      expect(await page.locator('.release-version').textContent()).toContain(`已安装客户端 ${clientPackage.version}`);
       expect(actionCalls.get(name)).toBe(1);
     } finally {
       await context.close();

@@ -1,0 +1,27 @@
+.workbench .assignment-desk { max-width: 60rem; width: 100%; margin: 0 auto; min-width: 0; color: inherit; }
+.workbench .workbench-grid.assignment-grid-inactive { display: none; }
+.workbench .assignment-desk > * + * { margin-top: 1rem; }
+.workbench .assignment-intake h2 { font-size: clamp(1.25rem, 2vw, 1.9rem); }
+.workbench .assignment-intake > p { margin: .35rem 0 .8rem; color: var(--workbench-muted, #9fb4c5); }
+.workbench .assignment-composer, .workbench .assignment-archive-hint, .workbench .assignment-tasks,
+.workbench .assignment-generic { border: 1px solid var(--workbench-border, #43576a); border-radius: .65rem; padding: .8rem; min-width: 0; }
+.workbench .assignment-composer textarea { width: 100%; min-width: 0; resize: vertical; box-sizing: border-box; }
+.workbench .assignment-composer-actions { justify-content: flex-start; margin: .5rem 0 0; }
+.workbench .assignment-archive-hint { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; }
+.workbench .assignment-archive-hint p { margin: .25rem 0 0; }
+.workbench .assignment-archive-hint .button-row { margin: 0; }
+.workbench .assignment-shortcuts { display: flex; flex-wrap: wrap; gap: .45rem; }
+.workbench .assignment-filters { display: flex; flex-wrap: wrap; gap: .45rem; margin: .65rem 0; }
+.workbench .assignment-filters .button[aria-pressed='true'] { border-color: #69b1aa; font-weight: 650; }
+.workbench .assignment-task-list { list-style: none; padding: 0; margin: 0; }
+.workbench .assignment-task-list li + li { border-top: 1px solid #405369; }
+.workbench .assignment-task { width: 100%; background: transparent; color: inherit; font: inherit; cursor: pointer; display: flex; align-items: center; gap: .7rem; justify-content: space-between; padding: .6rem .25rem; border: 0; text-align: start; overflow-wrap: anywhere; }
+.workbench .assignment-task:focus-visible { outline: 2px solid #69b1aa; outline-offset: 1px; }
+.workbench .assignment-task:hover { color: #b7e7df; }
+.workbench .assignment-task:disabled { cursor: default; opacity: .65; }
+.workbench .assignment-task-state { flex: 0 0 auto; color: #b8d4de; font-size: .82rem; }
+.workbench .assignment-generic > summary { cursor: pointer; }
+.workbench .assignment-file-list, .workbench .assignment-preference, .workbench .assignment-archive-empty { margin-top: .7rem; }
+.workbench .assignment-file-list select { width: 100%; }
+.workbench .assignment-file-list pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workbench .assignment-preference textarea { width: 100%; box-sizing: border-box; }

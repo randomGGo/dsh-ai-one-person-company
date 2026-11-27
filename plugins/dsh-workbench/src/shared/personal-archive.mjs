@@ -1,0 +1,54 @@
+export const personalArchiveQuestions = [
+  { key: 'background', label: '你希望我了解哪些个人背景？', hint: '例如工作领域、角色或长期关注的事情。' },
+  { key: 'preference', label: '你希望协作时遵循哪些偏好？', hint: '例如回答方式、做事顺序或需要避开的做法。' },
+  { key: 'goal', label: '当前最重要的任务目标是什么？', hint: '可以只写一句话；没有当前任务可跳过。' },
+  { key: 'status', label: '这项任务目前进展到哪里？', hint: '已完成、待办或阻塞都可以。' },
+  { key: 'bounds', label: '有哪些规则或边界需要遵守？', hint: '例如资料范围、确认步骤或禁止事项。' },
+  { key: 'project', label: '是否有需要接续的项目？', hint: '写项目名称和关键背景；没有可跳过。' },
+];
+
+const text = (input, key) => input[key]?.trim() || '（待补充）';
+const heading = (title, value) => `## ${title}\n\n${value}\n\n`;
+const entry = (label, link, description) => `- [${label}](${link})：${description}\n`;
+
+export function advancePersonalArchive(answers, step, answer) {
+  const question = personalArchiveQuestions[step];
+  if (!question || typeof answer !== 'string') throw new Error('archive-personal-step-invalid');
+  const nextAnswers = { ...answers, [question.key]: answer.slice(0, 600) };
+  const nextStep = step + 1;
+  return { answers: nextAnswers, step: nextStep, draft: nextStep === personalArchiveQuestions.length ? nextAnswers : null };
+}
+
+export function buildPersonalArchiveFiles(input) {
+  const hasTask = Boolean(input.goal?.trim());
+  const hasProject = Boolean(input.project?.trim());
+  const files = {
+    '00-入口/00-开始这里.md': `# 个人协作档案\n\n从这里了解资料结构和接续入口。缺少信息会标为待补充；事实、用户确认、建议和执行证据分开记录。\n\n## 先读\n\n- [AI 快速上下文](01-AI快速上下文.md)\n- [个人档案入口](../01-个人档案/00-个人档案入口.md)\n- [通用规则入口](../03-通用规则/00-通用规则入口.md)\n- [跨项目现状](../04-项目档案/00-跨项目现状.md)\n\n## 继续工作\n\n${hasTask ? '- [当前任务](../04-项目档案/当前任务/00-任务入口.md)\n' : ''}${hasProject ? '- [当前项目](../04-项目档案/当前项目/00-项目入口.md)\n' : ''}按任务查阅对应索引和文件；有疑问时先核对，不把空白推断为事实。\n`,
+    '00-入口/01-AI快速上下文.md': `# AI 快速上下文\n\n个人背景：${text(input, 'background')}\n\n协作偏好：${text(input, 'preference')}\n\n当前目标：${text(input, 'goal')}\n\n任务状态：${text(input, 'status')}\n\n${hasProject ? `已知项目：[当前项目](../04-项目档案/当前项目/00-项目入口.md)：${input.project.trim()}。\n\n` : '已知项目：暂未提供。\n\n'}规则入口：[通用规则](../03-通用规则/00-通用规则入口.md)。开始工作前读取适用规则和状态。\n`,
+    '00-入口/02-任务索引.md': `# 任务索引\n\n${hasTask ? entry('当前任务', '../04-项目档案/当前任务/00-任务入口.md', input.goal.trim()) : '当前没有已确认目标的任务档案。'}\n`,
+    '00-入口/03-项目索引.md': `# 项目索引\n\n${hasProject ? entry('当前项目', '../04-项目档案/当前项目/00-项目入口.md', '项目背景和当前状态见项目入口。') : '暂未提供需要接续的具体项目。'}跨项目概况见[跨项目现状](../04-项目档案/00-跨项目现状.md)。\n`,
+    '01-个人档案/00-个人档案入口.md': `# 个人档案入口\n\n${entry('个人背景', '01-个人背景.md', '记录用户明确提供的背景，不把推测写成事实。')}${entry('AI 协作偏好', '02-AI协作偏好.md', '记录用户明确确认的协作偏好。')}${entry('使用习惯观察', '03-使用习惯观察.md', '只记录可核实的观察，不自动升级为偏好。')}`,
+    '01-个人档案/01-个人背景.md': `# 个人背景\n\n${text(input, 'background')}\n\n待确认信息应明确标记，不记录密码、验证码、API 密钥、证件号或银行卡号。\n`,
+    '01-个人档案/02-AI协作偏好.md': `# AI 协作偏好\n\n${text(input, 'preference')}\n\n只保留用户明确表达或确认的偏好；单次任务指令不自动视为长期偏好。\n`,
+    '01-个人档案/03-使用习惯观察.md': `# 使用习惯观察\n\n当前没有经过确认的长期观察。若以后记录观察，应附来源和日期，并与用户确认的偏好分开。\n`,
+    '04-项目档案/00-跨项目现状.md': `# 跨项目现状\n\n${hasProject ? `当前已知项目：[当前项目](当前项目/00-项目入口.md)：${input.project.trim()}。\n\n` : '当前没有已确认的项目清单。\n\n'}这里只列可核实的项目事实和权威入口；未确认内容标注待确认，不在此复制项目正文。\n`,
+    '03-通用规则/00-通用规则入口.md': `# 通用规则入口\n\n${entry('AI 执行与交付规则', '01-AI执行与交付规则.md', '定义目标、证据和完成说明。')}${entry('档案维护规则', '02-档案维护规则.md', '定义事实分类与更新方式。')}${entry('项目治理与审计规则', '03-项目治理与审计规则.md', '定义决定、范围和核对线索。')}`,
+    '03-通用规则/01-AI执行与交付规则.md': `# AI 执行与交付规则\n\n开始前说明目标、允许范围和可观察的完成条件。\n\n执行中区分计划、实际操作和结果；未验证事项标为待验证。\n\n完成时说明交付位置、核对方式、未完成项和后续步骤。涉及外发、费用或不可逆操作时先取得明确确认。\n`,
+    '03-通用规则/02-档案维护规则.md': `# 档案维护规则\n\n事实保留来源和时间线索；用户确认的决定、偏好、待确认事项、建议和执行证据分开记录。\n\n更新前检查对应权威入口，只改必要文件。写入新状态后回读并检查链接。缺少依据时写“待确认”，不补造内容。\n`,
+    '03-通用规则/03-项目治理与审计规则.md': `# 项目治理与审计规则\n\n记录项目目标、范围、决定、执行结果和证据入口。明确决定的适用范围及是否仍有效；旧资料与新事实冲突时先核对。\n\n本文件提供通用记录框架。具体项目的权限、数据和操作要求以项目权威资料及当前确认内容为准。\n`,
+  };
+  if (hasTask) Object.assign(files, {
+    '04-项目档案/当前任务/00-任务入口.md': `# 当前任务\n\n## 目标\n\n${input.goal.trim()}\n\n## 接续\n\n先读[背景与目标](01-任务背景与目标.md)、[当前状态](02-当前状态.md)、[已确认决定](03-已确认决定.md)和[执行记录](04-执行记录.md)，再根据本轮授权继续。\n`,
+    '04-项目档案/当前任务/01-任务背景与目标.md': `# 任务背景与目标\n\n${heading('已知背景', text(input, 'background'))}${heading('任务目标', input.goal.trim())}${heading('规则与边界', text(input, 'bounds'))}事实不足时列为待确认。验收条件应在后续明确，不根据目标臆造。\n`,
+    '04-项目档案/当前任务/02-当前状态.md': `# 当前状态\n\n当前状态：${text(input, 'status')}\n\n下一步：待确认。\n\n验收条件：待确认。\n`,
+    '04-项目档案/当前任务/03-已确认决定.md': `# 已确认决定\n\n尚无已确认的任务决定。后续只记录用户明确确认的决定，并保留适用范围和日期。\n`,
+    '04-项目档案/当前任务/04-执行记录.md': `# 执行记录\n\n尚无执行记录。后续记录实际操作、结果、核对方式和成果入口；计划不当作已完成证据。\n`,
+  });
+  if (hasProject) Object.assign(files, {
+    '04-项目档案/当前项目/00-项目入口.md': `# ${input.project.trim()}｜项目入口\n\n${entry('项目目标与范围', '01-项目目标与范围.md', '记录已知目标、范围与边界。')}${entry('项目当前状态', '02-项目当前状态.md', '记录可核实进展和下一步。')}${entry('项目决定记录', '03-项目决定记录.md', '记录明确决定及适用范围。')}`,
+    '04-项目档案/当前项目/01-项目目标与范围.md': `# 项目目标与范围\n\n${heading('项目', input.project.trim())}${heading('当前任务目标', text(input, 'goal'))}具体范围和验收标准待项目资料核对后补充。\n`,
+    '04-项目档案/当前项目/02-项目当前状态.md': `# 项目当前状态\n\n${heading('目前已知', text(input, 'status'))}下一步和项目验收条件待确认。\n`,
+    '04-项目档案/当前项目/03-项目决定记录.md': `# 项目决定记录\n\n尚无已确认的项目决定。后续记录决定原文、日期、适用范围和依据。\n`,
+  });
+  return files;
+}

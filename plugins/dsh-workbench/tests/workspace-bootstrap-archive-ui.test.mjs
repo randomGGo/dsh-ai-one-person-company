@@ -138,10 +138,24 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         { id: 'older', handoffId: task.id, resultSummary: '已失效的合成回执', status: 'accepted', risk: 'important', resultBinding: 'stale' },
       ];
       if (window.reportReviews) common.reviewRequests = reportReviews;
+      if (window.assignmentDesk) common.unassignedTargetHandoffCapability = true;
       window.reads = { full: 0, archive: 0, sources: [] };
       window.todoReads = { overview: [], detail: [], fullRefresh: [] };
       window.modelTrialReads = [];
       const adapters = ['first', 'second'].map(name => ({
+        ...(window.assignmentDesk ? {
+          getGenericArchiveState: async () => {
+            window.genericReads = (window.genericReads ?? 0) + 1;
+            return { status: 'ready', files: [{ path: 'README.md' }], preference: '' };
+          },
+          previewGenericArchiveFile: async ({ path }) => ({ path, content: '合成通用档案' }),
+          createPersonalArchive: async input => {
+            window.createdArchive = input;
+            window.binding = { root: '/fixture/personal', bindingId: 'fixture-binding', identityValid: true };
+            return window.binding;
+          },
+          saveUnassignedTarget: async input => ({ ...input, id: 'desk-target', status: 'pending', createdAt: '2026-11-27T00:00:00Z' }),
+        } : {}),
         ...(window.largeTodo ? {
           getWorkspaceDetail: async (cardId) => scopedHistory(cardId, []),
           getWorkspaceTaskHistory: async (cardId, ids) => scopedHistory(cardId, ids),
@@ -195,7 +209,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           }
           return window.returnOnlySummary ? summary : id === task.id ? task : largeHistory.find((item) => item.id === id);
         },
-        getArchiveLocation: () => compact ? Promise.resolve({ bindingId: null }) : new Promise(resolve => {
+        getArchiveLocation: () => window.assignmentDesk ? Promise.resolve(window.binding ?? { bindingId: null })
+          : compact ? Promise.resolve({ bindingId: null }) : new Promise(resolve => {
           window.reads.archive++;
           window['finish-' + name] = (bindingId) => resolve({ bindingId });
         }),
@@ -338,6 +353,46 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstUse.getByRole('button', { name: '新建业务卡片' }).waitFor();
       await firstUse.evaluate(() => window['finish-first'](null));
     } finally { await firstUse.close(); }
+    const desk = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+    try {
+      desk.setDefaultTimeout(3500);
+      const fixtureUrl = 'https://archive-fixture.test/assignment';
+      await desk.route('**/*', route => route.request().url() === fixtureUrl
+        ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
+      await desk.goto(fixtureUrl);
+      for (const file of ['workbench.css', 'interface.css', 'assignment-desk.css', 'archive-personal-intake.css']) {
+        await desk.addStyleTag({ content: fs.readFileSync(path.join(client, file), 'utf8') });
+      }
+      await desk.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; });
+      await desk.addScriptTag({ content: bundle });
+      await desk.evaluate(() => window.mount());
+      await desk.getByRole('button', { name: '交办台', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
+      await desk.getByText('已准备通用协作档案', { exact: true }).waitFor();
+      await desk.getByText('查看通用协作档案', { exact: true }).click();
+      await desk.getByRole('combobox', { name: '档案文件' }).selectOption('README.md');
+      await desk.getByLabel('档案文件正文').getByText('合成通用档案').waitFor();
+      await desk.getByRole('button', { name: '稍后再说' }).click();
+      const input = desk.getByRole('textbox', { name: '交办目标', exact: true });
+      await input.fill('合成任务：整理工作台发布说明');
+      await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
+      await desk.getByText('目标已保存。', { exact: true }).waitFor();
+      await desk.getByRole('button', { name: /合成任务：整理工作台发布说明.*待确认归属/u }).waitFor();
+      await input.fill('帮我生成协作档案');
+      await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
+      await desk.getByRole('heading', { name: '创建个人协作档案' }).waitFor();
+      for (let step = 0; step < 6; step++) await desk.getByRole('button', { name: '跳过', exact: true }).click();
+      await desk.getByRole('heading', { name: '拟建文件预览' }).waitFor();
+      expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
+      await desk.getByRole('button', { name: '确认新建并绑定' }).click();
+      await desk.getByText('协作档案已新建并绑定。', { exact: true }).waitFor();
+      expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
+      await desk.getByRole('button', { name: '关系画布', exact: true }).first().click();
+      await desk.getByRole('button', { name: '总览', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
+      await desk.getByRole('button', { name: '交办台', exact: true }).click();
+      await desk.getByRole('button', { name: '手动交办', exact: true }).click();
+      await desk.getByRole('button', { name: '待办', exact: false }).and(desk.locator('[aria-current="page"]')).waitFor();
+      await desk.getByRole('textbox', { name: '交办目标' }).waitFor();
+    } finally { await desk.close(); }
     const refreshPage = await browser.newPage({ viewport: { width: 720, height: 500 }, serviceWorkers: 'block' });
     try {
       refreshPage.setDefaultTimeout(5000);
