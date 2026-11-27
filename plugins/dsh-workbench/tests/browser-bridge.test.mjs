@@ -260,7 +260,7 @@ describe('DSH local browser bridge', () => {
     expect(calls).toEqual([['configureCeoLifecyclePatrol', [input]]]);
   });
 
-  it('routes semantic cancellation through the Owner service with zero bridge arity', async () => {
+  it('routes optional semantic operation identity through the Owner bridge', async () => {
     const stateDir = tempStateDir();
     fs.writeFileSync(path.join(stateDir, 'browser-bridge.enabled'), '');
     const store = new WorkbenchStore(stateDir);
@@ -281,6 +281,9 @@ describe('DSH local browser bridge', () => {
       const response = await call([]);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ ok: true, value: { cancelled: false } });
+      const identified = await call(['f49503dc-9a74-4aaa-807f-af556ab85741']);
+      expect(identified.status).toBe(200);
+      expect(await identified.json()).toEqual({ ok: true, value: { cancelled: false } });
       expect((await call(['arbitrary-process-id'])).status).toBe(400);
     } finally { await product.close(); }
   });

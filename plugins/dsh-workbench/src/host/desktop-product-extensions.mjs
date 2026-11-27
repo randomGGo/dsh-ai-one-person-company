@@ -155,9 +155,9 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
   const archive = {
     getSemanticSearchStatus: (args) => { if (args.length) invalid('semantic-status'); return semanticSearch.status(); },
     configureSemanticSearchModel: (args) => { if (args.length !== 1) invalid('semantic-model'); return semanticSearch.configure(requiredString(args[0], 2048, 'semantic-model')); },
-    indexSemanticDocuments: (args) => { if (args.length !== 1 || !exactKeys(args[0], ['relativePaths'])) invalid('semantic-index'); return semanticSearch.index(args[0].relativePaths); },
-    searchSemanticDocuments: (args) => { if (args.length !== 1 || !exactKeys(args[0], ['query', 'relativePaths'])) invalid('semantic-search'); return semanticSearch.search(args[0]); },
-    cancelSemanticOperation: (args) => { if (args.length) invalid('semantic-cancel'); return semanticSearch.cancelCurrentOwnerOperation(); },
+    indexSemanticDocuments: (args) => { if (args.length !== 1 || !exactKeys(args[0], ['relativePaths', 'operationId'])) invalid('semantic-index'); return semanticSearch.index(args[0].relativePaths, args[0].operationId); },
+    searchSemanticDocuments: (args) => { if (args.length !== 1 || !exactKeys(args[0], ['query', 'relativePaths', 'operationId'])) invalid('semantic-search'); return semanticSearch.search(args[0]); },
+    cancelSemanticOperation: (args) => { if (args.length > 1) invalid('semantic-cancel'); return semanticSearch.cancelCurrentOwnerOperation(args[0]); },
     getArchiveLocation: (args) => { if (args.length) invalid('get-archive-location'); return archiveWorkspace.getArchiveLocation(); },
     getArchiveOverview: (args) => { if (args.length) invalid('get-archive-overview'); return archiveRead(() => archiveWorkspace.getArchiveOverview()); },
     createArchiveLocation: (args) => { if (args.length) invalid('create-archive-location'); return archiveWorkspace.createArchiveLocation(); },

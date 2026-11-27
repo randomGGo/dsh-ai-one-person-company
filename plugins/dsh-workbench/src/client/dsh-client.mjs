@@ -149,7 +149,7 @@ export async function apply(ctx) {
         configureSemanticSearchModel: (directory) => productAction('configureSemanticSearchModel', directory),
         indexSemanticDocuments: (input) => productAction('indexSemanticDocuments', input),
         searchSemanticDocuments: (input) => productAction('searchSemanticDocuments', input),
-        cancelSemanticOperation: () => productAction('cancelSemanticOperation'),
+        cancelSemanticOperation: (operationId) => productAction('cancelSemanticOperation', operationId),
         getSessionGovernanceEvents: (handoffId) => productAction('getSessionGovernanceEvents', handoffId),
         getSessionGovernanceOverview: (handoffId) => productAction('getSessionGovernanceOverview', handoffId),
         listSessionHistoryReadGrants: (eventId) => productAction('listSessionHistoryReadGrants', eventId),

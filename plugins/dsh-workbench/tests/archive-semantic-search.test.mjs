@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +19,10 @@ function fixture(options = {}) {
   const documents = options.documents ?? new Map([['02-项目档案/budget.md', '预算不足，项目暂停等待经费。'], ['02-项目档案/fishing.md', '垂钓记录与鱼饵。']]);
   let bindingId = 'synthetic-binding'; let owner = true;
   const archiveWorkspace = {
-    getArchiveLocation: async () => ({ bindingId, root: stateDir, identityValid: true }),
+    getArchiveLocation: async () => {
+      await options.beforeLocation?.();
+      return { bindingId, root: stateDir, identityValid: true };
+    },
     readArchiveDocument: async (relativePath, unused, expected) => {
       if (bindingId !== expected) throw new Error('changed');
       if (!documents.has(relativePath)) throw new Error('missing');
@@ -416,6 +420,53 @@ describe('local semantic index', () => {
     releaseRecheck();
     await expect(indexing).rejects.toThrow('semantic-operation-cancelled');
     expect(f.store.db.prepare('SELECT * FROM workbench_semantic_documents').get()).toEqual(prior);
+  });
+
+  it('rejects late and unbound cancellation while another identified search is active', async () => {
+    let started;
+    const secondStarted = new Promise(resolve => { started = resolve; });
+    const f = fixture({ embed: ({ texts, kind, signal }) => {
+      if (kind !== 'query' || texts[0] !== '第二个请求') return texts.map(() => vector(1));
+      started(signal);
+      return new Promise(resolve => signal.addEventListener('abort', () => resolve(texts.map(() => vector(1))), { once: true }));
+    } });
+    const relativePaths = ['02-项目档案/budget.md'];
+    const firstId = randomUUID(); const secondId = randomUUID();
+    await f.service.configure(f.stateDir);
+    await f.service.index(relativePaths, randomUUID());
+    await f.service.search({ query: '第一个请求', relativePaths, operationId: firstId });
+    const second = f.service.search({ query: '第二个请求', relativePaths, operationId: secondId });
+    const signal = await secondStarted;
+    const late = f.service.cancelCurrentOwnerOperation(firstId);
+    const unbound = f.service.cancelCurrentOwnerOperation();
+    const abortedBeforeMatching = signal.aborted;
+    const matched = f.service.cancelCurrentOwnerOperation(secondId);
+    await expect(second).rejects.toThrow('semantic-operation-cancelled');
+    expect(late).toEqual({ cancelled: false });
+    expect(unbound).toEqual({ cancelled: false });
+    expect(abortedBeforeMatching).toBe(false);
+    expect(matched).toEqual({ cancelled: true });
+  });
+
+  it('reports the index result when cancellation arrives after the index transaction', async () => {
+    let holdStatus = false; let reads = 0; let releaseStatus; let markStatus;
+    const statusStarted = new Promise(resolve => { markStatus = resolve; });
+    const f = fixture({ beforeLocation: async () => {
+      if (holdStatus && ++reads === 3) {
+        markStatus();
+        await new Promise(resolve => { releaseStatus = resolve; });
+      }
+    } });
+    const operationId = randomUUID();
+    await f.service.configure(f.stateDir);
+    holdStatus = true;
+    const indexing = f.service.index(['02-项目档案/budget.md'], operationId);
+    await statusStarted;
+    expect(f.store.db.prepare('SELECT count(*) AS n FROM workbench_semantic_documents').get().n).toBe(1);
+    const cancelled = f.service.cancelCurrentOwnerOperation(operationId);
+    releaseStatus();
+    await expect(indexing).resolves.toMatchObject({ indexedDocuments: 1 });
+    expect(cancelled).toEqual({ cancelled: false });
   });
 
   it('waits for the embedding child close after cancellation', async () => {

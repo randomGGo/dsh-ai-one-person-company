@@ -6,7 +6,7 @@ import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_UPDATE_BODY_BYTES = 45 * 1024 * 1024;
 const METHOD_ARITY = new Map([
-  ['getSemanticSearchStatus', [0, 0]], ['configureSemanticSearchModel', [1, 1]], ['indexSemanticDocuments', [1, 1]], ['searchSemanticDocuments', [1, 1]], ['cancelSemanticOperation', [0, 0]],
+  ['getSemanticSearchStatus', [0, 0]], ['configureSemanticSearchModel', [1, 1]], ['indexSemanticDocuments', [1, 1]], ['searchSemanticDocuments', [1, 1]], ['cancelSemanticOperation', [0, 1]],
   ['getWorkspace', [0, 0]], ['getCard', [1, 1]], ['listCardLinks', [1, 1]], ['listMetricHistory', [2, 2]],
   ['getUpdateState', [0, 0]], ['getReleasePackageEvidence', [0, 0]], ['setUpdateChannel', [1, 1]], ['checkForUpdates', [0, 0]], ['importOfflineUpdatePackage', [1, 1]],
   ['setExecutionConcurrency', [1, 1]],

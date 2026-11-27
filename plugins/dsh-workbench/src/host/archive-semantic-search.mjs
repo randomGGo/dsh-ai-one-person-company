@@ -131,13 +131,22 @@ export function createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAc
   let lastDecodedIndex = null;
   const assertOpen = () => { if (serviceClosed) throw new Error('semantic-service-closed'); };
   const checkNotCancelled = (signal) => { if (signal.aborted) throw new Error('semantic-operation-cancelled'); };
-  const runOwnerOperation = async (action) => {
+  const validateOperationId = (id) => {
+    if (id !== undefined && (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))) {
+      throw new Error('invalid-semantic-operation-id');
+    }
+  };
+  const runOwnerOperation = async (id, action) => {
     owner(); assertOpen(); if (activeOwnerOperation) throw new Error('semantic-operation-busy');
+    validateOperationId(id);
     const controller = new AbortController(); let resolveCompletion;
-    const operation = { controller, completion: new Promise((resolve) => { resolveCompletion = resolve; }) };
+    const operation = { id, controller, committed: false, completion: new Promise((resolve) => { resolveCompletion = resolve; }) };
     activeOwnerOperation = operation;
-    try { return await action(controller.signal); }
-    finally { if (activeOwnerOperation === operation) activeOwnerOperation = null; resolveCompletion(); }
+    try {
+      const result = await action(controller.signal, () => { operation.committed = true; });
+      if (!operation.committed) checkNotCancelled(controller.signal);
+      return result;
+    } finally { if (activeOwnerOperation === operation) activeOwnerOperation = null; resolveCompletion(); }
   };
   const status = async () => {
     owner(); assertOpen();
@@ -155,7 +164,7 @@ export function createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAc
     lastDecodedIndex = null;
     return status();
   };
-  const index = async (relativePaths) => runOwnerOperation(async (signal) => {
+  const index = async (relativePaths, operationId) => runOwnerOperation(operationId, async (signal, markCommitted) => {
     const paths = validatePaths(relativePaths); const config = settings();
     if (!config) throw new Error('semantic-model-not-configured');
     const current = await location(); const docs = []; let totalChunks = 0;
@@ -200,6 +209,7 @@ export function createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAc
         ON CONFLICT(binding_id,relative_path) DO UPDATE SET content_sha256=excluded.content_sha256,model_key=excluded.model_key,chunks_json=excluded.chunks_json,indexed_at=excluded.indexed_at`)
         .run(current.bindingId, document.relativePath, document.contentSha256, INDEX_KEY, document.chunksJson, new Date().toISOString());
     });
+    markCommitted();
     lastDecodedIndex = null;
     return { indexedDocuments: docs.length, indexedChunks: totalChunks, ...(await status()) };
   });
@@ -286,7 +296,7 @@ export function createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAc
     const ranked = await rankAuthorizedPathsWithSignal(input);
     return { ...ranked, hits: ranked.hits.slice(0, MAX_SEARCH_RESULTS) };
   };
-  const search = async ({ query, relativePaths }) => runOwnerOperation(async (signal) => {
+  const search = async ({ query, relativePaths, operationId }) => runOwnerOperation(operationId, async (signal) => {
     const current = await location();
     const ranked = await rankAuthorizedPathsWithSignal({ query, relativePaths, bindingId: current.bindingId }, signal);
     const hits = []; const stalePaths = []; const unavailablePaths = [];
@@ -316,9 +326,10 @@ export function createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAc
     checkNotCancelled(signal); owner(); await unchanged(current);
     return { ...ranked, hits, stalePaths, unavailablePaths };
   });
-  const cancelCurrentOwnerOperation = () => {
+  const cancelCurrentOwnerOperation = (operationId) => {
     owner(); assertOpen();
-    if (!activeOwnerOperation) return { cancelled: false };
+    validateOperationId(operationId);
+    if (!activeOwnerOperation || activeOwnerOperation.id !== operationId || activeOwnerOperation.committed) return { cancelled: false };
     lastOwnerQuery = null;
     lastDecodedIndex = null;
     activeOwnerOperation.controller.abort();
