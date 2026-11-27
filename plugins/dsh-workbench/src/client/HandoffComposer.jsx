@@ -60,6 +60,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   const hasDraft = Boolean(goal.trim() || temporaryAgentId || temporaryReason);
   const fieldsLocked = busy || Boolean(saveRecovery);
   const recoveryReady = saveRecovery?.phase === 'unconfirmed';
+  const recoveringTarget = saveRecovery?.attempt?.kind === 'target';
   useLayoutEffect(() => {
     if (!focusCardChoice.current || fixedCard || fieldsLocked) return;
     focusCardChoice.current = false;
@@ -180,18 +181,18 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
         : null}
     <div className="handoff-composer-actions">
       <p className="notice task-save-feedback" role="status" aria-atomic="true">
-        {saveRecovery && !recoveryReady && (saveRecovery.phase === 'checking' ? '正在核对保存结果…' : '正在保存交办…')}
+        {saveRecovery && !recoveryReady && (saveRecovery.phase === 'checking' ? '正在核对保存结果…' : recoveringTarget ? '正在保存目标…' : '正在保存交办…')}
       </p>
       <p className="notice notice-error task-save-feedback" role="alert" id={saveErrorId}>
         {recoveryReady ? saveRecovery.message : saveError && !saveRecovery ? `交办草稿已保留。${saveError}` : null}
       </p>
       <div className="button-row">
-        {!saveRecovery && <button className="button button-primary" type="button" aria-describedby={card && saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
-          disabled={busy || !canSubmit || cardUnavailable || (card ? !ready : !goal.trim())} onClick={card ? event => {
+        {!saveRecovery && <button className="button button-primary" type="button" aria-describedby={saveError ? `${saveHintId} ${saveErrorId}` : saveHintId}
+          disabled={busy || !canSubmit || cardUnavailable || (card ? !ready : !goal.trim())} onClick={event => {
             setSaveError('');
             recoveryFocusOrigin.current = event.currentTarget;
-            onSubmit(setSaveError);
-          } : onSaveUnassigned}>
+            (card ? onSubmit : onSaveUnassigned)?.(setSaveError);
+          }}>
           {card || cardUnavailable ? '保存交办' : goalIntakeEnabled ? '保存目标' : '保存为待归属'}
         </button>}
         {recoveryReady && onCheckSave && <button className="button button-primary" type="button" data-handoff-save-recovery

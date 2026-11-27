@@ -36,7 +36,7 @@ function rule(selector) {
 describe('待办目标归属展示', () => {
   it('keeps long synthetic text and does not imply automatic execution', () => {
     const html = renderToStaticMarkup(React.createElement(Workbench, { adapter: {} }));
-    expect(html).toContain(`<strong class="unassigned-target-goal">${synthetic.goal}</strong>`);
+    expect(html).toContain(`<strong class="unassigned-target-goal" tabindex="-1">${synthetic.goal}</strong>`);
     expect(html).toContain(synthetic.cardTitle);
     expect(html).toContain('保存关联不会自动执行任务。');
     expect(html).toContain(`aria-label="关联业务卡片：${synthetic.goal}"`);

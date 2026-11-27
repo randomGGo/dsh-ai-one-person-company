@@ -26,7 +26,25 @@ const fixture = `
   const writes = window.writes = { cards: [], agents: [], handoffs: [], starts: 0 };
   const receipts = new Map();
   const handoffs = [];
-  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, teamProposalAgents: [inactive]});
+  const targets = [];
+  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, unassignedTargets: targets, teamProposalAgents: [inactive]});
+  if (window.targetRecoveryFixture) {
+    adapter.persistentPreview = true;
+    window.targetAttempts = [];
+    adapter.saveUnassignedTarget = input => {
+      window.targetAttempts.push(input);
+      return new Promise(resolve => {
+        window.receiveTargetSave = () => {
+          const saved = targets.find(target => target.requestId === input.requestId) ?? {
+            ...input, id: 'first-target', createdAt: '2026-11-25T01:00:00Z', status: 'pending_attribution', cardId: null,
+          };
+          if (!targets.includes(saved)) targets.push(saved);
+          resolve(structuredClone(saved));
+        };
+      });
+    };
+    window.addUnmatchedTarget = () => targets.push({ ...window.targetAttempts[0], requestId: 'unrelated-request', id: 'unrelated-target', status: 'pending_attribution', cardId: null });
+  }
   adapter.getCard = async id => structuredClone(cards.find(item => item.id === id));
   adapter.saveCard = async input => {
     writes.cards.push(input);
@@ -65,7 +83,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withWorkbench(test, { firstUse = false } = {}) {
+async function withWorkbench(test, { firstUse = false, targetRecovery = false } = {}) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   try {
@@ -78,7 +96,10 @@ async function withWorkbench(test, { firstUse = false } = {}) {
       : route.abort());
     await page.goto('https://workbench.test/');
     await page.addStyleTag({ content: styles });
-    await page.evaluate(firstUse => { window.firstUseFixture = firstUse; }, firstUse);
+    await page.evaluate(({ firstUse, targetRecovery }) => {
+      window.firstUseFixture = firstUse;
+      window.targetRecoveryFixture = targetRecovery;
+    }, { firstUse, targetRecovery });
     await page.addScriptTag({ content: bundle });
     await test(page);
     expect(errors).toEqual([]);
@@ -86,6 +107,45 @@ async function withWorkbench(test, { firstUse = false } = {}) {
 }
 
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
+
+it.each([false, true])('recovers the first unassigned target with retry needed %s', retryNeeded => withWorkbench(async page => {
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  const goal = composer.getByLabel('交办目标');
+  const original = '汇总三笔合成订单，等负责人确认';
+  await goal.fill(original);
+  await composer.getByLabel('意图提示（可修改）').selectOption('做调研');
+  await page.clock.install();
+  await composer.getByRole('button', { name: '保存目标', exact: true }).press('Enter');
+  await expect.poll(() => page.evaluate(() => window.targetAttempts.length)).toBe(1);
+  await page.clock.runFor(15_001);
+  await composer.getByRole('alert').filter({ hasText: '尚未确认目标是否保存' }).waitFor();
+  const check = composer.getByRole('button', { name: '核对保存结果' });
+  await checkFocus(check);
+  expect(await goal.inputValue()).toBe(original);
+  expect(await goal.getAttribute('readonly')).not.toBeNull();
+  if (retryNeeded) {
+    await page.evaluate(() => window.addUnmatchedTarget());
+    await check.press('Enter');
+    await composer.getByRole('alert').filter({ hasText: '目前未查到原目标' }).waitFor();
+    expect(await page.evaluate(() => window.targetAttempts.length)).toBe(1);
+    await composer.getByRole('button', { name: '重试原保存' }).press('Enter');
+    await expect.poll(() => page.evaluate(() => window.targetAttempts.length)).toBe(2);
+    expect(await page.evaluate(() => window.targetAttempts[1])).toEqual(await page.evaluate(() => window.targetAttempts[0]));
+    await page.evaluate(() => window.receiveTargetSave());
+  } else {
+    await page.evaluate(() => window.receiveTargetSave());
+    await check.press('Enter');
+  }
+  const row = page.locator('#unassigned-target-first-target');
+  const saved = row.getByText(original, { exact: true });
+  await checkFocus(saved);
+  expect(await row.locator('.unassigned-target-status').textContent()).toBe('待归属');
+  await row.getByText(/做调研 · Owner选择/).waitFor();
+  expect(await goal.inputValue()).toBe('');
+  expect(await page.evaluate(() => [writes.cards.length, writes.handoffs.length, writes.starts])).toEqual([0, 0, 0]);
+}, { firstUse: true, targetRecovery: true }), 15000);
 
 it('moves from a fixed card to selection and chooses the only search result without saving', () => withWorkbench(async page => {
   await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');

@@ -751,7 +751,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     unassignedTargetFocus.current = null;
     if (activeTab !== 'todo') return;
     const row = document.getElementById(`unassigned-target-${targetId}`);
-    const next = row?.querySelector(`[data-unassigned-target-next="${action}"]:not(:disabled)`) ?? row?.querySelector('select');
+    const next = action === 'saved' ? row?.querySelector('.unassigned-target-goal')
+      : row?.querySelector(`[data-unassigned-target-next="${action}"]:not(:disabled)`) ?? row?.querySelector('select');
     revealTaskControl(next, null, 'nearest');
   }, [activeTab, todoBusy, unassignedTargetFeedback]);
 
@@ -2158,7 +2159,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
   const recoverHandoffSave = (phase) => {
     if (activeHandoffSave?.phase !== 'unconfirmed') return;
-    void run(() => readOrSaveHandoff(activeHandoffSave.attempt, phase));
+    const { attempt } = activeHandoffSave;
+    void run(() => attempt.kind === 'target' ? readOrSaveUnassignedTarget(attempt, phase) : readOrSaveHandoff(attempt, phase));
   };
 
   const createHandoff = (cardId, reportError) => run(async () => {
@@ -2200,29 +2202,37 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     completeHandoffSave(handoff, card, false);
   }, undefined, reportError);
 
-  const persistUnassignedTarget = async (text, targetRequestId, intent = null, bounded = false) => {
+  const unassignedTargetInput = (text, targetRequestId, intent = null) => {
     const signature = JSON.stringify(intent ? ['unassigned-target', text, { intent }] : ['unassigned-target', text]);
     if (!targetRequestId.current || targetRequestId.current.signature !== signature) targetRequestId.current = { id: globalThis.crypto.randomUUID(), signature };
-    const input = { requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}) };
-    const read = bounded ? readWithDeadline : (action) => action();
-    const target = await read(() => adapter.saveUnassignedTarget(input));
-    if (bounded && (!target?.id || target.requestId !== input.requestId || target.goal !== text)) {
+    return { requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}) };
+  };
+  const findUnassignedTarget = async (source, input) => {
+    const latest = await readWithDeadline(() => typeof source.getWorkspaceOverview === 'function'
+      ? source.getWorkspaceOverview(undefined, false, workspaceRef.current) : source.getWorkspace());
+    return latest.unassignedTargets?.find(item => item.id && item.requestId === input.requestId && item.goal === input.goal);
+  };
+  const persistUnassignedTarget = async (source, input) => {
+    const target = await readWithDeadline(() => source.saveUnassignedTarget(input));
+    if (!target?.id || target.requestId !== input.requestId || target.goal !== input.goal) {
       throw new Error('回执与本次目标不一致。');
     }
+    if (source !== currentSaveAdapter.current) return null;
     let refreshedWorkspace = null;
     let teamReadbackFailed = false;
     if (target.teamFormation || target.attributionHandoffId) {
-      try { refreshedWorkspace = workspaceWithDefaults(await read(() => adapter.getWorkspace())); }
+      try { refreshedWorkspace = workspaceWithDefaults(await readWithDeadline(() => source.getWorkspace())); }
       catch { teamReadbackFailed = true; }
     }
     let associatedCard = null;
     let cardReadbackFailed = false;
     if (target.cardId && !workspace.cards.some((item) => item.id === target.cardId)) {
       try {
-        associatedCard = await read(() => adapter.getCard(target.cardId));
+        associatedCard = await readWithDeadline(() => source.getCard(target.cardId));
         if (!associatedCard) cardReadbackFailed = true;
       } catch { cardReadbackFailed = true; }
     }
+    if (source !== currentSaveAdapter.current) return null;
     setWorkspace((old) => refreshedWorkspace ? {
       ...refreshedWorkspace,
       cards: associatedCard ? [associatedCard, ...refreshedWorkspace.cards.filter((item) => item.id !== associatedCard.id)] : refreshedWorkspace.cards,
@@ -2294,14 +2304,42 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setGoal(''); requestId.current = null;
   }, '问题已保存。请在任务详情查看问答授权。');
 
-  const saveUnassignedTarget = () => run(async () => {
+  const readOrSaveUnassignedTarget = async (attempt, phase) => {
+    const { adapter: source, input } = attempt;
+    const checking = phase === 'checking';
+    setHandoffSave({ attempt, phase });
+    try {
+      const saved = checking ? { target: await findUnassignedTarget(source, input), status: '已找到本次保存的目标。' }
+        : await persistUnassignedTarget(source, input);
+      if (source !== currentSaveAdapter.current) return;
+      if (!saved?.target) {
+        setHandoffSave({ attempt, phase: 'unconfirmed', message: '目前未查到原目标。可以重试原保存，工作台会识别同一次提交。' });
+        return;
+      }
+      const { target, status } = saved;
+      if (checking) setWorkspace(old => ({ ...old, unassignedTargets: [target, ...old.unassignedTargets.filter(item => item.id !== target.id)] }));
+      const focused = document.activeElement;
+      if (focused === document.body || composerRef.current?.contains(focused)) {
+        unassignedTargetFocus.current = { targetId: target.id, action: 'saved' };
+      }
+      setHandoffSave(null);
+      setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null;
+      setMessage(status);
+    } catch {
+      if (source !== currentSaveAdapter.current) return;
+      setHandoffSave({ attempt, phase: 'unconfirmed', message: checking
+        ? '暂时无法核对原目标。可再次核对或重试原保存。'
+        : '尚未确认目标是否保存。草稿已保留。' });
+    }
+  };
+
+  const saveUnassignedTarget = (reportError) => run(async () => {
+    if (activeHandoffSave) return;
     const text = goal.trim();
     if (activeTab !== 'todo' || composerCardId || !text || text.length > 500 || hasOtherDraft || temporaryAssignmentDirty) throw new Error('请填写不超过 500 字的目标，且先保存或放弃其他草稿');
     const intent = canSaveUnassignedTarget ? handoffIntent ?? { value: suggestHandoffIntent(text), source: 'suggestion' } : null;
-    const { status } = await persistUnassignedTarget(text, requestId, intent);
-    setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null;
-    setMessage(status);
-  });
+    await readOrSaveUnassignedTarget({ kind: 'target', adapter, input: unassignedTargetInput(text, requestId, intent) }, 'saving');
+  }, undefined, reportError);
 
   const finishCeoGoal = (target, control) => {
     focusCeoGoalReceipt.current = document.activeElement === control.current;
@@ -2319,8 +2357,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     setCeoGoalSaveFeedback({ saving: true });
     setCeoSavedTargetId(null);
-    const { target } = await persistUnassignedTarget(text, ceoRequestId, null, true);
-    finishCeoGoal(target, ceoGoalSaveButton);
+    const saved = await persistUnassignedTarget(adapter, unassignedTargetInput(text, ceoRequestId));
+    if (saved) finishCeoGoal(saved.target, ceoGoalSaveButton);
   }, undefined, (error) => setCeoGoalSaveFeedback({
     canCheck: true,
     error: `暂未确认目标已保存。可核对本次保存，或按原内容重试。${error ? ` ${error}` : ''}`,
@@ -2331,9 +2369,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const text = ceoGoal.trim();
     if (!attempt || attempt.signature !== JSON.stringify(['unassigned-target', text])) return;
     setCeoGoalSaveFeedback({ checking: true, canCheck: true });
-    const latest = await readWithDeadline(() => typeof adapter.getWorkspaceOverview === 'function'
-      ? adapter.getWorkspaceOverview(undefined, false, workspaceRef.current) : adapter.getWorkspace());
-    const target = latest.unassignedTargets?.find(item => item.id && item.requestId === attempt.id && item.goal === text);
+    const target = await findUnassignedTarget(adapter, { requestId: attempt.id, goal: text });
+    if (adapter !== currentSaveAdapter.current) return;
     if (!target) {
       setCeoGoalSaveFeedback({ canCheck: true, error: '暂未查到本次目标。可再次核对，或按原内容重试。' });
       return;
@@ -4205,7 +4242,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               status: executionStatusText(composerQuestion.execution?.status ?? 'pending', composerQuestion),
               summary: completedResultForHandoff(composerQuestion)?.summary ?? null } : null}
             onTemporaryChange={(value) => changeTemporaryAssignment(composerCardId, value)} onSubmit={(reportError) => createHandoff(composerCardId, reportError)}
-            saveRecovery={activeHandoffSave} onCheckSave={typeof adapter.getHandoffCreateReceipt === 'function' ? () => recoverHandoffSave('checking') : undefined}
+            saveRecovery={activeHandoffSave} onCheckSave={activeHandoffSave?.attempt.kind === 'target' || typeof adapter.getHandoffCreateReceipt === 'function' ? () => recoverHandoffSave('checking') : undefined}
             onRetrySave={() => recoverHandoffSave('retrying')}
             onDirectQuery={canSaveQuestion ? () => createDirectQuery(composerCardId) : undefined}
             onDirectQuestion={canSaveQuestion && !composerCardId ? createDirectQuestion : undefined}
