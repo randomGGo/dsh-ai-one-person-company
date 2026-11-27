@@ -2120,6 +2120,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const readOrSaveHandoff = async (attempt, phase, reportError) => {
+    const { input } = attempt;
+    const label = input.query ? '问题' : '交办';
     setHandoffSave({ attempt, phase });
     try {
       const saved = await readWithDeadline(() => phase === 'checking'
@@ -2127,40 +2129,46 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         : submitHandoff(attempt.adapter, attempt.input, attempt.requestId));
       if (attempt.adapter !== currentSaveAdapter.current) return;
       if (phase === 'checking' && saved === null) {
-        setHandoffSave({ attempt, phase: 'unconfirmed', message: '目前未查到原交办。可以重试原保存，工作台会识别同一次提交。' });
+        setHandoffSave({ attempt, phase: 'unconfirmed', message: `目前未查到原${label}。可以重试原保存，工作台会识别同一次提交。` });
         return;
       }
-      const { input } = attempt;
+      const scope = saved?.snapshot?.queryScope ?? null;
+      const scopeMatches = input.queryScope ? scope?.version === input.queryScope.version
+        && scope.kind === input.queryScope.kind && Object.keys(scope).length === 2 : scope === null;
       if (!saved?.id || saved.requestId !== attempt.requestId || saved.cardId !== input.cardId || saved.agentId !== input.agentId
-        || saved.goal !== input.goal.trim() || !saved.snapshot?.agent || saved.snapshot.purpose === 'query' || !saved.execution
+        || saved.goal !== input.goal.trim() || !saved.snapshot?.agent || (saved.snapshot.purpose === 'query') !== Boolean(input.query) || !saved.execution
+        || !scopeMatches
         || (saved.snapshot.temporaryAssignment?.reason ?? '') !== (input.temporaryReason ?? '')) {
-        throw new Error('交办回执与本次保存不一致。');
+        throw new Error(`${label}回执与本次保存不一致。`);
       }
-      completeHandoffSave(saved, attempt.card, Boolean(input.temporaryReason));
+      if (input.query) completeQuestionSave(saved, attempt.card);
+      else completeHandoffSave(saved, attempt.card, Boolean(input.temporaryReason));
     } catch (reason) {
       if (attempt.adapter !== currentSaveAdapter.current) return;
-      if (phase === 'saving' && messageOf(reason) === 'handoff-card-owner-changed') {
+      const canReportRejection = phase === 'saving' || (input.query && phase === 'retrying');
+      const rejection = messageOf(reason);
+      if (canReportRejection && rejection === 'handoff-card-owner-changed') {
         const hint = await refreshHandoffAssignee(attempt.adapter);
         if (attempt.adapter !== currentSaveAdapter.current) return;
         setHandoffSave(null);
         reportError?.(hint);
         return;
       }
-      const rejected = phase === 'saving' && handoffSaveRejections.get(messageOf(reason));
+      const rejected = canReportRejection && handoffSaveRejections.get(rejection);
       if (rejected) {
         setHandoffSave(null);
         reportError?.(rejected);
         return;
       }
       setHandoffSave({ attempt, phase: 'unconfirmed', message: phase === 'checking'
-        ? '暂时无法核对原交办。可再次核对或重试原保存。'
-        : '尚未确认交办是否保存。草稿已保留。' });
+        ? `暂时无法核对原${label}。可再次核对或重试原保存。`
+        : `尚未确认${label}是否保存。草稿已保留。` });
     }
   };
-  const recoverHandoffSave = (phase) => {
+  const recoverHandoffSave = (phase, reportError) => {
     if (activeHandoffSave?.phase !== 'unconfirmed') return;
     const { attempt } = activeHandoffSave;
-    void run(() => attempt.kind === 'target' ? readOrSaveUnassignedTarget(attempt, phase) : readOrSaveHandoff(attempt, phase));
+    void run(() => attempt.kind === 'target' ? readOrSaveUnassignedTarget(attempt, phase) : readOrSaveHandoff(attempt, phase, reportError));
   };
 
   const createHandoff = (cardId, reportError) => run(async () => {
@@ -2263,46 +2271,38 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setHandoffFocusRequest({ handoffId: handoff.id, openMemory, openTaskSection });
   };
 
-  const createDirectQuery = (cardId) => run(async () => {
-    const card = workspace.cards.find((item) => item.id === cardId);
-    const agent = workspace.agents.find((item) => item.id === card?.responsibleAgentId && item.status === 'enabled'
-      && (item.projectName == null || item.projectName === (card?.projectName || null)));
-    if (hasOtherDraft || (selectedCard?.id === cardId && cardDirty)) throw new Error('请先保存或放弃卡片及其他草稿，再保存问题');
-    if (!card || !agent || !goal.trim() || temporaryAssignmentDraft.cardId === cardId && temporaryAssignmentDraft.agentId) {
-      throw new Error('请选择有可用负责人的业务卡片并填写问题；提问使用卡片默认负责人');
-    }
-    const signature = JSON.stringify([goal.trim(), cardId, agent.id, { purpose: 'query' }]);
-    if (!requestId.current || requestId.current.signature !== signature) {
-      requestId.current = { id: globalThis.crypto.randomUUID(), signature };
-    }
-    let handoff;
-    try {
-      handoff = await submitHandoff(adapter, { goal, cardId, agentId: agent.id, query: true, requireCardAssignee: true }, requestId.current.id);
-    } catch (reason) {
-      if (messageOf(reason) !== 'handoff-card-owner-changed') throw reason;
-      throw new Error(await refreshHandoffAssignee(adapter));
-    }
-    setSelectedId(card.id); selectedIdRef.current = card.id; setDraft(card); setEditingCard(false);
-    setComposerCardId(card.id); showQuestionDetails(handoff);
+  const completeQuestionSave = (handoff, card) => {
+    const cardId = card?.id ?? null;
+    setSelectedId(cardId); selectedIdRef.current = cardId; setDraft(card ?? emptyCard()); setEditingCard(false);
+    setComposerCardId(cardId ?? ''); showQuestionDetails(handoff);
     setWorkspace((old) => ({ ...old, handoffs: [handoff, ...old.handoffs.filter((item) => item.id !== handoff.id)] }));
+    setHandoffSave(null);
     setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null;
-  }, '问题已保存。请在任务详情查看问答授权。');
+    setMessage('问题已保存。请在任务详情查看问答授权。');
+  };
 
-  const createDirectQuestion = () => run(async () => {
-    const agent = workspace.agents.find((item) => item.id === directQuestionAgentId && item.status === 'enabled' && item.projectName == null);
-    if (activeTab !== 'todo' || composerCardId || !goal.trim() || !agent || hasOtherDraft || temporaryAssignmentDirty) {
+  const saveQuestion = (cardId, reportError) => run(async () => {
+    if (activeHandoffSave) return;
+    const card = cardId ? workspace.cards.find(item => item.id === cardId) : null;
+    const agentId = cardId ? card?.responsibleAgentId : directQuestionAgentId;
+    const agent = workspace.agents.find(item => item.id === agentId && item.status === 'enabled'
+      && (item.projectName == null || item.projectName === (card?.projectName || null)));
+    if (cardId) {
+      if (hasOtherDraft || (selectedCard?.id === cardId && cardDirty)) throw new Error('请先保存或放弃卡片及其他草稿，再保存问题');
+      if (!card || !agent || !goal.trim() || temporaryAssignmentDraft.cardId === cardId && temporaryAssignmentDraft.agentId) {
+        throw new Error('请选择有可用负责人的业务卡片并填写问题；提问使用卡片默认负责人');
+      }
+    } else if (activeTab !== 'todo' || composerCardId || !goal.trim() || !agent || hasOtherDraft || temporaryAssignmentDirty) {
       throw new Error('请填写问题、选择已启用的全局 Agent，并先保存或放弃其他草稿');
     }
-    const queryScope = { version: 1, kind: 'question-only' };
-    const signature = JSON.stringify([goal.trim(), null, agent.id, { purpose: 'query', queryScope }]);
+    const queryScope = cardId ? null : { version: 1, kind: 'question-only' };
+    const signature = JSON.stringify([goal.trim(), cardId, agent.id, { purpose: 'query', ...(queryScope ? { queryScope } : {}) }]);
     if (!requestId.current || requestId.current.signature !== signature) {
       requestId.current = { id: globalThis.crypto.randomUUID(), signature };
     }
-    const handoff = await submitHandoff(adapter, { goal, cardId: null, agentId: agent.id, query: true, queryScope }, requestId.current.id);
-    setSelectedId(null); selectedIdRef.current = null; setDraft(emptyCard()); setEditingCard(false); showQuestionDetails(handoff);
-    setWorkspace((old) => ({ ...old, handoffs: [handoff, ...old.handoffs.filter((item) => item.id !== handoff.id)] }));
-    setGoal(''); requestId.current = null;
-  }, '问题已保存。请在任务详情查看问答授权。');
+    const input = { goal, cardId, agentId: agent.id, query: true, ...(queryScope ? { queryScope } : { requireCardAssignee: true }) };
+    await readOrSaveHandoff({ adapter, input, requestId: requestId.current.id, card }, 'saving', reportError);
+  }, undefined, reportError);
 
   const readOrSaveUnassignedTarget = async (attempt, phase) => {
     const { adapter: source, input } = attempt;
@@ -4243,9 +4243,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               summary: completedResultForHandoff(composerQuestion)?.summary ?? null } : null}
             onTemporaryChange={(value) => changeTemporaryAssignment(composerCardId, value)} onSubmit={(reportError) => createHandoff(composerCardId, reportError)}
             saveRecovery={activeHandoffSave} onCheckSave={activeHandoffSave?.attempt.kind === 'target' || typeof adapter.getHandoffCreateReceipt === 'function' ? () => recoverHandoffSave('checking') : undefined}
-            onRetrySave={() => recoverHandoffSave('retrying')}
-            onDirectQuery={canSaveQuestion ? () => createDirectQuery(composerCardId) : undefined}
-            onDirectQuestion={canSaveQuestion && !composerCardId ? createDirectQuestion : undefined}
+            onRetrySave={(reportError) => recoverHandoffSave('retrying', reportError)}
+            onDirectQuery={canSaveQuestion ? (reportError) => saveQuestion(composerCardId, reportError) : undefined}
+            onDirectQuestion={canSaveQuestion && !composerCardId ? (reportError) => saveQuestion(null, reportError) : undefined}
             onSaveUnassigned={saveUnassignedTarget} onCreateCard={addCard} onOpenCard={(card) => openCardSettings(card, { assignmentOnly: true })} onCancelDraft={cancelHandoffDraft} />
         </div>
         </>}

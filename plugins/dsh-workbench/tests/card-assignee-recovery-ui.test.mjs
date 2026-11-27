@@ -21,6 +21,7 @@ const fixture = `
     card('disabled', '成员停用卡', 'inactive'), card('mismatch', '成员跨项目卡', 'other'),
     card('healthy', '负责人可用卡', 'ready'), card('new-owner', '无候选成员卡', null, '独立项目')];
   const agents = [agent('ready', '本项目成员', project), agent('other', '其他项目成员', '其他项目')];
+  if (window.questionRecoveryFixture) agents.push(agent('global-question', '合成问答成员', null));
   const inactive = agent('inactive', '原项目成员', project, 'disabled');
   const base = adapter.getWorkspace();
   const writes = window.writes = { cards: [], agents: [], handoffs: [], starts: 0 };
@@ -72,7 +73,34 @@ const fixture = `
     return structuredClone(saved);
   };
   adapter.executeHandoff = async () => { writes.starts++; throw Error('不应执行合成交办'); };
-  createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
+  if (window.questionRecoveryFixture) {
+    adapter.getNativeTextAuthorization = async () => null;
+    adapter.getNativeTextAuthorizationPreview = async () => { throw Error('不应预览问答授权'); };
+    adapter.issueNativeTextAuthorization = async () => { throw Error('不应签发问答授权'); };
+    let saved;
+    adapter.createHandoff = input => {
+      writes.handoffs.push(input);
+      return new Promise(resolve => {
+        window.receiveQuestionSave = () => {
+          if (!saved) {
+            saved = { ...input, id: 'saved-question', createdAt: '2026-11-25T01:00:00Z', status: 'pending_execution_adapter',
+              snapshot: { purpose: 'query', card: cards.find(card => card.id === input.cardId) ?? null,
+                agent: agents.find(agent => agent.id === input.agentId), ...(input.queryScope ? { queryScope: input.queryScope } : {}),
+                queryThread: { threadId: 'question-thread', turnNumber: 1 }, queryHistory: [] }, execution: { status: 'pending' } };
+            handoffs.push(saved);
+          }
+          resolve(structuredClone(saved));
+        };
+      });
+    };
+    adapter.getHandoffCreateReceipt = async ({ requestId }) => {
+      if (saved?.requestId !== requestId) return null;
+      const receipt = structuredClone(saved);
+      if (window.wrongQuestionScope) delete receipt.snapshot.queryScope;
+      return receipt;
+    };
+  }
+  createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview={!window.questionRecoveryFixture} />);
 `;
 
 let bundle;
@@ -83,7 +111,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withWorkbench(test, { firstUse = false, targetRecovery = false } = {}) {
+async function withWorkbench(test, { firstUse = false, targetRecovery = false, questionRecovery = false } = {}) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   try {
@@ -96,10 +124,11 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false } 
       : route.abort());
     await page.goto('https://workbench.test/');
     await page.addStyleTag({ content: styles });
-    await page.evaluate(({ firstUse, targetRecovery }) => {
+    await page.evaluate(({ firstUse, targetRecovery, questionRecovery }) => {
       window.firstUseFixture = firstUse;
       window.targetRecoveryFixture = targetRecovery;
-    }, { firstUse, targetRecovery });
+      window.questionRecoveryFixture = questionRecovery;
+    }, { firstUse, targetRecovery, questionRecovery });
     await page.addScriptTag({ content: bundle });
     await test(page);
     expect(errors).toEqual([]);
@@ -107,6 +136,46 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false } 
 }
 
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
+
+it.each(['standalone', 'card'])('recovers a timed-out %s question without starting it', kind => withWorkbench(async page => {
+  const standalone = kind === 'standalone';
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  const original = '核对这三笔合成订单归类是否正确？';
+  const question = composer.getByLabel('交办目标');
+  await question.fill(original);
+  if (!standalone) await composer.getByLabel('关联业务卡片').selectOption('healthy');
+  await composer.getByText('向 Agent 提问', { exact: true }).press('Enter');
+  if (standalone) await composer.getByLabel('回答问题的 Agent').selectOption('global-question');
+  await page.clock.install();
+  await composer.getByRole('button', { name: '保存问题', exact: true }).press('Enter');
+  await expect.poll(() => page.evaluate(() => writes.handoffs.length)).toBe(1);
+  await page.clock.runFor(15_001);
+  await composer.getByRole('alert').filter({ hasText: '尚未确认问题是否保存' }).waitFor();
+  const check = composer.getByRole('button', { name: '核对保存结果' });
+  await checkFocus(check);
+  expect(await question.inputValue()).toBe(original);
+  expect(await question.getAttribute('readonly')).not.toBeNull();
+  if (standalone) {
+    await page.evaluate(() => { window.wrongQuestionScope = true; window.receiveQuestionSave(); });
+    await check.press('Enter');
+    await composer.getByRole('alert').filter({ hasText: '暂时无法核对原问题' }).waitFor();
+    expect(await page.evaluate(() => writes.handoffs.length)).toBe(1);
+    await page.evaluate(() => { window.wrongQuestionScope = false; });
+    await check.press('Enter');
+  } else {
+    await check.press('Enter');
+    await composer.getByRole('alert').filter({ hasText: '目前未查到原问题' }).waitFor();
+    await composer.getByRole('button', { name: '重试原保存' }).press('Enter');
+    await expect.poll(() => page.evaluate(() => writes.handoffs.length)).toBe(2);
+    expect(await page.evaluate(() => writes.handoffs[1])).toEqual(await page.evaluate(() => writes.handoffs[0]));
+    await page.evaluate(() => window.receiveQuestionSave());
+  }
+  await page.getByRole('heading', { name: original, exact: true }).waitFor();
+  await page.getByRole('region', { name: '当前任务进展', exact: true }).getByText('待启动', { exact: true }).waitFor();
+  expect(await page.evaluate(() => [writes.handoffs[0].cardId, writes.handoffs[0].query, writes.starts])).toEqual([standalone ? null : 'healthy', true, 0]);
+}, { questionRecovery: true }), 15000);
 
 it.each([false, true])('recovers the first unassigned target with retry needed %s', retryNeeded => withWorkbench(async page => {
   await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');

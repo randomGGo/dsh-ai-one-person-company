@@ -61,6 +61,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
   const fieldsLocked = busy || Boolean(saveRecovery);
   const recoveryReady = saveRecovery?.phase === 'unconfirmed';
   const recoveringTarget = saveRecovery?.attempt?.kind === 'target';
+  const recoveringQuestion = saveRecovery?.attempt?.input?.query === true;
   useLayoutEffect(() => {
     if (!focusCardChoice.current || fixedCard || fieldsLocked) return;
     focusCardChoice.current = false;
@@ -181,7 +182,8 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
         : null}
     <div className="handoff-composer-actions">
       <p className="notice task-save-feedback" role="status" aria-atomic="true">
-        {saveRecovery && !recoveryReady && (saveRecovery.phase === 'checking' ? '正在核对保存结果…' : recoveringTarget ? '正在保存目标…' : '正在保存交办…')}
+        {saveRecovery && !recoveryReady && (saveRecovery.phase === 'checking' ? '正在核对保存结果…'
+          : recoveringTarget ? '正在保存目标…' : recoveringQuestion ? '正在保存问题…' : '正在保存交办…')}
       </p>
       <p className="notice notice-error task-save-feedback" role="alert" id={saveErrorId}>
         {recoveryReady ? saveRecovery.message : saveError && !saveRecovery ? `交办草稿已保留。${saveError}` : null}
@@ -198,7 +200,7 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
         {recoveryReady && onCheckSave && <button className="button button-primary" type="button" data-handoff-save-recovery
           ref={recoveryButton} disabled={busy || confirmDiscard} onClick={event => { recoveryFocusOrigin.current = event.currentTarget; onCheckSave(); }}>核对保存结果</button>}
         {recoveryReady && <button className={onCheckSave ? 'button' : 'button button-primary'} type="button" data-handoff-save-recovery
-          ref={onCheckSave ? undefined : recoveryButton} disabled={busy || confirmDiscard} onClick={event => { recoveryFocusOrigin.current = event.currentTarget; onRetrySave(); }}>重试原保存</button>}
+          ref={onCheckSave ? undefined : recoveryButton} disabled={busy || confirmDiscard} onClick={event => { recoveryFocusOrigin.current = event.currentTarget; onRetrySave(setSaveError); }}>重试原保存</button>}
         {hasDraft && <button className="button" type="button" disabled={busy} aria-expanded={confirmDiscard} aria-controls={confirmDiscard ? discardPromptId : undefined} onClick={() => setConfirmDiscard(true)}>取消交办草稿</button>}
       </div>
       {!saveRecovery && <span id={saveHintId}>{saveHint}</span>}
@@ -228,7 +230,11 @@ export function HandoffComposer({ cards, starterCardIds, agents, selectedCardId,
         <p>保存后可在任务详情查看问答范围。只有你明确授权并启动后，Agent 才会回答。</p>
         <div className="button-row"><button className="button" type="button"
           disabled={fieldsLocked || !canSubmit || (card ? !ready || Boolean(temporaryAgentId) : !goal.trim() || !directQuestionAgent)}
-          onClick={card ? onDirectQuery : onDirectQuestion}>
+          aria-describedby={saveError ? saveErrorId : undefined} onClick={event => {
+            setSaveError('');
+            recoveryFocusOrigin.current = event.currentTarget;
+            (card ? onDirectQuery : onDirectQuestion)?.(setSaveError);
+          }}>
           保存问题
         </button></div>
       </div>
