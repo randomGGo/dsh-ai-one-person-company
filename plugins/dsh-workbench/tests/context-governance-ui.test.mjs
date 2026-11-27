@@ -86,15 +86,26 @@ it('shows saved progress first and connects recovery to the current task progres
           await page.addStyleTag({path:fileURLToPath(new URL('../src/client/' + css, import.meta.url))});
         }
         await page.getByRole('button',{name:/^待办/}).press('Enter');
+        const tools = page.locator('.todo-tools');
+        const toolsSummary = tools.getByText('辅助工具',{exact:true});
+        const modelCheck = tools.getByText('模型服务检查',{exact:true});
+        expect(await modelCheck.isVisible()).toBe(false);
+        await toolsSummary.press('Enter');
+        await modelCheck.waitFor();
+        await toolsSummary.press('Enter');
+        expect(await modelCheck.isVisible()).toBe(false);
         await page.getByRole('button',{name:/^全部任务/}).press('Enter');
         await page.getByRole('button',{name:'查看任务：合成接续任务'}).press('Enter');
+        const record = page.locator('.current-task-record');
+        await record.locator(':scope > summary').waitFor();
+        expect(await record.evaluate(node => node.open)).toBe(false);
         const panel = page.locator('.context-governance-panel');
         const open = panel.getByText('进展与会话接续',{exact:true});
         const reload = panel.getByRole('button',{name:'重新读取进展'});
         const save = panel.getByRole('button',{name:'保存进展'});
         const verify = panel.getByRole('button',{name:/核对接续资料/,exact:false});
         const next = panel.getByRole('textbox',{name:'下一步',exact:true});
-        if (!await open.isVisible()) await page.getByText('任务记录与设置',{exact:true}).press('Enter');
+        await record.locator(':scope > summary').press('Enter');
         await open.waitFor();
         expect(await page.evaluate(() => window.fixture.calls.filter(([name]) => name === 'load'))).toEqual([]);
         await open.press('Enter');

@@ -137,7 +137,7 @@ export const overviewDesktopLayout = `
   padding: 3px 4px;
   background: var(--wb-command-raised, #20262d);
 }
-.workbench .overview-command-support:is(:focus-within, :has(> details[open])) > .overview-support-toolbar {
+.workbench .overview-command-support:is([data-navigation-active], :has(:focus-visible, > .overview-support-toolbar :focus, > details[open])) > .overview-support-toolbar {
   display: flex;
 }
 .workbench .overview-command-support:has(> details[open]) > .overview-support-toolbar {

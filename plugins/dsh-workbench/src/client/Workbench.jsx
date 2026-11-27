@@ -1224,18 +1224,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [visibleHistory, selectedId]);
 
   useEffect(() => {
-    if (!selectedHandoffId) return;
+    if (!selectedHandoffId || activeTab === 'todo') return;
     const handoff = workspace.handoffs.find((item) => item.id === selectedHandoffId);
     if (!selectedCard && handoff?.cardId !== null) return;
     const details = handoffRefs.current.get(selectedHandoffId);
     if (!details) return;
     details.open = true;
-    if (activeTab !== 'todo') details.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+    details.scrollIntoView({ block: 'nearest', behavior: 'auto' });
   }, [selectedHandoffId, selectedId, activeTab, selectedCard, workspace.handoffs]);
 
   useEffect(() => {
     if (!handoffFocusRequest || needsFullWorkspace) return;
-    const { handoffId, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace, linkedOrigin } = handoffFocusRequest;
+    const { handoffId, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace, openRecord, linkedOrigin } = handoffFocusRequest;
+    const openTaskRecord = activeTab !== 'todo' || openDeliverables || openDouyinEvidence
+      || openTaskSection || openMemory || openWorkspace || openRecord || linkedOrigin;
     const archived = archivedHandoff?.id === handoffId;
     const task = archived ? archivedHandoffRef.current : handoffRefs.current.get(handoffId);
     if (task) {
@@ -1243,7 +1245,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (activeTab === 'todo' && !hasUnsavedDraft) {
           for (const [otherId, row] of handoffRefs.current) if (otherId !== handoffId && row.open) row.open = false;
         }
-        task.open = true;
+        if (openTaskRecord) task.open = true;
       }
       const requestedSection = openTaskSection && document.getElementById(`task-diagnostic-${openTaskSection}-${handoffId}`);
       const section = openDouyinEvidence ? task.querySelector('details.douyin-handoff-evidence')
@@ -2681,7 +2683,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const revision = deliveryAcceptance ? (prior?.revision ?? 0) + 1 : prior.revision;
       return { ...old, [handoff.id]: { revision, target: deliveryAcceptance } };
     });
-    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace, linkedOrigin: returningFromLink?.origin });
+    setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace,
+      openRecord: Boolean(deliveryAcceptance || sourceTask || cardHistoryView), linkedOrigin: returningFromLink?.origin });
     if (activeTab === 'desk' || activeTab === 'overview' || cardHistoryView || openMemory || overviewTaskSource === 'agent-archive') setActiveTab('todo');
     return true;
   };
@@ -4469,6 +4472,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             <button ref={overviewSupportJump} className="button overview-support-jump" type="button" aria-controls={overviewSupportId}
               onClick={() => {
                 const support = overviewSupportRef.current;
+                if (support) support.dataset.navigationActive = '';
                 focusOverviewControl(support?.querySelector(':scope > details[open] > summary') ?? support?.querySelector(':scope > details > summary'));
               }}>前往 CEO 工作区</button>
           </div>
@@ -4543,7 +4547,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           returnedTask={overviewTaskReturn?.view === 'projects' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}
         /></div>}
         <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}
-          onFocusCapture={keepCeoKeyboardFocusVisible}>
+          onFocusCapture={keepCeoKeyboardFocusVisible} onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) delete event.currentTarget.dataset.navigationActive;
+          }}>
         <div className="overview-support-toolbar" role="group" aria-label="CEO 工作区导航">
           <button className="button overview-support-back" type="button" onClick={() => focusOverviewControl(overviewSupportJump.current)}>返回业务总览</button>
           <div className="overview-support-panel-links">
@@ -4755,8 +4761,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {workspace.referenceSuggestionsCapability === true && <ReferenceSuggestionsPanel adapter={adapter} cards={workspace.cards}
           archiveBindingId={workspace.archiveBindingId} busy={todoBusy} onOpenArchive={openArchiveSource} formatDate={formatDate} />}
         {!preview && <details className="todo-handoff-fold">
-          <summary>手动公开检索（仅合成主题）</summary>
-          <p className="note">只检索你在此输入的合成主题。授权与检索是分开的两步；签发授权不会自动发送请求。</p>
+          <summary>公开资料搜索</summary>
+          <p className="note">当前仅支持搜索样例主题。保存授权后，点击搜索才会发送请求。</p>
           <TopicExplorationPanel connectorOnly candidates={workspace.topicCandidates ?? []} cards={workspace.cards} handoffs={todoHandoffs}
             draft={publicTopicSearchDraft} onDraftChange={setPublicTopicSearchDraft} busy={todoBusy} onExplore={exploreTopic}
             onAdoptCandidate={adoptTopicCandidate} onViewHandoff={viewOverviewHandoff} authorizationAdapter={adapter}

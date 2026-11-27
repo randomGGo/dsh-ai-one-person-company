@@ -2097,6 +2097,7 @@ it('recovers review and dispatch requests and reopens the rework linked to its r
       const row = current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
         .getByRole('button', { name: /^查看任务：/ });
       await row.click();
+      await current.locator('.current-task-record > summary').press('Enter');
       const panel = current.getByRole('region', { name: '目标工作流' });
       const reviewer = panel.getByLabel('独立复核人');
       await reviewer.selectOption('fixture-reviewer');
@@ -2154,6 +2155,7 @@ it('recovers review and dispatch requests and reopens the rework linked to its r
       const row = current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
         .getByRole('button', { name: /^查看任务：/ });
       await row.click();
+      await current.locator('.current-task-record > summary').press('Enter');
       const panel = current.getByRole('region', { name: '目标工作流' });
       const dispatch = panel.getByRole('button', { name: '派发子任务' });
       if (scenario === 'dispatch-not-saved') {
@@ -2217,6 +2219,7 @@ it('recovers review and dispatch requests and reopens the rework linked to its r
       await current.getByRole('button', { name: /^全部任务/ }).press('Enter');
       await current.getByRole('region', { name: '任务筛选结果' }).locator('article').filter({ hasText: '合成交付任务' })
         .getByRole('button', { name: '查看任务：合成交付任务', exact: true }).press('Enter', { timeout: 4500 });
+      await current.locator('.current-task-record > summary').press('Enter');
       const panel = current.getByRole('region', { name: '目标工作流' });
       if (isReview) await panel.getByLabel('独立复核人').selectOption('fixture-reviewer');
       const submit = panel.getByRole('button', { name: isReview ? '创建独立复核任务' : '派发子任务', exact: true });

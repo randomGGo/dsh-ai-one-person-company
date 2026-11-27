@@ -2553,7 +2553,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
           {todoActionMatchesTask(action, target) ? <button className="button" disabled={busy} type="button" aria-label={`${action.label}：${taskGoalPreview(target.goal)}`} onClick={(event) => onViewHandoff(target, { preserveSameCardDraft: true, openTaskSection: action.section, sourceTaskAction: action, trigger: event.currentTarget })}>{action.label}</button>
             : <small>关联任务或来源记录待核对，当前无法打开处理入口。</small>}
           {handoff && target?.id !== handoff.id && <button className="button" disabled={busy} type="button" aria-label={`查看根任务：${taskGoalPreview(handoff.goal)}`}
-            onClick={(event) => onViewHandoff(handoff, { preserveSameCardDraft: true, trigger: event.currentTarget })}>查看根任务</button>}
+            onClick={(event) => onViewHandoff(handoff, { preserveSameCardDraft: true, openTaskSection: 'workflow', trigger: event.currentTarget })}>查看根任务</button>}
         </article>;
       })}</section>}
       </>}
@@ -2617,12 +2617,17 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       {!query.trim() && hasReadableTasks && filter !== 'all' && <button className="text-link" type="button" onClick={showAllTasks}>查看全部任务</button>}
     </div>}
     </section>
-    <section className="todo-tools" aria-label="交办与工具">
-      <h3>辅助工具</h3>
+    <details className="todo-tools" onToggle={(event) => {
+      if (event.target === event.currentTarget && modelTrialSummary.current?.parentElement.open) {
+        modelTrialDisclosure?.onToggle(event.currentTarget.open);
+      }
+    }}>
+      <summary>辅助工具</summary>
+      <div className="todo-tools-list">
     {children}
     {modelTrialProps && longTermContractProps && <details className="todo-handoff-fold todo-model-trial-fold"
-      onToggle={(event) => modelTrialDisclosure?.onToggle(event.currentTarget.open)}>
-      <summary ref={modelTrialSummary}>模型服务安全测试</summary>
+      onToggle={(event) => modelTrialDisclosure?.onToggle(event.currentTarget.open && event.currentTarget.closest('.todo-tools').open)}>
+      <summary ref={modelTrialSummary}>模型服务检查</summary>
       <p className="note">{modelTrialProps.preview ? "预览只暂存测试条件，刷新后清除；不会连接模型服务或发送请求。" : "保存时会检查模型设置，可能查询已配置服务的可用能力；不会发送提示词或生成内容。"}计费依据尚未核实，金额为 0 也不代表免费。预计金额仅供参考，不能限制实际费用，也不代表已获批准。</p>
       {modelTrialDisclosure?.loading && <p role="status">正在读取测试请求记录…</p>}
       {modelTrialDisclosure?.error && <div className="button-row">
@@ -2637,7 +2642,6 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         <LongTermServiceContractPanel {...longTermContractProps} />
       </>}
     </details>}
-    </section>
     {onRunArchiveSummary && previewArchiveSummaryCapability && <details className="todo-handoff-fold todo-readonly-sample">
       <summary>协作档案只读样例 · 预览专用</summary>
       <p className="note">用固定合成文件 {previewArchiveSummaryCapability.sampleName} 生成摘要。</p>
@@ -2647,6 +2651,8 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         {previewArchiveSummary?.handoffId && <button className="button" type="button" disabled={busy} onClick={() => { const item = handoffs.find((handoff) => handoff.id === previewArchiveSummary.handoffId); if (item) onViewHandoff(item); }}>查看任务</button>}
       </div>
     </details>}
+      </div>
+    </details>
   </section>;
 }
 

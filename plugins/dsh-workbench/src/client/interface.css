@@ -141,8 +141,9 @@
 .workbench .workflow-decision-result > summary { cursor: pointer; }
 .workbench .workflow-decision-result > p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workbench .wb-ui-surface .workspace-task-row > .button { flex: 0 0 auto; min-width: 88px; }
-.workbench .todo-page.wb-ui-surface .todo-tools { display: grid; gap: 12px; margin-top: 28px; padding-top: 20px; border-top: 1px solid #2a4051; }
-.workbench .todo-page.wb-ui-surface .todo-tools > h3 { margin: 0; color: #b2cbd9; font-size: 14px; }
+.workbench .todo-page.wb-ui-surface .todo-tools { margin-top: 28px; padding-top: 20px; border-top: 1px solid #2a4051; }
+.workbench .todo-page.wb-ui-surface .todo-tools > summary { width: fit-content; color: #b2cbd9; font-size: 14px; line-height: 32px; cursor: pointer; }
+.workbench .todo-page.wb-ui-surface .todo-tools-list { display: grid; gap: 12px; margin-top: 10px; }
 .workbench .todo-page.wb-ui-surface .todo-tools .todo-handoff-fold { margin: 0; border-color: var(--ui-border); border-radius: 10px; background: #122530; }
 .workbench .todo-page.wb-ui-surface .todo-tools .todo-handoff-fold > summary { min-height: 44px; padding: 12px 16px; color: #c9dee9; font-size: 13px; line-height: 20px; }
 .workbench .workbench-head.wb-ui-surface { min-height: 52px; gap: 16px; margin-bottom: 8px; }
@@ -701,7 +702,7 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-.workbench.command-workbench .todo-page.wb-ui-surface .todo-tools > h3 { color: var(--wb-command-muted); }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-tools > summary { color: var(--wb-command-muted); }
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-tools .todo-handoff-fold { background: transparent; }
 .workbench .handoff-new-card-link { align-self: start; width: max-content; }
 .workbench.command-workbench .todo-page.wb-ui-surface > .workspace-page-heading {

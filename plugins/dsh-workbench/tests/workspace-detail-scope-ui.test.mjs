@@ -1099,7 +1099,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await detail.getByRole('button', { name: '返回卡片运行历史', exact: true }).press('Enter');
     await cardHistoryRow.and(page.locator(':focus')).waitFor();
     expect(await cardHistorySearch.inputValue()).toBe('任务编号：a-one');
-    expect(await cardHistory.getByText('符合条件 1 条', { exact: true }).isVisible()).toBe(true);
+    expect(await cardHistory.getByText('按编号查找 · 本卡全部状态和日期 · 匹配 1 条', { exact: true }).isVisible()).toBe(true);
     if (!bodyScope) {
       await openRelatedCard(true);
       await detail.getByRole('button', { name: '返回卡片列表', exact: true }).press('Enter');

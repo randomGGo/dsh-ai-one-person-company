@@ -1128,7 +1128,7 @@ describe('offline synthetic model trial preparation', () => {
       longTermContractProps: { draft, preparations: [{ id: 'preparation.synthetic', providerId: input.providerId, modelId: input.modelId, currency: 'USD', amountCeiling: '0.25', promptId: MODEL_TRIAL_PROMPT_ID, requestCount: 1, status: 'preflight_blocked', requestSent: false }], attempts: [], confirmations: [], onConfirmPreparation: vi.fn(), onRevokeConfirmation: vi.fn() },
     }));
     expect(markup).toContain('<details class="todo-handoff-fold todo-model-trial-fold">');
-    expect(markup).toContain('<summary>模型服务安全测试</summary>');
+    expect(markup).toContain('<summary>模型服务检查</summary>');
     expect(markup).toContain('确认测试请求条件');
     expect(markup).toContain('预览只暂存测试条件，刷新后清除；不会连接模型服务或发送请求。');
     expect(markup).not.toContain('记录条件 / 准备模型控件');

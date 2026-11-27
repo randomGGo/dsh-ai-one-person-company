@@ -368,6 +368,11 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await backToOverview.press('Enter');
     await jump.and(page.locator(':focus')).waitFor();
     await toolbar.waitFor({ state: 'hidden' });
+    await jump.click();
+    await intake.and(page.locator(':focus')).waitFor();
+    await backToOverview.click();
+    await jump.and(page.locator(':focus')).waitFor();
+    await toolbar.waitFor({ state: 'hidden' });
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     const goalDraftInput = support.getByRole('textbox', { name: '交办目标', exact: true });

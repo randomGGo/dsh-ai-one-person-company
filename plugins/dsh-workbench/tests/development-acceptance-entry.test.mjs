@@ -71,6 +71,7 @@ it('loads the development checks only from the requested standalone preview', as
           expect(await offline.count()).toBe(0);
         }
         await nav.getByRole('button', { name: /待办/ }).click();
+        await page.locator('details.todo-tools > summary').press('Enter');
         await page.locator('.todo-model-trial-fold').waitFor();
         expect(await offline.count()).toBe(0);
         expect(calls).toContain('/__preview-api/getWorkspace');

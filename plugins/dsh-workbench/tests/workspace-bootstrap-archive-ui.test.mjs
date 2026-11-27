@@ -817,6 +817,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await page.evaluate(() => window.modelTrialReads.length)).toBe(0);
     const trial = page.locator('details.todo-model-trial-fold');
     const trialSummary = trial.locator(':scope > summary');
+    const toolsSummary = page.locator('details.todo-tools > summary');
+    expect(await trialSummary.isVisible()).toBe(false);
+    await toolsSummary.click();
+    expect(await page.evaluate(() => window.modelTrialReads.length)).toBe(0);
     await trialSummary.click();
     await trial.getByRole('status').filter({ hasText: '正在读取测试请求记录' }).waitFor();
     await page.waitForFunction(() => window.modelTrialReads.length === 1);
@@ -834,6 +838,14 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       window.modelTrialReads[0].resolve({ ...state, modelTrialRunAvailable: true });
       window.modelTrialReads[2].resolve(state);
     });
+    await trial.getByText(/当前环境暂不支持安全测试请求/).waitFor();
+    await toolsSummary.click();
+    expect(await trialSummary.isVisible()).toBe(false);
+    await toolsSummary.click();
+    await page.waitForFunction(() => window.modelTrialReads.length === 4);
+    await page.evaluate(() => window.modelTrialReads[3].resolve({
+      modelTrialPreparations: [], modelTrialAttempts: [], modelTrialRunAvailable: false,
+    }));
     await trial.getByText(/当前环境暂不支持安全测试请求/).waitFor();
     await trialSummary.click();
     await nav.getByRole('button', { name: /总览/ }).click();
