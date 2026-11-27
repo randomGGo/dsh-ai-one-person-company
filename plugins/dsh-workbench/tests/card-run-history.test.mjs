@@ -185,7 +185,7 @@ it('returns from a task to its original run history, keeping the filters and the
     await history.getByLabel('执行状态').selectOption({ label: '已完成' });
     await history.getByLabel('创建日期').fill('2028-01-21');
     await search.fill('合成历史目标');
-    await history.getByText('符合条件 7 条', { exact: true }).waitFor();
+    await history.getByText('符合条件 7 条 · 已显示 3 条', { exact: true }).waitFor();
     await history.getByRole('button', { name: '显示更多运行记录' }).press('Enter');
     const row = history.getByRole('button', { name: /^合成历史目标 3/ });
     const detail = page.getByRole('complementary', { name: '业务卡片详情' });
@@ -195,7 +195,7 @@ it('returns from a task to its original run history, keeping the filters and the
       await row.press('Enter');
       await detail.getByRole('heading', { name: '合成历史目标 3', exact: true }).waitFor();
       await detail.getByRole('button', { name: '返回卡片运行历史', exact: true }).press('Enter');
-      await history.getByText('符合条件 7 条', { exact: true }).waitFor();
+      await history.getByText('符合条件 7 条 · 已显示 6 条', { exact: true }).waitFor();
       expect(await openFilters()).toBe(expanded);
       expect(await filters.textContent()).toContain('已完成 · 2028-01-21');
       expect(await search.inputValue()).toBe('合成历史目标');

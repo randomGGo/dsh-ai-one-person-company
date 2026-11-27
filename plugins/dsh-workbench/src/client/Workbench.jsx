@@ -582,8 +582,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setModelTrialOpen(open);
   };
   const [cardHistoryOrigin, setCardHistoryOrigin] = useState(null);
+  const [overviewTaskOrigin, setOverviewTaskOrigin] = useState(null);
   const readingAgentCardHistory = activeTab === 'todo' && cardHistoryOrigin?.tab === 'agentSettings';
-  const includeOrganizationCatalog = adapter.scopedOrganizationCatalog !== true || activeTab === 'agentSettings' || readingAgentCardHistory;
+  const readingAgentArchiveHistory = activeTab === 'todo' && overviewTaskOrigin?.section === 'agent-archive';
+  const includeOrganizationCatalog = adapter.scopedOrganizationCatalog !== true || activeTab === 'agentSettings'
+    || readingAgentCardHistory || readingAgentArchiveHistory;
   const includeCatalogRef = useRef(includeOrganizationCatalog);
   includeCatalogRef.current = includeOrganizationCatalog;
   const canUseTodoOverview = useOverviewRead && workspace.todoOverviewCapability === true;
@@ -658,8 +661,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const cardOwnerIssueId = useId();
   const archivedFromCardHistory = Boolean(archivedHandoff && cardHistoryOrigin?.cardId === archivedHandoff.cardId);
   const cardHistoryFallbackLabel = cardHistoryOrigin?.tab === 'agentSettings' ? '返回 Agent 名册' : '返回卡片列表';
-  const [overviewTaskOrigin, setOverviewTaskOrigin] = useState(null);
-  const overviewTaskReturnLabel = { patrol: '返回巡查记录', project: '返回项目周期', card: '返回业务卡', 'card-archive': '返回已归档卡片' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
+  const overviewTaskReturnLabel = { patrol: '返回巡查记录', project: '返回项目周期', card: '返回业务卡',
+    'card-archive': '返回已归档卡片', 'agent-archive': '返回已归档成员' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
   useEffect(() => {
     if (activeTab !== 'todo' && overviewTaskOrigin) setOverviewTaskOrigin(null);
   }, [activeTab, overviewTaskOrigin]);
@@ -1505,9 +1508,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const returnToOverviewTaskSource = () => {
     if (!overviewTaskOrigin) return false;
-    setOverviewTaskOrigin(null);
-    setActiveTab('overview');
     const { section, location, fallback, task } = overviewTaskOrigin;
+    setOverviewTaskOrigin(null);
+    setActiveTab(section === 'agent-archive' ? 'agentSettings' : 'overview');
     if (section === 'project' || section === 'card') {
       const project = section === 'project';
       const sameTask = task && matchesOverviewCardTask(location?.element, task.taskId, task.cardId);
@@ -1528,6 +1531,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       });
     } else if (section === 'card-archive') {
       restoreDetailOrigin(location, () => overviewListPane.current?.querySelector('.overview-card-archives > summary')?.focus());
+    } else if (section === 'agent-archive') {
+      restoreDetailOrigin(location, () => {
+        (fallback?.isConnected ? fallback : workbenchNav.current?.querySelector('[aria-current="page"]'))?.focus();
+      });
     } else {
       restoreDetailOrigin(location, () => focusCeoTaskSource(section),
         () => clearStickyCeoToolbar(location.element, overviewSupportRef.current));
@@ -2550,7 +2557,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openTaskSection, workflowStepId, openMemory = false, openWorkspace = false, deliveryAcceptance = null,
-    returnOrigin = captureDetailOrigin(), returningFromLink = null, cardHistoryView } = {},
+    returnOrigin = captureDetailOrigin(), returningFromLink = null, cardHistoryView, overviewTaskSource } = {},
     cards = workspace.cards) => {
     const card = cards.find((item) => item.id === handoff.cardId);
     if (handoff.id !== selectedHandoffId && hasUnsavedDraft && !(preserveSameCardDraft && card?.id === selectedId)) { setError('当前有未保存草稿；保存或放弃后再查看其他交办'); return; }
@@ -2596,7 +2603,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return { ...old, [handoff.id]: { revision, target: deliveryAcceptance } };
     });
     setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace, linkedOrigin: returningFromLink?.origin });
-    if (activeTab === 'overview' || cardHistoryView || openMemory) setActiveTab('todo');
+    if (activeTab === 'overview' || cardHistoryView || openMemory || overviewTaskSource === 'agent-archive') setActiveTab('todo');
     return true;
   };
   const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView, overviewTaskView, overviewTaskSource, overviewTaskFallback }, task) => {
@@ -2605,6 +2612,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return restoreDetailOrigin(origin, () => {
       if (overviewTaskSource === 'report' || overviewTaskSource === 'patrol') {
         focusCeoTaskSource(overviewTaskSource);
+      } else if (overviewTaskSource === 'agent-archive') {
+        (overviewTaskFallback?.isConnected ? overviewTaskFallback : workbenchNav.current?.querySelector('[aria-current="page"]'))?.focus();
       } else if (overviewTaskView) {
         const viewControl = (overviewTaskView === 'projects' ? overviewProjectControl : overviewListControl).current;
         const projectPeriod = overviewTaskFallback?.getClientRects().length ? overviewTaskFallback : null;
@@ -2640,7 +2649,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const opened = viewHandoff(handoff, navigation, cards);
       if (opened && options.cardHistoryView) {
         setCardHistoryOrigin({ tab: activeTab, cardId: summary.cardId, view: { ...options.cardHistoryView, taskId: summary.id } });
-      } else if (opened && (options.overviewTaskSource === 'card' || options.returnOrigin?.element.closest('.todo-page'))) {
+      } else if (opened && (['card', 'agent-archive'].includes(options.overviewTaskSource) || options.returnOrigin?.element.closest('.todo-page'))) {
         setCardHistoryOrigin(null);
       }
       if (opened && options.overviewTaskSource) {
@@ -2656,11 +2665,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const { expectedAgentId, expectedCardId, sourceTaskAction } = options;
     const sourceMismatch = '来源任务的原执行请求或会话已变化。请刷新工作台后再核对。';
     const cardMismatch = '任务所属卡片与当前来源不一致。';
+    const agentMismatch = options.overviewTaskSource === 'agent-archive' ? '任务不属于该归档成员。' : '任务归属与返工回执不一致。';
     const bindingError = (task) => {
       if (options.cardHistoryView && task.cardId !== summary.cardId) return '任务所属卡片与当前历史记录不一致。';
       if (((fromOverviewRow || fromCeoTaskSource) && task.cardId !== summary.cardId)
         || (expectedCardId !== undefined && task.cardId !== expectedCardId)) return cardMismatch;
-      if (expectedAgentId && (task.cardId !== summary.cardId || task.agentId !== expectedAgentId)) return '任务归属与返工回执不一致。';
+      if (expectedAgentId && (task.cardId !== summary.cardId || task.agentId !== expectedAgentId)) return agentMismatch;
       if (sourceTaskAction && !todoActionMatchesTask(sourceTaskAction, task)) return sourceMismatch;
       return null;
     };
@@ -2710,8 +2720,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (!found) {
       const reason = readError ?? '当前任务详情不可用。';
-      const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', cardMismatch, '任务归属与返工回执不一致。', sourceMismatch].includes(reason);
-      const message = !knownReason && (options.cardHistoryView || fromOverviewRow || fromCeoTaskSource) ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
+      const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', cardMismatch, agentMismatch, sourceMismatch].includes(reason);
+      const message = !knownReason && (options.cardHistoryView || fromOverviewRow || fromCeoTaskSource || options.overviewTaskSource === 'agent-archive') ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
         : !knownReason && sourceTaskId ? '暂时无法读取关联任务。可以重试，当前详情会保留。' : reason;
       setTaskOpenFeedback({ ...attempt, status: 'failed', reason: message });
       return false;
@@ -4071,6 +4081,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     : manualRefresh?.status === 'slow' ? '仍在从 DSH 读取，当前页面保留。'
     : manualRefresh ? '正在刷新工作台…' : refreshStatus?.text;
   const taskReadFromCardHistory = Boolean(taskOpenFeedback?.options.cardHistoryView);
+  const taskReadFromArchivedAgent = activeTab === 'agentSettings' && taskOpenFeedback?.options.overviewTaskSource === 'agent-archive';
   const taskReadFromDetail = Boolean(taskOpenFeedback?.sourceTaskId && taskOpenFeedback.sourceTaskId === selectedHandoffId
     && activeTab === 'todo' && showTaskDetail && showCardDetail && !needsFullWorkspace && !editingCard);
   const taskReadNotice = taskOpenFeedback && <section ref={taskOpenNotice} className="notice task-read-notice" aria-label="任务详情读取">
@@ -4147,7 +4158,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </button>}
     </p>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {!taskReadFromCardHistory && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
+    {!taskReadFromCardHistory && !taskReadFromArchivedAgent && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -4310,7 +4321,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onUpdated={() => { void reload().catch((reason) => setError(messageOf(reason))); }} />}
         </section>
       </div>}
-      {!needsAgentCatalog && (activeTab === 'agentSettings' || readingAgentCardHistory) && <AgentSettingsPage hidden={readingAgentCardHistory}
+      {!needsAgentCatalog && (activeTab === 'agentSettings' || readingAgentCardHistory || readingAgentArchiveHistory) && <AgentSettingsPage hidden={activeTab !== 'agentSettings'}
         initialTeamProposal={teamProposalRequest}
         canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
         adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId}
@@ -4332,6 +4343,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onRetireAgent={typeof adapter.retireAgent === 'function' && (preview || workspace.companyRolesCapability === true) ? (...args) => changeAgentLifecycle('retirement', ...args) : undefined}
         onPreviewAgentReactivation={typeof adapter.previewAgentReactivation === 'function' && (preview || workspace.companyRolesCapability === true) ? previewAgentReactivation : undefined}
         onReactivateAgent={typeof adapter.reactivateAgent === 'function' && (preview || workspace.companyRolesCapability === true) ? (...args) => changeAgentLifecycle('reactivation', ...args) : undefined}
+        renderArchivedAgentHistory={agent => <CardRunHistory agentId={agent.id} handoffs={overviewHandoffs}
+          unreadableHandoffs={workspace.unreadableHandoffs} describeExecution={overviewExecutionStatus}
+          readFeedback={taskReadFromArchivedAgent && taskOpenFeedback.options.expectedAgentId === agent.id
+            ? { taskId: taskOpenFeedback.summary.id, content: taskReadNotice } : undefined}
+          busy={busy || hasUnsavedDraft} onOpen={(task, trigger) => viewOverviewHandoff(task, {
+            trigger, expectedAgentId: agent.id, expectedCardId: task.cardId, overviewTaskSource: 'agent-archive',
+            overviewTaskFallback: trigger.closest('.agent-archived-roster')?.querySelector(':scope > summary'),
+          })} />}
         onListAgentProfileVersions={typeof adapter.listAgentProfileVersions === 'function' && (preview || workspace.companyRolesCapability === true) ? listAgentProfileVersions : undefined}
         onGetAgentProfileVersion={typeof adapter.getAgentProfileVersion === 'function' && (preview || workspace.companyRolesCapability === true) ? getAgentProfileVersion : undefined}
       />}

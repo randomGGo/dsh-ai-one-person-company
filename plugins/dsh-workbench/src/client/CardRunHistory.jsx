@@ -7,8 +7,10 @@ import './card-run-history.css';
 const BATCH_SIZE = 3;
 const NO_UNREADABLE_HANDOFFS = [];
 
-export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false,
+export function CardRunHistory({ cardId, agentId, handoffs, describeExecution, onOpen, restoreView, onRestore, readFeedback, busy = false,
   unreadableHandoffs = NO_UNREADABLE_HANDOFFS, onRefresh, refreshBlocked = false }) {
+  const agentHistory = agentId !== undefined;
+  const scope = agentHistory ? '该成员' : '本卡';
   const [query, setQuery] = useState(restoreView?.query ?? '');
   const [status, setStatus] = useState(restoreView?.status ?? '');
   const [date, setDate] = useState(restoreView?.date ?? '');
@@ -39,7 +41,9 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
   }, [limit]);
   const { history, titleCounts } = useMemo(() => {
     const titleCounts = new Map();
-    const history = handoffsForCard(handoffs, cardId).map(task => {
+    const scoped = agentHistory ? handoffs.filter(task => task.agentId === agentId)
+      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)) : handoffsForCard(handoffs, cardId);
+    const history = scoped.map(task => {
       const goal = typeof task.goal === 'string' ? task.goal : '';
       const title = taskGoalPreview(goal) || '未记录任务目标';
       const time = formatLocalDateTime(task.createdAt);
@@ -47,14 +51,14 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
       return { task, goal, title, time, status: describeExecution(task.execution?.status ?? 'pending', task) };
     });
     return { history, titleCounts };
-  }, [handoffs, cardId, describeExecution]);
+  }, [handoffs, cardId, agentId, agentHistory, describeExecution]);
   const states = Array.from(new Set(history.map(item => item.status)));
   // A disappearing state never silently changes the chosen filter to all records.
   const options = status && !states.includes(status) ? [status, ...states] : states;
   const needle = query.trim().toLocaleLowerCase();
   const numberLookup = parseTaskNumberQuery(query);
   const bySuffix = numberLookup?.kind === 'suffix';
-  const unreadable = unreadableHandoffs.filter(item => item.cardId === cardId);
+  const unreadable = unreadableHandoffs.filter(item => agentHistory ? item.agentId === agentId : item.cardId === cardId);
   const advancedFilters = [status, date].filter(Boolean).join(' · ');
   const queryMatches = history.filter(item => numberLookup ? matchesTaskNumber(numberLookup, item.task.id)
     : !needle || item.goal.toLocaleLowerCase().includes(needle) || item.task.id.toLocaleLowerCase().includes(needle));
@@ -75,11 +79,11 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
     target?.focus();
     setQuery(''); setStatus(''); setDate(''); setLimit(BATCH_SIZE);
   };
-  return <section className="card-run-history" aria-label="此卡片的运行历史">
+  return <section className="card-run-history" aria-label={agentHistory ? '该成员的历史交办' : '此卡片的运行历史'}>
     <h3 ref={heading} tabIndex={-1}>运行历史</h3>
     {!showFeedbackByRow && readFeedback?.content}
     {unreadable.length > 0 && <div className="card-run-history-unavailable">
-      <p role="status">本卡有 {unreadable.length} 条交办暂不可读。</p>
+      <p role="status">{scope}有 {unreadable.length} 条交办暂不可读。</p>
       {refreshState === 'failed' && <p role="alert">重新读取失败，请重试。</p>}
       {onRefresh && <button className="text-link" type="button" aria-disabled={refreshBlocked || refreshState === 'reading' || undefined}
         onClick={async event => {
@@ -95,7 +99,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
         }}>{refreshState === 'reading' ? '正在重新读取…' : '重新读取交办'}</button>}
     </div>}
     {history.length > 0 || hasFilters || unreadable.length > 0 ? <>
-      <label className="card-run-history-search">查找本卡交办
+      <label className="card-run-history-search">查找{scope}交办
         <input ref={searchControl} type="search" value={query} placeholder="任务目标或编号" onChange={event => { setQuery(event.target.value); setLimit(BATCH_SIZE); }} />
       </label>
       <div className="card-run-history-controls">
@@ -114,8 +118,8 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
       <div className="card-run-history-controls">
         <p role="status" className="card-run-history-match">{numberLookup && !numberLookup.value
           ? bySuffix ? '编号末尾格式无效，请核对界面显示的尾号。' : '任务编号格式无效，请粘贴从任务详情复制的编号。'
-          : !bySuffix && unavailableMatches.length > 0 ? '此任务属于本卡，详情暂不可读。'
-          : numberLookup ? `按${bySuffix ? '编号末尾' : '编号'}查找 · 本卡全部状态和日期 · 匹配 ${matches.length} 条`
+          : !bySuffix && unavailableMatches.length > 0 ? `此任务属于${scope}，详情暂不可读。`
+          : numberLookup ? `按${bySuffix ? '编号末尾' : '编号'}查找 · ${scope}全部状态和日期 · 匹配 ${matches.length} 条`
           : hasFilters ? `符合条件 ${matches.length} 条` : `已读回 ${matches.length} 条`}
           {bySuffix && unavailableMatches.length > 0 && ` · 另有 ${unavailableMatches.length} 条暂不可读`}
           {outsideMatches > 0 && ` · 筛选外还有 ${outsideMatches} 条`}
@@ -132,15 +136,16 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
           const goalId = `${historyId}-goal-${index}`;
           const timeId = `${historyId}-time-${index}`;
           const stateId = `${historyId}-state-${index}`;
-          const agentId = `${historyId}-agent-${index}`;
+          const contextId = `${historyId}-context-${index}`;
           const numberId = `${historyId}-number-${index}`;
           const excerptId = `${historyId}-excerpt-${index}`;
-          const agent = task.snapshot?.agent?.name;
+          const context = agentHistory ? task.snapshot?.card?.title || (task.snapshot?.purpose === 'query' ? '独立提问' : null)
+            : task.snapshot?.agent?.name;
           const matchInGoal = needle && !numberLookup && !title.toLocaleLowerCase().includes(needle)
             ? taskSearchMatchExcerpt(goal, needle) : '';
           const showNumber = Boolean(numberLookup?.value) || titleCounts.get(title) > 1
             || Boolean(needle && task.id.toLocaleLowerCase().includes(needle));
-          const description = [stateId, agent && agentId, matchInGoal && excerptId].filter(Boolean).join(' ');
+          const description = [stateId, context && contextId, matchInGoal && excerptId].filter(Boolean).join(' ');
           return <li key={task.id} tabIndex={-1}>
             <button className="card-run-history-item" type="button" disabled={busy}
               ref={task.id === restoreView?.taskId ? restoredRow : undefined}
@@ -150,7 +155,7 @@ export function CardRunHistory({ cardId, handoffs, describeExecution, onOpen, re
               <small className="card-run-history-context">
                 <span id={stateId} className="card-run-history-state">{execution}</span>
                 <time id={timeId} dateTime={task.createdAt}>创建于 {time}</time>
-                {agent && <span id={agentId}>{agent}</span>}
+                {context && <span id={contextId}>{context}</span>}
                 {showNumber && <span id={numberId}>编号 {task.id}</span>}
               </small>
               <span className="card-run-history-open" aria-hidden="true">›</span>

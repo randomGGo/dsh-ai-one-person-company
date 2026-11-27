@@ -80,8 +80,9 @@ function AgentLifecycleControls({ input, label, danger, busy, blocked, canConfir
   </>;
 }
 
-function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate }) {
+function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate, renderHistory }) {
   const [preview, setPreview] = useState(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const loadPreview = async () => {
     const next = await onPreview?.(agent.id);
     if (next) setPreview(next);
@@ -89,6 +90,12 @@ function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate 
   return <section className="agent-retirement-preview" aria-label={`${agent.name} 重新启用`}>
     <h4>{agent.name} · 当前停用</h4>
     <p>{agent.projectName || '全局'} · 上级：{agent.managerId || '无'} · 岗位：{agent.positionId || '未设置'} · 技能：{(agent.skillIds ?? []).join('、') || '未设置'}</p>
+    {renderHistory && <details onToggle={(event) => {
+      if (event.target === event.currentTarget) setHistoryOpen(event.currentTarget.open);
+    }}>
+      <summary>查看历史交办</summary>
+      {historyOpen && renderHistory(agent)}
+    </details>}
     <div className="agent-management-actions"><button className="button" type="button" disabled={busy || blocked} onClick={() => { void loadPreview(); }}>预览重新启用</button></div>
     {preview && <>
       <p>此操作只把成员状态改为启用，不恢复之前的卡片、上级或权限，也不创建或启动任务。</p>
@@ -118,7 +125,7 @@ function showEditorHeading(heading) {
   heading?.scrollIntoView({ block: 'start' });
 }
 
-export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, modelDraftStatus, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
+export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, modelDraftStatus, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn, renderArchivedAgentHistory }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [archiveRequestId, setArchiveRequestId] = useState(null);
@@ -622,10 +629,12 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         projectName={teamProjectName} setProjectName={setTeamProjectName} goal={teamGoal} setGoal={setTeamGoal}
         draftNotice={teamDraftNotice} setDraftNotice={setTeamDraftNotice} onStartCreate={onStartCreate} />
     </details>}
-    {onPreviewAgentReactivation && onReactivateAgent && (organizationCatalog?.inactiveAgents ?? []).length > 0 && <details className="agent-profile-advanced" aria-label="已归档或已停用成员恢复">
+    {onPreviewAgentReactivation && onReactivateAgent && (organizationCatalog?.inactiveAgents ?? []).length > 0 && <details className="agent-profile-advanced agent-archived-roster" aria-label="已归档或已停用成员恢复">
       <summary>已归档 / 已停用</summary>
       <p>重新启用只恢复成员状态；当前卡片责任、上下级关系、配置声明、任务和授权保持原样。</p>
-      {(organizationCatalog.inactiveAgents ?? []).map((agent) => <AgentReactivationPanel key={agent.id} agent={agent} busy={busy} blocked={retirementBlocked} onPreview={onPreviewAgentReactivation} onReactivate={onReactivateAgent} />)}
+      {(organizationCatalog.inactiveAgents ?? []).map((agent) => <AgentReactivationPanel key={agent.id} agent={agent}
+        busy={busy} blocked={retirementBlocked} onPreview={onPreviewAgentReactivation} onReactivate={onReactivateAgent}
+        renderHistory={renderArchivedAgentHistory} />)}
     </details>}
     {canEditCatalog && <details className="agent-organization-catalog" ref={organizationCatalogRef}>
       <summary>岗位与技能配置</summary>
