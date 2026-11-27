@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { taskGoalPreview } from './workspace-navigation.mjs';
+import { describeTodoActivity, taskGoalPreview } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import './assignment-desk.css';
 
@@ -60,9 +60,18 @@ export function AssignmentTasks({ handoffs, targets, statusForTask, activeWorkfl
     key: 'target:' + target.id, goal: target.goal, group: 'attention', status: target.cardId ? '待创建任务' : '待选业务卡片', target,
   })), ...handoffs.flatMap(handoff => {
     const taskStatus = statusForTask(handoff);
-    const status = (taskStatus === 'workflow_followup' && workflowStatuses[activeWorkflowByTask?.get(handoff.id)?.status]) || statuses[taskStatus];
+    const activeStep = taskStatus === 'workflow_followup' ? activeWorkflowByTask?.get(handoff.id) : null;
+    const status = workflowStatuses[activeStep?.status] || statuses[taskStatus];
     if (needsDecision.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '需要你决定', handoff }];
     if (!status) return [];
+    const reviewStatus = activeStep?.status === 'submitted' ? activeStep.reviewProgress?.status : null;
+    const executionStatus = activeStep?.status === 'dispatched' ? activeStep.executionProgress?.status : null;
+    if (reviewStatus || executionStatus) {
+      const activity = describeTodoActivity(handoff, { activeStep });
+      const inProgress = reviewStatus ? ['pending', 'queued', 'starting', 'running'].includes(reviewStatus) : !activity.waiting;
+      return [{ key: handoff.id, goal: handoff.goal, group: inProgress ? 'running' : 'attention', status: activity.label,
+        detail: [activity.reason && taskGoalPreview(activity.reason), activity.responsible].filter(Boolean).join(' · '), handoff }];
+    }
     return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], handoff }];
   })];
   const visible = rows.filter(row => row.group === group);
@@ -79,7 +88,8 @@ export function AssignmentTasks({ handoffs, targets, statusForTask, activeWorkfl
       {visible.slice(0, 8).map(row => <li key={row.key}>
         <button type="button" className="assignment-task" disabled={busy}
           onClick={(event) => row.target ? onOpenTarget(row.target, event.currentTarget) : onOpenTask(row.handoff, event.currentTarget)}>
-          <span>{taskGoalPreview(row.goal)}</span><span className="assignment-task-state">{row.status}</span>
+          <span className="assignment-task-copy">{taskGoalPreview(row.goal)}{row.detail && <small>{row.detail}</small>}</span>
+          <span className="assignment-task-state">{row.status}</span>
         </button>
       </li>)}
     </ul> : <p className="empty">当前没有{group === 'attention' ? '需要你处理的' : group === 'running' ? '进行中的' : '已完成的'}任务。</p>}

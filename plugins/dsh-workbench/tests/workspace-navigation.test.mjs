@@ -448,6 +448,18 @@ describe('workspace navigation data views', () => {
       .toMatchObject({ label: '交付待复核', reason: '核对交付 · 第 2 轮' });
   });
 
+  it('uses the current child execution without treating a finished child as an accepted delivery', () => {
+    const handoff = { id: 'root', execution: { status: 'pending' } };
+    const status = value => describeTodoActivity(handoff, { activeStep: {
+      status: 'dispatched', stepId: 'step', title: '准备合成成果', attempt: 2, executionProgress: { status: value, assigneeName: '合成执行人' },
+    } });
+    expect(status('pending')).toMatchObject({ label: '子任务待启动', responsible: '你', waiting: true });
+    expect(status('running')).toMatchObject({ label: '子任务执行中', responsible: '合成执行人', waiting: false });
+    expect(status('completed')).toMatchObject({ label: '子任务已完成，待提交成果', responsible: '负责人', waiting: true,
+      displayStatus: 'workflow_followup', nextAction: { stepId: 'step' } });
+    expect(status('completed').acceptanceLabel).toBeUndefined();
+  });
+
   it('shows a searchable recent handoff slice without duplicating the other task groups', () => {
     const handoffs = Array.from({ length: 10 }, (_, index) => ({ id: String(index), goal: index === 9 ? 'latest match' : `task ${index}`, createdAt: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00.000Z`, execution: { status: 'completed' } }));
     expect(filterTodoGroups(handoffs, [], 'recent').flatMap((group) => group.items.map((item) => item.id))).toEqual(['9', '8', '7', '6', '5', '4', '3', '2']);

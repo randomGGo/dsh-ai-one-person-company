@@ -1,5 +1,5 @@
 const stepPriority = ['rework', 'submitted', 'planned', 'dispatched'];
-const reviewTaskStatuses = new Set(['pending', 'queued', 'queued_paused', 'starting', 'running', 'completed', 'failed', 'interrupted', 'cancelled']);
+const taskExecutionStatuses = new Set(['pending', 'queued', 'queued_paused', 'starting', 'running', 'completed', 'failed', 'interrupted', 'cancelled']);
 
 export function isIdleTaskExecution(execution) {
   return execution?.status === 'pending'
@@ -14,6 +14,18 @@ export function canShowActiveWorkflowStep(handoff) {
   return handoff?.execution?.status === 'completed' || isIdleTaskExecution(handoff?.execution);
 }
 
+export function workflowExecutionProgress(step, root, child) {
+  if (step?.status !== 'dispatched' || !root?.cardId || !child || child.cardId !== root.cardId
+    || child.id !== step.childHandoffId || !step.assigneeId || child.agentId !== step.assigneeId) return null;
+  const attempt = Array.isArray(step.attempts) ? step.attempts.at(-1) : null;
+  if (!Number.isSafeInteger(step.attempt) || step.attempt < 1 || attempt?.attempt !== step.attempt
+    || attempt.childHandoffId !== child.id || attempt.assigneeId !== child.agentId) return null;
+  const execution = child.execution;
+  if (!taskExecutionStatuses.has(execution?.status) || execution.slotPark?.status === 'parked'
+    || execution.slotParkStatus === 'parked-awaiting-governance') return null;
+  return { assigneeId: child.agentId, status: execution.status };
+}
+
 export function workflowReviewProgress(step, assignment = step?.reviewAssignment) {
   if (step?.status !== 'submitted' || !step.result || !assignment || assignment.attempt !== step.attempt) return null;
   const attempt = Array.isArray(step.attempts) ? step.attempts.at(-1) : null;
@@ -22,7 +34,7 @@ export function workflowReviewProgress(step, assignment = step?.reviewAssignment
   const { reviewerAgentId, reviewRound, status } = assignment;
   if (typeof assignment.handoffId !== 'string' || !assignment.handoffId || typeof reviewerAgentId !== 'string'
     || !reviewerAgentId || reviewerAgentId === step.assigneeId || !Number.isSafeInteger(reviewRound)
-    || reviewRound < 1 || !reviewTaskStatuses.has(status)) return null;
+    || reviewRound < 1 || !taskExecutionStatuses.has(status)) return null;
   return { reviewerAgentId, reviewRound, status };
 }
 

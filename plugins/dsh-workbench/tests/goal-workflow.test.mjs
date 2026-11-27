@@ -661,7 +661,10 @@ describe('goal workflow lifecycle', () => {
     expect(owner.getWorkspaceData({ bridge: true }).activeWorkflowSteps).toBeUndefined();
 
     const dispatched = service.update({ handoffId: root.id, action: 'dispatch', stepId });
-    expect(activeSteps()).toEqual(stage('dispatched', 1));
+    const childStage = (status, attempt = 1) => stage('dispatched', attempt).map(step => ({
+      ...step, executionProgress: { assigneeId: root.agentId, status },
+    }));
+    expect(activeSteps()).toEqual(childStage('pending'));
     const firstChildId = dispatched.steps[0].childHandoffId;
     expect(service.get(firstChildId, { persistedRootOnly: true })).toBeNull();
     expect(service.get(root.id, { persistedRootOnly: true })).toEqual(dispatched);
@@ -671,6 +674,9 @@ describe('goal workflow lifecycle', () => {
     expect(() => service.update({ handoffId: firstChildId, action: 'plan' })).toThrow('goal-workflow-child-cannot-be-root');
     expect(() => service.update({ handoffId: root.id, action: 'dispatch', stepId })).toThrow('goal-workflow-step-not-dispatchable');
     store.db.prepare("UPDATE workbench_handoffs SET execution_status='running' WHERE id=?").run(firstChildId);
+    expect(activeSteps()).toEqual(childStage('running'));
+    const wrongExecutor = store.listHandoffs().map(task => task.id === firstChildId ? { ...task, agentId: 'other-agent' } : task);
+    expect(service.listActiveWorkflowSteps(wrongExecutor)).toEqual(stage('dispatched', 1));
     expect(() => service.update({ handoffId: root.id, action: 'submit', stepId, summary: '人工结果' })).toThrow('goal-workflow-child-execution-active');
     store.db.prepare("UPDATE workbench_handoffs SET execution_status='pending' WHERE id=?").run(firstChildId);
     expect(service.isCurrentDispatchedChild(firstChildId)).toBe(true);
@@ -688,6 +694,10 @@ describe('goal workflow lifecycle', () => {
     expect(service.get(firstChildId).taskRelation).toMatchObject({ role: 'executor', stepId, attempt: 1 });
     store.db.prepare("UPDATE workbench_handoffs SET execution_status='completed',execution_result_json=? WHERE id=?")
       .run(JSON.stringify({ version: 1, summary: '执行产生的结果', metrics: [] }), second.steps[0].childHandoffId);
+    expect((await overview()).activeWorkflowSteps).toEqual(childStage('completed', 2));
+    expect((await detail()).activeWorkflowSteps).toEqual(childStage('completed', 2));
+    expect(service.listActiveWorkflowSteps(store.listHandoffs().filter(task => task.id !== second.steps[0].childHandoffId)))
+      .toEqual(stage('dispatched', 2));
     expect(() => service.update({ handoffId: root.id, action: 'submit', stepId, summary: '人工覆盖结果' })).toThrow('goal-workflow-manual-override-forbidden');
     expect(service.update({ handoffId: root.id, action: 'submit', stepId }).steps[0].result).toMatchObject({ source: 'workbench_execution', summary: '执行产生的结果' });
     expect((await overview()).activeWorkflowSteps).toEqual(stage('submitted', 2));

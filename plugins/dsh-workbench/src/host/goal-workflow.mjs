@@ -5,7 +5,7 @@ import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
-import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowReviewProgress, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
+import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowExecutionProgress, workflowReviewProgress, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
 
@@ -168,6 +168,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
   function listActiveWorkflowSteps(handoffs) {
     const roots = new Map(handoffs.filter(canShowActiveWorkflowStep).map(handoff => [handoff.id, handoff]));
     if (!roots.size) return [];
+    const tasks = new Map(handoffs.map(handoff => [handoff.id, handoff]));
     const rows = store.db.prepare(`SELECT handoff_id,binding_json,workflow_json,updated_at FROM workbench_goal_workflows
       WHERE handoff_id IN (SELECT value FROM json_each(?))
         AND CASE WHEN json_valid(workflow_json) THEN
@@ -183,7 +184,11 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       const summary = activeWorkflowStep(workflow, row.updated_at);
       if (!summary) continue;
       steps.push(summary);
-      if (summary.status === 'submitted' && summary.attempt) {
+      if (summary.status === 'dispatched') {
+        const step = workflow.steps.find(item => item?.id === summary.stepId);
+        const progress = workflowExecutionProgress(step, roots.get(summary.handoffId), tasks.get(step?.childHandoffId));
+        if (progress) summary.executionProgress = progress;
+      } else if (summary.status === 'submitted' && summary.attempt) {
         const step = workflow.steps.find(item => item?.id === summary.stepId);
         delete summary.reviewProgress; // Persisted workflow JSON is not the source of the live assignment.
         submitted.set(summary.handoffId, { summary, step });
@@ -199,7 +204,6 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           AND attempt=json_extract(s.value,'$[2]') ORDER BY review_round DESC LIMIT 1
       )`).all(JSON.stringify(keys));
     if (!assignments.length) return steps;
-    const tasks = new Map(handoffs.map(handoff => [handoff.id, handoff]));
     for (const assignment of assignments) {
       const task = tasks.get(assignment.handoffId);
       if (!task || task.cardId !== roots.get(assignment.rootId).cardId || task.agentId !== assignment.reviewerAgentId) continue;

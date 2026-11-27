@@ -34,7 +34,7 @@ import { TaskMemoryManifest } from './TaskMemoryManifest.jsx';
 import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
 import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
-import { activeWorkflowStep } from '../shared/active-workflow-step.mjs';
+import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
 import { matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
 import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
@@ -360,7 +360,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const names = new Map(workspace.agents?.map(agent => [agent.id, agent.name]));
     return new Map(workspace.activeWorkflowSteps?.map(step => {
       const reviewerName = names.get(step.reviewProgress?.reviewerAgentId);
-      return [step.handoffId, reviewerName ? { ...step, reviewProgress: { ...step.reviewProgress, reviewerName } } : step];
+      const assigneeName = names.get(step.executionProgress?.assigneeId);
+      return [step.handoffId, { ...step,
+        ...(reviewerName && { reviewProgress: { ...step.reviewProgress, reviewerName } }),
+        ...(assigneeName && { executionProgress: { ...step.executionProgress, assigneeName } }),
+      }];
     }));
   }, [workspace.activeWorkflowSteps, workspace.agents]);
   const statusForCardTask = useCallback(handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask),
@@ -2910,7 +2914,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           && item.attempt === active.attempt && item.status === active.status);
         const recordedAt = !active.recordedAt || Date.parse(prior?.recordedAt) > Date.parse(active.recordedAt)
           ? prior?.recordedAt ?? active.recordedAt : active.recordedAt;
-        activeSteps.push({ ...active, recordedAt });
+        const step = active.status === 'dispatched' && workflow.steps.find(item => item.id === active.stepId);
+        const readTask = id => old.handoffs.find(item => item.id === id) ?? old.overviewHandoffs?.find(item => item.id === id);
+        const progress = step && workflowExecutionProgress(step, readTask(active.handoffId), readTask(step.childHandoffId));
+        activeSteps.push({ ...active, recordedAt, ...(progress && { executionProgress: progress }) });
       }
       return {
         ...old, pendingDeliveryAcceptances: [...current, ...old.pendingDeliveryAcceptances.filter(item => item.handoffId !== workflow.handoffId)],

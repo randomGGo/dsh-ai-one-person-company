@@ -19,7 +19,9 @@
 .workbench .assignment-task:focus-visible { outline: 2px solid #69b1aa; outline-offset: 1px; }
 .workbench .assignment-task:hover { color: #b7e7df; }
 .workbench .assignment-task:disabled { cursor: default; opacity: .65; }
-.workbench .assignment-task-state { flex: 0 0 auto; color: #b8d4de; font-size: .82rem; }
+.workbench .assignment-task-copy { display: grid; min-width: 0; }
+.workbench .assignment-task-copy small { color: var(--workbench-muted, #9fb4c5); }
+.workbench .assignment-task-state { flex: 0 1 auto; max-inline-size: 42%; color: #b8d4de; font-size: .82rem; text-align: end; }
 .workbench .assignment-generic > summary { cursor: pointer; }
 .workbench .assignment-file-list, .workbench .assignment-preference, .workbench .assignment-archive-empty { margin-top: .7rem; }
 .workbench .assignment-file-list select { width: 100%; }

@@ -4,6 +4,20 @@ import { taskQueuePauseReason } from './task-recovery-model.mjs';
 import { canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active-workflow-step.mjs';
 import { taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
 
+export function workflowExecutionActivity(status, assignee = '执行人') {
+  return {
+    pending: ['子任务待启动', '打开子任务核对执行范围，再决定是否启动', '你'],
+    queued: ['子任务已排队', '等待系统领取子任务', '系统'],
+    queued_paused: ['子任务排队已暂停', '打开子任务核对暂停原因', '你'],
+    starting: ['子任务正在启动', '等待启动确认', assignee],
+    running: ['子任务执行中', '打开子任务查看执行进度', assignee],
+    completed: ['子任务已完成，待提交成果', '核对本轮执行结果并提交复核', '负责人'],
+    failed: ['子任务失败，待核对', '打开子任务查看失败原因', '你'],
+    interrupted: ['子任务中断，待核对', '打开子任务核对原会话和已保存结果', '你'],
+    cancelled: ['子任务已撤回，待核对', '打开子任务核对撤回记录并决定下一步', '你'],
+  }[status];
+}
+
 export function workflowReviewActivity(status, reviewer = '独立复核人') {
   return {
     pending: ['待复核人处理', `等待${reviewer}开始复核`, reviewer],
@@ -317,6 +331,12 @@ const workflowStepActions = {
 };
 
 export function activeWorkflowStepLabel(step) {
+  if (step?.status === 'dispatched' && step.executionProgress) {
+    return workflowExecutionActivity(step.executionProgress.status)?.[0] ?? workflowStepActions.dispatched[0];
+  }
+  if (step?.status === 'submitted' && step.reviewProgress) {
+    return workflowReviewActivity(step.reviewProgress.status)?.[0] ?? workflowStepActions.submitted[0];
+  }
   return workflowStepActions[step?.status]?.[0];
 }
 
@@ -398,7 +418,10 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
         recentAt: activeStep.recordedAt ?? null };
     }
     const reason = activeStep.attempt ? `${activeStep.title} · 第 ${activeStep.attempt} 轮` : activeStep.title;
-    return { ...describe([label, next], { reason, waiting: activeStep.status !== 'dispatched',
+    const child = activeStep.status === 'dispatched' ? activeStep.executionProgress : null;
+    const childAction = child && workflowExecutionActivity(child.status, child.assigneeName || undefined);
+    return { ...describe(childAction || [label, next], { reason, waiting: childAction
+      ? !['queued', 'starting', 'running'].includes(child.status) : activeStep.status !== 'dispatched',
       nextAction: { ...taskAction(button, 'workflow'), stepId: activeStep.stepId } }), displayStatus: 'workflow_followup',
       recentAt: activeStep.recordedAt ?? null };
   }

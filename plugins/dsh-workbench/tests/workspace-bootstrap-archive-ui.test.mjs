@@ -130,6 +130,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         ...(index === 1 ? { cardId: 'archived-card', execution: { status: 'pending' } }
           : { execution: { status: 'completed', result: { summary: '合成成果 ' + (index + 1) } } }),
       })) : [];
+      const followups = window.assignmentDesk && !window.noDeskCards ? [
+        { handoffId: 'desk-await-child', goal: '合成待启动分步', status: 'dispatched', executionProgress: { assigneeId: 'desk-owner', status: 'pending' } },
+        { handoffId: 'desk-active-review', goal: '合成正在复核', status: 'submitted', reviewProgress: { reviewerAgentId: 'desk-owner', reviewRound: 2, status: 'running' } },
+        { handoffId: 'desk-ended-review', goal: '合成复核已结束', status: 'submitted', reviewProgress: { reviewerAgentId: 'desk-owner', reviewRound: 1, status: 'completed' } },
+      ] : [];
+      largeHistory.push(...followups.map(({ handoffId, goal }) => ({ ...task, id: handoffId, goal, execution: { status: 'pending' } })));
       const overviewHandoffs = [summary, ...largeHistory.map(({ id, cardId, goal, execution }) => ({ ...summary, id, cardId, goal, execution }))];
       const common = { cards: [card], agents: [], archiveWorkspaceCapability: true, todoOverviewCapability: compact, sharedWorkspace: compact };
       const scopedHistory = (cardId, ids) => ({
@@ -150,6 +156,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         unassignedTargetHandoffCapability: true,
         goalWorkflowCapability: true,
         goalWorkflowToolsCapability: true,
+        activeWorkflowSteps: followups.map(({ handoffId, status, executionProgress, reviewProgress }) => ({
+          handoffId, status, executionProgress, reviewProgress, stepId: 'current-step', title: '检查合成结果', attempt: 2,
+        })),
         completedWorkflowHandoffIds: ['desk-completed-1'],
         completedWorkflowDeliverySummaries: [{ handoffId: 'desk-completed-1', acceptedSteps: 2, totalSteps: 2, attempt: null, acceptedAt: '2026-11-27T00:00:00Z' }],
       });
@@ -428,6 +437,14 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.evaluate(() => window.mount());
       await desk.getByRole('button', { name: '交办台', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByText('已准备通用协作档案', { exact: true }).waitFor();
+      const deskTasks = desk.getByRole('region', { name: '我的任务', exact: true });
+      await deskTasks.getByRole('button', { name: /合成待启动分步.*子任务待启动/u }).waitFor();
+      await deskTasks.getByRole('button', { name: /合成复核已结束.*待负责人核对/u }).waitFor();
+      expect(await deskTasks.getByRole('button', { name: /合成正在复核.*复核人正在复核/u }).count()).toBe(0);
+      await deskTasks.getByRole('button', { name: /^进行中/u }).press('Enter');
+      const activeReview = deskTasks.getByRole('button', { name: /合成正在复核.*复核人正在复核/u });
+      await activeReview.getByText('检查合成结果 · 第 2 轮交付 · 第 2 次复核 · 合成负责人', { exact: true }).waitFor();
+      expect(await deskTasks.getByRole('button', { name: /合成复核已结束/u }).count()).toBe(0);
       const deskNav = desk.getByRole('navigation', { name: '工作台主导航' });
       const todoTab = deskNav.getByRole('button', { name: /^待办/u });
       const deskTab = deskNav.getByRole('button', { name: '交办台', exact: true });

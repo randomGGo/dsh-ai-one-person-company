@@ -11,7 +11,8 @@ import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { goalWorkflowOwnerSaveBinding, goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
-import { openWorkflowSourceHandoff, workflowParentLink } from './workspace-navigation.mjs';
+import { openWorkflowSourceHandoff, workflowExecutionActivity, workflowParentLink } from './workspace-navigation.mjs';
+import { workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
@@ -848,11 +849,13 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const dispatchAgent = eligibleAgents.find(agent => agent.id === dispatchSelection);
         const reviewerAgent = eligibleReviewers.find(agent => agent.id === reviewerSelection);
         const filesBeforeDispatch = ['planned', 'rework'].includes(step.status) ? step.requiredFiles ?? [] : [];
+        const executionProgress = workflowExecutionProgress(step, handoff, child);
+        const executionActivity = executionProgress && workflowExecutionActivity(executionProgress.status);
         return <li key={step.id} data-workflow-step={step.id}>
           <header className="workflow-step-heading">
             <h5 tabIndex={-1}><span>步骤 {index + 1} · </span><span>{step.title}</span></h5>
             <div>
-              {step.status !== 'accepted' && <span className="status-pill">{statusText(step.status)}</span>}
+              {step.status !== 'accepted' && <span className="status-pill">{executionActivity?.[0] ?? statusText(step.status)}</span>}
               <span>{executionKindLabel(step.executionKind ?? 'local_text')}</span>
               {step.attempt > 0 && step.status !== 'accepted' && <span>第 {step.attempt} 轮</span>}
             </div>
@@ -895,7 +898,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           </section>}
           {assignmentProgress?.kind === 'dispatch' && <p role="status">{assignmentProgress.label}</p>}
           {step.status === 'dispatched' && <div>
-            {!result && <p className="note">打开子任务可看进度。如果任务尚未开始，请先在子任务里查看启动方式。</p>}
+            {executionActivity ? <p className="note">{executionActivity[1]}。</p>
+              : !result && <p className="note">打开子任务可看进度。如果任务尚未开始，请先在子任务里查看启动方式。</p>}
             {step.childHandoffId && step.assigneeId && <button className="button" type="button" disabled={busy} data-workflow-action-focus="dispatch"
               onClick={event => onViewHandoff({ id: step.childHandoffId, cardId: handoff.cardId },
                 { preserveSameCardDraft: true, expectedAgentId: step.assigneeId, trigger: event.currentTarget })}>{child?.agentId === step.assigneeId && child.cardId === handoff.cardId
