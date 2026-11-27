@@ -117,7 +117,7 @@ export const overviewDesktopLayout = `
   min-inline-size: 0;
   inline-size: 100%;
   max-inline-size: var(--overview-browse-width, 76rem);
-  justify-self: start;
+  justify-self: center;
 }
 @container workbench-pane (min-width: 730px) {
   .workbench .overview-command-support:not(:has(> details[open])):has(> details ~ details) {

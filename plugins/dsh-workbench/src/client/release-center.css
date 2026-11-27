@@ -87,6 +87,10 @@
 .workbench .release-center .release-notice-top { align-items: center; flex-direction: row; flex-wrap: wrap; column-gap: 12px; row-gap: 4px; }
 .workbench .release-diagnostic-tools > summary { cursor: pointer; min-height: 32px; line-height: 32px; color: #d3e4ec; font-size: 13px; font-weight: 650; }
 .workbench .release-diagnostic-tools > summary:focus-visible { outline: 2px solid #74d4d2; outline-offset: 2px; }
+.workbench .release-diagnostic-preview-details { margin-top: 8px; }
+.workbench .release-diagnostic-preview-details > summary, .workbench .release-note-details > details > summary { cursor: pointer; color: #b7c8d2; font-size: 12px; }
+.workbench .release-note-details { display: grid; gap: 6px; }
+.workbench .release-note-details > details { padding: 6px 0; border-top: 1px solid #2d4756; }
 
 .workbench .release-center-heading { gap: 8px 20px; }
 .workbench .release-update { gap: 8px; }

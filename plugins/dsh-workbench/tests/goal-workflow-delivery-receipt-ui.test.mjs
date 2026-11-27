@@ -227,7 +227,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.getByRole('alert').filter({ hasText: '合成保存回执失联' }).waitFor();
     await readPlan.press('Enter');
     await page.getByText('状态：进行中', { exact: true }).waitFor();
-    await page.getByRole('status').filter({ hasText: '计划与原草稿一致' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '已找到保存的计划。可继续选择执行人。' }).waitFor();
     expect(await page.getByText('查看保留的计划草稿').count()).toBe(0);
     const writes = await page.evaluate(() => window.planWrites);
     expect(writes).toHaveLength(3);
@@ -831,7 +831,7 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     expect(await recovery.getAttribute('open')).not.toBeNull();
     const childWorkflowPanel = page.locator('#task-diagnostic-workflow-child');
     await childWorkflowPanel.getByText('工作流子任务 · 已派发', { exact: true }).waitFor();
-    const parentShortcut = childWorkflowPanel.getByRole('button', { name: '查看父交办', exact: true });
+    const parentShortcut = childWorkflowPanel.getByRole('button', { name: '返回主任务', exact: true });
     await parentShortcut.press('Enter');
     await page.getByRole('heading', { name: '合成父交付', exact: true }).waitFor();
     await originatingStep.and(page.locator(':focus')).waitFor();
@@ -1393,9 +1393,9 @@ it('keeps the task shell in place when opening delivery and its accepted receipt
         element.closest('.workbench').scrollTop = 0;
         element.scrollTop = 0;
       });
-      await panel.getByRole('button', { name: '查看交付与验收', exact: true }).press('Enter');
+      await panel.getByRole('button', { name: '查看任务进度与成果', exact: true }).press('Enter');
       await workflow.and(page.locator(':focus')).waitFor();
-      const workflowHeading = workflow.getByRole('heading', { name: '目标工作流', exact: true });
+      const workflowHeading = workflow.getByRole('heading', { name: '分工与验收', exact: true });
       expect(await position(workflowHeading), `${width}px delivery jump`).toEqual({ window: 0, workbench: 0, back: true, target: true });
       await workflow.getByRole('button', { name: '查看终验回执', exact: true }).press('Enter');
       const receipt = workflow.getByRole('region', { name: '终验回执', exact: true });
@@ -1432,8 +1432,10 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await narrowSummary.getByText(/审核结论.*验收通过/).count()).toBe(1);
     expect(await acceptanceJump.evaluate(button => button.getBoundingClientRect().bottom
       - button.closest('header').getBoundingClientRect().top)).toBeLessThanOrEqual(224);
-    expect(await acceptanceJump.evaluate(button => button.nextElementSibling.textContent.trimStart().startsWith('交付结果'))).toBe(true);
-    const result = narrowSummary.locator('.delivery-result-preview');
+    const decision = narrowDelivery.getByRole('region', { name: '终验决定' });
+    const result = decision.locator('.delivery-result-preview');
+    expect(await result.count()).toBe(1);
+    expect(await result.innerText()).toContain('交付结果');
     const resultToggle = result.locator('summary');
     const resultPreview = result.locator(':scope > p');
     const fullResult = result.locator('details > p');
@@ -1448,6 +1450,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await fullResult.isVisible()).toBe(false);
     expect(await resultToggle.evaluate(element => element === document.activeElement)).toBe(true);
     const narrowEvidence = narrowDelivery.getByRole('region', { name: '核对本轮证据' });
+    expect(await narrowSummary.locator('.delivery-result-preview').count()).toBe(0);
     await narrowEvidence.getByText(/^本轮审核 ·/).press('Enter');
     const reviewExplanation = narrowEvidence.getByText(/本轮合成核对说明/);
     await reviewExplanation.waitFor();
@@ -1469,6 +1472,11 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(paneSizes.height).toBeGreaterThan(paneSizes.viewportHeight);
     await narrowDetail.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
     await expectFocusInView(compactPage.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }));
+    await compactPage.keyboard.press('Enter');
+    await compactPage.getByRole('button', { name: '查看成果并验收', exact: true }).press('Enter');
+    await expectFocusInView(narrowDetail.getByText('确认接受本轮交付', { exact: true }));
+    expect(await compactPage.evaluate(() => window.deliveryWrites())).toBe(0);
+    await narrowDetail.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
     await compactPage.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
     const narrowGoal = compactPage.getByRole('textbox', { name: '交办目标' });
     await expectFocusInView(narrowGoal);
@@ -1482,13 +1490,13 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const page = await openTask();
     const workflowPanel = page.getByRole('region', { name: '目标工作流', exact: true });
     await workflowPanel.getByText('状态：步骤复核已完成 · 1 个步骤待终验', { exact: true }).waitFor();
-    const pendingStep = workflowPanel.getByRole('button', { name: '前往待终验步骤', exact: true });
+    const pendingStep = workflowPanel.getByRole('button', { name: '前往验收', exact: true });
     await pendingStep.press('Enter');
     await workflowPanel.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
     expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
     const progress = page.getByRole('region', { name: '当前任务进展' });
     expect(await progress.getByRole('status').innerText()).toBe('待用户终验 · 下一步由 你 处理');
-    expect(await progress.innerText()).toContain('打开交付详情核对并确认');
+    expect(await progress.innerText()).toContain('复核已通过，可以查看成果并验收');
     expect(await page.getByRole('button', { name: '取消未启动任务', exact: true }).count()).toBe(0);
     const taskResults = page.getByRole('region', { name: '任务筛选结果' });
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
@@ -1588,11 +1596,11 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await technicalHistory.getByText('耗时与 token', { exact: true }).isVisible()).toBe(false);
     await technicalHistory.getByText('运行与技术记录', { exact: true }).press('Enter');
     await technicalHistory.getByText('耗时与 token', { exact: true }).waitFor();
-    expect(await progress.getByRole('button', { name: '查看交付与验收', exact: true }).isVisible()).toBe(true);
+    expect(await progress.getByRole('button', { name: '查看任务进度与成果', exact: true }).isVisible()).toBe(true);
     await technicalHistory.getByText('运行与技术记录', { exact: true }).press('Enter');
     expect(await page.locator('.current-task-record .task-current-summary').count()).toBe(0);
     expect(await page.getByText('查看启动条件和授权', { exact: true }).count()).toBe(0);
-    await progress.getByRole('button', { name: '查看交付与验收', exact: true }).click();
+    await progress.getByRole('button', { name: '查看任务进度与成果', exact: true }).click();
     await page.locator('[aria-label="目标工作流"]:focus').getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor();
     await page.locator('.todo-page .daily-review-queues').waitFor({ state: 'hidden' });
     const todo = page.getByRole('region', { name: '任务筛选结果' });
@@ -1998,7 +2006,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await multiple.locator('#workflow-delivery-acceptance-other-step[open]').count()).toBe(0);
     const multipleFlow = multiple.getByRole('region', { name: '目标工作流', exact: true });
     await multipleFlow.getByText('状态：步骤复核已完成 · 2 个步骤待终验', { exact: true }).waitFor();
-    const pendingSteps = multipleFlow.getByText('选择待终验步骤', { exact: true });
+    const pendingSteps = multipleFlow.getByText('选择要验收的步骤', { exact: true });
     await pendingSteps.press('Enter');
     await pendingSteps.locator('..').getByRole('button', { name: '核对另一份成果', exact: true }).press('Enter');
     await otherAcceptance.locator('summary:focus').waitFor();

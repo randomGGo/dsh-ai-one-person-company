@@ -205,7 +205,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     planActionFocus.current = null;
     const document = pending.control.ownerDocument;
     if (document.activeElement !== pending.control && document.activeElement !== document.body) return;
-    const target = workflow ? workflowRegion.current : planLocked ? checkPlanControl.current : savePlanControl.current;
+    const target = workflow ? workflowRegion.current?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)') ?? workflowRegion.current
+      : planLocked ? checkPlanControl.current : savePlanControl.current;
     target?.scrollIntoView({ block: 'nearest' });
     target?.focus({ preventScroll: true });
   }, [scope, workflow, busy, planStatus, planLocked]);
@@ -579,7 +580,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       if (!matchesTaskWorkflow(saved, handoff.id)) throw new Error('返回的计划无法与当前任务核对。');
       if (savedGoalWorkflowMatchesDraft(saved, steps)) {
         writePlanDraft(null);
-        setPlanSave({ scope, phase: 'complete', message: phase === 'checking' ? '已核对保存结果，计划与原草稿一致。' : '计划已保存，可以逐步安排派发。' });
+        setPlanSave({ scope, phase: 'complete', message: phase === 'checking' ? '已找到保存的计划。可继续选择执行人。' : '计划已保存。选择执行人，再点击「派发子任务」。' });
       } else setPlanSave(null);
       sequence.current += 1;
       setWorkflow(saved);
@@ -641,7 +642,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     onFocus={(event) => {
       if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
     }}>
-    <h4>目标工作流</h4>
+    <h4>分工与验收</h4>
     {stepFocusMessage && <p role="status">{stepFocusMessage}</p>}
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
     {planStatus?.phase === 'complete' && <p role="status">{planStatus.message}</p>}
@@ -659,7 +660,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       <p role="alert">{currentRead.timedOut ? '读取工作流超时。可重试当前任务。' : `工作流读取失败：${readError}`}</p>
       <button ref={retryReadControl} className="button" type="button" disabled={busy} onClick={retryWorkflow}>重新读取工作流</button>
     </div> : !workflow ? <>
-      <p>将目标拆分为可派发、可验收的子任务。保存计划不会启动任务。</p>
+      <p>填写要做的步骤和做到什么算完成。保存计划后再选择执行人。</p>
       {planDraft && <p className="note">草稿会在本次打开工作台期间保留，可以切换任务后回来继续。</p>}
       {suggestionUnavailable && <p role="status">模板建议暂不可用，可以手动填写计划。</p>}
       {suggestion?.kind && <div className="workflow-suggestion"><p>已有{suggestion.kind === 'video' ? '视频制作' : '软件实现'}模板建议；载入后仍是未保存草稿。</p>{suggestion.agentIds?.length > 0 && <small>匹配的项目 Agent：{suggestion.agentIds.map((id) => agents.find((agent) => agent.id === id)?.name ?? id).join('、')}</small>}<button className="button" type="button" disabled={busy || planLocked || hasStepInput} onClick={() => setSteps(suggestion.steps.map(goalWorkflowStepDraft))}>载入模板建议</button>{hasStepInput && <small>当前已输入内容保留；清空后才可载入模板。</small>}</div>}
@@ -743,8 +744,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       </details>
     </> : workflow.status === 'child' || workflow.parentHandoffId ? <div className="execution-isolation-note">
       <p>{workflow.taskRelation?.stepTitle ? `工作流子任务 · ${workflow.taskRelation.stepTitle}` : '工作流子任务 · 所属步骤待核对'}</p>
+      <p>在主任务查看完整分工、交付进度和验收。</p>
       {parentLink && typeof onViewHandoff === 'function' && <button className="button" type="button" disabled={busy}
-        onClick={event => onViewHandoff(parentLink.task, { ...parentLink.options, trigger: event.currentTarget })}>查看父交办</button>}
+        onClick={event => onViewHandoff(parentLink.task, { ...parentLink.options, trigger: event.currentTarget })}>返回主任务</button>}
     </div> : <>
       <div className="workflow-status-summary">
         <p aria-live="polite" data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>
@@ -753,9 +755,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           {workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}
         </p>
         {canAcceptDelivery && pendingCount === 1 && <button className="button" type="button" disabled={busy}
-          onClick={() => openDeliveryAcceptance(unconfirmedDeliveries[0].stepId)}>前往待终验步骤</button>}
+          onClick={() => openDeliveryAcceptance(unconfirmedDeliveries[0].stepId)}>前往验收</button>}
         {canAcceptDelivery && pendingCount > 1 && <details>
-          <summary>选择待终验步骤</summary>
+          <summary>选择要验收的步骤</summary>
           <ul>{unconfirmedDeliveries.map(({ stepId, stepTitle }) => <li key={stepId}>
             <button className="button" type="button" disabled={busy}
               onClick={() => openDeliveryAcceptance(stepId)}>{stepTitle}</button>
@@ -859,7 +861,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           </WorkflowRelatedTask>}
           {['planned', 'rework'].includes(step.status) && <section className="workflow-step-actions" aria-label={`手动派发 · 步骤 ${index + 1}`}>
             <div className="button-row">
-              <label>手动派发执行人<select aria-label={`手动派发执行人 · 步骤 ${index + 1}`} disabled={busy || Boolean(pendingDispatch) || !eligibleAgents.length}
+              <label>执行人<select data-workflow-dispatch-assignee aria-label={`手动派发执行人 · 步骤 ${index + 1}`} disabled={busy || Boolean(pendingDispatch) || !eligibleAgents.length}
                 value={dispatchAgent?.id ?? ''} onChange={(event) => writeAssignment(dispatchKey, { agentId: event.target.value })}>
                 <option value="">选择执行人</option>{eligibleAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
               </select></label>
@@ -875,6 +877,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           </section>}
           {assignmentProgress?.kind === 'dispatch' && <p role="status">{assignmentProgress.label}</p>}
           {step.status === 'dispatched' && <div>
+            {!result && <p className="note">打开子任务可看进度。如果任务尚未开始，请先在子任务里查看启动方式。</p>}
             {step.childHandoffId && step.assigneeId && <button className="button" type="button" disabled={busy} data-workflow-action-focus="dispatch"
               onClick={event => onViewHandoff({ id: step.childHandoffId, cardId: handoff.cardId },
                 { preserveSameCardDraft: true, expectedAgentId: step.assigneeId, trigger: event.currentTarget })}>{child?.agentId === step.assigneeId && child.cardId === handoff.cardId
@@ -930,7 +933,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               })}>提交结果供复核</button>
             </>}
           </div>}
-          <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
+          {step.status !== 'planned' && <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
             source={child} agents={agents} statusText={statusText} busy={busy}
             onPreviewFile={step.result && resultDigest && child && inspectAttemptFile
               ? (file, logDigest) => inspectAttemptFile({ attempt: step.attempt, resultDigest, file, ...(logDigest ? { logDigest } : {}) })
@@ -944,7 +947,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             onFocusReceipt={onFocusDeliveryReceipt}
             onViewWorkspace={workspaceBindingAvailable
               ? (source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openWorkspace: true, trigger }) : undefined}
-            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: 'files', trigger })} />
+            onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: 'files', trigger })} />}
           {assignment && <WorkflowRelatedTask title="独立复核任务" numberLabel="复核任务编号" assignment={assignment}
             reviewer={agents.find((agent) => agent.id === assignment.reviewerAgentId)}>
             {canOpenRepeatedReview && <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"

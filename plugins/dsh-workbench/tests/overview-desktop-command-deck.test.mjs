@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
+import { overviewDesktopLayout } from '../src/client/overview-desktop-layout.mjs';
 
 const client = new URL('../src/client/', import.meta.url);
 const css = ['workbench.css', 'interface.css', 'release-center.css', 'desktop-settings.css'].map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
@@ -20,6 +21,89 @@ async function centered(page, selector, limit = 1216) {
   expect(area.width, selector).toBeLessThanOrEqual(limit);
 }
 
+it('keeps quick filters readable in a narrow to-do split pane', async () => {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 2560, height: 1440 } });
+    await page.setContent(`<div class="workbench command-workbench" style="width:2280px;height:1400px"><section class="todo-page wb-ui-surface" style="width:515px;padding:16px"><div class="todo-control-strip"><div class="todo-status-summary"><nav class="todo-quick-filters">${['全部任务','待确认','执行中','待验收','异常'].map(label => `<button class="todo-quick-filter">${label}<span>12</span></button>`).join('')}</nav></div><div class="todo-toolbar"><label class="todo-filter">其他状态<select><option>选择其他状态</option></select></label><input aria-label="搜索任务"></div></div></section></div>`);
+    await page.addStyleTag({ content: `${css}\n${overviewDesktopLayout}` });
+    const layout = await page.locator('.todo-control-strip').evaluate(el => {
+      const rect = selector => { const r = el.querySelector(selector).getBoundingClientRect(); return { x:r.x, y:r.y, width:r.width, height:r.height }; };
+      const filters = rect('.todo-status-summary');
+      const toolbar = rect('.todo-toolbar');
+      const buttons = [...el.querySelectorAll('.todo-quick-filter')].map(button => button.getBoundingClientRect());
+      return { columns: getComputedStyle(el).gridTemplateColumns, filters, toolbar,
+        buttonHeights: buttons.map(button => button.height), filterLineCount: new Set(buttons.map(button => button.y)).size };
+    });
+    expect(layout.filters.width).toBeGreaterThan(200);
+    expect(layout.toolbar.width).toBeGreaterThan(200);
+    expect(Math.abs((layout.filters.y + layout.filters.height) - (layout.toolbar.y + layout.toolbar.height))).toBeLessThanOrEqual(1);
+    expect(layout.filters.x + layout.filters.width).toBeLessThan(layout.toolbar.x);
+    expect(Math.max(...layout.buttonHeights)).toBeLessThanOrEqual(40);
+    expect(layout.filterLineCount).toBeGreaterThan(1);
+
+    await page.locator('.workbench').evaluate(el => el.insertAdjacentHTML('beforeend', `
+      <div class="workbench-grid has-detail" style="width:2280px;height:700px;grid-template-columns:minmax(0,1fr) 400px">
+        <div class="overview-content overview-command-deck" data-overview-view="graph">
+          <header class="overview-command-header">总览</header><div class="overview-view">关系画布</div>
+          <section class="overview-command-support">CEO 工作区</section>
+        </div><aside class="detail-panel wb-ui-surface">选中卡片详情</aside>
+      </div>`));
+    const support = page.locator('.overview-command-support');
+    for (const view of ['graph', 'list', 'projects']) {
+      await page.locator('.overview-command-deck').evaluate((el, value) => { el.dataset.overviewView = value; }, view);
+      const placement = await page.locator('.overview-command-deck').evaluate((deck, supportNode) => {
+        const lane = deck.getBoundingClientRect();
+        const dock = supportNode.getBoundingClientRect();
+        return { laneLeft: lane.left, laneWidth: lane.width, dockLeft: dock.left, dockWidth: dock.width };
+      }, await support.elementHandle());
+      expect(Math.abs((placement.dockLeft + placement.dockWidth / 2) - (placement.laneLeft + placement.laneWidth / 2)), view).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await browser.close();
+  }
+}, 10_000);
+
+it('scrolls the full card-list surface when archives are expanded and a detail is open', async () => {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await page.setContent(`<div class="workbench command-workbench" style="width:1280px;height:720px"><div class="workbench-grid has-detail" style="height:660px;min-height:0">
+      <div class="overview-content overview-command-deck" style="height:100%" data-overview-view="list"><header class="overview-command-header">业务总览</header><div class="overview-view wb-ui-surface">
+        <section class="graph-overview overview-card-list"><header class="graph-heading overview-card-heading"><h2>全部业务卡 27 张</h2></header>
+          <details class="overview-card-archives card-detail-fold" open><summary>已归档卡片</summary>${'<p class="overview-archived-card">合成归档记录</p>'.repeat(32)}</details>
+          <div class="business-card-grid">${Array.from({length:27}, (_, index) => `<button class="workspace-business-card">合成业务卡片 ${index + 1}</button>`).join('')}</div>
+        </section></div><section class="overview-command-support">CEO 工作区</section>
+      </div><aside class="detail-panel wb-ui-surface" role="complementary" aria-label="业务卡片详情">选中卡片详情${'<p>详情记录</p>'.repeat(30)}</aside>
+    </div></div>`);
+    await page.addStyleTag({ content: `${css}\n${overviewDesktopLayout}` });
+    const list = page.locator('.overview-card-list');
+    const archives = list.locator('.overview-card-archives');
+    const lastCard = list.locator('.business-card-grid button').last();
+    for (const viewport of [{ width: 900, height: 720 }, { width: 2560, height: 1392 }]) {
+      await page.setViewportSize(viewport);
+      await expect.poll(() => list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+      await expect.poll(() => page.locator('.detail-panel').evaluate(el => el.isConnected && el.getBoundingClientRect().height > 0)).toBe(true);
+      const before = await list.evaluate(el => el.scrollTop);
+      const archiveBounds = await archives.boundingBox();
+      await page.mouse.move(archiveBounds.x + archiveBounds.width / 2, archiveBounds.y + 20);
+      await page.mouse.wheel(0, 500);
+      await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(before);
+      await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await expect.poll(() => lastCard.evaluate(el => {
+        const item = el.getBoundingClientRect();
+        const scroller = el.closest('.overview-card-list').getBoundingClientRect();
+        return item.bottom <= scroller.bottom + 1;
+      })).toBe(true);
+      await list.evaluate(el => { el.scrollTop = 0; });
+    }
+  } finally {
+    await browser.close();
+  }
+}, 10_000);
+
 it('identifies the representative task on desktop business cards in both list views', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
@@ -30,9 +114,9 @@ it('identifies the representative task on desktop business cards in both list vi
     const read = adapter.getWorkspace;
     adapter.getWorkspace = async () => {
       const workspace = await read();
-      const cards = ['执行优先卡', '中断优先卡', '旧记录卡'].map((title, index) => ({
+      const cards = ['执行优先卡', '中断优先卡', '旧记录卡', ...Array.from({ length: 24 }, (_, index) => '合成滚动卡片 ' + index)].map((title, index) => ({
         ...workspace.cards[0], id: 'audit-card-' + index, title, projectName: '合成交办项目',
-        description: '业务说明', metrics: [],
+        description: '合成详情说明。'.repeat(80), metrics: [],
       }));
       const task = (id, index, day, status, goal) => ({
         ...workspace.handoffs[0], id, cardId: cards[index].id, goal,
@@ -95,6 +179,34 @@ it('identifies the representative task on desktop business cards in both list vi
       await open.and(page.locator(':focus')).waitFor();
       expect(await search.inputValue()).toBe('合成交办项目');
     }
+    await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    const scrollList = page.locator('.overview-card-list');
+    const scrollGrid = scrollList.locator('.business-card-grid').first();
+    for (const viewport of [{ width: 900, height: 640 }, { width: 2560, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      await expect.poll(() => scrollList.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+      const beforeListWheel = await scrollList.evaluate(el => el.scrollTop);
+      const listBounds = await scrollList.locator('.overview-card-heading').boundingBox();
+      await page.mouse.move(listBounds.x + listBounds.width / 2, listBounds.y + listBounds.height / 2);
+      await page.mouse.wheel(0, 500);
+      await expect.poll(() => scrollList.evaluate(el => el.scrollTop)).toBeGreaterThan(beforeListWheel);
+      await scrollList.evaluate(el => { el.scrollTop = 0; });
+    }
+    await scrollGrid.locator('button').first().focus();
+    await page.keyboard.press('PageDown');
+    await expect.poll(() => scrollList.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await scrollList.evaluate(el => { el.scrollTop = 0; });
+    await scrollList.getByRole('button', { name: '合成滚动卡片 0', exact: true }).press('Enter');
+    const scrolledDetail = page.getByRole('complementary', { name: '业务卡片详情' });
+    await scrollList.evaluate(el => { el.scrollTop = 0; });
+    const beforeOpenDetailWheel = await scrollList.evaluate(el => el.scrollTop);
+    const openListBounds = await scrollList.boundingBox();
+    await page.mouse.move(openListBounds.x + openListBounds.width / 2, openListBounds.y + openListBounds.height / 2);
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => scrollList.evaluate(el => el.scrollTop)).toBeGreaterThan(beforeOpenDetailWheel);
+    const detailBounds = await scrolledDetail.boundingBox();
+    expect(detailBounds.y).toBeGreaterThanOrEqual(0);
+    expect(detailBounds.y + detailBounds.height).toBeLessThanOrEqual(900);
   } finally {
     await browser.close();
   }
@@ -244,7 +356,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     const detail = page.getByRole('complementary', { name: '业务卡片详情' });
     const detailTitle = detail.getByRole('heading', { name: cardTitle, exact: true });
     await expect.poll(() => detailTitle.evaluate(el => document.activeElement === el)).toBe(true);
-    await detail.getByText('资料说明 / 指标口径', { exact: true }).press('Enter');
+    await detail.getByText('资料说明', { exact: true }).press('Enter');
     expect(await detail.locator('.detail-description').textContent()).toBe('合成资料说明无需放入按钮名称。'.repeat(90));
     await detail.getByRole('button', { name: '关闭详情', exact: true }).press('Enter');
     await expect.poll(() => graphCard.evaluate(el => document.activeElement === el)).toBe(true);

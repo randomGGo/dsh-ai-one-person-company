@@ -85,8 +85,11 @@ export function SupportDiagnostic({ payload, label, description, filename }) {
   return <details className="release-diagnostic-tools">
     <summary>{label}</summary>
     <p>{description}</p>
-    <textarea ref={preview} className="release-diagnostic-preview" aria-label="脱敏诊断预览" readOnly value={text} rows={8} spellCheck={false} />
     <div className="release-diagnostic-actions"><button className="button" type="button" onClick={copy}>复制诊断</button><button className="button" type="button" onClick={download}>下载 JSON</button></div>
     <p className="release-diagnostic-status" role="status">{feedback?.text === text ? feedback.message : ''}</p>
+    <details className="release-diagnostic-preview-details">
+      <summary>查看诊断内容</summary>
+      <textarea ref={preview} className="release-diagnostic-preview" aria-label="脱敏诊断预览" readOnly value={text} rows={8} spellCheck={false} />
+    </details>
   </details>;
 }

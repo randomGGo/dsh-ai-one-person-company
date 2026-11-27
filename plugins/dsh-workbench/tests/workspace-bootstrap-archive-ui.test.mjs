@@ -375,8 +375,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const input = desk.getByRole('textbox', { name: '交办目标', exact: true });
       await input.fill('合成任务：整理工作台发布说明');
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
-      await desk.getByText('目标已保存。', { exact: true }).waitFor();
-      await desk.getByRole('button', { name: /合成任务：整理工作台发布说明.*待确认归属/u }).waitFor();
+      await desk.getByText('目标已保存。接下来确认这项任务放在哪张卡片下。', { exact: true }).waitFor();
+      await desk.getByRole('button', { name: /合成任务：整理工作台发布说明.*待选业务卡片/u }).waitFor();
       await input.fill('帮我生成协作档案');
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
       await desk.getByRole('heading', { name: '创建个人协作档案' }).waitFor();
@@ -518,15 +518,15 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     const trial = page.locator('details.todo-model-trial-fold');
     const trialSummary = trial.locator(':scope > summary');
     await trialSummary.click();
-    await trial.getByRole('status').filter({ hasText: '正在读取模型试跑记录' }).waitFor();
+    await trial.getByRole('status').filter({ hasText: '正在读取测试请求记录' }).waitFor();
     await page.waitForFunction(() => window.modelTrialReads.length === 1);
     await trialSummary.click();
     await trialSummary.click();
     await page.waitForFunction(() => window.modelTrialReads.length === 2);
     await page.evaluate(() => window.modelTrialReads[1].reject(new Error('合成读取失败')));
-    await trial.getByRole('alert').filter({ hasText: '试跑记录读取失败' }).waitFor();
-    await trial.getByRole('button', { name: '重试读取试跑记录' }).press('Enter');
-    await trial.getByRole('status').filter({ hasText: '正在读取模型试跑记录' }).waitFor();
+    await trial.getByRole('alert').filter({ hasText: '测试条件读取失败' }).waitFor();
+    await trial.getByRole('button', { name: '重新读取测试条件' }).press('Enter');
+    await trial.getByRole('status').filter({ hasText: '正在读取测试请求记录' }).waitFor();
     expect(await trialSummary.evaluate((summary) => summary === document.activeElement && summary.parentElement.open)).toBe(true);
     await page.waitForFunction(() => window.modelTrialReads.length === 3);
     await page.evaluate(() => {
@@ -534,7 +534,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       window.modelTrialReads[0].resolve({ ...state, modelTrialRunAvailable: true });
       window.modelTrialReads[2].resolve(state);
     });
-    await trial.getByText(/没有可点击的发送入口/).waitFor();
+    await trial.getByText(/当前环境暂不支持安全测试请求/).waitFor();
     await trialSummary.click();
     await nav.getByRole('button', { name: /总览/ }).click();
     await page.getByRole('button', { name: '卡片列表', exact: true }).click();

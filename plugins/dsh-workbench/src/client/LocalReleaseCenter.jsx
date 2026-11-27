@@ -567,8 +567,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       </div>
       <div id="release-notice-body" className="release-notice-body" hidden={!noticeOpen}>
         <h4>{releaseNotes.title}</h4>
-        <h4>本次变更</h4><ul>{releaseNotes.changes.map((item) => <li key={item}>{item}</li>)}</ul>
-        <h4>已知限制</h4><ul>{releaseNotes.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
+        <div className="release-note-details">
+          <details><summary>本次变更（{releaseNotes.changes.length} 项）</summary><h4>本次变更</h4><ul>{releaseNotes.changes.map((item) => <li key={item}>{item}</li>)}</ul></details>
+          <details><summary>已知限制（{releaseNotes.limitations.length} 项）</summary><h4>已知限制</h4><ul>{releaseNotes.limitations.map((item) => <li key={item}>{item}</li>)}</ul></details>
+        </div>
         <div className="release-guides">
           <details><summary>安装指引</summary><ol>{releaseNotes.installSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>
           <details><summary>回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol></details>

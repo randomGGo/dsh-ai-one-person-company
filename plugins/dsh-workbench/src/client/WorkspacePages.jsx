@@ -2356,7 +2356,7 @@ function TodoUnreadableResult({ tasks, cards, unreadableCount, onRefresh, refres
   </div>;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2553,6 +2553,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       </>}
     </section>
     {primaryComposer}
+    {pendingGoals}
     <section className="todo-task-queue" aria-label="任务跟进">
     {(hasReadableTasks || hasUnreadableTasks || query) && <div className="todo-control-strip">
     {hasReadableTasks &&
@@ -2602,7 +2603,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
         unreadableCount={unreadableHandoffs.length} onRefresh={onRefreshWorkspace} refreshBlocked={refreshBlocked}
         onRestoreFocus={() => (searchControl.current ?? composerTriggerRef?.current)?.focus()} />}
     </div>
-    {!hasReadableTasks && !hasUnreadableTasks && !query.trim() && !composerOpen &&
+    {!pendingGoals && !hasReadableTasks && !hasUnreadableTasks && !query.trim() && !composerOpen &&
       <p className="workspace-empty"><b>还没有交办记录</b><span>{composerHasDraft ? '点「继续交办草稿」回到已填写的内容。' : `点「新建交办」写下目标。${cards.length ? '可选择已有卡片，也可稍后选择归属。' : '可在交办时新建卡片，也可先保存目标。'}`}</span></p>}
     {!unreadableMatches.length && (hasReadableTasks || query.trim()) && !matchedCount && !searchIncomplete && <div className="workspace-empty"><b>{emptyTaskTitle}</b>
       {numberLookup && <span>{bySuffix ? '请核对列表中显示的编号末尾，也可粘贴完整编号。'

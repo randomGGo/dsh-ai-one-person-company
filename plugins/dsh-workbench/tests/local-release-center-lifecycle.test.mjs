@@ -600,6 +600,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await openReleaseOptions(page);
       await diagnostics.getByText('反馈与本机诊断', { exact: true }).click();
       await expectText(diagnostics, '反馈时可附上诊断文件和遇到问题前的操作。');
+      expect(await diagnostics.getByLabel('脱敏诊断预览').isVisible()).toBe(false);
+      await diagnostics.getByText('查看诊断内容', { exact: true }).click();
+      expect(await diagnostics.getByLabel('脱敏诊断预览').isVisible()).toBe(true);
       expect(evidenceReads).toBe(0);
       await openReleaseOptions(page);
       await page.getByRole('button', { name: '核对构建清单' }).click();
@@ -681,6 +684,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
       const releaseNotes = page.getByRole('region', { name: '当前更新说明' });
       expect(await releaseNotes.getByRole('heading', { name: '已知限制' }).count()).toBe(0);
       await releaseNotes.getByRole('button', { name: '查看完整更新说明' }).press('Enter');
+      expect(await releaseNotes.getByText(/已知限制（\d+ 项）/).count()).toBe(1);
+      expect(await releaseNotes.getByRole('heading', { name: '已知限制' }).count()).toBe(0);
+      await releaseNotes.locator('.release-note-details details').nth(1).locator('summary').click();
       expect(await releaseNotes.getByRole('heading', { name: '已知限制' }).count()).toBe(1);
       await releaseNotes.getByRole('button', { name: '标记已读并收起' }).press('Enter');
       expect(await releaseNotes.getByRole('heading', { name: '已知限制' }).count()).toBe(0);
@@ -739,6 +745,8 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await preview.isVisible()).toBe(false);
       await openReleaseOptions(page);
       await diagnostic.getByText('反馈与本机诊断', { exact: true }).click();
+      expect(await preview.isVisible()).toBe(false);
+      await diagnostic.getByText('查看诊断内容', { exact: true }).click();
       expect(await preview.isVisible()).toBe(true);
       await diagnostic.getByRole('button', { name: '复制诊断' }).click();
       await expect.poll(() => preview.evaluate(el => el === document.activeElement && el.selectionEnd === el.value.length)).toBe(true);

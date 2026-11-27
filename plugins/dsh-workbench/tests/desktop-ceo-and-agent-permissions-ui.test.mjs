@@ -339,7 +339,8 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(new Set(geometry.map(({ y, height, titleY }) => JSON.stringify([y, height, titleY]))).size, JSON.stringify(geometry)).toBe(1);
     expect(geometry[0].height).toBeLessThanOrEqual(60);
     const canvas = await page.locator('.overview-command-canvas').boundingBox();
-    expect((await support.boundingBox()).x).toBeCloseTo(canvas.x, 0);
+    const dock = await support.boundingBox();
+    expect(dock.x + dock.width / 2).toBeCloseTo(canvas.x + canvas.width / 2, 0);
     const inactiveColors = await summaries.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor));
     expect(inactiveColors[0]).not.toBe(inactiveColors[1]);
     expect(inactiveColors[1]).toBe(inactiveColors[2]);
@@ -631,7 +632,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       [/^待用户终验/, /^查看结果：合成日报任务 2/],
       [/^失败诊断/, /^查看任务：检查播放量变化/],
       [/^验收队列 ·/, /^查看复核记录：合成日报任务 1 .* · 任务编号末尾 /u, true],
-      [/^最近巡查快照/, /^查看任务：合成快照中可打开的任务/],
+      [/^最近检查结果/, /^查看任务：合成快照中可打开的任务/],
     ]) {
       const group = history.locator('details > summary').filter({ hasText: groupName });
       await group.press('Enter');
@@ -735,15 +736,12 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     expect(await savedStatus.evaluate((node, region) => node === region && !node.querySelector('button'), goalStatusRegion)).toBe(true);
     await historical.keyboard.press('Enter');
     const targets = historical.getByRole('region', { name: '目标归属记录' });
-    const savedGoal = targets.locator('#unassigned-target-synthetic-ceo-target').getByText(goal, { exact: true });
-    await expect.poll(() => savedGoal.evaluate(heading => {
-      const rect = heading.getBoundingClientRect();
-      return heading === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight;
-    })).toBe(true);
-    await historical.keyboard.press('Tab');
     const targetRow = targets.locator('#unassigned-target-synthetic-ceo-target');
     const cardSelect = targetRow.getByRole('combobox', { name: `关联业务卡片：${goal}`, exact: true });
-    expect(await cardSelect.evaluate(control => control === document.activeElement)).toBe(true);
+    await expect.poll(() => cardSelect.evaluate(control => {
+      const rect = control.getBoundingClientRect();
+      return control === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight;
+    })).toBe(true);
 
     const saveAssociation = targetRow.getByRole('button', { name: '保存关联', exact: true });
     const createHandoff = targetRow.getByRole('button', { name: '创建交办', exact: true });
@@ -767,8 +765,8 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const association = { targetId: 'synthetic-ceo-target', cardId: 'fixture-card-1', expectedCardId: null };
     expect(await historical.evaluate(() => window.targetCardSaves)).toEqual([association, association]);
     await historical.evaluate(() => window.completeTargetCardSave());
-    await targetRow.getByRole('status').filter({ hasText: '关联已保存' }).waitFor();
-    await targetRow.getByText(/^已关联：抖音账号内容增长(?:$| · )/u).waitFor();
+    await targetRow.getByRole('status').filter({ hasText: '已选好业务卡片' }).waitFor();
+    await targetRow.getByText(/^抖音账号内容增长.*负责人/u).waitFor();
     await expect.poll(() => createHandoff.evaluate(button => button === document.activeElement && !button.disabled)).toBe(true);
     const handoffProgress = targetRow.getByRole('status').filter({ hasText: '正在创建交办' });
     const handoffError = targetRow.getByRole('alert').filter({ hasText: '暂未确认交办已创建' });
@@ -788,8 +786,8 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       { targetId: association.targetId }, { targetId: association.targetId },
     ]);
     await historical.evaluate(() => window.completeTargetHandoff());
-    await targetRow.getByRole('status').filter({ hasText: '已关联交办，状态为待手动执行' }).waitFor();
-    const openHandoff = targetRow.getByRole('button', { name: '打开既有交办', exact: true });
+    await targetRow.getByRole('status').filter({ hasText: '交办已创建' }).waitFor();
+    const openHandoff = targetRow.getByRole('button', { name: '打开交办', exact: true });
     await expect.poll(() => openHandoff.evaluate(button => document.activeElement === button)).toBe(true);
     await historical.keyboard.press('Enter');
     await historical.getByRole('heading', { name: goal, exact: true }).waitFor();

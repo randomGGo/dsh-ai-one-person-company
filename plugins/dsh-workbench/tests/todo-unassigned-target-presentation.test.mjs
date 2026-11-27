@@ -38,7 +38,9 @@ describe('待办目标归属展示', () => {
     const html = renderToStaticMarkup(React.createElement(Workbench, { adapter: {} }));
     expect(html).toContain(`<strong class="unassigned-target-goal" tabindex="-1">${synthetic.goal}</strong>`);
     expect(html).toContain(synthetic.cardTitle);
-    expect(html).toContain('保存关联不会自动执行任务。');
+    expect(html).toContain('创建交办后可以安排分工，任务仍需单独启动。');
+    expect(html.indexOf('安排已保存的目标')).toBeLessThan(html.indexOf('任务跟进'));
+    expect(html).not.toContain('还没有交办记录');
     expect(html).toContain(`aria-label="关联业务卡片：${synthetic.goal}"`);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>保存关联<\/button>/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>创建交办<\/button>/);

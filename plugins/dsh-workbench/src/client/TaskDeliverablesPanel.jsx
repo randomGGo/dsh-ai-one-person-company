@@ -455,7 +455,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
           : error === 'goal-workflow-delivery-refresh-failed' ? '当前成果读取失败，请重试。' : '终验保存结果待核对，请先读取当前成果。'}</p>}
       {error && onRefresh &&
         <button type="button" ref={recheckButton} className="button" disabled={busy || refreshing} onClick={reload}>打开当前成果</button>}
-      <button type="button" className="button" disabled={busy || submitting || refreshing || !filesReady || Boolean(error)}
+      <button type="button" className="button button-primary" disabled={busy || submitting || refreshing || !filesReady || Boolean(error)}
         onClick={submit}>接受此版本</button>
     </details>}
   </div>;
@@ -540,6 +540,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const decisionLabel = accepted ? '终验回执' : '终验决定';
   const decision = reviewed && <section key="decision" className="delivery-review-decision" aria-label={decisionLabel}>
     <h6>{decisionLabel}</h6>
+    {canConfirm && result}
     <WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
       files={files} filesReady={filesReady} fileTargetId={fileTargetId} previewUnavailable={previewUnavailable}
       busy={busy} onAccept={onAccept} onRefresh={onRefresh}
@@ -607,7 +608,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       {(canConfirm || accepted) && <button className={canConfirm ? 'button button-primary' : 'button'} type="button"
         aria-controls={canConfirm && !filesReady ? fileTargetId : acceptanceId} onClick={openAcceptance}>
         {accepted ? '查看终验回执' : filesReady ? '前往终验确认' : previewUnavailable ? '核对文件来源' : '先核对必交文件'}</button>}
-      {!accepted && result}
+      {!accepted && !canConfirm && result}
     </header>
     {accepted ? [decision, evidence] : [evidence, decision]}
     {attempt?.resultDigest && <details><summary>第 {step.attempt} 轮 · 交付结果指纹</summary><code>{attempt.resultDigest}</code></details>}

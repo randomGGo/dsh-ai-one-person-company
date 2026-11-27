@@ -20,6 +20,12 @@ const statuses = {
   running: ['running', '执行中'],
   completed: ['done', '已完成'],
 };
+const workflowStatuses = {
+  planned: ['attention', '待确认分工'],
+  dispatched: ['running', '子任务已分配'],
+  submitted: ['attention', '待复核'],
+  rework: ['attention', '待返工'],
+};
 const archiveFailureText = {
   unbound: '还没有绑定协作档案。可先交办，通用档案会整理已保存的任务和项目记录。',
   unavailable: '原档案暂时无法读取。可继续交办，或前往档案设置处理原绑定。',
@@ -30,30 +36,31 @@ export function AssignmentGoal({ goal, busy, feedback, savedId, saveButton, chec
   onChange, onSave, onCheck, onViewReceipt }) {
   return <section className="assignment-intake" aria-label="给 CEO 交办目标">
     <h2>今天想推进什么？</h2>
-    <p>写下你想要的结果。保存后可以核对归属，再确认分工和启动。</p>
+    <p>写一句你想要的结果。保存后，选择业务卡片，再安排分工。</p>
     <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="assignment-composer">
       <label>交办目标
         <textarea rows={3} value={goal} maxLength={500} disabled={busy}
           placeholder="例如：整理一份安装指南，写完请另一位 Agent 检查。" onChange={(event) => onChange(event.target.value)} />
       </label>
       <div className="button-row assignment-composer-actions">
-        <button className="button button-primary" type="submit" ref={saveButton} disabled={busy || !goal.trim()}>交给 CEO</button>
-        {savedId && <button className="button" type="button" ref={receiptButton} onClick={onViewReceipt}>去待办确认归属与分工</button>}
+        <button className={savedId ? 'button' : 'button button-primary'} type="submit" ref={saveButton} disabled={busy || !goal.trim()}>交给 CEO</button>
+        {savedId && <button className="button button-primary" type="button" ref={receiptButton} onClick={onViewReceipt}>继续安排任务</button>}
         {feedback?.canCheck && <button ref={checkButton} className="button" type="button" disabled={busy} onClick={onCheck}>核对本次保存</button>}
       </div>
       {(feedback?.saving || feedback?.checking || savedId) && <p className="task-save-feedback" role="status">
-        {feedback?.saving ? '正在保存目标…' : feedback?.checking ? '正在核对本次保存…' : '目标已保存。'}
+        {feedback?.saving ? '正在保存目标…' : feedback?.checking ? '正在核对本次保存…' : '目标已保存。接下来确认这项任务放在哪张卡片下。'}
       </p>}
       {feedback?.error && <p className="notice notice-error task-save-feedback" role="alert">{feedback.error}</p>}
     </form>
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, statusForTask, needsDecision, group, onGroupChange, onOpenTask, onOpenTarget, busy, headingRef }) {
+export function AssignmentTasks({ handoffs, targets, statusForTask, activeWorkflowByTask, needsDecision, group, onGroupChange, onOpenTask, onOpenTarget, onViewAll, busy, headingRef }) {
   const rows = [...targets.filter(target => !target.handoffId).map(target => ({
-    key: 'target:' + target.id, goal: target.goal, group: 'attention', status: target.cardId ? '待确认分工' : '待确认归属', target,
+    key: 'target:' + target.id, goal: target.goal, group: 'attention', status: target.cardId ? '待创建任务' : '待选业务卡片', target,
   })), ...handoffs.flatMap(handoff => {
-    const status = statuses[statusForTask(handoff)];
+    const taskStatus = statusForTask(handoff);
+    const status = (taskStatus === 'workflow_followup' && workflowStatuses[activeWorkflowByTask?.get(handoff.id)?.status]) || statuses[taskStatus];
     if (needsDecision.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '需要你决定', handoff }];
     if (!status) return [];
     return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], handoff }];
@@ -76,7 +83,7 @@ export function AssignmentTasks({ handoffs, targets, statusForTask, needsDecisio
         </button>
       </li>)}
     </ul> : <p className="empty">当前没有{group === 'attention' ? '需要你处理的' : group === 'running' ? '进行中的' : '已完成的'}任务。</p>}
-    {visible.length > 8 && <p className="note">这里显示前 8 项，全部任务可在「待办」中查看。</p>}
+    {visible.length > 8 && <p className="note">这里显示前 8 项。<button className="text-link" type="button" onClick={onViewAll}>去待办查看全部</button></p>}
   </section>;
 }
 

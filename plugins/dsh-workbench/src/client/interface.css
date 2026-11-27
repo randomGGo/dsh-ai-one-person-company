@@ -672,7 +672,7 @@
 }
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-control-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 440px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(440px, 45%));
   align-items: end;
   gap: 8px 16px;
   margin-block-end: 12px;
@@ -785,6 +785,8 @@
   max-width: 72rem;
   min-width: 0;
 }
+.workbench .overview-command-deck > .overview-view > .overview-card-list { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.workbench .overview-card-list .business-card-grid { flex: 0 0 auto; overflow: visible; }
 .workbench .overview-card-archives > button { margin: 0 0 8px; }
 .workbench .archive-list-search { display: grid; gap: 4px; max-width: 26rem; margin-block: 6px 10px; }
 .workbench .archive-list-search input { width: 100%; min-width: 0; box-sizing: border-box; }
