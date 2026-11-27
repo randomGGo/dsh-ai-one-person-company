@@ -852,6 +852,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await otherRow.getByRole('button', { name: '复制任务编号' }).press('Enter');
     await expect.poll(() => page.evaluate(() => window.copiedTaskNumber)).toBe('任务编号：a-two');
     const session = otherRow.getByText('本任务当前会话记录（1）', { exact: true });
+    expect(await session.isVisible()).toBe(false);
+    await otherRow.getByText('运行与技术记录', { exact: true }).press('Enter');
     await session.click();
     await otherRow.getByText(/session-a-two.*请求 execution-a-two/).waitFor();
     await otherRow.locator('details.task-deliverables > summary').click();
