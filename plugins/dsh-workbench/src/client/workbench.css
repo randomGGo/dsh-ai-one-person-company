@@ -690,8 +690,10 @@
 .workbench .model-trial-success { margin: 0; color: #bce6d7; font-size: 12px; }
 .workbench .model-trial-error { margin: 0; color: #ffd5cb; font-size: 12px; }
 @media (max-width: 620px) { .workbench .model-trial-form { grid-template-columns: minmax(0, 1fr); } .workbench .model-trial-form .model-trial-basis, .workbench .model-trial-form > .model-trial-note, .workbench .model-trial-actions { grid-column: auto; } }
-.workbench .context-governance-panel > label.context-governance-confirm { display: flex; min-width: 0; align-items: flex-start; gap: 8px; line-height: 1.5; }
-.workbench .context-governance-panel > label.context-governance-confirm input { width: auto; min-width: 0; flex: 0 0 auto; margin: 2px 0 0; padding: 0; accent-color: #67c5b8; }
+.workbench .context-governance-panel { overflow-wrap: anywhere; }
+.workbench .context-progress-editor { display: grid; gap: 8px; margin-top: 8px; }
+.workbench .context-progress-editor > label.context-governance-confirm { display: flex; min-width: 0; align-items: flex-start; gap: 8px; line-height: 1.5; }
+.workbench .context-progress-editor > label.context-governance-confirm input { width: auto; min-width: 0; flex: 0 0 auto; margin: 2px 0 0; padding: 0; accent-color: #67c5b8; }
 
 
 .workbench .todo-handoff-fold { flex: 0 0 auto; margin: 0 0 12px; border: 1px solid #304650; border-radius: 9px; padding: 10px 12px; background: linear-gradient(135deg, #172630, #121d25); }

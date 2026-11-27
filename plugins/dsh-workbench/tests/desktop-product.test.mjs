@@ -495,8 +495,8 @@ describe('DSH desktop product actions', () => {
       expect(workspace).toMatchObject({ companyRolesCapability: true, goalWorkflowCapability: true, unassignedTargetHandoffCapability: true, archiveWorkspaceCapability: true });
       expect(workspace.agents.some((item) => item.id === PREVIEW_TASK_WORKFLOW_AGENT_ID)).toBe(true);
       const inactiveEntry = workspace.organizationCatalog.inactiveAgents.find((item) => item.id === inactive.id);
-      expect(inactiveEntry).toMatchObject({ id: inactive.id, name: inactive.name, projectName: '合成项目', status: 'disabled' });
-      expect(Object.keys(inactiveEntry).sort()).toEqual(['id', 'managerId', 'name', 'positionId', 'projectName', 'skillIds', 'status']);
+      expect(inactiveEntry).toMatchObject({ id: inactive.id, name: inactive.name, projectName: '合成项目', status: 'disabled', archivedAt: null });
+      expect(Object.keys(inactiveEntry).sort()).toEqual(['archivedAt', 'id', 'managerId', 'name', 'positionId', 'projectName', 'skillIds', 'status']);
       expect(JSON.stringify(inactiveEntry)).not.toContain('private instructions');
       await expect(guest.getWorkspace()).rejects.toThrow('owner-required');
       expect((await owner.invokeProductAction({ method: 'getArchiveLocation', args: [] })).value).toMatchObject({ root: null, bindingId: null });

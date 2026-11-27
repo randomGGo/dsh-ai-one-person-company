@@ -5041,9 +5041,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const isTask = item.snapshot?.purpose !== 'query';
               const showEvidenceHeading = hasFirstActions && isTask;
               const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
+              const archiveMaintenanceAvailable = isTask && workspace.archiveMaintenanceCapability === true && typeof adapter.listArchiveMaintenanceProposals === 'function';
               const renderRelatedSections = (workflowRead) => <>
                 {isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function' &&
-                  <ContextGovernancePanel adapter={adapter} handoff={item} handoffs={relatedHandoffs} overviewAvailable={workspace.sessionGovernanceOverviewCapability === true} />}
+                  <ContextGovernancePanel adapter={adapter} handoff={item} handoffs={relatedHandoffs} overviewAvailable={workspace.sessionGovernanceOverviewCapability === true}
+                    onOpenArchiveMaintenance={archiveMaintenanceAvailable ? (event) => {
+                      const archive = event.currentTarget.closest('details.handoff-row')?.querySelector('.archive-maintenance-panel');
+                      if (!archive) return false;
+                      archive.open = true;
+                      revealTaskControl(archive.querySelector('summary'), detailRef.current, 'nearest');
+                      return true;
+                    } : undefined} />}
                 <TaskDiagnosticsPanel workflowRead={workflowRead} handoff={item} executionSettings={workspace.executionSettings}
                   executionQueueWait={workspace.executionQueueWait}
                   platformAvailable={isTask && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function'}
@@ -5149,7 +5157,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 ])}
                 onPreflight={(value) => setExecutionPreflights((old) => ({ ...old, [item.id]: value }))} />}
               {item.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function' && <DouyinHandoffEvidence key={item.id} adapter={adapter} handoffId={item.id} />}
-              {item.snapshot?.purpose !== 'query' && workspace.archiveMaintenanceCapability === true && typeof adapter.listArchiveMaintenanceProposals === 'function' && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
+              {archiveMaintenanceAvailable && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
               {item.snapshot?.purpose !== 'query' && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}
               {!item.snapshot.card && <small>冻结于 {formatDate(item.snapshot.capturedAt)}</small>}
               {item.execution?.sessionId && <p><b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成会话' : item.execution.sessionKind === 'local-text' ? '本机文本会话' : item.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话'}：</b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成试点，不连接 DSH' : <code>{item.execution.sessionId}</code>}</p>}
