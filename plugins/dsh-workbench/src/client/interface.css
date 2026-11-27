@@ -739,11 +739,13 @@
 .workbench.command-workbench .todo-page .workspace-task-row > :is(.button, .button-row) { align-self: flex-start; }
 .workbench.command-workbench .agent-settings-page .workspace-page-heading { margin-bottom: 12px; padding-bottom: 10px; }
 .workbench.command-workbench .agent-settings-page .agent-desktop-heading h3 { font-size: 16px; line-height: 1.4; letter-spacing: 0; }
-@media (max-width: 1000px) {
+@container workbench-pane (max-width: 1000px) {
   .workbench.command-workbench .todo-page.wb-ui-surface .todo-control-strip { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 620px) {
   .workbench.command-workbench { padding-inline: 10px; }
+}
+@container workbench-pane (max-width: 580px) {
   .workbench.command-workbench .todo-page.wb-ui-surface .todo-toolbar { grid-template-columns: minmax(0, 1fr); }
 }
 

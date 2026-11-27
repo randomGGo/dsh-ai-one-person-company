@@ -499,7 +499,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await todoTab.press('Enter');
       const taskSearch = desk.getByRole('searchbox', { name: '搜索任务' });
       const todoAttribution = desk.getByRole('region', { name: '任务筛选结果' });
+      await desk.setViewportSize({ width: 1040, height: 690 });
+      const workbenchHost = desk.locator('#root');
+      await workbenchHost.evaluate(node => { node.style.width = '760px'; });
       await taskSearch.fill('较早的合成目标');
+      expect((await taskSearch.boundingBox()).width).toBeGreaterThan(220);
+      await workbenchHost.evaluate(node => { node.style.width = ''; });
+      await desk.setViewportSize({ width: 720, height: 690 });
       await todoAttribution.getByRole('button', { name: /查看任务：CEO 判断归属 · 较早的合成目标.*desk-new-attribution/u }).waitFor();
       await todoAttribution.getByRole('button', { name: /查看任务：CEO 判断归属 · 较早的合成目标.*desk-earlier-attribution/u }).waitFor();
       expect(await todoAttribution.getByText('合成内部归属指令', { exact: true }).count()).toBe(0);
