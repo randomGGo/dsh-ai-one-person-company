@@ -266,6 +266,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await guideToggle.press('Enter');
       await guide.getByText(/「交付详情」会显示复核状态和下一位处理人/).waitFor();
       await recovery.getByRole('button', { name: '可选：绑定或新建协作档案' }).waitFor();
+      expect(await guide.getByRole('button', { name: '按编号查找任务', exact: true }).count()).toBe(0);
+      await guide.getByRole('button', { name: '前往 Agent 设置', exact: true }).press('Enter');
+      const nav = recovery.getByRole('navigation', { name: '工作台主导航' });
+      await nav.getByRole('button', { name: 'Agent 设置', exact: true }).and(recovery.locator(':focus')).waitFor();
+      await recovery.getByRole('button', { name: '新增 Agent', exact: true }).waitFor();
+      await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+      await guideToggle.press('Enter');
       await guideToggle.press('Enter');
       expect(await guide.getByRole('list').count()).toBe(0);
       expect(await recovery.getByRole('alert').count()).toBe(0);
@@ -322,7 +329,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstUse.getByText('还没有交办记录', { exact: true }).waitFor();
       expect(await firstUse.getByRole('navigation', { name: '常用任务筛选' }).count()).toBe(0);
       expect(await firstUse.getByRole('combobox', { name: '其他状态' }).count()).toBe(0);
-      await firstUse.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+      const firstUseNav = firstUse.getByRole('navigation', { name: '工作台主导航' });
+      await firstUseNav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+      await firstUse.locator('details.workbench-first-use > summary').press('Enter');
+      await firstUse.getByRole('button', { name: '打开交办表单', exact: true }).press('Enter');
       const input = firstUse.getByRole('textbox', { name: '交办目标' });
       await firstUse.waitForFunction((element) => element === document.activeElement, await input.elementHandle());
       await firstUse.getByRole('button', { name: '新建业务卡片' }).waitFor();
@@ -582,6 +592,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await todo.evaluate(() => window.reads.full)).toBe(0);
     const search = todo.getByRole('searchbox', { name: '搜索任务' });
     await search.fill('合成 Agent');
+    await taskList.getByText('合成交办', { exact: true }).waitFor();
+    await todo.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '总览', exact: true }).press('Enter');
+    await todo.locator('details.workbench-first-use > summary').press('Enter');
+    await todo.getByRole('button', { name: '按编号查找任务', exact: true }).press('Enter');
+    await search.and(todo.locator(':focus')).waitFor();
+    expect(await search.inputValue()).toBe('合成 Agent');
     await taskList.getByText('合成交办', { exact: true }).waitFor();
     await todo.waitForFunction(() => window.todoReads.overview.includes('fixture-overview'));
     expect(await todo.evaluate(() => window.todoReads.fullRefresh)).toEqual([]);

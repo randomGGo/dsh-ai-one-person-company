@@ -3802,6 +3802,36 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
+  const openTodoComposer = () => {
+    if (!composerOpen) {
+      if (hasOtherDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
+      if (!composerHasDraft) {
+        detailOrigin.current = captureDetailOrigin();
+        selectedIdRef.current = null;
+        setSelectedId(null);
+        setSelectedHandoffId(null);
+        setArchivedHandoff(null);
+        setDraft(emptyCard());
+        setComposerCardId('');
+        setComposerFixedCard(false);
+      }
+      setComposerOpen(true);
+      setError('');
+    }
+    requestAnimationFrame(() => {
+      const goalControl = composerRef.current?.querySelector('[data-handoff-save-recovery]:not([disabled]), textarea:not([readonly]):not([disabled])');
+      goalControl?.focus({ preventScroll: true });
+      goalControl?.scrollIntoView({ block: 'nearest' });
+    });
+  };
+
+  const openFirstUsePage = (tabId, findControl) => {
+    if (!changeTab(tabId)) return;
+    requestAnimationFrame(() => {
+      (findControl?.() ?? workbenchNav.current?.querySelector('[aria-current="page"]'))?.focus();
+    });
+  };
+
   const openReleaseCenter = (checkMetadata) => {
     if (busyRef.current) return;
     if (archivePathDirty) {
@@ -4159,9 +4189,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <summary>快速上手</summary>
       {firstWorkspace && starterCardIds.size > 0 && <p>工作台已预置 {starterCardIds.size} 张卡片。</p>}
       <ol>
-        <li>在「Agent 设置」新建或继续配置成员。已有合适的 Agent 可以直接选用。</li>
-        <li>在「待办 → 新建交办」写目标，选择或新建业务卡片，选好负责人后点「保存交办」。详情会显示任务编号和「待启动」状态。</li>
-        <li>回到「待办」，用任务编号搜索并打开原任务。有成果后，可查看执行结果。分步任务的「交付详情」会显示复核状态和下一位处理人。</li>
+        <li>在「Agent 设置」新建或继续配置成员。已有合适的 Agent 可以直接选用。{' '}
+          <button type="button" className="text-link" onClick={() => openFirstUsePage('agentSettings')}>前往 Agent 设置</button>
+        </li>
+        <li>写目标，选择或新建业务卡片，选好负责人后点「保存交办」。详情会显示任务编号和「待启动」状态。{' '}
+          <button type="button" className="text-link" onClick={() => { if (changeTab('todo')) openTodoComposer(); }}>打开交办表单</button>
+        </li>
+        <li>回到「待办」，用任务编号搜索并打开原任务。有成果后，可查看执行结果。分步任务的「交付详情」会显示复核状态和下一位处理人。{' '}
+          {(todoHandoffs.length > 0 || workspace.unreadableHandoffs.length > 0) && <button type="button" className="text-link"
+            onClick={() => openFirstUsePage('todo', () => todoResultsRef.current?.closest('.todo-page')
+              ?.querySelector('.todo-toolbar input[type="search"]'))}>按编号查找任务</button>}
+        </li>
       </ol>
       {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>
         {workspace.archiveBindingId ? '查看协作档案设置' : '可选：绑定或新建协作档案'}
@@ -4387,27 +4425,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState}
         resultSummaryRevision={workspace.overviewHandoffsRevision} readResultSummaries={adapter.getOverviewResultSummaries}
         onRefreshWorkspace={refreshWorkbench} refreshBlocked={refreshBlocked}
-        handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} activeWorkflowByTask={activeWorkflowByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={() => {
-        if (!composerOpen) {
-          if (hasOtherDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
-          if (!composerHasDraft) {
-            detailOrigin.current = captureDetailOrigin();
-            selectedIdRef.current = null;
-            setSelectedId(null);
-            setSelectedHandoffId(null);
-            setArchivedHandoff(null);
-            setDraft(emptyCard());
-            setComposerCardId('');
-            setComposerFixedCard(false);
-          }
-          setComposerOpen(true);
-          setError('');
-        }
-        requestAnimationFrame(() => {
-          const goalControl = composerRef.current?.querySelector('[data-handoff-save-recovery]:not([disabled]), textarea:not([readonly]):not([disabled])');
-          goalControl?.focus({ preventScroll: true });
-          goalControl?.scrollIntoView({ block: 'nearest' });
-        }); }}
+        handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} activeWorkflowByTask={activeWorkflowByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={openTodoComposer}
         reviewReadFeedback={todoReviewReadFeedback} taskReadFeedback={todoRowReadFeedback}
         composerOpen={composerOpen}
         composerHasDraft={composerHasDraft}
