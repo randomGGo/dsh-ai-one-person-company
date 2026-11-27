@@ -369,8 +369,8 @@ export function focusDeliveryAcceptance(acceptance, onFocusReceipt) {
   if (target.tagName === 'DETAILS') target.open = true;
   const control = target.tagName === 'DETAILS' ? target.querySelector(':scope > summary') : target;
   const receipt = target.tagName === 'DIV' ? target.closest('.delivery-review-decision') : null;
-  if (receipt && onFocusReceipt) {
-    onFocusReceipt(control, receipt);
+  if (control && onFocusReceipt) {
+    onFocusReceipt(control, receipt ?? control, { block: receipt ? 'start' : 'center', withinTaskPane: true });
     return true;
   }
   control?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
@@ -378,7 +378,7 @@ export function focusDeliveryAcceptance(acceptance, onFocusReceipt) {
   return Boolean(control);
 }
 
-function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTargetId, previewUnavailable, busy, onAccept, onRefresh, note, onNoteChange, acceptanceRef }) {
+function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTargetId, previewUnavailable, busy, onAccept, onRefresh, note, onNoteChange, acceptanceRef, onOpenAcceptance }) {
   const fileRequirementId = useId();
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -434,7 +434,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
       <p>本次确认对应第 {attempt.attempt} 轮的成果。</p>
       {files.length > 0 && (filesReady ? <p>保存时会重新核对文件版本。</p> : <p>
         <span id={fileRequirementId}>{previewUnavailable ? '当前无法预览必交文件，暂不能终验。' : '请先预览同一工作区版本的全部必交文件。'}</span>{' '}
-        <button type="button" className="text-link" aria-describedby={fileRequirementId} onClick={() => focusDeliveryAcceptance(acceptanceRef.current)}>
+        <button type="button" className="text-link" aria-describedby={fileRequirementId} onClick={onOpenAcceptance}>
           {previewUnavailable ? '核对文件来源' : '前往必交文件'}</button>
       </p>)}
       <label>交付小结（可选）<textarea disabled={busy} readOnly={Boolean(error) || submitting || refreshing} rows={2} maxLength={1000} value={note}
@@ -537,7 +537,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
     <WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
       files={files} filesReady={filesReady} fileTargetId={fileTargetId} previewUnavailable={previewUnavailable}
       busy={busy} onAccept={onAccept} onRefresh={onRefresh}
-      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} acceptanceRef={acceptanceRef} />
+      note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} acceptanceRef={acceptanceRef} onOpenAcceptance={openAcceptance} />
     {accepted && <HistoricalRequiredFiles attempt={attempt} acceptance onPreview={onPreviewHistoricalFile}
       files={acceptedFiles.filter(file => requiredFiles.includes(file.path)).map(file => file.path)} />}
   </section>;

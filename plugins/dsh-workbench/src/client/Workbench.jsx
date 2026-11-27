@@ -270,7 +270,7 @@ function keepCeoKeyboardFocusVisible({ target, currentTarget: support }) {
 function revealTaskControl(target, panel, block, anchor = target, { withinTaskPane = false } = {}) {
   if (!target || !anchor) return;
   const scrollInTaskPane = withinTaskPane && panel?.parentElement?.classList.contains('todo-task-route')
-    && panel.contains(anchor) && /^(auto|scroll)$/.test(getComputedStyle(panel).overflowY);
+    && panel.contains(anchor) && panel.scrollHeight > panel.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(panel).overflowY);
   anchor.scrollIntoView({ block, inline: 'nearest', behavior: 'instant', container: scrollInTaskPane ? 'nearest' : 'all' });
   clearStickyTaskHeader(anchor, panel);
   target.focus({ preventScroll: true });
@@ -3797,7 +3797,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const historyLabel = selectedCard ? '同卡交办记录' : '普通问答记录';
   const CardContext = todoTaskHeading ? 'details' : 'div';
   const focusPlanControl = useCallback((field) => revealTaskControl(field, detailRef.current, 'nearest'), []);
-  const focusTaskRegionControl = useCallback((target, region, options) => revealTaskControl(target, detailRef.current, 'start', region, options), []);
+  const focusTaskRegionControl = useCallback((target, region, options) =>
+    revealTaskControl(target, detailRef.current, options?.block ?? 'start', region, options), []);
   const focusTaskOverview = () => {
     detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
     cardDetailHeadingRef.current?.focus({ preventScroll: true });
@@ -3817,7 +3818,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (summary) region.open = true;
     const heading = region.querySelector(':scope > h3, :scope > .task-evidence-heading > h3');
     if (!summary && !heading && !region.hasAttribute('tabindex')) region.tabIndex = -1;
-    revealTaskControl(summary ?? heading ?? region, detailRef.current, 'start');
+    revealTaskControl(summary ?? heading ?? region, detailRef.current, 'start', undefined,
+      { withinTaskPane: section === 'workflow' });
     return true;
   };
   const focusTaskShortcut = (section, control) => {

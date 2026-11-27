@@ -987,7 +987,8 @@ async function withWorkflowDeliveryFixture(run) {
         const reviewScenario = acceptanceScenario?.startsWith('review-');
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
-        const hasAcceptedOriginals = acceptanceScenario === 'accepted-originals';
+        const acceptedNavigation = acceptanceScenario === 'accepted-navigation';
+        const hasAcceptedOriginals = acceptedNavigation || acceptanceScenario === 'accepted-originals';
         const acceptedReport = '.work/dsh-workbench-test-evidence/run-third1/run.json';
         const hasTwoFiles = hasHistoricalFiles || hasAcceptedOriginals || acceptanceScenario === 'two-file-acceptance';
         if (hasAcceptedOriginals) Object.assign(review, { attempt: 3, resultDigest: attempt.resultDigest,
@@ -1017,7 +1018,7 @@ async function withWorkflowDeliveryFixture(run) {
         const workflow = dispatchScenario ? { status: 'active', handoffId: task.id, steps: [rework] }
           : reviewScenario ? { status: 'active', handoffId: task.id, steps: [submitted] } : { status: 'complete', handoffId: task.id,
           steps: isMultiple ? [step, another] : [acceptanceScenario === 'already-accepted' || hasAcceptedOriginals ? alreadyAccepted : step] };
-        const pending = (reviewScenario || dispatchScenario ? [] : [step, ...(isMultiple ? [another] : [])]).map(item => ({
+        const pending = (reviewScenario || dispatchScenario || acceptedNavigation ? [] : [step, ...(isMultiple ? [another] : [])]).map(item => ({
           handoffId: task.id, stepId:item.id, stepTitle: item.title,
           attempt: acceptanceScenario === 'changed' ? item.attempt - 1 : item.attempt,
         }));
@@ -1036,7 +1037,7 @@ async function withWorkflowDeliveryFixture(run) {
         const common = { cards: [card], agents: reviewScenario || acceptanceScenario === 'dispatch-not-saved' ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
           pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
           taskWorkspaceBindingCapability: acceptanceScenario === 'unbound-file',
-          completedWorkflowHandoffIds: acceptanceScenario ? [] : [task.id],
+          completedWorkflowHandoffIds: !acceptanceScenario || acceptedNavigation ? [task.id] : [],
           taskHistoryBodyScopeCapability: compact };
         const overviewHandoffs = tasks.map(({ id, cardId, agentId, goal, execution, createdAt }) =>
           ({ id, cardId, agentId, goal, execution, createdAt,
@@ -1244,7 +1245,7 @@ async function withWorkflowDeliveryFixture(run) {
       }, { scenario: acceptanceScenario, compact });
       await page.addScriptTag({ content: outputFiles[0].text });
       await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
-      if (/^(review|dispatch)-/.test(acceptanceScenario ?? '')) return page;
+      if (acceptanceScenario === 'accepted-navigation' || /^(review|dispatch)-/.test(acceptanceScenario ?? '')) return page;
       await page.getByLabel('其他状态').selectOption('waiting');
       await page.getByRole('region', { name: '任务筛选结果' }).getByText('待用户终验', { exact: true }).waitFor();
       expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1, details: [], handoffs: [] });
@@ -1357,6 +1358,51 @@ async function reopenFixtureWorkflow(page, action) {
   await page.getByRole('region', { name: '任务筛选结果' })
     .getByRole('button', { name: new RegExp(`^(?:${action}|查看任务)：合成交付任务$`, 'u') }).press('Enter');
 }
+
+it('keeps the task shell in place when opening delivery and its accepted receipt', () =>
+  withWorkflowDeliveryFixture(async ({ openTodo, applyWorkspaceStyles }) => {
+    const page = await openTodo('accepted-navigation');
+    await applyWorkspaceStyles(page);
+    await page.setViewportSize({ width: 1440, height: 720 });
+    await page.addStyleTag({ content: 'body { overflow: auto; } #root { height: calc(100% + 240px); }' });
+    const panel = page.locator('.todo-task-route > .detail-panel');
+    const workflow = panel.getByRole('region', { name: '目标工作流', exact: true });
+    const back = panel.getByRole('button', { name: '返回待办', exact: true });
+    await page.getByRole('combobox', { name: '其他状态' }).selectOption('completed');
+    const source = page.getByRole('region', { name: '任务筛选结果' })
+      .getByRole('button', { name: '查看任务：合成交付任务', exact: true });
+    await source.press('Enter');
+    const position = target => target.evaluate(element => {
+      const panel = element.closest('.detail-panel');
+      const back = Array.from(panel.querySelectorAll('.todo-sticky-detail-head button')).find(button => button.textContent === '返回待办');
+      const visible = element => {
+        const rect = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      };
+      return { window: window.scrollY, workbench: panel.closest('.workbench').scrollTop, back: visible(back), target: visible(element) };
+    });
+    for (const width of [1440, 940]) {
+      await page.setViewportSize({ width, height: 720 });
+      await panel.evaluate(element => {
+        window.scrollTo(0, 0);
+        element.closest('.workbench').scrollTop = 0;
+        element.scrollTop = 0;
+      });
+      await panel.getByRole('button', { name: '查看交付与验收', exact: true }).press('Enter');
+      await workflow.and(page.locator(':focus')).waitFor();
+      const workflowHeading = workflow.getByRole('heading', { name: '目标工作流', exact: true });
+      expect(await position(workflowHeading), `${width}px delivery jump`).toEqual({ window: 0, workbench: 0, back: true, target: true });
+      await workflow.getByRole('button', { name: '查看终验回执', exact: true }).press('Enter');
+      const receipt = workflow.getByRole('region', { name: '终验回执', exact: true });
+      await receipt.locator('[id^="workflow-delivery-acceptance-"]:focus').waitFor();
+      for (const target of [receipt.getByRole('heading', { name: '终验回执', exact: true }), receipt.locator('time')]) {
+        expect(await position(target), `${width}px receipt jump`).toEqual({ window: 0, workbench: 0, back: true, target: true });
+      }
+    }
+    await back.press('Enter');
+    await expectFocusInView(source);
+    expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
+  }), 12_000);
 
 it('opens the targeted delivery, recovers acceptance receipts and keeps older reports', () =>
   withWorkflowDeliveryFixture(async ({ openTodo, openTask, applyWorkspaceStyles }) => {
