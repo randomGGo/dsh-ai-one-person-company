@@ -29,6 +29,9 @@ export const todoSplitLayout = `
   overscroll-behavior-y: contain;
 }
 .workbench.command-workbench .todo-task-deck .todo-task-queue { min-width: 0; }
+.workbench.command-workbench .todo-task-route > .todo-page.wb-ui-surface .todo-control-strip {
+  grid-template-columns: minmax(0, 1fr);
+}
 .workbench.command-workbench .todo-task-route > .detail-panel:not(:has(.editor)) .detail-head h2 { max-width: none; }
 .workbench.command-workbench .todo-task-route > .detail-panel .task-first-actions {
   align-items: center;

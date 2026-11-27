@@ -158,15 +158,18 @@ it('shows saved progress first and connects recovery to the current task progres
       await page.getByRole('button',{name:/^待办/}).press('Enter');
       await page.getByRole('button',{name:/^全部任务/}).press('Enter');
       await page.getByRole('button',{name:'核对原会话：合成接续任务'}).press('Enter');
+      const continuation = page.locator('#task-continuation-task');
+      const continuationHeading = continuation.getByRole('heading',{name:'续作中断任务'});
+      await page.getByRole('button',{name:'查看如何续作'}).press('Enter');
+      await continuationHeading.and(page.locator(':focus')).waitFor();
+      expect(await page.evaluate(() => window.fixture.calls.some(([name]) => ['approve','start'].includes(name)))).toBe(false);
       const recovery = page.locator('#task-diagnostic-recovery-task');
       const recoverySummary = recovery.locator('summary').first();
       if (!await recoverySummary.isVisible()) await page.getByText('任务记录与设置',{exact:true}).press('Enter');
       if (!await recovery.evaluate(el => el.open)) await recoverySummary.press('Enter');
       await recovery.getByRole('link',{name:'前往续作核对'}).press('Enter');
-      const continuation = page.locator('#task-continuation-task');
-      const continuationHeading = continuation.getByRole('heading',{name:'续作中断任务'});
       await continuationHeading.and(page.locator(':focus')).waitFor();
-      const inspect = continuation.getByRole('button',{name:'检查原会话与续作条件'});
+      const inspect = continuation.getByRole('button',{name:'检查续作条件'});
       await inspect.press('Enter');
       await continuation.getByRole('alert').filter({hasText:'此任务还没有保存进展'}).waitFor();
       const progress = page.locator('#task-diagnostic-progress-task');
@@ -193,7 +196,7 @@ it('shows saved progress first and connects recovery to the current task progres
       await page.evaluate(() => { window.fixture.reason = 'task-continuation-outcome-unknown'; });
       await inspect.press('Enter');
       await continuation.getByRole('alert').filter({hasText:'本次操作的结果待核对'}).waitFor();
-      expect(await continuation.getByRole('button',{name:/任务进展|接续资料|明确继续/}).count()).toBe(0);
+      expect(await continuation.getByRole('button',{name:/任务进展|接续资料|开始续作/}).count()).toBe(0);
       expect(await page.evaluate(() => window.fixture.calls.some(([name]) => ['approve','start'].includes(name)))).toBe(false);
     } finally { await page.close(); }
   } finally { await browser.close(); }

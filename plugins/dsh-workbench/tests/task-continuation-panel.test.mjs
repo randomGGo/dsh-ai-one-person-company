@@ -159,11 +159,11 @@ describe('Owner task continuation panel interactions', () => {
       };
       const onRefresh = vi.fn();
       const props = { adapter, handoff, authorization, busy: false, onRefresh };
-      const pending = button(render(props), '检查原会话与续作条件').props.onClick();
+      const pending = button(render(props), '检查续作条件').props.onClick();
       await vi.advanceTimersByTimeAsync(1);
       let tree = render(props);
-      expect(textContent(tree)).toContain('正在检查原会话与续作条件');
-      expect(button(tree, '检查原会话与续作条件').props['aria-disabled']).toBe(true);
+      expect(textContent(tree)).toContain('正在检查续作条件');
+      expect(button(tree, '检查续作条件').props['aria-disabled']).toBe(true);
       await vi.advanceTimersByTimeAsync(15_000);
       await pending;
       tree = render(props);
@@ -171,10 +171,10 @@ describe('Owner task continuation panel interactions', () => {
       expect(button(tree, '重新检查续作条件').props['aria-disabled']).toBe(false);
       await button(tree, '重新检查续作条件').props.onClick();
       tree = render(props);
-      expect(textContent(tree)).toContain('续作条件返回不完整');
+      expect(textContent(tree)).toContain('暂时无法确认能否续作');
       expect(textContent(tree)).not.toContain('批准这次续作');
       await button(tree, '重新检查续作条件').props.onClick();
-      expect(textContent(render(props))).toContain('回合已停止');
+      expect(textContent(render(props))).toContain('上次执行已停止');
       releaseLateCheck({ status: 'original_result_found', originalResult: { result: { summary: '迟到的合成原结果' } } });
       await vi.advanceTimersByTimeAsync(1);
       expect(textContent(render(props))).not.toContain('迟到的合成原结果');
@@ -202,14 +202,14 @@ describe('Owner task continuation panel interactions', () => {
       continuation: true, busy: false, formatDate: () => 'synthetic date' };
     hooks.mountEffects = [];
     const initial = renderNativeAuthorization(props);
-    expect(button(initial, '查看冻结授权摘要').props.disabled).toBe(true);
+    expect(button(initial, '查看续作授权范围').props.disabled).toBe(true);
     const mountEffects = hooks.mountEffects;
     hooks.mountEffects = null;
     const cleanup = mountEffects.map(effect => effect());
     await new Promise(setImmediate);
     cleanup.forEach(dispose => dispose?.());
     let tree = renderNativeAuthorization(props);
-    await button(tree, '查看冻结授权摘要').props.onClick();
+    await button(tree, '查看续作授权范围').props.onClick();
     tree = renderNativeAuthorization(props);
     const duration = elements(tree).find((item) => item.type === 'input' && item.props.type === 'number'
       && item.props.max === '43200');
@@ -218,12 +218,12 @@ describe('Owner task continuation panel interactions', () => {
       .toContain('本次续作授权有效分钟数');
     duration.props.onChange({ target: { value: '31' } });
     tree = renderNativeAuthorization(props);
-    expect(button(tree, '明确授权此任务').props.disabled).toBe(true);
+    expect(button(tree, '保存续作授权').props.disabled).toBe(true);
     const updatedDuration = elements(tree).find((item) => item.type === 'input' && item.props.type === 'number'
       && item.props.max === '43200');
     updatedDuration.props.onChange({ target: { value: '10' } });
     tree = renderNativeAuthorization(props);
-    await button(tree, '明确授权此任务').props.onClick();
+    await button(tree, '保存续作授权').props.onClick();
     expect(issued).toMatchObject({ handoffId: 'synthetic-controlled-handoff', forContinuation: true,
       expectedControlledContinuationDigest: 'd'.repeat(64), maxModelRequests: 1, allowArchiveExcerpts: false });
     expect(issued.expiresAt).toBeGreaterThan(Date.now() + 9 * 60_000);
@@ -237,12 +237,12 @@ describe('Owner task continuation panel interactions', () => {
     };
     const props = { adapter, handoff, authorization, busy: false, onRefresh: async () => true };
     let tree = render(props);
-    await button(tree, '检查原会话与续作条件').props.onClick();
+    await button(tree, '检查续作条件').props.onClick();
     tree = render(props);
-    expect(textContent(tree)).toContain('回合已停止');
+    expect(textContent(tree)).toContain('上次执行已停止');
     await button(tree, '批准这次续作').props.onClick();
     tree = render(props);
-    expect(elements(tree).some((item) => item.type === 'button' && item.props.children?.join('') === '明确继续')).toBe(true);
+    expect(elements(tree).some((item) => item.type === 'button' && item.props.children?.join('') === '开始续作')).toBe(true);
     expect(store.db.prepare('SELECT status FROM workbench_owner_task_continuation_receipts WHERE handoff_id=?').get(handoff.id).status).toBe('approved');
   });
 
@@ -253,7 +253,7 @@ describe('Owner task continuation panel interactions', () => {
       managedSessionChoice: { status: 'unknown', nativeAuthorizationId: oldAuthorization.authorizationId } }) };
     const props = { adapter, handoff, authorization: oldAuthorization, busy: false, onRefresh: async () => true };
     let tree = render(props);
-    await button(tree, '检查原会话与续作条件').props.onClick();
+    await button(tree, '检查续作条件').props.onClick();
     tree = render(props);
     const initialPanel = elements(tree).find((item) => item.type?.name === 'NativeTextAuthorizationPanel');
     expect(initialPanel).toMatchObject({ props: { continuationSessionMode: 'same-session' } });
@@ -283,14 +283,14 @@ describe('Owner task continuation panel interactions', () => {
     };
     const props = { adapter, handoff, authorization, busy: false, onRefresh: async () => true };
     let tree = render(props);
-    await button(tree, '检查原会话与续作条件').props.onClick();
+    await button(tree, '检查续作条件').props.onClick();
     tree = render(props);
     const modeInputs = elements(tree).filter((item) => item.type === 'input' && item.props.type === 'radio'
       && item.props.name === `continuation-session-${handoff.id}`);
     expect(modeInputs).toHaveLength(2);
     expect(modeInputs[1].props.checked).toBe(true);
     expect(modeInputs.map((item) => item.props.disabled)).toEqual([true, true]);
-    await button(tree, '明确继续').props.onClick();
+    await button(tree, '开始续作').props.onClick();
     expect(continuedReceipts).toEqual(['approved-governed-receipt']);
   });
 
@@ -310,16 +310,16 @@ describe('Owner task continuation panel interactions', () => {
     };
     const props = { adapter, handoff, authorization, busy: false };
     const labels = () => elements(render(props)).filter(item => item.type === 'button').map(item => textContent(item));
-    await button(render(props), '检查原会话与续作条件').props.onClick();
-    await button(render(props), '明确继续').props.onClick();
-    expect(labels()).toContain('检查原会话与续作条件');
-    expect(labels()).not.toContain('明确继续');
+    await button(render(props), '检查续作条件').props.onClick();
+    await button(render(props), '开始续作').props.onClick();
+    expect(labels()).toContain('检查续作条件');
+    expect(labels()).not.toContain('开始续作');
     expect(labels()).not.toContain('撤回批准');
     expect(adapter.inspectTaskContinuation).toHaveBeenCalledTimes(1);
     expect(textContent(render(props))).toContain('重新检查');
-    await button(render(props), '检查原会话与续作条件').props.onClick();
-    expect(labels()).toContain('封存上次尝试并批准新请求');
-    expect(labels()).not.toContain('明确继续');
+    await button(render(props), '检查续作条件').props.onClick();
+    expect(labels()).toContain('结束上次尝试并批准续作');
+    expect(labels()).not.toContain('开始续作');
     expect(adapter.continueTaskContinuation).toHaveBeenCalledExactlyOnceWith(receiptId);
     expect(adapter.approveTaskContinuation).not.toHaveBeenCalled();
     expect(adapter.cancelTaskContinuation).not.toHaveBeenCalled();
@@ -335,18 +335,18 @@ describe('Owner task continuation panel interactions', () => {
       continueTaskContinuation: vi.fn(),
     };
     const props = { adapter, handoff, authorization, busy: false };
-    await button(render(props), '检查原会话与续作条件').props.onClick();
+    await button(render(props), '检查续作条件').props.onClick();
     await button(render(props), '批准这次续作').props.onClick();
-    await button(render(props), '检查原会话与续作条件').props.onClick();
-    expect(button(render(props), '明确继续').props.disabled).toBe(false);
+    await button(render(props), '检查续作条件').props.onClick();
+    expect(button(render(props), '开始续作').props.disabled).toBe(false);
     expect(adapter.approveTaskContinuation).toHaveBeenCalledTimes(1);
     expect(adapter.continueTaskContinuation).not.toHaveBeenCalled();
   });
 
   it.each([
-    { label: '批准这次续作', method: 'approveTaskContinuation', next: '明确继续', after: 'approved', message: '批准续作超过 15 秒' },
+    { label: '批准这次续作', method: 'approveTaskContinuation', next: '开始续作', after: 'approved', message: '批准续作超过 15 秒' },
     { label: '撤回批准', method: 'cancelTaskContinuation', next: '批准这次续作', after: 'cancelled', message: '撤回批准超过 15 秒' },
-    { label: '明确继续', method: 'continueTaskContinuation', next: '封存上次尝试并批准新请求', after: 'outcome_unknown', message: '启动续作超过 15 秒' },
+    { label: '开始续作', method: 'continueTaskContinuation', next: '结束上次尝试并批准续作', after: 'outcome_unknown', message: '启动续作超过 15 秒' },
   ])('ends a stalled $method and offers a fresh check without replaying it', async ({ label, method, next, after, message }) => {
     vi.useFakeTimers();
     try {
@@ -363,15 +363,15 @@ describe('Owner task continuation panel interactions', () => {
       };
       adapter[method].mockImplementation(() => new Promise(resolve => { actual = after; reply = resolve; }));
       const props = { adapter, handoff, authorization, busy: false };
-      await button(render(props), '检查原会话与续作条件').props.onClick();
+      await button(render(props), '检查续作条件').props.onClick();
       const pending = button(render(props), label).props.onClick();
       await vi.advanceTimersByTimeAsync(1);
       expect(button(render(props), label).props.disabled).toBe(true);
-      expect(textContent(render(props))).toContain('正在等待续作操作回执');
+      expect(textContent(render(props))).toContain('正在处理续作');
       await vi.advanceTimersByTimeAsync(15_000);
       expect(textContent(render(props))).toContain(message);
       await pending;
-      const recheck = button(render(props), '检查原会话与续作条件');
+      const recheck = button(render(props), '检查续作条件');
       expect(recheck.props['aria-disabled']).toBe(false);
       await recheck.props.onClick();
       expect(button(render(props), next).props.disabled).toBe(false);
@@ -405,13 +405,13 @@ describe('Owner task continuation panel interactions', () => {
     } else {
       historyEvents = [];
     }
-    await button(render(props), '检查原会话与续作条件').props.onClick();
-    expect(elements(render(props)).some((item) => textContent(item) === '明确继续' && item.type === 'button')).toBe(false);
+    await button(render(props), '检查续作条件').props.onClick();
+    expect(elements(render(props)).some((item) => textContent(item) === '开始续作' && item.type === 'button')).toBe(false);
     await button(render(props), '撤回批准').props.onClick();
     const receipt = store.db.prepare('SELECT status FROM workbench_owner_task_continuation_receipts WHERE receipt_id=?').get(approved.receiptId);
     expect(receipt.status).toBe('cancelled');
     expect(adapter.continueTaskContinuation).not.toHaveBeenCalled();
-    expect(button(render(props), '检查原会话与续作条件')).toBeTruthy();
+    expect(button(render(props), '检查续作条件')).toBeTruthy();
   });
 
   it('does not mark failed original-session reads reviewed and requires recheck when evidence changes', async () => {
@@ -421,23 +421,23 @@ describe('Owner task continuation panel interactions', () => {
     const adapter = { inspectTaskContinuation: (handoffId) => service.inspect({ handoffId }) };
     let refresh = async () => false;
     let tree = render({ adapter, handoff, authorization, busy: false, onRefresh: () => refresh() });
-    await button(tree, '检查原会话与续作条件').props.onClick();
+    await button(tree, '检查续作条件').props.onClick();
     tree = render({ adapter, handoff, authorization, busy: false, onRefresh: () => refresh() });
-    await button(tree, '只读追读原 Session，核对已发生结果').props.onClick();
+    await button(tree, '核对上次的执行结果').props.onClick();
     tree = render({ adapter, handoff, authorization, busy: false, onRefresh: () => refresh() });
     const checkbox = elements(tree).find((item) => item.type === 'input' && item.props.type === 'checkbox');
     expect(checkbox.props.disabled).toBe(true);
     expect(elements(tree).some((item) => item.type === 'p' && item.props.role === 'status'
-      && item.props.children.join('').includes('未标记为已核对'))).toBe(true);
+      && item.props.children.join('').includes('暂时无法确认上次的执行结果'))).toBe(true);
 
     refresh = async () => {
       historyCursor += 1;
       historyEvents.push({ type: 'session/metadata', seq: historyCursor, data: {} });
       return true;
     };
-    await button(tree, '只读追读原 Session，核对已发生结果').props.onClick();
+    await button(tree, '核对上次的执行结果').props.onClick();
     tree = render({ adapter, handoff, authorization, busy: false, onRefresh: () => refresh() });
-    await button(tree, '检查原会话与续作条件').props.onClick();
+    await button(tree, '检查续作条件').props.onClick();
     tree = render({ adapter, handoff, authorization, busy: false, onRefresh: () => refresh() });
     const changedEvidenceCheckbox = elements(tree).find((item) => item.type === 'input' && item.props.type === 'checkbox');
     expect(changedEvidenceCheckbox.props.disabled).toBe(true);
@@ -464,13 +464,13 @@ describe('Owner task continuation panel interactions', () => {
     };
     const props = { adapter, handoff, authorization, busy: false, onRefresh };
     let tree = render(props);
-    await button(tree, '检查原会话与续作条件').props.onClick();
+    await button(tree, '检查续作条件').props.onClick();
     tree = render(props);
     const packetBeforeRead = await service.inspect({ handoffId: handoff.id });
     expect(packetBeforeRead.status).toBe('reviewable');
-    await button(tree, '只读追读原 Session，核对已发生结果').props.onClick();
+    await button(tree, '核对上次的执行结果').props.onClick();
     tree = render(props);
-    await button(tree, '检查原会话与续作条件').props.onClick();
+    await button(tree, '检查续作条件').props.onClick();
     tree = render(props);
     const latest = await service.inspect({ handoffId: handoff.id });
     expect(latest.status).toBe('reviewable');
@@ -491,7 +491,7 @@ describe('Owner task continuation panel interactions', () => {
     };
     const props = { adapter, handoff, authorization: null, busy: false, onRefresh: async () => true, onAuthorizationUpdated };
     let tree = render(props);
-    await button(tree, '检查原会话与续作条件').props.onClick();
+    await button(tree, '检查续作条件').props.onClick();
     tree = render(props);
     const panel = elements(tree).find((item) => item.type?.name === 'NativeTextAuthorizationPanel');
     expect(panel).toBeTruthy();
@@ -500,6 +500,6 @@ describe('Owner task continuation panel interactions', () => {
     expect(parent.workspace.nativeTextAuthorizations.find((item) => item.handoffId === handoff.id).authorizationId).toBe('renewed-grant');
     expect(parent.workspace.nativeTextAuthorizations.find((item) => item.handoffId === 'other-task').authorizationId).toBe('preserve');
     expect(parent.inspections).toBe(2);
-    expect(textContent(tree)).toContain('请核对检查点后决定批准');
+    expect(textContent(tree)).toContain('请核对已保存的进展和下一步');
   });
 });

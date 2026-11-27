@@ -486,8 +486,10 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     : ['expired', 'revoked', 'exhausted'].includes(currentStatus) ? 0 : null;
   const statusLabel = authorizationRead === 'loading' ? '正在核对' : authorizationReadFailed ? '状态待核对'
     : ({ active: '已授权', exhausted: '请求次数已用完', revoked: '已撤回', expired: '已过期' })[currentStatus] ?? '未授权';
-  return <details id={continuation ? undefined : `task-diagnostic-authorization-${handoff.id}`} className="team-workflow-details native-text-authorization-panel">
-    <summary ref={summaryRef}>{continuation ? '为本次续作明确签发 Native 文本授权' : directQuery ? '问答授权' : '受控 DSH 文本执行授权'}：{statusLabel}</summary>
+  const scopeLabel = continuation ? '续作授权范围' : directQuery ? '本次授权范围' : '冻结授权摘要';
+  return <details id={continuation ? undefined : `task-diagnostic-authorization-${handoff.id}`} open={continuation || undefined}
+    className="team-workflow-details native-text-authorization-panel">
+    <summary ref={summaryRef}>{continuation ? '本次续作授权' : directQuery ? '问答授权' : '受控 DSH 文本执行授权'}：{statusLabel}</summary>
     {onReturnToOverview && <button className="button" type="button" aria-label="从授权回到任务概况"
       onClick={onReturnToOverview}>回到任务概况</button>}
     {authorizationRead === 'loading' && <p role="status">正在读取授权状态…</p>}
@@ -499,13 +501,13 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
       <button ref={retryAuthorizationRef} className="button" type="button" disabled={busy || working}
         aria-disabled={authorizationRead === 'loading' || undefined}
         onClick={() => { if (authorizationReadFailed) setAuthorizationRetry({ adapter, handoffId: handoff.id, phase: handoff.execution?.status }); }}>重试读取授权状态</button>}
-    {continuation && <p>此操作只重新签发同一任务授权，不批准或启动续作。当前选择：{continuationSessionMode === 'governed-new-session' ? '治理后新建 Session，仅使用已核对续作包' : '同一 Session，按原历史授权核验'}。提交后仍需重新检查证据，并单独批准和继续。</p>}
+    {continuation && <p>核对本次使用的模型、资料和请求次数。保存授权后，仍需批准并点「开始续作」。</p>}
     {directQuery && !canIssueAndAnswer && <p className="notice">模型、工具或请求身份校验尚未就绪，暂时无法授权并启动回答。</p>}
     {!directQuery && !continuation && handoff.agentId === DEFAULT_CEO_AGENT_ID && <p>CEO可在本次交办内保存分工计划；保存不会启动执行阶段。后续阶段的工作区、工具和模型预算仍需单独明确确认。</p>}
-    <p>{directQuery ? handoff.snapshot.card
+    {!continuation && <p>{directQuery ? handoff.snapshot.card
       ? '回答需要本次问答授权。会发送冻结卡片说明和指标、本任务 Agent 职责与岗位/技能说明、岗位指令，以及查询问题；可单独授权读取下方列出的已关联档案片段。不会写入指标、创建子任务或调用业务工具。'
       : '回答需要本次问答授权。普通问题只使用问题文本和保存时的 Agent 岗位配置，不读取项目卡片、指标或档案正文。不会写入业务数据、创建子任务或调用业务工具。'
-      : '该通道仅允许 DSH 模型和本工作台限定工具；本地文件工具需在下方另行明确授权，且只在随后选择并绑定的 DSH 工作区范围使用。不授予终端、PTY 或网络。任务范围与逐项 OS 隔离仍不支持。'} 最大模型请求数只计 DSH llm/stream dispatch 尝试，不代表费用、token 或供应商内部重试上限。</p>
+      : '该通道仅允许 DSH 模型和本工作台限定工具；本地文件工具需在下方另行明确授权，且只在随后选择并绑定的 DSH 工作区范围使用。不授予终端、PTY 或网络。任务范围与逐项 OS 隔离仍不支持。'} 最大模型请求数只计 DSH llm/stream dispatch 尝试，不代表费用、token 或供应商内部重试上限。</p>}
     {directQuery && handoff.snapshot.queryThread && currentStatus === 'active'
       && <p>本次授权覆盖这一问答及其同范围后续追问；所有轮次累计使用这里显示的模型请求额度，并受同一到期时间和模型路由约束。额度或期限失效后，可在同一线程准备下一问，再明确核对并签发新额度与期限；不会自动重试或新开线程。</p>}
     {directQuery && handoff.snapshot.queryThread && handoff.snapshot.queryThread.turnNumber > 1
@@ -521,16 +523,16 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
       <button className="button" type="button" disabled={busy || working || !authorizationReady}
         aria-disabled={previewRead === 'loading' || undefined} onClick={loadPreview}>
         {previewRead === 'failed' || previewRead === 'timeout'
-          ? (directQuery ? '重试读取本次授权范围' : '重试读取冻结授权摘要')
-          : (directQuery ? '查看本次授权范围' : '查看冻结授权摘要')}
+          ? `重试读取${scopeLabel}`
+          : `查看${scopeLabel}`}
       </button>
-      {previewRead === 'loading' && <p role="status">{directQuery ? '正在读取本次授权范围…' : '正在读取冻结授权摘要…'}</p>}
+      {previewRead === 'loading' && <p role="status">正在读取{scopeLabel}…</p>}
       {['timeout', 'failed'].includes(previewRead) && <p className="notice notice-error" role="alert">
-        {directQuery ? '读取本次授权范围' : '读取冻结授权摘要'}{previewRead === 'timeout' ? '超过 15 秒，请重试。' : `失败。 ${error}`}
+        读取{scopeLabel}{previewRead === 'timeout' ? '超过 15 秒，请重试。' : `失败。 ${error}`}
       </p>}
       {preview && <div className="native-text-authorization-preview">
-        <p>模型：<code>{preview.provider}/{preview.model}</code> · 不使用物理隔离范围</p>
-        {!directQuery && <section>
+        <p>模型 <code>{preview.provider}/{preview.model}</code>{!continuation && ' · 不使用物理隔离范围'}</p>
+        {!directQuery && (!continuation || preview.dshFileToolsAvailable) && <section>
           <h4>本地文本文件工具</h4>
           {preview.dshFileToolsAvailable
             ? <>
@@ -567,7 +569,10 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
           <small>还会发送本任务 Agent 职责、冻结岗位/技能说明及下方摘要绑定的岗位指令。{handoff.snapshot.card ? '不会读取项目文件或其它任务；除本次勾选并授权的片段外，不读取其它档案正文。' : '不会读取业务卡片、项目文件、档案正文或其它任务。'}</small>
         </section>}
         {preview.controlledContinuation && <p>受控续作绑定：项目 {preview.controlledContinuation.projectName} · 已用母模型请求 {preview.controlledContinuation.modelRequests}/{preview.controlledContinuation.maxModelRequests} · 母授权到期 {formatDate(preview.controlledContinuation.expiresAt)}。只继续原巡查任务，不另建巡查或派工。</p>}
-        <p>冻结目标摘要：<code>{preview.snapshotDigest}</code> · 岗位指令摘要：<code>{preview.instructionsDigest}</code></p>
+        {continuation ? <details><summary>查看授权技术详情</summary>
+          <p>目标摘要 <code>{preview.snapshotDigest}</code> · 岗位指令摘要 <code>{preview.instructionsDigest}</code></p>
+          <p>续作使用 DSH 模型和工作台授权工具。没有物理隔离范围。模型请求数用于限制实际发送请求的次数，费用以服务商为准。</p>
+        </details> : <p>冻结目标摘要：<code>{preview.snapshotDigest}</code> · 岗位指令摘要：<code>{preview.instructionsDigest}</code></p>}
         {preview.targetAttributionScope && <section className="native-text-authorization-preview">
           <h4>本次 CEO 归属任务范围</h4>
           <p>本次新增归属范围可额外读取以下已保存目标全文和冻结候选卡片名称、项目及负责人；不会读取其它候选卡的说明，也不因此获得文件或档案正文权限（档案正文仍由单独的授权选项决定）。授权后仅可关联下列候选卡、在列出的现有项目或未指定项目中新建一张卡并关联，或记录归属问题；不会启动目标业务、创建交办或团队。读取候选、判断归属和完成结果可能分别消耗模型请求，请明确填写本次预算；次数用尽后任务会停止并等待核对。</p>
@@ -584,21 +589,21 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
           </details>
           <details><summary>归属范围摘要</summary><p><code>{preview.targetAttributionScopeDigest}</code></p></details>
         </section>}
-        {preview.archiveDocumentPreview && <div><p>当前可选档案片段路径（只读元数据预览）：</p>
+        {preview.archiveDocumentPreview && <div><p>{continuation ? '本次可授权读取的档案' : '当前可选档案片段路径（只读元数据预览）：'}</p>
           {preview.archiveDocumentPreview.documents?.length
             ? <ul>{preview.archiveDocumentPreview.documents.map((item) => <li key={item.relativePath}><code>{item.relativePath}</code></li>)}</ul>
-            : <small>当前没有符合员工读取授权与任务关联范围的 Markdown 路径。</small>}
+            : <small>{continuation ? '暂时没有同时关联到任务、且该 Agent 有权读取的档案。' : '当前没有符合员工读取授权与任务关联范围的 Markdown 路径。'}</small>}
           {preview.archiveDocumentPreview.truncated && <small>仅显示前 50 条；授权仍绑定全部当前已关联路径摘要。</small>}
         </div>}
-        <label>最大 DSH 模型请求尝试<input type="number" min="1" max="100" value={maximum} disabled={busy || working} onChange={(event) => setMaximum(event.target.value)} /></label>
+        <label>{continuation ? '模型请求次数上限' : '最大 DSH 模型请求尝试'}<input type="number" min="1" max="100" value={maximum} disabled={busy || working} onChange={(event) => setMaximum(event.target.value)} /></label>
         <label>{controlledContinuation ? '本次续作授权有效分钟数' : '授权有效小时数'}<input type="number"
           min="1" max={controlledContinuation ? '43200' : '720'} value={controlledContinuation ? minutes : hours}
           disabled={busy || working} onChange={(event) => controlledContinuation
             ? setMinutes(event.target.value) : setHours(event.target.value)} /></label>
         {preview.controlledContinuation && !withinControlledExpiry && <small role="note">输入的有效期超过 CEO 母授权到期时间，请缩短后再签发。</small>}
-        <label className="context-governance-confirm"><input type="checkbox" checked={allowArchiveExcerpts} disabled={busy || working || !preview.archiveExcerptsAvailable} onChange={(event) => setAllowArchiveExcerpts(event.target.checked)} />允许读取此任务已关联且岗位明确授权的 Markdown 片段（不扩大路径范围）</label>
-        {allowArchiveExcerpts && <small>档案绑定、已链接路径与员工读取授权会与本授权摘要绑定；其变化需要重新授权。</small>}
-        <button className="button button-primary" type="button" disabled={controlsBlocked || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={() => { void issue(); }}>{directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
+        <label className="context-governance-confirm"><input type="checkbox" checked={allowArchiveExcerpts} disabled={busy || working || !preview.archiveExcerptsAvailable} onChange={(event) => setAllowArchiveExcerpts(event.target.checked)} />{continuation ? '允许 Agent 读取上面列出的档案片段' : '允许读取此任务已关联且岗位明确授权的 Markdown 片段（不扩大路径范围）'}</label>
+        {allowArchiveExcerpts && <small>{continuation ? '读取的片段将用于本次模型请求。档案位置、关联或读取权限改变后，需要重新授权。' : '档案绑定、已链接路径与员工读取授权会与本授权摘要绑定；其变化需要重新授权。'}</small>}
+        <button className="button button-primary" type="button" disabled={controlsBlocked || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={() => { void issue(); }}>{continuation ? '保存续作授权' : directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
       </div>}
     </>}
     {directQuery && handoff.execution?.status === 'pending' && currentStatus === 'active' && typeof onIssuedAndAnswer === 'function'

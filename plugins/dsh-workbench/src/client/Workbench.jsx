@@ -4161,6 +4161,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTaskStartUnconfirmed = selectedTaskPhase === 'pending' && unconfirmedNativeStarts.has(selectedTask.id);
   const selectedTaskPaused = selectedTaskPhase === 'queued_paused';
   const selectedTaskInterrupted = selectedTaskPhase === 'interrupted';
+  const canOpenTaskContinuation = (handoff) => !osActionProposalFor(handoff)
+    && workspace.taskContinuationCapability === true && typeof adapter.inspectTaskContinuation === 'function'
+    && canInspectTaskContinuation(handoff, workspace.workflowDecisions ?? []);
   const selectedTaskFailure = summarizeTaskFailure(selectedTask?.execution);
   const originalSessionKnown = Boolean(selectedTask?.execution?.sessionId && selectedTask.execution.requestId);
   const confirmOriginalSession = originalSessionKnown && !preview && adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function';
@@ -4808,6 +4811,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskPaused && <p>{cancelPausedTask ? '当前可查看暂停记录，或取消未启动任务。' : '当前只能查看暂停记录。'}</p>}
             {selectedTaskPaused && <button className="button" type="button" onClick={(event) => focusTaskShortcut('recovery', event.currentTarget)}>查看暂停记录</button>}
             {cancelPausedTask && queueCancelControls(selectedTask)}
+            {selectedTaskInterrupted && canOpenTaskContinuation(selectedTask) && <button className="button button-primary" type="button"
+              onClick={(event) => focusTaskShortcut('continuation', event.currentTarget)}>查看如何续作</button>}
             {(selectedTaskInterrupted || selectedSessionReadback) && (confirmOriginalSession
               ? <>
                 {(selectedSessionProgress || selectedSessionReadback) && <p role="status">{selectedSessionProgress ?? selectedSessionReadback.message}</p>}
@@ -5079,8 +5084,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const showEvidenceHeading = hasFirstActions && isTask;
               const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
               const progressAvailable = isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function';
-              const continuationAvailable = !osActionProposalFor(item) && workspace.taskContinuationCapability === true
-                && canInspectTaskContinuation(item, workspace.workflowDecisions ?? []) && typeof adapter.inspectTaskContinuation === 'function';
+              const continuationAvailable = canOpenTaskContinuation(item);
               const archiveMaintenanceAvailable = isTask && workspace.archiveMaintenanceCapability === true && typeof adapter.listArchiveMaintenanceProposals === 'function';
               const renderRelatedSections = (workflowRead) => <>
                 {progressAvailable &&
@@ -5253,7 +5257,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {continuationAvailable && <TaskContinuationPanel
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
                 onOpenTaskProgress={progressAvailable ? () => focusTaskSection('progress', item.id) : undefined}
-                busy={busy} sessionReadbackLabel={sessionReadback?.action} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
+                busy={busy} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
               {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
                 allowNewRequest={!workflowProgress} reviewHistoryAvailable={workspace.reviewHistoryCapability === true}
