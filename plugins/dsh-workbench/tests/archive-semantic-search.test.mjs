@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { WorkbenchStore } from '../src/host/store.mjs';
+import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
 import { createArchiveSemanticSearch } from '../src/host/archive-semantic-search.mjs';
 import { createOfflineEmbedding } from '../src/host/offline-embedding.mjs';
 
@@ -71,6 +72,46 @@ describe('local semantic index', () => {
     expect(refreshed.stalePaths).toEqual([]);
     expect(refreshed.hits[0].text).toBe('修改后的新正文');
     expect(refreshed.hits[0].contentSha256).not.toBe(before.hits[0].contentSha256);
+  });
+
+  it('fills Owner results from the remaining scoped sources when earlier matches changed or moved', async () => {
+    const { store, stateDir } = fixture();
+    const archiveRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aiwb-synthetic-archive-'));
+    temporary.push(archiveRoot);
+    const relativePaths = Array.from({ length: 7 }, (_, index) => `02-项目档案/source-${index}.md`);
+    const text = '\n\n预算核对\n下一行合成正文\n';
+    fs.mkdirSync(path.join(archiveRoot, '02-项目档案'), { recursive: true });
+    for (const relativePath of relativePaths) fs.writeFileSync(path.join(archiveRoot, relativePath), text);
+    const archiveWorkspace = createArchiveWorkspace({ store, stateDir, servedRoot: path.join(stateDir, 'served') });
+    await archiveWorkspace.bindArchiveLocation(archiveRoot);
+    const { bindingId } = await archiveWorkspace.getArchiveLocation();
+    let queryRequests = 0;
+    const service = createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAction: () => true, verifyModelDirectory: async dir => dir,
+      embed: async ({ texts, kind }) => { if (kind === 'query') queryRequests += 1; return texts.map(() => vector(1)); } });
+    try {
+      await service.configure(stateDir);
+      await service.index(relativePaths);
+      const input = { query: '预算核对', relativePaths: relativePaths.slice(0, 6) };
+      const before = await service.search(input);
+      expect(before.hits.map(hit => hit.relativePath)).toEqual(relativePaths.slice(0, 4));
+      fs.writeFileSync(path.join(archiveRoot, relativePaths[0]), '原文已更新');
+      const afterEdit = await service.search(input);
+      expect(afterEdit.hits.map(hit => hit.relativePath)).toEqual(relativePaths.slice(1, 5));
+      expect(afterEdit.stalePaths).toEqual([relativePaths[0]]);
+      fs.renameSync(path.join(archiveRoot, relativePaths[1]), path.join(archiveRoot, '02-项目档案', 'moved.md'));
+      const after = await service.search(input);
+      expect(after.hits.map(hit => hit.relativePath)).toEqual(relativePaths.slice(2, 6));
+      expect(after.stalePaths).toEqual([relativePaths[0]]);
+      expect(after.unavailablePaths).toEqual([relativePaths[1]]);
+      expect(queryRequests).toBe(1);
+      for (const hit of after.hits) {
+        const source = await archiveWorkspace.readArchiveDocument(hit.passage.relativePath, null, hit.passage.bindingId);
+        expect(hit.passage).toMatchObject({ startLine: 3, endLine: 4, bindingId, contentSha256: hit.contentSha256 });
+        expect(source.text.split('\n').slice(hit.passage.startLine - 1, hit.passage.endLine).join('\n')).toBe(hit.text);
+      }
+      const taskMemoryRank = await service.rankAuthorizedPaths({ ...input, bindingId });
+      expect(taskMemoryRank.hits.map(hit => hit.relativePath)).toEqual(relativePaths.slice(0, 4));
+    } finally { await service.close(); }
   });
 
   it('reuses only the last Owner query after validating the model and re-reading the source', async () => {

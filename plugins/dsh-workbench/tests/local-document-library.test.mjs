@@ -34,6 +34,17 @@ with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as archive:
     archive.writestr('word/document.xml', xml)
 fixtures['sample.docx'] = base64.b64encode(stream.getvalue()).decode('ascii')
 
+nested_xml = b'''<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Outer label</w:t></w:r></w:p>
+    <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Nested left</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Nested right</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+  </w:tc><w:tc><w:p><w:r><w:t>Outer value</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+</w:body></w:document>'''
+stream = io.BytesIO()
+with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr('word/document.xml', nested_xml)
+fixtures['nested.docx'] = base64.b64encode(stream.getvalue()).decode('ascii')
+
 writer = PdfWriter()
 page = writer.add_blank_page(width=300, height=100)
 font = DictionaryObject({NameObject('/Type'): NameObject('/Font'), NameObject('/Subtype'): NameObject('/Type1'), NameObject('/BaseFont'): NameObject('/Helvetica')})
@@ -196,6 +207,17 @@ afterEach(async () => {
 });
 
 describe('local document library', () => {
+  it('preserves nested DOCX table columns in extracted text and source hit ranges', async () => {
+    const { library } = await makeLibrary();
+    const preview = await library.preview({ name: 'nested.docx', lastModified: 1, base64: fixtures['nested.docx'].toString('base64') });
+    expect(preview.text).toContain('Nested left\tNested right');
+    const saved = await library.confirm(preview.token);
+    const document = await library.read(saved.id);
+    const [hit] = await library.search('Nested right');
+    expect(hit.match.locator).toMatchObject({ kind: 'docx-table-row', table: 1, number: 1 });
+    expect(document.text.slice(hit.match.locator.start + document.layout.textStart, hit.match.locator.end + document.layout.textStart)).toContain('Nested left\tNested right');
+  });
+
   it('previews DOCX, then saves and reads a verified local copy only after confirmation', async () => {
     const { library, stateDir } = await makeLibrary();
     const originalPath = path.join(stateDir, 'selected-original.docx');

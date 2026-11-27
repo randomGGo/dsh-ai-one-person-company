@@ -100,7 +100,8 @@ if (Object.keys(client.metafile.inputs).some((file) => file.startsWith('plugins/
   throw new Error('The installed DSH client must not depend on preview modules.');
 }
 const body = client.outputFiles[0].text;
-const module = `window.__ModuleLoader__.load({\n  id: '@local/dsh-workbench',\n  factory: (require) => {\n    var module = { exports: {} };\n    var exports = module.exports;\n${body.split('\n').map((line) => `    ${line}`).join('\n')}\n    return module.exports;\n  }\n});\n`;
+// Preserve the generated body because indentation would change multiline string literals.
+const module = `window.__ModuleLoader__.load({\n  id: '@local/dsh-workbench',\n  factory: (require) => {\n    var module = { exports: {} };\n    var exports = module.exports;\n${body}\n    return module.exports;\n  }\n});\n`;
 const clientBundle = `${module}${noticeFooter}\n`;
 await fs.writeFile(path.join(outDir, 'index.mjs'), host.outputFiles[0].contents);
 await fs.writeFile(path.join(outDir, 'client.bundle.js'), clientBundle, 'utf8');

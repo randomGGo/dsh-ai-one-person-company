@@ -39,6 +39,11 @@ export function OfflineSemanticSearchPanel({ adapter, selectedPath, onOpen, onDr
   };
   const readStatus = () => run(async () => { const next = await adapter.getSemanticSearchStatus(); if (alive.current) { setStatus(next); setDirectory(next.modelDirectory ?? ''); } });
   const relativePaths = () => paths.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+  const search = () => run(async () => {
+    setResult(null);
+    const next = await adapter.searchSemanticDocuments({ query: query.trim(), relativePaths: relativePaths() });
+    if (alive.current) setResult(next);
+  }, true);
   return <details className="archive-settings semantic-search-panel" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open && !status) readStatus(); }}>
     <summary>本机语义检索</summary>
     <p>按意思查找所选 Markdown。正文和索引留在本机，点击“建立索引”才读取所列文件。</p>
@@ -49,8 +54,12 @@ export function OfflineSemanticSearchPanel({ adapter, selectedPath, onOpen, onDr
     {status && <small>已索引 {status.documents.length} 份文件；模型 {status.model.id}。索引辅助定位，原文仍是依据。</small>}
     {status?.outdatedDocumentCount > 0 && <p role="status">有 {status.outdatedDocumentCount} 份旧版索引未使用，请填写所需文件后点击“建立／刷新索引”。</p>}
     <label>按意思提问<input maxLength={200} value={query} disabled={busy} onChange={(event) => setQuery(event.target.value)} placeholder="例如：上次为什么暂停？" /></label>
-    <div className="archive-heading-actions"><button type="button" className="button" disabled={busy || !query.trim() || !paths.trim()} onClick={() => run(async () => { const next = await adapter.searchSemanticDocuments({ query: query.trim(), relativePaths: relativePaths() }); if (alive.current) setResult(next); }, true)}>检索所列文件</button><button type="button" className="text-link" disabled={busy} onClick={() => { setPaths(''); setQuery(''); setDirectory(status?.modelDirectory ?? ''); setResult(null); }}>清空草稿</button></div>
+    <div className="archive-heading-actions"><button type="button" className="button" disabled={busy || !query.trim() || !paths.trim()} onClick={search}>检索所列文件</button><button type="button" className="text-link" disabled={busy} onClick={() => { setPaths(''); setQuery(''); setDirectory(status?.modelDirectory ?? ''); setResult(null); }}>清空草稿</button></div>
     {busy && <div className="archive-heading-actions"><p role="status">正在本机处理…</p>{cancellable && <button type="button" className="button" onClick={() => { void cancel(); }}>取消当前操作</button>}</div>}{error && <p role="alert">{error}</p>}
-    {result && <div>{result.hits.length ? result.hits.map((hit) => <section key={hit.relativePath}><button type="button" className="text-link" disabled={busy} onClick={() => onOpen(hit)}>{hit.relativePath} · 第 {hit.line} 行</button><p>{hit.text}</p></section>) : <p>{result.status === 'not-indexed' ? '这些文件尚未建立索引。' : result.status === 'outdated-index' ? '这些文件的索引版本已变化，请先建立／刷新索引。' : '没有可用结果。'}</p>}{result.stalePaths?.length > 0 && <p>以下原文已变化，旧结果已排除，请刷新索引：{result.stalePaths.join('、')}</p>}</div>}
+    {result && <div>
+      {result.hits.length ? result.hits.map((hit) => <section key={hit.relativePath}><button type="button" className="text-link" disabled={busy} onClick={() => onOpen(hit)}>{hit.relativePath} · 第 {hit.line} 行</button><p>{hit.text}</p></section>) : <p>{result.status === 'not-indexed' ? '这些文件尚未建立索引。' : result.status === 'outdated-index' ? '这些文件的索引版本已变化，请先建立／刷新索引。' : '没有可用结果。'}</p>}
+      {result.stalePaths?.length > 0 && <p>原文有变化，请刷新这些文件的索引。{result.stalePaths.join('、')}</p>}
+      {result.unavailablePaths?.length > 0 && <p>原路径找不到文件，请核对路径。{result.unavailablePaths.join('、')}</p>}
+    </div>}
   </details>;
 }

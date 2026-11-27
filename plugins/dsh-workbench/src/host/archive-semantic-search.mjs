@@ -8,6 +8,7 @@ const digest = (text) => createHash('sha256').update(text).digest('hex');
 const INDEX_FORMAT_VERSION = 2;
 const MAX_INDEX_CHUNKS = MAX_OFFLINE_EMBEDDING_TEXTS;
 const MAX_SEARCH_PATHS = 16;
+const MAX_SEARCH_RESULTS = 4;
 const MAX_CHUNK_CHARS = 400;
 const MAX_INDEX_JSON_BYTES = 12 * 1024 * 1024;
 const MAX_DECODED_INDEX_CHUNKS = 1024;
@@ -277,28 +278,43 @@ export function createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAc
     const ranked = scored.map((chunk) => ({ ...chunk, score: 1 / (RRF_K + denseRank.get(chunk.order)) + (bm25Rank.has(chunk.order) ? 1 / (RRF_K + bm25Rank.get(chunk.order)) : 0) }));
     const hits = chunksByDocument.map(({ document }) => ranked.filter((chunk) => chunk.relativePath === document.relative_path)
       .sort((a, b) => b.score - a.score || a.order - b.order)[0]).filter(Boolean)
-      .sort((a, b) => b.score - a.score || a.order - b.order).slice(0, 4)
+      .sort((a, b) => b.score - a.score || a.order - b.order)
       .map((best) => ({ relativePath: best.relativePath, contentSha256: best.contentSha256, start: best.start, end: best.end, line: best.line, score: best.score }));
     return { hits, status: 'ranked', model: OFFLINE_EMBEDDING_MODEL.id };
   };
-  const rankAuthorizedPaths = (input) => rankAuthorizedPathsWithSignal(input);
+  const rankAuthorizedPaths = async (input) => {
+    const ranked = await rankAuthorizedPathsWithSignal(input);
+    return { ...ranked, hits: ranked.hits.slice(0, MAX_SEARCH_RESULTS) };
+  };
   const search = async ({ query, relativePaths }) => runOwnerOperation(async (signal) => {
     const current = await location();
     const ranked = await rankAuthorizedPathsWithSignal({ query, relativePaths, bindingId: current.bindingId }, signal);
-    const hits = []; const stalePaths = [];
+    const hits = []; const stalePaths = []; const unavailablePaths = [];
+    // Only verified originals consume a result slot. Scope and rank order still come from the requested paths.
     for (const hit of ranked.hits) {
       checkNotCancelled(signal);
-      const document = await archiveWorkspace.readArchiveDocument(hit.relativePath, null, current.bindingId);
-      if (document.truncated || digest(document.text) !== hit.contentSha256) { stalePaths.push(hit.relativePath); continue; }
+      let document;
+      try { document = await archiveWorkspace.readArchiveDocument(hit.relativePath, null, current.bindingId); }
+      catch (error) {
+        if (['ENOENT', 'ENOTDIR', 'not-indexed'].includes(error?.code) || error?.code === 'invalid-path' && error.cause?.code === 'ENOENT') {
+          unavailablePaths.push(hit.relativePath);
+        } else if (error?.message === 'archive-document-changed-during-read' || error?.code === 'changed-during-read') {
+          stalePaths.push(hit.relativePath);
+        } else throw error;
+        continue;
+      }
+      if (document.truncated || typeof document.text !== 'string' || hit.end > document.text.length
+        || digest(document.text) !== hit.contentSha256) { stalePaths.push(hit.relativePath); continue; }
       const startLine = document.text.slice(0, hit.start).split(/\r\n?|\n/).length;
       const endLine = document.text.slice(0, hit.end).replace(/[\r\n]+$/, '').split(/\r\n?|\n/).length;
       const passage = validArchiveLineRange(startLine, endLine, archiveDocumentLines(document.text).length)
         ? { id: `semantic:${hit.start}:${hit.end}`, relativePath: hit.relativePath, contentSha256: hit.contentSha256,
           bindingId: current.bindingId, startLine, endLine } : null;
       hits.push({ ...hit, line: startLine, bindingId: current.bindingId, passage, text: document.text.slice(hit.start, hit.end) });
+      if (hits.length === MAX_SEARCH_RESULTS) break;
     }
     checkNotCancelled(signal); owner(); await unchanged(current);
-    return { ...ranked, hits, stalePaths };
+    return { ...ranked, hits, stalePaths, unavailablePaths };
   });
   const cancelCurrentOwnerOperation = () => {
     owner(); assertOpen();

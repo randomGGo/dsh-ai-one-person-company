@@ -94,6 +94,17 @@ if ext == '.docx':
                 parts.append('\n')
         return ''.join(parts)
 
+    def cell_text(cell):
+        parts = []
+        for item in blocks(cell, {word + 'p', word + 'tbl'}):
+            if item.tag == word + 'p':
+                parts.append(paragraph_text(item))
+            else:
+                for row in blocks(item, {word + 'tr'}):
+                    nested_cells = [cell_text(nested_cell) for nested_cell in blocks(row, {word + 'tc'})]
+                    parts.append('\t'.join(nested_cells))
+        return '\n'.join(parts)
+
     def append_chunk(chunk, locator):
         global cursor, locator_limit_reached
         chunk = chunk.replace('\x00', '')
@@ -115,8 +126,7 @@ if ext == '.docx':
         else:
             table_number += 1
             for row_number, row in enumerate(blocks(block, {word + 'tr'}), 1):
-                cells = ['\n'.join(paragraph_text(p) for p in cell.iter(word + 'p'))
-                         for cell in blocks(row, {word + 'tc'})]
+                cells = [cell_text(cell) for cell in blocks(row, {word + 'tc'})]
                 append_chunk('\t'.join(cells), {'kind': 'docx-table-row', 'table': table_number, 'number': row_number})
     emit('\n'.join(chunks), 'docx', locations=locations, locationsTruncated=locator_limit_reached)
 elif ext == '.pdf':
