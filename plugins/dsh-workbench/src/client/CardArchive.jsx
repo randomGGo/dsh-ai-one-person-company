@@ -73,6 +73,7 @@ export function ArchivedCardsPanel({ adapter, revision, busy, historyBusy, hando
   const [read, setRead] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState(null);
+  const [restoreFeedback, setRestoreFeedback] = useState(() => new Map());
   const summary = useRef(null);
   const current = read?.adapter === adapter && read.revision === revision && read.attempt === attempt ? read : null;
   const contexts = cardSelectionContexts(current?.cards ?? []);
@@ -100,18 +101,37 @@ export function ArchivedCardsPanel({ adapter, revision, busy, historyBusy, hando
       {current?.error && <p role="alert">{current.error}</p>}
       {current && <button className="button" type="button" disabled={historyBusy} onClick={() => setAttempt(value => value + 1)}>刷新归档列表</button>}
       {current?.cards?.length === 0 && <p className="empty">暂无已归档的卡片。</p>}
-      {current?.cards?.map(card => <section key={card.id} className="overview-archived-card">
-        <div className="button-row">
-          <div><b>{card.title}</b><small>{contexts.get(card.id) || [card.projectName, card.groupName].filter(Boolean).join(' · ') || '未归属项目'}</small></div>
-          <button className="button" type="button" disabled={historyBusy} aria-expanded={expanded === card.id}
-            onClick={() => setExpanded(expanded === card.id ? null : card.id)}>查看历史任务</button>
-          <button className="button" type="button" disabled={busy}
-            aria-label={`恢复卡片：${[card.title, contexts.get(card.id)].filter(Boolean).join(' · ')}`}
-            onClick={async () => { if (await onRestore(card)) summary.current?.focus(); }}>恢复卡片</button>
-        </div>
-        {expanded === card.id && <CardRunHistory cardId={card.id} handoffs={handoffs} unreadableHandoffs={unreadableHandoffs}
-          describeExecution={describeExecution} busy={historyBusy} onOpen={(task, trigger) => onViewTask(task, trigger, card)} />}
-      </section>)}
+      {current?.cards?.map(card => {
+        const prior = restoreFeedback.get(card.id);
+        const feedback = prior?.updatedAt === card.updatedAt ? prior : null;
+        const needsCheck = feedback?.needsCheck === true;
+        const action = needsCheck ? '核对卡片状态' : '恢复卡片';
+        return <section key={card.id} className="overview-archived-card">
+          <div className="button-row">
+            <div><b>{card.title}</b><small>{contexts.get(card.id) || [card.projectName, card.groupName].filter(Boolean).join(' · ') || '未归属项目'}</small></div>
+            <button className="button" type="button" disabled={historyBusy} aria-expanded={expanded === card.id}
+              onClick={() => setExpanded(expanded === card.id ? null : card.id)}>查看历史任务</button>
+            <button className="button" type="button" disabled={busy}
+              aria-label={`${action}：${[card.title, contexts.get(card.id)].filter(Boolean).join(' · ')}`}
+              onClick={async () => {
+                const report = (message, needsCheck) => setRestoreFeedback(previous => new Map(previous)
+                  .set(card.id, { message, needsCheck, updatedAt: card.updatedAt }));
+                if (await onRestore(card, report, needsCheck)) {
+                  setRestoreFeedback(previous => {
+                    if (!previous.has(card.id)) return previous;
+                    const next = new Map(previous);
+                    next.delete(card.id);
+                    return next;
+                  });
+                  summary.current?.focus();
+                }
+              }}>{action}</button>
+          </div>
+          {feedback?.message && <p className="card-delete-failure" role="alert">{feedback.message}</p>}
+          {expanded === card.id && <CardRunHistory cardId={card.id} handoffs={handoffs} unreadableHandoffs={unreadableHandoffs}
+            describeExecution={describeExecution} busy={historyBusy} onOpen={(task, trigger) => onViewTask(task, trigger, card)} />}
+        </section>;
+      })}
     </>}
   </details>;
 }

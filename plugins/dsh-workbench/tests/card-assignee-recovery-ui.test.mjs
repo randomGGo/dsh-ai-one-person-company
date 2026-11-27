@@ -190,8 +190,10 @@ beforeAll(async () => {
 async function withWorkbench(test, { firstUse = false, targetRecovery = false, questionRecovery = false, cardArchive = false, staleCard = false } = {}) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
+  let context;
   try {
-    const page = await browser.newPage({ viewport: { width: 1000, height: 640 }, serviceWorkers: 'block' });
+    context = await browser.newContext({ viewport: { width: 1000, height: 640 }, serviceWorkers: 'block' });
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(3500);
@@ -210,7 +212,10 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false, q
     await page.addScriptTag({ content: bundle });
     await test(page);
     expect(errors).toEqual([]);
-  } finally { await browser.close(); }
+  } finally {
+    try { await context?.close(); }
+    finally { await browser.close(); }
+  }
 }
 
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
@@ -357,6 +362,40 @@ it.each(['before', 'after', 'changed'])('reads a card after an uncertain archive
   await panel.getByText('已归档卡片', { exact: true }).press('Enter');
   await panel.getByRole('button', { name: '恢复卡片：负责人可用卡', exact: true }).waitFor();
   expect(await page.evaluate(() => writes.archives.length)).toBe(mode === 'after' ? 1 : 2);
+}, { cardArchive: true }), 15_000);
+
+it.each(['before', 'after'])('reads a card after an uncertain restore outcome: %s', mode => withWorkbench(async page => {
+  await page.evaluate(interruption => {
+    window.changeCardArchiveInOtherWindow(true);
+    window.blockArchive = false;
+    window.archiveInterruption = interruption;
+  }, mode);
+  await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '刷新工作台', exact: true }).press('Enter');
+  const active = page.getByRole('button', { name: '负责人可用卡', exact: true });
+  const panel = page.locator('.overview-card-archives');
+  await panel.getByText('已归档卡片', { exact: true }).press('Enter');
+  const restore = panel.getByRole('button', { name: '恢复卡片：负责人可用卡', exact: true });
+  await restore.press('Enter');
+  const check = panel.getByRole('button', { name: '核对卡片状态：负责人可用卡', exact: true });
+  await check.waitFor();
+  expect(await restore.count()).toBe(0);
+  await page.evaluate(() => { window.failArchiveRead = true; });
+  await check.press('Enter');
+  await panel.getByRole('alert').filter({ hasText: '暂未确认卡片状态' }).waitFor();
+  expect(await restore.count()).toBe(0);
+  expect(await page.evaluate(() => [writes.archives.length, window.archiveReads.slice(-1)])).toEqual([1, ['healthy']]);
+  await page.evaluate(() => { window.failArchiveRead = false; window.archiveInterruption = null; });
+  await check.press('Enter');
+  if (mode === 'before') {
+    await panel.getByRole('alert').filter({ hasText: '卡片仍在归档列表' }).waitFor();
+    expect(await page.evaluate(() => writes.archives.length)).toBe(1);
+    await restore.press('Enter');
+  }
+  await active.waitFor();
+  await panel.getByText('暂无已归档的卡片。', { exact: true }).waitFor();
+  await checkFocus(panel.getByText('已归档卡片', { exact: true }));
+  expect(await page.evaluate(() => [writes.archives.length, writes.starts])).toEqual([mode === 'after' ? 1 : 2, 0]);
 }, { cardArchive: true }), 15_000);
 
 it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread followup: %s', mode => withWorkbench(async page => {
