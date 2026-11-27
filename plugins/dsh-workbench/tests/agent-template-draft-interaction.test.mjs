@@ -143,40 +143,62 @@ describe('Agent template preview to editable draft', () => {
     expect(props.onSave).not.toHaveBeenCalled();
   });
 
-  it('shows the current preset skill selections and takes the draft to the skills list', () => {
+  it('opens the actual skill catalogue and returns to manual draft selection', () => {
     const props = fixture();
+    props.onSavePosition = vi.fn();
+    props.onSaveSkill = vi.fn();
     const matched = { id: 'local-matched', name: '已有技能' };
     const added = { id: 'local-added', name: '稍后补选技能' };
-    props.organizationCatalog = { positions: [], skills: [matched] };
+    const ambiguous = { id: 'local-ambiguous', name: '重名技能' };
+    props.organizationCatalog = { positions: [], skills: [matched, ambiguous, { ...ambiguous, id: 'local-ambiguous-2' }] };
     nodes(render(props)).find(node => node.type === AgentTemplateCatalog).props.onPreview(
-      { ...profile, skills: [matched.name, added.name] }, { kind: 'file', filename: 'synthetic.json' },
+      { ...profile, description: '模板职责原文', skills: [matched.name, added.name, ambiguous.name] },
+      { kind: 'file', filename: 'synthetic.json' },
     );
     props.onStartCreate.mockReturnValue(true);
     button(preview(render(props)), '填入可编辑的 Agent 草稿').props.onClick();
     const [created] = props.onStartCreate.mock.calls[0];
     expect(created.skillIds).toEqual([matched.id]);
+    expect(created.description).toBe('模板职责原文');
     props.draft = { ...created, id: null };
     const review = view => nodes(view).find(node => node.props?.['aria-label'] === '配置包草稿核对');
     const view = render(props);
-    expect(text(review(view))).toContain('配置包引用 2 项技能，已选 1 项。');
-    expect(text(review(view))).toContain('未选择：稍后补选技能');
+    expect(text(review(view))).toContain('配置包引用 3 项技能，已选 1 项。');
+    expect(text(review(view))).toContain('未选择：稍后补选技能、重名技能');
 
     const skillTarget = { focus: vi.fn(), scrollIntoView: vi.fn() };
-    const skills = { open: false, querySelector: vi.fn(() => skillTarget) };
-    const editor = nodes(view).find(node => node.props?.className === 'agent-management-editor');
-    editor.props.ref.current = { querySelector: () => skills };
-    button(review(view), '核对技能').props.onClick();
-    expect(skills.open).toBe(true);
-    expect(skills.querySelector).toHaveBeenCalledWith('.agent-profile-skills');
+    const catalog = { open: false, querySelector: vi.fn(() => skillTarget) };
+    const catalogDetails = nodes(view).find(node => node.props?.className === 'agent-organization-catalog');
+    catalogDetails.props.ref.current = catalog;
+    button(review(view), '前往技能目录').props.onClick();
+    expect(catalog.open).toBe(true);
+    expect(catalog.querySelector).toHaveBeenCalledWith('[aria-label="技能配置"] h4');
     expect(skillTarget.focus).toHaveBeenCalledOnce();
+    expect(skillTarget.scrollIntoView).toHaveBeenCalledOnce();
 
-    props.organizationCatalog = { ...props.organizationCatalog, skills: [matched, added] };
-    expect(text(review(render(props)))).toContain('未选择：稍后补选技能');
+    const organization = { open: false, querySelector: vi.fn(() => skillTarget) };
+    const editor = nodes(render(props)).find(node => node.props?.className === 'agent-management-editor');
+    editor.props.ref.current = { querySelector: () => organization };
+    button(review(view), '核对技能').props.onClick();
+    expect(organization.open).toBe(true);
+    expect(organization.querySelector).toHaveBeenLastCalledWith('.agent-profile-skills');
+    const skillSection = nodes(render(props)).find(node => node.props?.['aria-label'] === '技能配置');
+    expect(skillSection.props.children[0].props.tabIndex).toBe(-1);
+    button(skillSection, '返回草稿技能选择').props.onClick();
+    expect(organization.open).toBe(true);
+    expect(organization.querySelector).toHaveBeenCalledWith('.agent-profile-skills');
+    expect(props.draft.description).toBe('模板职责原文');
+    expect(props.draft.instructions).toBe(profile.instructions);
+
+    props.organizationCatalog = { positions: [], skills: [matched, added, ambiguous, { ...ambiguous, id: 'local-ambiguous-2' }] };
+    expect(text(review(render(props)))).toContain('未选择：稍后补选技能、重名技能');
     props.draft = { ...props.draft, skillIds: [matched.id, added.id] };
-    expect(text(review(render(props)))).toContain('配置包引用 2 项技能，已选 2 项。');
-    expect(text(review(render(props)))).not.toContain('未选择：');
-    props.organizationCatalog = { ...props.organizationCatalog, skills: [matched, { ...added, catalog: { status: 'disabled' } }] };
-    expect(text(review(render(props)))).toContain('未选择：稍后补选技能');
+    expect(text(review(render(props)))).toContain('配置包引用 3 项技能，已选 2 项。');
+    expect(text(review(render(props)))).toContain('未选择：重名技能');
+    props.organizationCatalog = { positions: [], skills: [matched, { ...added, catalog: { status: 'disabled' } }, ambiguous, { ...ambiguous, id: 'local-ambiguous-2' }] };
+    expect(text(review(render(props)))).toContain('未选择：稍后补选技能、重名技能');
+    props.draft = { ...props.draft, skillIds: [] };
+    expect(text(review(render(props)))).toContain('配置包引用 3 项技能，已选 0 项。');
     expect(props.onSave).not.toHaveBeenCalled();
   });
 

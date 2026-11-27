@@ -221,6 +221,9 @@ export function AgentDshModel({ adapter, agentId, agentName, busy, onDraftStatus
       {!readIssue && !readAction && <p className="agent-model-connection-status">已保存模型选择：<span title={savedSelection ? `${savedSelection.provider}/${savedSelection.model}` : undefined}>{savedModelLabel}</span>。连接验证：本工作台未记录。</p>}
       {!catalog.available && <p role="alert">{catalog.error || 'DSH 模型目录暂不可用。'}{catalog.retained && ' 上次读取的列表仍可查看，刷新成功后才能保存指定模型。'}</p>}
       {catalog?.available && models.length === 0 && <p>DSH 当前没有可选模型。</p>}
+      {catalog.available && !draftKey && !catalog.default && <p role="status">DSH 默认模型尚未设置。{models.length > 0
+        ? '可为此 Agent 选择列表中的模型，或到 DSH 模型设置配置默认模型后，回来刷新列表。'
+        : '可以先保存成员资料。需要执行任务时，请到 DSH 模型设置配置模型，再回来刷新列表。'}</p>}
       <div className="agent-model-selection"><span>此 Agent 使用</span>
         <button ref={triggerRef} className="button agent-model-trigger" type="button" disabled={readBlocked}
           aria-label={`此 Agent 使用：${draftLabel}`} aria-haspopup="dialog" aria-expanded={pickerOpen} aria-controls={pickerId}
@@ -255,6 +258,7 @@ export function AgentDshModel({ adapter, agentId, agentName, busy, onDraftStatus
         </div>
       </div>
       {staleSelection && <p role="alert">已保存的模型已不在 DSH 当前目录中。请重新选择可用模型，或改为跟随 DSH 默认。</p>}
+      {catalog.available && dirty && draftKey && !draftModel && <p role="alert">草稿中的模型已不在 DSH 当前目录中。请选择可用模型，或放弃本次模型更改。</p>}
       {dirty && <p>有未保存的更改。</p>}
       <div className="button-row"><button className="button button-primary" type="button" disabled={readBlocked || selectionConflict || (draftKey && (!catalog?.available || !models.some(({ key }) => key === draftKey))) || !dirty} onClick={save}>保存模型偏好</button>
       {selectionConflict && <button className="button" type="button" aria-disabled={readBlocked}

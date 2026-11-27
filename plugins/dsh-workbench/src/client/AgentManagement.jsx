@@ -159,6 +159,12 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     section.open = true;
     showEditorHeading(section.querySelector(target));
   };
+  const focusSkillCatalog = () => {
+    const catalog = organizationCatalogRef.current;
+    if (!catalog) return;
+    catalog.open = true;
+    showEditorHeading(catalog.querySelector('[aria-label="技能配置"] h4'));
+  };
   const cancelPreview = () => {
     setPresetSelection(null);
     const source = previewControl.current;
@@ -396,6 +402,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         {presetSkillNames.length > 0 && <div className="button-row">
           <button className="button" type="button"
             onClick={() => focusDraftSection('.agent-desktop-organization', '.agent-profile-skills')}>核对技能</button>
+          {pendingPresetSkills.length > 0 && canEditCatalog && <button className="button" type="button"
+            onClick={focusSkillCatalog}>前往技能目录</button>}
         </div>}
       </section>}
       <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus}
@@ -605,7 +613,9 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           {(organizationCatalog.positions ?? []).map((item) => <div className="agent-organization-catalog-row" key={item.id}><span><b>{item.name}</b><small>{item.description || '未填写说明'}{item.isTemplate ? ' · 模板' : ''}</small></span><button className="button" type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} aria-label={`编辑岗位 ${item.name}`} onClick={(event) => openCatalogDraft({ kind: 'position', id: item.id, name: item.name, description: item.description, isTemplate: item.isTemplate }, event.currentTarget)}>编辑</button></div>)}
           {(organizationCatalog.samplePositions ?? []).filter((item) => !(organizationCatalog.positions ?? []).some((saved) => saved.name === item.name)).map((item, index) => <button className="button agent-organization-sample" key={`position-${index}`} type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={(event) => openCatalogDraft({ kind: 'position', id: null, name: item.name, description: item.description, isTemplate: true }, event.currentTarget)}>岗位样例草稿：{item.name}</button>)}
         </section>
-        <section aria-label="技能配置"><h4>技能</h4>
+        <section aria-label="技能配置"><h4 tabIndex={-1}>技能</h4>
+          {draft?.id === null && draftPresetOrigin && <button className="text-link agent-draft-return" type="button"
+            onClick={() => focusDraftSection('.agent-desktop-organization', '.agent-profile-skills')}>返回草稿技能选择</button>}
           <button className="button agent-organization-sample" type="button" disabled={busy || catalogEditorOpen} title={catalogDraft ? '请先保存或放弃当前配置草稿' : undefined} onClick={(event) => openCatalogDraft(skillCatalogDraft(), event.currentTarget)}>新建技能</button>
           {catalogSkills.length > 0 && <>
             <label>搜索已保存技能<input type="search" placeholder="名称、适用场景或来源" value={skillSearch} onChange={(event) => setSkillSearch(event.target.value)} /></label>

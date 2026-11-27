@@ -45,6 +45,8 @@ async function harness(savedSelection = null, { longNames = false, firstRead = '
         const index = ++window.catalogReads;
         if (window.readMode === 'reject') throw new Error('dsh-model-catalog-unavailable');
         if (window.readMode === 'unavailable') return { available: false, default: null, groups: [], error: 'DSH 模型目录暂不可用。' };
+        if (window.readMode === 'empty') return { available: true, default: null, groups: [] };
+        if (window.readMode === 'without-b') return { ...catalog, groups: catalog.groups.slice(0, 1) };
         if (window.readMode === 'hang') await new Promise(resolve => pending.set(index, resolve));
         return catalog;
       },
@@ -358,6 +360,34 @@ describe('Agent DSH model search', () => {
       await page.getByRole('button', { name: '保存模型偏好' }).click();
       await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
       expect(await page.evaluate(() => window.saves[0].selection)).toBe(null);
+    } finally { await page.close(); }
+  }, 10000);
+
+  it('explains how to continue when the default is unset or the selected draft model disappears', async () => {
+    const page = await harness();
+    try {
+      const trigger = page.getByRole('button', { name: /^此 Agent 使用：/ });
+      const refresh = page.getByRole('button', { name: '刷新 DSH 模型列表', exact: true });
+      const save = page.getByRole('button', { name: '保存模型偏好', exact: true });
+      await page.evaluate(() => { window.readMode = 'empty'; });
+      await refresh.press('Enter');
+      const unavailable = page.getByText(/DSH 默认模型尚未设置.*DSH 模型设置/);
+      await unavailable.waitFor();
+      expect(await page.locator('.agent-model-connection-status').textContent()).toContain('连接验证：本工作台未记录');
+      expect(await save.isDisabled()).toBe(true);
+      await page.evaluate(() => { window.readMode = 'ok'; });
+      await refresh.press('Enter');
+      await unavailable.waitFor({ state: 'hidden' });
+      await trigger.press('Enter');
+      await page.getByRole('group', { name: '供应方乙', exact: true }).getByRole('option').click();
+      await page.evaluate(() => { window.readMode = 'without-b'; });
+      await refresh.press('Enter');
+      await page.getByRole('alert').filter({ hasText: '草稿中的模型已不在 DSH 当前目录中' }).waitFor();
+      expect(await trigger.textContent()).toContain('b/deepseek-flash（当前不可用）');
+      expect(await save.isDisabled()).toBe(true);
+      await page.getByRole('button', { name: '放弃模型更改', exact: true }).press('Enter');
+      expect(await trigger.textContent()).toContain('跟随 DSH 默认');
+      expect(await page.evaluate(() => window.saves)).toEqual([]);
     } finally { await page.close(); }
   }, 10000);
 });
