@@ -576,7 +576,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const input = deskGoalInput.current;
     if (!deskArchiveReturnFocus.current || activeTab !== 'desk' || deskPersonalOpen || !input) return;
     deskArchiveReturnFocus.current = false;
-    revealTaskControl(input, null, 'start', input.closest('.assignment-desk')?.querySelector('.assignment-shortcuts') ?? input);
+    revealTaskControl(input, null, 'start', input.closest('.assignment-intake') ?? input);
   }, [activeTab, deskPersonalOpen, showOverview]);
   const rememberedSettingsSection = useRef('archive');
   const [settingsReleaseOpenRequest, setSettingsReleaseOpenRequest] = useState(false);
@@ -4432,19 +4432,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         && <details><summary>查看读取错误</summary><p>{workspaceReadError.message}</p></details>}
     </div>
     {activeTab === 'desk' && showOverview && <div className="assignment-desk">
-      {!deskPersonalOpen && <div className="assignment-shortcuts">
-        <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
-        <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('todo')) openTodoComposer(); }}>手动交办</button>
-        {workspace.archiveWorkspaceCapability && <button className="button" type="button" disabled={busy}
-          onClick={() => openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location')}>协作档案</button>}
-        {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
-          <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
-      </div>}
       {deskPersonalOpen ? <ArchivePersonalIntake adapter={adapter} onClose={closeDeskArchive} onSaved={onDeskArchiveSaved} /> : <>
         {canSaveUnassignedTarget && <AssignmentGoal goal={ceoGoal} goalInput={deskGoalInput} busy={busy} feedback={ceoGoalSaveFeedback} savedId={ceoSavedTargetId} savedMessage={savedDeskMessage}
           saveButton={ceoGoalSaveButton} checkButton={ceoGoalCheckButton} receiptButton={ceoGoalReceiptButton}
           onChange={value => { setCeoGoal(value); setCeoGoalSaveFeedback(null); setCeoSavedTargetId(null); }}
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} onViewReceipt={() => openDeskTarget(ceoSavedTargetId)} />}
+        <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
+          <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
+          <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('todo')) openTodoComposer(); }}>手动交办</button>
+          {workspace.archiveWorkspaceCapability && <button className="button" type="button" disabled={busy}
+            onClick={() => openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location')}>协作档案</button>}
+          {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
+            <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
+        </div>
         <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsDecision={deskDecisions}
           group={deskFilter} onGroupChange={setDeskFilter} headingRef={deskTasksHeading} busy={busy}
           onOpenTarget={target => openDeskTarget(target.id)} onViewAll={viewAllDeskTasks} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {

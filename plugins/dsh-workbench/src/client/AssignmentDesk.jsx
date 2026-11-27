@@ -27,7 +27,7 @@ const workflowStatuses = {
   rework: ['attention', '待返工'],
 };
 const archiveFailureText = {
-  unbound: '还没有绑定协作档案。可先交办，通用档案会整理已保存的任务和项目记录。',
+  unbound: '可以先交办，通用档案会整理你保存的任务和项目记录。',
   unavailable: '原档案暂时无法读取。可继续交办，或前往档案设置处理原绑定。',
   failed: '暂时无法确认档案状态。可继续交办，或前往档案设置重新检查。',
 };
@@ -77,13 +77,13 @@ export function AssignmentTasks({ handoffs, targets, statusForTask, activeWorkfl
   const visible = rows.filter(row => row.group === group);
   return <section className="assignment-tasks wb-ui-surface" aria-labelledby="assignment-tasks-title">
     <div className="assignment-section-title"><h2 id="assignment-tasks-title" tabIndex={-1} ref={headingRef}>我的任务</h2></div>
-    <div role="group" aria-label="筛选任务状态" className="assignment-filters">
+    {rows.length > 0 && <div role="group" aria-label="筛选任务状态" className="assignment-filters">
       {Object.entries(taskGroups).map(([id, label]) => (
         <button type="button" key={id} className="button" aria-pressed={group === id} onClick={() => onGroupChange(id)}>
           {label} <span>{rows.filter(row => row.group === id).length}</span>
         </button>
       ))}
-    </div>
+    </div>}
     {visible.length ? <ul className="assignment-task-list">
       {visible.slice(0, 8).map(row => <li key={row.key}>
         <button type="button" className="assignment-task" disabled={busy}
@@ -92,7 +92,8 @@ export function AssignmentTasks({ handoffs, targets, statusForTask, activeWorkfl
           <span className="assignment-task-state">{row.status}</span>
         </button>
       </li>)}
-    </ul> : <p className="empty">当前没有{group === 'attention' ? '需要你处理的' : group === 'running' ? '进行中的' : '已完成的'}任务。</p>}
+    </ul> : <p className="empty">{rows.length === 0 ? '交办后在这里跟进进度和验收成果。'
+      : `当前没有${group === 'attention' ? '需要你处理的' : group === 'running' ? '进行中的' : '已完成的'}任务。`}</p>}
     {visible.length > 8 && <p className="note">这里显示前 8 项。<button className="text-link" type="button" disabled={busy} onClick={onViewAll}>去待办查看全部</button></p>}
   </section>;
 }
@@ -110,6 +111,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
   const [pending, setPending] = useState(false);
   const [retry, setRetry] = useState(0);
   const waiting = useRef(false);
+  const archiveDisclosure = useRef(null);
   const shownNotice = archiveFailureText[archiveState] && !noticeDismissed;
   const checkGenericArchive = archiveState === 'unbound' || archiveState === 'unavailable' || expanded;
 
@@ -175,18 +177,18 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
     }
   }
 
-  return <>
-    {shownNotice && <section className="assignment-archive-hint wb-ui-surface" aria-label="协作档案提示">
+  return <div className="assignment-archive wb-ui-surface">
+    {shownNotice && <section className="assignment-archive-hint" aria-label="协作档案提示">
       <div><strong>{archiveState === 'unbound' && snapshot?.status === 'ready' ? '已准备通用协作档案' : '协作档案'}</strong>
         <p>{archiveFailureText[archiveState]}</p></div>
       <div className="button-row">
-        {archiveState === 'unbound' && onCreate && <button className="button button-primary" type="button" disabled={busy} onClick={onCreate}>创建个人档案</button>}
+        {archiveState === 'unbound' && onCreate && <button className="button" type="button" disabled={busy} onClick={onCreate}>创建个人档案</button>}
         <button className="button" type="button" disabled={busy} onClick={onSettings}>{archiveState === 'unbound' ? '导入已有档案' : '打开档案设置'}</button>
-        <button className="button" type="button" onClick={onDismiss}>稍后再说</button>
+        <button className="text-link" type="button" onClick={() => { onDismiss(); archiveDisclosure.current?.focus(); }}>稍后再说</button>
       </div>
     </section>}
-    <details className="assignment-generic wb-ui-surface" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>查看通用协作档案</summary>
+    <details className="assignment-generic" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary ref={archiveDisclosure}>查看通用协作档案</summary>
       {expanded && <>
         {archiveState === 'unbound' && noticeDismissed && <div className="button-row">
           {onCreate && <button className="text-link" type="button" disabled={busy} onClick={onCreate}>创建个人档案</button>}
@@ -224,5 +226,5 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
         </>}
       </>}
     </details>
-  </>;
+  </div>;
 }

@@ -125,7 +125,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           ...task, id: 'extra-' + index, goal: '合成分页任务 ' + String(index + 1).padStart(3, '0'),
         })),
         { ...task, id: '902deb22-e31d-48ce-9036-fc492c869ff2', goal: '合成分页任务 120 · 已完成旧版本', execution: { status: 'completed' } },
-      ] : window.assignmentDesk ? Array.from({ length: 10 }, (_, index) => ({
+      ] : window.assignmentDesk && !window.noDeskCards ? Array.from({ length: 10 }, (_, index) => ({
         ...task, id: 'desk-completed-' + index, goal: '合成已完成任务 ' + (index + 1),
         ...(index === 1 ? { cardId: 'archived-card', execution: { status: 'pending' } }
           : { execution: { status: 'completed', result: { summary: '合成成果 ' + (index + 1) } } }),
@@ -136,7 +136,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         { handoffId: 'desk-ended-review', goal: '合成复核已结束', status: 'submitted', reviewProgress: { reviewerAgentId: 'desk-owner', reviewRound: 1, status: 'completed' } },
       ] : [];
       largeHistory.push(...followups.map(({ handoffId, goal }) => ({ ...task, id: handoffId, goal, execution: { status: 'pending' } })));
-      const overviewHandoffs = [summary, ...largeHistory.map(({ id, cardId, goal, execution }) => ({ ...summary, id, cardId, goal, execution }))];
+      const overviewHandoffs = [...(window.noDeskCards ? [] : [summary]), ...largeHistory.map(({ id, cardId, goal, execution }) => ({ ...summary, id, cardId, goal, execution }))];
       const common = { cards: [card], agents: [], archiveWorkspaceCapability: true, todoOverviewCapability: compact, sharedWorkspace: compact };
       const scopedHistory = (cardId, ids) => ({
         ...common, detailCardId: cardId, detailHandoffIds: ids, overviewHandoffs,
@@ -152,7 +152,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       if (window.assignmentDesk) Object.assign(common, {
         cards: window.noDeskCards ? [] : [card, { ...card, id: 'other-desk-card', projectName: '另一合成项目' }],
         agents: [deskOwner],
-        unassignedTargets: [{ id: 'desk-old-target', goal: '较早的合成目标', status: 'pending_attribution' }],
+        unassignedTargets: window.noDeskCards ? [] : [{ id: 'desk-old-target', goal: '较早的合成目标', status: 'pending_attribution' }],
         unassignedTargetHandoffCapability: true,
         goalWorkflowCapability: true,
         goalWorkflowToolsCapability: true,
@@ -265,7 +265,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             window.failNextWorkspace = false;
             throw new Error('合成完整读取失败');
           }
-          return { ...common, ...(window.emptyOverview ? { cards: [], handoffs: [] } : { handoffs: [task, ...largeHistory] }), workspaceRevision: 'fixture-full' };
+          return { ...common, ...(window.emptyOverview ? { cards: [], handoffs: [] } : { handoffs: [...(window.noDeskCards ? [] : [task]), ...largeHistory] }), workspaceRevision: 'fixture-full' };
         },
         getWorkspaceRefresh: async (revision) => {
           window.todoReads.fullRefresh.push(revision);
@@ -641,9 +641,22 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstGoal.addScriptTag({ content: bundle });
       await firstGoal.evaluate(() => window.mount());
       const goal = '整理第一份交付清单';
-      await firstGoal.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
+      const goalInput = firstGoal.getByRole('textbox', { name: '交办目标', exact: true });
+      const tasks = firstGoal.getByRole('region', { name: '我的任务', exact: true });
+      const filters = tasks.getByRole('group', { name: '筛选任务状态', exact: true });
+      await tasks.getByText('交办后在这里跟进进度和验收成果。', { exact: true }).waitFor();
+      expect(await filters.count()).toBe(0);
+      const shortcuts = firstGoal.getByRole('group', { name: '交办台快捷入口', exact: true });
+      await shortcuts.getByRole('button', { name: '手动交办', exact: true }).waitFor();
+      expect((await goalInput.boundingBox()).y).toBeLessThan((await shortcuts.boundingBox()).y);
+      await goalInput.fill(goal);
+      expect(await firstGoal.getByRole('button', { name: '交给 CEO', exact: true }).evaluate(node => node.classList.contains('button-primary'))).toBe(true);
+      expect(await firstGoal.getByRole('button', { name: '创建个人档案', exact: true }).evaluate(node => node.classList.contains('button-primary'))).toBe(false);
       await firstGoal.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
       await firstGoal.getByText('目标已保存。可以继续为这项任务新建业务卡片。', { exact: true }).waitFor();
+      await filters.getByRole('button', { name: '待我处理 1', exact: true }).waitFor();
+      await filters.getByRole('button', { name: '进行中 0', exact: true }).press('Enter');
+      await tasks.getByText('当前没有进行中的任务。', { exact: true }).waitFor();
       await firstGoal.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
       const guided = firstGoal.getByRole('region', { name: '安排当前任务', exact: true });
       const newCard = guided.getByRole('button', { name: '新建业务卡片', exact: true });
@@ -670,7 +683,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const newGoalDraft = firstGoal.getByRole('textbox', { name: '交办目标', exact: true });
       await newGoalDraft.fill('导入前已写好的交办草稿');
       await firstGoal.getByRole('button', { name: '稍后再说', exact: true }).press('Enter');
-      await firstGoal.getByText('查看通用协作档案', { exact: true }).press('Enter');
+      const archiveDisclosure = firstGoal.getByText('查看通用协作档案', { exact: true });
+      await archiveDisclosure.and(firstGoal.locator(':focus')).waitFor();
+      await archiveDisclosure.press('Enter');
       await firstGoal.getByRole('button', { name: '导入已有档案', exact: true }).press('Enter');
       const archivePath = firstGoal.getByRole('textbox', { name: '档案目录', exact: true });
       await archivePath.and(firstGoal.locator(':focus')).fill('/fixture/imported');
@@ -679,6 +694,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const backToDesk = firstGoal.getByRole('button', { name: '返回交办台', exact: true });
       await backToDesk.press('Enter');
       await newGoalDraft.and(firstGoal.locator(':focus')).waitFor();
+      expect(await newGoalDraft.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= window.innerHeight;
+      })).toBe(true);
       expect(await newGoalDraft.inputValue()).toBe('导入前已写好的交办草稿');
       expect(await firstGoal.evaluate(() => window.importRequests)).toEqual([
         { root: '/fixture/imported', options: { movedArchive: false, switchArchive: false } },

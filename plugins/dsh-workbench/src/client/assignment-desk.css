@@ -3,13 +3,18 @@
 .workbench .assignment-desk > * + * { margin-top: 1rem; }
 .workbench .assignment-intake h2 { font-size: clamp(1.25rem, 2vw, 1.9rem); }
 .workbench .assignment-intake > p { margin: .35rem 0 .8rem; color: var(--workbench-muted, #9fb4c5); }
-.workbench .assignment-composer, .workbench .assignment-archive-hint, .workbench .assignment-tasks,
-.workbench .assignment-generic { border: 1px solid var(--workbench-border, #43576a); border-radius: .65rem; padding: .8rem; min-width: 0; }
+.workbench .assignment-composer, .workbench .assignment-archive,
+.workbench .assignment-tasks { border: 1px solid var(--workbench-border, #43576a); border-radius: .65rem; padding: .8rem; min-width: 0; }
 .workbench .assignment-composer textarea { width: 100%; min-width: 0; resize: vertical; box-sizing: border-box; }
 .workbench .assignment-composer-actions { justify-content: flex-start; margin: .5rem 0 0; }
 .workbench .assignment-archive-hint { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; }
 .workbench .assignment-archive-hint p { margin: .25rem 0 0; }
 .workbench .assignment-archive-hint .button-row { margin: 0; }
+.workbench .assignment-archive-hint + .assignment-generic {
+  border-top: 1px solid var(--workbench-border, #43576a);
+  margin-top: .7rem;
+  padding-top: .7rem;
+}
 .workbench .assignment-shortcuts { display: flex; flex-wrap: wrap; gap: .45rem; }
 .workbench .assignment-filters { display: flex; flex-wrap: wrap; gap: .45rem; margin: .65rem 0; }
 .workbench .assignment-filters .button[aria-pressed='true'] { border-color: #69b1aa; font-weight: 650; }
