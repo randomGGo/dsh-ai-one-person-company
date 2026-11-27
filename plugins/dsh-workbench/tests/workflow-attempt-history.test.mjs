@@ -50,12 +50,14 @@ it('shows latest first and switches earlier evidence by keyboard without navigat
     const select = page.getByLabel('查看执行尝试（只读）');
     expect(await select.locator('option').count()).toBe(2);
     expect(await select.inputValue()).toBe('');
-    expect(await page.getByText('交付：合成新交付').isVisible()).toBe(true);
-    expect(await page.getByText('交付：合成旧交付').count()).toBe(0);
+    const latestResult = page.getByText('交付结果 · 合成新交付', { exact: true });
+    const priorResult = page.getByText('交付结果 · 合成旧交付', { exact: true });
+    expect(await latestResult.isVisible()).toBe(true);
+    expect(await priorResult.count()).toBe(0);
     await select.press('ArrowDown');
     expect(await select.inputValue()).toBe('1');
-    expect(await page.getByText('交付：合成旧交付').isVisible()).toBe(true);
-    expect(await page.getByText('交付：合成新交付').count()).toBe(0);
+    expect(await priorResult.isVisible()).toBe(true);
+    expect(await latestResult.count()).toBe(0);
     expect(await page.getByText('无关同卡任务').count()).toBe(0);
     expect(await page.getByRole('button', { name: /重跑|派发|批准|验收/ }).count()).toBe(0);
     expect(await page.evaluate(() => window.readCalls)).toBe(0);

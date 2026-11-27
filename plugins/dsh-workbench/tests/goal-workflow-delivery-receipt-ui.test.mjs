@@ -910,6 +910,7 @@ async function withWorkflowDeliveryFixture(run) {
         const task = { id: 'fixture-task', requestId: 'fixture-request', goal: '合成交付任务', cardId: card.id, agentId: agent.id,
           createdAt: '2026-11-20T00:00:00.000Z', execution: { status: acceptanceScenario ? 'completed' : 'pending' },
           snapshot: { version: 1, card, agent } };
+        const skippedRunScenario = acceptanceScenario === 'skipped-run-evidence';
         const review = { decision: 'accept', reviewedAt: '2026-11-20T00:00:00.000Z', checks: [],
           note: '本轮合成核对说明。'.repeat(24) };
         const result = { summary: '合成交付结果。'.repeat(24) + '\\n原始结果末尾' };
@@ -919,6 +920,12 @@ async function withWorkflowDeliveryFixture(run) {
         const check = { itemId: 'fixture-check', criterion: '第 1 轮真实运行记录', status: 'pending_verification',
           evidence: '已登记原始报告', method: 'run', fileVersion: 'f'.repeat(40),
           runEvidence: { status: 'failed', reference: 'round-one.json', logDigest: reportDigest } };
+        const priorReport = { ...check, runEvidence: { ...check.runEvidence, reference: 'round-two.json' } };
+        const currentReport = { ...check, runEvidence: { ...check.runEvidence, reference: 'round-three.json', status: 'passed' } };
+        if (skippedRunScenario) Object.assign(review, { attempt: 3, resultDigest: attempt.resultDigest,
+          checks: [{ itemId: check.itemId, criterion: check.criterion, status: 'passed', method: 'static', evidence: '静态核对通过',
+            runEvidence: { status: 'skipped' } }],
+          history: [{ attempt: 3, resultDigest: attempt.resultDigest, decision: 'pending_verification', checks: [currentReport] }] });
         const historyChild = { ...task, id: 'fixture-history-child', requestId: 'fixture-history-child-request', goal: '第一轮合成子任务' };
         const first = { attempt: 1, resultDigest: firstResult, status: 'rework', result: { summary: '第一轮成果。'.repeat(20) + '\\n第一轮原文末尾' },
           ...(acceptanceScenario === 'dispatch-lost' ? { childHandoffId: historyChild.id } : {}),
@@ -936,13 +943,18 @@ async function withWorkflowDeliveryFixture(run) {
           ...(hasHistoricalFiles ? { childHandoffId: historyChild.id, review: { attempt: 2, resultDigest: secondResult, decision: 'rework',
             checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: narrowHistoricalReport, logDigest: 'c'.repeat(64) } }],
             history: [{ attempt: 2, resultDigest: secondResult, decision: 'pending_verification',
-              checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: historicalReport } }] }] } } : {}) };
+              checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: historicalReport } }] }] } } : {}),
+          ...(skippedRunScenario ? { review: { attempt: 2, resultDigest: secondResult, decision: 'rework',
+            checks: [{ itemId: check.itemId, criterion: check.criterion, status: 'rework', method: 'static', evidence: '静态核对退回',
+              runEvidence: { status: 'not_run' } }],
+            history: [{ attempt: 2, resultDigest: secondResult, decision: 'pending_verification', checks: [priorReport] }] } } : {}) };
         const reviewScenario = acceptanceScenario?.startsWith('review-');
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
         const hasTwoFiles = hasHistoricalFiles || acceptanceScenario === 'two-file-acceptance';
         const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file', 'no-file-preview'].includes(acceptanceScenario);
         const child = { ...task, id: 'fixture-child', goal: '合成交付文件', ...(dispatchScenario ? { execution: { status: 'pending' } } : {}) };
+        if (skippedRunScenario) attempt.childHandoffId = child.id;
         const reviewer = { ...agent, id: 'fixture-reviewer', name: '合成复核者' };
         const reviewTask = { ...task, id: 'fixture-review-task', requestId: 'fixture-review-request', agentId: reviewer.id,
           goal: '本轮合成复核任务', execution: { status: 'pending' }, snapshot: { ...task.snapshot, agent: reviewer } };
@@ -950,6 +962,8 @@ async function withWorkflowDeliveryFixture(run) {
           agentId: acceptanceScenario === 'rework-link-mismatch' ? agent.id : reviewer.id };
         const step = { id: 'fixture-step', title: '核对交付', acceptance: '记录回执', attempt: 3,
           status: 'accepted', result, review, attempts: [first, second, attempt],
+          ...(skippedRunScenario ? { childHandoffId: child.id, acceptanceItems: [{ id: check.itemId, criterion: check.criterion,
+            scenario: { input: '合成文件', action: '运行核对', expected: '通过' } }] } : {}),
           ...(hasDeliveryFile ? { childHandoffId: child.id, requiredFiles: hasTwoFiles ? ['delivery.txt', 'report.txt'] : ['delivery.txt'] } : {}) };
         const another = { ...step, id: 'other-step', title: '核对另一份成果', attempt: 1,
           attempts: [{ ...attempt, attempt: 1, resultDigest: 'c'.repeat(64) }] };
@@ -975,7 +989,8 @@ async function withWorkflowDeliveryFixture(run) {
         window.workspaceBindingReads = [];
         window.workspaceReads = { overview: 0, full: 0, details: [], handoffs: [] };
         const compact = window.useCompactTodo;
-        const tasks = hasDeliveryFile || reviewScenario ? [task, child] : acceptanceScenario === 'dispatch-lost' ? [task, historyChild] : [task];
+        const tasks = hasDeliveryFile || reviewScenario || skippedRunScenario ? [task, child]
+          : acceptanceScenario === 'dispatch-lost' ? [task, historyChild] : [task];
         const common = { cards: [card], agents: reviewScenario || acceptanceScenario === 'dispatch-not-saved' ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
           pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
           taskWorkspaceBindingCapability: acceptanceScenario === 'unbound-file',
@@ -1233,6 +1248,34 @@ it('can select an earlier report from the same round to verify the original requ
       handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 2, resultDigest: '2'.repeat(64), file: 'delivery.txt',
       reportReference: '.work/dsh-workbench-test-evidence/run-' + report + '/run.json', logDigest: (index ? 'c' : 'b').repeat(64),
     })));
+    expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
+  }), 12_000);
+
+it('keeps executed reports reachable after later checks omit a run', () =>
+  withWorkflowDeliveryFixture(async ({ openTask }) => {
+    const page = await openTask('skipped-run-evidence');
+    const panel = page.getByRole('region', { name: '交付详情', exact: true });
+    await panel.getByText('运行记录 · 跳过 1 项', { exact: true }).waitFor();
+    await panel.locator('.workflow-rework > summary').press('Enter');
+    await panel.locator('.workflow-rework .workflow-review-results > li > details > summary')
+      .filter({ hasText: '登记运行结果由失败转为通过' }).press('Enter', { timeout: 2_000 });
+    const verify = async (area, name, status) => {
+      const disclosure = area.locator(':scope > details > summary').filter({ hasText: '负责人登记的运行记录' });
+      await disclosure.press('Enter');
+      const report = disclosure.locator('..');
+      await report.getByText('运行状态 · ' + status, { exact: true }).waitFor();
+      await report.getByRole('button', { name: '在绑定工作区预览运行记录：' + name, exact: true }).press('Enter');
+      await report.getByLabel('文件内容：' + name, { exact: true }).waitFor();
+    };
+    await verify(panel.getByRole('region', { name: '第 2 轮检查', exact: true }), 'round-two.json', '登记失败');
+    await verify(panel.getByRole('region', { name: '第 3 轮检查', exact: true }), 'round-three.json', '登记通过');
+    const previousSummary = panel.locator(':scope > details > summary').filter({ hasText: /^负责人登记的运行记录$/u });
+    await previousSummary.press('Enter');
+    const previousRuns = previousSummary.locator('..');
+    await previousRuns.locator('.workflow-review-results summary').press('Enter');
+    await previousRuns.getByRole('button', { name: '在绑定工作区预览运行记录：round-three.json', exact: true }).waitFor();
+    expect(await page.evaluate(() => window.fixture.inspected.map(item => [item.attempt, item.resultDigest, item.file])))
+      .toEqual([[2, '2'.repeat(64), 'round-two.json'], [3, 'a'.repeat(64), 'round-three.json']]);
     expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
   }), 12_000);
 

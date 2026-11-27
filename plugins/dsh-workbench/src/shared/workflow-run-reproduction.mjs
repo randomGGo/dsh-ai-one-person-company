@@ -43,12 +43,15 @@ function workflowReviewEntries(review, { attempt, resultDigest }) {
     .filter(entry => entry.attempt === attempt && entry.resultDigest === resultDigest);
 }
 
-export function workflowRunChecks(review, binding) {
+const isExecutedCheck = check => check?.method === 'run' && ['passed', 'failed'].includes(check.runEvidence?.status);
+
+export function workflowRunChecks(review, binding, { preferExecuted = false } = {}) {
   const checks = new Map();
-  // A later static review can decide the outcome without replacing the last run record.
   for (const entry of workflowReviewEntries(review, binding)) {
     for (const check of entry.checks ?? []) {
-      if (check.runEvidence && !checks.has(check.itemId)) checks.set(check.itemId, check);
+      if (!check.runEvidence) continue;
+      const latest = checks.get(check.itemId);
+      if (!latest || (preferExecuted && !isExecutedCheck(latest) && isExecutedCheck(check))) checks.set(check.itemId, check);
     }
   }
   return [...checks.values()];

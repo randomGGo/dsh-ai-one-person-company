@@ -315,8 +315,8 @@ function WorkflowReworkComparison({ step, statusText, onPreviewFile, onPreviewHi
     ?? (current.result || current.resultDigest ? '待复核' : '待提交');
   const priorChecks = new Map(prior.review.checks?.map(check => [check.itemId, check]));
   const currentChecks = new Map(current.review?.checks?.map(check => [check.itemId, check]));
-  const priorRuns = new Map(workflowRunChecks(prior.review, prior).map(check => [check.itemId, check]));
-  const currentRuns = new Map(workflowRunChecks(current.review, current).map(check => [check.itemId, check]));
+  const priorRuns = new Map(workflowRunChecks(prior.review, prior, { preferExecuted: true }).map(check => [check.itemId, check]));
+  const currentRuns = new Map(workflowRunChecks(current.review, current, { preferExecuted: true }).map(check => [check.itemId, check]));
   const items = (step.acceptanceItems ?? []).filter(item => priorChecks.has(item.id) || currentChecks.has(item.id));
   return <details className="workflow-rework">
     <summary><b>对照返工前后</b><small>第 {prior.attempt} 轮退回返工 · 第 {current.attempt} 轮{currentState}</small></summary>
@@ -515,7 +515,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   }
   const checks = review?.checks ?? [];
   const runChecks = attempt ? workflowRunChecks(review, attempt) : [];
-  const historicalRuns = runChecks.filter(check => !checks.includes(check));
+  const historicalRuns = attempt ? workflowRunChecks(review, attempt, { preferExecuted: true }).filter(check => !checks.includes(check)) : [];
   const runItemIds = new Set(runChecks.map(check => check.itemId));
   const runCounts = [['passed', '登记通过'], ['failed', '登记失败'], ['skipped', '跳过'], ['not_run', '未运行']].flatMap(([status, label]) => {
     const count = runChecks.filter(check => check.runEvidence.status === status).length;
