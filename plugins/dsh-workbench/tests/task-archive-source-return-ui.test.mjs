@@ -22,6 +22,7 @@ it('reopens the same archived passage after a directory timeout and returns to t
       const fixtureText = { type:'text', name:'合成纯文本.txt', relativePath:'资料/合成纯文本.txt', readAllowed:true };
       window.fixture = { manifest:0, paths:[], previews:[], pending:true, binding:'bound', links:[], failLink:true };
       const fixture = window.fixture;
+      const overview = {sections:[{id:'fixture-navigation',label:'合成档案快捷分类',relativePath:'资料'}]};
       const compact = window.location.search === '?compact';
       const common = () => ({ cards:[card], agents:[agent], archiveWorkspaceCapability:true, archiveBindingId:fixture.binding });
       const { requestId: _creation, ...summary } = task;
@@ -44,7 +45,10 @@ it('reopens the same archived passage after a directory timeout and returns to t
         inspectTaskMemorySource: async () => ({ status:'matched', excerpt:'合成证据行',
           source:{relativePath,bindingId:'bound'}, passage:{startLine:2,endLine:2,contentSha256:commit} }),
         getArchiveLocation: async () => ({root:'X:/fixture-archive',bindingId:fixture.binding,identityValid:true}),
-        getArchiveOverview: async () => ({sections:[]}),
+        getArchiveOverview: async () => {
+          if (window.finishOverview) return overview;
+          return new Promise(resolve => { window.finishOverview = () => resolve(overview); });
+        },
         listCardArchiveLinks: async () => fixture.links,
         saveCardArchiveLink: async (cardId, file) => {
           if (cardId !== card.id || file !== relativePath || fixture.failLink) throw new Error('合成关联响应未返回');
@@ -88,10 +92,13 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await page.getByRole('button', {name:'查看任务：合成归档来源任务'}).press('Enter');
       const memory = page.getByText('本轮读取了哪些资料',{exact:true});
       await memory.press('Enter');
+      const shortcut = page.getByRole('navigation',{name:'档案快捷视图和目录'}).getByRole('button',{name:'合成档案快捷分类'});
       const openSource = async () => {
         await page.getByRole('button',{name:'核对来源和片段'}).press('Enter');
         await page.getByRole('button',{name:'定位原文对应行'}).press('Enter');
         await page.waitForFunction(() => typeof window.finishOldDirectory === 'function');
+        await page.evaluate(() => window.finishOverview());
+        await shortcut.waitFor();
         await page.clock.runFor(15_100);
       };
       await openSource();
@@ -99,6 +106,7 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await retry.press('Enter',{timeout:2300});
       const original = page.getByRole('heading',{name:'合成引用.md',exact:true});
       await page.getByRole('status').filter({hasText:'已定位 · 第 2–2 行'}).waitFor();
+      expect(await shortcut.isVisible()).toBe(true);
       await expect.poll(() => original.evaluate(element => document.activeElement === element)).toBe(true);
       expect(await page.evaluate(() => window.fixture.previews)).toEqual([['资料/合成引用.md','bound']]);
       if (compact) {

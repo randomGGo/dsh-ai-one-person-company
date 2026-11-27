@@ -97,6 +97,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const searchFeedback = useRef(null);
   const previewFeedback = useRef(null);
   const listSequence = useRef(0);
+  const overviewSequence = useRef(0);
   const previewSequence = useRef(0);
   const searchSequence = useRef(0);
   const linkRefreshControl = useRef(null);
@@ -173,6 +174,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
 
   const refresh = async ({ resetPathDraft = false, nextFolder = '', nextSection = '' } = {}) => {
     const sequence = ++listSequence.current;
+    const overviewRequest = ++overviewSequence.current;
     const previousBindingId = bindingRef.current;
     ++previewSequence.current;
     ++searchSequence.current;
@@ -201,21 +203,25 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       if (found.identityValid === false || bindingId !== previousBindingId) {
         nextFolder = '';
         nextSection = '';
+        setOverview({ suggestedLocation: null, sections: [] });
       }
       setFolder(nextFolder);
       setActiveSection(nextSection);
       if (found.identityValid === false) {
-        setOverview({ suggestedLocation: null, sections: [] });
         return false;
       }
       phase = 'entries';
       setDirectoryReadPhase(phase);
-      const [nextOverview, nextEntries] = await readWithDeadline(() => Promise.all([
-        adapter.getArchiveOverview(),
-        found.root ? adapter.listArchiveEntries(nextFolder) : [],
-      ]));
+      const overviewRead = readWithDeadline(() => adapter.getArchiveOverview()).then((nextOverview) => {
+        // Opening a source replaces the directory request but still uses this archive overview.
+        if (overviewRequest === overviewSequence.current && bindingId === bindingRef.current) setOverview(nextOverview);
+        return nextOverview;
+      });
+      const [nextOverview, nextEntries] = await Promise.all([
+        overviewRead,
+        found.root ? readWithDeadline(() => adapter.listArchiveEntries(nextFolder)) : [],
+      ]);
       if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
-      setOverview(nextOverview);
       setEntries(nextEntries);
       return Boolean(found.root && !nextOverview.unavailableSections?.length);
     } catch (cause) {
@@ -228,7 +234,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
 
   useEffect(() => {
     void refresh();
-    return () => { listSequence.current += 1; searchSequence.current += 1; previewSequence.current += 1; };
+    return () => { listSequence.current += 1; overviewSequence.current += 1; searchSequence.current += 1; previewSequence.current += 1; };
   }, [adapter]);
   useEffect(() => {
     if (!active || !openRequest?.openSettings) return;
