@@ -97,6 +97,7 @@ export function buildTaskRecoveryModel({ handoff, checkpoint = null, checkpointL
     resultEvidence: {
       hasResult: execution.result != null,
       hasCheckpoint: Boolean(checkpoint),
+      hasCurrentRequestCheckpoint: Boolean(checkpointSession),
       reviewCount: taskReviews.length,
       reviewStatuses: taskReviews.map((item) => reviewStatusLabel[item.resultBinding === 'stale' ? 'stale' : item.status]
         ?? item.status ?? '状态未记录'),

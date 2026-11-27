@@ -18,7 +18,7 @@ const systemEvidence = {
 };
 
 export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = false,
-  checkpointEnabled = true, workspaceBindingEnabled = true, reviewRequests = [], onReturnToOverview }) {
+  checkpointEnabled = true, workspaceBindingEnabled = true, reviewRequests = [], onReturnToOverview, refreshRevision = 0 }) {
   const [opened, setOpened] = useState(false);
   const [refresh, setRefresh] = useState(null);
   const [read, setRead] = useState(null);
@@ -28,10 +28,10 @@ export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = fa
   const workspaceInspectionAvailable = bindingAvailable && typeof adapter?.inspectTaskWorkspaceBinding === 'function';
   const sessionInspectionAvailable = Boolean(handoff.execution?.sessionId || handoff.execution?.requestId)
     && typeof adapter?.inspectTaskRecoverySession === 'function';
-  const executionKey = JSON.stringify([handoffId, handoff.execution?.sessionId, handoff.execution?.requestId, handoff.execution?.status]);
-  const manualRefresh = refresh?.executionKey === executionKey ? refresh.count : 0;
+  const evidenceKey = JSON.stringify([handoffId, handoff.execution?.sessionId, handoff.execution?.requestId, handoff.execution?.status, refreshRevision]);
+  const manualRefresh = refresh?.evidenceKey === evidenceKey ? refresh.count : 0;
   const inspectWorkspace = workspaceInspectionAvailable && manualRefresh > 0;
-  const key = JSON.stringify([executionKey, manualRefresh, checkpointAvailable, bindingAvailable, workspaceInspectionAvailable, sessionInspectionAvailable]);
+  const key = JSON.stringify([evidenceKey, manualRefresh, checkpointAvailable, bindingAvailable, workspaceInspectionAvailable, sessionInspectionAvailable]);
   const current = read?.key === key && read.adapter === adapter ? read : null;
   const { checkpoint, binding, session } = current ?? {};
   const loading = opened && ((checkpointAvailable && !checkpoint) || (bindingAvailable && !binding) || (sessionInspectionAvailable && !session));
@@ -86,7 +86,7 @@ export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = fa
       <p>任务状态、DSH 会话连接和代码文件版本是三类不同证据；本区只读展示现有凭证，不执行恢复。</p>
       {loading && <p role="status">正在读取恢复凭证…</p>}
       {readFailures.length > 0 && <p role="status">部分凭证读取{readTimedOut ? '超时' : '失败'}。相关恢复范围尚未核实，可刷新重试。</p>}
-      <button className="button" type="button" disabled={loading} onClick={() => setRefresh(previous => ({ executionKey, count: (previous?.count ?? 0) + 1 }))}>
+      <button className="button" type="button" disabled={loading} onClick={() => setRefresh(previous => ({ evidenceKey, count: (previous?.count ?? 0) + 1 }))}>
         {loading ? '正在读取恢复凭证…' : workspaceInspectionAvailable ? '刷新恢复凭证并核对当前工作区' : '刷新恢复凭证'}
       </button>
       <section aria-label="任务状态恢复范围">
@@ -130,6 +130,7 @@ export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = fa
         <h4>结果与检查点</h4>
         <p>{model.resultEvidence.evidence}</p>
         <p>任务结果：{model.resultEvidence.hasResult ? '有登记结果' : '无登记结果'} · 审阅记录：{model.resultEvidence.reviewCount} 条 · 任务检查点：{model.resultEvidence.hasCheckpoint ? '已保存' : checkpointLoaded ? '未保存' : '未核实'}</p>
+        <p>当前执行请求检查点：{model.resultEvidence.hasCurrentRequestCheckpoint ? '已找到匹配记录' : checkpointLoaded ? '未找到匹配记录' : '未核实'}</p>
         {model.resultEvidence.reviewStatuses.length > 0 && <p>审阅状态：{model.resultEvidence.reviewStatuses.join('、')}</p>}
         <p>绑定文件的正文与差异仍由“成果、审阅与履历”中的用户点击核验入口读取；未检查或未提交内容不因此变成备份。</p>
       </section>

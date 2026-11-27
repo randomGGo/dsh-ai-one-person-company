@@ -19,14 +19,18 @@ beforeAll(async () => {
       function Panels() {
         const [bindingVersion, setBindingVersion] = React.useState(0);
         const [handoff, setHandoff] = React.useState(window.handoff);
-        React.useEffect(() => { window.setTask = setHandoff; }, []);
+        const [refreshRevision, setRefreshRevision] = React.useState(0);
+        React.useEffect(() => {
+          window.setTask = setHandoff;
+          window.refreshWorkbench = () => setRefreshRevision(value => value + 1);
+        }, []);
         const bindingChanged = () => {
           window.bindingChanges++;
           setBindingVersion(version => version + 1);
         };
         return <>
           <TaskWorkspaceBindingPanel adapter={window.adapter} handoffId="synthetic-task" onBindingChanged={bindingChanged} />
-          <TaskRecoveryPanel adapter={window.adapter} handoff={handoff} />
+          <TaskRecoveryPanel adapter={window.adapter} handoff={handoff} refreshRevision={refreshRevision} />
           <TaskDeliverablesPanel key={bindingVersion} handoff={window.handoff} onInspectArtifacts={window.adapter.inspectTaskDeliverables} />
         </>;
       }
@@ -205,6 +209,41 @@ it('keeps successful recovery evidence visible when another read stalls and allo
     await expect.poll(() => refresh.isEnabled()).toBe(true);
     expect(await panel.getByText('当前目录、分支与登记版本一致。', { exact: true }).count()).toBe(1);
     expect(await panel.getByText(/部分凭证读取超时/).count()).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
+
+it('rereads open recovery evidence after manual workspace refresh without repeating Git inspection', async () => {
+  const page = await fixture();
+  try {
+    const panel = page.locator('.task-recovery-panel');
+    await panel.getByText('分层恢复范围', { exact: true }).press('Enter');
+    await waitForRequest(page, 'session', 1);
+    await waitForRequest(page, 'load', 1);
+    await page.evaluate(() => {
+      const { id: handoffId, execution: { sessionId, requestId } } = window.handoff;
+      window.requests.session[0].resolve({ handoffId, sessionId, requestId, status: 'registered' });
+      window.requests.load[0].resolve(window.binding);
+    });
+    await panel.getByText(/当前 Host 可找到原会话/).waitFor();
+    await panel.getByRole('button', { name: '刷新恢复凭证并核对当前工作区' }).press('Enter');
+    await waitForRequest(page, 'inspect', 1);
+    await waitForRequest(page, 'session', 2);
+    await page.evaluate(() => window.refreshWorkbench());
+    await waitForRequest(page, 'load', 2);
+    await waitForRequest(page, 'session', 3);
+    await page.evaluate(() => {
+      const { id: handoffId, execution: { sessionId, requestId } } = window.handoff;
+      window.requests.session[2].resolve({ handoffId, sessionId, requestId, status: 'not_registered' });
+      window.requests.load[1].resolve(window.binding);
+      window.requests.session[1].resolve({ handoffId, sessionId, requestId, status: 'registered' });
+      window.requests.inspect[0].resolve({ status: 'verified', binding: window.binding });
+    });
+    await panel.getByText(/原会话当前未在 Host 中登记/).waitFor();
+    expect(await panel.getByText(/当前 Host 可找到原会话/).count()).toBe(0);
+    expect(await panel.getByText('当前目录、分支与登记版本一致。', { exact: true }).count()).toBe(0);
+    expect(await page.evaluate(() => window.requests.inspect.length)).toBe(1);
   } finally {
     await page.close();
   }

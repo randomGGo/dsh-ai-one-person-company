@@ -89,6 +89,7 @@ describe('task recovery model', () => {
     expect(model.session.evidence).toContain('没有找到');
     expect(model.files.evidence).toContain('没有已登记');
     expect(model.resultEvidence.hasResult).toBe(true);
+    expect(model.resultEvidence.hasCurrentRequestCheckpoint).toBe(false);
     expect(model.resultEvidence.evidence).toContain('不构成工作区文件备份');
   });
 
@@ -117,6 +118,7 @@ describe('task recovery model', () => {
       expect(model.session.runtimeStage).toBeNull();
       expect(model.session.evidence).toContain('历史检查点');
       expect(model.resultEvidence.hasCheckpoint).toBe(true);
+      expect(model.resultEvidence.hasCurrentRequestCheckpoint).toBe(false);
     }
   });
 
@@ -130,6 +132,7 @@ describe('task recovery model', () => {
     ] };
     const model = buildTaskRecoveryModel({ handoff, checkpoint, checkpointLoaded: true });
     expect(model.session.runtimeStage).toBe('running');
+    expect(model.resultEvidence.hasCurrentRequestCheckpoint).toBe(true);
     expect(model.session.historicalCheckpoints).toEqual([
       { requestId: 'first', stage: 'terminal' }, { requestId: null, stage: 'created' },
     ]);
