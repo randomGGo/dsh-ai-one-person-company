@@ -102,12 +102,16 @@ describe('archive card sync', () => {
   it('filters sources to the current archive binding', async () => {
     const { adapter, root, store } = await setup();
     await adapter.syncArchiveCards();
+    const originalBinding = (await adapter.getArchiveLocation()).bindingId;
     const project = store.db.prepare("SELECT id FROM workbench_cards WHERE title='项目甲' AND responsible_agent_id='dsh-workbench-default-org-v1-project-manager'").get();
     const nextRoot = path.join(path.dirname(root), 'archive-moved');
     await fs.cp(root, nextRoot, { recursive: true });
     await adapter.bindArchiveLocation(nextRoot, { switchArchive: true });
     expect(await adapter.listArchiveCardSources(project.id)).toEqual([]);
     await adapter.syncArchiveCards();
+    const newBinding = (await adapter.getArchiveLocation()).bindingId;
+    await expect(adapter.listArchiveCardSources(project.id, originalBinding)).rejects.toThrow('archive-binding-changed-before-read');
+    expect(await adapter.listArchiveCardSources(project.id, newBinding)).toEqual(await adapter.listArchiveCardSources(project.id));
     expect(await adapter.listArchiveCardSources(project.id)).toEqual(expect.arrayContaining([
       { relativePath: '02-项目档案/项目甲', label: '项目甲' },
     ]));

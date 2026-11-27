@@ -917,9 +917,10 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         return { created, matched, skipped };
       });
     }); },
-    async listArchiveCardSources(cardId) {
+    async listArchiveCardSources(cardId, expectedBindingId = null) {
       requireCard(cardId);
       const bound = await requireRoot();
+      if (expectedBindingId !== null && bound.bindingId !== expectedBindingId) throw new Error('archive-binding-changed-before-read');
       const sources = db.prepare('SELECT relative_path AS relativePath,label FROM archive_workspace_card_sources WHERE card_id=? AND binding_id=? ORDER BY relative_path').all(cardId, bound.bindingId);
       const current = await requireRoot();
       if (current.bindingId !== bound.bindingId || current.identity.dev !== bound.identity.dev || current.identity.ino !== bound.identity.ino) throw new Error('archive-binding-changed-during-source-list');

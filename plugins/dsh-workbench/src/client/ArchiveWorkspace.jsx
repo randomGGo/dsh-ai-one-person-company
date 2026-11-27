@@ -444,9 +444,13 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         onOpenRequestHandled(request.key);
         return;
       }
-      if (expectedBindingId && (request.linkedFile ? !entry.linkAllowed : entry.type !== 'markdown' || !entry.readAllowed)) {
-        setError(request.linkedFile ? '此文件已无法作为整份文件引用打开，请核对档案。'
-          : '引用目标已无法作为 Markdown 原文预览，请核对档案。');
+      const isLinkedFile = request.sourceKind === 'linked-file';
+      const isMatchedDirectory = request.sourceKind === 'matched-source' && entry.type === 'directory';
+      const canOpenSource = isLinkedFile ? entry.linkAllowed : isMatchedDirectory || entry.type === 'markdown' && entry.readAllowed;
+      if (expectedBindingId && !canOpenSource) {
+        setError(isLinkedFile ? '此文件已无法作为整份文件引用打开，请核对档案。'
+          : request.sourceKind === 'matched-source' ? '此档案来源已不可打开，请核对目录和文件。'
+            : '引用目标已无法作为 Markdown 原文预览，请核对档案。');
         onOpenRequestHandled(request.key);
         return;
       }

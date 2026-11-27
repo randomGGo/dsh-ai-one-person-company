@@ -28,7 +28,7 @@ const METHOD_ARITY = new Map([
   ['createUnassignedTargetHandoff', [1, 1]], ['createUnassignedTargetAttributionHandoff', [1, 1]], ['getArchiveLocation', [0, 0]], ['getArchiveOverview', [0, 0]],
   ['createArchiveLocation', [0, 0]], ['bindArchiveLocation', [2, 2]],
   ['listArchiveEntries', [0, 2]], ['searchArchiveEntries', [1, 2]], ['previewArchiveEntry', [1, 2]],
-  ['syncArchiveCards', [0, 0]], ['listCardArchiveLinks', [1, 1]], ['listArchiveCardSources', [1, 1]],
+  ['syncArchiveCards', [0, 0]], ['listCardArchiveLinks', [1, 1]], ['listArchiveCardSources', [1, 2]],
   ['saveCardArchiveLink', [2, 3]], ['removeCardArchiveLink', [2, 3]], ['cardArchivePassages', [2, 2]],
   ['getCeoManualPatrol', [0, 0]], ['runCeoManualPatrol', [0, 0]], ['createCeoManualReviewHandoff', [0, 0]],
   ['configureCeoLifecyclePatrol', [1, 1]],

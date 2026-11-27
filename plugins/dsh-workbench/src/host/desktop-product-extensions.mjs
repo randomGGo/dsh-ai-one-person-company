@@ -205,8 +205,9 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
     },
     syncArchiveCards: (args) => { if (args.length) invalid('sync-archive-cards'); return archiveWorkspace.syncArchiveCards(); },
     listArchiveCardSources: (args) => {
-      if (args.length !== 1) invalid('list-archive-card-sources');
-      return archiveWorkspace.listArchiveCardSources(requiredString(args[0], 80, 'card-id'));
+      if (args.length < 1 || args.length > 2) invalid('list-archive-card-sources');
+      const bindingId = args.length === 2 ? requiredString(args[1], 120, 'archive-binding') : null;
+      return archiveWorkspace.listArchiveCardSources(requiredString(args[0], 80, 'card-id'), bindingId);
     },
   };
 

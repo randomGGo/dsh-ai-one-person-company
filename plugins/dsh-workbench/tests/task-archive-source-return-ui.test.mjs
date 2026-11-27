@@ -173,7 +173,7 @@ it('reopens the same archived passage after a directory timeout and returns to t
   } finally { await browser.close(); }
 }, 22000);
 
-it('opens whole-file references only from the archive shown on the card', async () => {
+it('opens references and matched sources only from the archive shown on the card', async () => {
   const bundle = (await build({
     stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
       import React from 'react';
@@ -184,14 +184,21 @@ it('opens whole-file references only from the archive shown on the card', async 
         const name = index ? '合成图片.png' : '合成说明.md';
         return { type, name, relativePath:'资料/' + name, readAllowed:true, linkAllowed:true };
       });
-      window.fixture = { binding:'original', changeAtDirectoryRead:false, directoryReads:[], previews:[] };
+      const directory = { type:'directory', name:'资料', relativePath:'资料' };
+      window.fixture = { binding:'original', changeAtDirectoryRead:false, directoryReads:[], previews:[], sourceReads:[] };
       const fixture = window.fixture;
       const adapter = {
         getWorkspace: async () => ({ cards:[card], agents:[], handoffs:[], archiveWorkspaceCapability:true, archiveBindingId:'original' }),
         getArchiveLocation: async () => ({ root:'X:/' + fixture.binding, bindingId:fixture.binding, identityValid:true }),
         getArchiveOverview: async () => ({ sections:[] }),
         listCardArchiveLinks: async () => entries.map(({relativePath}) => ({relativePath})),
+        listArchiveCardSources: async (id, binding) => {
+          fixture.sourceReads.push([id, binding ?? null]);
+          if (binding && binding !== fixture.binding) throw new Error('archive-binding-changed-before-read');
+          return [directory, entries[0]].map(({relativePath, name}) => ({relativePath, label:name}));
+        },
         listArchiveEntries: async (folder, binding) => {
+          if (folder === '') return [directory];
           if (folder !== '资料') return [];
           if (fixture.changeAtDirectoryRead) fixture.binding = 'replacement';
           fixture.directoryReads.push([folder, binding ?? null]);
@@ -214,7 +221,8 @@ it('opens whole-file references only from the archive shown on the card', async 
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND'] });
   try {
     const url = 'https://whole-file-reference.test/';
-    for (const scenario of ['rebound-before-open', 'rebound-during-open', 'markdown', 'image']) {
+    for (const scenario of ['rebound-matched-directory', 'matched-directory', 'matched-markdown',
+      'rebound-before-open', 'rebound-during-open', 'markdown', 'image']) {
       const page = await browser.newPage({ viewport:{width:1000,height:740}, serviceWorkers:'block' });
       try {
         page.setDefaultTimeout(4000);
@@ -224,29 +232,38 @@ it('opens whole-file references only from the archive shown on the card', async 
         await page.addScriptTag({ content:bundle });
         await page.getByRole('button', { name:'卡片列表', exact:true }).click();
         await page.getByRole('button', { name:'合成引用卡片', exact:true }).click();
-        const refs = page.locator('.card-references');
+        const matched = scenario.includes('matched-');
+        const opensDirectory = scenario.endsWith('directory');
+        const rebound = scenario.startsWith('rebound');
+        const refs = page.locator(matched ? '.card-archive-sources' : '.card-references');
         await refs.locator('summary').click();
         const name = scenario === 'image' ? '合成图片.png' : '合成说明.md';
-        const path = '资料/' + name;
-        const reference = refs.getByRole('button', { name:path, exact:true });
+        const path = opensDirectory ? '资料' : '资料/' + name;
+        const reference = matched ? refs.getByRole('listitem').filter({ has:page.getByText(path, { exact:true }) })
+          .getByRole('button', { name:'查看原档案', exact:true }) : refs.getByRole('button', { name:path, exact:true });
         await reference.waitFor();
-        if (scenario === 'rebound-before-open') await page.evaluate(() => { window.fixture.binding = 'replacement'; });
+        if (rebound && scenario !== 'rebound-during-open') await page.evaluate(() => { window.fixture.binding = 'replacement'; });
         if (scenario === 'rebound-during-open') await page.evaluate(() => { window.fixture.changeAtDirectoryRead = true; });
         await reference.press('Enter');
         const archive = page.getByRole('region', { name:'协作档案', exact:true });
-        if (scenario.startsWith('rebound')) {
+        const fileEntry = archive.getByRole('region', { name:'档案条目' }).getByRole('button', { name:/^合成说明\.md/ });
+        if (rebound) {
           const alert = archive.getByRole('alert').filter({ hasText:/此前绑定的档案|另一份绑定档案/ });
-          await alert.or(archive.getByLabel('Markdown 原文')).first().waitFor();
+          await alert.or(opensDirectory ? fileEntry : archive.getByLabel('Markdown 原文')).first().waitFor();
           expect(await page.evaluate(() => window.fixture.previews)).toEqual([]);
+          if (opensDirectory) expect(await page.evaluate(() => window.fixture.directoryReads)).toEqual([]);
           await alert.waitFor();
+        } else if (opensDirectory) {
+          await fileEntry.waitFor();
         } else if (scenario === 'image') {
           await archive.getByRole('img', { name, exact:true }).waitFor();
         } else {
           await archive.getByLabel('Markdown 原文').filter({ hasText:'original 合成目录正文' }).waitFor();
         }
         const calls = await page.evaluate(() => ({ listings:window.fixture.directoryReads, previews:window.fixture.previews }));
-        expect(calls.listings).toEqual(scenario === 'rebound-before-open' ? [] : [['资料', 'original']]);
-        expect(calls.previews).toEqual(scenario.startsWith('rebound') ? [] : [[path, 'original']]);
+        expect(calls.listings).toEqual(rebound && scenario !== 'rebound-during-open' ? [] : [['资料', 'original']]);
+        expect(calls.previews).toEqual(rebound || opensDirectory ? [] : [[path, 'original']]);
+        if (matched) expect(await page.evaluate(() => window.fixture.sourceReads[0])).toEqual(['fixture-card', 'original']);
       } finally { await page.close(); }
     }
   } finally { await browser.close(); }

@@ -1031,7 +1031,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const scope = { adapter, cardId: selectedId, bindingId: archiveBindingId };
     setSelectedArchiveSources({ ...scope, status: 'loading', items: [] });
     return readCardDetail(async () => {
-      const sources = await adapter.listArchiveCardSources(selectedId);
+      const sources = await adapter.listArchiveCardSources(selectedId, archiveBindingId);
       if (!Array.isArray(sources) || sources.some((source) =>
         typeof source?.relativePath !== 'string' || (source.label != null && typeof source.label !== 'string'))) {
         throw new Error('invalid-card-archive-sources');
@@ -3587,10 +3587,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setArchiveOpenRequest(null);
     setSettingsReleaseOpenRequest(checkMetadata ? 'check' : 'open');
   };
-  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null, { task = null, linkedFile = false } = {}) => {
+  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null, { task = null, sourceKind = null } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再查看档案来源'); return; }
     setArchiveTaskOrigin(task);
-    setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), relativePath, passage, expectedBindingId, linkedFile });
+    setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), relativePath, passage, expectedBindingId, sourceKind });
     setActiveTab('aiWork');
     setError(''); setMessage('');
   };
@@ -4358,11 +4358,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 setArchiveSourcesRefreshNonce((count) => count + 1);
               }}>重新读取档案来源</button><button className="button" type="button" disabled={busy} onClick={openAgentArchiveSettings}>查看协作档案设置</button></div>
             </>}
-            {archiveSourceStatus === 'loaded' && (archiveSources.length ? <ul>{archiveSources.map((source) => <li key={source.relativePath}><span><b>{source.label || source.relativePath}</b><small>{source.relativePath}</small></span><button className="button" type="button" disabled={busy} onClick={() => openArchiveSource(source.relativePath)}>查看原档案</button></li>)}</ul>
+            {archiveSourceStatus === 'loaded' && (archiveSources.length ? <ul>{archiveSources.map((source) => <li key={source.relativePath}><span><b>{source.label || source.relativePath}</b><small>{source.relativePath}</small></span><button className="button" type="button" disabled={busy}
+              onClick={() => openArchiveSource(source.relativePath, null, archiveBindingId, { sourceKind: 'matched-source' })}>查看原档案</button></li>)}</ul>
               : <p className="empty">此业务卡片暂无档案来源。</p>)}
           </details>}
           {(preview || workspace.archiveWorkspaceCapability === true) && workspace.archiveBindingId && typeof adapter.listCardArchiveLinks === 'function' && <CardReferencesPanel key={`${selectedCard.id}:${workspace.archiveBindingId}`} adapter={adapter} cardId={selectedCard.id} busy={busy} archiveBindingId={workspace.archiveBindingId} refreshRevision={archivePassageRevision} onAction={run}
-            onOpenArchive={(relativePath, passage, bindingId) => openArchiveSource(relativePath, passage, bindingId, { linkedFile: !passage })} onDraftDirtyChange={setCardReferenceDirty} />}
+            onOpenArchive={(relativePath, passage, bindingId) => openArchiveSource(relativePath, passage, bindingId, { sourceKind: passage ? null : 'linked-file' })} onDraftDirtyChange={setCardReferenceDirty} />}
           {canReadCardLinks && <details className="card-detail-fold card-links" aria-label="关联业务卡片">
             <summary>关联卡片 <span className="muted">{cardLinksStatus === 'loading' ? '读取中'
               : cardLinksStatus === 'loaded' ? `${cardLinks.length} 条` : '读取失败'}</span></summary>
