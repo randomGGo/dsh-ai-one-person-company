@@ -56,6 +56,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const metadataInFlight = useRef(null);
   const checkButton = useRef(null);
   const downloadButton = useRef(null);
+  const options = useRef(null);
+  const recoveryGuide = useRef(null);
   const attachDownloadButton = useCallback((node) => {
     if (!node && downloadButton.current === document.activeElement) checkButton.current?.focus();
     downloadButton.current = node;
@@ -441,6 +443,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     : packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
   const previousUpdateNotice = !updateMessage && !packageFeedback && !metadataNotice && !updateBusy
     && !WORKING_UPDATE_STATUSES.has(observedOperation) ? shownUpdateMessage : '';
+  const installAction = Boolean(liveCandidate && adapter.liveUpdate);
+  const openRecoveryGuide = () => {
+    options.current.open = true;
+    recoveryGuide.current.open = true;
+    recoveryGuide.current.querySelector('summary')?.focus();
+  };
 
   const markRead = () => {
     try { window.localStorage.setItem(readStateKey, releaseId); } catch { /* Read state is a convenience and remains available for this session. */ }
@@ -451,21 +459,19 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     <header className="release-center-heading">
       <div><h2 id="workbench-release-heading" tabIndex={-1}>版本与更新</h2></div>
       <div className="release-version-actions">
-        <div className="release-version" aria-label="当前客户端版本"><b>已安装客户端 {pluginPackage.version}</b><span>要求 DSH {releaseNotes.dshCompatibility}</span></div>
+        <div className="release-version" aria-label="当前客户端版本"><b>已安装客户端 {pluginPackage.version}</b></div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
-            <button ref={checkButton} className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            <button ref={checkButton} className={showDownload || installAction ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) checkVersion();
             }}>检查版本</button>
-            {showDownload && <button ref={attachDownloadButton} className="button" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            {showDownload && <button ref={attachDownloadButton} className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
             }}>检查并下载更新包</button>}
-            <small>检查只查询版本。{showDownload && '下载时会重新检查所选渠道，安装需另行确认。'}</small>
           </> : <>
-            <button className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            <button className={installAction ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
             }}>立即检查并下载</button>
-            <small>如有更新，下载到本机，需另行确认安装。</small>
           </>}
         </div>}
       </div>
@@ -473,63 +479,79 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     </header>
 
     <section className="release-update" aria-label="插件更新">
-      <div className="release-update-heading"><div><h3>插件更新</h3><details><summary>更新来源</summary><p>通过 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases 查询版本。自动检查只读取发行信息。</p></details></div>
-        {updateAvailable && <label className="release-channel-select">更新渠道
-          <select aria-label="更新渠道" value={visibleUpdateState?.channel ?? 'stable'} disabled={updateControlsDisabled}
-            onChange={(event) => runUpdateAction(() => adapter.setUpdateChannel({ channel: event.target.value }), 'changing-channel')}>
-            <option value="stable">稳定版（默认）</option><option value="test">测试版（主动选择）</option>
-          </select>
-        </label>}
-      </div>
       {updateAvailable ? <>
-        {visibleUpdateState?.currentVersion && <p>运行中的宿主组件 {visibleUpdateState.currentVersion}</p>}
         {hostBuildMismatch && <p role="alert">客户端与 Host 的构建时间不同。更新应用完成后，可刷新页面再核对版本。</p>}
-        {(builtAt || visibleUpdateState?.runningBuildTime) && <details className="release-build-details">
-          <summary>构建时间与兼容性</summary>
-          <p>客户端：{builtAt || '未知'} · 宿主：{visibleUpdateState?.runningBuildTime || '未知'}</p>
-          <p>宿主更新包要求 DSH {visibleUpdateState?.dshCompatibility ?? '未记录'}</p>
-        </details>}
-        <div className="release-update-readback">
-          <p className="release-update-status release-live-message" role="status">{!importingPackage && !preparingDownload && (!metadataNotice || !['idle', 'checking'].includes(updateOperation))
-            ? UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。') : ''}</p>
-          <small>{checkStartLabel}</small>
-          <button className="button" type="button" aria-disabled={updateStateRefreshing} onClick={refreshUpdateState}>刷新本机状态</button>
-          <p className="release-update-status release-action-feedback release-live-message" role="status">{updateReadMessage}</p>
-        </div>
         {previousUpdateNotice && <p className="release-previous-result"><b>上次更新记录</b> · {previousUpdateNotice}</p>}
         <p className="release-update-status release-live-message" role="status">{updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
-        {checkedRelease && <p>{metadataUnconfirmed ? '上次确认的发行版本' : '最近确认的发行版本'} {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）
+        {checkedRelease && (checkedRelease.version !== staged?.version || metadataUnconfirmed) && <p>{metadataUnconfirmed ? '上次确认的发行版本' : '最近确认的发行版本'} {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）
           {metadataUnconfirmed && ' · 本次检查尚未确认。请重新检查。'}</p>}
-        {staged && <div className="release-update-stage" role="status">
+        {updateOperation !== 'idle' && !importingPackage && !preparingDownload && !metadataNotice && <p className="release-update-status release-live-message" role="status">
+          {UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。')}
+        </p>}
+        {staged && <div className="release-update-stage-summary" role="status">
           <b>{retainedStage ? '本机保留的暂存记录' : liveCandidate ? '本机待安装包' : '本机暂存包'} {staged.version}（{channelLabel(staged.channel)}）</b>
-          {stagedDsh && <span>包要求 DSH {stagedDsh}{incompatibleDsh ? `，当前更新器要求 DSH ${visibleUpdateState.dshCompatibility}。此包与当前 DSH 要求不匹配。` : ''}</span>}
-          <span>{staged.sourceVerification === 'github-release-metadata-and-asset-digest'
-            ? '在线获取时已比对固定 GitHub Release 与附件 SHA-256。'
-            : ['local-cached-release-digest-match-not-reauthenticated', 'previous-github-api-release-digest-match'].includes(staged.sourceVerification)
-              ? '离线 ZIP 通过包内校验，摘要匹配缓存记录，发行来源待核对。'
-              : staged.sourceVerification === 'unsigned-source-claim-only' ? '离线 ZIP 通过包内校验，发行来源待核对。' : '旧记录未提供可确认的发行来源。'}</span>
-          <span>{stagedUsage(staged, visibleUpdateState)}</span>
+          {incompatibleDsh && <span>需要 DSH {stagedDsh}，当前更新器要求 DSH {visibleUpdateState.dshCompatibility}。</span>}
+          {!liveCandidate && !incompatibleDsh && <span>{stagedUsage(staged, visibleUpdateState)}</span>}
         </div>}
-        <div className="release-update-download-actions">
-          <label className={`button release-update-import${updateControlsDisabled ? ' is-disabled' : ''}`}>导入离线 ZIP
-            <input type="file" accept=".zip,application/zip" disabled={updateControlsDisabled && !importingPackage}
-              aria-disabled={importingPackage} onClick={(event) => { if (updateControlsDisabled) event.preventDefault(); }} onChange={selectUpdateFile} />
-          </label>
-          <p className="release-update-status release-action-feedback release-live-message" role="status">{importNotice}</p>
-        </div>
         {active && adapter.liveUpdate && <LiveUpdateControls connection={adapter.liveUpdate} candidate={liveCandidate}
-          clientBuildTime={builtAt} disabled={updateControlsDisabled} />}
-        {active && typeof adapter.getReleasePackageEvidence === 'function' && <ReleasePackageEvidence adapter={adapter} staged={staged} />}
-        <div className="release-guides"><details>
-          <summary>更新受阻与回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol>
-        </details></div>
+          clientBuildTime={builtAt} disabled={updateControlsDisabled} onOpenRecoveryGuide={openRecoveryGuide} />}
+        <details className="release-options" ref={options}>
+          <summary>高级选项与诊断</summary>
+          <div className="release-options-content">
+            <div className="release-update-heading">
+              <label className="release-channel-select">更新渠道
+                <select aria-label="更新渠道" value={visibleUpdateState?.channel ?? 'stable'} disabled={updateControlsDisabled}
+                  onChange={(event) => runUpdateAction(() => adapter.setUpdateChannel({ channel: event.target.value }), 'changing-channel')}>
+                  <option value="stable">稳定版（默认）</option><option value="test">测试版（主动选择）</option>
+                </select>
+              </label>
+              <div className="release-update-download-actions">
+                <label className={`button release-update-import${updateControlsDisabled ? ' is-disabled' : ''}`}>导入离线 ZIP
+                  <input type="file" accept=".zip,application/zip" disabled={updateControlsDisabled && !importingPackage}
+                    aria-disabled={importingPackage} onClick={(event) => { if (updateControlsDisabled) event.preventDefault(); }} onChange={selectUpdateFile} />
+                </label>
+                <p className="release-update-status release-action-feedback release-live-message" role="status">{importNotice}</p>
+              </div>
+            </div>
+            <p>运行中的宿主组件 {visibleUpdateState?.currentVersion ?? '待核对'} · 客户端要求 DSH {releaseNotes.dshCompatibility}</p>
+            <details><summary>更新来源</summary><p>通过 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases 查询版本。自动检查只读取发行信息。</p></details>
+            {(builtAt || visibleUpdateState?.runningBuildTime) && <details className="release-build-details">
+              <summary>构建时间与兼容性</summary>
+              <p>客户端：{builtAt || '未知'} · 宿主：{visibleUpdateState?.runningBuildTime || '未知'}</p>
+              <p>宿主更新包要求 DSH {visibleUpdateState?.dshCompatibility ?? '未记录'}</p>
+            </details>}
+            <div className="release-update-readback">
+              {updateOperation === 'idle' && <p className="release-update-status">更新器空闲。</p>}
+              <small>{checkStartLabel}</small>
+              <button className="button" type="button" aria-disabled={updateStateRefreshing} onClick={refreshUpdateState}>刷新本机状态</button>
+              <p className="release-update-status release-action-feedback release-live-message" role="status">{updateReadMessage}</p>
+            </div>
+            {staged && <div className="release-update-stage">
+              {stagedDsh && <span>包要求 DSH {stagedDsh}{incompatibleDsh ? `，当前更新器要求 DSH ${visibleUpdateState.dshCompatibility}。此包与当前 DSH 要求不匹配。` : ''}</span>}
+              <span>{staged.sourceVerification === 'github-release-metadata-and-asset-digest'
+                ? '在线获取时已比对固定 GitHub Release 与附件 SHA-256。'
+                : ['local-cached-release-digest-match-not-reauthenticated', 'previous-github-api-release-digest-match'].includes(staged.sourceVerification)
+                  ? '离线 ZIP 通过包内校验，摘要匹配缓存记录，发行来源待核对。'
+                  : staged.sourceVerification === 'unsigned-source-claim-only' ? '离线 ZIP 通过包内校验，发行来源待核对。' : '旧记录未提供可确认的发行来源。'}</span>
+              <span>{stagedUsage(staged, visibleUpdateState)}</span>
+            </div>}
+            {active && typeof adapter.getReleasePackageEvidence === 'function' && <ReleasePackageEvidence adapter={adapter} staged={staged} />}
+            <div className="release-guides"><details ref={recoveryGuide}>
+              <summary>更新受阻与回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol>
+            </details></div>
+            <section className="release-diagnostic" aria-label="本机诊断信息">
+              <SupportDiagnostic payload={diagnostic} label="反馈与本机诊断" filename="ai-workbench-diagnostic.json"
+                description="先核对预览，再复制或下载。诊断包括版本、客户端平台及已有更新检查记录，保存在本机。反馈时可另附复现步骤、预期和实际结果。" />
+            </section>
+          </div>
+        </details>
       </> : <p>当前运行模式没有更新 Host 接口，无法进行检查或导入。</p>}
     </section>
 
-    <section className="release-diagnostic" aria-label="本机诊断信息">
+    {!updateAvailable && <section className="release-diagnostic" aria-label="本机诊断信息">
       <SupportDiagnostic payload={diagnostic} label="反馈与本机诊断" filename="ai-workbench-diagnostic.json"
-        description="先核对预览，再复制或下载。诊断包括版本、客户端平台及已有更新检查记录，保存在本机。反馈时可另附复现步骤、预期和实际结果。" />
-    </section>
+        description="先核对预览，再复制或下载。诊断保存在本机。反馈时可另附复现步骤、预期和实际结果。" />
+    </section>}
 
     <section className="release-notice" aria-label="当前更新说明">
       <div className="release-notice-top"><div><h3>此版本的更新说明</h3><span className={`release-read-state${isRead ? ' is-read' : ''}`}>{isRead ? '已读' : '未读'}</span></div>

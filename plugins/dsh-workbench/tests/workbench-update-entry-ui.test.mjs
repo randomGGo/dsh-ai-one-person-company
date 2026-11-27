@@ -80,7 +80,8 @@ it('opens the update page through one stable affordance and only discovers metad
       expect(await heading.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await page.getByRole('navigation', { name: '工作台设置页面' }).getByRole('button', { name: /版本与更新/ }).getAttribute('aria-pressed')).toBe('true');
       expect(await page.locator('.release-center').evaluate(el => [...el.children].map(item => item.className)))
-        .toEqual(['release-center-heading', 'release-update', 'release-diagnostic', 'release-notice']);
+        .toEqual(['release-center-heading', 'release-update', 'release-notice']);
+      expect(await page.getByRole('region', { name: '本机诊断信息' }).isVisible()).toBe(false);
       const outcomeStatus = page.locator('.release-metadata-feedback');
       if (outcome === 'new') expect(await outcomeStatus.textContent()).toBe('');
       if (outcome === 'unsupported') await outcomeStatus.getByText(/不连接发行源/).waitFor();
@@ -93,6 +94,7 @@ it('opens the update page through one stable affordance and only discovers metad
         await expect.poll(() => outcomeStatus.textContent()).toContain(outcome === 'current' ? '最新版本' : '无法检查版本');
       }
       if (outcome === 'new') {
+        await page.getByText('高级选项与诊断', { exact: true }).click();
         await page.getByLabel('更新渠道', {exact: true}).selectOption('test');
         await expect.poll(() => entry.textContent()).toBe('检查更新');
       }

@@ -866,13 +866,12 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
   return <section className="workspace-page ai-page wb-ui-surface desktop-settings" aria-labelledby="desktop-settings-title">
     <header className="desktop-settings-heading">
       <h2 id="desktop-settings-title">工作台设置</h2>
-      <p>管理本机资料、任务运行和工作台版本。</p>
     </header>
     <nav className="ai-workspace-sections" aria-label="工作台设置页面">
-      <button id="ai-workspace-tab-archive" className={`ai-workspace-section is-archive${section === 'archive' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'archive'} aria-controls="ai-workspace-archive" onClick={() => activateSection('archive')}><span>协作档案</span><small>选择文件夹、查看档案</small></button>
-      <button id="ai-workspace-tab-execution" className={`ai-workspace-section is-execution${section === 'execution' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'execution'} aria-controls="ai-workspace-execution" onClick={() => activateSection('execution')}><span>任务调度</span><small>同时能跑几个任务</small></button>
-      <button id="ai-workspace-tab-mobile-sharing" className={`ai-workspace-section is-mobile-sharing${section === 'mobile-sharing' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'mobile-sharing'} aria-controls="ai-workspace-mobile-sharing" onClick={() => activateSection('mobile-sharing')}><span>任务快照</span><small>查看本机任务和用量</small></button>
-      <button id="ai-workspace-tab-release" className={`ai-workspace-section is-release${section === 'release' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'release'} aria-controls="ai-workspace-release" onClick={() => activateSection('release')}><span>版本与更新</span><small>查看版本、检查更新</small></button>
+      <button id="ai-workspace-tab-archive" className={`ai-workspace-section is-archive${section === 'archive' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'archive'} aria-controls="ai-workspace-archive" onClick={() => activateSection('archive')}>协作档案</button>
+      <button id="ai-workspace-tab-execution" className={`ai-workspace-section is-execution${section === 'execution' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'execution'} aria-controls="ai-workspace-execution" onClick={() => activateSection('execution')}>任务调度</button>
+      <button id="ai-workspace-tab-mobile-sharing" className={`ai-workspace-section is-mobile-sharing${section === 'mobile-sharing' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'mobile-sharing'} aria-controls="ai-workspace-mobile-sharing" onClick={() => activateSection('mobile-sharing')}>任务快照</button>
+      <button id="ai-workspace-tab-release" className={`ai-workspace-section is-release${section === 'release' ? ' is-current' : ''}`} type="button" aria-pressed={section === 'release'} aria-controls="ai-workspace-release" onClick={() => activateSection('release')}>版本与更新</button>
     </nav>
     <div className="desktop-settings-content" ref={content}>
       <div className="desktop-settings-panel is-wide" id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
@@ -2554,6 +2553,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     </section>
     {primaryComposer}
     <section className="todo-task-queue" aria-label="任务跟进">
+    {(hasReadableTasks || hasUnreadableTasks || query) && <div className="todo-control-strip">
     {hasReadableTasks &&
     <div className="todo-status-summary" role="group" aria-label="任务状态与常用筛选">
     <nav className="todo-quick-filters" aria-label="常用任务筛选">
@@ -2571,6 +2571,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       </select></label>}
       <WorkspaceSearch label="搜索任务" placeholder="任务、编号、卡片、项目、成员或成果" query={query}
         onQueryChange={setQuery} inputRef={searchControl} resultsId="todo-task-results" />
+    </div>}
     </div>}
     {(matchedCount > 0 || query.trim() && !unreadableMatches.length) && <div className="todo-task-result-summary">
       <p className="todo-task-result-count" role="status">{numberLookup ? `按${bySuffix ? '编号末尾' : '编号'}查找 · 全部状态 · ` : hasMatchesOutsideFilter ? '当前筛选' : ''}{searchIncomplete ? '已匹配' : '匹配'} {matchedCount} 条任务

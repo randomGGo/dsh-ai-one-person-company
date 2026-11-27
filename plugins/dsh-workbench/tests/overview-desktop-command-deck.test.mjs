@@ -618,26 +618,21 @@ it('keeps card deletion in a secondary menu, preserves pending focus and keeps c
       await settingsNav.getByRole('button', { name: /版本与更新/ }).click();
       const releaseAxes = await page.locator('.release-center').evaluate(el => {
         const model = sel => el.querySelector(sel)?.getBoundingClientRect();
-        const whole = el.getBoundingClientRect(), guide = model('.release-update > .release-guides > details');
+        const advanced = el.querySelector('.release-options');
         const check = model('.release-check-primary .button'), notice = model('.release-notice');
         const version = model('.release-version'), badge = model('.release-read-state');
         const openNotes = model('.release-notice-top > .button');
-        const updateCopy = model('.release-update-heading > div'), updateChannel = model('.release-channel-select');
-        return { guideDifference: guide && Math.abs(guide.width - whole.width),
+        return { advancedClosed: advanced.open === false,
+          advancedBeforeNotes: advanced.getBoundingClientRect().bottom < notice.top,
           ordered: check && check.bottom < notice.top,
           checkWidth: check?.width,
-          checkIndent: check.x - version.x,
-          checkGap: check.y - version.bottom,
-          notesGap: openNotes.x - badge.right,
-          channelGap: updateChannel.x - updateCopy.right };
+          checkGap: check.x - version.right,
+          notesGap: openNotes.x - badge.right };
       });
-      expect(releaseAxes.guideDifference).toBeLessThanOrEqual(2);
+      expect(releaseAxes.advancedClosed && releaseAxes.advancedBeforeNotes).toBe(true);
       expect(releaseAxes.ordered).toBe(true);
       expect(releaseAxes.checkWidth).toBeLessThan(220);
-      expect(Math.abs(releaseAxes.checkIndent)).toBeLessThanOrEqual(1);
-      expect(releaseAxes.checkGap).toBeGreaterThanOrEqual(4);
-      expect(releaseAxes.checkGap).toBeLessThanOrEqual(12);
-      for (const gap of [releaseAxes.notesGap, releaseAxes.channelGap]) {
+      for (const gap of [releaseAxes.notesGap, releaseAxes.checkGap]) {
         expect(gap).toBeGreaterThanOrEqual(8);
         expect(gap).toBeLessThanOrEqual(20);
       }

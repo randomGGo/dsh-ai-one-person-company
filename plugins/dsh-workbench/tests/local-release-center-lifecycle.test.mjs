@@ -124,6 +124,13 @@ async function createHarness(adapterStates, held = new Map(), failures = new Set
   return { context, page, calls, actionCalls };
 }
 
+async function openReleaseOptions(page) {
+  const options = page.locator('.release-options');
+  if (await options.count() && await options.getAttribute('open') === null) {
+    await options.getByText('高级选项与诊断', { exact: true }).click();
+  }
+}
+
 async function expectText(locator, expected) {
   await expect.poll(async () => locator.textContent(), { timeout: 4000 }).toContain(expected);
 }
@@ -164,6 +171,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expect.poll(() => check.isEnabled()).toBe(true);
       expect(await previousResult.count()).toBe(1);
       await expectText(previousResult, '上次更新记录 · 发行源拒绝访问');
+      await openReleaseOptions(page);
       await page.getByRole('button', { name: '刷新本机状态' }).click();
       await expectText(page.locator('.release-update-readback'), '本机更新状态已刷新。');
       expect(await previousResult.textContent()).toContain('上次更新记录 · 发行源拒绝访问');
@@ -194,7 +202,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       let finishDownload;
       actionHeld.set(name, { promise: new Promise((resolve) => { finishDownload = resolve; }) });
       const download = page.getByRole('button', { name: '检查并下载更新包', exact: true });
-      await expectText(page.locator('.release-check-primary'), '下载时会重新检查所选渠道');
+      expect(await page.getByRole('button', { name: '检查并下载更新包' }).isVisible()).toBe(true);
       await download.press('Enter');
       await expect.poll(() => actionCalls.get(name)).toBe(1);
       expect(await download.isEnabled()).toBe(false);
@@ -250,6 +258,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(hint, '此候选包已回退');
       expect(await upgrade.count()).toBe(0);
       states.set(name, { ...state, staged: { ...staged, archiveDigest: `sha256:${'b'.repeat(64)}` } });
+      await openReleaseOptions(page);
       await page.getByRole('button', { name: '刷新本机状态' }).click({ timeout: 3000 });
       await expect.poll(() => upgrade.isEnabled()).toBe(true);
       expect(await hint.count()).toBe(0);
@@ -349,6 +358,27 @@ describe('LocalReleaseCenter update lifecycle', () => {
       }, name);
       await expectText(page.locator('.release-update-stage [role="status"]'), '仍有正在执行、排队或收尾的任务');
       expect(await page.getByRole('button', { name: '刷新 DSH 页面' }).count()).toBe(0);
+    } finally { await context.close(); }
+  });
+
+  it('keeps advanced controls collapsed and moves keyboard focus to the guide when a workspace gate blocks upgrading', async () => {
+    const name = 'workspace-gate';
+    const { context, page } = await createHarness(new Map([[name, { operationStatus: 'idle', channel: 'stable' }]]));
+    try {
+      await page.evaluate((key) => {
+        const adapter = window.makeReleaseAdapter(key);
+        adapter.liveUpdate = { getStatus: async () => ({
+          status: 'cancelled', recoveryRequired: false, reason: 'live-update-workspace-not-ready',
+        }) };
+        window.mountReleaseCenter(adapter);
+      }, name);
+      await page.getByText('升级暂缓', { exact: true }).waitFor();
+      expect(await page.getByLabel('更新渠道').isVisible()).toBe(false);
+      const guide = page.getByText('更新受阻与回退指引', { exact: true });
+      expect(await guide.isVisible()).toBe(false);
+      await page.getByRole('button', { name: '查看处理办法' }).press('Enter');
+      await guide.waitFor();
+      expect(await guide.evaluate((element) => element === document.activeElement && element.parentElement.open)).toBe(true);
     } finally { await context.close(); }
   });
 
@@ -558,9 +588,11 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await notice.getByText('回退指引', { exact: true }).click();
       await expectText(openInstructions.filter({ hasText: '工作库结构变化或检查失败时暂停自动回退' }), '保留当前工作库与恢复记录');
       const diagnostics = page.getByRole('region', { name: '本机诊断信息' });
+      await openReleaseOptions(page);
       await diagnostics.getByText('反馈与本机诊断', { exact: true }).click();
       await expectText(diagnostics, '反馈时可另附复现步骤、预期和实际结果。');
       expect(evidenceReads).toBe(0);
+      await openReleaseOptions(page);
       await page.getByRole('button', { name: '核对构建清单' }).click();
       const packageEvidence = page.getByLabel('制品来源与校验');
       await expectText(packageEvidence.getByRole('status'), '工作库结构已变化，自动回退已停止');
@@ -576,6 +608,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.getByRole('button', { name: '重新核对文件' }).click();
       await expectText(packageEvidence.getByRole('alert'), '无法读取构建清单');
       expect(await packageEvidence.textContent()).not.toContain('暂存清单及文件');
+      await openReleaseOptions(page);
       await page.getByRole('button', { name: '核对构建清单' }).click();
       await expectText(packageEvidence, '暂存记录有变化，请重新核对');
       await expectText(packageEvidence.getByRole('status'), '工作库未通过启动检查，自动回退已停止');
@@ -630,6 +663,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
     try {
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('retained-stage')));
       const stage = page.locator('.release-update-stage');
+      await openReleaseOptions(page);
       const refresh = page.locator('.release-update-readback').getByRole('button', { name: '刷新本机状态', exact: true });
       const downloadActions = page.locator('.release-update-download-actions');
       const header = page.locator('.release-center-heading');
@@ -645,22 +679,22 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await downloadActions.getByLabel('导入离线 ZIP').count()).toBe(1);
       const eligible = '可在安全启动时重新检查安装条件。';
       await expectText(stage, eligible);
-      await expectText(stage, '本机待安装包 1.1.0');
+      await expectText(page.locator('.release-update-stage-summary'), '本机待安装包 1.1.0');
       states.set('retained-stage', { ...initial, lastCheckOutcome: 'failed', message: 'update-release-source-unavailable', dshCompatibility: '0.3.0' });
       await refresh.click();
       await expectText(stage, '当前更新器要求 DSH 0.3.0。此包与当前 DSH 要求不匹配。');
-      await expectText(stage, '本机暂存包 1.1.0');
+      await expectText(page.locator('.release-update-stage-summary'), '本机暂存包 1.1.0');
       await expectText(page.locator('.release-update'), '无法访问发行源，未能确认最新版本');
       expect(await stage.textContent()).not.toContain(eligible);
       states.set('retained-stage', { ...initial, lastCheckOutcome: 'checked', message: 'update-no-stable-release', currentVersion: '1.2.0', stagedVersionRelation: 'older' });
       await refresh.click();
-      await expectText(stage, '本机保留的暂存记录 1.1.0');
+      await expectText(page.locator('.release-update-stage-summary'), '本机保留的暂存记录 1.1.0');
       await expectText(stage, '暂存包低于当前运行版本，仅保留供核对。');
       await expectText(page.locator('.release-update'), '可以读取发行源，但 GitHub 未返回最新稳定版');
       expect(await stage.textContent()).not.toContain(eligible);
       states.set('retained-stage', { ...initial, currentVersion: '1.1.0', stagedVersionRelation: 'same' });
       await refresh.click();
-      await expectText(stage, '本机保留的暂存记录 1.1.0');
+      await expectText(page.locator('.release-update-stage-summary'), '本机保留的暂存记录 1.1.0');
       await expectText(stage, '运行版本号与此暂存记录相同。');
       expect(await stage.textContent()).toContain('在线获取时已比对固定 GitHub Release 与附件 SHA-256');
       states.set('retained-stage', { ...initial, stagedVersionRelation: undefined });
@@ -694,6 +728,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       const preview = diagnostic.getByLabel('脱敏诊断预览');
       expect(await diagnostic.getByRole('button', { name: '复制诊断' }).isVisible()).toBe(false);
       expect(await preview.isVisible()).toBe(false);
+      await openReleaseOptions(page);
       await diagnostic.getByText('反馈与本机诊断', { exact: true }).click();
       expect(await preview.isVisible()).toBe(true);
       await diagnostic.getByRole('button', { name: '复制诊断' }).click();
@@ -766,6 +801,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
         window.mountReleaseCenter(adapter);
       });
       const update = page.getByLabel('插件更新');
+      await openReleaseOptions(page);
       const importActions = update.locator('.release-update-download-actions');
       await expectText(update, '本机暂存包 1.1.0（稳定版）');
       const file = importActions.locator('input[type="file"]');
@@ -805,9 +841,10 @@ describe('LocalReleaseCenter update lifecycle', () => {
     try {
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('work')));
       const check = page.getByRole('button', { name: '立即检查并下载' });
+      await openReleaseOptions(page);
       const channel = page.getByLabel('更新渠道');
       const offlineImport = page.locator('input[type="file"]');
-      await expectText(page.locator('.release-update-readback'), '后台更新检查进行中。');
+      await expectText(page.locator('.release-update'), '后台更新检查进行中。');
       expect(await check.isDisabled()).toBe(true);
       expect(await channel.isDisabled()).toBe(true);
       expect(await offlineImport.isDisabled()).toBe(true);
@@ -893,6 +930,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.clock.install();
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('capped')));
       const check = page.getByRole('button', { name: '立即检查并下载' });
+      await openReleaseOptions(page);
       const refresh = page.getByRole('button', { name: '刷新本机状态' });
       await expectText(page.locator('.release-update'), '后台更新检查进行中。');
       for (let index = 0; index < UPDATE_POLL_LIMIT + 1; index += 1) {
@@ -980,6 +1018,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.clock.install();
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('race')));
       const check = page.getByRole('button', { name: '立即检查并下载' });
+      await openReleaseOptions(page);
       const refresh = page.getByRole('button', { name: '刷新本机状态' });
       await expectText(page.locator('.release-update'), '后台更新检查进行中。');
       let resolvePoll;
@@ -1054,6 +1093,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
         window.mountReleaseCenter(adapter);
       }, name);
       const localStatus = page.locator('.release-update-readback');
+      await openReleaseOptions(page);
       const refresh = page.getByRole('button', { name: '刷新本机状态', exact: true });
       await expect.poll(() => calls.get(name)).toBe(1);
       await page.clock.fastForward(15_100);
@@ -1069,7 +1109,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.clock.fastForward(15_100);
       await expectText(localStatus, '本机更新状态读取超时');
       expect(await refresh.isDisabled()).toBe(false);
-      expect(await page.locator('.release-update-stage').textContent()).toContain('0.1.2');
+      expect(await page.locator('.release-update-stage-summary').textContent()).toContain('0.1.2');
       await refresh.press('Enter');
       await expectText(localStatus, '本机更新状态已刷新');
       finishManual({ operationStatus: 'closed', message: 'late-manual-read' });
@@ -1097,7 +1137,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
 
       states.set(name, { ...idle, operationStatus: 'checking' });
       await refresh.press('Enter');
-      await expectText(localStatus, '后台更新检查进行中');
+      await expectText(page.locator('.release-update'), '后台更新检查进行中');
       const beforePoll = calls.get(name);
       let finishPoll;
       held.set(name, { promise: new Promise(resolve => { finishPoll = resolve; }) });
@@ -1129,6 +1169,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
     try {
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('initial')));
       const check = page.getByRole('button', { name: '立即检查并下载' });
+      await openReleaseOptions(page);
       const refresh = page.getByRole('button', { name: '刷新本机状态' });
       await expect.poll(() => calls.get('initial')).toBe(1);
       expect(await check.isDisabled()).toBe(true);

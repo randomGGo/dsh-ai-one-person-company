@@ -591,6 +591,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
     {shownAgents.length ? <div className="agent-management-grid agent-desktop-roster">{shownAgents.map(({ agent, role, scope, managerName, matching }) => {
       const directCards = cards.filter((card) => card.responsibleAgentId === agent.id);
       const cardContexts = cardSelectionContexts(directCards);
+      const duty = displayAgentDescription(agent);
       let number = '';
       if (matching.length > 1) {
         const suffix = agent.id.slice(-8);
@@ -606,8 +607,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
             <div><dt>范围</dt><dd>{scope}</dd></div>
             <div><dt>上级</dt><dd>{managerName}</dd></div>
           </dl>
-          <span className="agent-desktop-duty">{displayAgentDescription(agent) || '暂无职责说明'}</span>
-          <small className="agent-setup-status">资料已保存 · 连接验证尚无记录</small>
+          {duty && <span className="agent-desktop-duty">{duty}</span>}
         </div>
         <footer className="agent-desktop-member-actions">
           {directCards.length > 0 ? <details className="agent-management-cards">

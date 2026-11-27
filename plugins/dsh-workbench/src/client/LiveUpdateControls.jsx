@@ -29,7 +29,7 @@ const REASON_TEXT = {
   'live-update-settling-tasks': '检测到任务正在启动、执行或直接写入收尾，本次升级在换包前结束。请等这些任务完成后重新读取状态并重试。',
   'workbench-update-automation-active': '工作台的自动任务仍在运行。请停用相关计划后再升级。',
   'live-update-backup-not-accepted': '升级前的一致备份未能验证。请保留当前工作库，并联系维护者。',
-  'live-update-workspace-not-ready': '工作库有未解决的状态，或结构与当前发行包不匹配。请先核对本机回退指引。',
+  'live-update-workspace-not-ready': '工作库预检未通过。请先查看处理办法，核对工作库状态和版本兼容性。',
   'live-update-desktop-runtime-unsupported': '当前 DSH 版本不支持此包的运行中升级。请查看发行页的兼容版本。',
   'live-update-required-bundle-not-selected': '工作台或更新协调插件尚未启用。请到插件管理检查。',
   'update-release-digest-mismatch': '发行包的 SHA-256 与已下载的包不同。请重新检查并下载。',
@@ -39,7 +39,7 @@ const REASON_TEXT = {
   'update-network-unavailable': '暂时无法重新核验 GitHub 发行来源。请检查网络后再试。',
 };
 
-export function LiveUpdateControls({ connection, candidate, clientBuildTime, disabled = false, allowRefresh = true }) {
+export function LiveUpdateControls({ connection, candidate, clientBuildTime, disabled = false, allowRefresh = true, onOpenRecoveryGuide }) {
   const [state, setState] = useState(null);
   const [readProblem, setReadProblem] = useState(null);
   const [check, setCheck] = useState(0);
@@ -99,6 +99,8 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
       : state?.status === 'candidate-previously-restored' ? null : STATUS_TEXT[state?.status];
   const outcomeMessage = [outcome, previouslyRestored && STATUS_TEXT['candidate-previously-restored']].filter(Boolean).join(' ');
   const applyBlocked = ['unavailable', 'recovery-unavailable', 'safe-start-recovery-pending'].includes(state?.status);
+  const workspaceCheckFailed = !inProgress && state?.reason === 'live-update-workspace-not-ready'
+    && ['cancelled', 'live-update-recovery-blocked', 'unavailable'].includes(state.status);
   if (!state && !submitting && !readProblem) return null;
   if (!candidate && !recovery && !outcomeMessage && !readProblem) return null;
 
@@ -123,14 +125,16 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
     }
   }
 
-  return <div className="release-update-stage">
+  return <div className={`release-update-stage release-install-action${workspaceCheckFailed ? ' is-blocked' : ''}`}>
+    {workspaceCheckFailed && <b>升级暂缓</b>}
     {inProgress || outcomeMessage || recovery || readProblem ? <span role="status">
       {readProblem === 'connection' ? '暂时无法连接升级协调服务。请在插件管理中确认更新协调插件已启用，再重新读取状态。'
         : readProblem === 'result' ? '暂时无法确认升级结果，请重新读取状态。'
         : inProgress ? STATUS_TEXT.running : outcomeMessage || '有一项升级尚未完成，可恢复工作台。'}
     </span> : <span>升级期间工作台会短暂停止操作。请先保存其他窗口里的草稿。</span>}
     <div className="release-update-actions">
-      {candidate && !previouslyRestored && !recovery && !applyBlocked && !(state?.status === 'accepted' && candidate.archiveDigest === lastAppliedDigest.current) && <button className="button" type="button"
+      {workspaceCheckFailed && onOpenRecoveryGuide && <button className="button button-primary" type="button" onClick={onOpenRecoveryGuide}>查看处理办法</button>}
+      {candidate && !previouslyRestored && !recovery && !applyBlocked && !(state?.status === 'accepted' && candidate.archiveDigest === lastAppliedDigest.current) && <button className={workspaceCheckFailed ? 'button' : 'button button-primary'} type="button"
         disabled={disabled || inProgress || readProblem}
         onClick={() => { void run(() => connection.applyStagedUpdate(candidate.archiveDigest), candidate.archiveDigest); }}>
         升级到 {candidate.version}

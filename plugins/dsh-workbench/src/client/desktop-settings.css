@@ -4,10 +4,9 @@
 .workbench .desktop-settings .desktop-settings-heading h2 { margin: 0; line-height: 1.3; }
 .workbench .desktop-settings .desktop-settings-heading p { margin: 4px 0 0; color: var(--settings-muted); font-size: 13px; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { gap: 4px 8px; margin: 0 0 var(--wb-space-component, 12px); padding-block: 0; border-bottom: 0; }
-.workbench .desktop-settings.wb-ui-surface .ai-workspace-section { position: relative; flex: 0 1 auto; min-width: min(100%, 112px); min-height: 45px; padding: 5px 10px 7px; border: 0; border-block-end: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; box-shadow: none; color: #c3d2df; }
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-section { position: relative; flex: 0 1 auto; min-width: min(100%, 72px); min-height: 38px; padding: 5px 10px 7px; border: 0; border-block-end: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; box-shadow: none; color: #c3d2df; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section:hover:not(.is-current) { color: #e0e9f1; background: var(--wb-command-raised, #20262d); }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section.is-current { border-block-end-color: var(--settings-accent); background: var(--wb-active-surface, #283a34); color: #daf1e5; box-shadow: none; }
-.workbench .desktop-settings.wb-ui-surface .ai-workspace-section > :is(span, small):last-child { color: var(--settings-muted); }
 .workbench .desktop-settings .desktop-settings-panel { min-inline-size: 0; }
 .workbench .desktop-settings .desktop-settings-panel[hidden] { display: none; }
 .workbench .desktop-settings .desktop-settings-panel :is(.workspace-page, .mobile-sharing-preview, .release-center) { min-inline-size: 0; }
@@ -75,12 +74,10 @@
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections::after { content: ""; flex: 0 0 100%; border-block-end: 1px solid var(--settings-rule); }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-section:focus-visible { outline-offset: -3px; }
 .workbench .desktop-settings .release-center { gap: var(--wb-space-component, 12px); }
-/* Related controls follow their own labels, not the far edge of the settings rail. */
-.workbench .desktop-settings .release-center-heading,
+.workbench .desktop-settings .release-center-heading { display: grid; gap: 8px; }
 .workbench .desktop-settings .release-version-actions {
-  display: grid;
-  justify-items: start;
-  gap: var(--wb-space-group, 8px);
+  display: flex;
+  gap: 8px 16px;
 }
 .workbench .desktop-settings .release-version {
   display: flex;
@@ -94,7 +91,6 @@
   flex-wrap: wrap;
   gap: 4px var(--wb-space-component, 12px);
 }
-.workbench .desktop-settings .release-check-primary small { max-inline-size: 48ch; }
 .workbench .desktop-settings .release-notice-top,
 .workbench .desktop-settings .release-update-heading {
   justify-content: flex-start;
@@ -102,6 +98,6 @@
   gap: var(--wb-space-group, 8px) var(--wb-space-section, 16px);
 }
 .workbench .desktop-settings .release-update-heading { align-items: end; flex-direction: row; }
-.workbench .desktop-settings .release-update > .release-guides { grid-template-columns: minmax(0, 1fr); margin-block-start: var(--wb-space-group, 8px); }
+.workbench .desktop-settings .release-options-content > .release-guides { grid-template-columns: minmax(0, 1fr); }
 .workbench .desktop-settings .release-center p { max-inline-size: 72ch; }
-.workbench .desktop-settings .release-update > .release-guides ol { max-inline-size: 76ch; }
+.workbench .desktop-settings .release-options-content > .release-guides ol { max-inline-size: 76ch; }

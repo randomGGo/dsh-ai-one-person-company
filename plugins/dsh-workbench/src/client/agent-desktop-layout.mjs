@@ -148,8 +148,9 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-desktop-member .agent-management-status.is-enabled { background: #243c3b; color: #bce9dd; }
 .workbench .agent-desktop-member .agent-desktop-duty { color: var(--agent-desk-muted); line-height: 1.5; }
 .workbench .agent-desktop-member .agent-desk-member-meta {
-  display: grid;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
   margin-block: 6px 4px;
   min-inline-size: 0;
   color: var(--agent-desk-muted);
@@ -161,6 +162,7 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: baseline;
   gap: 7px;
+  max-width: 100%;
 }
 .workbench .agent-desktop-member .agent-desk-member-meta dt { color: var(--agent-desk-muted); }
 .workbench .agent-desktop-member .agent-desk-member-meta dd {

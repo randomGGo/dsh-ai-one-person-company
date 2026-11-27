@@ -88,3 +88,15 @@
 .workbench .release-center .release-notice-top { align-items: center; flex-direction: row; flex-wrap: wrap; column-gap: 12px; row-gap: 4px; }
 .workbench .release-diagnostic-tools > summary { cursor: pointer; min-height: 32px; line-height: 32px; color: #d3e4ec; font-size: 13px; font-weight: 650; }
 .workbench .release-diagnostic-tools > summary:focus-visible { outline: 2px solid #74d4d2; outline-offset: 2px; }
+
+.workbench .release-center-heading { gap: 8px 20px; }
+.workbench .release-update { gap: 8px; }
+.workbench .release-update-stage-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; color: #b8e9dc; }
+.workbench .release-update-stage-summary span { color: #a8bac7; font-size: 12px; }
+.workbench .release-install-action { gap: 8px; }
+.workbench .release-install-action.is-blocked { border-color: #d7a761; background: #34281c; }
+.workbench .release-install-action.is-blocked :is(b, span) { color: #f3d5a8; }
+.workbench .release-install-action .release-update-actions { justify-content: flex-start; flex-wrap: wrap; }
+.workbench .release-options > summary { cursor: pointer; width: fit-content; padding-block: 6px; color: #c1d2de; font-weight: 650; }
+.workbench .release-options-content { display: grid; gap: 10px; min-width: 0; padding-top: 8px; border-top: 1px solid #2d4756; }
+.workbench .release-options-content .release-update-heading { justify-content: flex-start; align-items: flex-end; flex-wrap: wrap; }

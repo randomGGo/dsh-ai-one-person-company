@@ -670,6 +670,20 @@
   border-radius: 6px;
   background: #1a2431;
 }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-control-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 440px);
+  align-items: end;
+  gap: 8px 16px;
+  margin-block-end: 12px;
+}
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-status-summary { min-width: 0; margin: 0; }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filters { gap: 6px; }
+.workbench.command-workbench .todo-page.wb-ui-surface .todo-toolbar {
+  grid-template-columns: minmax(120px, 160px) minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+}
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter.is-current {
   border-color: #638b8a;
   background: #243a40;
@@ -724,8 +738,12 @@
 .workbench.command-workbench .todo-page .workspace-task-row > :is(.button, .button-row) { align-self: flex-start; }
 .workbench.command-workbench .agent-settings-page .workspace-page-heading { margin-bottom: 12px; padding-bottom: 10px; }
 .workbench.command-workbench .agent-settings-page .agent-desktop-heading h3 { font-size: 16px; line-height: 1.4; letter-spacing: 0; }
+@media (max-width: 1000px) {
+  .workbench.command-workbench .todo-page.wb-ui-surface .todo-control-strip { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 620px) {
   .workbench.command-workbench { padding-inline: 10px; }
+  .workbench.command-workbench .todo-page.wb-ui-surface .todo-toolbar { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Graph inspector supplements the canvas; card names stay on the canvas/list. */

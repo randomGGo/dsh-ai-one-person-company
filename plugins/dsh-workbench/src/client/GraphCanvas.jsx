@@ -432,14 +432,15 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
       <div className="graph-tool-buttons" role="group" aria-label="视图与布局">
         <div className="graph-camera-zoom" role="group" aria-label="画布缩放">
           <button type="button" aria-label="缩小画布" disabled={renderView.scale <= MIN_GRAPH_ZOOM} onClick={() => zoom(1 / 1.15)}>−</button>
-          <button type="button" aria-label="恢复 100% 缩放" onClick={resetZoom}>100%</button>
+          <button type="button" aria-label="恢复 100% 缩放" title="当前缩放，点击恢复 100%" onClick={resetZoom}>
+            <span className="graph-zoom-value">{Math.round(renderView.scale * 100)}%</span>
+          </button>
           <button type="button" aria-label="放大画布" disabled={renderView.scale >= MAX_GRAPH_ZOOM} onClick={() => zoom(1.15)}>＋</button>
-          <span className="graph-zoom-value" aria-label="当前缩放">{Math.round(renderView.scale * 100)}%</span>
         </div>
         <button type="button" title="完整显示所有关系；节点细节请在右侧速览中阅读" onClick={fit}>全图定位</button>
         <button className="graph-reset-layout" title="恢复节点的默认位置，不改变业务记录" type="button" onClick={resetLayout}>复位布局</button>
       </div>
-      <span className="graph-hint">按上级与卡片负责人连线。动画不代表任务在执行。</span>
+      <span className="graph-hint">连线表示汇报和负责关系。</span>
     </div>
     <div className="graph-readable-layout">
     <div
@@ -544,7 +545,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     </div>
     <aside className="graph-readable-index" aria-label="关系与卡片速览">
       <h2>关系速览</h2>
-      <p>全图定位会缩小画布；在此按名称阅读，并放大定位节点。</p>
+      <p>可按名称定位节点。动画不表示任务正在运行。</p>
       {groups.map((group) => {
         const agent = group.agent;
         const name = agent?.name ?? '未分配卡片';
