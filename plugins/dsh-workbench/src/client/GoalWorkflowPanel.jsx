@@ -26,6 +26,7 @@ function WorkflowRelatedTask({ title, numberLabel, assignment, reviewer, childre
         <b>{title}</b>
         <span className="status-pill">{executionStatusText(assignment.status)}</span>
         {assignment.reviewerAgentId && <small>复核人 · {reviewer?.name || '资料不可用'}</small>}
+        {Number.isSafeInteger(assignment.reviewRound) && assignment.reviewRound > 1 && <small>第 {assignment.reviewRound} 次复核</small>}
       </div>
       {children}
     </div>
@@ -781,6 +782,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const pendingDispatch = dispatchDraft?.pending;
         const pendingReview = reviewerDraft?.pending;
         const assignment = step.reviewAssignment;
+        const repeatedReview = Number.isSafeInteger(assignment?.reviewRound) && assignment.reviewRound > 1;
+        const canOpenRepeatedReview = repeatedReview && assignment.attempt === step.attempt
+          && step.attempts?.at(-1)?.attempt === step.attempt && /^[a-f0-9]{64}$/.test(resultDigest ?? '')
+          && assignment.resultDigest === resultDigest && assignment.status !== 'missing'
+          && typeof assignment.handoffId === 'string' && assignment.handoffId
+          && typeof assignment.reviewerAgentId === 'string' && assignment.reviewerAgentId;
         const reviewTask = assignment && handoffs.find((item) => item.id === assignment.handoffId
           && item.agentId === assignment.reviewerAgentId && item.cardId === handoff.cardId);
         const collection = step.collectionAssignment;
@@ -940,10 +947,16 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             onViewDeliverables={(source, trigger) => onViewHandoff(source, { preserveSameCardDraft: true, openDeliverables: 'files', trigger })} />
           {assignment && <WorkflowRelatedTask title="独立复核任务" numberLabel="复核任务编号" assignment={assignment}
             reviewer={agents.find((agent) => agent.id === assignment.reviewerAgentId)}>
-            {reviewTask ? <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
+            {canOpenRepeatedReview && <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
+              onClick={event => onViewHandoff({ id: assignment.handoffId, cardId: handoff.cardId }, {
+                preserveSameCardDraft: true, expectedCardId: handoff.cardId, expectedAgentId: assignment.reviewerAgentId,
+                sourceTaskAction: assignment, trigger: event.currentTarget,
+              })}>查看本次复核任务</button>}
+            {repeatedReview && !canOpenRepeatedReview && <small>本次复核任务暂不可核对</small>}
+            {!repeatedReview && (reviewTask ? <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
               onClick={event => onViewHandoff(reviewTask, { preserveSameCardDraft: true, expectedAgentId: assignment.reviewerAgentId, trigger: event.currentTarget })}>查看复核任务</button>
               : assignment.reviewRound === 1 && assignment.attempt === step.attempt && assignment.resultDigest === resultDigest && <button className="button" type="button" disabled={busy} data-workflow-action-focus="review"
-                onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button>}
+                onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button>)}
           </WorkflowRelatedTask>}
           {step.status === 'submitted' && <>
             {!assignment && <section className="workflow-step-actions" aria-label={`独立复核 · 步骤 ${index + 1}`}>

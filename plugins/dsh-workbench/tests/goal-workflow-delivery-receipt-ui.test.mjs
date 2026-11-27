@@ -667,25 +667,37 @@ it('returns from workflow child tasks to the actual opener even when it was not 
       const parent = task('parent', '合成父交付');
       const child = task('child', '合成执行子任务');
       const review = task('review', '合成独立复核', reviewer);
+      const retryReview = { ...task('retry-review', '合成再次独立复核', reviewer),
+        execution: { status: 'pending', sessionId: 'new-review-session', requestId: 'new-review-request' } };
       const collector = task('collector', '合成结果收集');
       const rework = task('rework', '合成返工复核', reviewer);
       const tasks = [parent, child, review, collector, rework];
+      const currentDigest = 'b'.repeat(64);
       const step = (id, title, fields) => ({ id, title, status: 'accepted', attempt: 1, acceptance: '核对合成结果', attempts: [], ...fields });
       const workflow = { handoffId: parent.id, status: 'active', steps: [
         step('dispatch', '已派发', { status: 'dispatched', childHandoffId: child.id, assigneeId: agent.id }),
         step('review', '复核交付', { reviewAssignment: { handoffId: review.id, reviewerAgentId: reviewer.id, status: 'pending' } }),
         step('collect', '收集交付', { collectionAssignment: { handoffId: collector.id, status: 'pending' } }),
         step('rework', '复核返工', {}),
+        step('retry-review', '再次复核', { status: 'submitted', attempt: 2, attempts: [{ attempt: 2, resultDigest: currentDigest }],
+          reviewAssignment: { handoffId: retryReview.id, reviewerAgentId: reviewer.id, status: 'pending',
+            attempt: 2, reviewRound: 2, resultDigest: currentDigest, ...retryReview.execution } }),
+        step('stale-review', '旧成果复核', { status: 'submitted', attempt: 2, attempts: [{ attempt: 2, resultDigest: currentDigest }],
+          reviewAssignment: { handoffId: 'stale-review', reviewerAgentId: reviewer.id, status: 'pending',
+            attempt: 2, reviewRound: 2, resultDigest: 'a'.repeat(64) } }),
       ] };
       const childWorkflow = { handoffId: child.id, status: 'child', parentHandoffId: parent.id,
         taskRelation: { role: 'executor', stepId: 'dispatch', stepTitle: '已派发', attempt: 1 }, steps: [] };
       const decision = { decisionId: 'synthetic-source-decision', rootHandoffId: parent.id, handoffId: child.id,
         question: '核对合成子任务结果', waitState: 'result-unknown', status: 'pending_user', answerReady: false, version: 1 };
       window.fileInspectionReads = 0;
+      window.retryReviewReads = 0;
       const adapter = {
         getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks.filter(task => task.id !== collector.id),
           goalWorkflowCapability: true, taskWorkspaceBindingCapability: true, workflowDecisions: [decision] }),
-        getHandoff: async id => tasks.find(item => item.id === id),
+        getHandoff: async id => id === retryReview.id ? (++window.retryReviewReads === 1
+          ? { ...retryReview, execution: { ...retryReview.execution, requestId: 'old-review-request' } } : retryReview)
+          : tasks.find(item => item.id === id),
         inspectTaskDeliverables: async () => { window.fileInspectionReads++; throw new Error('Unexpected inspection'); },
         getGoalWorkflow: async id => id === parent.id ? workflow : id === child.id ? childWorkflow : null,
         getGoalWorkflowContinuation: async id => id === parent.id ? { status: 'unknown-result', decisions: [decision],
@@ -718,6 +730,18 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     await decisions.getByRole('button', { name: '查看根任务：合成父交付', exact: true }).press('Enter');
     const source = page.getByRole('region', { name: '目标工作流', exact: true });
     await source.getByRole('button', { name: '读取收集任务详情', exact: true }).waitFor();
+    const retryReviewStep = source.locator('[data-workflow-step=retry-review]');
+    const retryReviewButton = retryReviewStep.getByRole('button', { name: '查看本次复核任务', exact: true });
+    await retryReviewButton.press('Enter');
+    await page.getByText('来源任务的原执行请求或会话已变化。请刷新工作台后再核对。', { exact: true }).waitFor();
+    expect(await page.getByRole('heading', { name: '合成再次独立复核', exact: true }).count()).toBe(0);
+    await retryReviewButton.press('Enter');
+    await page.getByRole('heading', { name: '合成再次独立复核', exact: true }).waitFor();
+    await page.getByRole('button', { name: '返回上一个任务：合成父交付', exact: true }).press('Enter');
+    await retryReviewButton.and(page.locator(':focus')).waitFor();
+    expect(await retryReviewStep.getByText('第 2 次复核', { exact: true }).count()).toBe(1);
+    expect(await source.locator('[data-workflow-step=stale-review]').getByRole('button', { name: '查看本次复核任务' }).count()).toBe(0);
+    expect(await page.evaluate(() => window.retryReviewReads)).toBe(2);
     const links = [
       [source.getByRole('button', { name: '查看已派发子任务', exact: true }), '合成执行子任务'],
       [source.getByRole('button', { name: '查看复核任务', exact: true }), '合成独立复核'],
