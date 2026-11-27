@@ -2767,12 +2767,15 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
     const titleId = `${listId}-${index}-title`;
     const statusId = `${listId}-${index}-status`;
     const nextId = `${listId}-${index}-next`;
+    const reasonId = `${listId}-${index}-reason`;
+    const responsibleId = `${listId}-${index}-responsible`;
     const acceptanceId = `${listId}-${index}-acceptance`;
     const contextId = `${listId}-${index}-context`;
     const timeId = `${listId}-${index}-time`;
     const matchId = `${listId}-${index}-match`;
     const resultMatchId = `${listId}-${index}-result-match`;
-    const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.next && nextId,
+    const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.reason && reasonId,
+      activity?.next && nextId, activity?.responsible && responsibleId,
       goalExcerpt && matchId, resultExcerpt && resultMatchId, contextId, timeId].filter(Boolean).join(' ');
     const viewLabel = numberKind ? '打开任务' : result ? (workflowFollowUp ? '查看协调结果' : '查看结果') : '查看任务';
     const viewTask = <button className="button" disabled={busy} type="button" onClick={(event) => viewFromRow(item, {
@@ -2786,11 +2789,11 @@ function TaskList({ items, cards, busy, onView, executionStatus, formatDate, emp
         {activity ? <TaskResultPreview id={resultMatchId} summary={result?.summary} matchExcerpt={resultExcerpt} coordinator={workflowFollowUp} />
           : result?.summary && <small>结果：{result.summary}</small>}
         {failure && !activity?.reason && <small className="is-warning">{readableNativeSessionSettingsError(failure.error || failure.reason, failure.reason || (activity ? '可在任务详情查看故障记录。' : failure.error) || '执行失败或中断')}{failure.code && !activity && <span title="技术错误代码"> · {failure.code}</span>}</small>}
-        {activity?.reason && <small>{activity.reason}</small>}
+        {activity?.reason && <small id={reasonId}>{activity.reason}</small>}
         {activity?.next && <small className="workspace-task-next" id={nextId}>下一步 · {activity.next}</small>}
         {nextAction && !canOpenAction && <small>关联任务或来源记录待核对。</small>}
         {activity ? <div className="workspace-task-meta">
-          {activity.responsible && <small>接下来由 {activity.responsible} 处理</small>}
+          {activity.responsible && <small id={responsibleId}>接下来由 {activity.responsible} 处理</small>}
           <small id={timeId}>{workflowFollowUp
             ? activity.recentAt ? `工作流更新 · ${formatDate(activity.recentAt)}` : '工作流更新时间未记录'
             : `最近记录 ${formatDate(activity.recentAt)} · ${activity.location}`}</small>

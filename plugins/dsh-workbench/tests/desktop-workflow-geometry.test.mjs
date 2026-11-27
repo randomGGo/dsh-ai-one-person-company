@@ -82,7 +82,7 @@ const fixture = `
     const source = w.handoffs.find(h => h.execution?.status === 'failed') ?? w.handoffs[0];
     const tasks = Array.from({length: window.fixtureCount}, (_, i) => ({
       ...source, id: 'fake-task-' + i, requestId: 'fake-request-' + i,
-      execution: {...source.execution, status: i === 68 ? 'starting' : i === 69 ? 'running' : 'failed'},
+      execution: {...source.execution, status: i === 68 ? 'starting' : i === 69 ? 'running' : 'failed', diagnostic: { code: 'RATE_LIMIT' }},
       goal: i === 12 ? '合成任务 12：放大文字时仍可读取故障任务的完整标题和下一步' :
         '合成任务 ' + i + '：' + ('长标题：记录及界面换行测试。'.repeat(24)),
     }));
@@ -110,7 +110,7 @@ function rect(locator) {
       }
     }
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    return { x: box.x, y: box.y, width: box.width, visible: box.width > 0 && box.height > 0 &&
+    return { x: box.x, y: box.y, width: box.width, height: box.height, visible: box.width > 0 && box.height > 0 &&
       box.top >= top - 1 && box.bottom <= bottom + 1 && box.left >= left - 1 && box.right <= right + 1 && el.contains(hit) };
   });
 }
@@ -167,11 +167,23 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
           const filters = page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button');
           expect(await filters.count()).toBe(5);
           for (const filter of await filters.all()) expect((await rect(filter)).width).toBeLessThan(170);
-          const [r, act] = await Promise.all([rect(row), rect(row.getByRole('button').first())]);
+          const tasks = page.locator('#todo-task-results .workspace-task-row');
+          const [r, act, group] = await Promise.all([
+            rect(row), rect(row.getByRole('button').first()), rect(row.locator('xpath=ancestor::*[contains(@class, "todo-group")][1]')),
+          ]);
           expect((await rect(page.locator('.todo-page'))).width).toBeLessThanOrEqual(1216);
-          expect(r.width).toBeLessThanOrEqual(600);
+          expect(r.x).toBeCloseTo(group.x, 0);
+          expect(r.width).toBeCloseTo(group.width, 0);
+          const actionInset = r.x + r.width - act.x - act.width;
+          expect(actionInset).toBeGreaterThanOrEqual(0);
+          expect(actionInset).toBeLessThanOrEqual(16);
           expect(Math.abs(act.y - r.y)).toBeLessThanOrEqual(14);
-          expect(act.x - r.x).toBeLessThan(500);
+          if (count > 1) {
+            const second = await rect(tasks.nth(1));
+            expect(second.x).toBeCloseTo(r.x, 0);
+            expect(second.width).toBeCloseTo(r.width, 0);
+            expect(second.y).toBeGreaterThanOrEqual(r.y + r.height);
+          }
         }
         if (count !== 70) continue;
         const active = page.getByRole('button', { name: '正在执行，2 条任务', exact: true });
@@ -212,6 +224,16 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await filter.press('Enter');
         const origin = page.locator('#todo-task-results .workspace-task-row').last().getByRole('button').first();
         await origin.focus();
+        const accessibility = await page.context().newCDPSession(page);
+        try {
+          const focus = await accessibility.send('Runtime.evaluate', { expression: 'document.activeElement' });
+          const tree = await accessibility.send('Accessibility.getPartialAXTree', { objectId: focus.result.objectId, fetchRelatives: false });
+          expect(tree.nodes[0].role.value).toBe('button');
+          expect(tree.nodes[0].description.value).toContain('模型请求（触发频率限制）');
+          expect(tree.nodes[0].description.value).toContain('接下来由 你 处理');
+        } finally {
+          await accessibility.detach();
+        }
         const start = await rect(origin);
         await origin.press('Enter');
         await page.getByRole('region', { name: '当前任务进展' }).waitFor();
@@ -248,7 +270,10 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         }
         const rowText = await selectedRow.evaluate(element => {
           const background = getComputedStyle(element).backgroundColor;
-          return [...element.querySelectorAll('.workspace-task-status, .workspace-task-copy > small')].map(item => [getComputedStyle(item).color, background]);
+          return [...element.querySelectorAll('.workspace-task-status, .workspace-task-copy > small, .workspace-task-meta > small')].map(item => {
+            const style = getComputedStyle(item);
+            return [style.color, item.classList.contains('workspace-task-status') ? style.backgroundColor : background];
+          });
         });
         expect(rowText.length).toBeGreaterThan(3);
         for (const [foreground, background] of rowText) expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
