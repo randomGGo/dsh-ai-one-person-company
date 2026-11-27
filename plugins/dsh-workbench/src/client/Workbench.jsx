@@ -1220,15 +1220,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const fileHeading = openDeliverables === 'files' ? section?.querySelector('.task-artifact-review > h4') : null;
       const sectionControl = fileHeading ?? section?.querySelector(':scope > summary') ?? section;
       const focusTask = () => {
+        const technicalHistory = section?.closest('.task-technical-history');
         const atTaskHeading = activeTab === 'todo' && !archived && !openDouyinEvidence && !openDeliverables && !sectionControl;
         const focus = sectionControl ?? (atTaskHeading ? cardDetailHeadingRef.current : null)
           ?? task.querySelector(archived ? 'h2' : 'summary');
-        if (atTaskHeading) {
-          focus?.focus({ preventScroll: true });
-          detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-        } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current,
-          fileHeading || (openTaskSection === 'review' && sectionControl) ? 'start' : 'nearest', undefined,
-          { withinTaskPane: activeTab === 'todo' && openTaskSection === 'workflow' });
+        const reveal = () => {
+          for (let parent = section?.parentElement; parent && parent !== task; parent = parent.parentElement) {
+            if (parent.tagName === 'DETAILS') parent.open = true;
+          }
+          if (atTaskHeading) {
+            focus?.focus({ preventScroll: true });
+            detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+          } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current,
+            fileHeading || (openTaskSection === 'review' && sectionControl) ? 'start' : 'nearest', undefined,
+            { withinTaskPane: activeTab === 'todo' && openTaskSection === 'workflow' });
+        };
+        if (technicalHistory) requestAnimationFrame(reveal);
+        else reveal();
       };
       if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
         restoreDetailOrigin(linkedOrigin, focusTask, () => clearStickyTaskHeader(linkedOrigin.element, detailRef.current));
@@ -4114,8 +4122,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (summary) region.open = true;
     const heading = region.querySelector(':scope > h3, :scope > .task-evidence-heading > h3');
     if (!summary && !heading && !region.hasAttribute('tabindex')) region.tabIndex = -1;
-    revealTaskControl(summary ?? heading ?? region, detailRef.current, 'start', undefined,
-      { withinTaskPane: section === 'workflow' });
+    const target = summary ?? heading ?? region;
+    const reveal = () => {
+      for (let parent = region.parentElement; parent && parent !== taskRow; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
+      revealTaskControl(target, detailRef.current, 'start', undefined, { withinTaskPane: section === 'workflow' });
+    };
+    if (region.closest('.task-technical-history')) requestAnimationFrame(reveal);
+    else reveal();
     return true;
   };
   const focusTaskShortcut = (section, control) => {
@@ -4676,7 +4691,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </section>}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"
-            onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>查看任务证据</button>}
+            onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>成果与验收</button>}
           {otherHistoryCount > 0 && <button className="button" type="button" onClick={(event) => {
             taskSectionOrigins.current.history = event.currentTarget;
             revealTaskControl(taskHistoryHeadingRef.current, detailRef.current, 'start');
@@ -4996,8 +5011,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 deliveryFocus={selectedHandoffId === item.id ? deliveryFocusByTask[item.id]?.target : null}
                 deliveryFocusRevision={deliveryFocusByTask[item.id]?.revision ?? 0} onDeliveryFocused={finishDeliveryFocus}
                 renderRelatedSections={renderRelatedSections} /> : renderRelatedSections()}
-              {<TaskTelemetryPanel handoff={item} formatDate={formatDate}
-                onReadReceipts={typeof adapter.listTaskModelRequestReceipts === 'function' ? input => adapter.listTaskModelRequestReceipts(input) : undefined} />}
+              <details className="task-technical-history">
+                <summary>运行与技术记录</summary>
+                <TaskTelemetryPanel handoff={item} formatDate={formatDate}
+                  onReadReceipts={typeof adapter.listTaskModelRequestReceipts === 'function' ? input => adapter.listTaskModelRequestReceipts(input) : undefined} />
+                {item.snapshot?.purpose !== 'query' && typeof adapter.getTaskDelegationBudget === 'function' && <TaskDelegationBudgetPanel adapter={adapter} handoff={item} />}
+                <AgentSessionUsageDetails handoff={item} usages={workspace.agentSessionUsages ?? []} />
+              </details>
               {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`memory-${item.id}`} adapter={adapter} handoffId={item.id}
                 requestId={item.execution?.requestId} sessionId={item.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
                 onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, { task: item })}
@@ -5008,8 +5028,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   nativeAuthorization, managedSessionMode, item.execution?.requestId, item.execution?.sessionId, item.execution?.status, item.execution?.osRunnerBound,
                 ])}
                 onPreflight={(value) => setExecutionPreflights((old) => ({ ...old, [item.id]: value }))} />}
-              {item.snapshot?.purpose !== 'query' && typeof adapter.getTaskDelegationBudget === 'function' && <TaskDelegationBudgetPanel adapter={adapter} handoff={item} />}
-              <AgentSessionUsageDetails handoff={item} usages={workspace.agentSessionUsages ?? []} />
               {item.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function' && <DouyinHandoffEvidence key={item.id} adapter={adapter} handoffId={item.id} />}
               {item.snapshot?.purpose !== 'query' && workspace.archiveMaintenanceCapability === true && typeof adapter.listArchiveMaintenanceProposals === 'function' && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
               {item.snapshot?.purpose !== 'query' && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}

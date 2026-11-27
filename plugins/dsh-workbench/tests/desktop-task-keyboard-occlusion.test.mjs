@@ -46,7 +46,7 @@ it('keeps tabbed task and archived task controls visible below the desktop heade
     const origin = results.getByRole('button', { name: /^查看任务：检查播放量变化/ });
     await origin.press('Enter');
     const detail = page.getByRole('complementary', { name: '业务卡片详情' });
-    const showEvidence = detail.getByRole('button', { name: '查看任务证据', exact: true });
+    const showEvidence = detail.getByRole('button', { name: '成果与验收', exact: true });
     const showHistory = detail.getByRole('button', { name: /^查看同卡交办记录/ });
 
     const doubleText = () => page.evaluate(() => {

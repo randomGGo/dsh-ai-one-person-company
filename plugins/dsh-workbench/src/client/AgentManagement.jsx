@@ -147,6 +147,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const editorRegion = useRef(null);
   const editorHeading = useRef(null);
   const modelSettingsHeading = useRef(null);
+  const modelSettingsDisclosure = useRef(null);
   const modelSettingsTitleId = useId();
   const editorWasOpen = useRef(false);
   const editControls = useRef(new Map());
@@ -448,14 +449,20 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         </div>}
       </section>}
       <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus}
-        onGoToModelSettings={hasModelSettings ? () => showEditorHeading(modelSettingsHeading.current) : undefined}
+        roleSettings={draft.id ? <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} /> : null}
+        onGoToModelSettings={hasModelSettings ? () => {
+          modelSettingsDisclosure.current.open = true;
+          showEditorHeading(modelSettingsHeading.current);
+        } : undefined}
         busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} archivePreviewRequested={archiveRequestId === draft.id} onArchivePreviewRequestHandled={() => setArchiveRequestId(null)} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
-      {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} />}
-      {hasModelSettings && <section className="agent-model-settings" aria-labelledby={modelSettingsTitleId}>
-        <h4 ref={modelSettingsHeading} id={modelSettingsTitleId} tabIndex={-1}>模型设置</h4>
-        {renderExistingAgentSettings(draft)}
-        <button className="text-link agent-draft-return" type="button" onClick={() => showEditorHeading(editorHeading.current)}>返回成员资料</button>
-      </section>}
+      {hasModelSettings && <details ref={modelSettingsDisclosure} className="agent-profile-advanced">
+        <summary>模型设置{modelDraftStatus && <small> · 有待处理的模型更改</small>}</summary>
+        <section className="agent-model-settings" aria-labelledby={modelSettingsTitleId}>
+          <h4 ref={modelSettingsHeading} id={modelSettingsTitleId} tabIndex={-1}>模型设置</h4>
+          {renderExistingAgentSettings(draft)}
+          <button className="text-link agent-draft-return" type="button" onClick={() => showEditorHeading(editorHeading.current)}>返回成员资料</button>
+        </section>
+      </details>}
     </section>}
     {!draft && previewHierarchy && creationOpen && <div id="agent-desktop-create" className="agent-creation-options agent-desktop-create" aria-label="选择 Agent 创建方式" onClickCapture={(event) => {
       const button = event.target.closest('button');
@@ -832,7 +839,7 @@ function archiveGrantDraftIssue(grant) {
   return grant.operations?.length ? null : { field: 'operations', message: '请至少选择一项操作，或移除此目录。' };
 }
 
-function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStatus, onGoToModelSettings, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, archivePreviewRequested, onArchivePreviewRequestHandled, onListAgentProfileVersions, onGetAgentProfileVersion }) {
+function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStatus, roleSettings, onGoToModelSettings, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, archivePreviewRequested, onArchivePreviewRequestHandled, onListAgentProfileVersions, onGetAgentProfileVersion }) {
   const busy = workbenchBusy || Boolean(editSaveStatus);
   const saveNeedsCheck = Boolean(editSaveStatus && editSaveStatus !== 'saving');
   const editConflict = editSaveStatus?.includes('conflict');
@@ -1099,6 +1106,8 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
+    <label className="agent-management-core-text">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
+    <label className="agent-management-core-text">交付内容<textarea disabled={busy} maxLength={2000} rows={3} value={draft.deliverables ?? ''} onChange={(event) => onDraftChange({ ...draft, deliverables: event.target.value })} /></label>
     <details id={permissionId} ref={permissionsDisclosure} className="agent-profile-advanced agent-permission-disclosure">
       <summary>权限设置 <small>· {permissionSummary}</small></summary>
       <fieldset>
@@ -1148,8 +1157,6 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
         }}>添加档案目录</button>
       </fieldset>
     </details>
-    <label className="agent-management-duty">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
-    <label className="agent-management-duty">交付内容<textarea disabled={busy} maxLength={2000} rows={2} value={draft.deliverables ?? ''} onChange={(event) => onDraftChange({ ...draft, deliverables: event.target.value })} /></label>
     <details className="agent-profile-advanced agent-desktop-organization"><summary>岗位与组织{organizationSummary && <small> · {organizationSummary}</small>}</summary>
       <div className="agent-desktop-organization-fields">
     <label>岗位<select disabled={busy} value={draft.positionId ?? ''} onChange={(event) => onDraftChange({ ...draft, positionId: event.target.value || null })}>
@@ -1181,6 +1188,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       {draft.managerId && !managers.some((manager) => manager.id === draft.managerId) && <option value={draft.managerId}>{agents.find((item) => item.id === draft.managerId)?.name ?? '当前上级配置不可用'}</option>}
     </select></label>
       </div>
+      {roleSettings}
     </details>
     <details ref={cardAssignmentsDisclosure} className="agent-profile-advanced"><summary>业务卡与指令
       {unavailableCards.length > 0 && <small> · {unavailableCards.length} 张已选卡片不可用</small>}

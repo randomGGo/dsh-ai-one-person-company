@@ -594,35 +594,6 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       <p id={`${directoryErrorId}-binding`} role="alert">{locationProblem.message}</p>
       <button ref={archiveLocationRecheck} className="button" type="button" aria-describedby={`${directoryErrorId}-binding`} disabled={busy || loadingEntries} onClick={recheckArchiveLocation}>重新检查档案位置</button>
     </div>}
-    {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
-      <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
-      <div className="archive-settings-body">
-        {!location.root && <p>协作档案可选。可以绑定已有 Markdown 档案，也可以新建档案，稍后继续业务任务。</p>}
-        <div className="archive-location-path">
-          <label>档案目录<input value={pathDraft} disabled={busy || !location} onChange={(event) => { setPathDraft(event.target.value); setMovedArchive(false); }} placeholder="输入绝对路径，或选择文件夹" /></label>
-          {(location.directoryPickerAvailable ?? overview.directoryPickerAvailable) === true && typeof adapter.chooseArchiveDirectory === 'function' && <button className="button" type="button" disabled={busy} onClick={async () => {
-            setBusy(true); setError('');
-            try { const selectedPath = await adapter.chooseArchiveDirectory(); if (selectedPath) { setPathDraft(selectedPath); setMovedArchive(false); } }
-            catch (cause) { setError(archiveError(cause)); }
-            finally { setBusy(false); }
-          }}>{busy ? '正在等待…' : '选择文件夹'}</button>}
-        </div>
-        {overview.suggestedLocation && overview.suggestedLocation !== location?.root && <div className="archive-suggestion"><span>检测到建议位置：<code>{overview.suggestedLocation}</code></span><button className="button" type="button" disabled={busy} onClick={() => {
-          if (!location?.root) void bind(false, overview.suggestedLocation);
-          else { setPathDraft(overview.suggestedLocation); setMovedArchive(false); }
-        }}>使用此档案</button></div>}
-        {location?.root && <p className="archive-current-path">当前绑定：<code>{location.root}</code> {archiveUnavailable && <b>{locationProblem.label}</b>}</p>}
-        {locationPathDirty && <div className="archive-path-draft-note"><p>新位置尚未保存。</p><button className="button" type="button" disabled={busy} onClick={() => { setPathDraft(savedPath); setMovedArchive(false); setError(''); }}>恢复原位置</button></div>}
-        {needsLocationConfirmation && <label className="archive-move-confirm"><input type="checkbox" checked={movedArchive} onChange={(event) => setMovedArchive(event.target.checked)} />{location.linkedPathCount ? '确认这是同一档案移动后的新位置；将检查现有卡片引用' : '确认明确切换档案工作区'}</label>}
-        <div className="archive-setting-actions">
-          <button className="button button-primary" type="button" disabled={busy || !pathDraft.trim() || (needsLocationConfirmation && !movedArchive)} onClick={() => bind(movedArchive)}>绑定此档案位置</button>
-          {!archiveUnavailable && typeof adapter.createArchiveLocation === 'function' && <button className="button" type="button" disabled={busy || !location.defaultLocation} onClick={createDefault}>在默认文档位置新建并绑定</button>}
-        </div>
-        {location?.defaultLocation && <small className="archive-default-path">默认文档位置：{location.defaultLocation}</small>}
-        {!location.defaultLocation && <small className="archive-default-path">默认文档位置不可用，可手动输入绝对路径。</small>}
-      </div>
-    </details>}
-
     {location?.root && location.identityValid !== false && <div className="archive-explorer">
       <nav className="archive-sidebar" aria-label="档案快捷视图和目录">
         <div className="archive-sidebar-section"><h3>快捷视图</h3>
@@ -735,6 +706,34 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         </section>
       </aside>
     </div>}
+    {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
+      <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
+      <div className="archive-settings-body">
+        {!location.root && <p>协作档案可选。可以绑定已有 Markdown 档案，也可以新建档案，稍后继续业务任务。</p>}
+        <div className="archive-location-path">
+          <label>档案目录<input value={pathDraft} disabled={busy || !location} onChange={(event) => { setPathDraft(event.target.value); setMovedArchive(false); }} placeholder="输入绝对路径，或选择文件夹" /></label>
+          {(location.directoryPickerAvailable ?? overview.directoryPickerAvailable) === true && typeof adapter.chooseArchiveDirectory === 'function' && <button className="button" type="button" disabled={busy} onClick={async () => {
+            setBusy(true); setError('');
+            try { const selectedPath = await adapter.chooseArchiveDirectory(); if (selectedPath) { setPathDraft(selectedPath); setMovedArchive(false); } }
+            catch (cause) { setError(archiveError(cause)); }
+            finally { setBusy(false); }
+          }}>{busy ? '正在等待…' : '选择文件夹'}</button>}
+        </div>
+        {overview.suggestedLocation && overview.suggestedLocation !== location?.root && <div className="archive-suggestion"><span>检测到建议位置：<code>{overview.suggestedLocation}</code></span><button className="button" type="button" disabled={busy} onClick={() => {
+          if (!location?.root) void bind(false, overview.suggestedLocation);
+          else { setPathDraft(overview.suggestedLocation); setMovedArchive(false); }
+        }}>使用此档案</button></div>}
+        {location?.root && <p className="archive-current-path">当前绑定：<code>{location.root}</code> {archiveUnavailable && <b>{locationProblem.label}</b>}</p>}
+        {locationPathDirty && <div className="archive-path-draft-note"><p>新位置尚未保存。</p><button className="button" type="button" disabled={busy} onClick={() => { setPathDraft(savedPath); setMovedArchive(false); setError(''); }}>恢复原位置</button></div>}
+        {needsLocationConfirmation && <label className="archive-move-confirm"><input type="checkbox" checked={movedArchive} onChange={(event) => setMovedArchive(event.target.checked)} />{location.linkedPathCount ? '确认这是同一档案移动后的新位置；将检查现有卡片引用' : '确认明确切换档案工作区'}</label>}
+        <div className="archive-setting-actions">
+          <button className="button button-primary" type="button" disabled={busy || !pathDraft.trim() || (needsLocationConfirmation && !movedArchive)} onClick={() => bind(movedArchive)}>绑定此档案位置</button>
+          {!archiveUnavailable && typeof adapter.createArchiveLocation === 'function' && <button className="button" type="button" disabled={busy || !location.defaultLocation} onClick={createDefault}>在默认文档位置新建并绑定</button>}
+        </div>
+        {location?.defaultLocation && <small className="archive-default-path">默认文档位置：{location.defaultLocation}</small>}
+        {!location.defaultLocation && <small className="archive-default-path">默认文档位置不可用，可手动输入绝对路径。</small>}
+      </div>
+    </details>}
     {location?.identityValid && typeof adapter.getSemanticSearchStatus === 'function' && <OfflineSemanticSearchPanel key={location.bindingId} adapter={adapter} selectedPath={selected?.relativePath} onOpen={(hit) => openSource({ relativePath: hit.relativePath, passage: hit.passage, expectedBindingId: hit.bindingId, key: openRequestKeyRef.current })} onDraftDirtyChange={setSemanticDraftDirty} />}
     {typeof adapter.getImportedDocumentLibrary === 'function' && <details className="archive-import-panel" aria-label="本机资料导入" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) setImportLibraryOpened(true); }}>
       <summary><span>本机资料库</span><small>导入、预览与检索</small></summary>

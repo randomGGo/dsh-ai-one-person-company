@@ -55,7 +55,7 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-permission-changes li > small { display: block; color: var(--agent-desk-muted); }
 .workbench .agent-desktop-organization-fields { display: grid; gap: 12px; padding-block-start: 12px; }
 .workbench .agent-desktop-organization-fields > label { display: grid; gap: 4px; }
-.workbench .agent-management-editor .agent-management-form > .agent-management-duty textarea { min-block-size: 4lh; resize: vertical; }
+.workbench .agent-management-editor .agent-management-form > .agent-management-core-text textarea { min-block-size: 3lh; resize: vertical; }
 
 
 .workbench .agent-management .agent-management-editor {

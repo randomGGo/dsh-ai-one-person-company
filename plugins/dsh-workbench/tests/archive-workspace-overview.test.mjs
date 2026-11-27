@@ -180,6 +180,8 @@ describe('archive workspace overview and safe preview', () => {
       expect(await page.getByRole('button', { name: '绑定此档案位置' }).count()).toBe(0);
       await retry.press('Enter');
       await entryFolder.waitFor();
+      expect(await page.locator('.archive-explorer').evaluate((explorer) => explorer.compareDocumentPosition(explorer.parentElement.querySelector('.archive-settings')) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+      expect(await page.locator('.archive-settings').evaluate((settings) => settings.open)).toBe(false);
       expect(await heading.and(page.locator(':focus')).count()).toBe(1);
       releaseRead({ root: null, bindingId: null, sections: [] });
       await page.clock.runFor(100);

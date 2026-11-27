@@ -726,7 +726,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     const styles = await page.addStyleTag({ content: ['workbench.css', 'interface.css']
       .map(file => readFileSync(new URL('../src/client/' + file, import.meta.url), 'utf8')).join('\n') });
     try {
-      const evidenceLink = detail.getByRole('button', { name: '查看任务证据', exact: true });
+      const evidenceLink = detail.getByRole('button', { name: '成果与验收', exact: true });
       const evidence = detail.getByRole('region', { name: '任务证据', exact: true });
       const evidenceHeading = evidence.getByRole('heading', { name: '任务证据', exact: true });
       for (const width of [1040, 760]) {

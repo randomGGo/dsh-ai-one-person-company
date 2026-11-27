@@ -1583,6 +1583,13 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await progress.getByText('验收 · 已接受第 3 轮', { exact: true }).waitFor();
     expect(await progress.innerText()).toContain('查看交付与终验回执');
     expect(await page.locator('.current-task-record > summary').innerText()).toBe('任务记录与设置');
+    const technicalHistory = page.locator('.task-technical-history');
+    expect(await technicalHistory.getAttribute('open')).toBeNull();
+    expect(await technicalHistory.getByText('耗时与 token', { exact: true }).isVisible()).toBe(false);
+    await technicalHistory.getByText('运行与技术记录', { exact: true }).press('Enter');
+    await technicalHistory.getByText('耗时与 token', { exact: true }).waitFor();
+    expect(await progress.getByRole('button', { name: '查看交付与验收', exact: true }).isVisible()).toBe(true);
+    await technicalHistory.getByText('运行与技术记录', { exact: true }).press('Enter');
     expect(await page.locator('.current-task-record .task-current-summary').count()).toBe(0);
     expect(await page.getByText('查看启动条件和授权', { exact: true }).count()).toBe(0);
     await progress.getByRole('button', { name: '查看交付与验收', exact: true }).click();

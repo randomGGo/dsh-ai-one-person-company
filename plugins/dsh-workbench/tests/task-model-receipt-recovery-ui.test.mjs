@@ -45,6 +45,7 @@ it('opens task diagnostics destinations and retries older model receipts in plac
     await diagnostics.getByRole('link', { name: '前往请求回执与耗时', exact: true }).press('Enter');
     const telemetry = p.locator('#task-diagnostic-telemetry-receipt-task');
     expect(await telemetry.getAttribute('open')).not.toBeNull();
+    expect(await p.locator('.task-technical-history').getAttribute('open')).not.toBeNull();
     await telemetry.locator(':scope > summary').and(p.locator(':focus')).waitFor();
     expect(await p.evaluate(() => location.hash)).toBe('');
     const receipts = telemetry.locator('details[aria-label="模型请求回执"]');

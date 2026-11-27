@@ -213,6 +213,11 @@ it('protects both model drafts when saving or leaving the Agent editor', () =>
       await trigger.press('Enter');
       await page.getByRole('option', { name: '合成 DSH 模型', exact: true }).click();
     };
+    expect(await modelSettings.isVisible()).toBe(false);
+    const dutyBox = await form.getByRole('textbox', { name: '职责', exact: true }).boundingBox();
+    const deliverablesBox = await form.getByRole('textbox', { name: '交付内容', exact: true }).boundingBox();
+    expect(deliverablesBox.y).toBeCloseTo(dutyBox.y);
+    expect(deliverablesBox.x).toBeGreaterThan(dutyBox.x);
     await goToModels.press('Enter');
     await modelSettings.getByRole('heading', { name: '模型设置', exact: true }).and(page.locator(':focus')).waitFor();
     const modelButtonBox = await trigger.boundingBox();
@@ -277,7 +282,8 @@ it('saves an incomplete role profile, returns to the same list member, and resum
     const resumed = page.getByRole('button', { name: '继续配置成员：资料整理员 首用草稿' });
     await resumed.waitFor();
     expect(await page.locator('.agent-management-card').count()).toBe(initialCount);
-    expect(await page.locator('.agent-setup-status').first().innerText()).toContain('连接验证尚无记录');
+    const member = page.locator('.agent-management-card').filter({ has: resumed });
+    expect(await member.innerText()).toContain('负责归档并整理交付。');
     await resumed.press('Enter');
 
     const reopened = page.locator('.agent-management-editor');

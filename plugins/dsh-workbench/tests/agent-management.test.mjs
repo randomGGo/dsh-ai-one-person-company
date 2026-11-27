@@ -325,7 +325,7 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('技能说明只介绍能力，不加载文件或脚本，也不授予权限。');
     expect(markup).toContain('checked=""');
     expect(markup).toContain('技能乙说明');
-    expect(markup).toContain('class="agent-management-duty"');
+    expect(markup).toContain('class="agent-management-core-text"');
     expect(markup).toContain('>职责<textarea');
     expect(markup.indexOf('>名称<input')).toBeLessThan(markup.indexOf('>上级<select'));
     expect(markup.indexOf('>职责<textarea')).toBeLessThan(markup.indexOf('岗位与组织'));

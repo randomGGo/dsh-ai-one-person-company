@@ -64,6 +64,9 @@
 .workbench .history-read-feedback > p { margin: 0; }
 .workbench .history-read-feedback > .button[aria-disabled="true"] { opacity: .65; cursor: not-allowed; }
 .workbench .handoff-snapshot { margin-top: 12px; padding: 12px 4px 2px; border-top: 1px solid #293943; color: #acbdc9; font-size: 11px; line-height: 1.5; }
+.workbench .task-technical-history { margin-top: 10px; padding: 9px 10px; border: 1px solid #293943; border-radius: 7px; background: #101920; }
+.workbench .task-technical-history > summary { color: #b4c4cf; cursor: pointer; font-weight: 650; }
+.workbench .task-technical-history[open] > :not(summary) { margin-top: 10px; }
 .workbench .handoff-snapshot p { margin: 4px 0; white-space: pre-wrap; }
 .workbench .handoff-snapshot small { display: block; margin-top: 9px; color: #8195a5; }
 .workbench .handoff-snapshot code { color: #b9d4e2; overflow-wrap: anywhere; }
