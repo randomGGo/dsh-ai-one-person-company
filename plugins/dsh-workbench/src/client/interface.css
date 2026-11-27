@@ -770,6 +770,7 @@
 .workbench .overview-archived-card { border-top: 1px solid #344556; padding: 10px 0; }
 .workbench .overview-archived-card > .button-row > div { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .workbench .overview-archived-card > .button-row small { display: block; color: var(--wb-command-muted, #a8b8cc); }
+.workbench .overview-archived-card > label { display: grid; max-width: 24rem; margin-top: 8px; }
 .workbench .overview-card-list .overview-card-origin {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   color: var(--wb-command-muted, #a8b8cc); font-size: 12px;

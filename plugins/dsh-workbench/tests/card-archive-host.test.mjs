@@ -29,6 +29,34 @@ afterEach(async () => {
 });
 
 describe('card archive Host contract', () => {
+  it('restores with an explicit eligible owner when the archived card’s original owner has retired', async () => {
+    const { store } = openStore();
+    ensureDefaultOrganization(store);
+    const original = await store.createAgent({ name: '合成原负责人' });
+    const replacement = await store.createAgent({ name: '合成新负责人' });
+    const retiredCandidate = await store.createAgent({ name: '合成已停用候选' });
+    store.saveCard({ title: '其他项目卡片', projectName: '其他项目' });
+    const outside = await store.createAgent({ name: '合成其他项目候选', projectName: '其他项目' });
+    const card = store.saveCard({ title: '负责人退役前已归档', responsibleAgentId: original.id });
+    const archived = store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt });
+    for (const agent of [original, retiredCandidate]) {
+      const preview = store.previewAgentRetirement(agent.id);
+      store.retireAgent({ agentId: agent.id, expectedPreviewDigest: preview.previewDigest });
+    }
+    const restore = { cardId: card.id, archived: false, expectedUpdatedAt: archived.updatedAt };
+    expect(() => store.setCardArchived(restore)).toThrow('card-restore-owner-required');
+    expect(() => store.setCardArchived({ ...restore, restoreOwnerId: retiredCandidate.id })).toThrow('card-restore-owner-unavailable');
+    expect(() => store.setCardArchived({ ...restore, restoreOwnerId: outside.id })).toThrow('card-restore-owner-unavailable');
+    expect(store.getCard(card.id)).toEqual(archived);
+    const restored = store.setCardArchived({ ...restore, restoreOwnerId: replacement.id });
+    expect(restored).toMatchObject({ id: card.id, archivedAt: null, responsibleAgentId: replacement.id });
+    expect(store.setCardArchived({ ...restore, restoreOwnerId: replacement.id })).toEqual(restored);
+    expect(() => store.setCardArchived({ ...restore, restoreOwnerId: null })).toThrow('card-archive-conflict');
+    const again = store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: restored.updatedAt });
+    const withoutOwner = store.setCardArchived({ ...restore, expectedUpdatedAt: again.updatedAt, restoreOwnerId: null });
+    expect(withoutOwner).toMatchObject({ id: card.id, archivedAt: null, responsibleAgentId: null });
+  });
+
   it('migrates an older workbench_cards schema additively', () => {
     const { store, stateDir } = openStore();
     const card = store.saveCard({ title: '旧库卡片' });
@@ -164,5 +192,9 @@ describe('card archive Host contract', () => {
     expect(archived.value).toMatchObject({ id: card.id, archivedAt: expect.any(String) });
     expect((await owner.invokeProductAction({ method: 'listArchivedCards', args: [] })).value).toContainEqual(expect.objectContaining({ id: card.id }));
     await expect(guest.invokeProductAction({ method: 'listArchivedCards', args: [] })).rejects.toThrow('owner-required');
+    const restoration = { method: 'setCardArchived', args: [{ cardId: card.id, archived: false,
+      expectedUpdatedAt: archived.value.updatedAt, restoreOwnerId: null }] };
+    await expect(guest.invokeProductAction(restoration)).rejects.toThrow('owner-required');
+    expect((await owner.invokeProductAction(restoration)).value).toMatchObject({ id: card.id, archivedAt: null, responsibleAgentId: null });
   });
 });

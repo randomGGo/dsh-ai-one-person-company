@@ -2120,12 +2120,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const cardArchiveAvailable = workspace.cardArchiveCapability === true
     && typeof adapter.listArchivedCards === 'function' && typeof adapter.setCardArchived === 'function';
-  const changeCardArchive = (card, archived, reportError, checkCurrent = false) => {
+  const changeCardArchive = (card, archived, reportError, checkCurrent = false, restoreOwnerId) => {
     if (hasUnsavedDraft || !cardArchiveAvailable) return false;
     let blockedMessage;
     return run(async () => {
       const saved = await readWithDeadline(() => checkCurrent ? adapter.getCard(card.id)
-        : adapter.setCardArchived({ cardId: card.id, archived, expectedUpdatedAt: card.updatedAt }));
+        : adapter.setCardArchived({ cardId: card.id, archived, expectedUpdatedAt: card.updatedAt,
+          ...(restoreOwnerId !== undefined ? { restoreOwnerId } : {}) }));
       if (!checkCurrent && archived && saved?.status === 'blocked' && saved.cardId === card.id) {
         blockedMessage = cardArchiveBlockedMessage(saved.reasons);
         throw new Error('card-archive-blocked');
@@ -2147,17 +2148,28 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         requestAnimationFrame(() => (overviewListPane.current?.querySelector('.overview-card-archives > summary')
           ?? overviewListControl.current)?.focus());
       }
-    }, checkCurrent ? (archived ? '已核对卡片状态，卡片已在「已归档卡片」。' : '已核对卡片状态，卡片已回到在用列表。')
-      : archived ? '卡片已归档，可在「已归档卡片」查看或恢复。' : '卡片已恢复，可在卡片列表和新交办中选择。', (reason) => {
+      const expectedOwner = restoreOwnerId === undefined ? card.responsibleAgentId : restoreOwnerId;
+      if (!archived && saved.responsibleAgentId !== expectedOwner) {
+        setMessage('卡片已回到在用列表，负责人已变化。请打开卡片核对当前负责人。');
+      } else if (!archived && saved.responsibleAgentId === null && restoreOwnerId === null) {
+        setMessage('卡片已恢复，负责人待分配。可在卡片列表打开并分配。');
+      } else {
+        setMessage(checkCurrent ? (archived ? '已核对卡片状态，卡片已在「已归档卡片」。' : '已核对卡片状态，卡片已回到在用列表。')
+          : archived ? '卡片已归档，可在「已归档卡片」查看或恢复。' : '卡片已恢复，可在卡片列表和新交办中选择。');
+      }
+    }, undefined, (reason) => {
+      const needsOwner = ['card-restore-owner-required', 'card-restore-owner-unavailable'].includes(reason);
       const needsCheck = typeof adapter.getCard === 'function'
-        && !['card-archive-blocked', 'card-archive-state-unmodified'].includes(reason);
+        && !needsOwner && !['card-archive-blocked', 'card-archive-state-unmodified'].includes(reason);
       const message = {
         'card-archive-blocked': blockedMessage ?? cardArchiveBlockedMessage(),
         'card-archive-conflict': archived ? '卡片状态已变化。请关闭此框，刷新工作台后再确认。' : '卡片状态已变化。请刷新工作台后再试。',
         'card-not-found': archived ? '这张卡片已不可用。请关闭此框并刷新工作台。' : '这张卡片已不可用。请刷新后核对。',
         'card-archive-state-unmodified': archived ? '卡片仍在用，可重新确认归档。' : '卡片仍在归档列表，可再次选择恢复。',
+        'card-restore-owner-required': '原负责人已不可用。请选择恢复后的负责人，或暂不指定。',
+        'card-restore-owner-unavailable': '所选负责人已不可用。请刷新工作台并重新选择，或暂不指定。',
       }[reason] ?? (needsCheck ? '暂未确认卡片状态。请核对后再决定。' : '暂未确认卡片状态。请刷新工作台核对。');
-      if (reportError) reportError(message, needsCheck);
+      if (reportError) reportError(message, needsCheck, needsOwner);
       else setError(message);
     });
   };
@@ -4235,10 +4247,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           })}
           query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
           scope={overviewCardScope} onScopeChange={setOverviewCardScope} readFeedback={overviewRowFeedback}
-          archivedCards={!overviewCardAgentId && cardArchiveAvailable && <ArchivedCardsPanel adapter={adapter}
+          archivedCards={!overviewCardAgentId && cardArchiveAvailable && <ArchivedCardsPanel adapter={adapter} agents={workspace.agents}
             revision={cardArchiveRevision} busy={busy || hasUnsavedDraft} historyBusy={busy}
             handoffs={overviewHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} describeExecution={overviewExecutionStatus}
-            onRestore={(card, onError, check) => changeCardArchive(card, false, onError, check)}
+            onRestore={(card, onError, check, restoreOwnerId) => changeCardArchive(card, false, onError, check, restoreOwnerId)}
             onViewTask={(task, trigger, card) => viewOverviewHandoff(task, { trigger, expectedCardId: card.id, overviewTaskSource: 'card-archive' })} />}
           returnedTask={overviewTaskReturn?.view === 'list' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}
         /></div>}

@@ -53,7 +53,8 @@ const fixture = `
       const index = before.findIndex(item => item.id === input.cardId && item.updatedAt === input.expectedUpdatedAt);
       if (index < 0) throw Error('card-archive-conflict');
       const [card] = before.splice(index, 1);
-      const saved = { ...card, archivedAt: input.archived ? '2026-11-27T06:00:00Z' : null, updatedAt: '2026-11-27T06:00:00Z' };
+      const saved = { ...card, archivedAt: input.archived ? '2026-11-27T06:00:00Z' : null, updatedAt: '2026-11-27T06:00:00Z',
+        ...(input.restoreOwnerId !== undefined ? { responsibleAgentId: input.restoreOwnerId } : {}) };
       after.push(saved);
       return structuredClone(saved);
     };
@@ -61,6 +62,7 @@ const fixture = `
       const current = (archive ? cards : archived).find(item => item.id === original.id);
       return moveCard({ cardId: original.id, archived: archive, expectedUpdatedAt: current.updatedAt });
     };
+    window.archiveUnavailableOwner = () => moveCard({ cardId: 'disabled', archived: true, expectedUpdatedAt: '2026-11-25T01:00:00Z' });
     adapter.setCardArchived = async input => {
       writes.archives.push(input);
       if (window.blockArchive) return { status: 'blocked', cardId: input.cardId, reasons: ['pending-target', 'pending-delivery-acceptance'] };
@@ -317,6 +319,38 @@ it('refreshes active and open archived card lists after changes in another windo
   await panel.getByText('暂无已归档的卡片。', { exact: true }).waitFor();
   expect(await restore.count()).toBe(0);
   expect(await page.evaluate(() => writes.archives)).toEqual([]);
+}, { cardArchive: true }), 15_000);
+
+it.each(['ready', 'unassigned'])('restores a card whose owner is disabled using the explicit choice %s', choice => withWorkbench(async page => {
+  await page.evaluate(() => {
+    window.archiveUnavailableOwner();
+    window.blockArchive = false;
+    window.archiveInterruption = 'after';
+  });
+  await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '刷新工作台', exact: true }).press('Enter');
+  const panel = page.locator('.overview-card-archives');
+  await panel.getByText('已归档卡片', { exact: true }).press('Enter');
+  const restore = panel.getByRole('button', { name: '恢复卡片：成员停用卡', exact: true });
+  const owner = panel.getByLabel('恢复后负责人');
+  await owner.waitFor();
+  expect(await owner.getByRole('option').allTextContents()).toEqual(['原负责人不可用，请选择', '暂不指定', '本项目成员']);
+  expect(await restore.isDisabled()).toBe(true);
+  await owner.selectOption(choice);
+  await restore.press('Enter');
+  const check = panel.getByRole('button', { name: '核对卡片状态：成员停用卡', exact: true });
+  await check.waitFor();
+  expect(await owner.isDisabled()).toBe(true);
+  await check.press('Enter');
+  const active = page.getByRole('button', { name: '成员停用卡', exact: true });
+  await active.waitFor();
+  await panel.getByText('暂无已归档的卡片。', { exact: true }).waitFor();
+  expect(await page.evaluate(() => writes.archives)).toEqual([{
+    cardId: 'disabled', archived: false, expectedUpdatedAt: '2026-11-27T06:00:00Z',
+    restoreOwnerId: choice === 'unassigned' ? null : choice,
+  }]);
+  const restored = await page.evaluate(() => window.archiveReads);
+  expect(restored).toContain('disabled');
 }, { cardArchive: true }), 15_000);
 
 it.each(['before', 'after', 'changed'])('reads a card after an uncertain archive outcome: %s', mode => withWorkbench(async page => {

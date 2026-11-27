@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
-import { cardSelectionContexts } from './workspace-navigation.mjs';
+import { canAssignCardAgent, cardSelectionContexts } from './workspace-navigation.mjs';
 
 const ARCHIVE_BLOCKER_LABELS = new Map([
   ['unfinished-handoff', '未结束的交办'],
@@ -68,7 +68,7 @@ export function CardArchiveControl({ card, locked, onArchive }) {
   </>;
 }
 
-export function ArchivedCardsPanel({ adapter, revision, busy, historyBusy, handoffs, unreadableHandoffs, describeExecution, onRestore, onViewTask }) {
+export function ArchivedCardsPanel({ adapter, agents, revision, busy, historyBusy, handoffs, unreadableHandoffs, describeExecution, onRestore, onViewTask }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -105,18 +105,29 @@ export function ArchivedCardsPanel({ adapter, revision, busy, historyBusy, hando
         const prior = restoreFeedback.get(card.id);
         const feedback = prior?.updatedAt === card.updatedAt ? prior : null;
         const needsCheck = feedback?.needsCheck === true;
+        const rejectedOwner = feedback?.rejectedRevision === revision ? feedback.rejectedOwner : null;
+        const eligible = agents.filter(agent => agent.id !== rejectedOwner && canAssignCardAgent(agent, card.projectName));
+        const ownerChoice = feedback?.ownerChoice ?? '';
+        const chooseOwner = feedback?.needsOwner || Boolean(ownerChoice || (card.responsibleAgentId
+          && !eligible.some(agent => agent.id === card.responsibleAgentId)));
+        const validChoice = ownerChoice === 'unassigned' || eligible.some(agent => agent.id === ownerChoice);
         const action = needsCheck ? '核对卡片状态' : '恢复卡片';
+        const updateFeedback = (changes) => setRestoreFeedback(previous => new Map(previous)
+          .set(card.id, { ...feedback, ...changes, updatedAt: card.updatedAt }));
         return <section key={card.id} className="overview-archived-card">
           <div className="button-row">
             <div><b>{card.title}</b><small>{contexts.get(card.id) || [card.projectName, card.groupName].filter(Boolean).join(' · ') || '未归属项目'}</small></div>
             <button className="button" type="button" disabled={historyBusy} aria-expanded={expanded === card.id}
               onClick={() => setExpanded(expanded === card.id ? null : card.id)}>查看历史任务</button>
-            <button className="button" type="button" disabled={busy}
+            <button className="button" type="button" disabled={busy || (!needsCheck && chooseOwner && !validChoice)}
               aria-label={`${action}：${[card.title, contexts.get(card.id)].filter(Boolean).join(' · ')}`}
               onClick={async () => {
-                const report = (message, needsCheck) => setRestoreFeedback(previous => new Map(previous)
-                  .set(card.id, { message, needsCheck, updatedAt: card.updatedAt }));
-                if (await onRestore(card, report, needsCheck)) {
+                const restoreOwnerId = ownerChoice === 'unassigned' ? null : ownerChoice || undefined;
+                const report = (message, check, needsOwner) => updateFeedback({
+                  message, needsCheck: check, needsOwner: needsOwner || chooseOwner,
+                  ...(needsOwner ? { ownerChoice: '', rejectedOwner: restoreOwnerId ?? card.responsibleAgentId, rejectedRevision: revision } : {}),
+                });
+                if (await onRestore(card, report, needsCheck, restoreOwnerId)) {
                   setRestoreFeedback(previous => {
                     if (!previous.has(card.id)) return previous;
                     const next = new Map(previous);
@@ -127,6 +138,14 @@ export function ArchivedCardsPanel({ adapter, revision, busy, historyBusy, hando
                 }
               }}>{action}</button>
           </div>
+          {chooseOwner && <label>恢复后负责人
+            <select value={validChoice ? ownerChoice : ''} disabled={busy || needsCheck}
+              onChange={event => updateFeedback({ ownerChoice: event.target.value, message: null })}>
+              <option value="" disabled>原负责人不可用，请选择</option>
+              <option value="unassigned">暂不指定</option>
+              {eligible.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+            </select>
+          </label>}
           {feedback?.message && <p className="card-delete-failure" role="alert">{feedback.message}</p>}
           {expanded === card.id && <CardRunHistory cardId={card.id} handoffs={handoffs} unreadableHandoffs={unreadableHandoffs}
             describeExecution={describeExecution} busy={historyBusy} onOpen={(task, trigger) => onViewTask(task, trigger, card)} />}

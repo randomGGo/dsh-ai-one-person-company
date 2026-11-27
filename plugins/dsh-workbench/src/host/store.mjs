@@ -2373,17 +2373,21 @@ export class WorkbenchStore {
     return rows.map((row) => toCard(row, metrics.get(row.id) ?? []));
   }
 
-  setCardArchived({ cardId, archived, expectedUpdatedAt }) {
+  setCardArchived({ cardId, archived, expectedUpdatedAt, restoreOwnerId }) {
     const id = requiredText(cardId, 'card-id', 80);
-    if (typeof archived !== 'boolean' || typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt.trim()) {
+    if (typeof archived !== 'boolean' || typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt.trim()
+        || (archived && restoreOwnerId !== undefined)) {
       throw new Error('invalid-card-archive');
     }
+    if (restoreOwnerId != null) restoreOwnerId = requiredText(restoreOwnerId, 'agent-id', 80);
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM workbench_cards WHERE id=? AND deleted_at IS NULL').get(id);
       if (!existing) throw new Error('card-not-found');
       const isArchived = existing.archived_at !== null;
-      if (isArchived === archived) return this.getCard(id);
-      if (existing.updated_at !== expectedUpdatedAt) {
+      if (isArchived === archived && (restoreOwnerId === undefined || restoreOwnerId === existing.responsible_agent_id)) {
+        return this.getCard(id);
+      }
+      if (isArchived === archived || existing.updated_at !== expectedUpdatedAt) {
         const error = new Error('card-archive-conflict');
         error.code = 'card-archive-conflict';
         throw error;
@@ -2397,9 +2401,17 @@ export class WorkbenchStore {
           throw error;
         }
       }
+      const ownerId = restoreOwnerId === undefined ? existing.responsible_agent_id : restoreOwnerId;
+      if (!archived && ownerId) {
+        try { this.requireEligibleAgent(ownerId, existing.project_name); }
+        catch (error) {
+          if (!['agent-unavailable', 'agent-project-mismatch'].includes(error.message)) throw error;
+          throw new Error(restoreOwnerId === undefined ? 'card-restore-owner-required' : 'card-restore-owner-unavailable');
+        }
+      }
       const at = new Date(Math.max(Date.now(), Date.parse(existing.updated_at) + 1)).toISOString();
-      const changed = this.db.prepare('UPDATE workbench_cards SET archived_at=?,updated_at=? WHERE id=? AND updated_at=? AND deleted_at IS NULL')
-        .run(archived ? at : null, at, id, expectedUpdatedAt);
+      const changed = this.db.prepare('UPDATE workbench_cards SET archived_at=?,responsible_agent_id=?,updated_at=? WHERE id=? AND updated_at=? AND deleted_at IS NULL')
+        .run(archived ? at : null, ownerId, at, id, expectedUpdatedAt);
       if (Number(changed.changes) !== 1) {
         const error = new Error('card-archive-conflict');
         error.code = 'card-archive-conflict';

@@ -2089,7 +2089,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     },
     setCardArchived(...args) {
       if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('card-archive-owner-required');
-      if (args.length !== 1 || !hasExactKeys(args[0], ['cardId', 'archived', 'expectedUpdatedAt'])) throw new Error('invalid-card-archive');
+      if (args.length !== 1 || !(hasExactKeys(args[0], ['cardId', 'archived', 'expectedUpdatedAt'])
+        || hasExactKeys(args[0], ['cardId', 'archived', 'expectedUpdatedAt', 'restoreOwnerId']))) throw new Error('invalid-card-archive');
       const input = { ...args[0], cardId: requireString(args[0].cardId, 'invalid-card-id') };
       try { return store.setCardArchived(input); }
       catch (error) {
