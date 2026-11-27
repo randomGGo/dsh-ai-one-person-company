@@ -2780,15 +2780,18 @@ export class WorkbenchStore {
 
   listUnassignedTargets({ includeHandoffIds = false } = {}) {
     const projection = includeHandoffIds ? `, link.handoff_id, (
-      SELECT attribution.handoff_id FROM workbench_unassigned_target_attribution_handoffs attribution
-      WHERE attribution.target_id=target.id ORDER BY attribution.target_revision DESC LIMIT 1
-    ) AS attribution_handoff_id` : '';
+      SELECT json_group_array(attribution.handoff_id ORDER BY attribution.target_revision DESC)
+      FROM workbench_unassigned_target_attribution_handoffs attribution WHERE attribution.target_id=target.id
+    ) AS attribution_handoff_ids` : '';
     const join = includeHandoffIds ? 'LEFT JOIN workbench_unassigned_target_handoffs link ON link.target_id=target.id' : '';
     return this.db.prepare(`SELECT target.*${projection} FROM workbench_unassigned_targets target
       ${join} ORDER BY target.created_at DESC`).all()
-      .map((row) => includeHandoffIds
-        ? { ...this.toUnassignedTarget(row), handoffId: row.handoff_id, attributionHandoffId: row.attribution_handoff_id }
-        : this.toUnassignedTarget(row));
+      .map((row) => {
+        const target = this.toUnassignedTarget(row);
+        if (!includeHandoffIds) return target;
+        const attributionHandoffIds = JSON.parse(row.attribution_handoff_ids);
+        return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds };
+      });
   }
 
   toUnassignedTarget(row) {

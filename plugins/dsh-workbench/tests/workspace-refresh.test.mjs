@@ -965,10 +965,10 @@ describe('conditional workspace refresh', () => {
       expect(workspace.unreadableHandoffs.map(({ handoffId }) => handoffId).sort())
         .toEqual([handoff.id, attribution.id, topicHandoff.id, patrol.analysisHandoffId].sort());
       expect(workspace.unassignedTargets).toContainEqual(expect.objectContaining({
-        id: target.id, handoffId: handoff.id, attributionHandoffId: attribution.id,
+        id: target.id, handoffId: handoff.id, attributionHandoffId: attribution.id, attributionHandoffIds: [attribution.id, earlierAttribution.id],
       }));
       expect(workspace.unassignedTargets).toContainEqual(expect.objectContaining({
-        id: unlinkedTarget.id, handoffId: null, attributionHandoffId: null,
+        id: unlinkedTarget.id, handoffId: null, attributionHandoffId: null, attributionHandoffIds: [],
       }));
       expect(workspace.ceoManualPatrol).toMatchObject({ id: patrol.id, analysisHandoffId: patrol.analysisHandoffId, analysisHandoffStatus: null });
       expect(workspace.ceoManualReviewHandoff).toBeNull();

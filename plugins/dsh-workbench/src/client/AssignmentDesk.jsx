@@ -56,9 +56,11 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
 }
 
 export function AssignmentTasks({ handoffs, targets, statusForTask, activeWorkflowByTask, needsDecision, group, onGroupChange, onOpenTask, onOpenTarget, onViewAll, busy, headingRef }) {
+  const attributionHandoffIds = new Set(targets.flatMap(target => [...(target.attributionHandoffIds ?? []), target.attributionHandoffId]));
   const rows = [...targets.filter(target => !target.handoffId).map(target => ({
     key: 'target:' + target.id, goal: target.goal, group: 'attention', status: target.cardId ? '待创建任务' : '待选业务卡片', target,
   })), ...handoffs.flatMap(handoff => {
+    if (attributionHandoffIds.has(handoff.id)) return [];
     const taskStatus = statusForTask(handoff);
     const activeStep = taskStatus === 'workflow_followup' ? activeWorkflowByTask?.get(handoff.id) : null;
     const status = workflowStatuses[activeStep?.status] || statuses[taskStatus];

@@ -2436,14 +2436,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       } catch { cardReadbackFailed = true; }
     }
     if (source !== currentSaveAdapter.current) return null;
-    setWorkspace((old) => refreshedWorkspace ? {
-      ...refreshedWorkspace,
-      cards: associatedCard ? [associatedCard, ...refreshedWorkspace.cards.filter((item) => item.id !== associatedCard.id)] : refreshedWorkspace.cards,
-      unassignedTargets: [target, ...(refreshedWorkspace.unassignedTargets ?? []).filter((item) => item.id !== target.id)],
-    } : {
-      ...old,
-      cards: associatedCard ? [associatedCard, ...old.cards.filter((item) => item.id !== associatedCard.id)] : old.cards,
-      unassignedTargets: [target, ...(old.unassignedTargets ?? []).filter((item) => item.id !== target.id)],
+    setWorkspace((old) => {
+      const current = refreshedWorkspace ?? old;
+      const previous = current.unassignedTargets.find((item) => item.id === target.id);
+      return {
+        ...current,
+        cards: associatedCard ? [associatedCard, ...current.cards.filter((item) => item.id !== associatedCard.id)] : current.cards,
+        unassignedTargets: [{ ...previous, ...target }, ...current.unassignedTargets.filter((item) => item.id !== target.id)],
+      };
     });
     const status = target.teamFormation
       ? `已保存目标。${target.teamFormation.projectName}团队建议：${target.teamFormation.agents.map((agent) => agent.name).join('、') || '暂无匹配的可用成员'}。${target.teamFormation.pendingQuestion ?? ''}${target.teamFormation.missingRoles?.length ? `待确认岗位：${target.teamFormation.missingRoles.join('、')}。` : ''}${teamReadbackFailed ? '项目读回失败，可刷新后查看。' : ''}`
@@ -2596,7 +2596,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }
       throw new Error(`暂未确认关联已保存。已保留选择，可以重试。 ${messageOf(reason)}`);
     }
-    setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) => item.id === saved.id ? { ...saved, handoffId: target.handoffId ?? saved.handoffId ?? null } : item) }));
+    setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) => item.id === saved.id ? { ...item, ...saved,
+      handoffId: target.handoffId ?? saved.handoffId ?? null } : item) }));
     let teamReadbackFailed = false;
     if (saved.teamFormation) {
       try { setWorkspace(workspaceWithDefaults(await adapter.getWorkspace())); }
@@ -4132,7 +4133,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     : workspace.cards.length ? '目标已保存。接下来确认这项任务放在哪张卡片下。' : '目标已保存。可以继续为这项任务新建业务卡片。';
   const todoTaskGoal = todoDetailActive && selectedHandoffId && !archivedTodoDetail
     ? selectedHandoffs.find(item => item.id === selectedHandoffId)?.goal : null;
-  const todoTaskHeading = todoTaskGoal ? taskGoalPreview(todoTaskGoal) : null;
+  const attributionTarget = todoTaskGoal && workspace.unassignedTargets.find(target => target.attributionHandoffId === selectedHandoffId
+    || target.attributionHandoffIds?.includes(selectedHandoffId));
+  const todoTaskHeading = todoTaskGoal ? taskGoalPreview(attributionTarget ? `CEO 判断归属 · ${attributionTarget.goal}` : todoTaskGoal) : null;
   const lastLinkedTask = linkedTaskTrail.at(-1);
   const returnLink = lastLinkedTask?.destinationId === selectedHandoffId ? lastLinkedTask : null;
   const deliveryPlanningAvailable = workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';

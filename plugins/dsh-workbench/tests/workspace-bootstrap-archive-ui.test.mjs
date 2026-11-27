@@ -136,6 +136,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         { handoffId: 'desk-ended-review', goal: '合成复核已结束', status: 'submitted', reviewProgress: { reviewerAgentId: 'desk-owner', reviewRound: 1, status: 'completed' } },
       ] : [];
       largeHistory.push(...followups.map(({ handoffId, goal }) => ({ ...task, id: handoffId, goal, execution: { status: 'pending' } })));
+      const attributionHandoffIds = ['desk-new-attribution', 'desk-earlier-attribution'];
+      if (window.assignmentDesk && !window.noDeskCards) {
+        largeHistory.push(...attributionHandoffIds.map(id => ({ ...task, id, goal: '合成内部归属指令', execution: { status: 'pending' } })));
+      }
       const overviewHandoffs = [...(window.noDeskCards ? [] : [summary]), ...largeHistory.map(({ id, cardId, goal, execution }) => ({ ...summary, id, cardId, goal, execution }))];
       const common = { cards: [card], agents: [], archiveWorkspaceCapability: true, todoOverviewCapability: compact, sharedWorkspace: compact };
       const scopedHistory = (cardId, ids) => ({
@@ -152,7 +156,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       if (window.assignmentDesk) Object.assign(common, {
         cards: window.noDeskCards ? [] : [card, { ...card, id: 'other-desk-card', projectName: '另一合成项目' }],
         agents: [deskOwner],
-        unassignedTargets: window.noDeskCards ? [] : [{ id: 'desk-old-target', goal: '较早的合成目标', status: 'pending_attribution' }],
+        unassignedTargets: window.noDeskCards ? [] : [{ id: 'desk-old-target', goal: '较早的合成目标', status: 'pending_attribution',
+          attributionHandoffId: attributionHandoffIds[0], attributionHandoffIds }],
         unassignedTargetHandoffCapability: true,
         goalWorkflowCapability: true,
         goalWorkflowToolsCapability: true,
@@ -465,6 +470,14 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await draftGoal.and(desk.locator(':focus')).waitFor();
       expect(await draftGoal.inputValue()).toBe('尚未交办的样例草稿');
       const deskTasks = desk.getByRole('region', { name: '我的任务', exact: true });
+      const originalTarget = deskTasks.getByRole('button', { name: /较早的合成目标/u });
+      expect(await originalTarget.count()).toBe(1);
+      expect(await deskTasks.getByText('合成内部归属指令', { exact: true }).count()).toBe(0);
+      await originalTarget.press('Enter');
+      const targetArrangement = desk.getByRole('region', { name: '安排当前任务', exact: true });
+      await targetArrangement.getByRole('button', { name: '打开 CEO 归属任务', exact: true }).press('Enter');
+      await desk.getByRole('heading', { name: 'CEO 判断归属 · 较早的合成目标', exact: true }).waitFor();
+      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await deskTasks.getByRole('button', { name: /合成待启动分步.*子任务待启动/u }).waitFor();
       await deskTasks.getByRole('button', { name: /合成复核已结束.*待负责人核对/u }).waitFor();
       expect(await deskTasks.getByRole('button', { name: /合成正在复核.*复核人正在复核/u }).count()).toBe(0);
