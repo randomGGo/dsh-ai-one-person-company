@@ -18,6 +18,12 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       const planWrites = window.planWrites = [];
       let storedPlan = null;
       async function savePlan(input) {
+        if (input.action === 'dispatch') {
+          storedPlan = { ...storedPlan, steps: storedPlan.steps.map(step => step.id === input.stepId
+            ? { ...step, status: 'dispatched', attempt: 1, assigneeId: input.agentId, childHandoffId: 'assigned-child' }
+            : step) };
+          return storedPlan;
+        }
         planWrites.push(input);
         if (window.rejectInvalidPlanOnce) {
           window.rejectInvalidPlanOnce = false;
@@ -278,6 +284,10 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     const savedStep = page.locator('.workflow-steps > li').filter({ hasText: '手工计划' });
     await savedStep.getByText('out/readme.md', { exact: true }).waitFor();
     await savedStep.getByText('out/changes.md', { exact: true }).waitFor();
+    await savedStep.getByRole('combobox', { name: /手动派发执行人/u }).selectOption('executor');
+    await savedStep.getByRole('button', { name: '派发子任务', exact: true }).press('Enter');
+    await savedStep.getByText('已派发', { exact: true }).waitFor();
+    expect(await page.getByText('已找到保存的计划。可继续选择执行人。', { exact: true }).count()).toBe(0);
 
     await page.evaluate(() => window.openWorkflow('externally-planned'));
     await title.fill('自己的步骤草稿');

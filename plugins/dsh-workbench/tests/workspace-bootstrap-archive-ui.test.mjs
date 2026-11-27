@@ -720,6 +720,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await confirm.and(firstGoal.locator(':focus')).waitFor();
       expect(await firstGoal.evaluate(() => window.targetAssociation)).toBeUndefined();
       await confirm.press('Enter');
+      await guided.getByRole('status').filter({ hasText: '已选好业务卡片。请先确认卡片负责人。' }).waitFor();
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
       const ownerEditor = firstGoal.getByRole('region', { name: '卡片编辑' });
       await ownerEditor.getByLabel('负责 Agent').selectOption('desk-owner');
@@ -727,7 +728,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await guided.getByRole('button', { name: '创建交办', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
       await guided.getByRole('button', { name: '打开任务并安排分工', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
       await firstGoal.getByRole('heading', { name: goal, exact: true }).waitFor();
-      await firstGoal.getByRole('button', { name: '查看分工计划', exact: true }).waitFor();
+      await firstGoal.getByRole('textbox', { name: '任务标题', exact: true }).and(firstGoal.locator(':focus')).waitFor();
+      const acceptance = firstGoal.getByRole('textbox', { name: '验收标准', exact: true });
+      await expect.poll(() => acceptance.evaluate(field => {
+        const bounds = field.getBoundingClientRect();
+        const panel = field.closest('.detail-panel');
+        return bounds.bottom <= Math.min(innerHeight, panel.getBoundingClientRect().bottom);
+      })).toBe(true);
       await firstGoal.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await firstGoal.getByRole('heading', { name: '我的任务', exact: true }).waitFor();
       const newGoalDraft = firstGoal.getByRole('textbox', { name: '交办目标', exact: true });

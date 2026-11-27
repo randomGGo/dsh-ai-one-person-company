@@ -770,7 +770,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const association = { targetId: 'synthetic-ceo-target', cardId: 'fixture-card-1', expectedCardId: null };
     expect(await historical.evaluate(() => window.targetCardSaves)).toEqual([association, association]);
     await historical.evaluate(() => window.completeTargetCardSave());
-    await targetRow.getByRole('status').filter({ hasText: '已选好业务卡片' }).waitFor();
+    await targetRow.getByRole('status').filter({ hasText: '已选好业务卡片。可以创建交办。' }).waitFor();
     await targetRow.getByText(/^抖音账号内容增长.*负责人/u).waitFor();
     await expect.poll(() => createHandoff.evaluate(button => button === document.activeElement && !button.disabled)).toBe(true);
     const handoffProgress = targetRow.getByRole('status').filter({ hasText: '正在创建交办' });

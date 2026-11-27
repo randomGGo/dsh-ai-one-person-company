@@ -196,7 +196,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   useEffect(() => {
     if (document.activeElement !== workflowRegion.current) return;
     if (readError && !busy) retryReadControl.current?.focus();
-    else if (firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
+    else if (firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current, workflowRegion.current);
   }, [busy, loading, readError, onFocusPlanInput]);
   useEffect(() => {
     const pending = planActionFocus.current;
@@ -643,12 +643,13 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const parentLink = workflowParentLink(handoff, workflow);
   return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流"
     onFocus={(event) => {
-      if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current);
+      if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current, event.currentTarget);
     }}>
     <h4>分工与验收</h4>
     {stepFocusMessage && <p role="status">{stepFocusMessage}</p>}
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
-    {planStatus?.phase === 'complete' && <p role="status">{planStatus.message}</p>}
+    {planStatus?.phase === 'complete' && workflow?.status === 'active' && workflow.steps.every(step => step.status === 'planned')
+      && <p role="status">{planStatus.message}</p>}
     {workflow && planDraft && <details className="workflow-suggestion">
       <summary>查看保留的计划草稿</summary>
       <p>当前任务已有不同的计划。原草稿仍可在本次打开工作台期间查看。</p>
