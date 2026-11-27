@@ -481,6 +481,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const archivedHandoffRef = useRef(null);
   const archivedHandoffOriginRef = useRef(null);
   const todoResultsRef = useRef(null);
+  const focusDeskTaskResults = useRef(false);
   const [todoSearchState, setTodoSearchState] = useState({ filter: 'followUp', query: '' });
   const [selectedArchiveSources, setSelectedArchiveSources] = useState(null);
   const [archiveBindingRead, setArchiveBindingRead] = useState(null);
@@ -773,6 +774,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const target = panel?.querySelector('[data-inline-agent-edit]') ?? panel?.querySelector('[data-inline-agent-section]');
     revealTaskControl(target, panel, 'nearest');
   }, [editingAgentId]);
+
+  useEffect(() => {
+    if (activeTab !== 'todo') { focusDeskTaskResults.current = false; return; }
+    if (!focusDeskTaskResults.current || !todoResultsRef.current) return;
+    focusDeskTaskResults.current = false;
+    revealTaskControl(todoResultsRef.current, null, 'nearest');
+  }, [activeTab, needsFullWorkspace, canUseTodoOverview]);
 
   useEffect(() => {
     if (!ceoSavedTargetId) return;
@@ -2496,6 +2504,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     focusCeoGoalReceipt.current = document.activeElement === control.current;
     setCeoGoal('');
     ceoRequestId.current = null;
+    if (activeTab === 'desk') setDeskFilter('attention');
     setCeoSavedTargetId(target.id);
     setCeoGoalSaveFeedback(null);
   };
@@ -2614,7 +2623,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setSelectedHandoffId(null);
       setEditingCard(false);
       setActiveTab('todo');
-      setHandoffFocusRequest({ handoffId: handoff.id, openDouyinEvidence, openMemory });
+      setHandoffFocusRequest({ handoffId: handoff.id, openDouyinEvidence, openMemory, openTaskSection });
       setError('');
       return true;
     }
@@ -2684,6 +2693,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           navigation = { ...options, openTaskSection: 'workflow', workflowStepId: activeWorkflowByTask.get(handoff.id)?.stepId };
         } else if (fromDesk && options.openDeskDecision) {
           navigation = { ...options, openTaskSection: 'workflow' };
+        } else if (fromDesk && status === 'completed') {
+          if (completedWorkflowIds.has(handoff.id)) {
+            navigation = { ...options, openTaskSection: 'workflow' };
+          } else if (completedResultForHandoff(handoff)) {
+            navigation = { ...options, openTaskSection: 'deliverables' };
+          }
         }
       }
       const opened = viewHandoff(handoff, navigation, cards);
@@ -3939,6 +3954,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const openDeskTarget = (target) => {
     if (changeTab('todo')) setCeoSavedTargetId(target.id);
   };
+  const viewAllDeskTasks = () => {
+    if (!changeTab('todo')) return;
+    const filter = deskFilter === 'done' ? 'completed' : 'all';
+    focusDeskTaskResults.current = true;
+    setTodoSearchState({ filter, query: '' });
+  };
   const openTeamProposal = (workflow, goal) => {
     if (!changeTab('agentSettings')) return;
     setTeamProposalRequest({ templateId: workflow.id, projectName: workflow.projectName, goal });
@@ -4337,7 +4358,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} onViewReceipt={() => changeTab('todo')} />}
         <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsDecision={deskDecisions}
           group={deskFilter} onGroupChange={setDeskFilter} headingRef={deskTasksHeading} busy={busy}
-          onOpenTarget={openDeskTarget} onViewAll={() => changeTab('todo')} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
+          onOpenTarget={openDeskTarget} onViewAll={viewAllDeskTasks} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={workspace.workspaceRevision} visible={pageVisible}
@@ -5174,7 +5195,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, { task: archivedHandoff })} onTaskRead={setArchivedHandoff} />}
       {archivedHandoff.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function'
         && <DouyinHandoffEvidence key={`archived-douyin-${archivedHandoff.id}`} adapter={adapter} handoffId={archivedHandoff.id} />}
-      {completedResultForHandoff(archivedHandoff)?.summary && <p><b>执行结果：</b>{completedResultForHandoff(archivedHandoff).summary}</p>}
+      {archivedWorkflow?.completedDelivery && <p tabIndex={-1} id={`task-diagnostic-workflow-${archivedHandoff.id}`}>
+        <b>成果验收</b> · 已验收 {archivedWorkflow.completedDelivery.acceptedSteps} / {archivedWorkflow.completedDelivery.totalSteps} 项
+        · 最近验收于 {formatDate(archivedWorkflow.completedDelivery.acceptedAt)}
+      </p>}
+      {completedResultForHandoff(archivedHandoff)?.summary && <p tabIndex={-1} id={`task-diagnostic-deliverables-${archivedHandoff.id}`}><b>执行结果：</b>{completedResultForHandoff(archivedHandoff).summary}</p>}
       <TaskFailureSummary handoff={archivedHandoff} supportEnvironment={supportEnvironment} archived />
     </section>}
     </div>

@@ -65,7 +65,8 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
     const rel = `02-任务档案/${idName(handoff.id)}.md`;
     const card = cards.find((item) => item.id === handoff.cardId);
     const status = TASK_STATUS[handoff.execution?.status] ?? '【待确认】状态不可识别';
-    files.set(rel, `# 工作台任务 ${escapeCell(handoff.id)}\n\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 当前状态：${status}\n- 状态来源：工作台任务库（只读投影）\n\n## 任务目标摘要\n\n${summary(handoff.goal) || '【待确认】工作台未提供任务目标。'}\n`);
+    const taskSummary = summary(handoff.goal);
+    files.set(rel, `# 任务 ${summary(handoff.goal, 48) || escapeCell(handoff.id)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 执行状态：${status}\n- 状态来源：工作台任务库（只读投影）\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
   }
   const progressByProject = new Map(progress.map((item) => [item.projectName, item]));
   for (const projectName of projects) {

@@ -83,7 +83,7 @@ export function AssignmentTasks({ handoffs, targets, statusForTask, activeWorkfl
         </button>
       </li>)}
     </ul> : <p className="empty">当前没有{group === 'attention' ? '需要你处理的' : group === 'running' ? '进行中的' : '已完成的'}任务。</p>}
-    {visible.length > 8 && <p className="note">这里显示前 8 项。<button className="text-link" type="button" onClick={onViewAll}>去待办查看全部</button></p>}
+    {visible.length > 8 && <p className="note">这里显示前 8 项。<button className="text-link" type="button" disabled={busy} onClick={onViewAll}>去待办查看全部</button></p>}
   </section>;
 }
 
@@ -179,7 +179,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
             <label>档案文件
               <select value={file?.path ?? ''} onChange={(event) => { if (event.target.value) void previewFile(event.target.value); }}>
                 <option value="">选择文件查看</option>
-                {snapshot.files.map(item => <option value={item.path} key={item.path}>{item.path}</option>)}
+                {snapshot.files.map(item => <option value={item.path} key={item.path}>{item.title || item.path}</option>)}
               </select>
             </label>
             {file && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>}

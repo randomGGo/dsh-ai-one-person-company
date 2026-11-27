@@ -42,7 +42,9 @@ describe('generic collaboration archive', () => {
     expect(state.status).toBe('ready');
     const taskFile = state.files.find((item) => item.path.startsWith('02-任务档案/'));
     expect(taskFile).toBeTruthy();
+    expect(taskFile.title).toBe('任务 合成目标 [本机路径已省略]');
     const task = await service.previewFile({ path: taskFile.path });
+    expect(task.content).toContain('任务编号：task-1');
     expect(task.content).toContain('合成目标');
     expect(task.content).toContain('[本机路径已省略]');
     expect(task.content).not.toContain('synthetic\\private');

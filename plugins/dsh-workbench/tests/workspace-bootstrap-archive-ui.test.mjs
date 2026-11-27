@@ -125,8 +125,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           ...task, id: 'extra-' + index, goal: '合成分页任务 ' + String(index + 1).padStart(3, '0'),
         })),
         { ...task, id: '902deb22-e31d-48ce-9036-fc492c869ff2', goal: '合成分页任务 120 · 已完成旧版本', execution: { status: 'completed' } },
-      ] : [];
-      const overviewHandoffs = [summary, ...largeHistory.map(({ id, goal, execution }) => ({ ...summary, id, goal, execution }))];
+      ] : window.assignmentDesk ? Array.from({ length: 10 }, (_, index) => ({
+        ...task, id: 'desk-completed-' + index, goal: '合成已完成任务 ' + (index + 1),
+        ...(index === 1 ? { cardId: 'archived-card', execution: { status: 'pending' } }
+          : { execution: { status: 'completed', result: { summary: '合成成果 ' + (index + 1) } } }),
+      })) : [];
+      const overviewHandoffs = [summary, ...largeHistory.map(({ id, cardId, goal, execution }) => ({ ...summary, id, cardId, goal, execution }))];
       const common = { cards: [card], agents: [], archiveWorkspaceCapability: true, todoOverviewCapability: compact, sharedWorkspace: compact };
       const scopedHistory = (cardId, ids) => ({
         ...common, detailCardId: cardId, detailHandoffIds: ids, overviewHandoffs,
@@ -138,7 +142,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         { id: 'older', handoffId: task.id, resultSummary: '已失效的合成回执', status: 'accepted', risk: 'important', resultBinding: 'stale' },
       ];
       if (window.reportReviews) common.reviewRequests = reportReviews;
-      if (window.assignmentDesk) common.unassignedTargetHandoffCapability = true;
+      if (window.assignmentDesk) Object.assign(common, {
+        unassignedTargetHandoffCapability: true,
+        completedWorkflowHandoffIds: ['desk-completed-1'],
+        completedWorkflowDeliverySummaries: [{ handoffId: 'desk-completed-1', acceptedSteps: 2, totalSteps: 2, attempt: null, acceptedAt: '2026-11-27T00:00:00Z' }],
+      });
       const projectCard = { id: 'project-from-archive', title: '运营项目', projectName: '运营项目', metrics: [] };
       const projectFolder = '04-项目档案/项目-02-运营项目';
       const projectStatus = { name: '02-项目当前状态.md', type: 'markdown', readAllowed: true,
@@ -150,7 +158,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         ...(window.assignmentDesk ? {
           getGenericArchiveState: async () => {
             window.genericReads = (window.genericReads ?? 0) + 1;
-            return { status: 'ready', files: [{ path: 'README.md' }], preference: '' };
+            return { status: 'ready', files: [{ path: 'README.md', title: '通用协作档案' },
+              { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' }], preference: '' };
           },
           previewGenericArchiveFile: async ({ path }) => ({ path, content: '合成通用档案' }),
           createPersonalArchive: async input => {
@@ -383,8 +392,32 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.evaluate(() => window.mount());
       await desk.getByRole('button', { name: '交办台', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByText('已准备通用协作档案', { exact: true }).waitFor();
+      const deskNav = desk.getByRole('navigation', { name: '工作台主导航' });
+      const todoTab = deskNav.getByRole('button', { name: /^待办/u });
+      const deskTab = deskNav.getByRole('button', { name: '交办台', exact: true });
+      await todoTab.press('Enter');
+      const taskSearch = desk.getByRole('searchbox', { name: '搜索任务' });
+      await taskSearch.fill('上一次搜索留下的条件');
+      await deskTab.press('Enter');
+      await desk.getByRole('button', { name: '已完成 10', exact: true }).press('Enter');
+      await desk.getByRole('button', { name: '去待办查看全部' }).press('Enter');
+      const todoResults = desk.getByRole('region', { name: '任务筛选结果' });
+      await todoResults.and(desk.locator(':focus')).waitFor();
+      await todoResults.getByText('合成已完成任务 10', { exact: true }).waitFor();
+      expect(await taskSearch.inputValue()).toBe('');
+      expect(await desk.getByRole('combobox', { name: '其他状态' }).inputValue()).toBe('completed');
+      await deskTab.press('Enter');
+      await desk.getByRole('button', { name: /合成已完成任务 1\s+已完成$/u }).press('Enter');
+      await desk.locator('details.task-deliverables[open] > summary').and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('region', { name: '任务成果摘要' }).getByText('结果摘要 · 合成成果 1', { exact: true }).waitFor();
+      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await desk.getByRole('button', { name: /合成已完成任务 2\s+已完成$/u }).press('Enter');
+      await desk.getByText(/成果验收.*已验收 2 \/ 2 项/u).and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await desk.getByText('查看通用协作档案', { exact: true }).click();
-      await desk.getByRole('combobox', { name: '档案文件' }).selectOption('README.md');
+      const archiveFiles = desk.getByRole('combobox', { name: '档案文件' });
+      await archiveFiles.getByRole('option', { name: '项目 合成项目', exact: true }).waitFor({ state: 'attached' });
+      await archiveFiles.selectOption({ label: '通用协作档案' });
       await desk.getByLabel('档案文件正文').getByText('合成通用档案').waitFor();
       await desk.getByRole('button', { name: '稍后再说' }).click();
       const input = desk.getByRole('textbox', { name: '交办目标', exact: true });
