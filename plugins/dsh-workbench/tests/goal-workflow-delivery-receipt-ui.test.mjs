@@ -26,7 +26,10 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
         if (!window.storePlanBeforeError) throw new Error('合成保存失败');
         storedPlan = { handoffId: input.handoffId, status: 'active', steps: input.steps.map((step, index) => ({
           ...step, id: 'saved-step-' + index, status: 'planned', attempt: 0,
-          acceptanceItems: goalWorkflowAcceptanceLines(step.acceptance).map((criterion, item) => ({ id: 'check-' + item, criterion })),
+          acceptanceItems: goalWorkflowAcceptanceLines(step.acceptance).map((criterion, item) => {
+            const scenario = step.acceptanceScenarios?.[item];
+            return { id: 'check-' + item, criterion, ...(scenario && { scenario }) };
+          }),
         })) };
         throw new Error('合成保存回执失联');
       }
@@ -131,7 +134,10 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(3000);
-    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.setContent('<!doctype html><main class="workbench command-workbench"><aside id="root" class="detail-panel wb-ui-surface"></aside></main>');
+    for (const stylesheet of ['workbench.css', 'interface.css']) {
+      await page.addStyleTag({ content: readFileSync(new URL('../src/client/' + stylesheet, import.meta.url), 'utf8') });
+    }
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.evaluate(() => window.openWorkflow('stale'));
     await page.waitForFunction(() => typeof window.finishOldRead === 'function');
@@ -156,11 +162,16 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.evaluate(() => window.openWorkflow('template-unavailable'));
     await page.getByText('模板建议暂不可用，可以手动填写计划。').waitFor();
     expect(await title.getAttribute('aria-invalid')).toBe('false');
-    await page.setViewportSize({ width: 720, height: 540 });
+    await page.setViewportSize({ width: 540, height: 540 });
     const savePlan = page.getByRole('button', { name: '保存工作流计划' });
     const acceptance = page.getByLabel('验收标准', { exact: true });
     const files = page.getByLabel('必交文件（可选）', { exact: true });
     const addStep = page.getByRole('button', { name: '添加步骤' });
+    const planOptions = page.locator('details.workflow-plan-options > summary');
+    await planOptions.and(page.getByText('文件、执行与验收细则', { exact: true })).waitFor();
+    expect(await files.isVisible()).toBe(false);
+    expect(await page.getByRole('combobox', { name: '执行类型' }).isVisible()).toBe(false);
+    expect(await page.getByRole('checkbox', { name: '填写逐项验收场景' }).isVisible()).toBe(false);
     await savePlan.press('Enter');
     await expect.poll(() => title.evaluate(el => el === document.activeElement)).toBe(true);
     await page.getByText('请填写任务标题。', { exact: true }).waitFor();
@@ -171,11 +182,22 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.getByText('子任务目标超出 1 字，请缩短标题或验收标准。', { exact: true }).waitFor();
     await acceptance.fill('验'.repeat(489));
     expect(await acceptance.getAttribute('aria-invalid')).toBe('false');
+    await planOptions.press('Enter');
+    const [optionsWidth, optionsScrollWidth] = await planOptions.locator('..').evaluate(region => [region.clientWidth, region.scrollWidth]);
+    expect(optionsScrollWidth).toBeLessThanOrEqual(optionsWidth + 1);
+    const executionKind = page.getByRole('combobox', { name: '执行类型' });
+    await executionKind.selectOption('file_write');
+    await executionKind.selectOption('local_text');
+    expect(await executionKind.isVisible()).toBe(true);
     await files.fill(Array.from({ length: 21 }, (_, index) => `out/${index}.md`).join('\n'));
+    await planOptions.press('Enter');
+    expect(await files.isVisible()).toBe(false);
     await savePlan.press('Enter');
     await expect.poll(() => files.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await files.isVisible()).toBe(true);
     expect(await page.evaluate(() => window.planWrites.length)).toBe(0);
     await files.fill('out/readme.md\nout/changes.md');
+    await planOptions.getByText('2 个必交文件', { exact: true }).waitFor();
     await addStep.press('Enter');
     await expect.poll(() => title.nth(1).evaluate(el => el === document.activeElement)).toBe(true);
     await title.nth(1).fill('第二步草稿');
@@ -185,6 +207,9 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.evaluate(() => window.openWorkflow('template-unavailable'));
     await title.nth(1).waitFor();
     expect(await title.nth(1).inputValue()).toBe('第二步草稿');
+    expect(await files.first().isVisible()).toBe(false);
+    await planOptions.first().getByText('2 个必交文件', { exact: true }).waitFor();
+    await planOptions.first().press('Enter');
     expect(await files.first().inputValue()).toBe('out/readme.md\nout/changes.md');
     await page.getByRole('button', { name: '移除此步骤 · 步骤 2', exact: true }).press('Enter');
     await expect.poll(() => title.evaluate(el => el === document.activeElement)).toBe(true);
@@ -193,6 +218,19 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await page.getByText('已达到 12 步上限。', { exact: true }).waitFor();
     const removeStep = page.getByRole('button', { name: '移除此步骤' });
     while (await removeStep.count()) await removeStep.last().press('Enter');
+    await acceptance.fill('检查两份发布文件');
+    await page.getByRole('combobox', { name: '执行类型' }).selectOption('file_write');
+    const scenario = page.getByRole('checkbox', { name: '填写逐项验收场景' });
+    await scenario.check();
+    await planOptions.press('Enter');
+    expect(await scenario.isVisible()).toBe(false);
+    await savePlan.press('Enter');
+    await scenario.and(page.locator(':focus')).waitFor();
+    expect(await page.evaluate(() => window.planWrites.length)).toBe(0);
+    await page.getByText('检查两份发布文件 · 待补齐', { exact: true }).press('Enter');
+    await page.getByLabel('输入或前置条件').fill('两个发布文件');
+    await page.getByLabel('操作', { exact: true }).fill('核对版本和下载说明');
+    await page.getByLabel('预期可见结果').fill('两个文件均列出正确版本');
     await page.evaluate(() => { window.rejectInvalidPlanOnce = true; });
     await savePlan.press('Enter');
     await page.getByRole('alert').filter({ hasText: '必交文件路径不能重复。' }).waitFor();
@@ -221,7 +259,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await expect.poll(() => savePlan.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await savePlan.isEnabled()).toBe(true);
     expect(await title.inputValue()).toBe('手工计划');
-    expect(await acceptance.inputValue()).toHaveLength(489);
+    expect(await acceptance.inputValue()).toBe('检查两份发布文件');
     await page.evaluate(() => { window.storePlanBeforeError = true; });
     await savePlan.press('Enter');
     await page.getByRole('alert').filter({ hasText: '合成保存回执失联' }).waitFor();
@@ -233,9 +271,17 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     expect(writes).toHaveLength(3);
     expect(writes.map(input => input.action)).toEqual(['plan', 'plan', 'plan']);
     expect(writes[2].steps[0].requiredFiles).toEqual(['out/readme.md', 'out/changes.md']);
+    expect(writes[2].steps[0].executionKind).toBe('file_write');
+    expect(writes[2].steps[0].acceptanceScenarios).toEqual([{
+      criterion: '检查两份发布文件', input: '两个发布文件', action: '核对版本和下载说明', expected: '两个文件均列出正确版本',
+    }]);
+    const savedStep = page.locator('.workflow-steps > li').filter({ hasText: '手工计划' });
+    await savedStep.getByText('out/readme.md', { exact: true }).waitFor();
+    await savedStep.getByText('out/changes.md', { exact: true }).waitFor();
 
     await page.evaluate(() => window.openWorkflow('externally-planned'));
     await title.fill('自己的步骤草稿');
+    await planOptions.press('Enter');
     await files.fill('out/draft.md');
     await page.evaluate(() => window.openWorkflow('separate-plan'));
     await expect.poll(() => title.inputValue()).toBe('');

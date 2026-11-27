@@ -605,6 +605,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       setPlanValidationTask(handoff.id);
       requestAnimationFrame(() => {
         const invalidField = workflowRegion.current?.querySelector('fieldset [aria-invalid="true"]');
+        const options = invalidField?.closest('.workflow-plan-options');
+        if (options) options.open = true;
         if (onFocusPlanInput) onFocusPlanInput(invalidField);
         else {
           invalidField?.focus({ preventScroll: true });
@@ -660,7 +662,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       <p role="alert">{currentRead.timedOut ? '读取工作流超时。可重试当前任务。' : `工作流读取失败：${readError}`}</p>
       <button ref={retryReadControl} className="button" type="button" disabled={busy} onClick={retryWorkflow}>重新读取工作流</button>
     </div> : !workflow ? <>
-      <p>填写要做的步骤和做到什么算完成。保存计划后再选择执行人。</p>
+      <p>写下每一步要交付的内容和验收标准。保存计划后，再选择执行人并确认派发。</p>
       {planDraft && <p className="note">草稿会在本次打开工作台期间保留，可以切换任务后回来继续。</p>}
       {suggestionUnavailable && <p role="status">模板建议暂不可用，可以手动填写计划。</p>}
       {suggestion?.kind && <div className="workflow-suggestion"><p>已有{suggestion.kind === 'video' ? '视频制作' : '软件实现'}模板建议；载入后仍是未保存草稿。</p>{suggestion.agentIds?.length > 0 && <small>匹配的项目 Agent：{suggestion.agentIds.map((id) => agents.find((agent) => agent.id === id)?.name ?? id).join('、')}</small>}<button className="button" type="button" disabled={busy || planLocked || hasStepInput} onClick={() => setSteps(suggestion.steps.map(goalWorkflowStepDraft))}>载入模板建议</button>{hasStepInput && <small>当前已输入内容保留；清空后才可载入模板。</small>}</div>}
@@ -674,12 +676,19 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           }
           const fieldId = (field) => `${planId}-step-${index}-${field}`;
           const remaining = GOAL_WORKFLOW_CHILD_GOAL_LIMIT - goalWorkflowStepGoalLength(step);
+          const fileCount = goalWorkflowDraftRequiredFiles(step).length;
+          const optionalLabels = [
+            fileCount > 0 && `${fileCount} 个必交文件`,
+            step.executionKind && step.executionKind !== 'local_text' && executionKindLabel(step.executionKind),
+            step.scenariosEnabled && '逐项验收场景',
+          ].filter(Boolean);
+          const titleDescription = [step.title.length >= 160 && fieldId('title-help'), issues.title && fieldId('title-error')].filter(Boolean).join(' ');
           return <>
         <label>任务标题<input ref={index === 0 ? firstPlanInput : null} data-workflow-plan-title id={fieldId('title')} disabled={busy} maxLength={200} value={step.title}
-          aria-required="true" aria-invalid={Boolean(issues.title)} aria-describedby={issues.title ? `${fieldId('title-help')} ${fieldId('title-error')}` : fieldId('title-help')}
+          aria-required="true" aria-invalid={Boolean(issues.title)} aria-describedby={titleDescription || undefined}
           onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, title: event.target.value } : item))}
           placeholder="例如：核对发布说明并交付两份文件" /></label>
-        <small id={fieldId('title-help')}>{step.title.length}/200 字。</small>
+        {step.title.length >= 160 && <small id={fieldId('title-help')}>{step.title.length}/200 字。</small>}
         {issues.title && <p id={fieldId('title-error')} className="notice-error">{issues.title}</p>}
         <label><span id={fieldId('acceptance-label')}>验收标准</span><textarea id={fieldId('acceptance')} disabled={busy} maxLength={1000} rows={2} value={step.acceptance}
           aria-labelledby={fieldId('acceptance-label')}
@@ -688,33 +697,41 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             ? `${fieldId('acceptance-help')} ${fieldId('acceptance-error')}` : fieldId('acceptance-help')}
           onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? updateGoalWorkflowDraftAcceptance(item, event.target.value) : item))}
           placeholder={'例如：发布版本号与发布日期一致\n下载链接可打开'} /></label>
-        <small id={fieldId('acceptance-help')}>{goalWorkflowAcceptanceLines(step.acceptance).length}/20 项，每行一项。
-          {remaining >= 0 ? `标题与验收标准合计还可填写 ${remaining} 字。` : '子任务目标上限为 500 字。'}</small>
+        <small id={fieldId('acceptance-help')}>每行一项，最多 20 项。
+          {remaining >= 0 && remaining <= 100 && `标题与验收标准合计还可填写 ${remaining} 字。`}</small>
         {(issues.acceptance || issues.acceptanceCount || issues.childGoalLength) && <p id={fieldId('acceptance-error')} className="notice-error">
           {[issues.acceptance, issues.acceptanceCount, issues.childGoalLength].filter(Boolean).join(' ')}</p>}
-        {suggestion?.roleGuides?.length > 0 && <details><summary>选择岗位验收要点</summary>
-          {suggestion.roleGuides.map((guide) => {
-            const canAdd = goalWorkflowDraftWithRoleGuide(step, guide) !== step;
-            return <details key={guide.roleKey ?? guide.roleLabel}><summary>{guide.roleLabel} · 版本 {guide.version}</summary>
-              <p>接收 {guide.input}</p><p>交付 {guide.deliverable}</p><p>审核 {guide.review}</p>
-              <p>交用户决定 {guide.escalation}</p><small>参考 {guide.source}</small>
-              <button className="button" type="button" disabled={busy || !canAdd}
-                onClick={() => setSteps((old) => old.map((item, i) => i === index ? goalWorkflowDraftWithRoleGuide(item, guide) : item))}>添加到本步骤验收</button>
-            </details>;
-          })}
-        </details>}
-        <WorkflowScenarioDraft step={step} disabled={busy} errorId={issues.scenarios ? fieldId('scenarios-error') : undefined}
-          onChange={(changes) => setSteps((old) => old.map((item, i) => i === index ? { ...item, ...changes } : item))} />
-        {issues.scenarios && <p id={fieldId('scenarios-error')} className="notice-error">{issues.scenarios}</p>}
-        <label>执行类型<select disabled={busy} value={step.executionKind ?? 'local_text'} onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, executionKind: event.target.value } : item))}>{['local_text', 'archive_read', 'file_write', 'external_send', 'publish', 'terminal', 'spend', 'change_permissions', 'change_direction'].map((kind) => <option key={kind} value={kind}>{executionKindLabel(kind)}</option>)}</select></label>
-        <label><span id={fieldId('files-label')}>必交文件（可选）</span><textarea id={fieldId('files')} disabled={busy} maxLength={4819} rows={2} value={step.requiredFilesText}
-          aria-labelledby={fieldId('files-label')}
-          aria-invalid={Boolean(issues.requiredFiles)} aria-describedby={issues.requiredFiles
-            ? `${fieldId('files-help')} ${fieldId('files-error')}` : fieldId('files-help')}
-          onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, requiredFilesText: event.target.value } : item))}
-          placeholder={'每行一个相对路径，例如：\nrelease/README.md\nrelease/CHANGELOG.md'} /></label>
-        <small id={fieldId('files-help')}>{goalWorkflowDraftRequiredFiles(step).length}/20 个路径。每行填写一个相对路径，最多 240 字。</small>
-        {issues.requiredFiles && <p id={fieldId('files-error')} className="notice-error">{issues.requiredFiles}</p>}
+        <details className="workflow-plan-options">
+          <summary>文件、执行与验收细则{optionalLabels.length > 0 && <> · <small>{optionalLabels.join(' · ')}</small></>}</summary>
+          <div className="workflow-plan-option-fields">
+            <label>执行类型<select disabled={busy} value={step.executionKind ?? 'local_text'} onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, executionKind: event.target.value } : item))}>{['local_text', 'archive_read', 'file_write', 'external_send', 'publish', 'terminal', 'spend', 'change_permissions', 'change_direction'].map((kind) => <option key={kind} value={kind}>{executionKindLabel(kind)}</option>)}</select></label>
+            <label><span id={fieldId('files-label')}>必交文件（可选）</span><textarea id={fieldId('files')} disabled={busy} maxLength={4819} rows={2} value={step.requiredFilesText}
+              aria-labelledby={fieldId('files-label')}
+              aria-invalid={Boolean(issues.requiredFiles)} aria-describedby={issues.requiredFiles
+                ? `${fieldId('files-help')} ${fieldId('files-error')}` : fieldId('files-help')}
+              onChange={(event) => setSteps((old) => old.map((item, i) => i === index ? { ...item, requiredFilesText: event.target.value } : item))}
+              placeholder="例如 release/README.md" /></label>
+            <small id={fieldId('files-help')}>{fileCount}/20 个路径。每行填写一个相对路径，单个路径最多 240 字。</small>
+            {issues.requiredFiles && <p id={fieldId('files-error')} className="notice-error">{issues.requiredFiles}</p>}
+            <details className="workflow-plan-file-help"><summary>必交文件的派发要求</summary>
+              <p>保存计划会记录文件路径。手工派发有必交文件的步骤时，需另行授权文件工具。为执行者新建「工作区内修改」会话，为独立复核者新建同工作区的「仅可查看」会话。</p>
+            </details>
+            <WorkflowScenarioDraft step={step} disabled={busy} errorId={issues.scenarios ? fieldId('scenarios-error') : undefined}
+              onChange={(changes) => setSteps((old) => old.map((item, i) => i === index ? { ...item, ...changes } : item))} />
+            {issues.scenarios && <p id={fieldId('scenarios-error')} className="notice-error">{issues.scenarios}</p>}
+            {suggestion?.roleGuides?.length > 0 && <details><summary>选择岗位验收要点</summary>
+              {suggestion.roleGuides.map((guide) => {
+                const canAdd = goalWorkflowDraftWithRoleGuide(step, guide) !== step;
+                return <details key={guide.roleKey ?? guide.roleLabel}><summary>{guide.roleLabel} · 版本 {guide.version}</summary>
+                  <p>接收 {guide.input}</p><p>交付 {guide.deliverable}</p><p>审核 {guide.review}</p>
+                  <p>交用户决定 {guide.escalation}</p><small>参考 {guide.source}</small>
+                  <button className="button" type="button" disabled={busy || !canAdd}
+                    onClick={() => setSteps((old) => old.map((item, i) => i === index ? goalWorkflowDraftWithRoleGuide(item, guide) : item))}>添加到本步骤验收</button>
+                </details>;
+              })}
+            </details>}
+          </div>
+        </details>
           </>;
         })()}
         {steps.length > 1 && <button className="button" type="button" aria-label={`移除此步骤 · 步骤 ${index + 1}`} disabled={busy} onClick={() => {
@@ -739,9 +756,6 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         {discardPlan}
       </div>
       {steps.length >= GOAL_WORKFLOW_MAX_STEPS && <small>已达到 {GOAL_WORKFLOW_MAX_STEPS} 步上限。</small>}
-      <details className="workflow-plan-file-help"><summary>必交文件的派发要求</summary>
-        <p>保存计划会记录文件路径。手工派发有必交文件的步骤时，需另行授权文件工具。为执行者新建「工作区内修改」会话，为独立复核者新建同工作区的「仅可查看」会话。</p>
-      </details>
     </> : workflow.status === 'child' || workflow.parentHandoffId ? <div className="execution-isolation-note">
       <p>{workflow.taskRelation?.stepTitle ? `工作流子任务 · ${workflow.taskRelation.stepTitle}` : '工作流子任务 · 所属步骤待核对'}</p>
       <p>在主任务查看完整分工、交付进度和验收。</p>
@@ -833,6 +847,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const reviewerSelection = assignment?.reviewerAgentId ?? reviewerDraft?.agentId ?? '';
         const dispatchAgent = eligibleAgents.find(agent => agent.id === dispatchSelection);
         const reviewerAgent = eligibleReviewers.find(agent => agent.id === reviewerSelection);
+        const filesBeforeDispatch = ['planned', 'rework'].includes(step.status) ? step.requiredFiles ?? [] : [];
         return <li key={step.id} data-workflow-step={step.id}>
           <header className="workflow-step-heading">
             <h5 tabIndex={-1}><span>步骤 {index + 1} · </span><span>{step.title}</span></h5>
@@ -843,8 +858,11 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             </div>
           </header>
           <details className="workflow-step-criteria" open={step.status === 'planned' || undefined}>
-            <summary>验收标准</summary>
+            <summary>验收标准{filesBeforeDispatch.length > 0 && ` · ${filesBeforeDispatch.length} 个必交文件`}</summary>
             <p>{step.acceptance}</p>
+            {filesBeforeDispatch.length > 0 && <ul className="workflow-planned-files" aria-label="必交文件">
+              {filesBeforeDispatch.map(file => <li key={file}><code>{file}</code></li>)}
+            </ul>}
             {step.acceptanceItems?.filter((item) => item.roleGuide).map((item) => <WorkflowRoleGuideSnapshot key={item.id} guide={item.roleGuide} />)}
             {step.acceptanceItems?.some((item) => item.scenario) && <details><summary>派发前已保存的验收场景</summary>
               <ol>{step.acceptanceItems.filter((item) => item.scenario).map((item) => <li key={item.id}>
