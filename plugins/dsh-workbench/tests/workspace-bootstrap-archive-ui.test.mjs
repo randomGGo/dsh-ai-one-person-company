@@ -575,10 +575,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '总览', exact: true }).press('Enter');
       await desk.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
       await desk.locator('.workspace-business-card').getByRole('button', { name: '运营项目', exact: true }).press('Enter');
-      const sources = desk.getByLabel('档案来源', { exact: true });
-      await sources.locator('summary').press('Enter');
-      await sources.getByRole('button', { name: '查看原档案', exact: true }).press('Enter');
+      const projectStatusButton = desk.getByRole('button', { name: '查看项目当前状态', exact: true });
+      await projectStatusButton.press('Enter');
       await desk.getByLabel('Markdown 原文').getByText(/运营项目：待整理发布说明/).waitFor();
+      await desk.getByRole('heading', { name: '02-项目当前状态.md', exact: true }).and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('button', { name: '返回原卡片', exact: true }).press('Enter');
+      await projectStatusButton.and(desk.locator(':focus')).waitFor();
       await desk.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '交办台', exact: true }).press('Enter');
       await desk.getByRole('button', { name: '关系画布', exact: true }).first().click();
       await desk.getByRole('button', { name: '总览', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();

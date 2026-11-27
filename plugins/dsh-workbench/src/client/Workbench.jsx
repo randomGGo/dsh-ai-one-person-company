@@ -493,7 +493,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [archiveSourcesRefreshNonce, setArchiveSourcesRefreshNonce] = useState(0);
   const [archivePassageRevision, setArchivePassageRevision] = useState(0);
   const [archiveOpenRequest, setArchiveOpenRequest] = useState(null);
-  const [archiveTaskOrigin, setArchiveTaskOrigin] = useState(null);
+  const [archiveSourceOrigin, setArchiveSourceOrigin] = useState(null);
+  const archiveCardReturnFocus = useRef(null);
   const [archivePathDirty, setArchivePathDirty] = useState(false);
   const [cardReferenceDirty, setCardReferenceDirty] = useState(false);
   const archiveBindingSequence = useRef(0);
@@ -1093,6 +1094,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const archiveSourceStatus = archiveBindingId ? archiveSourceRead?.status ?? 'loading'
     : { loading: 'checking', failed: 'bindingFailed', timeout: 'bindingTimeout', loaded: 'unbound' }[archiveBindingStatus];
   const archiveSources = archiveSourceRead?.items ?? [];
+  const projectStatusSources = archiveSources.filter((source) => source.label === '当前状态');
+  const projectStatusSource = archiveSourceStatus === 'loaded' && projectStatusSources.length === 1 ? projectStatusSources[0] : null;
+  useEffect(() => {
+    const target = archiveCardReturnFocus.current;
+    if (!target || activeTab !== target.tab || needsFullWorkspace) return;
+    archiveCardReturnFocus.current = null;
+    const control = detailRef.current?.querySelector(target.selector);
+    revealTaskControl(control?.getClientRects().length ? control : cardDetailHeadingRef.current, detailRef.current, 'nearest');
+  }, [activeTab, needsFullWorkspace]);
   useEffect(() => {
     if (!canReadArchiveSources || !archiveBindingId || !selectedId) { setSelectedArchiveSources(null); return; }
     const scope = { adapter, cardId: selectedId, bindingId: archiveBindingId };
@@ -3861,7 +3871,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
-    if (activeTab === 'aiWork') { setArchiveTaskOrigin(null); setArchiveOpenRequest(null); }
+    if (activeTab === 'aiWork') { setArchiveSourceOrigin(null); setArchiveOpenRequest(null); }
     setTaskOpenFeedback(null);
     if (activeTab === 'agentSettings' && graphAgentJourney) {
       if (tabId === 'overview') return returnFromGraphAgent();
@@ -3918,19 +3928,30 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setArchiveOpenRequest(null);
     setSettingsReleaseOpenRequest(checkMetadata ? 'check' : 'open');
   };
-  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null, { task = null, sourceKind = null } = {}) => {
+  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null, { task = null, sourceKind = null, cardReturnSelector = null } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再查看档案来源'); return; }
-    setArchiveTaskOrigin(task);
+    setArchiveSourceOrigin(task ? { task } : cardReturnSelector && selectedCard
+      ? { cardId: selectedCard.id, tab: activeTab, selector: cardReturnSelector } : null);
     setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), relativePath, passage, expectedBindingId, sourceKind });
     setActiveTab('aiWork');
     setError(''); setMessage('');
   };
   const returnFromArchiveSource = async (event) => {
-    if (!archiveTaskOrigin || busyRef.current) return;
-    if (archivePathDirty) { setError('档案设置尚未保存。请保存或恢复后再返回任务。'); return; }
-    const task = workspace.handoffs.find(item => item.id === archiveTaskOrigin.id && item.requestId) ?? archiveTaskOrigin;
-    const opened = await viewOverviewHandoff(task, { preserveSameCardDraft: true, openMemory: true, trigger: event.currentTarget });
-    if (opened) { setArchiveTaskOrigin(null); setArchiveOpenRequest(null); }
+    if (!archiveSourceOrigin || busyRef.current) return;
+    if (archivePathDirty) { setError('档案设置尚未保存。请保存或恢复后再返回。'); return; }
+    if (archiveSourceOrigin.task) {
+      const originalTask = archiveSourceOrigin.task;
+      const task = workspace.handoffs.find(item => item.id === originalTask.id && item.requestId) ?? originalTask;
+      if (!await viewOverviewHandoff(task, { preserveSameCardDraft: true, openMemory: true, trigger: event.currentTarget })) return;
+    } else {
+      const card = workspace.cards.find(item => item.id === archiveSourceOrigin.cardId);
+      if (card && selectedId !== card.id && !selectCard(card)) return;
+      archiveCardReturnFocus.current = card ? archiveSourceOrigin : null;
+      setActiveTab(archiveSourceOrigin.tab);
+      setError(card ? '' : '原卡片已不在当前列表。');
+    }
+    setArchiveSourceOrigin(null);
+    setArchiveOpenRequest(null);
   };
   const archiveOpenRequestHandled = (key) => setArchiveOpenRequest((current) => current?.key === key ? null : current);
   const openAgentArchiveSettings = () => {
@@ -4571,7 +4592,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           setArchiveBindingRead({ adapter, status: 'loaded' });
           setWorkspace((old) => ({ ...old, archiveBindingId: bindingId ?? null }));
         }} onArchiveCardsSynced={reloadAfterArchiveSync} canSyncArchiveCards={!hasUnsavedDraft} archiveOpenRequest={archiveOpenRequest} onArchiveOpenRequestHandled={archiveOpenRequestHandled} onArchivePathDirtyChange={setArchivePathDirty} onArchivePassageSaved={() => setArchivePassageRevision((revision) => revision + 1)} cards={workspace.cards}
-        onReturnToArchiveTask={archiveTaskOrigin ? returnFromArchiveSource : undefined}
+        archiveReturn={archiveSourceOrigin ? { label: archiveSourceOrigin.task ? '返回原任务' : '返回原卡片', onClick: returnFromArchiveSource } : null}
       />}
       {activeTab === DEV_ACCEPTANCE_TAB.id && developmentAcceptanceEnabled && <DevelopmentAcceptancePage
         workspace={workspace} adapter={adapter} busy={busy} run={run} setWorkspace={setWorkspace} setMessage={setMessage} setError={setError}
@@ -4799,6 +4820,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {typeof adapter.deleteCard === 'function' && <CardDeleteControl key={selectedCard.id} title={selectedCard.title} busy={busy} draftPending={hasUnsavedDraft} onDelete={() => deleteCard(selectedCard)} />}</div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{selectedCardAssignee.label}</b></p></div>
+          {projectStatusSource && <button className="text-link" type="button" data-archive-project-status disabled={busy}
+            onClick={() => openArchiveSource(projectStatusSource.relativePath, null, archiveBindingId, {
+              sourceKind: 'matched-source', cardReturnSelector: '[data-archive-project-status]',
+            })}>查看项目当前状态</button>}
           {(activeTab === 'overview' || activeTab === 'agentSettings') && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
             describeExecution={overviewExecutionStatus} busy={busy}
             unreadableHandoffs={workspace.unreadableHandoffs} onRefresh={refreshWorkbench} refreshBlocked={refreshBlocked}
@@ -4828,11 +4853,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               }}>重新读取档案来源</button><button className="button" type="button" disabled={busy} onClick={openAgentArchiveSettings}>查看协作档案设置</button></div>
             </>}
             {archiveSourceStatus === 'loaded' && (archiveSources.length ? <ul>{archiveSources.map((source) => <li key={source.relativePath}><span><b>{source.label || source.relativePath}</b><small>{source.relativePath}</small></span><button className="button" type="button" disabled={busy}
-              onClick={() => openArchiveSource(source.relativePath, null, archiveBindingId, { sourceKind: 'matched-source' })}>查看原档案</button></li>)}</ul>
+              onClick={() => openArchiveSource(source.relativePath, null, archiveBindingId, {
+                sourceKind: 'matched-source', cardReturnSelector: '.card-archive-sources > summary',
+              })}>查看原档案</button></li>)}</ul>
               : <p className="empty">此业务卡片暂无档案来源。</p>)}
           </details>}
           {(preview || workspace.archiveWorkspaceCapability === true) && workspace.archiveBindingId && typeof adapter.listCardArchiveLinks === 'function' && <CardReferencesPanel key={`${selectedCard.id}:${workspace.archiveBindingId}`} adapter={adapter} cardId={selectedCard.id} busy={busy} archiveBindingId={workspace.archiveBindingId} refreshRevision={archivePassageRevision} onAction={run}
-            onOpenArchive={(relativePath, passage, bindingId) => openArchiveSource(relativePath, passage, bindingId, { sourceKind: passage ? null : 'linked-file' })} onDraftDirtyChange={setCardReferenceDirty} />}
+            onOpenArchive={(relativePath, passage, bindingId) => openArchiveSource(relativePath, passage, bindingId, {
+              sourceKind: passage ? null : 'linked-file', cardReturnSelector: '.card-references > summary',
+            })} onDraftDirtyChange={setCardReferenceDirty} />}
           {canReadCardLinks && <details className="card-detail-fold card-links" aria-label="关联业务卡片">
             <summary>关联卡片 <span className="muted">{cardLinksStatus === 'loading' ? '读取中'
               : cardLinksStatus === 'loaded' ? `${cardLinks.length} 条` : '读取失败'}</span></summary>

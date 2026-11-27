@@ -163,7 +163,7 @@ it('reopens the same archived passage after a directory timeout and returns to t
       const previewCount = await page.evaluate(() => window.fixture.previews.length);
       await page.evaluate(() => { window.fixture.binding = 'different'; });
       await retry.press('Enter',{timeout:2300});
-      await page.getByRole('alert').filter({hasText:'原文所属的档案位置已变化或暂不可用'}).waitFor();
+      await page.getByRole('alert').filter({hasText:'此来源属于此前绑定的档案'}).waitFor();
       expect(await page.evaluate(() => window.fixture.paths.length)).toBe(before);
       expect(await page.evaluate(() => window.fixture.previews.length)).toBe(previewCount);
       await page.getByRole('button',{name:'返回原任务',exact:true}).press('Enter');
@@ -185,11 +185,12 @@ it('opens references and matched sources only from the archive shown on the card
         return { type, name, relativePath:'资料/' + name, readAllowed:true, linkAllowed:true };
       });
       const directory = { type:'directory', name:'资料', relativePath:'资料' };
-      window.fixture = { binding:'original', changeAtDirectoryRead:false, directoryReads:[], previews:[], sourceReads:[] };
+      window.fixture = { binding:'original', changeAtDirectoryRead:false, unavailable:false, directoryReads:[], previews:[], sourceReads:[] };
       const fixture = window.fixture;
       const adapter = {
         getWorkspace: async () => ({ cards:[card], agents:[], handoffs:[], archiveWorkspaceCapability:true, archiveBindingId:'original' }),
-        getArchiveLocation: async () => ({ root:'X:/' + fixture.binding, bindingId:fixture.binding, identityValid:true }),
+        getArchiveLocation: async () => ({ root:'X:/' + fixture.binding, bindingId:fixture.binding,
+          identityValid:!fixture.unavailable, unavailableReason:fixture.unavailable ? 'missing' : undefined }),
         getArchiveOverview: async () => ({ sections:[] }),
         listCardArchiveLinks: async () => entries.map(({relativePath}) => ({relativePath})),
         listArchiveCardSources: async (id, binding) => {
@@ -202,6 +203,7 @@ it('opens references and matched sources only from the archive shown on the card
           if (folder !== '资料') return [];
           if (fixture.changeAtDirectoryRead) fixture.binding = 'replacement';
           fixture.directoryReads.push([folder, binding ?? null]);
+          if (fixture.unavailable) throw new Error('archive-root-location-missing');
           if (binding && binding !== fixture.binding) throw new Error('archive-binding-changed-before-read');
           return entries;
         },
@@ -221,7 +223,7 @@ it('opens references and matched sources only from the archive shown on the card
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND'] });
   try {
     const url = 'https://whole-file-reference.test/';
-    for (const scenario of ['rebound-matched-directory', 'matched-directory', 'matched-markdown',
+    for (const scenario of ['rebound-matched-directory', 'matched-directory', 'matched-markdown', 'recover-matched-markdown',
       'rebound-before-open', 'rebound-during-open', 'markdown', 'image']) {
       const page = await browser.newPage({ viewport:{width:1000,height:740}, serviceWorkers:'block' });
       try {
@@ -235,6 +237,7 @@ it('opens references and matched sources only from the archive shown on the card
         const matched = scenario.includes('matched-');
         const opensDirectory = scenario.endsWith('directory');
         const rebound = scenario.startsWith('rebound');
+        const recover = scenario.startsWith('recover');
         const refs = page.locator(matched ? '.card-archive-sources' : '.card-references');
         await refs.locator('summary').click();
         const name = scenario === 'image' ? '合成图片.png' : '合成说明.md';
@@ -244,9 +247,20 @@ it('opens references and matched sources only from the archive shown on the card
         await reference.waitFor();
         if (rebound && scenario !== 'rebound-during-open') await page.evaluate(() => { window.fixture.binding = 'replacement'; });
         if (scenario === 'rebound-during-open') await page.evaluate(() => { window.fixture.changeAtDirectoryRead = true; });
+        if (recover) await page.evaluate(() => { window.fixture.unavailable = true; });
         await reference.press('Enter');
         const archive = page.getByRole('region', { name:'协作档案', exact:true });
         const fileEntry = archive.getByRole('region', { name:'档案条目' }).getByRole('button', { name:/^合成说明\.md/ });
+        if (recover) {
+          const unavailable = archive.getByRole('alert').filter({ hasText:'找不到原档案目录' });
+          const reopen = archive.getByRole('button', { name:'重新打开原文', exact:true });
+          await unavailable.waitFor();
+          await reopen.press('Enter');
+          await unavailable.waitFor();
+          expect(await page.evaluate(() => [window.fixture.directoryReads, window.fixture.previews])).toEqual([[], []]);
+          await page.evaluate(() => { window.fixture.unavailable = false; });
+          await reopen.press('Enter');
+        }
         if (rebound) {
           const alert = archive.getByRole('alert').filter({ hasText:/此前绑定的档案|另一份绑定档案/ });
           await alert.or(opensDirectory ? fileEntry : archive.getByLabel('Markdown 原文')).first().waitFor();
@@ -264,7 +278,10 @@ it('opens references and matched sources only from the archive shown on the card
         expect(calls.listings).toEqual(rebound && scenario !== 'rebound-during-open' ? [] : [['资料', 'original']]);
         expect(calls.previews).toEqual(rebound || opensDirectory ? [] : [[path, 'original']]);
         if (matched) expect(await page.evaluate(() => window.fixture.sourceReads[0])).toEqual(['fixture-card', 'original']);
+        await archive.getByRole('button', { name:'返回原卡片', exact:true }).press('Enter');
+        await page.getByRole('heading', { name:'合成引用卡片', exact:true }).waitFor();
+        await refs.locator('summary').and(page.locator(':focus')).waitFor();
       } finally { await page.close(); }
     }
   } finally { await browser.close(); }
-}, 22000);
+}, 28000);

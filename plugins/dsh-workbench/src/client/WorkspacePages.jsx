@@ -837,7 +837,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
   </details>{!reportExpanded && readFeedback?.content}</>;
 }
 
-export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, executionSaveStatus, onRefreshExecutionSettings, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState, onReturnToArchiveTask }) {
+export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, executionSaveStatus, onRefreshExecutionSettings, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState, archiveReturn }) {
   const [section, setSection] = useState(() => releaseOpenRequest ? 'release' : archiveOpenRequest ? 'archive' : rememberedSection?.current ?? 'archive');
   const [releaseMetadataRequest, requestReleaseMetadata] = useState(0);
   const content = useRef(null);
@@ -877,7 +877,7 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
     <div className="desktop-settings-content" ref={content}>
       <div className="desktop-settings-panel is-wide" id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
         {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
-          ? <ArchiveWorkspace active={section === 'archive'} adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} onReturnToTask={onReturnToArchiveTask} />
+          ? <ArchiveWorkspace active={section === 'archive'} adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} archiveReturn={archiveReturn} />
           : <section className="desktop-settings-unavailable" aria-label="协作档案">
             <h3>协作档案</h3>
             <p className="note">{preview ? '此预览不连接协作档案。请到桌面 DSH 的工作台设置绑定或查看档案。' : '当前 DSH 没有提供协作档案接口，无法在此设置档案位置。请检查工作台插件是否已启用。'}</p>
