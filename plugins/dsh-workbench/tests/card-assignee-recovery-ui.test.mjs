@@ -39,6 +39,7 @@ const fixture = `
   if (window.cardArchiveFixture) {
     adapter.sharedBridge = true;
     writes.archives = [];
+    window.archiveReads = [];
     window.blockArchive = true;
     const original = cards.find(item => item.id === 'healthy');
     handoffs.push({id: 'archive-history', cardId: original.id, agentId: 'ready', requestId: 'archive-history-request',
@@ -63,7 +64,10 @@ const fixture = `
     adapter.setCardArchived = async input => {
       writes.archives.push(input);
       if (window.blockArchive) return { status: 'blocked', cardId: input.cardId, reasons: ['pending-target', 'pending-delivery-acceptance'] };
-      return moveCard(input);
+      if (window.archiveInterruption === 'before') throw new Error('合成连接断开');
+      const saved = moveCard(input);
+      if (window.archiveInterruption === 'after') throw new Error('合成回执丢失');
+      return saved;
     };
   }
   if (window.targetRecoveryFixture) {
@@ -83,7 +87,13 @@ const fixture = `
     };
     window.addUnmatchedTarget = () => targets.push({ ...window.targetAttempts[0], requestId: 'unrelated-request', id: 'unrelated-target', status: 'pending_attribution', cardId: null });
   }
-  adapter.getCard = async id => structuredClone(cards.find(item => item.id === id));
+  adapter.getCard = async id => {
+    if (!window.cardArchiveFixture) return structuredClone(cards.find(item => item.id === id));
+    window.archiveReads.push(id);
+    if (window.failArchiveRead) throw new Error('合成读取失败');
+    const saved = [...cards, ...archived].find(item => item.id === id);
+    return saved && structuredClone({ ...saved, archivedAt: saved.archivedAt ?? null });
+  };
   adapter.saveCard = async input => {
     writes.cards.push(input);
     const saved = cards.find(item => item.id === input.id) ?? card(input.id, input.title);
@@ -302,6 +312,51 @@ it('refreshes active and open archived card lists after changes in another windo
   await panel.getByText('暂无已归档的卡片。', { exact: true }).waitFor();
   expect(await restore.count()).toBe(0);
   expect(await page.evaluate(() => writes.archives)).toEqual([]);
+}, { cardArchive: true }), 15_000);
+
+it.each(['before', 'after', 'changed'])('reads a card after an uncertain archive outcome: %s', mode => withWorkbench(async page => {
+  await page.evaluate(interruption => { window.blockArchive = false; window.archiveInterruption = interruption; }, mode === 'after' ? 'after' : 'before');
+  await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+  const active = page.getByRole('button', { name: '负责人可用卡', exact: true });
+  await active.press('Enter');
+  const archive = page.getByRole('button', { name: '归档卡片', exact: true });
+  await archive.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '归档业务卡片？' });
+  const confirm = dialog.getByRole('button', { name: '确认归档卡片', exact: true });
+  await confirm.press('Enter');
+  const check = dialog.getByRole('button', { name: '核对卡片状态', exact: true });
+  await check.waitFor();
+  expect(await confirm.count()).toBe(0);
+  await dialog.getByRole('button', { name: '关闭', exact: true }).press('Enter');
+  await archive.press('Enter');
+  await check.waitFor();
+  await page.evaluate(() => { window.failArchiveRead = true; });
+  await check.press('Enter');
+  await dialog.getByRole('alert').filter({ hasText: '暂未确认卡片状态' }).waitFor();
+  await check.waitFor();
+  expect(await confirm.count()).toBe(0);
+  expect(await page.evaluate(() => [writes.archives.length, window.archiveReads.slice(-1)])).toEqual([1, ['healthy']]);
+  await page.evaluate(() => { window.failArchiveRead = false; window.archiveInterruption = null; });
+  if (mode === 'changed') {
+    await page.evaluate(() => { window.changeCardArchiveInOtherWindow(true); window.changeCardArchiveInOtherWindow(false); });
+    await check.press('Enter');
+    await dialog.getByRole('alert').filter({ hasText: '卡片状态已变化' }).waitFor();
+    expect(await confirm.count()).toBe(0);
+    expect(await page.evaluate(() => writes.archives.length)).toBe(1);
+    return;
+  }
+  await check.press('Enter');
+  if (mode === 'before') {
+    await dialog.getByRole('alert').filter({ hasText: '卡片仍在用' }).waitFor();
+    await expect.poll(() => page.evaluate(() => writes.archives.length)).toBe(1);
+    await confirm.press('Enter');
+  }
+  await dialog.waitFor({ state: 'hidden' });
+  await active.waitFor({ state: 'hidden' });
+  const panel = page.locator('.overview-card-archives');
+  await panel.getByText('已归档卡片', { exact: true }).press('Enter');
+  await panel.getByRole('button', { name: '恢复卡片：负责人可用卡', exact: true }).waitFor();
+  expect(await page.evaluate(() => writes.archives.length)).toBe(mode === 'after' ? 1 : 2);
 }, { cardArchive: true }), 15_000);
 
 it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread followup: %s', mode => withWorkbench(async page => {

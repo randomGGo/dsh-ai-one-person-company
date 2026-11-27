@@ -29,7 +29,8 @@ export function CardArchiveControl({ card, locked, onArchive }) {
   const cancel = useRef(null);
   const submitting = useRef(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState(null);
+  const needsCheck = feedback?.needsCheck === true;
   const close = () => {
     if (submitting.current) return;
     dialog.current?.close();
@@ -38,7 +39,7 @@ export function CardArchiveControl({ card, locked, onArchive }) {
 
   return <>
     <button ref={trigger} className="button" type="button" aria-haspopup="dialog" disabled={locked} onClick={() => {
-      setError('');
+      setFeedback(previous => previous?.needsCheck ? previous : null);
       dialog.current?.showModal();
       cancel.current?.focus();
     }}>归档卡片</button>
@@ -46,21 +47,22 @@ export function CardArchiveControl({ card, locked, onArchive }) {
       onCancel={event => { event.preventDefault(); close(); }}>
       <h3 id={headingId}>归档业务卡片？</h3>
       <p id={copyId}>「{card.title}」会从总览和新交办中收起。资料、指标、关联和历史任务会保留，可在「卡片列表 → 已归档卡片」恢复。</p>
-      {error && <p className="card-delete-failure" role="alert">{error}</p>}
+      {feedback?.message && <p className="card-delete-failure" role="alert">{feedback.message}</p>}
       <div className="card-delete-dialog-actions">
-        <button ref={cancel} className="button" type="button" aria-disabled={saving || undefined} onClick={close}>取消</button>
+        <button ref={cancel} className="button" type="button" aria-disabled={saving || undefined} onClick={close}>{needsCheck ? '关闭' : '取消'}</button>
         <button className="button button-primary" type="button" disabled={locked || saving} onClick={async () => {
           if (submitting.current) return;
           submitting.current = true;
           setSaving(true);
-          setError('');
+          setFeedback(needsCheck ? { needsCheck } : null);
           try {
-            if (await onArchive(card, setError)) dialog.current?.close();
+            const report = (message, needsCheck) => setFeedback({ message, needsCheck });
+            if (await onArchive(card, report, needsCheck)) dialog.current?.close();
           } finally {
             submitting.current = false;
             setSaving(false);
           }
-        }}>{saving ? '正在归档…' : '确认归档卡片'}</button>
+        }}>{needsCheck ? (saving ? '正在核对…' : '核对卡片状态') : (saving ? '正在归档…' : '确认归档卡片')}</button>
       </div>
     </dialog>
   </>;

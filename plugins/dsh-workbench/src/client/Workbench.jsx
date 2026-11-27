@@ -2115,17 +2115,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const cardArchiveAvailable = workspace.cardArchiveCapability === true
     && typeof adapter.listArchivedCards === 'function' && typeof adapter.setCardArchived === 'function';
-  const changeCardArchive = (card, archived, reportError) => {
+  const changeCardArchive = (card, archived, reportError, checkCurrent = false) => {
     if (hasUnsavedDraft || !cardArchiveAvailable) return false;
+    let blockedMessage;
     return run(async () => {
-      const saved = await readWithDeadline(() => adapter.setCardArchived({
-        cardId: card.id, archived, expectedUpdatedAt: card.updatedAt,
-      }));
-      if (archived && saved?.status === 'blocked' && saved.cardId === card.id) {
-        throw new Error(cardArchiveBlockedMessage(saved.reasons));
+      const saved = await readWithDeadline(() => checkCurrent ? adapter.getCard(card.id)
+        : adapter.setCardArchived({ cardId: card.id, archived, expectedUpdatedAt: card.updatedAt }));
+      if (!checkCurrent && archived && saved?.status === 'blocked' && saved.cardId === card.id) {
+        blockedMessage = cardArchiveBlockedMessage(saved.reasons);
+        throw new Error('card-archive-blocked');
       }
-      if (saved?.id !== card.id || Boolean(saved.archivedAt) !== archived) {
-        throw new Error('未确认卡片状态。请刷新后核对。');
+      if (saved?.id !== card.id || typeof saved.updatedAt !== 'string' || !saved.updatedAt
+          || (saved.archivedAt !== null && !(typeof saved.archivedAt === 'string' && Number.isFinite(Date.parse(saved.archivedAt))))) {
+        throw new Error('card-archive-unconfirmed');
+      }
+      if (Boolean(saved.archivedAt) !== archived) {
+        if (!checkCurrent) throw new Error('card-archive-unconfirmed');
+        if (saved.updatedAt !== card.updatedAt) throw new Error('card-archive-conflict');
+        throw new Error('card-archive-still-active');
       }
       setWorkspace(old => ({ ...old, cards: archived ? old.cards.filter(item => item.id !== card.id) : [saved, ...old.cards.filter(item => item.id !== card.id)] }));
       setCardArchiveRevision(old => old + 1);
@@ -2135,14 +2142,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         requestAnimationFrame(() => (overviewListPane.current?.querySelector('.overview-card-archives > summary')
           ?? overviewListControl.current)?.focus());
       }
-    }, archived ? '卡片已归档，可在「已归档卡片」查看或恢复。' : '卡片已恢复，可在卡片列表和新交办中选择。', (reason) => {
+    }, checkCurrent ? '已核对卡片状态，卡片已在「已归档卡片」。'
+      : archived ? '卡片已归档，可在「已归档卡片」查看或恢复。' : '卡片已恢复，可在卡片列表和新交办中选择。', (reason) => {
+      const needsCheck = archived && typeof adapter.getCard === 'function'
+        && !['card-archive-blocked', 'card-archive-still-active'].includes(reason);
       const message = {
-        'card-archive-blocked': cardArchiveBlockedMessage(),
-        'card-archive-conflict': '卡片状态已变化。请刷新工作台后再试。',
-        'card-not-found': '这张卡片已不可用。请刷新后核对。',
-        '读取超过 15 秒': '暂未确认卡片状态。请刷新工作台或归档列表核对。',
-      }[reason] ?? reason;
-      if (reportError) reportError(message);
+        'card-archive-blocked': blockedMessage ?? cardArchiveBlockedMessage(),
+        'card-archive-conflict': archived ? '卡片状态已变化。请关闭此框，刷新工作台后再确认。' : '卡片状态已变化。请刷新工作台后再试。',
+        'card-not-found': archived ? '这张卡片已不可用。请关闭此框并刷新工作台。' : '这张卡片已不可用。请刷新后核对。',
+        'card-archive-still-active': '卡片仍在用，可重新确认归档。',
+      }[reason] ?? (needsCheck ? '暂未确认卡片状态。请核对后再决定。' : '暂未确认卡片状态。请刷新工作台核对。');
+      if (reportError) reportError(message, needsCheck);
       else setError(message);
     });
   };
@@ -4524,7 +4534,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {todoTaskHeading && <summary>业务卡片上下文：{selectedCard.title} · 负责人与资料</summary>}
           <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCardAssignee.state === 'assigned' ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button>
             {activeTab === 'overview' && cardArchiveAvailable && <CardArchiveControl key={`archive:${selectedCard.id}`} card={selectedCard}
-              locked={busy || hasUnsavedDraft} onArchive={(card, onError) => changeCardArchive(card, true, onError)} />}
+              locked={busy || hasUnsavedDraft} onArchive={(card, onError, check) => changeCardArchive(card, true, onError, check)} />}
             {typeof adapter.deleteCard === 'function' && <CardDeleteControl key={selectedCard.id} title={selectedCard.title} busy={busy} draftPending={hasUnsavedDraft} onDelete={() => deleteCard(selectedCard)} />}</div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{selectedCardAssignee.label}</b></p></div>
