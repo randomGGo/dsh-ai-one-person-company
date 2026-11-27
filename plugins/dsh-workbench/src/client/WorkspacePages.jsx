@@ -2356,7 +2356,7 @@ function TodoUnreadableResult({ tasks, cards, unreadableCount, onRefresh, refres
   </div>;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2407,12 +2407,12 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     const activityById = new Map(handoffs.map(item => [item.id, describeTodoActivity(item, {
       decision: decisionByTask.get(item.id), review: reviewByTask.get(item.id), proposal: proposalByTask.get(item.id),
       permission: permissionByTask.get(item.id), authorization: authorizationByTask.get(item.id), deliveries: deliveryByTask.get(item.id), completedWorkflowIds,
-      completedDelivery: completedDeliveryByTask?.get(item.id), activeStep: activeWorkflowByTask?.get(item.id),
+      completedDelivery: completedDeliveryByTask?.get(item.id), activeStep: activeWorkflowByTask?.get(item.id), executionQueueWait,
     })]));
     const waitingCount = [...activityById.values()].filter(activity => activity.waiting).length;
     return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
       activeCount, failedCount, queuedCount, activityById, waitingCount };
-  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask]);
+  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, executionQueueWait]);
   const decisionHeading = pendingGoalWorkflowDecisions.some((decision) => decision.needsBindingReview === true)
     ? '需要你处理' : '需要你决定';
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);

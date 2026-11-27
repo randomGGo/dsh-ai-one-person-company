@@ -2,6 +2,7 @@ import { nativeTextAuthorizationStatus } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
 import { canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active-workflow-step.mjs';
+import { taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
 
 export function workflowReviewActivity(status, reviewer = '独立复核人') {
   return {
@@ -283,13 +284,30 @@ const workflowWaitActions = {
 
 const executionActions = {
   pending: ['待启动', '查看启动条件和授权', '你'],
-  queued: ['已排队', '等候 Host 领取任务', 'Host'],
+  queued: ['已排队', '等待系统领取任务', '系统'],
   queued_paused: ['排队已暂停', '核对暂停原因和可用操作。', '你'],
   starting: ['正在启动', '等待 Host 确认启动结果'],
   running: ['正在执行', '查看任务进度'],
   interrupted: ['中断，结果待核对', '核对原会话和已保存结果后再决定是否续作', '你'],
   failed: ['执行失败', '打开任务排查失败原因', '你'],
 };
+
+const observedQueueActions = {
+  'worker-slot-full': { reason: '上次调度检查时，执行名额已满。', next: '等待名额释放后刷新任务状态。' },
+  'native-not-ready': { reason: '上次调度检查时，DSH 本机执行条件尚未就绪。', next: '核对本机执行环境，再刷新任务状态。' },
+};
+
+export function matchingQueueWait(handoff, observation) {
+  const execution = handoff.execution;
+  if (!observation || execution?.status !== 'queued' || execution.queue?.state !== 'queued'
+    || observation.handoffId !== handoff.id || !Number.isSafeInteger(observation.queueSeq)
+    || observation.queueSeq !== execution.queue.seq || !Object.hasOwn(observedQueueActions, observation.reason)) return null;
+  const requestedAt = taskQueueRequestedAt(execution);
+  const requestedTime = typeof requestedAt === 'string' ? Date.parse(requestedAt) : NaN;
+  const checkedTime = typeof observation.checkedAt === 'string' ? Date.parse(observation.checkedAt) : NaN;
+  return observation.requestedAt === requestedAt && Number.isFinite(requestedTime)
+    && Number.isFinite(checkedTime) && checkedTime >= requestedTime ? observation : null;
+}
 
 const workflowStepActions = {
   planned: ['步骤待派发', '打开步骤核对负责人和验收标准', '查看待派发步骤'],
@@ -311,7 +329,7 @@ export function workflowDecisionAppliesToTask(decision, handoff) {
   return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
 }
 
-export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep } = {}) {
+export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, executionQueueWait } = {}) {
   const execution = handoff.execution ?? {};
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
     permission?.createdAt, ...deliveries.map(item => item.reviewedAt), completedDelivery?.acceptedAt, execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
@@ -401,6 +419,11 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   }
   const action = executionActions[execution.status];
   if (!action) return context;
+  const checkedWait = matchingQueueWait(handoff, executionQueueWait);
+  if (checkedWait) {
+    const { reason, next } = observedQueueActions[checkedWait.reason];
+    return describe([action[0], next, action[2]], { reason, waiting: false });
+  }
   const paused = execution.status === 'queued_paused';
   const interrupted = execution.status === 'interrupted';
   const responsible = action[2] ?? (['starting', 'running'].includes(execution.status)

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
 import { failedExecutionDetails } from './actions.mjs';
-import { describeTodoActivity, pendingWorkflowDecisions, todoActionMatchesTask, workflowDecisionAppliesToTask, workflowParentLink } from './workspace-navigation.mjs';
+import { describeTodoActivity, matchingQueueWait, pendingWorkflowDecisions, todoActionMatchesTask, workflowDecisionAppliesToTask, workflowParentLink } from './workspace-navigation.mjs';
 
 const roleLabels = { executor: '执行', reviewer: '独立复核', collector: '结果收集' };
 const stepLabels = { planned: '待派发', dispatched: '已派发', submitted: '待复核', rework: '待返工', accepted: '已验收' };
@@ -18,15 +18,7 @@ export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, perm
   const pendingPermissions = permissions.filter((entry) => entry.handoffId === handoff.id && entry.status === 'recorded_unverified');
   const { activeCount, maxConcurrent } = executionSettings ?? {};
   const requestedAt = taskQueueRequestedAt(execution);
-  const queue = execution.queue;
-  const hostQueueWait = executionQueueWait;
-  const requestedTime = typeof requestedAt === 'string' ? Date.parse(requestedAt) : NaN;
-  const checkedTime = typeof hostQueueWait?.checkedAt === 'string' ? Date.parse(hostQueueWait.checkedAt) : NaN;
-  const checkedQueueWait = execution.status === 'queued' && queue?.state === 'queued'
-    && hostQueueWait?.handoffId === handoff.id && Number.isSafeInteger(hostQueueWait.queueSeq)
-    && hostQueueWait.queueSeq === queue.seq && hostQueueWait.requestedAt === requestedAt
-    && Number.isFinite(requestedTime) && Number.isFinite(checkedTime) && checkedTime >= requestedTime
-    && ['worker-slot-full', 'native-not-ready'].includes(hostQueueWait.reason) ? hostQueueWait : null;
+  const checkedQueueWait = matchingQueueWait(handoff, executionQueueWait);
   let queueEvidence = null;
   if (requestedAt) {
     let capacity = null;

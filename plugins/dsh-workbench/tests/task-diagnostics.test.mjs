@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { buildTaskDiagnostics } from '../src/client/TaskDiagnosticsPanel.jsx';
+import { describeTodoActivity } from '../src/client/workspace-navigation.mjs';
 
 it('ties a recorded interruption to the selected request, review round and matching wait', () => {
   const handoff = { id: 'source', execution: { status: 'interrupted', requestId: 'request-2', sessionId: 'session-2',
@@ -64,4 +65,23 @@ it('shows only a matching Host check for the current queued head and preserves l
   expect(diagnostics(handoff, null).capacity).toContain('已满（2/2）');
   expect(diagnostics({ ...handoff, execution: { ...handoff.execution, status: 'running' } })).not.toHaveProperty('hostWait');
   expect(diagnostics({ ...handoff, execution: { ...handoff.execution, status: 'queued_paused', queue: { ...handoff.execution.queue, state: 'queued_paused' } } })).not.toHaveProperty('hostWait');
+});
+
+it('explains the matching queue-head wait in the task summary without changing the queue group', () => {
+  const requestedAt = '2026-11-27T01:02:03.000Z';
+  const checkedAt = '2026-11-27T01:02:04.000Z';
+  const head = { id: 'head', execution: { status: 'queued', queue: { state: 'queued', seq: 8, requestedAt } } };
+  const wait = { handoffId: 'head', queueSeq: 8, requestedAt, checkedAt, reason: 'worker-slot-full' };
+  const describe = (handoff, executionQueueWait = wait) => describeTodoActivity(handoff, { executionQueueWait });
+  expect(describe(head)).toMatchObject({ label: '已排队', responsible: '系统', waiting: false,
+    reason: '上次调度检查时，执行名额已满。', next: '等待名额释放后刷新任务状态。' });
+  expect(describe(head, { ...wait, reason: 'native-not-ready' })).toMatchObject({
+    reason: '上次调度检查时，DSH 本机执行条件尚未就绪。', next: '核对本机执行环境，再刷新任务状态。',
+  });
+  expect(describe({ ...head, id: 'follower' })).toMatchObject({ reason: null, next: '等待系统领取任务' });
+  for (const evidence of [{ ...wait, queueSeq: 7 }, { ...wait, reason: 'unknown' }, { ...wait, checkedAt: requestedAt.slice(0, 16) }]) {
+    expect(describe(head, evidence)).toMatchObject({ reason: null, next: '等待系统领取任务' });
+  }
+  expect(describe({ ...head, execution: { ...head.execution, status: 'queued_paused' } }).label).toBe('排队已暂停');
+  expect(describeTodoActivity(head, { executionQueueWait: wait, review: { status: 'pending_user' } }).label).toBe('待用户决定');
 });
