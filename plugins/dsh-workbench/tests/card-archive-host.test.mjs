@@ -152,8 +152,13 @@ describe('card archive Host contract', () => {
     const guest = new Service({ invocation: { peer: { principal: { kind: 'guest' } } } }, store, {}, product);
     const card = store.saveCard({ title: 'Owner action card' });
     expect((await owner.getWorkspace()).cardArchiveCapability).toBe(true);
-    const archived = await owner.invokeProductAction({ method: 'setCardArchived', args: [{ cardId: card.id, archived: true,
-      expectedUpdatedAt: card.updatedAt }] });
+    const target = store.saveUnassignedTarget({ requestId: randomUUID(), goal: '未处理的目标' });
+    store.updateUnassignedTargetCard({ targetId: target.id, cardId: card.id, expectedCardId: null });
+    const archive = { method: 'setCardArchived', args: [{ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt }] };
+    expect((await owner.invokeProductAction(archive)).value).toEqual({ status: 'blocked', cardId: card.id, reasons: ['pending-target'] });
+    expect(store.getCard(card.id).archivedAt).toBeNull();
+    store.updateUnassignedTargetCard({ targetId: target.id, cardId: null, expectedCardId: card.id });
+    const archived = await owner.invokeProductAction(archive);
     expect(archived.value).toMatchObject({ id: card.id, archivedAt: expect.any(String) });
     expect((await owner.invokeProductAction({ method: 'listArchivedCards', args: [] })).value).toContainEqual(expect.objectContaining({ id: card.id }));
     await expect(guest.invokeProductAction({ method: 'listArchivedCards', args: [] })).rejects.toThrow('owner-required');

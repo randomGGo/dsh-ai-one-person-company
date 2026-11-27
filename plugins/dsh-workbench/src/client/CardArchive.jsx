@@ -3,6 +3,24 @@ import { CardRunHistory } from './CardRunHistory.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 import { cardSelectionContexts } from './workspace-navigation.mjs';
 
+const ARCHIVE_BLOCKER_LABELS = new Map([
+  ['unfinished-handoff', '未结束的交办'],
+  ['pending-target', '待归属目标'],
+  ['pending-acceptance', '待复核或待验收的任务'],
+  ['active-workflow', '进行中的目标工作流'],
+  ['active-workflow-task', '进行中的目标工作流'],
+  ['pending-delivery-acceptance', '待验收的工作流交付'],
+  ['pending-workflow-decision', '待你确认的工作流事项'],
+  ['workflow-state-unreadable', '需要核对状态的目标工作流'],
+]);
+
+export function cardArchiveBlockedMessage(reasons) {
+  const labels = [...new Set((Array.isArray(reasons) ? reasons : []).map(reason => ARCHIVE_BLOCKER_LABELS.get(reason)).filter(Boolean))];
+  return labels.length
+    ? `这张卡片还有待处理工作：${labels.join('、')}。处理完后可在这张卡片重试。`
+    : '这张卡片还有待处理工作。请在待办处理完后再归档。';
+}
+
 export function CardArchiveControl({ card, locked, onArchive }) {
   const headingId = useId();
   const copyId = useId();

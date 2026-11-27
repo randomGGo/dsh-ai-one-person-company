@@ -7,7 +7,7 @@ import pluginPackage from '../../package.json';
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { CardDeleteControl } from './CardDeleteControl.jsx';
-import { ArchivedCardsPanel, CardArchiveControl } from './CardArchive.jsx';
+import { ArchivedCardsPanel, CardArchiveControl, cardArchiveBlockedMessage } from './CardArchive.jsx';
 import { diagnosticEnvironment } from './SupportDiagnostic.jsx';
 import { buildCardInput, buildMetricInput, cardBaseline, cardSaveFields, matchesCardSave, matchesMetricSave, metricBaseline, completedResultForHandoff, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
@@ -2121,6 +2121,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const saved = await readWithDeadline(() => adapter.setCardArchived({
         cardId: card.id, archived, expectedUpdatedAt: card.updatedAt,
       }));
+      if (archived && saved?.status === 'blocked' && saved.cardId === card.id) {
+        throw new Error(cardArchiveBlockedMessage(saved.reasons));
+      }
       if (saved?.id !== card.id || Boolean(saved.archivedAt) !== archived) {
         throw new Error('未确认卡片状态。请刷新后核对。');
       }
@@ -2134,7 +2137,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }
     }, archived ? '卡片已归档，可在「已归档卡片」查看或恢复。' : '卡片已恢复，可在卡片列表和新交办中选择。', (reason) => {
       const message = {
-        'card-archive-blocked': '这张卡片还有待处理工作。请在待办处理完后再归档。',
+        'card-archive-blocked': cardArchiveBlockedMessage(),
         'card-archive-conflict': '卡片状态已变化。请刷新工作台后再试。',
         'card-not-found': '这张卡片已不可用。请刷新后核对。',
         '读取超过 15 秒': '暂未确认卡片状态。请刷新工作台或归档列表核对。',

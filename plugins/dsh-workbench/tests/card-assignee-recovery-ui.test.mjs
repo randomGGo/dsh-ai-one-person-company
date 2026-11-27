@@ -43,7 +43,7 @@ const fixture = `
     adapter.listArchivedCards = async () => structuredClone(archived);
     adapter.setCardArchived = async input => {
       writes.archives.push(input);
-      if (window.blockArchive) throw Error('card-archive-blocked');
+      if (window.blockArchive) return { status: 'blocked', cardId: input.cardId, reasons: ['pending-target', 'pending-delivery-acceptance'] };
       const before = input.archived ? cards : archived;
       const after = input.archived ? archived : cards;
       const index = before.findIndex(item => item.id === input.cardId && item.updatedAt === input.expectedUpdatedAt);
@@ -204,7 +204,8 @@ it('archives a card, keeps its historical task readable, and restores new assign
   await archive.press('Enter');
   const confirm = dialog.getByRole('button', { name: '确认归档卡片', exact: true });
   await confirm.press('Enter');
-  await dialog.getByRole('alert').filter({ hasText: '这张卡片还有待处理工作' }).waitFor();
+  await dialog.getByRole('alert').filter({ hasText: '待归属目标、待验收的工作流交付' }).waitFor();
+  expect(await page.evaluate(() => writes.archives.length)).toBe(1);
   await page.evaluate(() => { window.blockArchive = false; });
   await confirm.press('Enter');
   await activeCard.waitFor({ state: 'hidden' });

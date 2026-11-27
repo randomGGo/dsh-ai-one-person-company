@@ -2082,7 +2082,12 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     setCardArchived(...args) {
       if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('card-archive-owner-required');
       if (args.length !== 1 || !hasExactKeys(args[0], ['cardId', 'archived', 'expectedUpdatedAt'])) throw new Error('invalid-card-archive');
-      return store.setCardArchived({ ...args[0], cardId: requireString(args[0].cardId, 'invalid-card-id') });
+      const input = { ...args[0], cardId: requireString(args[0].cardId, 'invalid-card-id') };
+      try { return store.setCardArchived(input); }
+      catch (error) {
+        if (error.code !== 'card-archive-blocked') throw error;
+        return { status: 'blocked', cardId: input.cardId, reasons: [...new Set(error.blockers.map(blocker => blocker.kind))] };
+      }
     },
     inspectTaskRecoverySession(...args) {
       const identity = archiveIdentity.getStore();
