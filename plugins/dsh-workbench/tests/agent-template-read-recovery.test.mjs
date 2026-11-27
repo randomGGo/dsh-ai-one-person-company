@@ -58,7 +58,7 @@ const item = { templateId: 'local:synthetic', version: 1, digest: 'a'.repeat(64)
   description: profile.description, source: { kind: 'local' } };
 function fixture() {
   return { api: { listAgentTemplates: vi.fn(async () => ({ items: [item], nextAfterId: null })),
-    listAgentTemplateVersions: vi.fn(async () => []), previewAgentTemplate: vi.fn(), registerAgentTemplate: vi.fn() },
+    listAgentTemplateVersions: vi.fn(async () => []), previewAgentTemplate: vi.fn(), registerAgentTemplate: vi.fn(), getAgentTemplate: vi.fn() },
     profile, busy: false, onBusyChange: vi.fn(), onPreview: vi.fn() };
 }
 async function loadCatalog(props) {
@@ -132,5 +132,52 @@ describe('Agent template read recovery', () => {
     stalled.resolve({ ...item, preset: { profile: { ...profile, name: '迟到模板' } } });
     await stalled.promise;
     expect(props.onPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases an uncertain save and checks the exact original template without submitting again', async () => {
+    const props = fixture();
+    const stalled = deferred();
+    props.api.registerAgentTemplate.mockReturnValueOnce(stalled.promise);
+    const key = nodes(render(props)).find(node => node.props?.placeholder === '例如 software-review');
+    key.props.onChange({ target: { value: 'synthetic' } });
+    vi.useFakeTimers();
+    button(render(props), '保存到模板库').props.onClick();
+    await timeout();
+    const [input] = props.api.registerAgentTemplate.mock.calls[0];
+    expect(props.onBusyChange).toHaveBeenLastCalledWith(false);
+    expect(text(render(props))).toContain('保存结果待核对');
+    props.profile = { ...profile, name: '预览的新配置' };
+    props.api.getAgentTemplate.mockResolvedValueOnce({ templateId: input.templateId, version: 2, preset: input.preset });
+    button(render(props), '核对模板保存').props.onClick();
+    await vi.waitFor(() => expect(text(render(props))).toContain('读回的版本无法核对'));
+    props.api.getAgentTemplate.mockResolvedValueOnce({ templateId: input.templateId, version: input.version, preset: input.preset });
+    button(render(props), '核对模板保存').props.onClick();
+    await vi.waitFor(() => expect(text(render(props))).toContain('已核对 local:synthetic v1'));
+    expect(props.api.getAgentTemplate).toHaveBeenCalledWith({ templateId: 'local:synthetic', version: 1 });
+    expect(props.api.registerAgentTemplate).toHaveBeenCalledTimes(1);
+    stalled.resolve({ templateId: input.templateId, version: input.version });
+    await stalled.promise;
+    expect(text(render(props))).toContain('已核对 local:synthetic v1');
+  });
+
+  it('retries only the original content after checking a missing saved version', async () => {
+    const props = fixture();
+    const stalled = deferred();
+    props.api.registerAgentTemplate.mockReturnValueOnce(stalled.promise);
+    const key = nodes(render(props)).find(node => node.props?.placeholder === '例如 software-review');
+    key.props.onChange({ target: { value: 'synthetic' } });
+    vi.useFakeTimers();
+    button(render(props), '保存到模板库').props.onClick();
+    await timeout();
+    const [input] = props.api.registerAgentTemplate.mock.calls[0];
+    props.profile = { ...profile, instructions: '其他预览的指令' };
+    props.api.getAgentTemplate.mockRejectedValueOnce(new Error('agent-template-version-not-found'));
+    button(render(props), '核对模板保存').props.onClick();
+    await vi.waitFor(() => expect(text(render(props))).toContain('暂未查到 local:synthetic v1'));
+    props.api.registerAgentTemplate.mockResolvedValueOnce({ templateId: input.templateId, version: input.version });
+    button(render(props), '重试原保存').props.onClick();
+    await vi.waitFor(() => expect(text(render(props))).toContain('已保存 local:synthetic v1'));
+    expect(props.api.registerAgentTemplate.mock.calls).toEqual([[input], [input]]);
+    stalled.resolve({ templateId: input.templateId, version: input.version });
   });
 });

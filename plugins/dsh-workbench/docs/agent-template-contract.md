@@ -4,12 +4,13 @@
 
 此接口管理可移植配置，不加载可执行插件或外部 Agent 运行时。内置与自定义模板均使用既有 `agent-preset` JSON v1：仅名称、职责说明、指令、交付内容、技能名称；仍限制 64 KiB，拒绝身份、会话、模型、凭据和授权字段。原 JSON 导入/导出兼容不变。
 
-通过现有 Owner `invokeProductAction` 暴露四个动作，客户端适配器有同名方法：
+现有 Owner `invokeProductAction` 暴露以下动作，客户端适配器有同名方法。
 
 - `registerAgentTemplate({ templateId, version, preset })`：登记本机模板。标识为 `local:<小写字母数字与连字符>`，总长不超过 80；版本为 1–1000000 整数。同 ID/版本/内容的重复请求幂等返回；同版本不同内容拒绝，新版本必须递增。返回目录摘要。
 - `listAgentTemplates({ afterId?, limit?, query?, source? })`：按标识升序返回每个模板最新版本摘要；默认 50、最多 100 项。返回 `{ contractVersion: 1, items, nextAfterId }`，没有更多时游标为 null。摘要不含指令正文。`query` 为最多120字符的名称/用途子串（去首尾空白，英文忽略大小写，%/_不作通配符）；`source` 为 `all`（默认）、`builtin` 或 `local`。先取最新版本，再筛选，旧版名称命中不会让旧版本复现为最新。续页必须带相同筛选条件；分页不是全目录事务快照，刷新或改筛选重新开始。
-- `getAgentTemplate({ templateId, version })`：获取指定版本的配置包及目录信息；缺失版本不静默选择最新版本。
-- `previewAgentTemplate({ templateId, version, expectedDigest })`：必须携带目录返回的 SHA-256 摘要；服务端重新验证配置包、摘要与当前本机技能，返回完整包、`skillIds`、`unresolvedSkills` 及三个明确为 false 的动作标记。缺失或重名技能不下载、不自动绑定；超过 12 个唯一匹配仍拒绝。
+- `listAgentTemplateVersions({ templateId, beforeVersion?, limit? })` 按版本降序返回指定模板的版本摘要。`beforeVersion` 为排除当前值的游标，`limit` 默认 20、最多 100。返回 `{ items, nextBeforeVersion }`。
+- `getAgentTemplate({ templateId, version })` 获取指定版本的配置包及目录信息。缺失版本返回 `agent-template-version-not-found`。
+- `previewAgentTemplate({ templateId, version, expectedDigest })` 需要目录返回的 SHA-256 摘要。服务端核对配置包、摘要及当前本机技能，返回完整包、`skillIds`、`unresolvedSkills` 和明确为 `false` 的 `createsAgent`、`grantsPermissions`、`startsTask`。缺失、停用或重名技能留待手动处理。匹配超过 12 项时返回空 `skillIds`，并置 `requiresSkillSelection: true`，可继续填入草稿后手动选择。
 
 完整记录为 `{ contractVersion, templateId, version, source: { kind }, digest, preset, createdAt }`；列表以 `name`、`description` 代替 `preset`。摘要对规范化后的 v1 包计算，不是发布者签名或安全背书。`source.kind` 由 Host 按保留命名空间生成，只支持 `builtin` / `local`，不能由导入文件冒充。
 
@@ -21,9 +22,11 @@
 
 本批 UI 展开目录时只读加载，支持按名称/用途查找、来源筛选、明确刷新、分页、预览与将当前导入预览登记为本机模板。输入关键词不发请求，提交查找后更新结果；未提交的输入不会改变续页条件。查询为空或失败保留当前预览，不修改草稿。用户修改已创建成员后，可沿现有导出/导入流程登记新版本。当前 UI 目录默认展示最新版本，旧版本可通过查询接口获取；没有删除、覆盖或自动升级按钮。
 
+保存超过 15 秒未收到明确回执时，当前表单保留原模板编号、版本和配置包。核对使用 `getAgentTemplate` 并比对该版本内容。查到内容一致便确认已保存，明确查不到时可用同一份输入重试。该操作复用登记动作的幂等约束。
+
 ## 权限与后续接入
 
-四个动作现在全部要求现有可信 Owner 调用上下文。直接 Agent/人事调用拒绝；调用参数中的角色、来源或 owner 标记不能授权。没有 `createAgentFromTemplate`、模型派发、权限授予、联网下载或商城购买动作。
+这些动作均要求可信 Owner 调用上下文。模板中的角色或来源字段无法授予登记权限。目录仅管理配置和版本。
 
 后续人事工具可复用同一目录与预览契约，但须另行确定可查询范围和自动创建政策，并在 Host 限定项目、可用模板、岗位、数量与幂等请求。不要将 Owner 通用动作接口交给人事 Agent。创建配置、启用成员、授权、执行任务必须保持分离；现有成员优先复用与独立审核约束仍需服务端验证。
 

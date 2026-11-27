@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BUILTIN_AGENT_PRESETS } from '../shared/agent-preset-catalog.mjs';
+import { validateAgentPreset } from '../shared/agent-preset.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
 const readFailure = (action, error) => error?.name === 'TimeoutError'
@@ -14,6 +15,11 @@ const templateError = (error) => ({
   'agent-template-owner-required': '仅用户本人可以管理本机模板；没有授予人事 Agent 自动创建权限。',
   'agent-template-registry-full': '本机模板版本已达到当前容量上限，未覆盖或删除已有模板。',
 }[error?.message] || error?.message || '模板操作失败。');
+
+const rejectedSaves = new Set(['agent-template-version-conflict', 'agent-template-version-must-increase',
+  'agent-template-owner-required', 'agent-template-registry-full', 'agent-template-invalid-input',
+  'agent-template-invalid-reference', 'agent-template-builtin-read-only', 'agent-template-invalid-v1-package']);
+const templateVersion = ({ templateId, version }) => `${templateId} v${version}`;
 
 const fallbackTemplates = BUILTIN_AGENT_PRESETS.map(({ key, version, preset }) => ({
   templateId: `builtin:${key}`, version, name: preset.profile.name,
@@ -36,6 +42,7 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
   const [feedback, setFeedback] = useState(null);
   const [templateKey, setTemplateKey] = useState('');
   const [version, setVersion] = useState('1');
+  const [saveRecovery, setSaveRecovery] = useState(null);
   const sequence = useRef(0);
   const available = typeof api?.listAgentTemplates === 'function' && typeof api?.previewAgentTemplate === 'function';
   useEffect(() => () => {
@@ -109,13 +116,50 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
       items: beforeVersion && old?.templateId === templateId ? [...old.items, ...result.items] : result.items,
       nextBeforeVersion: result.nextBeforeVersion }));
   }, templateArea(templateId));
-  const register = () => run(async (active) => {
-    const saved = await api.registerAgentTemplate({ templateId: `local:${templateKey.trim()}`, version: Number(version),
-      preset: { schemaVersion: 1, type: 'agent-preset', profile } });
+  const register = (input) => run(async (active) => {
+    let saved;
+    try { saved = await readWithDeadline(() => api.registerAgentTemplate(input)); }
+    catch (error) {
+      if (!active()) return;
+      if (rejectedSaves.has(error?.message)) { setSaveRecovery(null); throw error; }
+      setSaveRecovery({ input, retry: typeof api.getAgentTemplate !== 'function' });
+      throw new Error('未收到明确的模板保存回执。');
+    }
     if (!active()) return;
-    // Registration is already durable. Do not disguise a later refresh failure as a failed save.
-    return `已保存 ${saved.templateId} v${saved.version}。此操作只保存模板，不创建成员；可刷新目录查看。`;
+    if (saved?.templateId !== input.templateId || saved?.version !== input.version) {
+      setSaveRecovery({ input, retry: typeof api.getAgentTemplate !== 'function' });
+      throw new Error('保存回执的模板编号或版本不一致。');
+    }
+    setSaveRecovery(null);
+    return `已保存 ${templateVersion(input)}。可刷新目录查看。`;
   }, 'save');
+  const confirmSave = (input) => run(async (active) => {
+    const { templateId, version } = input;
+    let saved;
+    try { saved = await readWithDeadline(() => api.getAgentTemplate({ templateId, version })); }
+    catch (error) {
+      if (!active()) return;
+      if (error?.message !== 'agent-template-version-not-found') throw new Error(readFailure('核对模板保存', error));
+      setSaveRecovery({ input, retry: true });
+      return `暂未查到 ${templateVersion(input)}。可以用原内容重试。`;
+    }
+    if (!active()) return;
+    const actual = validateAgentPreset(saved?.preset);
+    if (saved?.templateId !== templateId || saved?.version !== version || !actual.valid) {
+      throw new Error('读回的版本无法核对，请重试核对。');
+    }
+    setSaveRecovery(null);
+    if (JSON.stringify(actual.preset) !== JSON.stringify(input.preset)) throw new Error('agent-template-version-conflict');
+    return `已核对 ${templateVersion(input)}，本次模板已保存。可刷新目录查看。`;
+  }, 'save');
+  const saveCurrentPreview = () => {
+    const preset = validateAgentPreset({ schemaVersion: 1, type: 'agent-preset', profile });
+    if (!preset.valid) {
+      setFeedback({ area: 'save', state: 'error', text: '当前预览不符合 v1 配置包格式。' });
+      return;
+    }
+    void register({ templateId: `local:${templateKey.trim()}`, version: Number(version), preset: preset.preset });
+  };
   const feedbackFor = (area) => {
     if (feedback?.area !== area) return null;
     return <p role={feedback.state === 'error' ? 'alert' : 'status'}>{feedback.text}</p>;
@@ -165,14 +209,21 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
     </div>)}
     {nextAfterId && <button className="button" type="button" disabled={busy || pending} onClick={() => { void load(true); }}>加载更多模板</button>}
     {feedbackFor('more')}
-    {profile && typeof api?.registerAgentTemplate === 'function' && <details className="agent-template-save">
+    {(profile || saveRecovery) && typeof api?.registerAgentTemplate === 'function' && <details className="agent-template-save">
       <summary>保存为我的模板（可选）</summary>
       <fieldset className="agent-organization-catalog-editor">
       <legend>保存当前预览</legend>
-      <p>只保存“{profile.name}”的模板，不保存成员身份、模型、工作区或权限。同编号、同版本不能覆盖。修改后请增加版本号，旧版和已有成员不变。</p>
-      <label>模板编号（英文/数字）<input value={templateKey} maxLength={74} disabled={busy || pending} placeholder="例如 software-review" onChange={(event) => setTemplateKey(event.target.value)} /></label>
-      <label>模板版本<input type="number" min="1" max="1000000" step="1" value={version} disabled={busy || pending} onChange={(event) => setVersion(event.target.value)} /></label>
-      <button className="button" type="button" disabled={busy || pending || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(templateKey.trim()) || !Number.isSafeInteger(Number(version)) || Number(version) < 1 || Number(version) > 1000000} onClick={() => { void register(); }}>保存到模板库</button>
+      <p>“{saveRecovery?.input.preset.profile.name ?? profile.name}”的成员身份、模型、工作区和权限留在本机。同编号、同版本不可覆盖。</p>
+      <label>模板编号（英文/数字）<input value={templateKey} maxLength={74} disabled={busy || pending || Boolean(saveRecovery)} placeholder="例如 software-review" onChange={(event) => setTemplateKey(event.target.value)} /></label>
+      <label>模板版本<input type="number" min="1" max="1000000" step="1" value={version} disabled={busy || pending || Boolean(saveRecovery)} onChange={(event) => setVersion(event.target.value)} /></label>
+      {saveRecovery && <p>{templateVersion(saveRecovery.input)} 的保存结果待核对。</p>}
+      <button className="button" type="button" disabled={busy || pending || (!saveRecovery
+        && (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(templateKey.trim()) || !Number.isSafeInteger(Number(version)) || Number(version) < 1 || Number(version) > 1000000))}
+      onClick={() => {
+        if (!saveRecovery) saveCurrentPreview();
+        else if (saveRecovery.retry) void register(saveRecovery.input);
+        else void confirmSave(saveRecovery.input);
+      }}>{saveRecovery ? (saveRecovery.retry ? '重试原保存' : '核对模板保存') : '保存到模板库'}</button>
       {feedbackFor('save')}
     </fieldset>
     </details>}
