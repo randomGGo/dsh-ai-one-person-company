@@ -875,19 +875,19 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
           if (keyCardIds.size > 1) { skipped++; continue; }
           const priorKeyId = keyCardIds.values().next().value;
           if (savedKey) {
-            card = db.prepare('SELECT id,deleted_at,project_name FROM workbench_cards WHERE id=? AND responsible_agent_id=?').get(savedKey.card_id, definition.agentId);
+            card = db.prepare('SELECT id,deleted_at,archived_at,project_name FROM workbench_cards WHERE id=? AND responsible_agent_id=?').get(savedKey.card_id, definition.agentId);
             if (!card || card.deleted_at || card.project_name !== definition.projectName) { skipped++; continue; }
           } else if (priorKeyId) {
-            card = db.prepare('SELECT id,deleted_at,project_name FROM workbench_cards WHERE id=? AND responsible_agent_id=?').get(priorKeyId, definition.agentId);
+            card = db.prepare('SELECT id,deleted_at,archived_at,project_name FROM workbench_cards WHERE id=? AND responsible_agent_id=?').get(priorKeyId, definition.agentId);
             if (!card || card.deleted_at || card.project_name !== definition.projectName) { skipped++; continue; }
           } else if (definition.defaultId) {
-            card = db.prepare('SELECT id,deleted_at,project_name FROM workbench_cards WHERE id=? AND responsible_agent_id=?').get(definition.defaultId, definition.agentId);
+            card = db.prepare('SELECT id,deleted_at,archived_at,project_name FROM workbench_cards WHERE id=? AND responsible_agent_id=?').get(definition.defaultId, definition.agentId);
             if (card?.deleted_at || (card && card.project_name !== definition.projectName)) { skipped++; continue; }
           }
           if (!card) {
             const candidates = definition.kind === 'project'
-              ? db.prepare('SELECT id,deleted_at,project_name FROM workbench_cards WHERE responsible_agent_id=? AND project_name IS ? ORDER BY id').all(definition.agentId, definition.projectName)
-              : db.prepare('SELECT id,deleted_at,project_name FROM workbench_cards WHERE responsible_agent_id=? AND project_name IS ? AND title=? ORDER BY id').all(definition.agentId, definition.projectName, definition.title);
+              ? db.prepare('SELECT id,deleted_at,archived_at,project_name FROM workbench_cards WHERE responsible_agent_id=? AND project_name IS ? ORDER BY id').all(definition.agentId, definition.projectName)
+              : db.prepare('SELECT id,deleted_at,archived_at,project_name FROM workbench_cards WHERE responsible_agent_id=? AND project_name IS ? AND title=? ORDER BY id').all(definition.agentId, definition.projectName, definition.title);
             if (candidates.length > 1) { skipped++; continue; }
             card = candidates[0] ?? null;
             if (card?.deleted_at) { skipped++; continue; }
@@ -904,9 +904,9 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
               ? '默认占位卡片；尚未连接真实协作档案或档案索引。'
               : definition.defaultId === DEFAULT_WORKBENCH_CARD_ID ? `${ACTIVE_PROJECT_NAME}默认项目卡片；不连接外部项目账号或数据源。` : null;
             if (placeholder) {
-              const current = db.prepare('SELECT description FROM workbench_cards WHERE id=? AND deleted_at IS NULL').get(card.id);
+              const current = db.prepare('SELECT description,archived_at FROM workbench_cards WHERE id=? AND deleted_at IS NULL').get(card.id);
               const hasHandoffs = db.prepare('SELECT 1 FROM workbench_handoffs WHERE card_id=? LIMIT 1').get(card.id);
-              if (current?.description === placeholder && !hasHandoffs) db.prepare('UPDATE workbench_cards SET description=?,updated_at=? WHERE id=? AND deleted_at IS NULL').run(definition.description, at, card.id);
+              if (current?.description === placeholder && current.archived_at === null && !hasHandoffs) db.prepare('UPDATE workbench_cards SET description=?,updated_at=? WHERE id=? AND deleted_at IS NULL AND archived_at IS NULL').run(definition.description, at, card.id);
             }
           }
           db.prepare('INSERT OR IGNORE INTO archive_workspace_sync_keys(stable_key,card_id,agent_id,created_at) VALUES(?,?,?,?)').run(definition.key, card.id, definition.agentId, at);

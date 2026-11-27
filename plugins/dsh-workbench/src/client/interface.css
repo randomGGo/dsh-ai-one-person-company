@@ -761,11 +761,15 @@
   padding: var(--wb-space-panel, 16px);
   gap: var(--wb-space-component, 12px);
 }
-.workbench .overview-card-list > :is(.overview-card-origin, .overview-card-heading, .business-card-grid, .overview-card-groups, .workspace-empty) {
+.workbench .overview-card-list > :is(.overview-card-origin, .overview-card-heading, .business-card-grid, .overview-card-groups, .workspace-empty, .overview-card-archives) {
   width: 100%;
   max-width: 72rem;
   min-width: 0;
 }
+.workbench .overview-card-archives > button { margin: 0 0 8px; }
+.workbench .overview-archived-card { border-top: 1px solid #344556; padding: 10px 0; }
+.workbench .overview-archived-card > .button-row > div { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.workbench .overview-archived-card > .button-row small { display: block; color: var(--wb-command-muted, #a8b8cc); }
 .workbench .overview-card-list .overview-card-origin {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   color: var(--wb-command-muted, #a8b8cc); font-size: 12px;

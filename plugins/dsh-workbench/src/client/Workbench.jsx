@@ -7,6 +7,7 @@ import pluginPackage from '../../package.json';
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { CardDeleteControl } from './CardDeleteControl.jsx';
+import { ArchivedCardsPanel, CardArchiveControl } from './CardArchive.jsx';
 import { diagnosticEnvironment } from './SupportDiagnostic.jsx';
 import { buildCardInput, buildMetricInput, cardBaseline, cardSaveFields, matchesCardSave, matchesMetricSave, metricBaseline, completedResultForHandoff, executionStatusText, handoffsForCard, messageOf, nativeTextAuthorizationStatus, nativeTextCompletionDisclosure, submitHandoff } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
@@ -632,6 +633,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (activeTab === 'agentSettings' && teamProposalRequest) setTeamProposalRequest(null);
   }, [activeTab, teamProposalRequest]);
   const [overviewView, setOverviewView] = useState(readOverviewView);
+  const [cardArchiveRevision, setCardArchiveRevision] = useState(0);
   const [projectOverviewVisited, setProjectOverviewVisited] = useState(overviewView === 'projects');
   const chooseOverviewView = (next) => {
     if (next === overviewView) return true;
@@ -657,7 +659,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const archivedFromCardHistory = Boolean(archivedHandoff && cardHistoryOrigin?.cardId === archivedHandoff.cardId);
   const cardHistoryFallbackLabel = cardHistoryOrigin?.tab === 'agentSettings' ? '返回 Agent 名册' : '返回卡片列表';
   const [overviewTaskOrigin, setOverviewTaskOrigin] = useState(null);
-  const overviewTaskReturnLabel = { patrol: '返回巡查记录', project: '返回项目周期', card: '返回业务卡' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
+  const overviewTaskReturnLabel = { patrol: '返回巡查记录', project: '返回项目周期', card: '返回业务卡', 'card-archive': '返回已归档卡片' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
   useEffect(() => {
     if (activeTab !== 'todo' && overviewTaskOrigin) setOverviewTaskOrigin(null);
   }, [activeTab, overviewTaskOrigin]);
@@ -1524,6 +1526,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (replacement?.getClientRects().length && !replacement.disabled) replacement.focus();
         else setOverviewTaskReturn({ ...task });
       });
+    } else if (section === 'card-archive') {
+      restoreDetailOrigin(location, () => overviewListPane.current?.querySelector('.overview-card-archives > summary')?.focus());
     } else {
       restoreDetailOrigin(location, () => focusCeoTaskSource(section),
         () => clearStickyCeoToolbar(location.element, overviewSupportRef.current));
@@ -2066,7 +2070,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setTemporaryAssignmentDraft((old) => old.agentId === input.agentId ? { cardId: old.cardId, agentId: '', reason: '' } : old);
     try { setWorkspace(workspaceWithDefaults(await readVisibleWorkspace())); }
     catch { setRefreshStatus('Agent 已停用，但工作台读回失败；请刷新核对当前配置。'); }
-  }, 'Agent 已停用；卡片和直属下级已按确认结果交接，任务历史与权限配置保留');
+  }, 'Agent 已归档。负责卡片和直属下级已按确认结果交接，任务历史保留。');
 
   const previewAgentReactivation = async (agentId) => {
     if (hasUnsavedDraft || (!preview && workspace.companyRolesCapability !== true)
@@ -2107,6 +2111,37 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (hasUnsavedDraft) throw new Error('请先保存或放弃当前草稿，再读取保存版本');
     if (typeof adapter.getAgentProfileVersion !== 'function') throw new Error('当前宿主不支持读取 Agent 保存版本');
     return adapter.getAgentProfileVersion({ agentId, versionId });
+  };
+
+  const cardArchiveAvailable = workspace.cardArchiveCapability === true
+    && typeof adapter.listArchivedCards === 'function' && typeof adapter.setCardArchived === 'function';
+  const changeCardArchive = (card, archived, reportError) => {
+    if (hasUnsavedDraft || !cardArchiveAvailable) return false;
+    return run(async () => {
+      const saved = await readWithDeadline(() => adapter.setCardArchived({
+        cardId: card.id, archived, expectedUpdatedAt: card.updatedAt,
+      }));
+      if (saved?.id !== card.id || Boolean(saved.archivedAt) !== archived) {
+        throw new Error('未确认卡片状态。请刷新后核对。');
+      }
+      setWorkspace(old => ({ ...old, cards: archived ? old.cards.filter(item => item.id !== card.id) : [saved, ...old.cards.filter(item => item.id !== card.id)] }));
+      setCardArchiveRevision(old => old + 1);
+      if (archived) {
+        if (selectedId === card.id) closeDetails({ restoreFocus: false });
+        setComposerCardId(old => old === card.id ? '' : old);
+        requestAnimationFrame(() => (overviewListPane.current?.querySelector('.overview-card-archives > summary')
+          ?? overviewListControl.current)?.focus());
+      }
+    }, archived ? '卡片已归档，可在「已归档卡片」查看或恢复。' : '卡片已恢复，可在卡片列表和新交办中选择。', (reason) => {
+      const message = {
+        'card-archive-blocked': '这张卡片还有待处理工作。请在待办处理完后再归档。',
+        'card-archive-conflict': '卡片状态已变化。请刷新工作台后再试。',
+        'card-not-found': '这张卡片已不可用。请刷新后核对。',
+        '读取超过 15 秒': '暂未确认卡片状态。请刷新工作台或归档列表核对。',
+      }[reason] ?? reason;
+      if (reportError) reportError(message);
+      else setError(message);
+    });
   };
 
   const deleteCard = async (card) => {
@@ -4172,6 +4207,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           })}
           query={overviewCardAgentId ? overviewScopedSearch : overviewCardSearch} onQueryChange={overviewCardAgentId ? setOverviewScopedSearch : setOverviewCardSearch}
           scope={overviewCardScope} onScopeChange={setOverviewCardScope} readFeedback={overviewRowFeedback}
+          archivedCards={!overviewCardAgentId && cardArchiveAvailable && <ArchivedCardsPanel adapter={adapter}
+            revision={cardArchiveRevision} busy={busy || hasUnsavedDraft} historyBusy={busy}
+            handoffs={overviewHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} describeExecution={overviewExecutionStatus}
+            onRestore={card => changeCardArchive(card, false)}
+            onViewTask={(task, trigger, card) => viewOverviewHandoff(task, { trigger, expectedCardId: card.id, overviewTaskSource: 'card-archive' })} />}
           returnedTask={overviewTaskReturn?.view === 'list' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}
         /></div>}
         {projectOverviewVisited && <div ref={overviewProjectPane} className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
@@ -4469,7 +4509,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {todoTaskHeading && todoTaskHeading !== todoTaskGoal && <FullTaskGoal key={selectedHandoffId} goal={todoTaskGoal} />}
         {selectedCard && !editingCard && <CardContext className="task-card-context">
           {todoTaskHeading && <summary>业务卡片上下文：{selectedCard.title} · 负责人与资料</summary>}
-          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCardAssignee.state === 'assigned' ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button>{typeof adapter.deleteCard === 'function' && <CardDeleteControl key={selectedCard.id} title={selectedCard.title} busy={busy} draftPending={hasUnsavedDraft} onDelete={() => deleteCard(selectedCard)} />}</div>
+          <div className="detail-actions"><button className="button button-primary" type="button" disabled={busy} onClick={() => startCardHandoff(selectedCard)}>{selectedCardAssignee.state === 'assigned' ? '交办此卡片' : '选择负责人并交办'}</button><button className="button" type="button" disabled={busy || cardReferenceDirty} onClick={() => openCardSettings(selectedCard)}>编辑卡片资料</button>
+            {activeTab === 'overview' && cardArchiveAvailable && <CardArchiveControl key={`archive:${selectedCard.id}`} card={selectedCard}
+              locked={busy || hasUnsavedDraft} onArchive={(card, onError) => changeCardArchive(card, true, onError)} />}
+            {typeof adapter.deleteCard === 'function' && <CardDeleteControl key={selectedCard.id} title={selectedCard.title} busy={busy} draftPending={hasUnsavedDraft} onDelete={() => deleteCard(selectedCard)} />}</div>
           {selectedCard.groupName && <p className="muted">分组：{selectedCard.groupName}</p>}
           <div className="detail-facts"><p><small>归属项目</small><b>{selectedCard.projectName || '未归属项目'}</b></p><p><small>负责 Agent</small><b>{selectedCardAssignee.label}</b></p></div>
           {(activeTab === 'overview' || activeTab === 'agentSettings') && <CardRunHistory key={selectedCard.id} cardId={selectedCard.id} handoffs={overviewHandoffs}
@@ -4889,7 +4932,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </section>}
       </aside>}
     {archivedTodoDetail
-      && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail" aria-label="已删除卡片的历史交办详情"
+      && <section ref={archivedHandoffRef} className="handoff-box archived-handoff-detail"
+        aria-label={overviewTaskOrigin?.section === 'card-archive' ? '已归档卡片的历史交办详情'
+          : cardArchiveAvailable ? '历史交办详情' : '已删除卡片的历史交办详情'}
         onFocusCapture={keepTaskKeyboardFocusVisible}>
       <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedHandoff.goal)}</h2></div>
         <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>{overviewTaskOrigin ? overviewTaskReturnLabel : archivedFromCardHistory ? cardHistoryFallbackLabel : '返回任务列表'}</button></div>
@@ -4897,7 +4942,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <p className="status-pill">{archivedWorkflow?.activity?.label ?? executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
       {taskGoalPreview(archivedHandoff.goal) !== archivedHandoff.goal && <FullTaskGoal key={archivedHandoff.id} goal={archivedHandoff.goal} />}
       <div className="handoff-snapshot">
-        <p><b>原卡片：</b>{archivedHandoff.snapshot?.card?.title ?? '卡片已删除'} · {archivedHandoff.snapshot?.card?.projectName || '未归属项目'}</p>
+        <p><b>原卡片：</b>{archivedHandoff.snapshot?.card?.title ?? '卡片资料不可用'} · {archivedHandoff.snapshot?.card?.projectName || '未归属项目'}</p>
         <p><b>冻结 Agent：</b>{archivedHandoff.snapshot?.agent?.name ?? '未知'}</p>
         {archivedHandoff.snapshot?.card
           ? <TaskCardSnapshot key={archivedHandoff.id} snapshot={archivedHandoff.snapshot} archived />

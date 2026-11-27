@@ -1,0 +1,161 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+
+import { WorkbenchStore } from '../src/host/store.mjs';
+import { createDesktopProduct } from '../src/host/desktop-product.mjs';
+import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
+import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+
+const stateDirs = [];
+const stores = [];
+const products = [];
+
+function openStore() {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-card-archive-'));
+  stateDirs.push(stateDir);
+  const store = new WorkbenchStore(stateDir, { syntheticExecutionIsolation: () => true });
+  stores.push(store);
+  return { store, stateDir };
+}
+
+afterEach(async () => {
+  for (const product of products.splice(0)) await product.close?.();
+  for (const store of stores.splice(0)) store.close();
+  for (const stateDir of stateDirs.splice(0)) fs.rmSync(stateDir, { recursive: true, force: true });
+});
+
+describe('card archive Host contract', () => {
+  it('migrates an older workbench_cards schema additively', () => {
+    const { store, stateDir } = openStore();
+    const card = store.saveCard({ title: '旧库卡片' });
+    store.close();
+    stores.splice(stores.indexOf(store), 1);
+    const oldDb = new DatabaseSync(path.join(stateDir, 'dsh-workbench.sqlite3'));
+    oldDb.exec('ALTER TABLE workbench_cards DROP COLUMN archived_at');
+    oldDb.close();
+
+    const migrated = new WorkbenchStore(stateDir, { syntheticExecutionIsolation: () => true });
+    stores.push(migrated);
+    expect(migrated.getCard(card.id)).toMatchObject({ id: card.id, archivedAt: null });
+    expect(migrated.db.prepare('PRAGMA integrity_check').get().integrity_check).toBe('ok');
+    expect(migrated.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+
+  it('archives reversibly while retaining metrics, links, assigned owner and history', () => {
+    const { store } = openStore();
+    ensureDefaultOrganization(store);
+    const owner = store.listAgents().find((agent) => agent.id === 'dsh-workbench-default-org-v1-ceo');
+    const card = store.saveCard({ title: '待归档卡', projectName: '归档项目', responsibleAgentId: owner.id });
+    const linked = store.saveCard({ title: '关联卡' });
+    store.addCardLink(card.id, linked.id);
+    const metricId = randomUUID();
+    const metric = store.saveMetric({ id: metricId, cardId: card.id, name: '指标', value: 2, unit: '次', period: '本周', sourceLabel: '人工', createOnly: true }).metrics[0];
+    store.saveMetric({ ...metric, value: 3, source: 'manual' });
+    const receiptMetric = store.saveMetric({ id: randomUUID(), cardId: card.id, name: '幂等指标', value: 1, unit: '次', period: '本周', sourceLabel: '人工', createOnly: true }).metrics[0];
+
+    const first = store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt });
+    expect(first.archivedAt).toBeTruthy();
+    expect(Date.parse(first.updatedAt)).toBeGreaterThan(Date.parse(card.updatedAt));
+    expect(store.listCards().map((item) => item.id)).not.toContain(card.id);
+    expect(store.listArchivedCards()).toContainEqual(expect.objectContaining({ id: card.id, archivedAt: first.archivedAt,
+      responsibleAgentId: owner.id, metrics: expect.arrayContaining([expect.objectContaining({ id: metricId, value: 3 }), expect.objectContaining({ id: receiptMetric.id, value: 1 })]) }));
+    expect(store.getCard(card.id)).toMatchObject({ archivedAt: first.archivedAt, responsibleAgentId: owner.id });
+    expect(store.listCardLinks(card.id)).toEqual([{ cardId: card.id < linked.id ? card.id : linked.id,
+      relatedCardId: card.id < linked.id ? linked.id : card.id }]);
+    expect(store.listMetricHistory(card.id, metricId)).toHaveLength(1);
+    expect(store.saveMetric({ ...receiptMetric, createOnly: true })).toMatchObject({ id: card.id, archivedAt: first.archivedAt });
+    expect(() => store.saveCard({ ...first, title: '不能编辑' })).toThrow('card-archived');
+    expect(() => store.saveMetric({ ...metric, value: 4, source: 'manual' })).toThrow('card-archived');
+    expect(() => store.addCardLink(card.id, linked.id)).toThrow('card-archived');
+    expect(() => store.deleteCard(card.id)).toThrow('card-archived');
+
+    const replay = store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt });
+    expect(replay).toEqual(first);
+    expect(() => store.setCardArchived({ cardId: card.id, archived: false, expectedUpdatedAt: card.updatedAt }))
+      .toThrow('card-archive-conflict');
+    const restored = store.setCardArchived({ cardId: card.id, archived: false, expectedUpdatedAt: first.updatedAt });
+    expect(restored).toMatchObject({ archivedAt: null, responsibleAgentId: owner.id });
+    expect(Date.parse(restored.updatedAt)).toBeGreaterThan(Date.parse(first.updatedAt));
+    expect(store.listCards().some((item) => item.id === card.id)).toBe(true);
+    expect(store.listArchivedCards().some((item) => item.id === card.id)).toBe(false);
+    expect(store.listMetricHistory(card.id, metricId)).toHaveLength(1);
+  });
+
+  it('blocks unfinished work, associated targets and workflow acceptance, but permits a completed open query history', async () => {
+    const { store, stateDir } = openStore();
+    ensureDefaultOrganization(store);
+    const card = store.saveCard({ title: '有关联工作的卡片' });
+    const agent = store.listAgents().find((item) => item.id === 'dsh-workbench-default-org-v1-ceo');
+    const target = store.saveUnassignedTarget({ requestId: randomUUID(), goal: '待归属目标' });
+    store.updateUnassignedTargetCard({ targetId: target.id, cardId: card.id, expectedCardId: null });
+    expect(() => store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt }))
+      .toThrow('card-archive-blocked');
+    store.updateUnassignedTargetCard({ targetId: target.id, cardId: null, expectedCardId: card.id });
+
+    const handoff = store.createHandoff({ requestId: randomUUID(), goal: '未完成任务', cardId: card.id, agentId: agent.id });
+    expect(() => store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt }))
+      .toThrow('card-archive-blocked');
+    store.db.prepare("UPDATE workbench_handoffs SET execution_status='completed' WHERE id=?").run(handoff.id);
+    store.db.exec(`CREATE TABLE workbench_goal_workflows (handoff_id TEXT PRIMARY KEY, binding_json TEXT NOT NULL, workflow_json TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT`);
+    store.db.prepare('INSERT INTO workbench_goal_workflows VALUES (?,?,?,?)').run(handoff.id, '{}', JSON.stringify({ handoffId: handoff.id, status: 'active', steps: [] }), new Date().toISOString());
+    expect(() => store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt }))
+      .toThrow('card-archive-blocked');
+    store.db.prepare('DELETE FROM workbench_goal_workflows WHERE handoff_id=?').run(handoff.id);
+
+    const acceptance = { handoffId: handoff.id, status: 'complete', steps: [{ id: 'step-1', title: '验收步骤', status: 'accepted', attempt: 1,
+      result: { summary: '已审核结果' }, review: { decision: 'accept' }, attempts: [{ attempt: 1, resultDigest: 'a'.repeat(64),
+        result: { summary: '已审核结果' }, review: { decision: 'accept' } }] }] };
+    store.db.prepare('INSERT INTO workbench_goal_workflows VALUES (?,?,?,?)').run(handoff.id, '{}', JSON.stringify(acceptance), new Date().toISOString());
+    expect(() => store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt }))
+      .toThrow('card-archive-blocked');
+    store.db.prepare('DELETE FROM workbench_goal_workflows WHERE handoff_id=?').run(handoff.id);
+
+    const query = store.createHandoff({ requestId: randomUUID(), goal: '完成的问题', cardId: card.id, agentId: agent.id, query: true });
+    store.db.prepare("UPDATE workbench_handoffs SET execution_status='completed',execution_result_json=? WHERE id=?")
+      .run(JSON.stringify({ summary: '历史答案' }), query.id);
+    const beforeArchive = store.getCard(card.id);
+    const archived = store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: beforeArchive.updatedAt });
+    expect(archived.archivedAt).toBeTruthy();
+    expect(store.getHandoff(query.id).execution.result.summary).toBe('历史答案');
+    expect(() => store.createHandoff({ requestId: randomUUID(), goal: '不能开始', cardId: card.id, agentId: agent.id }))
+      .toThrow('card-archived');
+    expect(() => store.createQueryFollowup({ threadId: query.snapshot.queryThread.threadId, goal: '不能续问',
+      requestId: randomUUID(), expectedParentHandoffId: query.id })).toThrow('card-archived');
+    expect(store.listHandoffs().map((item) => item.id)).toContain(query.id);
+    expect(store.getCard(card.id).archivedAt).toBe(archived.archivedAt);
+
+    const cancelledCard = store.saveCard({ title: '已取消任务卡' });
+    const cancelled = store.createHandoff({ requestId: randomUUID(), goal: '已取消任务', cardId: cancelledCard.id, agentId: agent.id });
+    store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'cancelled',?)")
+      .run(cancelled.id, new Date().toISOString());
+    expect(store.setCardArchived({ cardId: cancelledCard.id, archived: true, expectedUpdatedAt: cancelledCard.updatedAt }).archivedAt).toBeTruthy();
+
+    const acceptedRootCard = store.saveCard({ title: '已完成分工卡' });
+    const acceptedRoot = store.createHandoff({ requestId: randomUUID(), goal: '已完成的分工', cardId: acceptedRootCard.id, agentId: agent.id });
+    store.db.prepare('INSERT INTO workbench_goal_workflows VALUES (?,?,?,?)').run(acceptedRoot.id, '{}',
+      JSON.stringify({ handoffId: acceptedRoot.id, status: 'complete', steps: [] }), new Date().toISOString());
+    expect(store.setCardArchived({ cardId: acceptedRootCard.id, archived: true, expectedUpdatedAt: acceptedRootCard.updatedAt }).archivedAt).toBeTruthy();
+  });
+
+  it('exposes archive actions only through Owner product actions and advertises Host capability', async () => {
+    const { store, stateDir } = openStore();
+    ensureDefaultOrganization(store);
+    const product = await createDesktopProduct({ store, stateDir });
+    products.push(product);
+    class RemoteBase { constructor(ctx) { this.ctx = ctx; } }
+    const Service = createWorkbenchRemoteService({ Remote: () => () => {}, TypertRemoteService: RemoteBase });
+    const owner = new Service({ invocation: { peer: { principal: { kind: 'owner' } } } }, store, {}, product);
+    const guest = new Service({ invocation: { peer: { principal: { kind: 'guest' } } } }, store, {}, product);
+    const card = store.saveCard({ title: 'Owner action card' });
+    expect((await owner.getWorkspace()).cardArchiveCapability).toBe(true);
+    const archived = await owner.invokeProductAction({ method: 'setCardArchived', args: [{ cardId: card.id, archived: true,
+      expectedUpdatedAt: card.updatedAt }] });
+    expect(archived.value).toMatchObject({ id: card.id, archivedAt: expect.any(String) });
+    expect((await owner.invokeProductAction({ method: 'listArchivedCards', args: [] })).value).toContainEqual(expect.objectContaining({ id: card.id }));
+    await expect(guest.invokeProductAction({ method: 'listArchivedCards', args: [] })).rejects.toThrow('owner-required');
+  });
+});

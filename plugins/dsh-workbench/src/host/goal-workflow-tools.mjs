@@ -119,9 +119,9 @@ export function createGoalWorkflowTools({ store, goalWorkflow, goalWorkflowConti
         if (nativeScope) {
           const approved = nativeScope.candidateCards.find((card) => card.id === cardId);
           const live = store.db.prepare(`SELECT id,title,project_name AS projectName,responsible_agent_id AS responsibleAgentId
-            FROM workbench_cards WHERE id=? AND deleted_at IS NULL`).get(cardId);
+            FROM workbench_cards WHERE id=? AND deleted_at IS NULL AND archived_at IS NULL`).get(cardId);
           if (!approved || !live || JSON.stringify(live) !== JSON.stringify(approved)) throw new Error('goal-target-card-outside-authorized-scope');
-        } else if (!store.getCard(cardId)) throw new Error('goal-target-card-unavailable');
+        } else store.requireActiveCard(cardId);
       } else {
         const title = decision.title;
         const projectName = decision.projectName === null ? null : decision.projectName;
@@ -129,7 +129,7 @@ export function createGoalWorkflowTools({ store, goalWorkflow, goalWorkflowConti
         if (typeof title !== 'string' || !title.trim() || title.trim().length > 120
           || (projectName !== null && (typeof projectName !== 'string' || !projectName.trim() || projectName.trim().length > 120))
           || typeof description !== 'string' || description.trim().length > 4000) throw new Error('goal-target-card-invalid');
-        const exact = store.db.prepare('SELECT id FROM workbench_cards WHERE title=? COLLATE BINARY AND deleted_at IS NULL').all(title.trim());
+        const exact = store.db.prepare('SELECT id FROM workbench_cards WHERE title=? COLLATE BINARY AND deleted_at IS NULL AND archived_at IS NULL').all(title.trim());
         if (nativeScope) {
           const projectNames = new Set(nativeScope.candidateCards.map((card) => card.projectName).filter(Boolean));
           if (projectName !== null && !projectNames.has(projectName.trim())) throw new Error('goal-target-project-outside-authorized-scope');

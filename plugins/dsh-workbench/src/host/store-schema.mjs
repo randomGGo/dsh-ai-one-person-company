@@ -8,7 +8,8 @@ export const WORKBENCH_SCHEMA_DDL = `
     description TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    deleted_at TEXT
+    deleted_at TEXT,
+    archived_at TEXT
   ) STRICT;
   CREATE TABLE IF NOT EXISTS workbench_agent_profiles (
     agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,

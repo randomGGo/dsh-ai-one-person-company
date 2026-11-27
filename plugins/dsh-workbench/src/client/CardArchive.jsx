@@ -1,0 +1,97 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { CardRunHistory } from './CardRunHistory.jsx';
+import { readWithDeadline } from './workspace-read.mjs';
+import { cardSelectionContexts } from './workspace-navigation.mjs';
+
+export function CardArchiveControl({ card, locked, onArchive }) {
+  const headingId = useId();
+  const copyId = useId();
+  const dialog = useRef(null);
+  const trigger = useRef(null);
+  const cancel = useRef(null);
+  const submitting = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const close = () => {
+    if (submitting.current) return;
+    dialog.current?.close();
+    trigger.current?.focus();
+  };
+
+  return <>
+    <button ref={trigger} className="button" type="button" aria-haspopup="dialog" disabled={locked} onClick={() => {
+      setError('');
+      dialog.current?.showModal();
+      cancel.current?.focus();
+    }}>归档卡片</button>
+    <dialog ref={dialog} className="card-delete-dialog" aria-labelledby={headingId} aria-describedby={copyId}
+      onCancel={event => { event.preventDefault(); close(); }}>
+      <h3 id={headingId}>归档业务卡片？</h3>
+      <p id={copyId}>「{card.title}」会从总览和新交办中收起。资料、指标、关联和历史任务会保留，可在「卡片列表 → 已归档卡片」恢复。</p>
+      {error && <p className="card-delete-failure" role="alert">{error}</p>}
+      <div className="card-delete-dialog-actions">
+        <button ref={cancel} className="button" type="button" aria-disabled={saving || undefined} onClick={close}>取消</button>
+        <button className="button button-primary" type="button" disabled={locked || saving} onClick={async () => {
+          if (submitting.current) return;
+          submitting.current = true;
+          setSaving(true);
+          setError('');
+          try {
+            if (await onArchive(card, setError)) dialog.current?.close();
+          } finally {
+            submitting.current = false;
+            setSaving(false);
+          }
+        }}>{saving ? '正在归档…' : '确认归档卡片'}</button>
+      </div>
+    </dialog>
+  </>;
+}
+
+export function ArchivedCardsPanel({ adapter, revision, busy, historyBusy, handoffs, unreadableHandoffs, describeExecution, onRestore, onViewTask }) {
+  const [open, setOpen] = useState(false);
+  const [read, setRead] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const [expanded, setExpanded] = useState(null);
+  const summary = useRef(null);
+  const current = read?.adapter === adapter && read.revision === revision && read.attempt === attempt ? read : null;
+  const contexts = cardSelectionContexts(current?.cards ?? []);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const key = { adapter, revision, attempt };
+    readWithDeadline(() => adapter.listArchivedCards(), controller).then(cards => {
+      if (!Array.isArray(cards)) throw new Error('invalid-archived-cards');
+      if (!controller.signal.aborted) setRead({ ...key, cards });
+    }).catch(reason => {
+      if (controller.signal.reason?.name !== 'AbortError') {
+        setRead({ ...key, error: reason?.name === 'TimeoutError' ? '归档卡片读取超时。' : '暂时无法读取归档卡片。' });
+      }
+    });
+    return () => controller.abort();
+  }, [adapter, revision, attempt, open]);
+
+  return <details className="overview-card-archives card-detail-fold" open={open}
+    onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
+    <summary ref={summary}>已归档卡片</summary>
+    {open && <>
+      {!current && <p role="status">正在读取归档卡片…</p>}
+      {current?.error && <p role="alert">{current.error}</p>}
+      {current && <button className="button" type="button" disabled={historyBusy} onClick={() => setAttempt(value => value + 1)}>刷新归档列表</button>}
+      {current?.cards?.length === 0 && <p className="empty">暂无已归档的卡片。</p>}
+      {current?.cards?.map(card => <section key={card.id} className="overview-archived-card">
+        <div className="button-row">
+          <div><b>{card.title}</b><small>{contexts.get(card.id) || [card.projectName, card.groupName].filter(Boolean).join(' · ') || '未归属项目'}</small></div>
+          <button className="button" type="button" disabled={historyBusy} aria-expanded={expanded === card.id}
+            onClick={() => setExpanded(expanded === card.id ? null : card.id)}>查看历史任务</button>
+          <button className="button" type="button" disabled={busy}
+            aria-label={`恢复卡片：${[card.title, contexts.get(card.id)].filter(Boolean).join(' · ')}`}
+            onClick={async () => { if (await onRestore(card)) summary.current?.focus(); }}>恢复卡片</button>
+        </div>
+        {expanded === card.id && <CardRunHistory cardId={card.id} handoffs={handoffs} unreadableHandoffs={unreadableHandoffs}
+          describeExecution={describeExecution} busy={historyBusy} onOpen={(task, trigger) => onViewTask(task, trigger, card)} />}
+      </section>)}
+    </>}
+  </details>;
+}

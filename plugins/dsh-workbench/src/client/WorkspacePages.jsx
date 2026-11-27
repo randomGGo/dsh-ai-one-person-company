@@ -90,7 +90,7 @@ function WorkspaceSearch({ label, placeholder, query, onQueryChange, inputRef, r
   </div>;
 }
 
-export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy, onSelectCard, onViewHandoff, executionStatus, statusForTask, query, onQueryChange, scope = '', onScopeChange, ownerId, onClearOwner, onBackToGraph, readFeedback, returnedTask, onDismissReturnedTask }) {
+export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy, onSelectCard, onViewHandoff, executionStatus, statusForTask, query, onQueryChange, scope = '', onScopeChange, ownerId, onClearOwner, onBackToGraph, readFeedback, returnedTask, onDismissReturnedTask, archivedCards }) {
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs, statusForTask), [handoffs, statusForTask]);
   const heading = useRef(null);
   const searchInput = useRef(null);
@@ -136,6 +136,7 @@ export function OverviewCardList({ cards, starterCardIds, agents, handoffs, busy
         <WorkspaceSearch label="查找卡片" placeholder="标题、项目、分组、负责人或卡片编号" query={query} onQueryChange={onQueryChange} inputRef={searchInput} />
       </div>
     </header>
+    {archivedCards}
     {!feedbackCard && (!readFromReturnNotice || !returnedTask) && readFeedback?.content}
     {returnedTask && <OverviewTaskReturnNotice task={returnedTask} cards={cards} handoffs={handoffs} busy={busy} executionStatus={executionStatus}
       onViewHandoff={onViewHandoff} onDismiss={onDismissReturnedTask} searchInput={searchInput}

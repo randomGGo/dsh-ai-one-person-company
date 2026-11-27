@@ -4,6 +4,7 @@ import { captureTaskExecutionHost, compareTaskExecutionHost } from './task-execu
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
+import { pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import path from 'node:path';
 import { isPromise } from 'node:util/types';
 import { DatabaseSync } from 'node:sqlite';
@@ -400,6 +401,7 @@ function toCard(row, metrics = []) {
     description: row.description,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    archivedAt: row.archived_at ?? null,
     metrics,
   };
 }
@@ -782,6 +784,7 @@ export class WorkbenchStore {
     this.transaction(() => {
       const cardColumns = new Set(this.db.prepare('PRAGMA table_info(workbench_cards)').all().map((column) => column.name));
       if (!cardColumns.has('deleted_at')) this.db.exec('ALTER TABLE workbench_cards ADD COLUMN deleted_at TEXT');
+      if (!cardColumns.has('archived_at')) this.db.exec('ALTER TABLE workbench_cards ADD COLUMN archived_at TEXT');
       if (!cardColumns.has('group_name')) this.db.exec('ALTER TABLE workbench_cards ADD COLUMN group_name TEXT');
       const permissionColumns = new Set(this.db.prepare('PRAGMA table_info(workbench_execution_permission_requests)').all().map((column) => column.name));
       if (!permissionColumns.has('terminal_commands_json')) this.db.exec("ALTER TABLE workbench_execution_permission_requests ADD COLUMN terminal_commands_json TEXT NOT NULL DEFAULT '[]'");
@@ -924,12 +927,12 @@ export class WorkbenchStore {
 
   listProjectNames() {
     return this.db.prepare(`SELECT DISTINCT project_name AS name FROM workbench_cards
-      WHERE project_name IS NOT NULL AND deleted_at IS NULL ORDER BY project_name`).all().map((row) => row.name);
+      WHERE project_name IS NOT NULL AND deleted_at IS NULL AND archived_at IS NULL ORDER BY project_name`).all().map((row) => row.name);
   }
 
   listProjectProgress() {
     return this.db.prepare(`SELECT progress.* FROM workbench_project_progress progress
-      WHERE EXISTS (SELECT 1 FROM workbench_cards card WHERE card.project_name=progress.project_name AND card.deleted_at IS NULL)
+      WHERE EXISTS (SELECT 1 FROM workbench_cards card WHERE card.project_name=progress.project_name AND card.deleted_at IS NULL AND card.archived_at IS NULL)
       ORDER BY progress.project_name COLLATE BINARY`).all().map(toProjectProgress);
   }
 
@@ -1726,7 +1729,7 @@ export class WorkbenchStore {
     const desired = { checkDate, lastProgressDate, lastProgressNote: lastProgressDate ? (typeof input.lastProgressNote === 'string' ? input.lastProgressNote.trim().slice(0, 240) : '') : '', businessStatus: input.businessStatus, statusReason: input.businessStatus !== 'normal' && typeof input.statusReason === 'string' ? input.statusReason.trim().slice(0, 400) : '' };
     const at = new Date().toISOString();
     return this.transaction(() => {
-      if (!this.db.prepare('SELECT 1 FROM workbench_cards WHERE project_name=? AND deleted_at IS NULL LIMIT 1').get(projectName)) throw new Error('project-not-found');
+      if (!this.db.prepare('SELECT 1 FROM workbench_cards WHERE project_name=? AND deleted_at IS NULL AND archived_at IS NULL LIMIT 1').get(projectName)) throw new Error('project-not-found');
       let values = desired;
       if (input.baseline) {
         const row = this.db.prepare('SELECT * FROM workbench_project_progress WHERE project_name=?').get(projectName);
@@ -1748,7 +1751,7 @@ export class WorkbenchStore {
       WHERE agent_id IN (SELECT value FROM json_each(?))`).all(scope);
     const profiles = new Map(profileRows.map((row) => [row.agent_id, row]));
     const cardIds = new Map(enabled.map(({ id }) => [id, []]));
-    for (const row of this.db.prepare(`SELECT id,responsible_agent_id FROM workbench_cards WHERE deleted_at IS NULL
+    for (const row of this.db.prepare(`SELECT id,responsible_agent_id FROM workbench_cards WHERE deleted_at IS NULL AND archived_at IS NULL
       AND responsible_agent_id IN (SELECT value FROM json_each(?)) ORDER BY id`).all(scope)) {
       cardIds.get(row.responsible_agent_id).push(row.id);
     }
@@ -1841,7 +1844,7 @@ export class WorkbenchStore {
         }
       }
     }
-    const assignedCardIds = cardIds ?? this.db.prepare('SELECT id FROM workbench_cards WHERE responsible_agent_id=? AND deleted_at IS NULL ORDER BY id')
+    const assignedCardIds = cardIds ?? this.db.prepare('SELECT id FROM workbench_cards WHERE responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY id')
       .all(agent.id).map((item) => item.id);
     const result = { ...profile, ...agent, cardIds: assignedCardIds, instructionsPath };
     if (forEditing) {
@@ -1948,14 +1951,14 @@ export class WorkbenchStore {
         && JSON.stringify(item.operations) === JSON.stringify(grant.operations));
       if (!unchanged && (!currentBindingId || grant.archiveBindingId !== currentBindingId)) throw new Error('agent-archive-grant-binding-stale');
     }
-    const unknownCard = profile.cardIds.find((cardId) => !this.db.prepare('SELECT 1 FROM workbench_cards WHERE id=? AND deleted_at IS NULL').get(cardId));
+    const unknownCard = profile.cardIds.find((cardId) => !this.db.prepare('SELECT 1 FROM workbench_cards WHERE id=? AND deleted_at IS NULL AND archived_at IS NULL').get(cardId));
     if (unknownCard) throw new Error('invalid-agent-card');
     for (const cardId of profile.cardIds) {
       const card = this.db.prepare('SELECT project_name FROM workbench_cards WHERE id=?').get(cardId);
       if (profile.projectName && profile.projectName !== card.project_name) throw new Error('agent-card-project-mismatch');
     }
     const at = new Date().toISOString();
-    this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=NULL,updated_at=? WHERE responsible_agent_id=? AND deleted_at IS NULL AND id NOT IN (' + (profile.cardIds.length ? profile.cardIds.map(() => '?').join(',') : "''") + ')')
+    this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=NULL,updated_at=? WHERE responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL AND id NOT IN (' + (profile.cardIds.length ? profile.cardIds.map(() => '?').join(',') : "''") + ')')
       .run(at, agent.id, ...profile.cardIds);
     for (const cardId of profile.cardIds) this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=?,updated_at=? WHERE id=?')
       .run(agent.id, at, cardId);
@@ -2135,7 +2138,7 @@ export class WorkbenchStore {
     if (agent.status !== 'enabled') throw new Error('agent-retirement-agent-not-enabled');
     if (id === 'dsh-workbench-default-org-v1-ceo') throw new Error('default-ceo-cannot-be-deleted');
     const cards = this.db.prepare(`SELECT id,title,project_name AS projectName,responsible_agent_id AS responsibleAgentId
-      FROM workbench_cards WHERE responsible_agent_id=? AND deleted_at IS NULL ORDER BY id`).all(id);
+      FROM workbench_cards WHERE responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY id`).all(id);
     const reports = this.db.prepare(`SELECT id,name,project_name AS projectName,manager_id AS managerId,status
       FROM agents WHERE manager_id=? ORDER BY id`).all(id);
     const { handoffs, subagentRuns, continuationReceipts, blockers } = this.getAgentLifecycleActivity(id);
@@ -2184,7 +2187,7 @@ export class WorkbenchStore {
     if (id === 'dsh-workbench-default-org-v1-ceo') throw new Error('default-ceo-cannot-be-reactivated');
     if (agent.status !== 'disabled') throw new Error('agent-reactivation-agent-not-disabled');
     const cards = this.db.prepare(`SELECT id,title,project_name AS projectName,responsible_agent_id AS responsibleAgentId
-      FROM workbench_cards WHERE responsible_agent_id=? AND deleted_at IS NULL ORDER BY id`).all(id);
+      FROM workbench_cards WHERE responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY id`).all(id);
     const reports = this.db.prepare(`SELECT id,name,project_name AS projectName,manager_id AS managerId,status
       FROM agents WHERE manager_id=? ORDER BY id`).all(id);
     const activity = this.getAgentLifecycleActivity(id);
@@ -2320,7 +2323,7 @@ export class WorkbenchStore {
       const reportAssignments = reports.map((report) => ({ agentId: report.id, fromManagerId: id, toManagerId: successorId }));
       for (const card of cards) {
         const changed = this.db.prepare(`UPDATE workbench_cards SET responsible_agent_id=?,updated_at=?
-          WHERE id=? AND responsible_agent_id=? AND deleted_at IS NULL`).run(successorId, at, card.id, id);
+          WHERE id=? AND responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL`).run(successorId, at, card.id, id);
         if (Number(changed.changes) !== 1) throw new Error('agent-retirement-preview-stale');
       }
       for (const report of reports) {
@@ -2340,9 +2343,111 @@ export class WorkbenchStore {
   }
 
   listCards() {
-    const rows = this.db.prepare('SELECT * FROM workbench_cards WHERE deleted_at IS NULL ORDER BY updated_at DESC, title').all();
+    const rows = this.db.prepare('SELECT * FROM workbench_cards WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY updated_at DESC, title').all();
     const metrics = this.listMetricsForCards(rows.map((row) => row.id));
     return rows.map((row) => toCard(row, metrics.get(row.id) ?? []));
+  }
+
+  listArchivedCards() {
+    const rows = this.db.prepare('SELECT * FROM workbench_cards WHERE deleted_at IS NULL AND archived_at IS NOT NULL ORDER BY archived_at DESC, title').all();
+    const metrics = this.listMetricsForCards(rows.map((row) => row.id));
+    return rows.map((row) => toCard(row, metrics.get(row.id) ?? []));
+  }
+
+  setCardArchived({ cardId, archived, expectedUpdatedAt }) {
+    const id = requiredText(cardId, 'card-id', 80);
+    if (typeof archived !== 'boolean' || typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt.trim()) {
+      throw new Error('invalid-card-archive');
+    }
+    return this.transaction(() => {
+      const existing = this.db.prepare('SELECT * FROM workbench_cards WHERE id=? AND deleted_at IS NULL').get(id);
+      if (!existing) throw new Error('card-not-found');
+      const isArchived = existing.archived_at !== null;
+      if (isArchived === archived) return this.getCard(id);
+      if (existing.updated_at !== expectedUpdatedAt) {
+        const error = new Error('card-archive-conflict');
+        error.code = 'card-archive-conflict';
+        throw error;
+      }
+      if (archived) {
+        const blockers = this.cardArchiveBlockers(id);
+        if (blockers.length) {
+          const error = new Error('card-archive-blocked');
+          error.code = 'card-archive-blocked';
+          error.blockers = blockers;
+          throw error;
+        }
+      }
+      const at = new Date(Math.max(Date.now(), Date.parse(existing.updated_at) + 1)).toISOString();
+      const changed = this.db.prepare('UPDATE workbench_cards SET archived_at=?,updated_at=? WHERE id=? AND updated_at=? AND deleted_at IS NULL')
+        .run(archived ? at : null, at, id, expectedUpdatedAt);
+      if (Number(changed.changes) !== 1) {
+        const error = new Error('card-archive-conflict');
+        error.code = 'card-archive-conflict';
+        throw error;
+      }
+      return this.getCard(id);
+    });
+  }
+
+  cardArchiveBlockers(cardId) {
+    const blockers = [];
+    const hasWorkflows = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflows'").get());
+    const workflows = new Map();
+    if (hasWorkflows) {
+      for (const row of this.db.prepare(`SELECT w.handoff_id AS id,w.workflow_json FROM workbench_goal_workflows w
+        JOIN workbench_handoffs h ON h.id=w.handoff_id WHERE h.card_id=? ORDER BY w.updated_at,w.handoff_id`).all(cardId)) {
+        try { workflows.set(row.id, JSON.parse(row.workflow_json)); }
+        catch { workflows.set(row.id, null); }
+      }
+    }
+    for (const row of this.db.prepare(`SELECT h.id,h.execution_status AS status,q.state AS queueState FROM workbench_handoffs h
+      LEFT JOIN workbench_execution_queue q ON q.handoff_id=h.id
+      WHERE h.card_id=? AND h.execution_status IN ('pending','starting','running','interrupted') ORDER BY h.created_at,h.id`).all(cardId)) {
+      if (row.status === 'pending' && row.queueState === 'cancelled') continue;
+      const workflow = workflows.get(row.id);
+      if (row.status === 'pending' && workflow?.status === 'complete' && pendingWorkflowDeliveryAcceptances(workflow).length === 0) continue;
+      blockers.push({ kind: 'unfinished-handoff', id: row.id, status: row.status });
+    }
+    for (const row of this.db.prepare(`SELECT id,status FROM workbench_unassigned_targets
+      WHERE card_id=? ORDER BY created_at,id`).all(cardId)) blockers.push({ kind: 'pending-target', id: row.id, status: row.status });
+    for (const row of this.db.prepare(`SELECT r.id,r.status FROM workbench_review_requests r
+      JOIN workbench_handoffs h ON h.id=r.handoff_id WHERE h.card_id=? AND r.status IN ('pending_review','pending_user')
+      ORDER BY r.created_at,r.id`).all(cardId)) blockers.push({ kind: 'pending-acceptance', id: row.id, status: row.status });
+    if (hasWorkflows) {
+      for (const [id, workflow] of workflows) {
+        if (!workflow) { blockers.push({ kind: 'workflow-state-unreadable', id }); continue; }
+        if (workflow.status === 'active') blockers.push({ kind: 'active-workflow', id, status: workflow.status });
+        for (const acceptance of pendingWorkflowDeliveryAcceptances(workflow)) {
+          blockers.push({ kind: 'pending-delivery-acceptance', id: `${acceptance.handoffId}:${acceptance.stepId}:${acceptance.attempt}` });
+        }
+      }
+    }
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_decisions'").get()) {
+      for (const row of this.db.prepare(`SELECT d.decision_id AS id,d.status FROM workbench_goal_workflow_decisions d
+        JOIN workbench_handoffs h ON h.id=d.root_handoff_id WHERE h.card_id=? AND d.status='pending_user'
+        ORDER BY d.updated_at,d.decision_id`).all(cardId)) blockers.push({ kind: 'pending-workflow-decision', id: row.id, status: row.status });
+    }
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuations'").get()) {
+      for (const row of this.db.prepare(`SELECT g.grant_id AS id,g.status FROM workbench_goal_workflow_continuations g
+        JOIN workbench_handoffs h ON h.id=g.root_handoff_id WHERE h.card_id=? AND g.status IN ('active','paused')
+        AND EXISTS (SELECT 1 FROM workbench_goal_workflow_continuation_tasks t WHERE t.root_handoff_id=g.root_handoff_id
+          AND t.status IN ('launch_claimed','queued','running')) ORDER BY g.created_at,g.grant_id`).all(cardId)) {
+        blockers.push({ kind: 'active-workflow', id: row.id, status: row.status });
+      }
+    }
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get()) {
+      for (const row of this.db.prepare(`SELECT t.request_id AS id,t.status FROM workbench_goal_workflow_continuation_tasks t
+        JOIN workbench_handoffs h ON h.id=t.root_handoff_id WHERE h.card_id=? AND t.status IN ('launch_claimed','queued','running')
+        ORDER BY t.request_id`).all(cardId)) blockers.push({ kind: 'active-workflow-task', id: row.id, status: row.status });
+    }
+    return blockers;
+  }
+
+  requireActiveCard(cardId) {
+    const row = this.db.prepare('SELECT deleted_at,archived_at FROM workbench_cards WHERE id=?').get(cardId);
+    if (!row || row.deleted_at !== null) throw new Error('card-not-found');
+    if (row.archived_at !== null) throw new Error('card-archived');
   }
 
   getCard(id) {
@@ -2362,8 +2467,8 @@ export class WorkbenchStore {
     if (cardId === relatedCardId) throw new Error('card-link-self');
     const [first, second] = normalizeCardLink(cardId, relatedCardId);
     return this.transaction(() => {
-      const cards = this.db.prepare('SELECT id FROM workbench_cards WHERE id IN (?,?) AND deleted_at IS NULL').all(first, second);
-      if (cards.length !== 2) throw new Error('card-not-found');
+      this.requireActiveCard(first);
+      this.requireActiveCard(second);
       this.db.prepare('INSERT INTO workbench_card_links (card_id, related_card_id, created_at) VALUES (?,?,?) ON CONFLICT(card_id, related_card_id) DO NOTHING')
         .run(first, second, new Date().toISOString());
       return { cardId: first, relatedCardId: second };
@@ -2374,6 +2479,8 @@ export class WorkbenchStore {
     if (typeof cardId !== 'string' || !cardId || typeof relatedCardId !== 'string' || !relatedCardId) throw new Error('invalid-card-id');
     const [first, second] = normalizeCardLink(cardId, relatedCardId);
     return this.transaction(() => {
+      this.requireActiveCard(first);
+      this.requireActiveCard(second);
       const result = this.db.prepare('DELETE FROM workbench_card_links WHERE card_id=? AND related_card_id=?').run(first, second);
       return { removed: Number(result.changes) };
     });
@@ -2445,6 +2552,7 @@ export class WorkbenchStore {
         }
         if (same) return;
       }
+      if (existing?.archived_at !== null && existing?.archived_at !== undefined) throw new Error('card-archived');
       if (responsibleAgentId) this.requireEligibleAgent(responsibleAgentId, projectName);
       if (existing) {
         this.db.prepare(`UPDATE workbench_cards SET title=?, project_name=?, group_name=?, responsible_agent_id=?, description=?, updated_at=? WHERE id=?`)
@@ -2460,9 +2568,10 @@ export class WorkbenchStore {
   deleteCard(cardId) {
     const id = requiredText(cardId, 'card-id', 80);
     return this.transaction(() => {
-      const existing = this.db.prepare('SELECT deleted_at FROM workbench_cards WHERE id=?').get(id);
+      const existing = this.db.prepare('SELECT deleted_at,archived_at FROM workbench_cards WHERE id=?').get(id);
       if (!existing) throw new Error('card-not-found');
       if (existing.deleted_at !== null) return { deleted: true };
+      if (existing.archived_at !== null) throw new Error('card-archived');
       const at = new Date().toISOString();
       this.db.prepare('UPDATE workbench_cards SET deleted_at=?,updated_at=? WHERE id=?').run(at, at, id);
       this.db.prepare('DELETE FROM workbench_card_links WHERE card_id=? OR related_card_id=?').run(id, id);
@@ -2488,7 +2597,6 @@ export class WorkbenchStore {
     const id = input.id ?? randomUUID();
     const at = new Date().toISOString();
     this.transaction(() => {
-      if (!this.db.prepare('SELECT id FROM workbench_cards WHERE id = ? AND deleted_at IS NULL').get(cardId)) throw new Error('card-not-found');
       const existing = createOnly
         ? this.db.prepare('SELECT * FROM workbench_metrics WHERE id = ?').get(id)
         : this.db.prepare('SELECT * FROM workbench_metrics WHERE id = ? AND card_id = ?').get(id, cardId);
@@ -2509,17 +2617,18 @@ export class WorkbenchStore {
           error.code = 'metric-version-conflict';
           throw error;
         }
-        if (!same) {
-          appendMetricHistory(this.db, existing, at);
-          this.db.prepare("UPDATE workbench_metrics SET name=?,value=?,unit=?,period=?,source='manual',source_label=?,updated_at=? WHERE id=? AND card_id=?")
-            .run(name, value, unit, period, sourceLabel, at, id, cardId);
-        }
+        if (same) return;
+        this.requireActiveCard(cardId);
+        appendMetricHistory(this.db, existing, at);
+        this.db.prepare("UPDATE workbench_metrics SET name=?,value=?,unit=?,period=?,source='manual',source_label=?,updated_at=? WHERE id=? AND card_id=?")
+          .run(name, value, unit, period, sourceLabel, at, id, cardId);
       } else {
         if (expectedBaseline) {
           const error = new Error('metric-version-conflict');
           error.code = 'metric-version-conflict';
           throw error;
         }
+        this.requireActiveCard(cardId);
         this.db.prepare("INSERT INTO workbench_metrics (id,card_id,name,value,unit,period,source,source_label,updated_at) VALUES (?,?,?,?,?,?,'manual',?,?)").run(id, cardId, name, value, unit, period, sourceLabel, at);
       }
     });
@@ -2600,7 +2709,7 @@ export class WorkbenchStore {
     if (this.closed) return;
     const row = this.db.prepare('SELECT id,goal,revision,card_id FROM workbench_unassigned_targets WHERE id=?').get(targetId);
     if (!row || row.revision !== expectedRevision || row.card_id !== null) return;
-    const cards = this.db.prepare('SELECT id,title,project_name FROM workbench_cards WHERE deleted_at IS NULL ORDER BY title COLLATE BINARY,id').all()
+    const cards = this.db.prepare('SELECT id,title,project_name FROM workbench_cards WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY title COLLATE BINARY,id').all()
       .map((card) => Object.freeze({ id: card.id, title: card.title, projectName: card.project_name }));
     const knownCardIds = new Set(cards.map((card) => card.id));
     const input = Object.freeze({ target: Object.freeze({ id: row.id, goal: row.goal }), cards: Object.freeze(cards) });
@@ -2612,7 +2721,7 @@ export class WorkbenchStore {
         const current = this.db.prepare('SELECT * FROM workbench_unassigned_targets WHERE id=?').get(targetId);
         if (!current || current.revision !== row.revision || current.card_id !== null) return;
         if (result.kind === 'existing_card') {
-          if (!knownCardIds.has(result.cardId) || !this.db.prepare('SELECT id FROM workbench_cards WHERE id=? AND deleted_at IS NULL').get(result.cardId)) return;
+          if (!knownCardIds.has(result.cardId) || !this.db.prepare('SELECT id FROM workbench_cards WHERE id=? AND deleted_at IS NULL AND archived_at IS NULL').get(result.cardId)) return;
           this.db.prepare('UPDATE workbench_unassigned_targets SET card_id=?,revision=revision+1 WHERE id=? AND revision=? AND card_id IS NULL')
             .run(result.cardId, targetId, row.revision);
         } else if (result.kind === 'create_card') {
@@ -2634,7 +2743,7 @@ export class WorkbenchStore {
     this.transaction(() => {
       const target = this.db.prepare('SELECT id,goal,revision,card_id FROM workbench_unassigned_targets WHERE id=?').get(targetId);
       if (!target || target.revision !== expectedRevision || target.card_id !== null) return;
-      const matches = this.db.prepare('SELECT id FROM workbench_cards WHERE title=? COLLATE BINARY AND deleted_at IS NULL').all(target.goal);
+      const matches = this.db.prepare('SELECT id FROM workbench_cards WHERE title=? COLLATE BINARY AND deleted_at IS NULL AND archived_at IS NULL').all(target.goal);
       if (matches.length === 1) {
         this.db.prepare('UPDATE workbench_unassigned_targets SET card_id=?,revision=revision+1,attribution_question=NULL WHERE id=? AND revision=? AND card_id IS NULL')
           .run(matches[0].id, targetId, expectedRevision);
@@ -2661,7 +2770,7 @@ export class WorkbenchStore {
       if (!row) throw new Error('unassigned-target-not-found');
       if ((row.card_id ?? null) === cardId) return this.toUnassignedTarget(row);
       if ((row.card_id ?? null) !== expectedCardId) throw new Error('unassigned-target-version-conflict');
-      if (cardId !== null && !this.db.prepare('SELECT id FROM workbench_cards WHERE id=? AND deleted_at IS NULL').get(cardId)) throw new Error('card-not-found');
+      if (cardId !== null) this.requireActiveCard(cardId);
       this.db.prepare('UPDATE workbench_unassigned_targets SET card_id=?,revision=revision+1 WHERE id=?').run(cardId, targetId);
       return this.toUnassignedTarget(this.db.prepare('SELECT * FROM workbench_unassigned_targets WHERE id=?').get(targetId));
     });
@@ -2701,6 +2810,7 @@ export class WorkbenchStore {
       }
       const card = cardId === null ? null : this.getCard(cardId);
       if (cardId !== null && !card) throw new Error('card-not-found');
+      if (cardId !== null) this.requireActiveCard(cardId);
       if (cardId === null && !query) throw new Error('handoff-card-required');
       if (input.requireCardAssignee && card.responsibleAgentId !== agentId) throw new Error('handoff-card-owner-changed');
       const isTemporary = temporaryReason !== null;
@@ -2773,7 +2883,7 @@ export class WorkbenchStore {
     }
     return this.transaction(() => {
       const thread = this.db.prepare('SELECT * FROM workbench_query_threads WHERE thread_id=?').get(threadKey);
-      if (!thread || thread.status !== 'open' || !thread.native_authorization_id) throw new Error('query-thread-unavailable');
+      if (!thread) throw new Error('query-thread-unavailable');
       const existing = this.db.prepare(`SELECT h.*,t.thread_id AS query_thread_id,t.parent_handoff_id AS query_parent_handoff_id FROM workbench_handoffs h
         LEFT JOIN workbench_query_turns t ON t.handoff_id=h.id WHERE h.request_id=?`).get(requestId);
       if (existing) {
@@ -2783,6 +2893,9 @@ export class WorkbenchStore {
         }
         return this.getHandoff(existing.id);
       }
+      const rootCardId = this.db.prepare('SELECT card_id FROM workbench_handoffs WHERE id=?').get(thread.root_handoff_id)?.card_id;
+      if (rootCardId) this.requireActiveCard(rootCardId);
+      if (thread.status !== 'open' || !thread.native_authorization_id) throw new Error('query-thread-unavailable');
       const latestTurn = this.db.prepare(`SELECT t.handoff_id FROM workbench_query_turns t
         WHERE t.thread_id=? ORDER BY t.turn_number DESC LIMIT 1`).get(threadKey);
       if (expectedParentHandoffId !== undefined && latestTurn?.handoff_id !== expectedParentHandoffId) {
@@ -2792,6 +2905,7 @@ export class WorkbenchStore {
       if (!latest || latest.execution.status !== 'completed' || !latest.execution.result?.summary) {
         throw new Error('query-thread-latest-turn-not-completed');
       }
+      if (latest.cardId) this.requireActiveCard(latest.cardId);
       const grantRow = this.db.prepare('SELECT * FROM workbench_native_text_authorizations WHERE authorization_id=?')
         .get(thread.native_authorization_id);
       const root = this.getHandoff(thread.root_handoff_id);
@@ -3286,7 +3400,7 @@ export class WorkbenchStore {
       const handoff = this.getHandoff(id);
       if (!handoff) throw new Error('handoff-not-found');
       if (!handoff.cardId && !(handoff.snapshot?.purpose === 'query' && handoff.snapshot?.queryScope?.kind === 'question-only')) throw new Error('card-not-found');
-      if (handoff.cardId && !this.getCard(handoff.cardId)) throw new Error('card-not-found');
+      if (handoff.cardId) this.requireActiveCard(handoff.cardId);
       if (handoff.snapshot.temporaryAssignment && !this.executionScopeProofAdapter) throw new Error('temporary-assignment-isolation-required');
       if (handoff.execution.queue?.state === 'queued_paused') {
         if (consumeAssignedGoalTask) throw new Error('assigned-task-queue-already-exists');
@@ -5596,6 +5710,7 @@ export class WorkbenchStore {
     return this.transaction(() => {
       const handoff = this.getHandoff(id);
       if (!handoff) throw new Error('handoff-not-found');
+      if (handoff.cardId) this.requireActiveCard(handoff.cardId);
       if (handoff.snapshot.temporaryAssignment) throw new Error('temporary-assignment-isolation-required');
       this.assertExecutionIsolation({ handoffId: id, phase: 'claim', requestId });
       const { maxConcurrent } = this.getExecutionSettings();

@@ -29,7 +29,31 @@ const fixture = `
   const handoffs = [];
   const targets = [];
   const nativeTextAuthorizations = [];
-  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, unassignedTargets: targets, nativeTextAuthorizations, teamProposalAgents: [inactive]});
+  const archived = [];
+  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, unassignedTargets: targets, nativeTextAuthorizations, teamProposalAgents: [inactive],
+    cardArchiveCapability: Boolean(window.cardArchiveFixture)});
+  if (window.cardArchiveFixture) {
+    writes.archives = [];
+    window.blockArchive = true;
+    const original = cards.find(item => item.id === 'healthy');
+    handoffs.push({id: 'archive-history', cardId: original.id, agentId: 'ready', requestId: 'archive-history-request',
+      goal: '已完成的合成交付', createdAt: '2026-11-25T01:00:00Z', status: 'pending_execution_adapter',
+      snapshot: { card: structuredClone(original), agent: agents[0] }, execution: { status: 'completed', result: { summary: '合成历史结果' }}});
+    adapter.getHandoff = async id => structuredClone(handoffs.find(task => task.id === id));
+    adapter.listArchivedCards = async () => structuredClone(archived);
+    adapter.setCardArchived = async input => {
+      writes.archives.push(input);
+      if (window.blockArchive) throw Error('card-archive-blocked');
+      const before = input.archived ? cards : archived;
+      const after = input.archived ? archived : cards;
+      const index = before.findIndex(item => item.id === input.cardId && item.updatedAt === input.expectedUpdatedAt);
+      if (index < 0) throw Error('card-archive-conflict');
+      const [card] = before.splice(index, 1);
+      const saved = { ...card, archivedAt: input.archived ? '2026-11-27T06:00:00Z' : null, updatedAt: '2026-11-27T06:00:00Z' };
+      after.push(saved);
+      return structuredClone(saved);
+    };
+  }
   if (window.targetRecoveryFixture) {
     adapter.persistentPreview = true;
     window.targetAttempts = [];
@@ -138,7 +162,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withWorkbench(test, { firstUse = false, targetRecovery = false, questionRecovery = false } = {}) {
+async function withWorkbench(test, { firstUse = false, targetRecovery = false, questionRecovery = false, cardArchive = false } = {}) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   try {
@@ -151,11 +175,12 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false, q
       : route.abort());
     await page.goto('https://workbench.test/');
     await page.addStyleTag({ content: styles });
-    await page.evaluate(({ firstUse, targetRecovery, questionRecovery }) => {
+    await page.evaluate(({ firstUse, targetRecovery, questionRecovery, cardArchive }) => {
       window.firstUseFixture = firstUse;
       window.targetRecoveryFixture = targetRecovery;
       window.questionRecoveryFixture = questionRecovery;
-    }, { firstUse, targetRecovery, questionRecovery });
+      window.cardArchiveFixture = cardArchive;
+    }, { firstUse, targetRecovery, questionRecovery, cardArchive });
     await page.addScriptTag({ content: bundle });
     await test(page);
     expect(errors).toEqual([]);
@@ -163,6 +188,49 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false, q
 }
 
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
+
+it('archives a card, keeps its historical task readable, and restores new assignment', () => withWorkbench(async page => {
+  await page.setViewportSize({ width: 720, height: 690 });
+  await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+  const activeCard = page.getByRole('button', { name: '负责人可用卡', exact: true });
+  await activeCard.press('Enter');
+  const archive = page.getByRole('button', { name: '归档卡片', exact: true });
+  await archive.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '归档业务卡片？' });
+  await checkFocus(dialog.getByRole('button', { name: '取消', exact: true }));
+  await dialog.getByRole('button', { name: '取消', exact: true }).press('Enter');
+  await checkFocus(archive);
+  expect(await page.evaluate(() => writes.archives)).toEqual([]);
+  await archive.press('Enter');
+  const confirm = dialog.getByRole('button', { name: '确认归档卡片', exact: true });
+  await confirm.press('Enter');
+  await dialog.getByRole('alert').filter({ hasText: '这张卡片还有待处理工作' }).waitFor();
+  await page.evaluate(() => { window.blockArchive = false; });
+  await confirm.press('Enter');
+  await activeCard.waitFor({ state: 'hidden' });
+  const summary = page.getByText('已归档卡片', { exact: true });
+  await checkFocus(summary);
+  await summary.press('Enter');
+  const panel = page.locator('.overview-card-archives');
+  await panel.getByRole('button', { name: '查看历史任务', exact: true }).press('Enter');
+  const history = panel.getByRole('region', { name: '此卡片的运行历史' });
+  const task = history.getByRole('button', { name: /^已完成的合成交付/ });
+  await task.press('Enter');
+  const detail = page.getByRole('region', { name: '已归档卡片的历史交办详情' });
+  await detail.getByText('合成历史结果', { exact: false }).waitFor();
+  await detail.getByRole('button', { name: '返回已归档卡片', exact: true }).press('Enter');
+  await checkFocus(task);
+  await panel.getByRole('button', { name: '恢复卡片：负责人可用卡', exact: true }).press('Enter');
+  await activeCard.waitFor();
+  await panel.getByText('暂无已归档的卡片。', { exact: true }).waitFor();
+  await activeCard.press('Enter');
+  await page.getByRole('button', { name: '交办此卡片', exact: true }).waitFor();
+  expect(await page.evaluate(() => [writes.archives, writes.handoffs.length, writes.starts])).toEqual([[
+    { cardId: 'healthy', archived: true, expectedUpdatedAt: '2026-11-25T01:00:00Z' },
+    { cardId: 'healthy', archived: true, expectedUpdatedAt: '2026-11-25T01:00:00Z' },
+    { cardId: 'healthy', archived: false, expectedUpdatedAt: '2026-11-27T06:00:00Z' },
+  ], 0, 0]);
+}, { cardArchive: true }), 15_000);
 
 it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread followup: %s', mode => withWorkbench(async page => {
   await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).click();

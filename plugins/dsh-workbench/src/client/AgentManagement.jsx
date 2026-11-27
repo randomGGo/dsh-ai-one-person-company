@@ -104,6 +104,7 @@ function showEditorHeading(heading) {
 export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, modelDraftStatus, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [archiveRequestId, setArchiveRequestId] = useState(null);
   const [rosterQuery, setRosterQuery] = useState('');
   const [rosterScope, setRosterScope] = useState('');
   const createControl = useRef(null);
@@ -409,7 +410,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       </section>}
       <AgentFields draft={draft} agents={agents} cards={cards} organizationCatalog={organizationCatalog} modelDraftStatus={modelDraftStatus}
         onGoToModelSettings={hasModelSettings ? () => showEditorHeading(modelSettingsHeading.current) : undefined}
-        busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
+        busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} archivePreviewRequested={archiveRequestId === draft.id} onArchivePreviewRequestHandled={() => setArchiveRequestId(null)} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
       {draft.id && <AgentRoleSettings agent={{ ...draft, roleLabel: savedAgent?.roleLabel }} cards={cards} />}
       {hasModelSettings && <section className="agent-model-settings" aria-labelledby={modelSettingsTitleId}>
         <h4 ref={modelSettingsHeading} id={modelSettingsTitleId} tabIndex={-1}>模型设置</h4>
@@ -583,6 +584,9 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`继续配置成员：${identity}`} disabled={busy || importingSkill || templateBusy} onClick={() => {
             if (onStartEdit(agent) !== false) returnControl.current = agent.id;
           }}>继续配置</button>
+          {agent.status === 'enabled' && agent.id !== DEFAULT_CEO_AGENT_ID && onPreviewAgentRetirement && onRetireAgent && <button className="button button-danger" type="button" aria-label={`归档 Agent：${identity}`} title="打开成员并自动预览任务与交接，再确认归档" disabled={busy || importingSkill || templateBusy} onClick={() => {
+            if (onStartEdit(agent) !== false) { returnControl.current = agent.id; setArchiveRequestId(agent.id); }
+          }}>归档 Agent</button>}
         </footer>
       </article>;
     })}</div> : agents.length > 0
@@ -601,8 +605,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         projectName={teamProjectName} setProjectName={setTeamProjectName} goal={teamGoal} setGoal={setTeamGoal}
         draftNotice={teamDraftNotice} setDraftNotice={setTeamDraftNotice} onStartCreate={onStartCreate} />
     </details>}
-    {previewHierarchy && onPreviewAgentReactivation && onReactivateAgent && (organizationCatalog?.inactiveAgents ?? []).length > 0 && <details className="agent-profile-advanced" aria-label="停用成员重新启用">
-      <summary>停用成员</summary>
+    {onPreviewAgentReactivation && onReactivateAgent && (organizationCatalog?.inactiveAgents ?? []).length > 0 && <details className="agent-profile-advanced" aria-label="已归档或已停用成员恢复">
+      <summary>已归档 / 已停用</summary>
       <p>重新启用只恢复成员状态；当前卡片责任、上下级关系、配置声明、任务和授权保持原样。</p>
       {(organizationCatalog.inactiveAgents ?? []).map((agent) => <AgentReactivationPanel key={agent.id} agent={agent} busy={busy} blocked={retirementBlocked} onPreview={onPreviewAgentReactivation} onReactivate={onReactivateAgent} />)}
     </details>}
@@ -780,7 +784,7 @@ function archiveGrantDraftIssue(grant) {
   return grant.operations?.length ? null : { field: 'operations', message: '请至少选择一项操作，或移除此目录。' };
 }
 
-function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStatus, onGoToModelSettings, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onListAgentProfileVersions, onGetAgentProfileVersion }) {
+function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStatus, onGoToModelSettings, busy: workbenchBusy, editSaveStatus, editConflictFields = [], onCheckEdit, retirementBlocked, previewHierarchy, archiveBindingId, archiveIdentityValid, archiveLocationMessage, archiveReading, onRetryArchiveLocation, onOpenArchiveSettings, onDraftChange, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, archivePreviewRequested, onArchivePreviewRequestHandled, onListAgentProfileVersions, onGetAgentProfileVersion }) {
   const busy = workbenchBusy || Boolean(editSaveStatus);
   const saveNeedsCheck = Boolean(editSaveStatus && editSaveStatus !== 'saving');
   const editConflict = editSaveStatus?.includes('conflict');
@@ -807,6 +811,9 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const presetExportControl = useRef(null);
   const presetExportHeading = useRef(null);
   const presetExportId = useId();
+  const retirementAction = useRef(null);
+  const retirementHeading = useRef(null);
+  const archiveRequestStarted = useRef(false);
   const [retirementPreview, setRetirementPreview] = useState(null);
   const [retirementSuccessorId, setRetirementSuccessorId] = useState('');
   const managers = eligibleAgentManagers(draft.id, agents);
@@ -958,7 +965,19 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const previewRetirement = async () => {
     const result = await onPreviewAgentRetirement?.(draft.id);
     if (result) { setRetirementPreview(result); setRetirementSuccessorId(''); }
+    return result;
   };
+  useEffect(() => {
+    if (!archivePreviewRequested) { archiveRequestStarted.current = false; return; }
+    if (archiveRequestStarted.current) return;
+    archiveRequestStarted.current = true;
+    void previewRetirement().then((result) => {
+      if (!result) retirementAction.current?.focus();
+    }).finally(() => onArchivePreviewRequestHandled?.());
+  }, [archivePreviewRequested, draft.id]);
+  useEffect(() => {
+    if (retirementPreview) showEditorHeading(retirementHeading.current);
+  }, [retirementPreview]);
   const confirmRetirement = async () => {
     const completed = await onRetireAgent?.({ agentId: draft.id, successorAgentId: retirementSuccessorId || null,
       expectedPreviewDigest: retirementPreview?.previewDigest });
@@ -1197,9 +1216,9 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       }}
       onList={onListAgentProfileVersions} onRead={onGetAgentProfileVersion} />}
     {previewHierarchy && isCeo && <p className="note">CEO 是固定组织根节点，不能停用或设置上级。</p>}
-    <div className="agent-management-actions agent-desktop-retirement">{onPreviewAgentRetirement && onRetireAgent && !isCeo && draft.id && <button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty} onClick={() => { void previewRetirement(); }}>预览停用与交接</button>}</div>
+    <div className="agent-management-actions agent-desktop-retirement">{onPreviewAgentRetirement && onRetireAgent && !isCeo && draft.id && <button ref={retirementAction} className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty} onClick={() => { void previewRetirement(); }}>预览归档与交接</button>}</div>
     {retirementPreview && <section className="agent-retirement-preview" aria-label="Agent 停用与交接预览">
-      <h4>停用与交接预览</h4>
+      <h4 ref={retirementHeading} tabIndex={-1}>归档 Agent · 停用与交接预览</h4>
       {draftDirty && <p role="status">Agent 草稿有未保存修改；请先保存或放弃，再重新预览。</p>}
       <p>{retirementPreview.retirementAllowed ? '当前没有未处理任务，可以确认停用。' : '发现未处理活动；停用已阻止。先在待办中处理或取消允许取消的未启动任务，再重新预览。'}</p>
       <ul>
@@ -1214,7 +1233,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       </select></label> : <p>该 Agent 没有负责卡片或直属下级，可在明确确认后直接停用。</p>}
       {retirementPreview.requiresSuccessor && retirementPreview.successorCandidates.length === 0 && <p role="alert">没有同时符合项目负责范围与组织关系要求的接任 Agent；当前配置保持不变。</p>}
       <details><summary>核验摘要</summary><code>{retirementPreview.previewDigest}</code></details>
-      <div className="agent-management-actions"><button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty || !retirementPreview.retirementAllowed || (retirementPreview.requiresSuccessor && (!retirementSuccessorId || !retirementPreview.successorCandidates.some((candidate) => candidate.id === retirementSuccessorId)))} onClick={() => { void confirmRetirement(); }}>确认停用并交接</button><button className="button" type="button" disabled={busy} onClick={() => { setRetirementPreview(null); setRetirementSuccessorId(''); }}>关闭预览</button></div>
+      <div className="agent-management-actions"><button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty || !retirementPreview.retirementAllowed || (retirementPreview.requiresSuccessor && (!retirementSuccessorId || !retirementPreview.successorCandidates.some((candidate) => candidate.id === retirementSuccessorId)))} onClick={() => { void confirmRetirement(); }}>确认归档并交接（停用）</button><button className="button" type="button" disabled={busy} onClick={() => { setRetirementPreview(null); setRetirementSuccessorId(''); }}>关闭预览</button></div>
     </section>}
     {draftDirty && <button className="text-link agent-draft-return" type="button"
       onClick={() => (confirmDiscard ? continueEditing.current : saveControl.current?.disabled ? cancelControl.current : saveControl.current)?.focus()}>转到保存与取消</button>}

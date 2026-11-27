@@ -8,6 +8,9 @@ import { AgentManagement } from '../src/client/AgentManagement.jsx';
 import { PresetSkillReferences } from '../src/client/StaffingProposalPanel.jsx';
 import { openAgentSettings } from '../src/client/Workbench.jsx';
 import { SAMPLE_POSITIONS, SAMPLE_SKILLS } from '../../../src/shared/org-types.ts';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
 
 describe('Agent management draft helpers', () => {
   const agents = [
@@ -79,7 +82,7 @@ describe('Agent management draft helpers', () => {
 
   it('shows the explicit status-only reactivation preview for inactive directory members', () => {
     const markup = renderToStaticMarkup(React.createElement(AgentManagement, {
-      agents: [], cards: [], draft: null, busy: false, previewHierarchy: true,
+      agents: [], cards: [], draft: null, busy: false, previewHierarchy: false,
       organizationCatalog: { positions: [], skills: [], samplePositions: [], sampleSkills: [],
         inactiveAgents: [{ id: 'inactive-a', name: '停用成员', status: 'disabled', projectName: '合成项目',
           managerId: 'manager-a', positionId: 'position-a', skillIds: ['skill-a'] }] },
@@ -87,6 +90,7 @@ describe('Agent management draft helpers', () => {
       onStartCreate() {}, onStartEdit() {}, onCancel() {}, onSave() {},
     }));
     expect(markup).toContain('停用成员');
+    expect(markup).toContain('已归档 / 已停用');
     expect(markup).toContain('预览重新启用');
     expect(markup).toContain('当前卡片责任、上下级关系、配置声明、任务和授权保持原样');
   });
@@ -101,6 +105,21 @@ describe('Agent management draft helpers', () => {
     expect(markup).toContain('已启用');
     expect(markup.indexOf('agent-desktop-roster"><article')).toBeLessThan(markup.indexOf('团队与权限工具'));
     expect(markup.match(/>新增 Agent<\/button>/g)).toHaveLength(1);
+  });
+
+  it('offers the archive entry only for enabled non-CEO members when retirement controls are available', () => {
+    const markup = renderToStaticMarkup(React.createElement(AgentManagement, {
+      agents: [
+        { id: 'enabled', name: '可归档成员', status: 'enabled' },
+        { id: 'disabled', name: '已停用成员', status: 'disabled' },
+        { id: 'dsh-workbench-default-org-v1-ceo', name: 'CEO', status: 'enabled' },
+      ],
+      cards: [], draft: null, busy: false,
+      onPreviewAgentRetirement() {}, onRetireAgent() {}, onStartEdit() {},
+    }));
+    expect(markup).toContain('归档 Agent：可归档成员');
+    expect(markup.match(/>归档 Agent<\/button>/g)).toHaveLength(1);
+    expect(markup).toContain('打开成员并自动预览任务与交接，再确认归档');
   });
 
   it('shows saved role, scope, assigned card ownership and status without implying runtime access', () => {
@@ -149,6 +168,51 @@ describe('Agent management draft helpers', () => {
     expect(markup).toContain('aria-expanded="false">预览导出 Agent 配置包</button>');
     expect(markup).not.toContain('确认下载配置包');
   });
+});
+
+it('opens and focuses the retirement preview from the roster archive action while ordinary edit stays unchanged', async () => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { AgentManagement } from './AgentManagement.jsx';
+      const agent = { id: 'archive-target', name: '合成归档成员', status: 'enabled', description: '职责', deliverables: '',
+        managerId: null, positionId: null, skillIds: [], projectName: null, cardIds: [], archiveGrants: [], instructions: '', color: null };
+      function Harness() {
+        const [draft, setDraft] = React.useState(null);
+        window.previewCalls ??= [];
+        return React.createElement(AgentManagement, { agents: [agent], cards: [], draft, busy: false,
+          onStartEdit: (item) => { setDraft({ ...item }); return true; }, onCancel: () => setDraft(null),
+          onPreviewAgentRetirement: async (id) => { window.previewCalls.push(id); return {
+            retirementAllowed: true, cards: [], reports: [], handoffs: [], subagentRuns: [], continuationReceipts: [],
+            requiresSuccessor: false, successorCandidates: [], previewDigest: 'synthetic-digest' };
+          }, onRetireAgent: async () => true });
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Harness));
+    ` }, define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser',
+    format: 'iife', loader: { '.css': 'empty' }, write: false,
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultTimeout(4500);
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await page.addScriptTag({ content: bundle });
+    await page.getByRole('button', { name: '归档 Agent：合成归档成员' }).click();
+    const previewHeading = page.getByRole('heading', { name: '归档 Agent · 停用与交接预览' });
+    await previewHeading.waitFor();
+    await expect.poll(() => page.evaluate(() => window.previewCalls)).toEqual(['archive-target']);
+    expect(await previewHeading.evaluate((heading) => heading === document.activeElement)).toBe(true);
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    await page.getByRole('button', { name: '继续配置成员：合成归档成员' }).click();
+    await page.getByRole('heading', { name: '编辑 Agent' }).waitFor();
+    expect(await page.getByRole('heading', { name: '归档 Agent · 停用与交接预览' }).count()).toBe(0);
+    expect(await page.evaluate(() => window.previewCalls)).toEqual(['archive-target']);
+  } finally {
+    await browser.close();
+  }
 });
 
 describe('Agent management permission status', () => {

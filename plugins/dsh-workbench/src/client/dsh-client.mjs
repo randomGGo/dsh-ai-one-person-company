@@ -233,6 +233,8 @@ export async function apply(ctx) {
         getAgentProfileVersion: (input) => productAction('getAgentProfileVersion', input),
         deleteAgent: (agentId) => productAction('deleteAgent', agentId),
         deleteCard: (cardId) => productAction('deleteCard', cardId),
+        listArchivedCards: () => productAction('listArchivedCards'),
+        setCardArchived: (input) => productAction('setCardArchived', input),
         getArchiveLocation: () => productAction('getArchiveLocation'),
         getArchiveOverview: () => productAction('getArchiveOverview'),
         createArchiveLocation: () => productAction('createArchiveLocation'),

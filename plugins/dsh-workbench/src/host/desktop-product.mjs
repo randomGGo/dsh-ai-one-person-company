@@ -105,6 +105,12 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
       workspaceCanonicalPath: bound.workspaceCanonicalPath, permissionPreset: bound.permissionPreset,
       presetSpec: bound.presetSpec };
   }
+  function requireActiveHandoffCard(handoffId) {
+    const handoff = store.getHandoff(requireString(handoffId, 'invalid-handoff-id'));
+    if (!handoff) throw new Error('handoff-not-found');
+    if (handoff.cardId) store.requireActiveCard(handoff.cardId);
+    return handoff;
+  }
   function isDiscoveryCeoInboxTask(handoffId) {
     return Boolean(store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_agent_discovery_ceo_inbox'").get()
       && store.db.prepare('SELECT 1 FROM workbench_agent_discovery_ceo_inbox WHERE handoff_id=?').get(handoffId));
@@ -136,6 +142,7 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
     },
     updateGoalWorkflow(...args) {
       if (args.length !== 1 || !isPlainRecord(args[0])) throw new Error('invalid-goal-workflow-update');
+      requireActiveHandoffCard(args[0].handoffId);
       return goalWorkflow.update(args[0], readWorkspaceBinding);
     },
     getGoalWorkflowContinuation(...args) {
@@ -148,6 +155,7 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
         || typeof args[0].handoffId !== 'string'
         || args[0].deferDiscoveryUntilClaim !== undefined && typeof args[0].deferDiscoveryUntilClaim !== 'boolean') throw new Error('invalid-goal-workflow-continuation-preview');
       const fileTools = resolveContinuationFileTools(args[0].fileTools);
+      requireActiveHandoffCard(args[0].handoffId);
       return ownerRecoveryEvidenceForParent(args[0].handoffId).then((ownerRecoveryEvidence) => goalWorkflowContinuation.preview(
         requireString(args[0].handoffId, 'invalid-handoff-id'),
         { assigneeAgentIds: args[0].assigneeAgentIds ?? {}, reviewerAgentIds: args[0].reviewerAgentIds ?? {},
@@ -158,6 +166,7 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
         || Reflect.ownKeys(args[0]).some((key) => !['handoffId','assigneeAgentIds','reviewerAgentIds','deferDiscoveryUntilClaim','fileTools',
           'expectedPreviewDigest','expiresAt','maxModelRequests','maxDispatches'].includes(key))) throw new Error('invalid-goal-workflow-continuation-issue');
       const fileTools = resolveContinuationFileTools(args[0].fileTools);
+      requireActiveHandoffCard(args[0].handoffId);
       return ownerRecoveryEvidenceForParent(args[0].handoffId).then((ownerRecoveryEvidence) => goalWorkflowContinuation.issue(
         { ...args[0], fileTools, deferDiscoveryUntilClaim: isDiscoveryCeoInboxTask(args[0].handoffId) || (args[0].deferDiscoveryUntilClaim ?? false), ownerRecoveryEvidence }));
     },
@@ -186,6 +195,7 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
     },
     resumeGoalWorkflowContinuation(...args) {
       if (args.length !== 1) throw new Error('invalid-goal-workflow-continuation-resume');
+      requireActiveHandoffCard(args[0]);
       return goalWorkflowContinuation.resume(requireString(args[0], 'invalid-handoff-id'));
     },
     answerGoalWorkflowDecision(...args) {
@@ -1632,6 +1642,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     isGovernanceSource: isGovernanceArchiveSource,
   });
   const ceoControlledScope = async ({ projectName, cardId, agentId, modelSelection, dataScope }) => {
+    store.requireActiveCard(cardId);
     const card = store.getCard(cardId);
     const profile = store.getEnabledAgentProfile(agentId);
     if (!card || card.projectName !== projectName || !profile || agentId !== DEFAULT_CEO_AGENT_ID) throw new Error('ceo-controlled-project-binding-invalid');
@@ -1892,6 +1903,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     agentRegistry, defineTool, hasNativeToolScope, resolveCurrentAgentContext: (request) => attachedExecutor?.resolveCurrentAgentContext?.(request),
     runWithIdentity: (identity, operation) => archiveIdentity.run(identity, operation) }) : null;
   const prepareCeoControlledGrantInput = async (input) => {
+    store.requireActiveCard(input.cardId);
     const card = store.getCard(input.cardId);
     if (!card || typeof card.projectName !== 'string' || !card.projectName.trim()) throw new Error('ceo-controlled-project-binding-invalid');
     const route = await extensionProduct.resolveExecutionRoute(DEFAULT_CEO_AGENT_ID);
@@ -1936,7 +1948,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (!(await ceoControlledPatrol.authorizeTaskAccess({ handoffId: handoff.id, sessionId, requestId }))) throw new Error('ceo-controlled-grant-no-longer-authorizes-this-read');
       const projectName = handoff.snapshot.card.projectName;
       const cards = store.db.prepare(`SELECT id,title,responsible_agent_id AS responsibleAgentId,updated_at AS updatedAt
-        FROM workbench_cards WHERE project_name=? ORDER BY title,id LIMIT 100`).all(projectName);
+        FROM workbench_cards WHERE project_name=? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY title,id LIMIT 100`).all(projectName);
       const tasks = store.db.prepare(`SELECT h.id,h.execution_status AS executionStatus,h.created_at AS createdAt,
         h.execution_completed_at AS completedAt FROM workbench_handoffs h JOIN workbench_cards c ON c.id=h.card_id
         WHERE c.project_name=? ORDER BY h.created_at DESC,h.id LIMIT 100`).all(projectName);
@@ -2062,6 +2074,16 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (args.length !== 1 || !hasExactKeys(args[0], ['handoffId', 'beforeSeq', 'limit'])) throw new Error('invalid-task-model-receipt-page');
       return store.listTaskModelRequestReceipts(args[0]);
     },
+    listArchivedCards(...args) {
+      if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('card-archive-owner-required');
+      if (args.length) throw new Error('invalid-archived-card-list');
+      return store.listArchivedCards();
+    },
+    setCardArchived(...args) {
+      if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('card-archive-owner-required');
+      if (args.length !== 1 || !hasExactKeys(args[0], ['cardId', 'archived', 'expectedUpdatedAt'])) throw new Error('invalid-card-archive');
+      return store.setCardArchived({ ...args[0], cardId: requireString(args[0].cardId, 'invalid-card-id') });
+    },
     inspectTaskRecoverySession(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-recovery-owner-required');
@@ -2105,6 +2127,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   return {
     capabilities: Object.freeze({
       companyRolesCapability: true,
+      cardArchiveCapability: true,
       agentTemplateRegistryCapability: true,
       goalWorkflowCapability: true,
       goalWorkflowDecisionCapability: Boolean(goalWorkflowContinuation),
@@ -2305,6 +2328,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['getSemanticSearchStatus', 'configureSemanticSearchModel', 'indexSemanticDocuments', 'searchSemanticDocuments', 'cancelSemanticOperation']) ownerMethods.add(method);
       for (const method of ['getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace']) ownerMethods.add(method);
       ownerMethods.add('cardArchivePassages');
+      for (const method of ['listArchivedCards', 'setCardArchived']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');
       for(const name of Object.keys(reworkActions)) ownerMethods.add(name);
