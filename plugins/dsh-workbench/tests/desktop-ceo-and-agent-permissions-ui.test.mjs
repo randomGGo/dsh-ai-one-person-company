@@ -816,7 +816,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const openAttribution = attributionRow.getByRole('button', { name: '打开 CEO 归属任务', exact: true });
     await expect.poll(() => openAttribution.evaluate(button => document.activeElement === button)).toBe(true);
     await historical.keyboard.press('Enter');
-    await historical.getByRole('heading', { name: '合成 CEO 归属判断任务', exact: true }).waitFor();
+    await historical.getByRole('heading', { name: 'CEO 判断归属 · 合成 CEO 待判断目标', exact: true }).waitFor();
     expect(await historical.evaluate(() => window.writes)).toEqual([]);
   } finally { await browser.close(); }
 }, 20000);

@@ -39,6 +39,7 @@ describe('待办目标归属展示', () => {
     expect(html).toContain(`<strong class="unassigned-target-goal" tabindex="-1">${synthetic.goal}</strong>`);
     expect(html).toContain(synthetic.cardTitle);
     expect(html).toContain('创建交办后可以安排分工，任务仍需单独启动。');
+    expect(html).toContain('aria-label="目标归属记录"><details><summary><b>安排已保存的目标</b><small> · 1 项待安排</small>');
     expect(html.indexOf('安排已保存的目标')).toBeLessThan(html.indexOf('任务跟进'));
     expect(html).not.toContain('还没有交办记录');
     expect(html).toContain(`aria-label="关联业务卡片：${synthetic.goal}"`);

@@ -497,6 +497,18 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const todoTab = deskNav.getByRole('button', { name: /^待办/u });
       const deskTab = deskNav.getByRole('button', { name: '交办台', exact: true });
       await todoTab.press('Enter');
+      const savedGoals = desk.getByRole('region', { name: '目标归属记录' });
+      const savedGoalsSummary = savedGoals.locator(':scope > details > summary');
+      await savedGoalsSummary.getByText(/项待安排/u).waitFor();
+      expect(await savedGoalsSummary.evaluate(summary => summary.parentElement.open)).toBe(false);
+      await savedGoalsSummary.press('Enter');
+      const savedAttribution = savedGoals.getByRole('button', { name: '打开 CEO 归属任务', exact: true });
+      await savedAttribution.press('Enter');
+      await desk.getByRole('heading', { name: 'CEO 判断归属 · 较早的合成目标', exact: true }).waitFor();
+      await desk.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+      await savedAttribution.and(desk.locator(':focus')).waitFor();
+      await savedGoalsSummary.press('Enter');
+      expect(await savedGoalsSummary.evaluate(summary => summary.parentElement.open)).toBe(false);
       const taskSearch = desk.getByRole('searchbox', { name: '搜索任务' });
       const todoAttribution = desk.getByRole('region', { name: '任务筛选结果' });
       await desk.setViewportSize({ width: 1040, height: 690 });
@@ -563,6 +575,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
       expect(await desk.evaluate(() => window.targetAssociation.cardId)).toBe('other-desk-card');
       await guided.getByRole('button', { name: '查看全部待办', exact: true }).press('Enter');
+      expect(await savedGoalsSummary.evaluate(summary => summary.parentElement.open)).toBe(false);
+      await savedGoalsSummary.press('Enter');
       await desk.getByText('较早的合成目标', { exact: true }).waitFor();
       await deskTab.press('Enter');
       await input.fill('核对已匹配归属');
