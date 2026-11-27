@@ -2765,7 +2765,7 @@ export class WorkbenchStore {
       status: thread.status, createdAt: thread.created_at, turns };
   }
 
-  createQueryFollowup({ threadId, goal, requestId }) {
+  createQueryFollowup({ threadId, goal, requestId, expectedParentHandoffId }) {
     const threadKey = requiredText(threadId, 'query-thread-id', 80);
     const question = requiredText(goal, 'goal', 500);
     if (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
@@ -2774,14 +2774,20 @@ export class WorkbenchStore {
     return this.transaction(() => {
       const thread = this.db.prepare('SELECT * FROM workbench_query_threads WHERE thread_id=?').get(threadKey);
       if (!thread || thread.status !== 'open' || !thread.native_authorization_id) throw new Error('query-thread-unavailable');
-      const existing = this.db.prepare(`SELECT h.*,t.thread_id AS query_thread_id FROM workbench_handoffs h
+      const existing = this.db.prepare(`SELECT h.*,t.thread_id AS query_thread_id,t.parent_handoff_id AS query_parent_handoff_id FROM workbench_handoffs h
         LEFT JOIN workbench_query_turns t ON t.handoff_id=h.id WHERE h.request_id=?`).get(requestId);
       if (existing) {
         if (existing.query_thread_id !== threadKey || existing.goal !== question) throw new Error('query-thread-request-id-conflict');
+        if (expectedParentHandoffId !== undefined && existing.query_parent_handoff_id !== expectedParentHandoffId) {
+          throw new Error('query-thread-request-id-conflict');
+        }
         return this.getHandoff(existing.id);
       }
       const latestTurn = this.db.prepare(`SELECT t.handoff_id FROM workbench_query_turns t
         WHERE t.thread_id=? ORDER BY t.turn_number DESC LIMIT 1`).get(threadKey);
+      if (expectedParentHandoffId !== undefined && latestTurn?.handoff_id !== expectedParentHandoffId) {
+        throw new Error('query-thread-parent-changed');
+      }
       const latest = latestTurn && this.getHandoff(latestTurn.handoff_id);
       if (!latest || latest.execution.status !== 'completed' || !latest.execution.result?.summary) {
         throw new Error('query-thread-latest-turn-not-completed');

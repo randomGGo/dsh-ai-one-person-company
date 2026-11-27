@@ -149,6 +149,7 @@ export const handoffInput = () => z.strictObject({ requestId: z.string().uuid(),
   if (input.query === true && (input.intent !== undefined || input.temporaryReason !== undefined)) ctx.addIssue({ code: 'custom', message: 'invalid-query-intent' });
   if (input.requireCardAssignee && (input.cardId === null || input.temporaryReason !== undefined)) ctx.addIssue({ code: 'custom', message: 'invalid-handoff-card-assignee-check' });
 });
-export const queryFollowupInput = () => z.strictObject({ threadId: id(), requestId: z.string().uuid(), goal: goal() });
+export const queryFollowupInput = () => z.strictObject({ threadId: id(), requestId: z.string().uuid(), goal: goal(),
+  expectedParentHandoffId: z.string().uuid().optional() });
 export const unassignedTargetInput = () => z.strictObject({ requestId: z.string().uuid(), goal: goal(), intent: handoffIntent().optional() });
 export const unassignedTargetCardInput = () => z.strictObject({ targetId: id(), cardId: id().nullable(), expectedCardId: id().nullable() });

@@ -99,8 +99,20 @@ function WorkbenchBuildMeta({ pageVisible }) {
   </details>;
 }
 
-export function QueryConversationPanel({ handoff, turns, authorization, busy, onSubmit }) {
+export function QueryConversationPanel({ handoff, turns, authorization, busy, onSubmit, saveRecovery, onCheckSave, onRetrySave, onDiscard }) {
   const [question, setQuestion] = useState('');
+  const saveOrigin = useRef(null);
+  const checkButton = useRef(null);
+  const unconfirmed = saveRecovery?.phase === 'unconfirmed';
+  const rejected = saveRecovery?.phase === 'rejected';
+  useEffect(() => {
+    if (busy || !unconfirmed || !saveOrigin.current) return;
+    const origin = saveOrigin.current;
+    saveOrigin.current = null;
+    if (origin.ownerDocument.activeElement === origin || origin.ownerDocument.activeElement === origin.ownerDocument.body) {
+      checkButton.current?.focus();
+    }
+  }, [busy, unconfirmed]);
   const latest = turns.at(-1);
   const knownComplete = latest?.execution?.status === 'completed' && Boolean(latest.execution.result?.summary);
   const canContinue = knownComplete && authorization?.status === 'active';
@@ -118,12 +130,28 @@ export function QueryConversationPanel({ handoff, turns, authorization, busy, on
     </li>)}</ol>
     {handoff.snapshot.queryHistoryOmitted > 0 && <p role="note">本轮模型输入省略了更早的 {handoff.snapshot.queryHistoryOmitted} 轮摘要；完整记录仍保存在上方。</p>}
     {knownComplete && canPrepareRenewal && <p role="note">同一线程授权已{authorization.status === 'revoked' ? '撤回' : authorization.status === 'expired' ? '过期' : '用尽'}。可先建立同线程的待授权追问，再明确核对并签发新的额度与期限；不会自动执行或重置旧额度。</p>}
-    {(canContinue || canPrepareRenewal) && <div>
-      <label>继续追问<textarea maxLength={500} value={question} disabled={busy} onChange={(event) => setQuestion(event.target.value)} /></label>
-      <button className="button button-primary" type="button" disabled={busy || !question.trim() || typeof onSubmit !== 'function'}
-        onClick={async () => { if (await onSubmit(question.trim())) setQuestion(''); }}>{canPrepareRenewal ? '建立待授权追问' : '加入同一线程'}</button>
-      <small>{canPrepareRenewal ? '只创建同一线程的待处理问题；执行前需查看并明确签发新的 Native 授权。历史轮次及旧额度保留。'
-        : '使用同一 Native 授权、模型路由、范围、到期时间和累计请求额度；新轮次不会获得业务工具、档案或其他任务权限。'}</small>
+    {(canContinue || canPrepareRenewal || saveRecovery) && <div>
+      <label>继续追问<textarea maxLength={500} value={saveRecovery?.attempt.input.goal ?? question}
+        disabled={busy && !saveRecovery} readOnly={Boolean(saveRecovery)} onChange={(event) => setQuestion(event.target.value)} /></label>
+      <p className="task-save-feedback" role="status">{saveRecovery && !unconfirmed && !rejected
+        ? saveRecovery.phase === 'checking' ? '正在核对追问保存结果…' : '正在保存追问…' : null}</p>
+      <p className="notice notice-error task-save-feedback" role="alert">{saveRecovery?.message}</p>
+      <div className="button-row">
+        {!saveRecovery && <button className="button button-primary" type="button" disabled={busy || !question.trim() || typeof onSubmit !== 'function'}
+          onClick={event => {
+            saveOrigin.current = event.currentTarget;
+            onSubmit(question.trim());
+          }}>{canPrepareRenewal ? '建立待授权追问' : '加入同一线程'}</button>}
+        {unconfirmed && onCheckSave && <button className="button button-primary" type="button" disabled={busy} ref={checkButton}
+          onClick={event => { saveOrigin.current = event.currentTarget; onCheckSave(); }}>核对保存结果</button>}
+        {unconfirmed && <button className={onCheckSave ? 'button' : 'button button-primary'} type="button" disabled={busy} ref={onCheckSave ? undefined : checkButton}
+          onClick={event => { saveOrigin.current = event.currentTarget; onRetrySave(); }}>重试原保存</button>}
+        {(unconfirmed || rejected) && <button className="button" type="button" disabled={busy}
+          onClick={() => { setQuestion(''); onDiscard(); }}>放弃追问草稿</button>}
+      </div>
+      {unconfirmed && <small>放弃草稿后，先前请求仍可能已保存，可在待办按原问题搜索。</small>}
+      {!saveRecovery && <small>{canPrepareRenewal ? '只创建同一线程的待处理问题；执行前需查看并明确签发新的 Native 授权。历史轮次及旧额度保留。'
+        : '使用同一 Native 授权、模型路由、范围、到期时间和累计请求额度；新轮次不会获得业务工具、档案或其他任务权限。'}</small>}
     </div>}
     {latest?.execution?.status !== 'completed' && <p role="note">当前最新轮次未以已知完整结果完成；未知、取消、失败或中断状态不会自动继续或重发。</p>}
   </section>;
@@ -485,7 +513,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [nativeStartFeedback, setNativeStartFeedback] = useState(null);
   const [queueCancellation, setQueueCancellation] = useState(() => new Map());
   const requestId = useRef(null);
-  const queryFollowupRequest = useRef(null);
+  const [queryFollowupSaves, setQueryFollowupSaves] = useState(() => new Map());
   const ceoRequestId = useRef(null);
   const detailRef = useRef(null);
   const cardDetailHeadingRef = useRef(null);
@@ -3095,21 +3123,56 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     <button className="button" type="button" aria-disabled={busy} onClick={busy ? undefined : () => checkNativeHandoffStart(source)}>核对启动状态</button>
   </>;
 
-  const createQueryFollowup = (handoff, question) => run(async () => {
-    if (typeof adapter.createQueryFollowup !== 'function') throw new Error('当前宿主不支持同一问答线程追问');
-    const threadId = handoff.snapshot.queryThread?.threadId;
-    const signature = JSON.stringify([threadId, question]);
-    if (!queryFollowupRequest.current || queryFollowupRequest.current.signature !== signature) {
-      queryFollowupRequest.current = { signature, id: globalThis.crypto.randomUUID() };
+  const setQueryFollowupSave = (parentId, save) => setQueryFollowupSaves(old => {
+    const next = new Map(old);
+    if (save) next.set(parentId, save);
+    else next.delete(parentId);
+    return next;
+  });
+
+  const readOrSaveQueryFollowup = async (attempt, phase) => {
+    const { adapter: source, input, cardId, agentId, turnNumber } = attempt;
+    const parentId = input.expectedParentHandoffId;
+    const checking = phase === 'checking';
+    setQueryFollowupSave(parentId, { attempt, phase });
+    try {
+      const saved = await readWithDeadline(() => checking ? source.getHandoffCreateReceipt({ requestId: input.requestId })
+        : source.createQueryFollowup(input));
+      if (source !== currentSaveAdapter.current) return;
+      if (checking && saved === null) {
+        setQueryFollowupSave(parentId, { attempt, phase: 'unconfirmed', message: '目前未查到原追问。可重试原保存。' });
+        return;
+      }
+      if (!saved?.id || saved.requestId !== input.requestId || saved.goal !== input.goal || saved.cardId !== cardId
+        || saved.agentId !== agentId || saved.snapshot?.purpose !== 'query' || !saved.execution
+        || saved.snapshot.queryThread?.threadId !== input.threadId || saved.snapshot.queryThread.turnNumber !== turnNumber) {
+        throw new Error('追问回执与本次保存不一致。');
+      }
+      setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }));
+      setOpenedHandoffDetailIds(old => new Set(old).add(saved.id));
+      setQueryFollowupSave(parentId, null);
+      showQuestionDetails(saved);
+      setMessage('追问已加入同一问答线程。');
+    } catch (error) {
+      if (source !== currentSaveAdapter.current) return;
+      if (!checking && messageOf(error) === 'query-thread-parent-changed') {
+        setQueryFollowupSave(parentId, { attempt, phase: 'rejected', message: '线程已有更新。本次追问未保存，草稿保留在这里。请刷新后核对最新轮次。' });
+        return;
+      }
+      setQueryFollowupSave(parentId, { attempt, phase: 'unconfirmed', message: checking
+        ? '暂时无法核对原追问。可再次核对或重试原保存。' : '尚未确认追问是否保存。草稿已保留。' });
     }
-    const followup = await adapter.createQueryFollowup({ threadId,
-      requestId: queryFollowupRequest.current.id, goal: question });
-    setWorkspace((old) => ({ ...old, handoffs: mergeHandoff(old.handoffs, followup) }));
-    setSelectedHandoffId(followup.id);
-    setOpenedHandoffDetailIds((old) => new Set(old).add(followup.id));
-    setActiveTab('todo');
-    queryFollowupRequest.current = null;
-  }, '追问已加入同一问答线程；请在新轮次中使用既有授权回答');
+  };
+
+  const createQueryFollowup = (handoff, question) => {
+    if (queryFollowupSaves.get(handoff.id)?.attempt.adapter === adapter) return;
+    void run(async () => {
+      if (typeof adapter.createQueryFollowup !== 'function') throw new Error('当前宿主不支持同一问答线程追问');
+      const { threadId, turnNumber } = handoff.snapshot.queryThread;
+      const input = { threadId, goal: question, expectedParentHandoffId: handoff.id, requestId: globalThis.crypto.randomUUID() };
+      await readOrSaveQueryFollowup({ adapter, input, cardId: handoff.cardId, agentId: handoff.agentId, turnNumber: turnNumber + 1 }, 'saving');
+    });
+  };
 
   const refreshGoalWorkflowWorkspace = async (requiredHandoffId, signal) => {
     const next = await readCurrentTaskWorkspace(requiredHandoffId);
@@ -4722,9 +4785,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 const threadTurns = taskHistory.filter((turn) => turn.cardId === item.cardId
                   && turn.snapshot?.queryThread?.threadId === item.snapshot.queryThread.threadId)
                   .sort((left, right) => left.snapshot.queryThread.turnNumber - right.snapshot.queryThread.turnNumber);
-                if (threadTurns.at(-1)?.id !== item.id) return null;
+                const pending = queryFollowupSaves.get(item.id);
+                const saveRecovery = pending?.attempt.adapter === adapter ? pending : null;
+                if (threadTurns.at(-1)?.id !== item.id && !saveRecovery) return null;
                 const authorization = (workspace.nativeTextAuthorizations ?? []).find((value) => value.handoffId === item.id);
                 return <QueryConversationPanel handoff={item} turns={threadTurns} authorization={authorization}
+                  saveRecovery={saveRecovery} onDiscard={() => setQueryFollowupSave(item.id, null)}
+                  onCheckSave={saveRecovery && typeof adapter.getHandoffCreateReceipt === 'function'
+                    ? () => run(() => readOrSaveQueryFollowup(saveRecovery.attempt, 'checking')) : undefined}
+                  onRetrySave={saveRecovery ? () => run(() => readOrSaveQueryFollowup(saveRecovery.attempt, 'retrying')) : undefined}
                   busy={busy || preview} onSubmit={(question) => createQueryFollowup(item, question)} />;
               })()}
               {item.snapshot?.purpose === 'query' ? <p className="execution-isolation-note">{item.snapshot.card ? '直接回答只使用这张卡片的冻结说明与指标，以及下方另行明确授权的档案片段；' : '无卡查询只使用本问题及冻结岗位配置，不读卡片、指标或档案；'}不会写入指标、派发子任务或调用业务工具。撤回授权只阻止后续请求，不会撤销已发生的动作。</p>

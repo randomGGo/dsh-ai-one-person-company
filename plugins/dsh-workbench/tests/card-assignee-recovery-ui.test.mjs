@@ -28,7 +28,8 @@ const fixture = `
   const receipts = new Map();
   const handoffs = [];
   const targets = [];
-  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, unassignedTargets: targets, teamProposalAgents: [inactive]});
+  const nativeTextAuthorizations = [];
+  adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, unassignedTargets: targets, nativeTextAuthorizations, teamProposalAgents: [inactive]});
   if (window.targetRecoveryFixture) {
     adapter.persistentPreview = true;
     window.targetAttempts = [];
@@ -97,8 +98,33 @@ const fixture = `
       if (saved?.requestId !== requestId) return null;
       const receipt = structuredClone(saved);
       if (window.wrongQuestionScope) delete receipt.snapshot.queryScope;
+      if (window.wrongFollowupTurn) receipt.snapshot.queryThread.turnNumber += 1;
       return receipt;
     };
+    if (window.questionRecoveryFixture === 'followup') {
+      const original = { id: 'answered-question', cardId: null, agentId: 'global-question', requestId: 'answered-request',
+        goal: '上一轮合成问题', createdAt: '2026-11-25T01:00:00Z', status: 'pending_execution_adapter',
+        snapshot: { purpose: 'query', card: null, agent: agents.find(item => item.id === 'global-question'),
+          queryScope: { version: 1, kind: 'question-only' }, queryThread: { threadId: 'question-thread', turnNumber: 1 }, queryHistory: [] },
+        execution: { status: 'completed', result: { summary: '上一轮合成回答', metrics: [] } } };
+      handoffs.push(original);
+      nativeTextAuthorizations.push({ status: 'active', handoffId: original.id });
+      writes.followups = [];
+      adapter.createQueryFollowup = input => {
+        writes.followups.push(input);
+        if (window.advanceFollowupThread) return Promise.reject(Error('query-thread-parent-changed'));
+        return new Promise(resolve => {
+          window.receiveFollowup = () => {
+            if (!saved) {
+              saved = { ...original, id: 'saved-followup', goal: input.goal, requestId: input.requestId, execution: { status: 'pending' },
+                snapshot: { ...original.snapshot, queryThread: { threadId: input.threadId, turnNumber: 2 } } };
+              handoffs.push(saved);
+            }
+            resolve(structuredClone(saved));
+          };
+        });
+      };
+    }
   }
   createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview={!window.questionRecoveryFixture} />);
 `;
@@ -136,6 +162,54 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false, q
 }
 
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
+
+it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread followup: %s', mode => withWorkbench(async page => {
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).click();
+  await page.getByRole('button', { name: /^全部任务/ }).click();
+  await page.getByRole('button', { name: '查看结果：上一轮合成问题' }).click();
+  const panel = page.getByRole('region', { name: '同一问答线程' });
+  const question = panel.getByRole('textbox', { name: '继续追问' });
+  const draft = '在原线程里怎么复核第二类金额？';
+  await question.fill(draft);
+  await page.clock.install();
+  await panel.getByRole('button', { name: '加入同一线程' }).press('Enter');
+  await expect.poll(() => page.evaluate(() => writes.followups.length)).toBe(1);
+  await page.clock.runFor(15_001);
+  await panel.getByRole('alert').filter({ hasText: '尚未确认追问是否保存' }).waitFor();
+  expect(await question.inputValue()).toBe(draft);
+  expect(await question.getAttribute('readonly')).not.toBeNull();
+  expect(await page.evaluate(() => writes.followups[0])).toMatchObject({
+    expectedParentHandoffId: 'answered-question', threadId: 'question-thread', goal: draft,
+  });
+  const check = panel.getByRole('button', { name: '核对保存结果' });
+  await checkFocus(check);
+  if (mode !== 'check') {
+    await check.press('Enter');
+    await panel.getByRole('alert').filter({ hasText: '目前未查到原追问' }).waitFor();
+    if (mode === 'advanced') await page.evaluate(() => { window.advanceFollowupThread = true; });
+    await panel.getByRole('button', { name: '重试原保存' }).press('Enter');
+    await expect.poll(() => page.evaluate(() => writes.followups.length)).toBe(2);
+    expect(await page.evaluate(() => writes.followups[1])).toEqual(await page.evaluate(() => writes.followups[0]));
+    if (mode === 'advanced') {
+      await panel.getByRole('alert').filter({ hasText: '线程已有更新。本次追问未保存' }).waitFor();
+      expect(await question.inputValue()).toBe(draft);
+      expect(await panel.getByRole('button', { name: '重试原保存' }).count()).toBe(0);
+      expect(await page.evaluate(() => writes.starts)).toBe(0);
+      return;
+    }
+    await page.evaluate(() => window.receiveFollowup());
+  } else {
+    await page.evaluate(() => { window.wrongFollowupTurn = true; window.receiveFollowup(); });
+    await check.press('Enter');
+    await panel.getByRole('alert').filter({ hasText: '暂时无法核对原追问' }).waitFor();
+    await page.evaluate(() => { window.wrongFollowupTurn = false; });
+    await check.press('Enter');
+  }
+  await page.getByRole('heading', { name: draft, exact: true }).waitFor();
+  await page.getByRole('heading', { name: '同一问答线程 · 第 2 轮' }).waitFor();
+  await page.getByRole('region', { name: '当前任务进展', exact: true }).getByText('待启动', { exact: true }).waitFor();
+  expect(await page.evaluate(() => [writes.followups.length, writes.starts])).toEqual([mode === 'retry' ? 2 : 1, 0]);
+}, { questionRecovery: 'followup' }), 15000);
 
 it.each(['standalone', 'card'])('recovers a timed-out %s question without starting it', kind => withWorkbench(async page => {
   const standalone = kind === 'standalone';
