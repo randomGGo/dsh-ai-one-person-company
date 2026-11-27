@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
 import { failedExecutionDetails } from './actions.mjs';
 import { describeTodoActivity, pendingWorkflowDecisions, todoActionMatchesTask, workflowDecisionAppliesToTask, workflowParentLink } from './workspace-navigation.mjs';
 
@@ -16,9 +17,9 @@ export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, perm
     && entry.resultBinding !== 'stale' && ['pending_review', 'pending_user'].includes(entry.status));
   const pendingPermissions = permissions.filter((entry) => entry.handoffId === handoff.id && entry.status === 'recorded_unverified');
   const { activeCount, maxConcurrent } = executionSettings ?? {};
-  const queue = execution.queue;
+  const requestedAt = taskQueueRequestedAt(execution);
   let queueEvidence = null;
-  if (queue?.requestedAt) {
+  if (requestedAt) {
     let capacity = null;
     if (execution.status === 'queued') {
       capacity = !Number.isSafeInteger(activeCount) || activeCount < 0 || !Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1
@@ -27,7 +28,7 @@ export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, perm
           ? `工作区上次记录的执行名额已满（${activeCount}/${maxConcurrent}），本次是否因此排队仍待核对。`
           : `工作区上次记录的执行名额有空位（${activeCount}/${maxConcurrent}），Host 尚未领取，具体原因待核对。`;
     }
-    queueEvidence = { requestedAt: queue.requestedAt, startedAt: execution.startedAt, capacity };
+    queueEvidence = { requestedAt, startedAt: execution.startedAt, capacity };
   }
   const blockers = [];
   if (current.label && (current.waiting === true || failure || proposal)) {

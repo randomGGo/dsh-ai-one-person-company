@@ -52,6 +52,12 @@ export function nativeObservedOutputRate(native) {
     observedMilliseconds: rate.observedMilliseconds, tokensPerSecond };
 }
 
+export function taskQueueRequestedAt(execution) {
+  // Cancelling a pending task can create a queue row without admitting the task.
+  if (execution.status === 'cancelled' && !execution.startedAt) return null;
+  return execution.queue?.requestedAt ?? null;
+}
+
 export function elapsedMilliseconds(start, end) {
   const from = typeof start === 'string' ? Date.parse(start) : NaN;
   const to = typeof end === 'string' ? Date.parse(end) : NaN;

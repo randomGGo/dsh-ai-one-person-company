@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { elapsedMilliseconds, formatElapsed, nativeObservedOutputRate } from '../shared/task-telemetry.mjs';
+import { elapsedMilliseconds, formatElapsed, nativeObservedOutputRate, taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
 function duration(start, end) {
@@ -20,7 +20,9 @@ export function TaskTelemetryPanel({ handoff, onReadReceipts, formatDate }) {
   const firstVisibleAt = telemetry?.firstVisibleAt ?? null;
   const isActive = ['starting', 'running'].includes(execution.status);
   const liveEnd = isActive ? new Date().toISOString() : execution.completedAt;
-  const totalStart = execution.queue?.requestedAt ?? execution.startedAt ?? requestStartedAt;
+  const queueRequestedAt = taskQueueRequestedAt(execution);
+  const queueDuration = elapsedMilliseconds(queueRequestedAt, execution.startedAt);
+  const executionDuration = elapsedMilliseconds(execution.startedAt, liveEnd);
   const nativeUsage = telemetry?.nativeModelUsage;
   const hasNativeUsage = nativeUsage?.version === 1 && nativeUsage.source === 'dsh-native-llm-stream'
     && nativeUsage.scope === 'current-execution-recorded-native-dispatches';
@@ -36,7 +38,7 @@ export function TaskTelemetryPanel({ handoff, onReadReceipts, formatDate }) {
   const finalPhase = firstVisibleAt ? `首次可见回复到${finishLabel}` : `请求到${finishLabel}（未记录可见回复）`;
   const finalPhaseDuration = elapsedMilliseconds(firstVisibleAt ?? requestStartedAt, execution.completedAt);
   const stages = [
-    ['任务排队', elapsedMilliseconds(execution.queue?.requestedAt, execution.startedAt)],
+    ['任务排队', queueDuration],
     ['启动到请求', elapsedMilliseconds(execution.startedAt, requestStartedAt)],
     ['请求到首次可见回复', elapsedMilliseconds(requestStartedAt, firstVisibleAt)],
     [finalPhase, finalPhaseDuration],
@@ -49,15 +51,15 @@ export function TaskTelemetryPanel({ handoff, onReadReceipts, formatDate }) {
   return <details id={`task-diagnostic-telemetry-${handoff.id}`} className="handoff-box task-telemetry" aria-label="任务耗时与 token">
     <summary>耗时与 token</summary>
     <dl>
-      <div><dt>任务排队</dt><dd>{execution.queue?.requestedAt && execution.startedAt
-        ? duration(execution.queue.requestedAt, execution.startedAt)
-        : execution.status === 'queued' ? '等待执行' : execution.status === 'queued_paused' ? '暂停排队' : '未记录'}</dd></div>
+      <div><dt>任务排队</dt><dd>{queueDuration !== null ? formatElapsed(queueDuration)
+        : execution.status === 'queued' ? '等待执行' : execution.status === 'queued_paused' ? '暂停排队'
+          : execution.status === 'cancelled' && !execution.startedAt ? '启动前已取消，时长未记录' : '未记录'}</dd></div>
+      <div><dt>本次执行耗时</dt><dd>{formatElapsed(executionDuration)}</dd></div>
+      {queueDuration !== null && <div><dt>任务总耗时（含排队）</dt><dd>{duration(queueRequestedAt, liveEnd)}</dd></div>}
       <div><dt>启动到请求</dt><dd>{duration(execution.startedAt, requestStartedAt)}</dd></div>
       <div><dt>首次可见回复</dt><dd>{firstVisibleAt
         ? duration(requestStartedAt, firstVisibleAt)
         : isActive ? '等待回复' : '未记录'}</dd></div>
-      <div><dt>{execution.queue?.requestedAt ? '任务总耗时（含排队）' : '本次执行耗时'}</dt><dd>{totalStart && liveEnd
-        ? duration(totalStart, liveEnd) : '未记录'}</dd></div>
       {(firstVisibleAt || finalPhaseDuration !== null) && <div><dt>{finalPhase}</dt><dd>{formatElapsed(finalPhaseDuration)}</dd></div>}
       {hasNativeUsage && <div><dt>最长模型队列等待</dt><dd>{modelQueueTimes.length
         ? `${receiptDuration(modelQueueTimes.reduce((longest, value) => Math.max(longest, value), 0))}（${modelQueueTimes.length}/${nativeUsage.attemptCount} 次有记录）` : '未记录'}</dd></div>}

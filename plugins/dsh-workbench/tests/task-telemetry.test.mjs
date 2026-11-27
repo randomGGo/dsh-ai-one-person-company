@@ -10,6 +10,7 @@ import { WorkbenchStore } from '../src/host/store.mjs';
 import { projectMobileStatusSnapshot } from '../src/host/mobile-status-projection.mjs';
 import { createEventCollector } from '../src/host/execution.mjs';
 import { TaskTelemetryPanel } from '../src/client/TaskTelemetryPanel.jsx';
+import { buildTaskDiagnostics } from '../src/client/TaskDiagnosticsPanel.jsx';
 import { elapsedMilliseconds, normalizeDshStreamUsage, normalizeLocalTextUsage } from '../src/shared/task-telemetry.mjs';
 
 const stores = [];
@@ -63,6 +64,38 @@ describe('task telemetry', () => {
     expect(markup).toContain('本次执行耗时');
     expect(markup).toContain('3.0 秒');
     expect(markup).not.toContain('含排队');
+  });
+
+  it('splits a finished task into queue wait and execution, while retaining elapsed time from admission', () => {
+    const markup = renderToStaticMarkup(createElement(TaskTelemetryPanel, { handoff: { id: 'task', execution: {
+      status: 'completed', queue: { requestedAt: '2026-11-15T01:00:00.000Z' },
+      startedAt: '2026-11-15T01:01:30.000Z', completedAt: '2026-11-15T01:01:38.000Z',
+    } } }));
+    expect(markup).toContain('<dt>任务排队</dt><dd>1 分 30.0 秒</dd>');
+    expect(markup).toContain('<dt>本次执行耗时</dt><dd>8.0 秒</dd>');
+    expect(markup).toContain('<dt>任务总耗时（含排队）</dt><dd>1 分 38.0 秒</dd>');
+  });
+
+  it('does not present the cancellation row for a never-started task as queue admission', async () => {
+    const store = openStore();
+    const card = store.saveCard({ title: '未启动取消合成卡' });
+    const agent = await store.createAgent({ name: '取消流程合成 Agent' });
+    const pending = store.createHandoff({ requestId: randomUUID(), goal: '未排队即取消', cardId: card.id, agentId: agent.id });
+    expect(pending.execution.queue).toBeNull();
+    const handoff = store.cancelQueuedHandoff(pending.id);
+    expect(handoff.execution).toMatchObject({ status: 'cancelled', startedAt: null, queue: { requestedAt: expect.any(String) } });
+    expect(buildTaskDiagnostics({ handoff }).queueEvidence).toBeNull();
+    const markup = renderToStaticMarkup(createElement(TaskTelemetryPanel, { handoff }));
+    expect(markup).toContain('<dt>任务排队</dt><dd>启动前已取消，时长未记录</dd>');
+    expect(markup).not.toContain('任务总耗时（含排队）');
+  });
+
+  it('keeps request timing when the full execution duration cannot be established', () => {
+    const markup = renderToStaticMarkup(createElement(TaskTelemetryPanel, { handoff: { id: 'old-task', execution: {
+      status: 'completed', telemetry: { requestStartedAt: '2026-11-15T01:01:32.000Z' }, completedAt: '2026-11-15T01:01:38.000Z',
+    } } }));
+    expect(markup).toContain('<dt>本次执行耗时</dt><dd>未记录</dd>');
+    expect(markup).toContain('<dt>请求到终态（未记录可见回复）</dt><dd>6.0 秒</dd>');
   });
 
   it('shows the long request phase when execution ends without visible output', () => {
