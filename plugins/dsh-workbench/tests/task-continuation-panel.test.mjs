@@ -343,6 +343,50 @@ describe('Owner task continuation panel interactions', () => {
     expect(adapter.continueTaskContinuation).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { label: '批准这次续作', method: 'approveTaskContinuation', next: '明确继续', after: 'approved', message: '批准续作超过 15 秒' },
+    { label: '撤回批准', method: 'cancelTaskContinuation', next: '批准这次续作', after: 'cancelled', message: '撤回批准超过 15 秒' },
+    { label: '明确继续', method: 'continueTaskContinuation', next: '封存上次尝试并批准新请求', after: 'outcome_unknown', message: '启动续作超过 15 秒' },
+  ])('ends a stalled $method and offers a fresh check without replaying it', async ({ label, method, next, after, message }) => {
+    vi.useFakeTimers();
+    try {
+      const receiptId = 'synthetic-stalled-receipt';
+      let actual = after === 'approved' ? null : 'approved';
+      let reply;
+      const adapter = {
+        inspectTaskContinuation: vi.fn(async () => ({ ...review,
+          existingReceipt: actual === 'approved' || actual === 'outcome_unknown' ? receiptId : null,
+          existingReceiptStatus: actual, existingReceiptEvidenceMatches: actual === 'approved',
+          recoveryRequired: actual === 'outcome_unknown',
+        })),
+        approveTaskContinuation: vi.fn(), cancelTaskContinuation: vi.fn(), continueTaskContinuation: vi.fn(),
+      };
+      adapter[method].mockImplementation(() => new Promise(resolve => { actual = after; reply = resolve; }));
+      const props = { adapter, handoff, authorization, busy: false };
+      await button(render(props), '检查原会话与续作条件').props.onClick();
+      const pending = button(render(props), label).props.onClick();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(button(render(props), label).props.disabled).toBe(true);
+      expect(textContent(render(props))).toContain('正在等待续作操作回执');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(textContent(render(props))).toContain(message);
+      await pending;
+      const recheck = button(render(props), '检查原会话与续作条件');
+      expect(recheck.props['aria-disabled']).toBe(false);
+      await recheck.props.onClick();
+      expect(button(render(props), next).props.disabled).toBe(false);
+      const checkedText = textContent(render(props));
+      reply({ status: after === 'outcome_unknown' ? 'started' : after, receiptId: 'late-reply-receipt' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(button(render(props), next).props.disabled).toBe(false);
+      expect(textContent(render(props))).toBe(checkedText);
+      expect(adapter[method]).toHaveBeenCalledTimes(1);
+      expect(adapter.inspectTaskContinuation).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['cursor-changed', 'history-unavailable'])('lets the Owner withdraw the saved approval when %s', async (failure) => {
     const approved = await service.approve({ handoffId: handoff.id, expectedEvidence: buildTaskContinuationEvidence(review.review) });
     expect(approved.status).toBe('approved');

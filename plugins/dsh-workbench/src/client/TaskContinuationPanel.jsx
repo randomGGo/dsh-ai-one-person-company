@@ -3,6 +3,8 @@ import { NativeTextAuthorizationPanel } from './NativeSessionPanels.jsx';
 import { buildTaskContinuationEvidence } from './task-continuation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
+const actionLabels = { approved: '批准续作', cancelled: '撤回批准', started: '启动续作' };
+
 export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, sessionReadbackLabel }) {
   const [review, setReview] = useState(null);
   const [receiptId, setReceiptId] = useState(null);
@@ -38,14 +40,16 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
     setWorking(true);
     setMessage('');
     try {
-      const result = await operation();
+      const result = await (expectedStatus ? readWithDeadline(operation) : operation());
       if (result?.outcomeUnknown === true) throw new Error('task-continuation-outcome-unknown');
       if (result?.status === 'blocked' && expectedStatus) throw new Error(result.blockedReason ?? '续作被安全校验阻止');
       if (expectedStatus && result?.status !== expectedStatus) throw new Error('task-continuation-outcome-unknown');
       if (success) setMessage(success);
       return result;
     } catch (error) {
-      setMessage(continuationErrorMessage(error?.message ?? String(error)));
+      setMessage(expectedStatus && error?.name === 'TimeoutError'
+        ? `${actionLabels[expectedStatus]}超过 15 秒，结果待核对。请重新检查原会话与续作条件。`
+        : continuationErrorMessage(error?.message ?? String(error)));
       return null;
     } finally { setWorking(false); }
   };
@@ -180,6 +184,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
         <button className="button" type="button" disabled={blocked} onClick={cancel}>撤回批准</button>
       </div>
     </>}
+    {working && inspection !== 'loading' && <p role="status">正在等待续作操作回执…</p>}
     {message && inspection !== 'failed' && <p role="status">{message}</p>}
   </section>;
 }
