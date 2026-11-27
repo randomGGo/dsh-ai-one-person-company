@@ -713,8 +713,30 @@ it('previews Owner run reports after independent decisions without rebinding old
     expect(await call('inspectGoalWorkflowDeliveryFile', { ...first.version, file: firstReport, logDigest: first.digest }))
       .toMatchObject({ reason: null, file: { status: 'verified', digest: first.digest } });
     expect((await inspect(second.version, secondReport)).file).toMatchObject({ status: 'verified', digest: second.digest });
+    expect(await inspect(second.version, required, secondReport, second.digest)).toMatchObject({ status: 'changed', file: null });
+    const secondOriginal = 'export const acceptsEmptySkills = true;';
+    const currentFile = await inspect(second.version, required);
+    const receipt = await call('recordGoalWorkflowDeliveryAcceptance', { ...second.version,
+      fileEvidence: { revision: currentFile.version.revision, files: [{ path: required, digest: currentFile.file.digest }] } });
+    expect(receipt.steps[0].attempts[1].deliveryAcceptance.resultDigest).toBe(second.version.resultDigest);
+    fs.writeFileSync(path.join(f.workspace, required), 'export const acceptsEmptySkills = null;');
+    expect((await inspect(second.version, required)).file).toMatchObject({ preview: 'export const acceptsEmptySkills = null;' });
+    expect(await inspect(second.version, required, secondReport, second.digest)).toMatchObject({
+      status: 'verified', file: { preview: secondOriginal, digest: currentFile.file.digest, change: 'historical' },
+    });
+    expect(await inspect(second.version, required, firstReport, first.digest)).toMatchObject({ status: 'changed', file: null });
+    expect(await inspect(second.version, secondReport, secondReport, second.digest)).toMatchObject({ status: 'changed', file: null });
     expect(await inspect(second.version, firstReport)).toMatchObject({ status: 'changed', file: null });
     expect(await inspect({ ...first.version, resultDigest: second.version.resultDigest }, firstReport)).toMatchObject({ status: 'changed', file: null });
+    const acceptedWorkflow = f.workflow.get(f.root.id);
+    const differentReceipt = structuredClone(acceptedWorkflow);
+    differentReceipt.steps[0].attempts[1].deliveryAcceptance.fileEvidence.files[0].digest = '0'.repeat(64);
+    const writeWorkflow = f.store.db.prepare('UPDATE workbench_goal_workflows SET workflow_json=? WHERE handoff_id=?');
+    writeWorkflow.run(JSON.stringify(differentReceipt), f.root.id);
+    expect(await inspect(second.version, required, secondReport, second.digest)).toEqual({
+      status: 'unavailable', reason: 'accepted-original-file-digest-mismatch', file: null,
+    });
+    writeWorkflow.run(JSON.stringify(acceptedWorkflow), f.root.id);
     fs.writeFileSync(path.join(f.workspace, firstReport), '{"exitCode":0}');
     expect((await call('inspectGoalWorkflowDeliveryFile', { ...first.version, file: firstReport, logDigest: first.digest })).file)
       .toMatchObject({ status: 'unverified', reason: 'registered-test-evidence-digest-mismatch' });

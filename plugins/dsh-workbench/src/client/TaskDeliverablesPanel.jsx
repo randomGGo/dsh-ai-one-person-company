@@ -39,6 +39,7 @@ const artifactReasonLabel = {
   'file-not-in-workspace-evidence': '未在绑定仓库中找到该文件',
   'registered-test-evidence-digest-mismatch': '当前本地报告与登记指纹不一致，请查回原始报告',
   'historical-required-file-unverified': '无法按该轮报告和 Git 提交核验原文件。可展开该轮运行报告查看登记证据。',
+  'accepted-original-file-digest-mismatch': '该报告对应的原文件与终验指纹不一致。可核对终验时的文件指纹。',
   'git-inspection-failed': 'Git 只读检查失败',
   'inspection-timeout': '工作区读取超过 15 秒，请重试',
   'inspection-failed': '文件与差异检查失败',
@@ -238,15 +239,15 @@ export function WorkflowHistoricalReview({ attempt, current, acceptanceItems, re
   </>;
 }
 
-function HistoricalRequiredFiles({ attempt, files, onPreview }) {
+function HistoricalRequiredFiles({ attempt, files, onPreview, acceptance = false }) {
   const id = useId();
   const [selectedReportId, setSelectedReportId] = useState(null);
   if (!files?.length || !onPreview || !attempt.childHandoffId) return null;
   const reports = workflowHistoricalFileReports(attempt.review, attempt);
-  if (!reports.length) return <p>该轮没有可用于核对原文件的已登记报告。</p>;
+  if (!reports.length) return acceptance ? null : <p>该轮没有可用于核对原文件的已登记报告。</p>;
   const report = reports.find(item => item.id === selectedReportId) ?? reports[0];
   return <details>
-    <summary>预览第 {attempt.attempt} 轮必交原文件</summary>
+    <summary>{acceptance ? `预览第 ${attempt.attempt} 轮终验原文件` : `预览第 ${attempt.attempt} 轮必交原文件`}</summary>
     {reports.length > 1 && <label>用于核对原文件的报告
       <select style={{ maxInlineSize: '100%' }} value={report.id} onChange={event => setSelectedReportId(event.target.value)}>
         {reports.map(item => <option key={item.id} value={item.id}>
@@ -537,6 +538,8 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       files={files} filesReady={filesReady} fileTargetId={fileTargetId} previewUnavailable={previewUnavailable}
       busy={busy} onAccept={onAccept} onRefresh={onRefresh}
       note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} acceptanceRef={acceptanceRef} />
+    {accepted && <HistoricalRequiredFiles attempt={attempt} acceptance onPreview={onPreviewHistoricalFile}
+      files={acceptedFiles.filter(file => requiredFiles.includes(file.path)).map(file => file.path)} />}
   </section>;
   const evidence = <section key="evidence" className="delivery-review-evidence" aria-label="核对本轮证据">
     <h6>证据与审核</h6>

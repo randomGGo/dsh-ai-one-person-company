@@ -987,10 +987,14 @@ async function withWorkflowDeliveryFixture(run) {
         const reviewScenario = acceptanceScenario?.startsWith('review-');
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
-        const hasTwoFiles = hasHistoricalFiles || acceptanceScenario === 'two-file-acceptance';
+        const hasAcceptedOriginals = acceptanceScenario === 'accepted-originals';
+        const acceptedReport = '.work/dsh-workbench-test-evidence/run-third1/run.json';
+        const hasTwoFiles = hasHistoricalFiles || hasAcceptedOriginals || acceptanceScenario === 'two-file-acceptance';
+        if (hasAcceptedOriginals) Object.assign(review, { attempt: 3, resultDigest: attempt.resultDigest,
+          checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: acceptedReport, status: 'passed' } }] });
         const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file', 'no-file-preview'].includes(acceptanceScenario);
         const child = { ...task, id: 'fixture-child', goal: '合成交付文件', ...(dispatchScenario ? { execution: { status: 'pending' } } : {}) };
-        if (skippedRunScenario) attempt.childHandoffId = child.id;
+        if (skippedRunScenario || hasAcceptedOriginals) attempt.childHandoffId = child.id;
         const reviewer = { ...agent, id: 'fixture-reviewer', name: '合成复核者' };
         const reviewTask = { ...task, id: 'fixture-review-task', requestId: 'fixture-review-request', agentId: reviewer.id,
           goal: '本轮合成复核任务', execution: { status: 'pending' }, snapshot: { ...task.snapshot, agent: reviewer } };
@@ -1005,12 +1009,14 @@ async function withWorkflowDeliveryFixture(run) {
           attempts: [{ ...attempt, attempt: 1, resultDigest: 'c'.repeat(64) }] };
         const isMultiple = acceptanceScenario === 'multiple';
         const alreadyAccepted = { ...step, attempts: [first, second, { ...attempt,
-          deliveryAcceptance: { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: attempt.resultDigest, note: '其他窗口已接受' } }] };
+          deliveryAcceptance: { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: attempt.resultDigest, note: '其他窗口已接受',
+            ...(hasAcceptedOriginals ? { fileEvidence: { revision: 1, files: ['delivery.txt', 'report.txt']
+              .map(path => ({ path, digest: '1'.repeat(64) })) } } : {}) } }] };
         const submitted = { ...step, status: 'submitted', assigneeId: agent.id, childHandoffId: child.id, review: null };
         const rework = { ...step, status: 'rework', attempt: 2, assigneeId: agent.id, attempts: [first, second] };
         const workflow = dispatchScenario ? { status: 'active', handoffId: task.id, steps: [rework] }
           : reviewScenario ? { status: 'active', handoffId: task.id, steps: [submitted] } : { status: 'complete', handoffId: task.id,
-          steps: isMultiple ? [step, another] : [acceptanceScenario === 'already-accepted' ? alreadyAccepted : step] };
+          steps: isMultiple ? [step, another] : [acceptanceScenario === 'already-accepted' || hasAcceptedOriginals ? alreadyAccepted : step] };
         const pending = (reviewScenario || dispatchScenario ? [] : [step, ...(isMultiple ? [another] : [])]).map(item => ({
           handoffId: task.id, stepId:item.id, stepTitle: item.title,
           attempt: acceptanceScenario === 'changed' ? item.attempt - 1 : item.attempt,
@@ -1117,6 +1123,12 @@ async function withWorkflowDeliveryFixture(run) {
           } : {}),
           inspectGoalWorkflowDeliveryFile: acceptanceScenario === 'no-file-preview' ? undefined : async (input) => {
             window.fixture.inspected.push(input);
+            if (hasAcceptedOriginals && input.reportReference === acceptedReport) {
+              return input.file === 'delivery.txt'
+                ? { status: 'verified', version: { revision: 1 },
+                    file: { status: 'verified', digest: '1'.repeat(64), preview: '终验时的合成原文件' } }
+                : { status: 'unavailable', reason: 'accepted-original-file-digest-mismatch', file: null };
+            }
             if (hasHistoricalFiles && input.reportReference === narrowHistoricalReport) {
               return { status: 'unavailable', reason: 'historical-required-file-unverified', file: null };
             }
@@ -1241,7 +1253,8 @@ async function withWorkflowDeliveryFixture(run) {
     const openTask = async (acceptanceScenario = null, compact = true) => {
       const page = await openTodo(acceptanceScenario, 1200, compact);
       await page.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }).click();
-      const focus = acceptanceScenario === 'no-file-preview' ? '#workflow-delivery-acceptance-fixture-step-source[open] summary:focus'
+      const focus = acceptanceScenario === 'accepted-originals' ? '#workflow-delivery-acceptance-fixture-step:focus'
+        : acceptanceScenario === 'no-file-preview' ? '#workflow-delivery-acceptance-fixture-step-source[open] summary:focus'
         : ['stale-file', 'unbound-file', 'two-file-acceptance', 'historical-files'].includes(acceptanceScenario)
           ? '#workflow-delivery-acceptance-fixture-step-files:focus' : '#workflow-delivery-acceptance-fixture-step[open] summary:focus';
       await page.locator(focus).waitFor();
@@ -1283,6 +1296,23 @@ it('can select an earlier report from the same round to verify the original requ
     expect(await page.evaluate(() => window.fixture.inspected)).toEqual(['abc123', 'narrow'].map((report, index) => ({
       handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 2, resultDigest: '2'.repeat(64), file: 'delivery.txt',
       reportReference: '.work/dsh-workbench-test-evidence/run-' + report + '/run.json', logDigest: (index ? 'c' : 'b').repeat(64),
+    })));
+    expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
+  }), 12_000);
+
+it('reads the accepted original from the receipt without submitting or exposing a mismatched file', () =>
+  withWorkflowDeliveryFixture(async ({ openTask }) => {
+    const page = await openTask('accepted-originals');
+    const receipt = page.getByRole('region', { name: '终验回执', exact: true });
+    await receipt.getByText('预览第 3 轮终验原文件', { exact: true }).press('Enter');
+    await receipt.getByRole('button', { name: '预览此轮原文件：delivery.txt', exact: true }).press('Enter');
+    await receipt.getByText('终验时的合成原文件', { exact: true }).waitFor();
+    await receipt.getByRole('button', { name: '预览此轮原文件：report.txt', exact: true }).press('Enter');
+    await receipt.getByText(/该报告对应的原文件与终验指纹不一致/).waitFor();
+    expect(await receipt.getByLabel('文件内容：report.txt').count()).toBe(0);
+    expect(await page.evaluate(() => window.fixture.inspected)).toEqual(['delivery.txt', 'report.txt'].map(file => ({
+      handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64), file,
+      reportReference: '.work/dsh-workbench-test-evidence/run-third1/run.json', logDigest: 'b'.repeat(64),
     })));
     expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
   }), 12_000);
