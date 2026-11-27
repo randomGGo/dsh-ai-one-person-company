@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './archive-workspace.css';
 import { OfflineSemanticSearchPanel } from './OfflineSemanticSearchPanel.jsx';
 import { ArchiveMarkdownPreview } from './ArchiveMarkdownPreview.jsx';
@@ -84,9 +84,11 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const [syncMessage, setSyncMessage] = useState('');
   const [syncError, setSyncError] = useState('');
   const [syncRefreshError, setSyncRefreshError] = useState('');
-  const lastBindingId = useRef(undefined);
+  const lastBinding = useRef(null);
   const bindingRef = useRef(null);
   const archiveHeadingRef = useRef(null);
+  const archivePathInput = useRef(null);
+  const syncProjectsButton = useRef(null);
   const archiveSettingsRef = useRef(null);
   const directoryRetryControl = useRef(null);
   const archiveLocationRecheck = useRef(null);
@@ -118,8 +120,15 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const [importLibraryOpened, setImportLibraryOpened] = useState(false);
   const [importDraftDirty, setImportDraftDirty] = useState(false);
   const pathDirty = locationPathDirty || semanticDraftDirty || importDraftDirty;
+  const publishBinding = (found) => {
+    const id = found.bindingId ?? null;
+    const unavailable = Boolean(found.root && (found.identityValid === false || found.accessDenied === true));
+    if (lastBinding.current?.id === id && lastBinding.current?.unavailable === unavailable) return;
+    lastBinding.current = { id, unavailable };
+    onBindingChanged(id, unavailable);
+  };
 
-  useEffect(() => { onPathDirtyChange?.(pathDirty); }, [onPathDirtyChange, pathDirty]);
+  useLayoutEffect(() => { onPathDirtyChange?.(pathDirty); }, [onPathDirtyChange, pathDirty]);
   useEffect(() => () => onPathDirtyChange?.(false), [onPathDirtyChange]);
   useEffect(() => {
     setSlowDirectoryRead(false);
@@ -200,10 +209,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       const found = await readWithDeadline(() => adapter.getArchiveLocation());
       if (sequence !== listSequence.current) return;
       const bindingId = found.bindingId ?? null;
-      if (lastBindingId.current !== bindingId) {
-        lastBindingId.current = bindingId;
-        onBindingChanged(bindingId);
-      }
+      publishBinding(found);
       bindingRef.current = bindingId;
       setLocation(found);
       setPathDraft((current) => resetPathDraft || !location || current.trim() === savedPath ? found.root ?? found.defaultLocation ?? '' : current);
@@ -254,13 +260,24 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       if (canMoveFocus) (directoryRetryControl.current ?? heading)?.focus();
       return;
     }
-    const settings = archiveSettingsRef.current;
-    if (settings) {
-      settings.open = true;
-      if (canMoveFocus) settings.querySelector(':scope > summary')?.focus();
+    if (openRequest.openSettings === 'sync' || openRequest.openSettings === 'browse') {
+      if (loadingEntries && openRequest.openSettings === 'sync') {
+        if (canMoveFocus) heading?.focus();
+        return;
+      }
+      const syncControl = openRequest.openSettings === 'sync' ? syncProjectsButton.current : null;
+      if (canMoveFocus) (syncControl && !syncControl.disabled ? syncControl
+        : directoryRetryControl.current ?? archiveLocationRecheck.current ?? heading)?.focus();
+    } else {
+      const settings = archiveSettingsRef.current;
+      if (settings) {
+        settings.open = true;
+        if (canMoveFocus) (openRequest.openSettings === 'location' ? archivePathInput.current
+          : settings.querySelector(':scope > summary'))?.focus();
+      }
     }
     onOpenRequestHandled(openRequest.key);
-  }, [active, openRequest?.key, location, directoryError]);
+  }, [active, openRequest?.key, location, directoryError, loadingEntries]);
   useEffect(() => {
     if (!openRequest || openRequest.openSettings || !location) return;
     if (!openRequest.relativePath) return;
@@ -456,6 +473,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
           return;
         }
         setLocation(current);
+        publishBinding(current);
         if (current.identityValid === false) {
           showLocationProblem(current);
           return;
@@ -607,7 +625,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         {location?.root && <span className={`archive-binding-status${archiveUnavailable || readNotice ? ' is-invalid' : ''}`}>{bindingStatus}</span>}
         {location?.root && !archiveUnavailable && <>
           <button className="button button-primary" type="button" aria-disabled={busy || loadingEntries || Boolean(readNotice)} onClick={rereadArchive}>刷新档案</button>
-          {typeof adapter.syncArchiveCards === 'function' && <button className="button" type="button"
+          {typeof adapter.syncArchiveCards === 'function' && <button ref={syncProjectsButton} className="button" type="button"
             disabled={busy || loadingEntries || accessDenied || Boolean(readNotice) || pathDirty || !canSyncArchiveCards}
             onClick={() => void matchArchiveCards()}>同步到总览</button>}
         </>}
@@ -747,9 +765,9 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
       <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
       <div className="archive-settings-body">
-        {!location.root && <p>协作档案可选。可以绑定已有 Markdown 档案，也可以新建档案，稍后继续业务任务。</p>}
+        {!location.root && <p>已有协作档案时，选择存放档案的文件夹。绑定后可以在这里查看资料。</p>}
         <div className="archive-location-path">
-          <label>档案目录<input value={pathDraft} disabled={busy || !location} onChange={(event) => { setPathDraft(event.target.value); setMovedArchive(false); }} placeholder="输入绝对路径，或选择文件夹" /></label>
+          <label>档案目录<input ref={archivePathInput} value={pathDraft} disabled={busy || !location} onChange={(event) => { setPathDraft(event.target.value); setMovedArchive(false); }} placeholder="输入绝对路径，或选择文件夹" /></label>
           {(location.directoryPickerAvailable ?? overview.directoryPickerAvailable) === true && typeof adapter.chooseArchiveDirectory === 'function' && <button className="button" type="button" disabled={busy} onClick={async () => {
             setBusy(true); setError('');
             try { const selectedPath = await adapter.chooseArchiveDirectory(); if (selectedPath) { setPathDraft(selectedPath); setMovedArchive(false); } }

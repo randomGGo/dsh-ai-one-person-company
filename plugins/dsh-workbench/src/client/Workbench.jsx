@@ -565,9 +565,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const developmentAcceptanceEnabled = preview && Boolean(DevelopmentAcceptancePage);
   const [activeTab, setActiveTab] = useState(developmentAcceptanceEnabled ? DEV_ACCEPTANCE_TAB.id : assignmentDeskEnabled ? 'desk' : 'overview');
   const [deskFilter, setDeskFilter] = useState('attention');
-  const [deskArchiveNoticeDismissed, setDeskArchiveNoticeDismissed] = useState(false);
+  const [dismissedDeskArchiveState, setDismissedDeskArchiveState] = useState(null);
   const [deskPersonalOpen, setDeskPersonalOpen] = useState(false);
+  const [deskProjectsAwaitingSync, setDeskProjectsAwaitingSync] = useState(null);
+  const deskGoalInput = useRef(null);
+  const deskArchiveReturnFocus = useRef(false);
   const deskTasksHeading = useRef(null);
+  useEffect(() => {
+    const input = deskGoalInput.current;
+    if (!deskArchiveReturnFocus.current || activeTab !== 'desk' || deskPersonalOpen || !input) return;
+    deskArchiveReturnFocus.current = false;
+    revealTaskControl(input, null, 'start', input.closest('.assignment-desk')?.querySelector('.assignment-shortcuts') ?? input);
+  }, [activeTab, deskPersonalOpen, showOverview]);
   const rememberedSettingsSection = useRef('archive');
   const [settingsReleaseOpenRequest, setSettingsReleaseOpenRequest] = useState(false);
   const [releaseObservation, setReleaseObservation] = useState(null);
@@ -3938,11 +3947,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
   const returnFromArchiveSource = async (event) => {
     if (!archiveSourceOrigin || busyRef.current) return;
-    if (archivePathDirty) { setError('档案设置尚未保存。请保存或恢复后再返回。'); return; }
+    if (archivePathDirty) {
+      setError(archiveSourceOrigin.tab === 'desk'
+        ? '档案设置尚未保存。请确认绑定，或点击「恢复原位置」后返回交办台。'
+        : '档案设置尚未保存。请保存或恢复后再返回。');
+      return;
+    }
     if (archiveSourceOrigin.task) {
       const originalTask = archiveSourceOrigin.task;
       const task = workspace.handoffs.find(item => item.id === originalTask.id && item.requestId) ?? originalTask;
       if (!await viewOverviewHandoff(task, { preserveSameCardDraft: true, openMemory: true, trigger: event.currentTarget })) return;
+    } else if (archiveSourceOrigin.tab === 'desk') {
+      if (!changeTab('desk')) return;
+      deskArchiveReturnFocus.current = true;
     } else {
       const card = workspace.cards.find(item => item.id === archiveSourceOrigin.cardId);
       if (card && selectedId !== card.id && !selectCard(card)) return;
@@ -3958,17 +3975,28 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!changeTab('aiWork')) return;
     setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), openSettings: true });
   };
-  const onDeskArchiveSaved = (result, hasProjects) => {
+  const openDeskArchiveSettings = (action) => {
+    if (!changeTab('aiWork')) return false;
+    setArchiveSourceOrigin({ tab: 'desk' });
+    setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), openSettings: action });
+    return true;
+  };
+  const closeDeskArchive = () => {
+    deskArchiveReturnFocus.current = true;
     setDeskPersonalOpen(false);
+  };
+  const onDeskArchiveSaved = (result, hasProjects) => {
+    closeDeskArchive();
     if (result?.bindingId) {
       archiveBindingSequence.current += 1;
       setArchiveBindingRead({ adapter, status: 'loaded', unavailable: false });
       setWorkspace(old => ({ ...old, archiveBindingId: result.bindingId }));
+      setDeskProjectsAwaitingSync(hasProjects && typeof adapter.syncArchiveCards === 'function' ? result.bindingId : null);
+      setMessage('协作档案已新建并绑定。');
     } else {
       void reload(true, readVisibleWorkspace).catch(() => setError('档案已保存。请在档案设置中核对绑定状态。'));
+      setMessage('档案已创建，可在「协作档案」核对绑定状态。');
     }
-    setMessage(hasProjects && typeof adapter.syncArchiveCards === 'function'
-      ? '协作档案已新建并绑定。打开「协作档案」，可将项目同步到总览。' : '协作档案已新建并绑定。');
   };
   const openDeskArchive = () => {
     if (busyRef.current || archivePathDirty || hasUnsavedDraft) {
@@ -3976,8 +4004,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return false;
     }
     if (deskArchiveState !== 'unbound' || typeof adapter.createPersonalArchive !== 'function') {
-      openAgentArchiveSettings();
-      return false;
+      return openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location');
     }
     setDeskPersonalOpen(true);
     return true;
@@ -3985,7 +4012,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const submitDeskGoal = () => {
     if (PERSONAL_ARCHIVE_GOAL.test(ceoGoal.trim())) {
       const opened = openDeskArchive();
-      if (opened || deskArchiveState === 'ready') setCeoGoal('');
+      if (opened) setCeoGoal('');
       return;
     }
     void saveCeoGoal();
@@ -4047,6 +4074,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }));
 
   const reloadAfterArchiveSync = async () => {
+    setDeskProjectsAwaitingSync(current => current === archiveBindingId ? null : current);
     await reload(true, readVisibleWorkspace);
     setArchiveSourcesRefreshNonce((nonce) => nonce + 1);
   };
@@ -4399,10 +4427,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {!deskPersonalOpen && <div className="assignment-shortcuts">
         <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
         <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('todo')) openTodoComposer(); }}>手动交办</button>
-        {workspace.archiveWorkspaceCapability && <button className="button" type="button" disabled={busy} onClick={openAgentArchiveSettings}>协作档案</button>}
+        {workspace.archiveWorkspaceCapability && <button className="button" type="button" disabled={busy}
+          onClick={() => openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location')}>协作档案</button>}
+        {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
+          <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
       </div>}
-      {deskPersonalOpen ? <ArchivePersonalIntake adapter={adapter} onClose={() => setDeskPersonalOpen(false)} onSaved={onDeskArchiveSaved} /> : <>
-        {canSaveUnassignedTarget && <AssignmentGoal goal={ceoGoal} busy={busy} feedback={ceoGoalSaveFeedback} savedId={ceoSavedTargetId} savedMessage={savedDeskMessage}
+      {deskPersonalOpen ? <ArchivePersonalIntake adapter={adapter} onClose={closeDeskArchive} onSaved={onDeskArchiveSaved} /> : <>
+        {canSaveUnassignedTarget && <AssignmentGoal goal={ceoGoal} goalInput={deskGoalInput} busy={busy} feedback={ceoGoalSaveFeedback} savedId={ceoSavedTargetId} savedMessage={savedDeskMessage}
           saveButton={ceoGoalSaveButton} checkButton={ceoGoalCheckButton} receiptButton={ceoGoalReceiptButton}
           onChange={value => { setCeoGoal(value); setCeoGoalSaveFeedback(null); setCeoSavedTargetId(null); }}
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} onViewReceipt={() => openDeskTarget(ceoSavedTargetId)} />}
@@ -4412,8 +4443,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={workspace.workspaceRevision} visible={pageVisible}
-          onSettings={openAgentArchiveSettings} onCreate={typeof adapter.createPersonalArchive === 'function' ? openDeskArchive : null}
-          noticeDismissed={deskArchiveNoticeDismissed} onDismiss={() => setDeskArchiveNoticeDismissed(true)} busy={busy} />
+          onSettings={() => openDeskArchiveSettings('location')} onCreate={typeof adapter.createPersonalArchive === 'function' ? openDeskArchive : null}
+          noticeDismissed={dismissedDeskArchiveState === deskArchiveState} onDismiss={() => setDismissedDeskArchiveState(deskArchiveState)} busy={busy} />
       </>}
     </div>}
     <div className={`workbench-grid ${(showTaskDetail || editingCard) && showCardDetail ? 'has-detail' : ''}${todoSplit ? ' todo-task-deck' : ''}${todoDetailActive ? ' todo-task-route' : ''}${activeTab === 'desk' ? ' assignment-grid-inactive' : ''}`}>
@@ -4590,12 +4621,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
         executionSaveStatus={scheduleSave?.adapter === adapter ? scheduleSave.status : undefined} onRefreshExecutionSettings={refreshWorkbench}
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}
-        onExecutionLimitDraftChange={value => setScheduleDraft(value === null ? null : { adapter, value })} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId) => {
+        onExecutionLimitDraftChange={value => setScheduleDraft(value === null ? null : { adapter, value })} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId, unavailable) => {
           archiveBindingSequence.current += 1;
-          setArchiveBindingRead({ adapter, status: 'loaded' });
+          setArchiveBindingRead({ adapter, status: 'loaded', unavailable });
           setWorkspace((old) => ({ ...old, archiveBindingId: bindingId ?? null }));
         }} onArchiveCardsSynced={reloadAfterArchiveSync} canSyncArchiveCards={!hasUnsavedDraft} archiveOpenRequest={archiveOpenRequest} onArchiveOpenRequestHandled={archiveOpenRequestHandled} onArchivePathDirtyChange={setArchivePathDirty} onArchivePassageSaved={() => setArchivePassageRevision((revision) => revision + 1)} cards={workspace.cards}
-        archiveReturn={archiveSourceOrigin ? { label: archiveSourceOrigin.task ? '返回原任务' : '返回原卡片', onClick: returnFromArchiveSource } : null}
+        archiveReturn={archiveSourceOrigin ? { label: archiveSourceOrigin.task ? '返回原任务'
+          : archiveSourceOrigin.tab === 'desk' ? '返回交办台' : '返回原卡片', onClick: returnFromArchiveSource } : null}
       />}
       {activeTab === DEV_ACCEPTANCE_TAB.id && developmentAcceptanceEnabled && <DevelopmentAcceptancePage
         workspace={workspace} adapter={adapter} busy={busy} run={run} setWorkspace={setWorkspace} setMessage={setMessage} setError={setError}

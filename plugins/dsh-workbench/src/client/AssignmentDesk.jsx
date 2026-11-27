@@ -32,14 +32,14 @@ const archiveFailureText = {
   failed: '暂时无法确认档案状态。可继续交办，或前往档案设置重新检查。',
 };
 
-export function AssignmentGoal({ goal, busy, feedback, savedId, savedMessage, saveButton, checkButton, receiptButton,
+export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, savedMessage, saveButton, checkButton, receiptButton,
   onChange, onSave, onCheck, onViewReceipt }) {
   return <section className="assignment-intake" aria-label="给 CEO 交办目标">
     <h2>今天想推进什么？</h2>
     <p>写一句你想要的结果，保存后可以继续安排分工。</p>
     <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="assignment-composer">
       <label>交办目标
-        <textarea rows={3} value={goal} maxLength={500} disabled={busy}
+        <textarea ref={goalInput} rows={3} value={goal} maxLength={500} disabled={busy}
           placeholder="例如：整理一份安装指南，写完请另一位 Agent 检查。" onChange={(event) => onChange(event.target.value)} />
       </label>
       <div className="button-row assignment-composer-actions">
@@ -180,6 +180,10 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
     <details className="assignment-generic wb-ui-surface" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>查看通用协作档案</summary>
       {expanded && <>
+        {archiveState === 'unbound' && noticeDismissed && <div className="button-row">
+          {onCreate && <button className="text-link" type="button" disabled={busy} onClick={onCreate}>创建个人档案</button>}
+          <button className="text-link" type="button" disabled={busy} onClick={onSettings}>导入已有档案</button>
+        </div>}
         {issue && <p className="notice notice-error" role="alert">{issue}</p>}
         {!snapshot || snapshot.status !== 'ready' ? <div className="assignment-archive-empty">
           {!issue && <p className="note">{snapshot ? '当前没有可查看的通用档案。' : '正在读取通用档案…'}</p>}
