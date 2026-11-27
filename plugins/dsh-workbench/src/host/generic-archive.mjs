@@ -291,7 +291,7 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, now = 
     if (!validPersonalArchiveInput(input)) throw new Error('personal-archive-input-invalid');
     if (typeof archiveWorkspace.createPersonalArchive !== 'function') throw new Error('personal-archive-service-unavailable');
     const result = await archiveWorkspace.createPersonalArchive(input);
-    return { root: result.root, created: result.created === true };
+    return { root: result.root, created: result.created === true, bindingId: result.bindingId };
   }
 
   return Object.freeze({ getState, previewFile, savePreference, recordUsage, createPersonalArchive });

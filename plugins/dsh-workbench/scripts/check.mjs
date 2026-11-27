@@ -63,6 +63,8 @@ const ctx = {
       assert.ok(Array.isArray(descriptors), 'built Client remote descriptors are missing');
       const productAction = descriptors.find(({ namespace, method }) => namespace === 'workbench' && method === 'pageInvokeProductAction');
       assert.ok(productAction, 'invokeProductAction remote method is missing');
+      const createPersonalArchive = descriptors.find(({ namespace, method }) => namespace === 'workbench' && method === 'pageCreatePersonalArchive');
+      assert.ok(createPersonalArchive, 'createPersonalArchive remote method is missing');
       for (const strict of [false, true]) {
         const inputSchema = productAction.input({ strict }).create();
         const input = { input: { method: 'getWorkspaceTaskHistory', args: [null, ['task'], '01445a35-8d34-4808-bcc8-8645ef64a34e'] },
@@ -70,6 +72,16 @@ const ctx = {
         assert.equal(inputSchema.safeParse({ input: input.input }).success, false);
         assert.deepEqual(JSON.stringify(inputSchema.parse(input)), JSON.stringify(input));
         assert.equal(inputSchema.safeParse({ ...input, extra: true }).success, false);
+
+        const archiveSchema = createPersonalArchive.input({ strict }).create();
+        const legacy = { background: null, preference: '', bounds: '', goal: '样例任务', status: '', project: '样例项目' };
+        const multi = { background: '', preference: '', bounds: '', projects: [{ name: '样例项目', scope: '', status: '', nextStep: '' }],
+          tasks: [{ name: '样例任务', goal: '', status: '', nextStep: '', projectIndex: 1 }] };
+        for (const draft of [legacy, multi]) {
+          const args = { input: draft, hostInstanceId: input.hostInstanceId };
+          assert.deepEqual(JSON.stringify(archiveSchema.parse(args)), JSON.stringify(args));
+        }
+        assert.equal(archiveSchema.safeParse({ input: { ...multi, projects: [] }, hostInstanceId: input.hostInstanceId }).success, false);
       }
       let codecCount = 0;
       for (const descriptor of descriptors) for (const [index, parameter] of descriptor.parameters.entries()) {
@@ -79,7 +91,7 @@ const ctx = {
         codecCount++;
       }
       assert.ok(codecCount > 0, 'built Client remote codecs are missing');
-      process.stdout.write(`built Client codec checks passed (${codecCount} codecs; invokeProductAction checked)\n`);
+      process.stdout.write(`built Client codec checks passed (${codecCount} codecs; product actions and archive drafts checked)\n`);
       return async () => {};
     },
   },

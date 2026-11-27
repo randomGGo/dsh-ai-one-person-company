@@ -11,7 +11,9 @@
 .archive-personal-intake textarea { box-sizing: border-box; width: 100%; resize: vertical; }
 .personal-intake-review-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .personal-intake-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.personal-intake-prompt-preview > summary, .personal-intake-files > summary { cursor: pointer; }
+.personal-intake-prompt-preview > summary, .personal-intake-files > summary, .personal-intake-group > summary { cursor: pointer; }
+.personal-intake-group .personal-intake-file > summary { overflow-wrap: anywhere; }
+.personal-intake-item-fields { padding: 10px 12px; border-top: 1px solid var(--ui-border); }
 .personal-intake-prompt-preview textarea, .personal-intake-file { margin-top: 8px; }
 .personal-intake-file { overflow: hidden; border: 1px solid var(--ui-border); border-radius: 8px; }
 .personal-intake-file summary { padding: 10px 12px; font-weight: 600; cursor: pointer; }

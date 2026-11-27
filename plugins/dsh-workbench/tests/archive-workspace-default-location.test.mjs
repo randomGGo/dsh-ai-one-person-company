@@ -195,6 +195,51 @@ describe('default archive initialization', () => {
     await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root: null });
   });
 
+  it('binds separate projects and tasks with readable sources and verified cross-references', async () => {
+    const { adapter, base } = await fixture({ withDocuments: true });
+    const draft = { background: '合成背景', preference: '先给结论', bounds: '只使用合成资料', projects: [
+      { name: '../发布[一期]', scope: '只支持桌面', status: '候选已打包', nextStep: '进行安装检查', decisions: '发布仅限桌面', evidence: '已生成候选 123' },
+      { name: '内容项目', scope: '帮助文档', status: '已核对术语', nextStep: '撰写首篇说明' },
+    ], tasks: [
+      { name: '检查', goal: '核对安装步骤', status: '下载已核对', nextStep: '核对首次启动', projectIndex: 1, evidence: '已读回本机样例' },
+      { name: '检查', goal: '核对说明用词', status: '第 1 版已读', nextStep: '确认名词', projectIndex: 2, decisions: '采用原名称' },
+      { name: '独立事项', goal: '整理参考列表', status: '', nextStep: '', projectIndex: null },
+    ] };
+    const parsed = parsePersonalArchiveDraft(JSON.stringify(draft));
+    expect(parsed).toEqual(draft);
+    const first = '04-项目档案/项目-01-发布-一期';
+    const second = '04-项目档案/项目-02-内容项目';
+    const firstTask = '02-任务档案/任务-01-检查';
+    const secondTask = '02-任务档案/任务-02-检查';
+    const generated = buildPersonalArchiveFiles(parsed);
+    for (const [file, contents] of Object.entries(generated)) {
+      expect(file.split('/')).not.toContain('..');
+      for (const [, target] of contents.matchAll(/\]\(([^)]+)\)/g)) {
+        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), target));
+        expect(Object.hasOwn(generated, resolved), `${file} -> ${target}`).toBe(true);
+      }
+    }
+    await expect(adapter.createPersonalArchive({ ...parsed, tasks: [{ ...parsed.tasks[0], projectIndex: 3 }] })).rejects.toThrow('archive-personal-input-invalid');
+    await expect(fs.readdir(path.join(base, 'Documents'))).resolves.toEqual([]);
+    const result = await adapter.createPersonalArchive(parsed);
+    const read = async relativePath => (await adapter.readArchiveDocument(relativePath)).text;
+    expect(await read(`${first}/00-项目入口.md`)).toContain(`../../${firstTask}/00-任务入口.md`);
+    expect(await read(`${first}/00-项目入口.md`)).not.toContain(secondTask);
+    expect(await read(`${second}/00-项目入口.md`)).toContain(`../../${secondTask}/00-任务入口.md`);
+    expect(await read(`${first}/02-项目当前状态.md`)).toContain('进行安装检查');
+    expect(await read(`${first}/03-项目决定记录.md`)).toContain('发布仅限桌面');
+    expect(await read(`${first}/07-执行记录/01-建档前执行记录.md`)).toContain('已生成候选 123');
+    expect(await read(`${firstTask}/04-执行记录.md`)).toContain('已读回本机样例');
+    expect(await read(`${secondTask}/03-已确认决定.md`)).toContain('采用原名称');
+    expect(await read('02-任务档案/任务-03-独立事项/00-任务入口.md')).toContain('所属项目：独立或待确认');
+    expect(await read('04-项目档案/00-跨项目现状.md')).not.toContain('候选已打包');
+    await expect(adapter.getArchiveOverview()).resolves.toMatchObject({ sections: expect.arrayContaining([
+      expect.objectContaining({ id: 'tasks' }), expect.objectContaining({ id: 'projects-v2' }),
+    ]) });
+    expect(result.created).toBe(true);
+    await expect(adapter.createPersonalArchive(parsed)).rejects.toThrow('archive-personal-existing-binding');
+  });
+
   it('creates thirteen linked anchors, plus five task and four project files when supplied', () => {
     const anchors = buildPersonalArchiveFiles({});
     expect(Object.keys(anchors)).toHaveLength(13);
@@ -240,6 +285,17 @@ describe('default archive initialization', () => {
       JSON.stringify({ ...raw, goal: '字'.repeat(601) })]) {
       expect(parsePersonalArchiveDraft(malformed)).toBeNull();
     }
+  });
+
+  it('rejects a duplicate project name or an unresolvable assignment before preview', () => {
+    const work = { name: '样例 A', status: '', scope: '', nextStep: '' };
+    const task = { name: '样例任务', goal: '', status: '', nextStep: '', projectIndex: 1 };
+    const input = { background: '', preference: '', bounds: '', projects: [work], tasks: [task] };
+    expect(parsePersonalArchiveDraft(JSON.stringify(input))).toEqual(input);
+    expect(parsePersonalArchiveDraft(JSON.stringify({ ...input, projects: [work, { ...work, name: '样例 ａ' }] }))).toBeNull();
+    expect(parsePersonalArchiveDraft(JSON.stringify({ ...input, tasks: [{ ...task, projectIndex: 2 }] }))).toBeNull();
+    expect(parsePersonalArchiveDraft(JSON.stringify({ ...input, projects: [] }))).toBeNull();
+    expect(parsePersonalArchiveDraft(JSON.stringify({ ...input, tasks: [{ ...task, path: '../陌生目录' }] }))).toBeNull();
   });
 
   it('protects an existing binding and an occupied destination', async () => {

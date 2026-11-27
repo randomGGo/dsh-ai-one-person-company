@@ -9,7 +9,7 @@ import { ACTIVE_PROJECT_NAME, BOUND_ARCHIVE_CARD_DESCRIPTION, DEFAULT_ARCHIVE_CA
 import { archiveDocumentLines, validArchiveLineRange } from '../shared/archive-passage.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 import { archiveStarterTemplates } from './archive-starter-templates.mjs';
-import { buildPersonalArchiveFiles } from '../shared/personal-archive.mjs';
+import { buildPersonalArchiveFiles, normalizePersonalArchiveInput } from '../shared/personal-archive.mjs';
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.avif']);
 const IMAGE_MIME_TYPES = Object.freeze({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif' });
@@ -33,6 +33,7 @@ const ARCHIVE_OVERVIEW_SECTIONS = Object.freeze([
   ...ARCHIVE_SECTIONS,
   { id: 'personal-rules', label: '通用规则', relativePath: '03-通用规则' },
   { id: 'projects-v2', label: '项目档案（新版）', relativePath: '04-项目档案' },
+  { id: 'tasks', label: '任务档案', relativePath: '02-任务档案' },
 ]);
 const DEFAULT_SUBDIRS = [
   '00-入口', '02-项目档案', '03-通用方法', '04-推广', '90-历史归档',
@@ -530,15 +531,8 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       return { root, created: !existing };
     }); },
     async createPersonalArchive(input) { return serializeMutation(async () => {
-      const fields = ['background', 'preference', 'goal', 'status', 'bounds', 'project'];
-      if (!input || typeof input !== 'object' || Array.isArray(input)
-        || Reflect.ownKeys(input).some((key) => typeof key !== 'string' || !fields.includes(key))) throw new Error('archive-personal-input-invalid');
-      const values = {};
-      for (const field of fields) {
-        const item = input[field] ?? '';
-        if (typeof item !== 'string' || item.length > 600 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(item)) throw new Error('archive-personal-input-invalid');
-        values[field] = item.trim();
-      }
+      const values = normalizePersonalArchiveInput(input, { allowPartial: true });
+      if (!values) throw new Error('archive-personal-input-invalid');
       if (readLocation.get()) throw new Error('archive-personal-existing-binding');
       const docs = checkedLocation(await resolveDocumentsDir(documentsDir));
       await assertSafeRoot(docs);

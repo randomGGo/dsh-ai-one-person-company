@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
+import { validPersonalArchiveInput } from '../shared/personal-archive.mjs';
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info';
 import { agentInput, cardInput, cardLinkInput, createReviewRequestInput, decideReviewRequestInput, executionPermissionRequestInput, handoffInput, id, independentReviewInput, metricInput, modelTrialConditionConfirmationInput, modelTrialConditionRevocationInput, modelTrialPreparationInput, modelTrialRunInput, longTermModelContractDraftInput, positionInput, projectProgressInput, publicTopicSearchInput, queryFollowupInput, skillInput, syntheticArchiveDrillConfirmationInput, syntheticArchiveDrillReviewInput, syntheticOfflineTrialInput, syntheticReadGrantIssueInput, syntheticReadInput, syntheticReadRevokeInput, topicExplorationInput, unassignedTargetCardInput, unassignedTargetInput, updateAgentInput, updatePositionInput, updateSkillInput } from './schemas.mjs';
 
@@ -18,12 +19,7 @@ const productActionInput = () => z.object({
 const genericArchiveFileInput = () => z.object({ path: z.string().min(1).max(240) }).strict();
 const genericArchivePreferenceInput = () => z.object({ preference: z.string().max(600) }).strict();
 const genericArchiveUsageInput = () => z.object({ handoffId: z.string().min(1).max(120), source: z.enum(['manual', 'ceo']) }).strict();
-const personalArchiveInput = () => z.object({
-  background: z.string().max(600).nullable(), preference: z.string().max(600).nullable(),
-  goal: z.string().max(600).nullable(), status: z.string().max(600).nullable(),
-  bounds: z.string().max(600).nullable(), project: z.string().max(600).nullable(),
-}).strict();
-
+const personalArchiveInput = () => z.record(z.string(), z.unknown()).refine(input => validPersonalArchiveInput(input));
 const executionConcurrencyInput = () => z.object({ maxConcurrent: z.number().int().min(1) }).strict();
 const workspaceRefreshInput = () => z.object({ revision: z.string().uuid() }).strict();
 const updateMaintenanceInput = () => z.object({ operationId: z.string().uuid() }).strict();

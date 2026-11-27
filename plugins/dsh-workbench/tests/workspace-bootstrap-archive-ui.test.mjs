@@ -422,9 +422,26 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByText('04-项目档案/当前任务/00-任务入口.md', { exact: true }).press('Enter');
       await desk.getByText(/## 目标\s+整理修订后的合成安装指南/u).waitFor();
       expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
+      await desk.getByRole('button', { name: '返回粘贴草稿' }).press('Enter');
+      const multiDraft = { background: '合成背景', preference: '用中文报告', bounds: '仅合成测试', projects: [
+        { name: '安装项目', scope: '安装说明', status: '初稿完整', nextStep: '检查' },
+        { name: '运营项目', scope: '简化发布', status: '', nextStep: '' },
+      ], tasks: [{ name: '合成任务', goal: '流程验证', status: '', nextStep: '', projectIndex: 1 }] };
+      await paste.fill(JSON.stringify(multiDraft));
+      await preview.press('Enter');
+      await desk.getByText('任务（1）', { exact: true }).press('Enter');
+      const task = desk.locator('details.personal-intake-file').filter({ has: desk.getByText('合成任务 · 安装项目', { exact: true }) });
+      await task.locator('summary').press('Enter');
+      await task.getByRole('combobox', { name: '所属项目' }).selectOption({ label: '运营项目' });
+      await desk.getByText('合成任务 · 运营项目', { exact: true }).waitFor();
+      await desk.getByText(/^预览将创建的文件/).press('Enter');
+      await desk.getByText(/^项目档案（\d+ 项）$/u).press('Enter');
+      await desk.getByText('04-项目档案/项目-02-运营项目/00-项目入口.md', { exact: true }).press('Enter');
+      await desk.getByText(/## 关联任务\s+- \[合成任务\]/u).waitFor();
+      expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
       await desk.getByRole('button', { name: '确认新建并绑定' }).click();
       await desk.getByText('协作档案已新建并绑定。', { exact: true }).waitFor();
-      expect(await desk.evaluate(() => window.createdArchive)).toEqual({ ...archiveDraft, goal: '整理修订后的合成安装指南' });
+      expect(await desk.evaluate(() => window.createdArchive)).toEqual({ ...multiDraft, tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }] });
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
       await desk.getByRole('button', { name: '关系画布', exact: true }).first().click();
       await desk.getByRole('button', { name: '总览', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();

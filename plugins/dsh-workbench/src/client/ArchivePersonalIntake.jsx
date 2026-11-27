@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { advancePersonalArchive, buildPersonalArchiveFiles, parsePersonalArchiveDraft, personalArchiveFieldLimit,
-  personalArchivePasteLimit, personalArchivePrompt, personalArchiveQuestions } from '../shared/personal-archive.mjs';
+import { advancePersonalArchive, buildPersonalArchiveFiles, isProjectArchiveDraft, normalizePersonalArchiveInput,
+  parsePersonalArchiveDraft, personalArchiveFieldLimit, personalArchivePasteLimit, personalArchivePrompt,
+  personalArchiveQuestions } from '../shared/personal-archive.mjs';
 import './archive-personal-intake.css';
 
 const blank = () => Object.fromEntries(personalArchiveQuestions.map(({ key }) => [key, '']));
@@ -8,6 +9,24 @@ const reviewLabels = {
   background: '个人背景', preference: '协作偏好', goal: '任务目标', status: '当前进展和下一步',
   bounds: '规则与边界', project: '所属项目',
 };
+const fileSections = { '00-入口': '入口与索引', '01-个人档案': '个人档案', '02-任务档案': '任务档案',
+  '03-通用规则': '通用规则', '04-项目档案': '项目档案' };
+
+function ArchiveFilePreviews({ files, grouped }) {
+  const rows = Object.entries(files);
+  const preview = ([name, contents]) => <details className="personal-intake-file" key={name}>
+    <summary>{name}</summary><pre>{contents}</pre>
+  </details>;
+  return <details className="personal-intake-files">
+    <summary>预览将创建的文件（{rows.length} 项）</summary>
+    {grouped ? Object.entries(fileSections).map(([folder, label]) => {
+      const section = rows.filter(([name]) => name.startsWith(`${folder}/`));
+      return section.length > 0 && <details key={folder} className="personal-intake-group">
+        <summary>{label}（{section.length} 项）</summary>{section.map(preview)}
+      </details>;
+    }) : rows.map(preview)}
+  </details>;
+}
 
 export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
   const [answers, setAnswers] = useState(blank);
@@ -19,7 +38,9 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const files = useMemo(() => buildPersonalArchiveFiles(draft ?? answers), [draft, answers]);
+  const normalizedDraft = useMemo(() => draft && normalizePersonalArchiveInput(draft), [draft]);
+  const files = useMemo(() => normalizedDraft && buildPersonalArchiveFiles(normalizedDraft), [normalizedDraft]);
+  const projectDraft = isProjectArchiveDraft(draft);
   const question = personalArchiveQuestions[step];
   const heading = useRef(null);
   const promptCopy = useRef(null);
@@ -49,7 +70,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
     event.preventDefault();
     const next = parsePersonalArchiveDraft(paste);
     if (!next) {
-      setError(`没有找到可用草稿。请复制 AI 生成的完整草稿（六项，每项最多 ${personalArchiveFieldLimit} 字）。`);
+      setError('没有找到可用草稿。请复制 AI 生成的完整草稿。如果仍无法打开，可请 AI 按提示词的格式重发。');
       return;
     }
     setError('');
@@ -65,12 +86,12 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
   };
 
   const confirm = async () => {
-    if (saving.current) return;
+    if (saving.current || !normalizedDraft) return;
     saving.current = true;
     setBusy(true);
     setError('');
     try {
-      const result = await adapter.createPersonalArchive(draft);
+      const result = await adapter.createPersonalArchive(normalizedDraft);
       if (result?.created !== true) throw new Error('archive-personal-create-unconfirmed');
       onSaved?.(result);
     } catch (cause) {
@@ -87,7 +108,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
       <div><h2 id="personal-intake-title">创建个人协作档案</h2>
         <p>整理一份以后可以交给 AI 接手的档案。请勿填写密码、验证码、密钥或证件号码。</p></div>
       <button className="button" type="button" disabled={busy || closing} ref={closeButton}
-        onClick={() => paste.trim() || Object.values(draft ?? answers).some(value => value.trim()) ? setClosing(true) : onClose()}>关闭</button>
+        onClick={() => paste.trim() || Object.values(draft ?? answers).some(value => typeof value === 'string' && value.trim()) ? setClosing(true) : onClose()}>关闭</button>
     </header>
     {closing ? <div className="personal-intake-close-choice" role="group" aria-label="关闭并放弃建档草稿">
       <p>关闭后会清除本次未保存的建档草稿。</p>
@@ -129,15 +150,13 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
       <h3 ref={heading} tabIndex={-1}>核对并修改内容</h3>
       <p>确认后，插件会在本机创建并绑定个人档案。可留空缺少依据的内容。</p>
       <div className="personal-intake-review-fields">
-        {personalArchiveQuestions.map(({ key }) => <label key={key}>{reviewLabels[key]}<textarea maxLength={personalArchiveFieldLimit} rows={2} disabled={busy}
-          value={draft[key]} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))} /></label>)}
+        {personalArchiveQuestions.filter(({ key }) => Object.hasOwn(draft, key)).map(({ key }) => <label key={key}>{reviewLabels[key]}
+          <textarea maxLength={personalArchiveFieldLimit} rows={2} disabled={busy} value={draft[key]}
+            onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))} /></label>)}
       </div>
-      <details className="personal-intake-files">
-        <summary>预览将创建的文件（{Object.keys(files).length} 项）</summary>
-        {Object.entries(files).map(([name, contents]) => <details className="personal-intake-file" key={name}>
-          <summary>{name}</summary><pre>{contents}</pre>
-        </details>)}
-      </details>
+      {projectDraft && <ProjectArchiveReview draft={draft} onChange={setDraft} busy={busy} />}
+      {!files && <p className="notice notice-error" role="alert">请填写名称，确保项目名称各不相同，再确认建档。</p>}
+      {files && <ArchiveFilePreviews files={files} grouped={projectDraft} />}
       <div className="personal-intake-actions">
         <button className="button" type="button" disabled={busy} onClick={() => {
           if (mode === 'prompt') setPaste(JSON.stringify(draft, null, 2));
@@ -145,9 +164,40 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
           setError('');
           setDraft(null);
         }}>{mode === 'prompt' ? '返回粘贴草稿' : '返回问答'}</button>
-        <button className="button button-primary" type="button" disabled={busy} onClick={confirm}>{busy ? '正在创建…' : '确认新建并绑定'}</button>
+        <button className="button button-primary" type="button" disabled={busy || !normalizedDraft} onClick={confirm}>{busy ? '正在创建…' : '确认新建并绑定'}</button>
       </div>
     </div>}
     {!closing && error && <p className="notice notice-error personal-intake-error" role="alert">{error}</p>}
   </section>;
+}
+
+function ProjectArchiveReview({ draft, onChange, busy }) {
+  const detailFields = [['status', '当前进展'], ['nextStep', '下一步'], ['decisions', '已确认决定'], ['evidence', '已发生的操作与证据']];
+  const groups = [
+    { key: 'projects', label: '项目', fields: [['scope', '目标与范围'], ...detailFields] },
+    { key: 'tasks', label: '任务', fields: [['goal', '任务目标'], ...detailFields] },
+  ];
+  const update = (group, index, key, value) => onChange(current => ({ ...current,
+    [group]: current[group].map((item, position) => position === index ? { ...item, [key]: value } : item),
+  }));
+
+  return groups.filter(({ key }) => draft[key].length).map(({ key, label, fields }) => <details key={key} className="personal-intake-group">
+    <summary>{label}（{draft[key].length}）</summary>
+    {draft[key].map((item, index) => <details className="personal-intake-file" key={index}>
+      <summary>{item.name.trim() || `未命名${label}`}{key === 'tasks' &&
+        ` · ${draft.projects[(item.projectIndex ?? 0) - 1]?.name.trim() || '独立或归属待确认'}`}</summary>
+      <div className="personal-intake-review-fields personal-intake-item-fields">
+        <label>{label}名称<input value={item.name} disabled={busy} maxLength={100}
+          onChange={event => update(key, index, 'name', event.target.value)} /></label>
+        {key === 'tasks' && <label>所属项目<select value={item.projectIndex ?? ''} disabled={busy}
+          onChange={event => update(key, index, 'projectIndex', event.target.value ? Number(event.target.value) : null)}>
+          <option value="">独立或归属待确认</option>
+          {draft.projects.map((project, position) => <option key={position} value={position + 1}>{project.name.trim() || '未命名项目'}</option>)}
+        </select></label>}
+        {fields.map(([field, caption]) => <label key={field}>{caption}
+          <textarea rows={2} value={item[field] ?? ''} maxLength={personalArchiveFieldLimit} disabled={busy}
+            onChange={event => update(key, index, field, event.target.value)} /></label>)}
+      </div>
+    </details>)}
+  </details>);
 }

@@ -30,7 +30,7 @@ async function fixture({ binding = { root: null, identityValid: true } } = {}) {
   const currentBinding = { ...binding };
   const archiveWorkspace = {
     getArchiveLocation: async () => currentBinding,
-    createPersonalArchive: vi.fn(async () => ({ root: path.join(base, 'personal'), created: true })),
+    createPersonalArchive: vi.fn(async () => ({ root: path.join(base, 'personal'), created: true, bindingId: 'personal-fixture' })),
   };
   return { base, stateDir, store, handoffs, currentBinding, archiveWorkspace, service: createGenericArchive({ store, stateDir, archiveWorkspace }) };
 }
@@ -103,7 +103,7 @@ describe('generic collaboration archive', () => {
   it('passes personal archive data to the existing workspace service only when explicitly called', async () => {
     const { service, archiveWorkspace } = await fixture();
     const input = { background: 'b', preference: null, goal: '', status: 's', bounds: null, project: 'p' };
-    expect(await service.createPersonalArchive(input)).toEqual(expect.objectContaining({ created: true }));
+    expect(await service.createPersonalArchive(input)).toEqual(expect.objectContaining({ created: true, bindingId: 'personal-fixture' }));
     expect(archiveWorkspace.createPersonalArchive).toHaveBeenCalledOnce();
     await expect(service.createPersonalArchive({ ...input, extra: 'x' })).rejects.toThrow('personal-archive-input-invalid');
   });
