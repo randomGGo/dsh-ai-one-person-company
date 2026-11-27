@@ -522,6 +522,29 @@ describe('archive workspace overview and safe preview', () => {
     await expect(adapter.listArchiveEntries('02-项目档案/项目甲')).resolves.not.toContainEqual(expect.objectContaining({ name: 'hardlink.md' }));
   });
 
+  it('keeps file reference changes on the archive binding selected by the caller', async () => {
+    const { adapter, archiveRoot } = await fixture();
+    const cardId = 'card-synthetic';
+    const existing = '00-入口/README.md';
+    const newLink = '00-入口/second.md';
+    const replacement = path.join(path.dirname(archiveRoot), 'separate-archive');
+    await fs.mkdir(path.join(replacement, '00-入口'), { recursive: true });
+    await fs.writeFile(path.join(archiveRoot, newLink), '原档案另一份合成文档');
+    await fs.writeFile(path.join(replacement, existing), '另一份合成档案的同路径文件');
+    await fs.writeFile(path.join(replacement, newLink), '替代档案另一份合成文档');
+    await adapter.bindArchiveLocation(archiveRoot);
+    const originalBinding = (await adapter.getArchiveLocation()).bindingId;
+    const links = await adapter.saveCardArchiveLink(cardId, existing, originalBinding);
+    await adapter.bindArchiveLocation(replacement, { movedArchive: true });
+    const currentBinding = (await adapter.getArchiveLocation()).bindingId;
+    expect(currentBinding).not.toBe(originalBinding);
+    await expect(adapter.saveCardArchiveLink(cardId, newLink, originalBinding)).rejects.toThrow('archive-reference-binding-changed');
+    await expect(adapter.removeCardArchiveLink(cardId, existing, originalBinding)).rejects.toThrow('archive-reference-binding-changed');
+    expect(await adapter.listCardArchiveLinks(cardId)).toEqual(links);
+    await expect(adapter.saveCardArchiveLink(cardId, newLink, currentBinding)).resolves.toContainEqual(expect.objectContaining({ relativePath: newLink }));
+    await expect(adapter.removeCardArchiveLink(cardId, newLink, currentBinding)).resolves.toEqual(links);
+  });
+
   it('routes overview, search and preview through the isolated preview API', async () => {
     const base = await fs.mkdtemp(path.join(os.tmpdir(), 'archive-workspace-api-'));
     temporary.push(base);

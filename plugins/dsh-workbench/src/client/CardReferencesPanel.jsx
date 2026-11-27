@@ -24,11 +24,18 @@ export function CardReferencesPanel({ adapter, cardId, busy, archiveBindingId, r
   useEffect(() => { onDraftDirtyChange(Boolean(relativePath.trim())); }, [relativePath, onDraftDirtyChange]);
 
   const save = () => onAction(async () => {
-    files.replace(await adapter.saveCardArchiveLink(cardId, relativePath.trim()));
+    try {
+      files.replace(await adapter.saveCardArchiveLink(cardId, relativePath.trim(), archiveBindingId));
+    } catch (error) {
+      if (error?.message === 'archive-reference-binding-changed') {
+        throw new Error('档案位置已变化。请先清空路径草稿，到「协作档案」核对位置，再重新添加。');
+      }
+      throw error;
+    }
     setRelativePath('');
   }, '资料引用已保存');
   const remove = (path) => onAction(async () => {
-    files.replace(await readWithDeadline(() => adapter.removeCardArchiveLink(cardId, path)));
+    files.replace(await readWithDeadline(() => adapter.removeCardArchiveLink(cardId, path, archiveBindingId)));
   }, '资料引用已移除', () => {});
   const removePassage = (id) => onAction(async () => {
     passages.replace(await readWithDeadline(() => adapter.cardArchivePassages(cardId, { operation: 'remove', id })));

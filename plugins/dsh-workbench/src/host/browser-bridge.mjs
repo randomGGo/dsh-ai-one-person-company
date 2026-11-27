@@ -29,7 +29,7 @@ const METHOD_ARITY = new Map([
   ['createArchiveLocation', [0, 0]], ['bindArchiveLocation', [2, 2]],
   ['listArchiveEntries', [0, 1]], ['searchArchiveEntries', [1, 2]], ['previewArchiveEntry', [1, 2]],
   ['syncArchiveCards', [0, 0]], ['listCardArchiveLinks', [1, 1]], ['listArchiveCardSources', [1, 1]],
-  ['saveCardArchiveLink', [2, 2]], ['removeCardArchiveLink', [2, 2]], ['cardArchivePassages', [2, 2]],
+  ['saveCardArchiveLink', [2, 3]], ['removeCardArchiveLink', [2, 3]], ['cardArchivePassages', [2, 2]],
   ['getCeoManualPatrol', [0, 0]], ['runCeoManualPatrol', [0, 0]], ['createCeoManualReviewHandoff', [0, 0]],
   ['configureCeoLifecyclePatrol', [1, 1]],
   ['prepareCeoScheduleIntake', [0, 0]], ['createCeoSchedule', [1, 1]], ['disableCeoSchedule', [0, 0]],

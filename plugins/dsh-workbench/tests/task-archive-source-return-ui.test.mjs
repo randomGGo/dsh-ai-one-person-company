@@ -50,7 +50,8 @@ it('reopens the same archived passage after a directory timeout and returns to t
           return new Promise(resolve => { window.finishOverview = () => resolve(overview); });
         },
         listCardArchiveLinks: async () => fixture.links,
-        saveCardArchiveLink: async (cardId, file) => {
+        saveCardArchiveLink: async (cardId, file, bindingId) => {
+          if (bindingId !== 'bound') throw new Error('合成档案绑定缺失');
           if (cardId !== card.id || file !== relativePath || fixture.failLink) throw new Error('合成关联响应未返回');
           fixture.links = [{relativePath:file}];
           return fixture.links;

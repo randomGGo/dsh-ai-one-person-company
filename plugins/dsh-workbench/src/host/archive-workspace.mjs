@@ -976,18 +976,20 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         });
       });
     },
-    async saveCardArchiveLink(cardId, relativePath) { return serializeMutation(async () => {
+    async saveCardArchiveLink(cardId, relativePath, expectedBindingId = null) { return serializeMutation(async () => {
       const rel = allowedRel(relativePath);
       if (LISTED_ONLY_TOP_DIRS.has(rel.split('/')[0])) throw new Error('archive-link-to-listed-only-denied');
       if (!/\.md$/i.test(rel) && !IMAGE_EXTENSIONS.has(path.extname(rel).toLowerCase())) throw new Error('archive-link-type-not-allowed');
       const { root, bindingId } = await requireRoot();
+      if (expectedBindingId !== null && expectedBindingId !== bindingId) throw new Error('archive-reference-binding-changed');
       await assertTrustedRegularFile(root, rel);
       if ((await requireRoot()).bindingId !== bindingId) throw new Error('archive-binding-changed-during-link');
       requireCard(cardId);
       db.prepare('INSERT OR IGNORE INTO archive_workspace_card_links(card_id,rel_path,created_at) VALUES(?,?,?)').run(cardId, rel, new Date().toISOString());
       return this.listCardArchiveLinks(cardId);
     }); },
-    removeCardArchiveLink(cardId, relativePath) { return serializeMutation(async () => {
+    removeCardArchiveLink(cardId, relativePath, expectedBindingId = null) { return serializeMutation(async () => {
+      if (expectedBindingId !== null && expectedBindingId !== readLocation.get()?.binding_id) throw new Error('archive-reference-binding-changed');
       requireCard(cardId);
       const rel = allowedRel(relativePath);
       db.prepare('DELETE FROM archive_workspace_card_links WHERE card_id=? AND rel_path=?').run(cardId, rel);

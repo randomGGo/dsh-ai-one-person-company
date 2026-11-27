@@ -42,8 +42,8 @@ it('reads card references independently and confirms removal from either desktop
           }
           return passages;
         },
-        removeCardArchiveLink: async (id, path) => {
-          window.calls.removals.push([id, path]);
+        removeCardArchiveLink: async (id, path, bindingId) => {
+          window.calls.removals.push([id, path, bindingId]);
           files = [];
           return files;
         },
@@ -137,7 +137,7 @@ it('reads card references independently and confirms removal from either desktop
     await confirm.press('Enter');
     await listedFile.waitFor({ state: 'hidden' });
     await refresh.and(page.locator(':focus')).waitFor();
-    expect(await page.evaluate(() => window.calls.removals)).toEqual([['a', '02-项目档案/合成说明.md']]);
+    expect(await page.evaluate(() => window.calls.removals)).toEqual([['a', '02-项目档案/合成说明.md', 'synthetic']]);
   } finally {
     await browser.close();
   }

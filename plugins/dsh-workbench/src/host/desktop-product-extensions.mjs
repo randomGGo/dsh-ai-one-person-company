@@ -193,12 +193,14 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
       return archiveWorkspace.cardArchivePassages(requiredString(args[0], 80, 'card-id'), args[1]);
     },
     saveCardArchiveLink: (args) => {
-      if (args.length !== 2) invalid('save-card-archive-link');
-      return archiveWorkspace.saveCardArchiveLink(requiredString(args[0], 80, 'card-id'), requiredString(args[1], 1024, 'archive-path'));
+      if (args.length < 2 || args.length > 3) invalid('save-card-archive-link');
+      const bindingId = args.length === 3 ? requiredString(args[2], 120, 'archive-binding') : null;
+      return archiveWorkspace.saveCardArchiveLink(requiredString(args[0], 80, 'card-id'), requiredString(args[1], 1024, 'archive-path'), bindingId);
     },
     removeCardArchiveLink: (args) => {
-      if (args.length !== 2) invalid('remove-card-archive-link');
-      return archiveWorkspace.removeCardArchiveLink(requiredString(args[0], 80, 'card-id'), requiredString(args[1], 1024, 'archive-path'));
+      if (args.length < 2 || args.length > 3) invalid('remove-card-archive-link');
+      const bindingId = args.length === 3 ? requiredString(args[2], 120, 'archive-binding') : null;
+      return archiveWorkspace.removeCardArchiveLink(requiredString(args[0], 80, 'card-id'), requiredString(args[1], 1024, 'archive-path'), bindingId);
     },
     syncArchiveCards: (args) => { if (args.length) invalid('sync-archive-cards'); return archiveWorkspace.syncArchiveCards(); },
     listArchiveCardSources: (args) => {

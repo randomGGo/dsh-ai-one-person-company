@@ -37,6 +37,7 @@ function archiveError(cause) {
     'archive-root-pin-missing': '此位置尚未完成安全确认，请重新绑定并确认档案身份。',
     'archive-binding-changed-before-read': '此引用来自另一份绑定档案，未打开同名文件。',
     'archive-binding-changed-during-preview': '预览期间档案绑定已变化，请核对档案位置。',
+    'archive-reference-binding-changed': '档案位置已变化。请刷新档案目录，再选择要关联的文件。',
     'archive-content-search-restricted': '受限档案区域不能搜索正文。',
     'archive-search-options-invalid': '正文搜索范围无效，请重新选择目录后重试。',
     'archive-folder-picker-failed': '目录选择器未能打开，请使用绝对路径输入。',
@@ -519,11 +520,13 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     setError('');
     setLinkFeedback(null);
     try {
-      links.replace(await adapter.saveCardArchiveLink(cardId, selected.relativePath));
+      links.replace(await adapter.saveCardArchiveLink(cardId, selected.relativePath, location.bindingId));
       setLinkFeedback({ scope: linkScope, message: '已关联所选条目。' });
     }
     catch (cause) {
-      setLinkFeedback({ scope: linkScope, error: true, message: `尚未确认关联结果。请刷新引用后核对。 ${archiveError(cause)}` });
+      const message = archiveError(cause);
+      setLinkFeedback({ scope: linkScope, error: true, message: cause?.message === 'archive-reference-binding-changed'
+        ? message : `尚未确认关联结果。请刷新引用后核对。 ${message}` });
     }
     finally { setBusy(false); }
   };
@@ -534,7 +537,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     setError('');
     setLinkFeedback(null);
     try {
-      links.replace(await readWithDeadline(() => adapter.removeCardArchiveLink(cardId, relativePath)));
+      links.replace(await readWithDeadline(() => adapter.removeCardArchiveLink(cardId, relativePath, location.bindingId)));
       setLinkFeedback({ scope: linkScope, message: '已移除资料引用。' });
       return true;
     } catch { return false; }
