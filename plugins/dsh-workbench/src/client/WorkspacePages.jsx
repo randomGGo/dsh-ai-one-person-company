@@ -15,6 +15,7 @@ import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './dai
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
+import { displayCardDescription } from '../shared/default-organization.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { explainExecutionPermissionDecision } from '../shared/execution-permission-explanation.mjs';
 import { MODEL_TRIAL_PROMPT, MODEL_TRIAL_PROMPT_ID } from '../shared/model-trial.mjs';
@@ -63,7 +64,7 @@ export function TaskReadScopePanel({ adapter, handoff, busy, archived = false })
 }
 
 function TaskReadResult({ result }) {
-  if (result?.card) return <div className="task-read-scope-result"><b>{result.card.title || '业务卡片'}</b><p>项目：{result.card.projectName || '未归属项目'}</p><p>{result.card.description || '无资料说明'}</p></div>;
+  if (result?.card) return <div className="task-read-scope-result"><b>{result.card.title || '业务卡片'}</b><p>项目：{result.card.projectName || '未归属项目'}</p><p>{displayCardDescription(result.card) || '暂无资料说明'}</p></div>;
   if (Array.isArray(result?.metrics)) return <div className="task-read-scope-result">{result.metrics.length ? result.metrics.map((metric) => <p key={metric.id}><b>{metric.name}</b>：{metric.value ?? '暂无数据'}{metric.unit ? ` ${metric.unit}` : ''} · {metric.period || '未标期间'}</p>) : <p>当前没有指标。</p>}</div>;
   if (Array.isArray(result?.metricHistory)) return <div className="task-read-scope-result">{result.metricHistory.length ? result.metricHistory.map((row, index) => <p key={`${row.name}-${row.capturedAt}-${index}`}><b>{row.name}</b>：{row.value ?? '暂无数据'}{row.unit ? ` ${row.unit}` : ''} · {row.period || '未标期间'}</p>) : <p>当前没有指标历史记录。</p>}</div>;
   if (result?.history) return <div className="task-read-scope-result"><p><b>{result.history.goal}</b> · {result.history.status}</p>{result.history.summary && <p>{result.history.summary}</p>}</div>;
@@ -777,7 +778,7 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
             : ceoManualPatrol?.analysisHandoffId
               ? <p>已关联的 CEO 分析任务记录无法读取。</p>
               : ceoManualPatrol && typeof onCreateCEOReview === 'function' && <button className="button button-primary" type="button" disabled={busy || patrolNeedsRead} onClick={onCreateCEOReview}>创建 CEO 分析任务</button>}
-          {ceoManualPatrol && <details className="daily-report-current"><summary>最近巡查快照 · {ceoManualPatrol.items?.length ?? 0} 项待关注</summary><p>最近快照：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `扫描到 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项，可能更多）' : ''}` : '不可用'}。</p>
+          {ceoManualPatrol && <details className="daily-report-current"><summary>最近检查结果 · {ceoManualPatrol.items?.length ?? 0} 项待关注</summary><p>检查时间：{new Date(ceoManualPatrol.generatedAt).toLocaleString()} · {ceoManualPatrol.items?.length ?? 0} 项待关注 · 档案维护队列：{ceoManualPatrol.archiveMaintenance?.status === 'available' ? `发现 ${ceoManualPatrol.archiveMaintenance.scannedCount} 项${ceoManualPatrol.archiveMaintenance.mayBeTruncated ? '（最多显示100项）' : ''}` : '暂不可用'}。</p>
             {(ceoManualPatrol.items ?? []).map((item) => {
               const handoff = snapshotTasks?.get(item.handoffId);
               const snapshotGoal = item.goal || handoff?.goal || item.taskId || item.handoffId || item.employeeId || '未记录任务目标';
@@ -792,26 +793,26 @@ export function DailyReport({ handoffs, cards, reviewRequests = [], activeWorkfl
           </details>}
         </section>
         <details className="daily-report-current">
-          <summary>运行与效率状态</summary>
+          <summary>运行与效率</summary>
           {runtimeDiagnostics?.modelRequests
-            ? <><p>模型请求闸门：活动 {runtimeDiagnostics.modelRequests.active} · 排队 {runtimeDiagnostics.modelRequests.queued} · 上限 {runtimeDiagnostics.modelRequests.limit}（{runtimeDiagnostics.modelRequests.coverage}）。</p><p>最近一次请求池排队等待：{Number.isFinite(runtimeDiagnostics.lastQueueWaitMs) ? `${runtimeDiagnostics.lastQueueWaitMs} ms` : '尚无测量'}；最近一次占用共享流槽：{Number.isFinite(runtimeDiagnostics.lastStreamSlotHeldMs) ? `${runtimeDiagnostics.lastStreamSlotHeldMs} ms` : '尚无测量'}。流槽占用时间不等于模型生成耗时；模型执行耗时：尚无测量。</p>
-              <h5>按已核实模型渠道的近期观测</h5>
+            ? <><p>模型请求：处理中 {runtimeDiagnostics.modelRequests.active} · 排队中 {runtimeDiagnostics.modelRequests.queued} · 并行上限 {runtimeDiagnostics.modelRequests.limit}（{runtimeDiagnostics.modelRequests.coverage}）。</p><p>最近排队耗时 {Number.isFinite(runtimeDiagnostics.lastQueueWaitMs) ? `${runtimeDiagnostics.lastQueueWaitMs} 毫秒` : '暂无记录'} · 占用并发名额时长 {Number.isFinite(runtimeDiagnostics.lastStreamSlotHeldMs) ? `${runtimeDiagnostics.lastStreamSlotHeldMs} 毫秒` : '暂无记录'}。模型生成耗时尚未记录。</p>
+              <h5>各模型渠道的近期情况</h5>
               {runtimeDiagnostics.modelRequests.observationWindowLimit
-                ? <small>仅统计最近 {runtimeDiagnostics.modelRequests.observationWindowLimit} 次受管请求；平均/最长排队时间与占用流槽时间按各渠道有记录的样本计算，不代表模型生成时间或费用。</small>
-                : <small>观测窗口尚未提供。</small>}
+                ? <small>统计最近 {runtimeDiagnostics.modelRequests.observationWindowLimit} 次请求的已记录时长。模型生成耗时和费用另计。</small>
+                : <small>近期统计暂不可用。</small>}
               {(runtimeDiagnostics.modelRequests.modelRoutes ?? []).length
                 ? <ul>{runtimeDiagnostics.modelRequests.modelRoutes.map((route) => <li key={JSON.stringify([route.provider, route.model])} style={{ overflowWrap: 'anywhere' }}>
-                  <code>{route.provider}/{route.model}</code>：样本 {route.count}（完成 {route.outcomes.completed}、拒绝 {route.outcomes.rejected}、取消 {route.outcomes.cancelled}、失败 {route.outcomes.failed}）；当前排队 {route.queued}（目标路由匹配，尚待最终授权）、已授权占用流槽 {route.active}；排队均值/最长 {route.queueWaitMs.average === null ? '—' : `${Math.round(route.queueWaitMs.average)} / ${Math.round(route.queueWaitMs.max)} ms`}；流槽占用均值/最长 {route.streamSlotHeldMs.average === null ? '—' : `${Math.round(route.streamSlotHeldMs.average)} / ${Math.round(route.streamSlotHeldMs.max)} ms`}。
+                  <code>{route.provider}/{route.model}</code>：请求 {route.count} 次（完成 {route.outcomes.completed}、拒绝 {route.outcomes.rejected}、取消 {route.outcomes.cancelled}、失败 {route.outcomes.failed}）；等待中 {route.queued}、处理中 {route.active}；平均 / 最长等待 {route.queueWaitMs.average === null ? '—' : `${Math.round(route.queueWaitMs.average)} / ${Math.round(route.queueWaitMs.max)} 毫秒`}；平均 / 最长占用名额时长 {route.streamSlotHeldMs.average === null ? '—' : `${Math.round(route.streamSlotHeldMs.average)} / ${Math.round(route.streamSlotHeldMs.max)} 毫秒`}。
                 </li>)}</ul>
-                : <p>暂无可按已核实渠道归属的请求样本。</p>}
-              {runtimeDiagnostics.modelRequests.unattributed && <p>渠道未知或未覆盖：样本 {runtimeDiagnostics.modelRequests.unattributed.count} · 当前排队 {runtimeDiagnostics.modelRequests.unattributed.queued} · 未归属流槽 {runtimeDiagnostics.modelRequests.unattributed.active}。不会根据用户填写的渠道名称归类。</p>}
+                : <p>暂无可显示的模型渠道记录。</p>}
+              {runtimeDiagnostics.modelRequests.unattributed && <p>未能识别渠道的请求 {runtimeDiagnostics.modelRequests.unattributed.count} 次 · 等待中 {runtimeDiagnostics.modelRequests.unattributed.queued} · 处理中 {runtimeDiagnostics.modelRequests.unattributed.active}。系统只按实际路由识别渠道。</p>}
             </>
-            : <p>模型请求闸门状态：尚未接入读数。模型排队耗时与模型执行耗时：尚无测量。</p>}
-          <p>任务执行状态、会话绑定和排队状态来自 Host 持久记录；任务级并发与模型请求闸门是不同指标。</p>
+            : <p>模型请求统计暂不可用，等待时间和生成时间也尚无记录。</p>}
+          <p>任务并发与模型并发分别统计。</p>
         </details>
         {(ceoScheduleAdapter || ceoScheduleIntake || typeof onPrepareScheduleIntake === 'function' || typeof onCreateSchedule === 'function') && <details className="daily-report-current">
           <summary>定时巡查设置 · {ceoScheduleAdapter?.enabled ? '已启用' : ceoScheduleAdapter?.scheduleId ? '停用待核对' : '未启用'}</summary>
-          <p>DSH Schedule 接收：{ceoScheduleAdapter?.enabled ? '已启用' : ceoScheduleAdapter?.scheduleId ? '已停用，删除状态待确认' : '未启用'} · {ceoScheduleAdapter?.configured ? '已配置' : '尚未配置'}。技术收件会话：{ceoScheduleIntake?.registered ? '已注册安全接收工具' : ceoScheduleIntake?.prepared ? '会话已准备，工具当前未注册' : '尚未准备'}。当前工作台不会自动创建 schedule。点击启用会创建真实 DSH 定时消息：每次会唤醒绑定 Session；达到已填写的任务次数上限后尝试删除，已投递消息可能仍再次唤醒但不会再创建巡查任务。</p>
+          <p>定时巡查：{ceoScheduleAdapter?.enabled ? '已开启' : ceoScheduleAdapter?.scheduleId ? '已关闭，关闭状态待确认' : '未开启'} · {ceoScheduleAdapter?.configured ? '规则已设置' : '尚未设置'}。接收会话：{ceoScheduleIntake?.registered ? '已就绪' : ceoScheduleIntake?.prepared ? '正在准备' : '尚未准备'}。开启后会创建 DSH 定时提醒并唤醒已绑定的会话。达到任务次数上限后，系统会尝试停止提醒。已送达的提醒可能再次唤醒会话，但不会重复创建巡查任务。</p>
           {typeof onPrepareScheduleIntake === 'function' && <button className="button" type="button" disabled={busy || ceoScheduleIntake?.registered} onClick={onPrepareScheduleIntake}>{ceoScheduleIntake?.prepared ? '重新注册收件工具' : '准备技术收件会话'}</button>}
           {ceoScheduleIntake?.sessionId && <small>收件 Session：{ceoScheduleIntake.sessionId}</small>}
           {!ceoScheduleAdapter?.configured && <>
@@ -932,7 +933,7 @@ export function ExecutionConcurrencySettings({ adapter, busy = false, settings, 
       {!valid ? <p className="note" role="status">请输入大于 0 的整数。</p>
         : unconfirmed || saveStatus === 'saving' ? <p className="note">最近读回的上限：{maxConcurrent} 个。</p>
           : <p className="note">当前已保存：{maxConcurrent} 个。{changed ? '新上限尚未保存，只保留在当前工作台。' : '没有待保存的更改。'}</p>}
-      <p className="note" role="status">{saveStatus === 'saving' ? '正在保存调度设置，等待 DSH 回执。'
+      <p className="note" role="status">{saveStatus === 'saving' ? '正在保存调度设置…'
         : saveStatus === 'saved' && valid && !changed ? '调度设置已保存。' : ''}</p>
     </form> : <p className="note">{supportsControl ? '当前没有可编辑的调度设置。尚未读取到已保存的任务数。' : '当前环境不支持更改任务调度。若在预览中，请到桌面 DSH 的工作台设置调整。'}</p>}
     {(unconfirmed || recheck) && <div className="desktop-settings-schedule-recovery">
@@ -988,7 +989,7 @@ export function ModelTrialPanel({
     };
     const saved = await onPrepare(input);
     if (!saved) {
-      setFailure("条件未收到持久化回执；输入已保留，请查看工作台提示。");
+      setFailure("条件已保留，但保存结果暂未确认。请查看工作台提示后再试。");
       return;
     }
     setFailure("");
@@ -1021,11 +1022,11 @@ export function ModelTrialPanel({
       setFailure(result.message);
       return;
     }
-    setFailure("试跑状态未确认；本次页面会话已锁定此条件，请先重新核对 Host 记录，不要重试。");
+    setFailure("测试请求状态暂未确认。为避免重复发送，此条件已锁定，请查询状态后再继续。");
   };
   const recheck = async record2 => {
     setFailure("");
-    if (await onRecheck(record2.id)) setFailure("已从 Host 重新核对占位状态。请以当前记录状态为准。");else setFailure("未能重新读取 Host 占位状态；此条件仍保持锁定，请勿重试。");
+    if (await onRecheck(record2.id)) setFailure("请求状态已更新，请按当前状态继续。");else setFailure("暂时无法查询请求状态。此条件仍已锁定，请勿重试。");
   };
   const reconcile = async record2 => {
     if (!canReconcile || busy || !attempts.some(item => item.preparationId === record2.id && ["reserved", "outcome_unknown"].includes(item.status))) return;
@@ -1036,14 +1037,14 @@ export function ModelTrialPanel({
       return;
     }
     if (result?.preparationId !== record2.id || !["reserved", "transport_accepted", "outcome_unknown"].includes(result.status)) {
-      setFailure("Host 核对结果未确认；原占位不会清除，禁止重试。");
+      setFailure("原请求状态仍无法确认。为避免重复请求，此条件继续锁定，请勿重试。");
     }
   };
-  return <section className="model-trial" aria-label="合成模型试跑条件">
+  return <section className="model-trial" aria-label="模型服务测试条件">
   {<div className="model-trial-heading">
     {<div>
-      {<p className="eyebrow">试跑条件</p>}
-      {<h3>合成模型试跑条件</h3>}
+      {<p className="eyebrow">测试条件</p>}
+      {<h3>模型服务测试</h3>}
     </div>}
     {<span className="status-pill">
       {records.length}
@@ -1051,13 +1052,13 @@ export function ModelTrialPanel({
     </span>}
   </div>}
   {<p className="model-trial-note">
-    {"填写精确 provider/model ID、计费依据与意向金额上限。0 不等于免费；计费依据由人工填写、尚未核验。不收 API Key 或任意提示正文。"}
-    {preview ? "合成预览只在当前页面保存条件，刷新后重置；不查询模型服务或发送提示。" : "保存时会核对模型参数，可能查询已配置的模型服务能力；不会发送固定提示或生成内容。"}
-    {canRun ? "手动单次试跑仍由 Host 针对冻结记录独立核验批准、报价、隔离与请求次数；可用仅表示此 Host 存在能力，不代表本条已获授权。" + (canReconcile ? " 原传输回执核对只接受精确匹配的正向终局回执；核对能力存在不代表旧占位已确认。" : "") : preview ? "预览模式不提供单次试跑入口。" : "当前 Host 未提供可信单次试跑能力；没有可点击的发送入口。"}
+    {"填写服务商和模型标识、计费依据及预计金额上限。金额为 0 也不代表免费，计费依据尚未核实。请勿填写 API Key 或其他提示词。"}
+    {preview ? "预览只在当前页面暂存条件，刷新后清除；不会连接模型服务或发送请求。" : "保存时会检查模型参数，可能查询已配置服务的可用能力；不会发送提示词或生成内容。"}
+    {canRun ? "每次测试请求都要单独核对授权、报价、隔离和请求次数。当前环境支持此功能，本条仍需单独授权。" + (canReconcile ? "系统只会用匹配的成功结果确认原请求；支持查询不代表旧请求已有结果。" : "") : preview ? "预览中不能发送测试请求。" : "当前环境暂不支持安全测试请求。"}
   </p>}
   {<div className="model-trial-prompt">
     {<b>
-      {"固定合成提示 · "}
+      {"固定试用提示 · "}
       {MODEL_TRIAL_PROMPT_ID}
     </b>}
     {<code>{MODEL_TRIAL_PROMPT}</code>}
@@ -1082,9 +1083,9 @@ export function ModelTrialPanel({
       {"计费依据 / 出处（人工填写，待核验）"}
       {<input required disabled={busy} maxLength={400} value={draft.billingBasis ?? ""} onChange={setField("billingBasis")} placeholder="例如官方价格表名称与版本；不要填写凭据" />}
     </label>}
-    {<p className="model-trial-note">{"金额以十进制文本精确保存，不使用浮点数；该意向上限目前不能被 RC5 强制执行。拟议请求次数为 1，记录不代表获批或额度预留。"}</p>}
+    {<p className="model-trial-note">{"预计金额仅供参考，系统目前无法据此限制实际费用。保存后只登记一条测试请求，不代表已获批准或预留额度。"}</p>}
     {<div className="model-trial-actions">
-    {<button className="button button-primary" type="submit" disabled={busy || !Object.values(draft).every(value => Boolean(value?.trim?.() ?? value))}>{"记录条件 / 核对模型参数"}</button>}
+    {<button className="button button-primary" type="submit" disabled={busy || !Object.values(draft).every(value => Boolean(value?.trim?.() ?? value))}>{"保存条件并检查模型"}</button>}
       {hasInput && <button className="button" type="button" disabled={busy} onClick={clear}>清除未保存条件</button>}
     </div>}
   </form>}
@@ -1097,8 +1098,8 @@ export function ModelTrialPanel({
         const recordCanRun = canRun && (!transportDiagnostic || transportDiagnostic.sendAvailable === true);
         return <ModelTrialReceipt key={record2.id} record={record2} transportDiagnostic={transportDiagnostic} attempt={attempt} uncertain={uncertain} busy={busy} canRun={recordCanRun} canReconcile={canReconcile} onRun={() => runPrepared(record2)} onRecheck={() => recheck(record2)} onReconcile={() => reconcile(record2)} />;
       })}</div> : <div className="workspace-empty daily-report-empty">
-    {<b>暂无试跑条件记录</b>}
-    {<span>{"保存条件只生成一条待核验记录；是否能单次试跑由 Host 按已保存记录单独核验。"}</span>}
+    {<b>尚未保存测试条件</b>}
+    {<span>{"保存只登记测试条件。每次模型请求仍需单独核实并批准。"}</span>}
   </div>}
 </section>;
 }
@@ -1115,9 +1116,9 @@ function ModelTrialReceipt({
   onReconcile
 }) {
   const statusText = {
-    reserved: "额度已占用，尚未确认结果",
-    transport_accepted: "传输适配器已接受回执",
-    outcome_unknown: "结果未知（已占位）"
+    reserved: "已占用本次请求额度，结果待确认",
+    transport_accepted: "发送服务已接收请求，服务商结果待确认",
+    outcome_unknown: "结果暂时无法确认"
   };
   return <article className="model-trial-receipt">
   {<div>
@@ -1134,25 +1135,25 @@ function ModelTrialReceipt({
       {record2.requestCount}
     </span>}
   </div>}
-  {<span>计费依据：{record2.billingBasis}（待核验）</span>}
-  {record2.controlsMaterialized === true && <span>已冻结模型调用控件：{record2.config?.reasoningEffort ?? "当前没有显式 reasoning effort"}；请求摘要 {record2.requestDigest?.slice(0, 12)}。</span>}
-  {transportDiagnostic && <span>DSH 路由检查：{transportDiagnostic.routeStatus === "registered" ? "Provider 路由已注册" : transportDiagnostic.routeStatus === "not_registered" ? "Provider 路由未注册" : "路由注册状态不可用"}；{transportDiagnostic.sendAvailable ? `已核对本地费率政策 ${transportDiagnostic.costPolicyId} v${transportDiagnostic.costPolicyVersion} 与本次请求范围。` : "当前没有适用的可信费率政策和完整计费上界，暂不能发送。"}真实账单凭证仍不可用。</span>}
+  {<span>计费依据：{record2.billingBasis}（尚未核实）</span>}
+  {record2.controlsMaterialized === true && <span>本次模型设置：{record2.config?.reasoningEffort ?? "未指定推理强度"}；请求摘要 {record2.requestDigest?.slice(0, 12)}。</span>}
+  {transportDiagnostic && <span>{transportDiagnostic.routeStatus === "registered" ? "已找到模型服务配置" : transportDiagnostic.routeStatus === "not_registered" ? "未找到模型服务配置" : "暂时无法确认模型服务配置"}；{transportDiagnostic.sendAvailable ? `已按本次请求核对本机计费规则 ${transportDiagnostic.costPolicyId} v${transportDiagnostic.costPolicyVersion}。` : "缺少适用的计费规则，暂不能发送请求。"}目前无法核实服务商实际账单。</span>}
   {<code>{record2.prompt}</code>}
-  {<b>{"预检结果（当时）：拒绝 · requestSent=false（预检时未发送请求）"}</b>}
+  {<b>{"上次检查：暂不可用，尚未发送请求"}</b>}
   {record2.blockers.map(item => <span key={item.code}>{item.label}</span>)}
   {attempt && <div className="model-trial-attempt" role="status">
-    {<b>一次性试跑：{statusText[attempt.status] ?? "状态无法识别"}{" · 禁止重试"}</b>}
-    {attempt.status === "transport_accepted" && <span>{"Host 传输回执不证明供应商实际调用或产生账单。"}</span>}
-    {attempt.status === "reserved" && <span>占位已持久化；进程可能仍在运行或曾中断。普通读取不会改变状态。</span>}
-    {attempt.status === "outcome_unknown" && <span>原传输结果仍未知；可手动核对同一占位的终局回执，不会重发或再次占用额度。</span>}
-    {["reserved", "outcome_unknown"].includes(attempt.status) && canReconcile && <button className="button" type="button" disabled={busy} onClick={onReconcile}>核对原传输回执</button>}
-    {attempt.createdAt && <span>占位时间：{attempt.createdAt}</span>}
+    {<b>测试请求：{statusText[attempt.status] ?? "状态无法识别"}{" · 请勿重试"}</b>}
+    {attempt.status === "transport_accepted" && <span>{"请求已发送。此状态不能确认服务商已处理请求或是否产生费用。"}</span>}
+    {attempt.status === "reserved" && <span>请求结果仍在确认中。请先查询本次状态。</span>}
+    {attempt.status === "outcome_unknown" && <span>请求结果暂时无法确认。{canReconcile ? "可以查询原请求状态，系统不会重新发送或再次占用额度。" : "当前无法查询原请求状态，请稍后重试。"}</span>}
+    {["reserved", "outcome_unknown"].includes(attempt.status) && canReconcile && <button className="button" type="button" disabled={busy} onClick={onReconcile}>查询原请求状态</button>}
+    {attempt.createdAt && <span>请求时间：{attempt.createdAt}</span>}
   </div>}
   {uncertain && <div className="model-trial-attempt" role="status">
-    {<b>试跑响应未确认；本次页面会话已锁定此条件，不得重发。</b>}
-    {<button className="button" type="button" disabled={busy} onClick={onRecheck}>{"重新核对 Host 占位记录"}</button>}
+    {<b>请求结果暂未确认。为避免重复请求，此条件已锁定。</b>}
+    {<button className="button" type="button" disabled={busy} onClick={onRecheck}>{"查询请求状态"}</button>}
   </div>}
-  {!attempt && !uncertain && canRun && record2.status === "preflight_blocked" && record2.requestSent === false && <button className="button button-primary" type="button" disabled={busy} onClick={onRun}>{"手动单次试跑（Host 独立核验）"}</button>}
+  {!attempt && !uncertain && canRun && record2.status === "preflight_blocked" && record2.requestSent === false && <button className="button button-primary" type="button" disabled={busy} onClick={onRun}>{"发送一次测试请求（需单独批准）"}</button>}
 </article>;
 }
 export function LongTermServiceContractPanel({
@@ -1219,10 +1220,10 @@ export function LongTermServiceContractPanel({
       setMessage("保存未应用：当前已存版本已变化，输入仍保留。核对当前版本并明确采用新基线后，可再次手动保存。");
       return;
     }
-    if (!saved) { setMessage("草稿未收到保存回执；请查看工作台提示。"); return; }
+    if (!saved) { setMessage("保存结果暂未确认。请查看工作台提示后再试。"); return; }
     setForm(formFor(saved)); setBaselineDigest(concurrencyAvailable ? saved.contentDigest ?? null : undefined);
     setDirty(false); setConflictDraft(null); setHasConflict(false);
-    setMessage("已替换当前条件草稿；状态仍为待核验 / 待批准。");
+    setMessage("条件已更新，仍需核实并批准后才能调用模型。");
   };
   const adoptLatestBaseline = () => {
     setBaselineDigest(concurrencyAvailable ? conflictDraft?.contentDigest ?? null : undefined);
@@ -1230,22 +1231,22 @@ export function LongTermServiceContractPanel({
     setMessage("已采用当前已存版本作为保存基线；输入未变更，请再次手动保存以应用。");
   };
   return <details className="long-term-contract">
-    <summary><b>长期服务接入条件草稿</b><span>{draft ? "当前草稿已保存" : "尚无已保存草稿"}{" · 仅合成输入 · 待核验 / 待批准"}</span></summary>
-    <p className="long-term-contract-note">{preview ? "合成预览仅在内存中保存本草稿；" : "本区仅保存 Host 当前草稿；"}当前不连接供应方、不读取本机服务配置、不调用模型。后续获批时仅允许合成输入；凭据由用户在服务本地配置。请勿填写凭据、原始资料或提示词正文、接口密钥。</p>
-    {draft && <p className="long-term-contract-note" role="status">{"当前保存状态：内容范围仅合成输入 · 凭据本地配置 · 待核验 · 待批准 · 最近更新 "}{draft.updatedAt}</p>}
+    <summary><b>模型服务接入条件</b><span>{draft ? "条件已保存" : "尚未填写"}{" · 仅限测试内容 · 待核实 / 待批准"}</span></summary>
+    <p className="long-term-contract-note">{preview ? "预览仅在当前页面暂存这些条件；" : "此处保存你填写的接入条件；"}当前不会连接服务商、读取本机服务配置或调用模型。获批后也只允许使用测试内容。凭据请留在服务商本地配置中，勿在此填写凭据、真实资料、提示词或接口密钥。</p>
+    {draft && <p className="long-term-contract-note" role="status">{"当前条件：仅限测试内容 · 凭据在服务商本地配置 · 待核实 / 待批准 · 最近更新 "}{draft.updatedAt}</p>}
     {draft?.contentDigest && <><label className="long-term-contract-receipt">已保存核对凭证（点击选择后可复制）<textarea aria-label="已保存核对凭证" readOnly rows={10} value={savedReceiptText} onFocus={(event) => event.currentTarget.select()} /></label><p className="long-term-contract-note">凭证只对应最近一次成功保存的四项条件；当前未保存表单改动不在凭证或摘要中。</p></>}
     {draft?.contentDigest && <div className="long-term-contract-confirmation">
-      <h4>确认本次合成试跑适用的服务条件</h4>
-      <p className="long-term-contract-note">该确认只绑定下面选定的固定合成试跑与当前条件摘要；不证明报价真实、不构成金额硬上限或隔离证明，也不允许调用。实际发送仍需 Host 的独立单次批准。</p>
-      {!matchingPreparations.length && <p className="long-term-contract-note">暂无 Provider 匹配的固定合成试跑准备项。先在上方记录一条准备项。</p>}
+      <h4>确认本次试用所用条件</h4>
+      <p className="long-term-contract-note">确认只关联下面选定的测试请求和当前服务条件。它不会核实报价、限制实际费用或批准模型调用。每次发送仍需单独批准。</p>
+      {!matchingPreparations.length && <p className="long-term-contract-note">还没有符合此服务商的测试请求。先在上方填写并保存条件。</p>}
       {matchingPreparations.length > 0 && <>
-        <label>固定合成试跑准备项<select disabled={busy || dirty} value={selectedPreparation?.id ?? ""} onChange={event => { setSelectedPreparationId(event.target.value); setConditionReviewed(false); }}>
+          <label>测试请求<select disabled={busy || dirty} value={selectedPreparation?.id ?? ""} onChange={event => { setSelectedPreparationId(event.target.value); setConditionReviewed(false); }}>
           {matchingPreparations.map(record => <option key={record.id} value={record.id}>{record.modelId} · {record.currency} {record.amountCeiling}{attempts.some(attempt => attempt.preparationId === record.id) ? " · 已消费" : ""} · {record.id}</option>)}
         </select></label>
         {selectedPreparation && <div className="long-term-contract-fixed">
-          <b>本次试跑：{selectedPreparation.id}</b>
+          <b>测试请求：{selectedPreparation.id}</b>
           <span>Provider / Model：{selectedPreparation.providerId} / {selectedPreparation.modelId}</span>
-          <span>固定提示：{selectedPreparation.promptId} · 仅合成输入 · 请求次数 {selectedPreparation.requestCount}</span>
+          <span>测试提示：{selectedPreparation.promptId} · 测试内容 · 请求次数 {selectedPreparation.requestCount}</span>
           <span>供应方：{draft.supplierName} · Provider：{draft.providerId}</span>
           <span>收费条件：{draft.chargePolicy}</span>
           <span>保留策略：{draft.retentionPolicy}</span>
@@ -1254,17 +1255,17 @@ export function LongTermServiceContractPanel({
         {activeConfirmation
           ? <div role="status"><p>此准备项已有匹配的有效确认（{activeConfirmation.id}）。草稿摘要变化会撤销旧确认；撤回也不能取消已发送请求。</p><button className="button" type="button" disabled={busy} onClick={() => { void onRevokeConfirmation(activeConfirmation.id); }}>撤回本次确认</button></div>
           : selectedAttempt
-            ? <p className="long-term-contract-note" role="status">该准备项已有一次性占位，不能新增或重复使用确认。历史确认仍可按上方状态审阅。</p>
+            ? <p className="long-term-contract-note" role="status">此测试请求已使用，不能再次确认或发送。你仍可查看此前的确认记录。</p>
           : <>
             {latestConfirmation?.revokedAt && <p className="long-term-contract-note" role="status">上次确认已撤回或因服务条件变化失效；如仍同意当前版本，请重新核对并确认。</p>}
-            <label className="long-term-contract-review"><input type="checkbox" checked={conditionReviewed} disabled={busy || dirty || !selectedPreparation} onChange={event => setConditionReviewed(event.target.checked)} />我已核对上方完整服务条件，并确认仅用于这条固定合成试跑。</label>
-            <button className="button button-primary" type="button" disabled={busy || preview || dirty || !selectedPreparation || Boolean(selectedAttempt) || !conditionReviewed || !draft.contentDigest} onClick={() => { if (selectedPreparation && draft.contentDigest && !selectedAttempt) void onConfirmPreparation({ preparationId: selectedPreparation.id, expectedContractContentDigest: draft.contentDigest }); }}>确认此试跑的当前服务条件</button>
+            <label className="long-term-contract-review"><input type="checkbox" checked={conditionReviewed} disabled={busy || dirty || !selectedPreparation} onChange={event => setConditionReviewed(event.target.checked)} />我已核对上方服务条件，并确认用于这条测试请求。</label>
+            <button className="button button-primary" type="button" disabled={busy || preview || dirty || !selectedPreparation || Boolean(selectedAttempt) || !conditionReviewed || !draft.contentDigest} onClick={() => { if (selectedPreparation && draft.contentDigest && !selectedAttempt) void onConfirmPreparation({ preparationId: selectedPreparation.id, expectedContractContentDigest: draft.contentDigest }); }}>确认测试请求条件</button>
           </>}
       </>}
     </div>}
-    {draft && !draft.contentDigest && <p className="long-term-contract-note" role="status">当前 Host 未提供内容摘要；现有草稿与表单仍可继续查看和维护。</p>}
+    {draft && !draft.contentDigest && <p className="long-term-contract-note" role="status">当前运行环境未提供版本摘要，草稿和表单仍可查看与维护。</p>}
     {hasConflict && <div className="long-term-contract-note" role="alert">
-      <p>{conflictDraft ? `当前已存摘要：${conflictDraft.contentDigest ?? "当前 Host 未提供摘要"} · 状态：待核验 / 待批准 · 更新时间：${conflictDraft.updatedAt}` : "当前没有已存草稿；另一窗口的保存状态已变化。"}</p>
+      <p>{conflictDraft ? `当前保存版本：${conflictDraft.contentDigest ?? "运行环境未提供版本摘要"} · 待核实 / 待批准 · 更新时间：${conflictDraft.updatedAt}` : "当前没有已保存条件；另一个窗口中的保存状态已变化。"}</p>
       <button type="button" className="button" disabled={busy} onClick={adoptLatestBaseline}>采用当前已存版本作为新基线，保留我的输入</button>
     </div>}
     <form className="long-term-contract-form" onSubmit={event => { void submit(event); }}>
@@ -1272,7 +1273,7 @@ export function LongTermServiceContractPanel({
       <label>精确 Provider ID<input required disabled={busy} maxLength="120" value={form.providerId} onChange={change("providerId")} placeholder="按服务方给出的标识填写" /></label>
       <label>收费条件与依据<textarea required disabled={busy} maxLength="600" rows="3" value={form.chargePolicy} onChange={change("chargePolicy")} placeholder="例如计费单位、计价依据与版本；不要填写接口密钥" /></label>
       <label>保留策略与依据<textarea required disabled={busy} maxLength="600" rows="3" value={form.retentionPolicy} onChange={change("retentionPolicy")} placeholder="例如输入/输出保留期限与删除依据" /></label>
-      <div className="long-term-contract-fixed"><span>内容：后续获批时仅允许合成输入</span><span>凭据：用户在服务本地配置，插件不收集</span><span>状态：待核验 / 待批准；此草稿不包含批准动作</span></div>
+      <div className="long-term-contract-fixed"><span>内容：只允许测试内容</span><span>凭据：请在服务商本地配置，插件不会收集</span><span>状态：待核实 / 待批准，保存条件不会批准调用</span></div>
       <button className="button button-primary" type="submit" disabled={busy || !form.supplierName.trim() || !form.providerId.trim() || !form.chargePolicy.trim() || !form.retentionPolicy.trim()}>保存草稿 / 替换当前条件</button>
     </form>
     {message && <p className="long-term-contract-note" role="status">{message}</p>}
@@ -2614,15 +2615,15 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     {children}
     {modelTrialProps && longTermContractProps && <details className="todo-handoff-fold todo-model-trial-fold"
       onToggle={(event) => modelTrialDisclosure?.onToggle(event.currentTarget.open)}>
-      <summary ref={modelTrialSummary}>单次合成模型试跑</summary>
-      <p className="note">{modelTrialProps.preview ? "仅保存当前页合成条件，刷新后重置；不查询模型服务或发送提示。" : "保存时核对模型参数，可能查询已配置模型服务能力；不发送固定提示或生成。"}计费依据尚未核验，0 不等于免费；意向金额上限不代表实际费用限制或调用许可。</p>
-      {modelTrialDisclosure?.loading && <p role="status">正在读取模型试跑记录…</p>}
+      <summary ref={modelTrialSummary}>模型服务安全测试</summary>
+      <p className="note">{modelTrialProps.preview ? "预览只暂存测试条件，刷新后清除；不会连接模型服务或发送请求。" : "保存时会检查模型设置，可能查询已配置服务的可用能力；不会发送提示词或生成内容。"}计费依据尚未核实，金额为 0 也不代表免费。预计金额仅供参考，不能限制实际费用，也不代表已获批准。</p>
+      {modelTrialDisclosure?.loading && <p role="status">正在读取测试请求记录…</p>}
       {modelTrialDisclosure?.error && <div className="button-row">
-        <p role="alert">试跑记录读取失败。{modelTrialDisclosure.error}</p>
+        <p role="alert">测试条件读取失败。{modelTrialDisclosure.error}</p>
         <button className="button" type="button" disabled={busy} onClick={() => {
           modelTrialSummary.current?.focus();
           modelTrialDisclosure.onRetry();
-        }}>重试读取试跑记录</button>
+        }}>重新读取测试条件</button>
       </div>}
       {(!modelTrialDisclosure || modelTrialDisclosure.loaded) && <>
         <ModelTrialPanel {...modelTrialProps} />
@@ -2653,7 +2654,7 @@ function BusinessCard({ card, cardContext, starter, agents, handoff, busy, onSel
   const agent = agents.find((item) => item.id === card.responsibleAgentId);
   const { label: ownerLabel } = describeCardAssignee(card, agent);
   const location = cardContext || (!inProject && (card.projectName || '未归属项目'));
-  const summary = card.description?.trim();
+  const summary = displayCardDescription(card)?.trim();
   const metric = overviewMetric(card);
   const result = completedResultForHandoff(handoff);
   const execution = handoff?.execution;

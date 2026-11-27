@@ -9,7 +9,7 @@ import {
   DEFAULT_GRAPH_ROOT_NAME, MAX_GRAPH_ROOT_NAME_LENGTH, readGraphRootName, resetGraphView, resetGraphZoom, shouldInitializeGraphView, writeGraphRootName, writeGraphView, zoomGraphView,
 } from './graph-view.mjs';
 import { agentBranchIds, taskGoalPreview } from './workspace-navigation.mjs';
-import { displayAgentDescription } from '../shared/default-organization.mjs';
+import { displayAgentDescription, displayCardDescription } from '../shared/default-organization.mjs';
 import * as graphCanvasStyles from './graph-canvas.css';
 
 const LARGE_GRAPH_NODE_THRESHOLD = 64;
@@ -499,7 +499,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
             const cardContext = starterCardIds?.has(card.id) ? ['预置卡片', projectName].filter(Boolean).join(' · ') : projectName;
             const status = handoff?.execution?.status ?? null;
             return <GraphBusinessNode key={nodeId} nodeId={nodeId} cardId={card.id} graphId={graphId}
-              title={card.title} projectName={cardContext} summary={card.description?.trim()}
+              title={card.title} projectName={cardContext} summary={displayCardDescription(card).trim()}
               metricValue={metric?.value} metricUnit={metric?.unit} metricName={metric?.name}
               hasHandoff={Boolean(handoff)} taskStatus={handoff ? executionStatus(status, handoff) : null} status={status}
               x={cardPosition.x} y={cardPosition.y} originX={batchOrigin?.x} originY={batchOrigin?.y}
@@ -545,7 +545,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     </div>
     <aside className="graph-readable-index" aria-label="关系与卡片速览">
       <h2>关系速览</h2>
-      <p>可按名称定位节点。动画不表示任务正在运行。</p>
+      <p>按名称在画布上定位成员或业务卡片。打开卡片可查看任务进度。</p>
       {groups.map((group) => {
         const agent = group.agent;
         const name = agent?.name ?? '未分配卡片';
@@ -635,7 +635,7 @@ export const GraphPopover = React.forwardRef(function GraphPopover({ target, gro
   const manager = agents.find((item) => item.id === agent?.managerId);
   const activeCount = records.filter((item) => ['starting', 'running'].includes(item.execution?.status)).length;
   const heading = cardEntry ? '业务卡片' : agent ? 'Agent 概览' : '组织概况';
-  const description = cardEntry?.card.description?.trim() || (agent ? displayAgentDescription(agent)?.trim() : '');
+  const description = cardEntry ? displayCardDescription(cardEntry.card).trim() : agent ? displayAgentDescription(agent)?.trim() : '';
   const project = cardEntry?.card.projectName?.trim();
   const cardOwner = cardEntry && (agents.find((item) => item.id === cardEntry.card.responsibleAgentId)?.name ?? '未分配 Agent');
 

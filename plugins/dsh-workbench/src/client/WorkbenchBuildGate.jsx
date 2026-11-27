@@ -94,10 +94,10 @@ export function WorkbenchBuildGate({ clientBuildTime, readUpdateState, liveUpdat
     {!ready && <main className="workbench">
       <section className="workspace-page wb-ui-surface" aria-label="工作台版本检查">
         <h2>工作台版本检查</h2>
-        <p role="status">{checking ? '正在核对工作台运行版本…' : status === 'mismatch'
-          ? '页面与 Host 的构建版本暂未对齐。更新完成后，可刷新页面。'
-          : status === 'maintenance' ? '工作台正在为更新做准备。请在维护完成后重新检查。'
-            : '暂时无法确认 Host 运行版本。请稍后重试。'}</p>
+        <p role="status">{checking ? '正在确认工作台版本…' : status === 'mismatch'
+          ? '页面和插件版本不同。更新结束后请刷新页面。'
+          : status === 'maintenance' ? '工作台正在更新。请等更新结束后再试。'
+            : '暂时无法确认工作台版本。请稍后重试。'}</p>
         {!checking && <div className="button-row">
           <button className="button" type="button" onClick={recheck}>重新检查</button>
           {status === 'mismatch' && <button className="button" type="button" onClick={() => window.location.reload()}>刷新页面</button>}

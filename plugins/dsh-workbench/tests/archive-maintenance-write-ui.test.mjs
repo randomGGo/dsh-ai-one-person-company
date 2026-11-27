@@ -149,10 +149,10 @@ it('recovers archive write and independent review outcomes without resubmitting'
         await page.evaluate((value) => { window.scenario = value; }, scenario);
         await page.addScriptTag({ content: outputFiles[0].text });
         if (scenario === 'lost-response') {
-          await panel.getByText('归档维护提案', { exact: true }).waitFor();
+          await panel.getByText('查看档案修改建议', { exact: true }).waitFor();
           expect(await page.evaluate(() => [window.fixture.lists, window.fixture.workflows])).toEqual([0, 0]);
         }
-        await panel.getByText('归档维护提案', { exact: true }).click();
+        await panel.getByText('查看档案修改建议', { exact: true }).click();
         if (scenario === 'accepted-without-proposal') {
           await expect.poll(() => page.evaluate(() => [window.fixture.lists, window.fixture.workflows])).toEqual([1, 1]);
           expect(await panel.getByLabel('已保存提案').locator('option').count()).toBe(1);
@@ -162,17 +162,17 @@ it('recovers archive write and independent review outcomes without resubmitting'
         expect(await page.evaluate(() => [window.fixture.lists, window.fixture.workflows])).toEqual([1, 0]);
         if (scenario === 'lost-response') {
           const confirmation = panel.getByRole('checkbox', { name: /确认应用此提案/ });
-          const refresh = panel.getByRole('button', { name: '重新核对原文' });
+          const refresh = panel.getByRole('button', { name: '重新查看档案内容' });
           await confirmation.check();
           await page.evaluate(() => window.setCurrentChanged(true));
           await refresh.click();
-          await status('当前原文与基线及提案均不同').waitFor();
+          await status('档案内容自提交建议后已变化').waitFor();
           expect(await confirmation.isChecked()).toBe(false);
           expect(await apply.isEnabled()).toBe(false);
           expect(await page.evaluate(() => [window.fixture.lists, window.fixture.ownerReads, window.fixture.workflows])).toEqual([1, 2, 0]);
           await page.evaluate(() => window.setCurrentChanged(false));
           await refresh.click();
-          await status('当前原文与提案基线一致').waitFor();
+          await status('当前档案内容与提交建议时一致').waitFor();
           expect(await page.evaluate(() => [window.fixture.lists, window.fixture.ownerReads, window.fixture.workflows])).toEqual([1, 3, 0]);
         }
         if (scenario === 'routine-policy') {
@@ -211,7 +211,7 @@ it('recovers archive write and independent review outcomes without resubmitting'
           continue;
         }
         if (scenario.startsWith('review-')) {
-          await panel.getByLabel('独立审查员工').selectOption('fixture-reviewer');
+          await panel.getByLabel('独立审核成员').selectOption('fixture-reviewer');
           await panel.getByRole('button', { name: '创建独立审查任务', exact: true }).click();
           if (scenario === 'review-reply-lost') {
             await status('已读回独立审查任务').waitFor();
@@ -235,22 +235,22 @@ it('recovers archive write and independent review outcomes without resubmitting'
         await panel.getByRole('checkbox', { name: /确认应用此提案/ }).check();
         await apply.click();
         if (scenario === 'lost-response') {
-          await status('写回已记录。').waitFor({ timeout: 2000 });
-          await panel.getByText(/写入器回执已核验，写回后读回与提案一致/).waitFor();
+          await status('档案已保存。').waitFor({ timeout: 2000 });
+          await panel.getByText(/档案已更新，内容与确认的建议一致/).waitFor();
         } else if (scenario === 'unknown') {
-          await status('写回结果待核对。').waitFor({ timeout: 2000 });
-          expect(await panel.getByText('已记录写回 · 已验收工作流', { exact: true }).count()).toBe(0);
+          await status('暂时无法确认档案是否已保存。').waitFor({ timeout: 2000 });
+          expect(await panel.getByText('已保存到档案 · 已验收工作流', { exact: true }).count()).toBe(0);
         } else {
-          await status('写回已记录，暂时无法读取核验详情。').waitFor({ timeout: 2000 });
-          await panel.getByText('已记录写回 · 已验收工作流', { exact: true }).waitFor();
+          await status('档案已保存，暂时无法读取保存详情。').waitFor({ timeout: 2000 });
+          await panel.getByText('已保存到档案 · 已验收工作流', { exact: true }).waitFor();
         }
         expect(await apply.count()).toBe(0);
         expect(await status('操作未完成').count()).toBe(0);
         if (scenario === 'unknown') {
           await page.evaluate(() => window.restoreReads());
-          await panel.getByRole('button', { name: '打开Owner核验视图' }).click();
-          await panel.getByRole('button', { name: '核对上次写回状态' }).click();
-          await panel.getByText('已记录写回 · 已验收工作流', { exact: true }).waitFor();
+          await panel.getByRole('button', { name: '查看并确认建议内容' }).click();
+          await panel.getByRole('button', { name: '查看上次保存结果' }).click();
+          await panel.getByText('已保存到档案 · 已验收工作流', { exact: true }).waitFor();
           expect(await page.evaluate(() => window.fixture.reconcile)).toEqual(['fixture-proposal']);
         }
         expect(await page.evaluate(() => window.fixture.applies)).toEqual([{

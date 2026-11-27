@@ -1110,7 +1110,7 @@ describe('offline synthetic model trial preparation', () => {
     }));
     expect(markup).toContain('已有匹配的有效确认');
     expect(markup).toContain('撤回本次确认');
-    expect(markup).toContain('不证明报价真实、不构成金额硬上限或隔离证明');
+    expect(markup).toContain('不会核实报价、限制实际费用或批准模型调用');
     expect(markup).toContain('撤回也不能取消已发送请求');
     expect(markup).toContain('Synthetic supplier');
     const trialMarkup = renderToStaticMarkup(React.createElement(ModelTrialPanel, { records: [], modelTrialRunAvailable: false }));
@@ -1128,12 +1128,12 @@ describe('offline synthetic model trial preparation', () => {
       longTermContractProps: { draft, preparations: [{ id: 'preparation.synthetic', providerId: input.providerId, modelId: input.modelId, currency: 'USD', amountCeiling: '0.25', promptId: MODEL_TRIAL_PROMPT_ID, requestCount: 1, status: 'preflight_blocked', requestSent: false }], attempts: [], confirmations: [], onConfirmPreparation: vi.fn(), onRevokeConfirmation: vi.fn() },
     }));
     expect(markup).toContain('<details class="todo-handoff-fold todo-model-trial-fold">');
-    expect(markup).toContain('<summary>单次合成模型试跑</summary>');
-    expect(markup).toContain('确认此试跑的当前服务条件');
-    expect(markup).toContain('仅保存当前页合成条件，刷新后重置；不查询模型服务或发送提示。');
+    expect(markup).toContain('<summary>模型服务安全测试</summary>');
+    expect(markup).toContain('确认测试请求条件');
+    expect(markup).toContain('预览只暂存测试条件，刷新后清除；不会连接模型服务或发送请求。');
     expect(markup).not.toContain('记录条件 / 准备模型控件');
     expect(markup).not.toContain('当前 Host 报告了独立单次调用能力');
-    expect(markup).toContain('记录条件 / 核对模型参数');
+    expect(markup).toContain('保存条件并检查模型');
     expect(markup).not.toContain('手动单次试跑（Host 独立核验）');
     expect(markup).not.toContain(' open=""');
   });
@@ -1154,9 +1154,9 @@ describe('offline synthetic model trial preparation', () => {
     expect(() => prepareModelTrial(accepted)).not.toThrow();
     expect(providerPattern.test('bad?provider')).toBe(false);
     expect(modelPattern.test('model?name')).toBe(false);
-    expect(markup).toContain('计费依据由人工填写、尚未核验');
-    expect(markup).toContain('0 不等于免费');
-    expect(markup).toContain('该意向上限目前不能被 RC5 强制执行');
+    expect(markup).toContain('计费依据尚未核实');
+    expect(markup).toContain('金额为 0 也不代表免费');
+    expect(markup).toContain('系统目前无法据此限制实际费用');
     expect(() => prepareModelTrial({ ...accepted, providerId: 'bad?provider' })).toThrow('invalid-model-trial-provider-id');
     expect(() => prepareModelTrial({ ...accepted, modelId: 'model?name' })).toThrow('invalid-model-trial-model-id');
   });
@@ -1481,9 +1481,9 @@ describe('offline synthetic model trial preparation', () => {
     const visible = renderToStaticMarkup(React.createElement(ModelTrialPanel, { records: [savedRecord], attempts: [reserved], modelTrialReconcileAvailable: true }));
     const hidden = renderToStaticMarkup(React.createElement(ModelTrialPanel, { records: [savedRecord], attempts: [reserved], modelTrialReconcileAvailable: true, preview: true }));
     const unavailable = renderToStaticMarkup(React.createElement(ModelTrialPanel, { records: [savedRecord], attempts: [reserved] }));
-    expect(visible).toContain('核对原传输回执');
-    expect(hidden).not.toContain('核对原传输回执');
-    expect(unavailable).not.toContain('核对原传输回执');
+    expect(visible).toContain('>查询原请求状态</button>');
+    expect(hidden).not.toContain('>查询原请求状态</button>');
+    expect(unavailable).not.toContain('>查询原请求状态</button>');
     const receipt = await owner.reconcileModelTrialAttempt({ preparationId: interrupted.prepared.id });
     expect(receipt).toEqual({ preparationId: interrupted.prepared.id, status: 'transport_accepted' });
     const inputSignature = reopened.store.db.prepare('SELECT input_signature FROM workbench_model_trial_attempts WHERE preparation_id=?').get(interrupted.prepared.id).input_signature;
@@ -1532,11 +1532,11 @@ describe('offline synthetic model trial preparation', () => {
     const unavailable = renderToStaticMarkup(React.createElement(ModelTrialPanel, {
       records: [savedRecord], attempts: [unknown],
     }));
-    expect(visible).toContain('核对原传输回执');
-    expect(visible).toContain('原传输结果仍未知');
-    expect(visible).toContain('禁止重试');
-    expect(hidden).not.toContain('核对原传输回执');
-    expect(unavailable).not.toContain('核对原传输回执');
+    expect(visible).toContain('>查询原请求状态</button>');
+    expect(visible).toContain('请求结果暂时无法确认');
+    expect(visible).toContain('请勿重试');
+    expect(hidden).not.toContain('>查询原请求状态</button>');
+    expect(unavailable).not.toContain('>查询原请求状态</button>');
     await expect(guest.reconcileModelTrialAttempt({ preparationId: prepared.id })).rejects.toThrow('owner-required');
 
     const before = store.db.prepare('SELECT updated_at FROM workbench_model_trial_attempts WHERE preparation_id=?').get(prepared.id).updated_at;
@@ -1633,11 +1633,10 @@ describe('offline synthetic model trial preparation', () => {
     const html = renderToStaticMarkup(React.createElement(ModelTrialPanel, {
       records: [saved], draft: input, busy: false, onDraftChange() {}, onPrepare: async () => saved,
     }));
-    expect(html).toContain('0 不等于免费');
+    expect(html).toContain('金额为 0 也不代表免费');
     expect(html).toContain(MODEL_TRIAL_PROMPT);
-    expect(html).toContain('预检结果（当时）');
-    expect(html).toContain('预检时未发送请求');
-    expect(html).toContain('不收 API Key 或任意提示正文');
+    expect(html).toContain('上次检查：暂不可用，尚未发送请求');
+    expect(html).toContain('请勿填写 API Key 或其他提示词');
     expect(html).not.toContain('手动单次试跑');
     expect(html).not.toMatch(/type="submit"[^>]*>\s*(?:启动|调用|试跑)/u);
 
@@ -1645,15 +1644,15 @@ describe('offline synthetic model trial preparation', () => {
       records: [saved], draft: input, busy: false, onDraftChange() {}, onPrepare: async () => saved,
       modelTrialRunAvailable: true, attempts: [],
     }));
-    expect(availableHtml).toContain('手动单次试跑（Host 独立核验）');
-    expect(availableHtml).toContain('可用仅表示此 Host 存在能力');
+    expect(availableHtml).toContain('发送一次测试请求（需单独批准）');
+    expect(availableHtml).toContain('本条仍需单独授权');
 
     const blockedHtml = renderToStaticMarkup(React.createElement(ModelTrialPanel, {
       records: [saved], transportDiagnostics: [{ preparationId: saved.id, routeStatus: 'registered', sendAvailable: false }],
     }));
-    expect(blockedHtml).toContain('Provider 路由已注册');
-    expect(blockedHtml).toContain('当前没有适用的可信费率政策和完整计费上界');
-    expect(blockedHtml).toContain('真实账单凭证仍不可用');
+    expect(blockedHtml).toContain('已找到模型服务配置');
+    expect(blockedHtml).toContain('缺少适用的计费规则');
+    expect(blockedHtml).toContain('目前无法核实服务商实际账单');
 
     const previewWithCapability = renderToStaticMarkup(React.createElement(ModelTrialPanel, {
       records: [saved], draft: input, preview: true, busy: false, onDraftChange() {}, onPrepare: async () => saved,
@@ -1662,17 +1661,17 @@ describe('offline synthetic model trial preparation', () => {
     expect(previewWithCapability).not.toContain('手动单次试跑');
 
     for (const [status, expected] of [
-      ['reserved', '额度已占用，尚未确认结果'],
-      ['outcome_unknown', '结果未知（已占位）'],
-      ['transport_accepted', '传输适配器已接受回执'],
+      ['reserved', '已占用本次请求额度，结果待确认'],
+      ['outcome_unknown', '结果暂时无法确认'],
+      ['transport_accepted', '发送服务已接收请求，服务商结果待确认'],
     ]) {
       const receiptHtml = renderToStaticMarkup(React.createElement(ModelTrialPanel, {
         records: [saved], attempts: [{ preparationId: saved.id, status, createdAt: '2026-11-06T00:00:00.000Z' }],
         draft: input, busy: false, onDraftChange() {}, onPrepare: async () => saved, modelTrialRunAvailable: true,
       }));
       expect(receiptHtml).toContain(expected);
-      expect(receiptHtml).toContain('禁止重试');
-      expect(receiptHtml).not.toContain('>手动单次试跑（Host 独立核验）</button>');
+      expect(receiptHtml).toContain('请勿重试');
+      expect(receiptHtml).not.toContain('>发送一次测试请求（需单独批准）</button>');
     }
   });
 });

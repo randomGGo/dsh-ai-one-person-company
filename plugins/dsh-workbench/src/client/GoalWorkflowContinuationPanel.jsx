@@ -493,7 +493,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       <summary>{renewing ? '重新配置剩余阶段' : '配置连续推进授权'}</summary>
       <p>{grant ? `已累计使用 ${grant.dispatches} 次派发、${grant.modelRequests} 次模型分发。新上限按累计总数填写。` : '为各阶段选择执行人与独立复核人，预览范围后再确认。确认授权后，工作流可以按计划连续推进。'}</p>
       <p>默认处理任务文本。可另选 DSH 文本文件工具，复核保持只读。档案、终端、网络、外发和指标写回沿各自的授权流程。</p>
-      <p>模型请求上限按 DSH 分发次数计数。费用、Token 和供应商内部重试各有独立口径。</p>
+      <p>请求上限按 DSH 发起请求的次数计算。费用、Token 和服务商内部重试单独计算。</p>
       {workflow.steps.map((step, index) => {
         const executor = assignments.assigneeAgentIds[step.id];
         const reviewer = assignments.reviewerAgentIds[step.id];
@@ -570,7 +570,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
               : `已确认：${decision.answer?.label ?? '已记录'}；影响：${decision.answer?.impact ?? '按原授权范围处理'}`}
           </li>)}</ul>
         </section>}
-        {preview.ownerRecoveryEvidence && <p>此次只为原阶段明确续签母授权，绑定原 session/request、终态、回答摘要和历史游标；累计已用次数不重置。续签后阶段仍暂停，须在原子任务的 B07 面板重新签发子 Native 授权、核对并显式继续。</p>}
+        {preview.ownerRecoveryEvidence && <p>本次只更新原阶段的工作流授权，已用次数会保留。授权后该阶段仍暂停。请打开原子任务，更新执行授权并核对后选择继续。</p>}
         <ul>{Object.values(preview.participants).map((participant) => <li key={participant.agentId}><b>{agents.find((agent) => agent.id === participant.agentId)?.name ?? participant.agentId}</b> · {participant.provider}/{participant.model}<details className="handoff-help"><summary>Agent ID</summary><code>{participant.agentId}</code></details></li>)}</ul>
         <button className="button button-primary" type="button" disabled={busy || missingRoles || invalidTtl || invalidModelRequests || invalidDispatches} aria-disabled={issueLocked} onClick={issue}>
           {preview.ownerRecoveryEvidence ? '明确续签母授权（保持阶段暂停）' : '确认一次性授权并启动'}</button>
@@ -596,7 +596,7 @@ export function WorkflowDecisionCards({ decisions, rootHandoffId, answers, decis
   return <section className="daily-review-queues" aria-label="工作流待决策">
     <h4>工作流待决策</h4>
     <p>回答绑定到根任务、决策版本和原执行请求；答复不会签发费用、工具或写入授权。</p>
-    {!decisionCapability && <p role="note">当前 Host 未提供工作流决策处理能力；请刷新后重试。</p>}
+    {!decisionCapability && <p role="note">暂时无法提交这项工作流决定。请刷新后再试。</p>}
     {continuationError && <div role="alert"><p>答案已记录，但续作受阻：{decisionContinuationErrorText(continuationError)}。请刷新阶段状态并检查授权。</p><button className="button" type="button" disabled={busy} onClick={onRefresh}>刷新阶段状态</button></div>}
     {decisions.map((decision) => {
       const chosen = decision.options?.find((option) => option.id === (decision.answer?.optionId ?? decision.answer));

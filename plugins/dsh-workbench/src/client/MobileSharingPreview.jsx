@@ -201,7 +201,7 @@ export function MobileSharingPreview({ adapter }) {
       <p>查看任务状态、耗时和已记录用量。</p>
     </div>
     {!available
-      ? <p className="note">当前 Host 未提供本机预览能力，无法读取任务快照；其他设置仍可使用。请在支持此功能的 DSH 宿主中查看。</p>
+      ? <p className="note">当前无法查看任务快照。请在支持分享预览的桌面 DSH 中打开。</p>
       : <>
         <button className="button button-primary" type="button" aria-disabled={loading} onClick={preview}>
           {result ? '重新读取本机快照' : '读取本机快照'}

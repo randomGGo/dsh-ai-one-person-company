@@ -373,7 +373,7 @@ describe('Agent DSH model search', () => {
       await refresh.press('Enter');
       const unavailable = page.getByText(/DSH 默认模型尚未设置.*DSH 模型设置/);
       await unavailable.waitFor();
-      expect(await page.locator('.agent-model-connection-status').textContent()).toContain('连接验证：本工作台未记录');
+      expect(await page.locator('.agent-model-connection-status').textContent()).toContain('工作台暂无连接检查记录');
       expect(await save.isDisabled()).toBe(true);
       await page.evaluate(() => { window.readMode = 'ok'; });
       await refresh.press('Enter');

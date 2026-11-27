@@ -199,15 +199,13 @@ export function TasksPage({ overview, onToast, initialTaskId }: TasksPageProps) 
     <div className="page">
       <div className="page-intro">
         <div>
-          <h1 className="page-title">任务审批</h1>
+          <h1 className="page-title">任务记录</h1>
           <p className="page-subtitle">
-            M2-A 本机任务基础层：任务目标、项目归属、状态、步骤、事件、检查点与成果引用持久保存，
-            支持手动暂停 / 继续 / 取消 / 重试。当前只有<strong>模拟任务</strong>，不执行真实命令、不调用模型、不写档案。
+            查看任务目标、项目归属、执行步骤和成果记录，并管理暂停、继续或重试。当前任务为本机模拟记录，不会运行项目命令、调用模型或更新项目档案。
           </p>
         </div>
         <div className="page-intro-meta">
           <Chip tone="amber">模拟任务</Chip>
-          <Chip tone="cyan">M2-A</Chip>
         </div>
       </div>
 

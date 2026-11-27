@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { readWithDeadline } from './workspace-read.mjs';
 
 const BUILD_MESSAGES = {
-  unavailable: '当前 Host 未提供可核对的构建清单。',
-  'different-build': '磁盘构建与正在运行的 Host 不同。确认当前安装后再重启，随后复查。',
+  unavailable: '当前无法查看插件的构建清单。',
+  'different-build': '本机文件与正在运行的插件版本不同。请确认安装后再重启 DSH。',
   'verification-failed': '构建文件未通过本机复查。请查看回退指引。',
   'legacy-record': '旧暂存记录缺少原始 ZIP 回执。已按现有构建清单核对文件。',
   'matches-staging-receipt': '本机文件与暂存回执一致。发行来源在安全启动前另行核对。',
@@ -14,7 +14,7 @@ const SAFE_START_MESSAGES = {
   prepared: '上次更新已备份，换包状态尚待核对。',
   verifying: '上次更新正在等待启动验收。',
   'awaiting-shutdown': '上次更新尚待恢复。请正常退出 DSH，再打开安全启动入口。',
-  accepted: '上次安全启动的 Host 和工作库核对通过。',
+  accepted: '上次安全启动后，插件和本机工作记录均通过检查。',
   'rolled-back': '上次安全启动已恢复旧插件文件，保留当时的工作库。',
 };
 
@@ -83,9 +83,9 @@ export function ReleasePackageEvidence({ adapter, staged }) {
   const stageNote = !stagedReport ? '尚未读到当前暂存包的校验结果。可重新核对文件。'
     : !sameStage ? '暂存记录有变化，请重新核对。'
     : BUILD_MESSAGES[stagedReport.status] ?? '校验清单状态待核对。';
-  return <section className="release-package-evidence" aria-label="制品来源与校验">
+  return <section className="release-package-evidence" aria-label="更新包与文件检查">
     <div className="release-update-actions">
-      <h4>制品来源与校验</h4>
+      <h4>更新包与文件检查</h4>
       <button className="button" type="button" aria-disabled={busy || undefined} onClick={refresh}>{view ? '重新核对文件' : '核对构建清单'}</button>
     </div>
     <div className="release-package-summary release-live-message" role="status">{busy ? <p>正在读取构建清单…</p> : view && <>

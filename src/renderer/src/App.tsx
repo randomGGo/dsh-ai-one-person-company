@@ -52,8 +52,8 @@ const NAV: { id: View; label: string; caption: string; icon: ReactElement }[] = 
   },
   {
     id: 'tasks',
-    label: '任务审批',
-    caption: 'M2-A 模拟任务',
+    label: '任务记录',
+    caption: '查看与跟进任务',
     icon: (
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4 6h4M4 12h4M4 18h4" />
@@ -64,7 +64,7 @@ const NAV: { id: View; label: string; caption: string; icon: ReactElement }[] = 
   {
     id: 'agents',
     label: 'Agent 组织',
-    caption: 'M2-B1 配置记录',
+    caption: '岗位与成员配置',
     icon: (
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <rect x="9" y="3" width="6" height="5" rx="1.5" />
@@ -80,8 +80,8 @@ const PAGE_TITLE: Record<View, { title: string; sub: string }> = {
   overview: { title: '公司总览', sub: '近期业务、项目状态与待决事项' },
   projects: { title: '项目', sub: '项目列表、状态来源与档案引用' },
   archive: { title: '档案知识', sub: '个人资料 · 经验总结 · 踩坑合集 · 项目管理' },
-  tasks: { title: '任务审批', sub: 'M2-A 本机模拟任务：持久化、查看与手动恢复' },
-  agents: { title: 'Agent 组织', sub: 'M2-B1 配置记录 · 未接入执行与权限授权' },
+  tasks: { title: '任务记录', sub: '查看任务状态、步骤与成果' },
+  agents: { title: 'Agent 组织', sub: '管理成员、岗位与技能配置' },
 };
 
 export default function App() {
@@ -173,7 +173,7 @@ export default function App() {
     return (
       <div className="splash">
         <div className="splash-brand">AI一人公司</div>
-        <div className="splash-text">正在建立档案只读索引…</div>
+        <div className="splash-text">正在整理项目档案…</div>
         <div className="splash-bar">
           <span />
         </div>
@@ -235,7 +235,7 @@ export default function App() {
         <div className="rail-foot">
           <div className="rail-status">
             <span className="pulse-dot" />
-            只读索引 · M1
+            项目档案
           </div>
           <div className="rail-line">项目 {overview.counts.projects} · 文档 {overview.counts.indexedDocs}</div>
           <div className="rail-line">索引 {formatDateTime(info?.indexBuiltAt)}</div>

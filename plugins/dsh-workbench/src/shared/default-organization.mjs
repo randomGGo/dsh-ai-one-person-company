@@ -15,6 +15,14 @@ export function displayAgentDescription(agent) {
     : agent?.description ?? '';
 }
 
+export function displayCardDescription(card) {
+  const defaultCard = DEFAULT_CARDS.find((item) => item.id === card?.id && item.description === card.description);
+  if (defaultCard?.id === DEFAULT_ARCHIVE_CARD_ID) return '在工作台设置中创建或导入协作档案。';
+  if (defaultCard?.id === 'dsh-workbench-default-card-v1-workbench') return '跟进 AI一人公司项目的任务和交付。';
+  if (defaultCard?.id === 'dsh-workbench-default-card-v1-project') return '填写项目名称和说明，开始跟进项目。';
+  return card?.description ?? '';
+}
+
 export const DEFAULT_AGENTS = [
   {
     id: DEFAULT_CEO_AGENT_ID,

@@ -547,7 +547,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         {presetDraftPreview?.requiresSkillSelection && <p>匹配到的技能超过 {MAX_AGENT_SKILLS} 项。草稿会保留配置文字，技能初始留空，可手动选择最多 {MAX_AGENT_SKILLS} 项。</p>}
         <PresetSkillReferences names={presetPreview.skills} skills={organizationCatalog?.skills} requiresSkillSelection={presetDraftPreview?.requiresSkillSelection} />
         <details><summary>查看完整指令</summary><pre className="agent-skill-public-preview">{presetPreview.instructions}</pre></details>
-        <p>模板字段：名称、职责、交付要求、指令和技能名称。项目归属、上级、模型供应方设置、工作区、权限、身份与历史记录留在本机。未匹配技能不会安装或绑定；填入草稿不会恢复授权或启动 Agent。保存后请在 DSH 核对模型配置，连接验证需另行确认。</p>
+        <p>模板会带入名称、职责、交付要求、指令和技能名称。项目归属、上级、模型供应方、工作区、权限和历史记录保留在本机。模板中的技能只有在本机找到后才可选择。导入配置后请检查内容并手动保存为成员。模型设置仍在 DSH 管理，保存成员不会启动 Agent；模型是否可连接需单独确认。</p>
       </section>}
       <details className="agent-desktop-skill-import"><summary>更多创建与技能工具</summary>
       <details className="agent-desktop-skill-import"><summary>导入技能文件</summary><label className="agent-skill-import">选择 Markdown 技能文件<input type="file" accept=".md,text/markdown" disabled={busy || importingSkill || templateBusy} onChange={importSkill} /></label></details>

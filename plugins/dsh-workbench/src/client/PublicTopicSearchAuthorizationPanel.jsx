@@ -6,7 +6,7 @@ const EMPTY = [];
 function messageFor(error) {
   const code = String(error?.message ?? '');
   return ({
-    'public-topic-search-authorization-owner-required': '仅项目 Owner 可以管理此授权。',
+    'public-topic-search-authorization-owner-required': '只有工作台所有者可以管理这项授权。',
     'public-topic-search-authorization-preview-stale': '授权预览已变化或过期，请重新预览。',
     'public-topic-search-authorization-confirmations-required': '请完成全部确认后再签发。',
     'public-topic-search-authorization-preview-required': '请先查看授权预览。',
@@ -82,10 +82,10 @@ export function PublicTopicSearchAuthorizationPanel({ adapter, busy = false, pre
   const disabled = busy || working || previewMode;
   return <section className="public-topic-search-authorization" aria-label="公开主题搜索授权">
     <h3>公开主题搜索授权</h3>
-    <p>仅提交你在此输入的合成主题。请求发往固定端点 <code>{ENDPOINT}</code>，不附带原会话、任务或业务正文。</p>
-    <p>来源域名仅限制结果链接，不改变搜索服务端点。最多允许一次搜索请求；服务可能收费。请求次数不代表金额或 Token 硬上限，当前没有已核实报价。</p>
+    <p>请使用自拟的测试主题。搜索只会把此处输入的主题发给 <code>{ENDPOINT}</code>。请勿填写会话内容或业务资料。</p>
+    <p>可指定结果来自哪些网站。授权仅限一次搜索，可能收费，暂无已确认报价，也没有金额或 Token 硬上限。</p>
     {error && <p role="alert">{error}</p>}
-    <label>合成搜索主题
+    <label>测试搜索主题
       <input disabled={disabled} value={topic} maxLength={120} onChange={(event) => { setTopic(event.target.value); clearPreview(); }} />
     </label>
     <label>允许的结果来源域名（每行一个）
@@ -101,11 +101,10 @@ export function PublicTopicSearchAuthorizationPanel({ adapter, busy = false, pre
     {preview && <article className="public-topic-search-authorization__preview">
       <h4>本次授权预览</h4>
       <p>主题：{preview.topic}</p>
-      <p>固定端点：{preview.endpointBaseUrl}</p>
+      <p>搜索服务：{preview.endpointBaseUrl}</p>
       <p>来源域名：{preview.allowedHosts.join('、')}</p>
       <p>有效至：{new Date(preview.expiresAt).toLocaleString()}</p>
-      <p>合成输入；不包含原会话；最多一次请求；可能收费，无金额或 Token 硬上限。</p>
-      <label><input disabled={disabled} type="checkbox" checked={confirmations.synthetic} onChange={(event) => setConfirmations((value) => ({ ...value, synthetic: event.target.checked }))} />我确认主题是合成输入，不含会话或业务资料。</label>
+      <label><input disabled={disabled} type="checkbox" checked={confirmations.synthetic} onChange={(event) => setConfirmations((value) => ({ ...value, synthetic: event.target.checked }))} />我确认使用自拟的测试主题，没有包含会话或业务资料。</label>
       <label><input disabled={disabled} type="checkbox" checked={confirmations.network} onChange={(event) => setConfirmations((value) => ({ ...value, network: event.target.checked }))} />我明确允许向上述固定服务发送这一次搜索请求。</label>
       <label><input disabled={disabled} type="checkbox" checked={confirmations.fees} onChange={(event) => setConfirmations((value) => ({ ...value, fees: event.target.checked }))} />我同意这一次搜索可能产生费用；没有已核实报价，也不保证金额或 Token 硬上限。</label>
       <div className="button-row">
@@ -116,7 +115,7 @@ export function PublicTopicSearchAuthorizationPanel({ adapter, busy = false, pre
     <h4>已签发授权</h4>
     {!rows.length ? <p>尚无主题授权。</p> : <ul>
       {rows.map((row) => <li key={row.approvalId}>
-        <strong>{row.topic}</strong> · {row.status} · {row.consumed ? `已消费${row.consumedAt ? `（${new Date(row.consumedAt).toLocaleString()}）` : ''}` : '未消费'}
+        <strong>{row.topic}</strong> · {{ active: '有效', revoked: '已撤回', expired: '已过期' }[row.status] ?? '状态待确认'} · {row.consumed ? `已使用${row.consumedAt ? `（${new Date(row.consumedAt).toLocaleString()}）` : ''}` : '未使用'}
         <span> · 来源：{row.allowedHosts.join('、')}</span>
         {row.status === 'active' && <button type="button" className="button" disabled={disabled}
           onClick={() => revoke(row)}>撤回</button>}

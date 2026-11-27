@@ -40,7 +40,7 @@ import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
 import { ContextGovernancePanel } from './ContextGovernancePanel.jsx';
 import { updateHandoffNativeTextAuthorization } from './task-continuation.mjs';
-import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
+import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID, displayCardDescription } from '../shared/default-organization.mjs';
 import { teamWorkflowForGoal } from '../shared/team-workflows.mjs';
 import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
 import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
@@ -3529,35 +3529,35 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const runPreparedModelTrial = async (preparationId) => {
-    if (preview || modelTrialWorkspace?.modelTrialRunAvailable !== true) return { rejected: true, message: '当前 Host 未提供可信单次试跑能力；请求未占位、未发送。' };
-    if (modelTrialWorkspace.modelTrialAttempts?.some((item) => item.preparationId === preparationId)) return { rejected: true, message: '该条件已有一次性占位记录，不能重试。' };
-    if (uncertainModelTrialIds.includes(preparationId)) return { uncertain: true, message: '上次请求状态未确认；请先重新核对 Host 记录，不要重试。' };
+    if (preview || modelTrialWorkspace?.modelTrialRunAvailable !== true) return { rejected: true, message: '当前环境暂不支持安全发送测试请求。未发送。' };
+    if (modelTrialWorkspace.modelTrialAttempts?.some((item) => item.preparationId === preparationId)) return { rejected: true, message: '此测试请求已使用，不能再次发送。' };
+    if (uncertainModelTrialIds.includes(preparationId)) return { uncertain: true, message: '上次请求结果暂未确认。请先查询请求状态，不要重试。' };
     let receipt = null;
     let rejected = null;
     let uncertain = false;
     const saved = await run(async () => {
       const refresh = async () => (await refreshModelTrialWorkspace()).modelTrialAttempts;
       const preSendMessages = {
-        'owner-required': '当前调用者不是工作区所有者；Host 在执行前拒绝。',
-        'invalid-model-trial-run-request': '试跑请求必须只包含已保存的 preparationId；Host 在发送前拒绝。',
-        'invalid-model-trial-preparation-id': '已保存试跑条件标识无效；Host 在发送前拒绝。',
-        'model-trial-capability-unavailable': '当前 Host 未提供可信单次试跑能力；Host 在发送前拒绝。',
-        'model-trial-preparation-not-found': 'Host 未找到该试跑条件；在授权与发送前拒绝。',
-        'model-trial-preparation-invalid': 'Host 拒绝了已变更的试跑条件；在授权与发送前拒绝。',
-        'model-trial-condition-confirmation-required': '这条固定合成试跑尚未获得当前服务条件版本的明确确认；未占位、未发送。',
-        'model-trial-condition-digest-mismatch': '服务条件版本已变化或 Provider 不匹配；请核对新版本并重新确认，未占位、未发送。',
-        'model-trial-condition-confirmation-changed': '服务条件确认在占位前失效；未发送，请重新核对。',
-        'model-trial-condition-changed-before-send': '服务条件在发送前变化或确认已撤回；Host 已清理未发送占位。',
-        'model-trial-condition-cleanup-failed': '服务条件在发送前失效，但 Host 无法清理占位；请核对记录，不要重试。',
-        'model-trial-authorization-denied': 'Host 未批准本次试跑；尚未占位或发送。',
-        'model-trial-authorization-invalid': 'Host 拒绝了不符合条件的批准/报价/隔离策略；尚未占位或发送。',
-        'model-trial-approval-expired': '批准或报价已过期；Host 尚未占位、未发送，请取得新的有效批准后再手动试跑。',
-        'model-trial-approval-expired-before-send': '批准或报价在发送前过期；Host 已清除本次未发送占位，请取得新的有效批准后再手动试跑。',
-        'model-trial-expired-before-send-cleanup-failed': '批准或报价在发送前过期，但 Host 无法清除未发送占位；占位保留以阻止重复请求，请核对 Host 状态。',
-        'model-trial-authorization-must-be-synchronous': 'Host 拒绝了异步批准结果；尚未占位或发送。',
-        'model-trial-reservation-failed': 'Host 未能写入一次性占位；发送未开始。',
-        'model-trial-already-consumed': 'Host 拒绝了重复使用该一次性批准；请查看已保存占位状态。',
-        'model-trial-slot-busy': '已有一条试跑占位，结果尚未确认；本次未占位、未发送。请先核对上一条状态，再手动提交。',
+        'owner-required': '只有工作区所有者可以发送测试请求。当前请求未发送。',
+        'invalid-model-trial-run-request': '测试请求信息不完整，请重新打开这条已保存的条件。',
+        'invalid-model-trial-preparation-id': '找不到这条测试条件，请刷新页面后重试。',
+        'model-trial-capability-unavailable': '当前环境暂不支持安全发送测试请求。未发送。',
+        'model-trial-preparation-not-found': '找不到这条测试条件，请刷新后重新选择。请求未发送。',
+        'model-trial-preparation-invalid': '测试条件已变化，请重新检查并确认。请求未发送。',
+        'model-trial-condition-confirmation-required': '请先确认本次测试所用的服务条件。请求未发送。',
+        'model-trial-condition-digest-mismatch': '服务条件已变化或服务商不匹配。请重新检查并确认，测试请求未发送。',
+        'model-trial-condition-confirmation-changed': '服务条件在发送前发生变化。请重新检查并确认，测试请求未发送。',
+        'model-trial-condition-changed-before-send': '服务条件在发送前发生变化或确认已撤回。测试请求未发送。',
+        'model-trial-condition-cleanup-failed': '服务条件在发送前发生变化，系统无法确认测试请求状态。请查询状态，不要重试。',
+        'model-trial-authorization-denied': '本次测试请求未获批准，因此没有发送。',
+        'model-trial-authorization-invalid': '本次批准、报价或隔离条件不符合要求。测试请求未发送。',
+        'model-trial-approval-expired': '批准或报价已过期。请获取有效批准后重新提交，当前请求未发送。',
+        'model-trial-approval-expired-before-send': '批准或报价在发送前过期。当前请求未发送，请获取新的批准后重新提交。',
+        'model-trial-expired-before-send-cleanup-failed': '批准或报价在发送前过期，系统无法确认请求状态。请查询状态，不要重试。',
+        'model-trial-authorization-must-be-synchronous': '系统未能及时确认本次授权，因此没有发送请求。',
+        'model-trial-reservation-failed': '系统未能登记本次请求，因此没有发送。',
+        'model-trial-already-consumed': '这条一次性批准已使用。请查看原请求状态。',
+        'model-trial-slot-busy': '上一条测试请求结果仍待确认。请先查询状态，不要重复提交。',
       };
       try {
         receipt = await adapter.runPreparedModelTrialOnce({ preparationId });
@@ -3596,7 +3596,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!saved) return null;
     if (rejected) { setError(rejected); return { rejected: true, message: rejected }; }
     if (uncertain) {
-      const message = '试跑 RPC 未收到可核验回执；已尝试读取 Host 占位记录。本次页面会话已锁定该条件，请勿重试；可显式重新核对。';
+      const message = '尚未确认测试请求结果。为避免重复发送，此条件已锁定。请查询原请求状态，不要重试。';
       setError(message);
       return { uncertain: true, message };
     }
@@ -3607,7 +3607,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const saved = await run(async () => {
       await refreshModelTrialWorkspace();
       setUncertainModelTrialIds((old) => old.filter((id) => id !== preparationId));
-    }, '已从 Host 重新核对试跑占位记录');
+    }, '测试请求状态已更新');
     return saved;
   };
 
@@ -3662,9 +3662,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return saved ? receipt : null;
   };
   const reconcileModelTrialAttempt = async (preparationId) => {
-    if (preview || modelTrialWorkspace?.modelTrialReconcileAvailable !== true) return { message: '当前 Host 未提供可信的原传输回执核对能力；未发起核对。' };
+    if (preview || modelTrialWorkspace?.modelTrialReconcileAvailable !== true) return { message: '当前环境暂不支持查询测试请求状态。' };
     const current = modelTrialWorkspace.modelTrialAttempts?.find((item) => item.preparationId === preparationId);
-    if (!current || !['reserved', 'outcome_unknown'].includes(current.status)) return { message: '该记录当前没有可核对的未确认占位；请先读取 Host 状态。' };
+    if (!current || !['reserved', 'outcome_unknown'].includes(current.status)) return { message: '这条请求当前无需查询，请先刷新状态。' };
     let result = null;
     let message = '';
     let reconciled = false;
@@ -3675,20 +3675,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         && receipt.preparationId === preparationId && ['reserved', 'transport_accepted'].includes(receipt.status);
       let next;
       try { next = await refreshModelTrialWorkspace(); }
-      catch { message = '当前占位状态未确认；禁止重试。请稍后重新核对 Host 记录。'; return; }
+      catch { message = '请求状态暂未确认。请稍后再次查询，不要重试。'; return; }
       const attempt = next.modelTrialAttempts.find((item) => item.preparationId === preparationId);
       if (!attempt || !['reserved', 'transport_accepted', 'outcome_unknown'].includes(attempt.status)) {
-        message = 'Host 未返回可核对的原占位状态；当前占位状态未确认，禁止重试。';
+        message = '暂时无法确认原请求状态。请稍后再次查询，不要重试。';
         return;
       }
       result = { preparationId, status: attempt.status };
-      if (attempt.status === 'reserved') message = '未核验到匹配的正向终局传输回执；原占位仍保持未确认，禁止重试。';
-      else if (attempt.status === 'outcome_unknown') message = 'Host 记录显示原传输结果未知；占位仍已消耗，禁止重试。';
+      if (attempt.status === 'reserved') message = '原请求仍未完成确认。请稍后查询，不要重试。';
+      else if (attempt.status === 'outcome_unknown') message = '原请求结果仍未知。请联系支持人员核查，不要重试。';
       else if (receiptValid && receipt.status === 'transport_accepted') reconciled = true;
-      else message = 'Host 当前记录显示传输适配器已接受回执；该占位已消耗，禁止重试。';
+      else message = '请求已发出，但无法确认服务商是否已处理或收费。请勿重试。';
     });
     if (!saved) return null;
-    if (reconciled) setMessage('已核对到匹配的正向终局传输回执；原占位仍已消耗，禁止重试。');
+    if (reconciled) setMessage('原请求状态已更新。此请求已使用，请勿再次发送。');
     if (message) setError(message);
     return result ? { ...result, ...(message ? { message } : {}) } : { message: message || '当前占位状态未确认；禁止重试。' };
   };
@@ -4716,7 +4716,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             restoreView={cardHistoryOrigin?.restoring && cardHistoryOrigin.cardId === selectedCard.id ? cardHistoryOrigin.view : undefined}
             onRestore={() => setCardHistoryOrigin(null)}
             onOpen={(handoff, trigger, cardHistoryView) => viewOverviewHandoff(handoff, { trigger, cardHistoryView, preserveSameCardDraft: activeTab === 'overview' })} />}
-          {selectedCard.description?.trim() && <details className="card-detail-fold card-description"><summary>资料说明 / 指标口径</summary><p className="detail-description">{selectedCard.description}</p></details>}
+          {displayCardDescription(selectedCard)?.trim() && <details className="card-detail-fold card-description"><summary>资料说明</summary><p className="detail-description">{displayCardDescription(selectedCard)}</p></details>}
           {canReadArchiveSources && <details className="card-detail-fold card-archive-sources" aria-label="档案来源">
             <summary>档案来源 <span className="muted">{archiveSourceStatus === 'unbound' ? '未绑定'
               : archiveSourceStatus === 'checking' ? '检查档案位置中' : archiveSourceStatus === 'loading' ? '读取中'
@@ -5165,7 +5165,7 @@ function TaskCardSnapshot({ snapshot, archived = false }) {
   return <details className="task-card-snapshot">
     <summary>{purpose === 'query' ? '提问时的卡片资料' : '交办时的卡片资料'}</summary>
     {!archived && <p><b>卡片：</b>{card.title} · {card.projectName || '未归属项目'}</p>}
-    {card.description && <p><b>资料说明：</b>{card.description}</p>}
+    {displayCardDescription(card) && <p><b>资料说明：</b>{displayCardDescription(card)}</p>}
     {metrics.length > 0 ? <>
       <p><b>冻结指标</b></p>
       {metrics.map((metric) => <p key={metric.id} className="snapshot-metric">{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未标统计期间'} · {metric.source === 'agent' ? 'Agent 回写' : '手动记录'} · {metric.sourceLabel || '来源未说明'}</p>)}

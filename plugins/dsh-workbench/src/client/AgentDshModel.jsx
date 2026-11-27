@@ -218,7 +218,7 @@ export function AgentDshModel({ adapter, agentId, agentName, busy, onDraftStatus
     {!catalog ? (readAction !== 'open' && <button type="button" className="button" aria-disabled={readBlocked}
       onClick={(event) => runRead('retry', event)}>重试读取模型设置</button>) : <>
       <p>DSH 默认：<span title={catalog?.default ? `${catalog.default.provider}/${catalog.default.model}` : undefined}>{catalog.available ? defaultLabel : catalog.retained ? `${defaultLabel}（上次读取）` : '暂不可核对'}</span></p>
-      {!readIssue && !readAction && <p className="agent-model-connection-status">已保存模型选择：<span title={savedSelection ? `${savedSelection.provider}/${savedSelection.model}` : undefined}>{savedModelLabel}</span>。连接验证：本工作台未记录。</p>}
+      {!readIssue && !readAction && <p className="agent-model-connection-status">此 Agent 已选择：<span title={savedSelection ? `${savedSelection.provider}/${savedSelection.model}` : undefined}>{savedModelLabel}</span>。工作台暂无连接检查记录。</p>}
       {!catalog.available && <p role="alert">{catalog.error || 'DSH 模型目录暂不可用。'}{catalog.retained && ' 上次读取的列表仍可查看，刷新成功后才能保存指定模型。'}</p>}
       {catalog?.available && models.length === 0 && <p>DSH 当前没有可选模型。</p>}
       {catalog.available && !draftKey && !catalog.default && <p role="status">DSH 默认模型尚未设置。{models.length > 0

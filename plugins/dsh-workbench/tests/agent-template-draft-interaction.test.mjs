@@ -70,10 +70,10 @@ describe('Agent template preview to editable draft', () => {
     const json = (name) => JSON.stringify({ schemaVersion: 1, type: 'agent-preset', profile: { ...profile, name } });
     await choose({ name: 'broken.json', size: 1, text: async () => '{' });
     expect(text(preview(render(props)))).toContain(profile.name);
-    expect(text(preview(render(props)))).toContain('模板字段：名称、职责、交付要求、指令和技能名称');
+    expect(text(preview(render(props)))).toContain('模板会带入名称、职责、交付要求、指令和技能名称');
     expect(text(preview(render(props)))).toContain('留在本机');
-    expect(text(preview(render(props)))).toContain('连接验证需另行确认');
-    expect(text(preview(render(props)))).toContain('未匹配技能不会安装或绑定');
+    expect(text(preview(render(props)))).toContain('模型是否可连接需单独确认');
+    expect(text(preview(render(props)))).toContain('模板中的技能只有在本机找到后才可选择');
     const importDisclosure = nodes(render(props)).find(node => node.type === 'details' && text(node.props.children[0]) === '导入已有配置');
     expect(text(nodes(importDisclosure).find(node => node.props?.role === 'alert'))).toContain('上一次预览仍可使用');
 

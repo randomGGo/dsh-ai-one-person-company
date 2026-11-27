@@ -2,20 +2,20 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArchiveRoutinePolicyPanel, shouldShowArchiveMaintenancePanel } from './ArchiveRoutinePolicyPanel.jsx';
 
 const proposalStatuses = {
-  proposed: '待审核或写回', writing: '正在写回', written: '已记录写回', write_uncertain: '写回结果待核对', stale: '已失效',
+  proposed: '待审核或保存', writing: '正在保存到档案', written: '已保存到档案', write_uncertain: '保存结果待确认', stale: '内容已变化',
 };
 const decisionLabels = { approved: '通过', rework: '要求返工', rejected: '拒绝' };
-const sourceLabels = { handoff: '已验收交办', goal_workflow: '已验收工作流', checkpoint: '治理检查点' };
+const sourceLabels = { handoff: '已验收交办', goal_workflow: '已验收工作流', checkpoint: '项目维护记录' };
 const writeLabels = {
   'baseline-conflict': '基线冲突，未执行写入',
-  'verified-write': '写入器回执已核验，写回后读回与提案一致',
-  'write-uncertain': '上次写回尚无完整证据',
-  'reconciled-written': '事后核对确认当前文件与提案一致',
-  'reconciled-baseline': '事后核对确认当前文件仍是基线版本',
-  'reconciled-conflict': '事后核对发现当前文件属于其他版本',
-  'baseline-restored': '恢复后读回与基线一致',
+  'verified-write': '档案已更新，内容与确认的建议一致',
+  'write-uncertain': '上次更新结果暂时无法确认',
+  'reconciled-written': '再次查看后确认档案内容与建议一致',
+  'reconciled-baseline': '再次查看后确认档案仍是原来的版本',
+  'reconciled-conflict': '当前档案内容与建议和原版本均不同',
+  'baseline-restored': '档案已恢复为原来的版本',
 };
-const writeFailureLabels = { 'readback-mismatch': '写回后读回不匹配', 'writer-receipt-invalid': '写入器回执校验失败' };
+const writeFailureLabels = { 'readback-mismatch': '保存后的档案内容与建议不一致', 'writer-receipt-invalid': '无法确认档案是否保存成功' };
 const archiveErrorLabels = {
   'archive-maintenance-source-not-currently-accepted': '已验收的来源版本或结果已变化，请回到源任务核对。',
   'archive-maintenance-source-changed': '提案基线已过期，请按当前原文重新提案。',
@@ -30,18 +30,18 @@ const sameProposal = (proposal, record) => proposal && record?.id === proposal.i
 export function ArchiveMaintenanceEvidence({ view, busy, onRefresh }) {
   const preview = view.changePreview;
   const written = view.writeEvidence;
-  const versionLabel = view.currentMatchesBaseline ? '当前原文与提案基线一致。'
-    : view.currentMatchesProposal ? '当前原文与提案一致，请结合写回回执判断。'
-      : '当前原文与基线及提案均不同。请按最新版本重新核对。';
+  const versionLabel = view.currentMatchesBaseline ? '当前档案内容与提交建议时一致。'
+    : view.currentMatchesProposal ? '当前档案内容与建议一致，请查看保存记录。'
+      : '档案内容自提交建议后已变化，请按当前版本重新确认。';
   return <section className="archive-maintenance-evidence" aria-label="版本对照及写回证据">
     <p role="status">{versionLabel}</p>
     {view.baselineReceiptId
-      ? <p>基线已绑定维护任务的读取回执 <code>{view.baselineReceiptId}</code></p>
-      : <p>基线来自提交提案时的原文核对。撰写前的读取回执未登记。</p>}
-    {onRefresh && <button className="button" type="button" disabled={busy} onClick={onRefresh}>重新核对原文</button>}
-    <details open><summary>提案与基线的变化范围</summary>
-      {!preview ? <p>此历史提案缺少变更快照，当前原文已无法还原基线对照。</p>
-        : preview.kind === 'unchanged' ? <p>提案正文与基线一致。</p>
+      ? <p>检查原档案时的记录 <code>{view.baselineReceiptId}</code></p>
+      : <p>已在提交建议时核对原档案，暂无更早的查阅记录。</p>}
+    {onRefresh && <button className="button" type="button" disabled={busy} onClick={onRefresh}>重新查看档案内容</button>}
+    <details open><summary>建议内容与原档案的差异</summary>
+      {!preview ? <p>未保存提交时的内容快照，无法与当前档案对照。</p>
+        : preview.kind === 'unchanged' ? <p>建议内容与原档案相同。</p>
           : preview.kind === 'line-endings' ? <p>换行格式或文末换行有变化。</p>
             : <div className="archive-maintenance-comparison">
               {[['基线范围', preview.before], ['提案范围', preview.after]].map(([label, part]) => <section key={label}>
@@ -54,7 +54,7 @@ export function ArchiveMaintenanceEvidence({ view, busy, onRefresh }) {
     {written ? <div>
       <p><b>写回记录</b>　{writeLabels[written.kind] ?? '结果待核对'}</p>
       {written.failure && writeFailureLabels[written.failure] && <p>{writeFailureLabels[written.failure]}</p>}
-      <p>核对时间 {written.checkedAt}{written.assurance === 'cooperative' ? ' · 合作式写入' : ''}</p>
+      <p>确认时间 {written.checkedAt}{written.assurance === 'cooperative' ? ' · 与工作台内其他写入任务协调' : ''}</p>
       {written.readbackDigest && <details><summary>核对时的文件指纹</summary><code>{written.readbackDigest}</code></details>}
     </div> : ['written', 'write_uncertain', 'stale'].includes(view.status) && <p>此记录暂无独立的写回核对详情，请结合状态和当前原文判断。</p>}
   </section>;
@@ -186,11 +186,11 @@ export function ArchiveMaintenancePanel({ adapter, sourceHandoff, handoffs, agen
         clearOwnerView();
         adoptProposalStatus(receipt);
       }
-      setNotice(detailsConfirmed ? '写回已记录。' : '写回已记录，暂时无法读取核验详情。可重新打开 Owner 核验视图。');
+      setNotice(detailsConfirmed ? '档案已保存。' : '档案已保存，暂时无法读取保存详情。可以重新打开负责人审核页面查看。');
     } else if (!current || ['writing', 'write_uncertain'].includes(current.status)) {
-      setNotice('写回结果待核对。请刷新状态或使用上次写回核对入口。');
+      setNotice('暂时无法确认档案是否已保存。请刷新状态或查看上次保存记录。');
     } else if (writeError) throw writeError;
-    else setNotice('当前提案未记录成功写回，请核对提案状态。');
+    else setNotice('这次没有确认档案已保存。请刷新状态并查看建议。');
   });
   const assignment = ownerView?.reviewAssignment;
   const reviewHandoff = assignment?.reviewHandoffId ? handoffs.find((item) => item.id === assignment.reviewHandoffId) : null;
@@ -230,10 +230,10 @@ export function ArchiveMaintenancePanel({ adapter, sourceHandoff, handoffs, agen
   if (!shouldShowArchiveMaintenancePanel(sourceAccepted, proposals) && !dispatchAvailable) return null;
 
   return <details className="team-workflow-details archive-maintenance-panel wb-ui-surface" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) setOpened(true); }}>
-    <summary>归档维护提案</summary>
-    <p>只显示当前来源关联的提案。提案由已授权的维护任务提交；Host仍会验证来源和读取授权，Owner核验、独立Agent审查和正式写入分别留有记录。</p>
+    <summary>查看档案修改建议</summary>
+    <p>这里显示与当前任务有关的档案修改建议。建议由已授权的维护任务提交。负责人确认、独立成员审核和写入过程都会保留记录。</p>
     {dispatchAvailable && <section>
-      <p>仅扫描当前来源所属项目的待治理队列，并为可派发来源创建待处理的档案维护任务；不会启动任务。</p>
+      <p>为当前项目符合条件的事项创建待处理档案任务。创建后任务不会自动开始。</p>
       <button className="button" type="button" disabled={busy} onClick={() => run(async () => {
         const result = await adapter.dispatchRequiredArchiveMaintenance({ projectName, limit: 100 });
         setDispatchResult(result);
@@ -251,27 +251,27 @@ export function ArchiveMaintenancePanel({ adapter, sourceHandoff, handoffs, agen
     {selectedProposal && <section>
       <div>
         <p>{proposalStatuses[selectedProposal.status] ?? selectedProposal.status} · {sourceLabels[selectedProposal.sourceKind] ?? '已登记来源'}
-          {selectedProposal.checkpointVersion != null && ` · 检查点第 ${selectedProposal.checkpointVersion} 版`}</p>
+          {selectedProposal.checkpointVersion != null && ` · 项目维护记录第 ${selectedProposal.checkpointVersion} 版`}</p>
         <div className="button-row">
           {sourceTask && <button className="text-link" type="button" disabled={busy} onClick={() => onViewHandoff?.(sourceTask)}>查看来源任务</button>}
           {maintenanceTask && <button className="text-link" type="button" disabled={busy} onClick={() => onViewHandoff?.(maintenanceTask)}>查看维护任务及读取记录</button>}
         </div>
-        <details><summary>来源和版本指纹</summary>
-          <p>来源结果 <code>{selectedProposal.sourceDigest}</code></p><p>提案基线 <code>{selectedProposal.baselineDigest}</code></p>
-          <p>拟写回内容 <code>{selectedProposal.proposalDigest}</code></p>
+        <details><summary>来源与版本信息</summary>
+          <p>来源内容 <code>{selectedProposal.sourceDigest}</code></p><p>提交建议时的档案版本 <code>{selectedProposal.baselineDigest}</code></p>
+          <p>建议保存的内容 <code>{selectedProposal.proposalDigest}</code></p>
         </details>
       </div>
-      {!ownerView && <button className="button" type="button" disabled={busy} onClick={() => run(() => readOwnerView(selectedProposal.id, clearOwnerView()))}>打开Owner核验视图</button>}
+      {!ownerView && <button className="button" type="button" disabled={busy} onClick={() => run(() => readOwnerView(selectedProposal.id, clearOwnerView()))}>查看并确认建议内容</button>}
       {ownerView && <div className="archive-maintenance-owner-view">
         <p><b>目标路径：</b><code>{ownerView.relativePath}</code></p>
         {cooperativeCanPrepare && selectedProposal.status === 'proposed' && !writeGrant && <>
-          <p>准备写入会在目标目录创建并清理无正文临时探针，验证原子不覆盖、元数据副本和清理能力；同时保留一个空的协议锁文件供合作写入者协调。cooperative只检测遵守应用协议的写入冲突；不防同UID恶意进程或不参与协议的手工编辑器并发改写。</p>
+          <p>开始保存前，工作台会确认目标目录可安全保存文件，并与其他工作台写入任务协调。此方式无法阻止同一账户下的其他程序同时修改档案。</p>
           <button className="button" type="button" disabled={busy || !ownerView.currentMatchesBaseline} onClick={() => run(async () => {
             await adapter.prepareArchiveMaintenanceWriteGrant({ id: selectedProposal.id, assurance: 'cooperative', confirmed: true });
             await load(selectedProposal.id);
-          })}>Owner确认并预检 cooperative 写入</button>
+          })}>负责人确认并检查写入条件</button>
         </>}
-        {writeGrant && <p>当前写入授权：cooperative v{writeGrant.scopeVersion}，已绑定目标和文件系统预检摘要。残余风险：不阻止同UID恶意进程或不遵守协议的程序同时改写。</p>}
+        {writeGrant && <p>当前已允许工作台协调写入。其他程序仍可能同时修改同一份档案。</p>}
         <ArchiveMaintenanceEvidence view={ownerView} busy={busy} onRefresh={refreshEvidence} />
         <details><summary>当前内容指纹</summary><code>{ownerView.currentDigest}</code></details>
         {ownerView.baselineText !== null && <details><summary>查看基线原文</summary><pre>{ownerView.baselineText}</pre></details>}
@@ -285,9 +285,9 @@ export function ArchiveMaintenancePanel({ adapter, sourceHandoff, handoffs, agen
               ...(requestedAssurance === 'cooperative' && writeGrant ? { scopeVersion: writeGrant.scopeVersion, scopeDigest: writeGrant.scopeDigest } : {}) });
             await load(selectedProposal.id);
           })}>{decision === 'approved' ? 'Owner批准' : decision === 'rework' ? '要求返工' : '拒绝提案'}</button>)}</div>
-          <p>独立审查任务必须在自己的受管Session内调用档案治理工具读取本提案包；纯文本答复和Owner核验不能替代这项证据。</p>
+          <p>独立审核成员需要打开这份建议并阅读档案内容。只填写文字答复或由负责人查看，不能代替这一步。</p>
           {reviewCanReassign && <>
-            <label>独立审查员工<select value={reviewerAgentId} onChange={(event) => setReviewerAgentId(event.target.value)} disabled={busy}>
+            <label>独立审核成员<select value={reviewerAgentId} onChange={(event) => setReviewerAgentId(event.target.value)} disabled={busy}>
               <option value="">选择同项目员工</option>{reviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
             </select></label>
             <button className="button" type="button" disabled={busy || !reviewerAgentId} onClick={createIndependentReview}>{assignment ? '重新创建独立审查任务' : '创建独立审查任务'}</button>
@@ -317,7 +317,7 @@ export function ArchiveMaintenancePanel({ adapter, sourceHandoff, handoffs, agen
             {!reviewsReady && <p>Owner 核验与独立审查均通过后可应用。</p>}
             <label><input type="checkbox" checked={applyConfirmed} disabled={busy || !reviewsReady || !ownerView.currentMatchesBaseline} onChange={(event) => setApplyConfirmed(event.target.checked)} />我已核对路径、当前文件与提案，确认应用此提案。</label>
             <button className="button button-primary" type="button" disabled={busy || !applyConfirmed || !ownerView.currentMatchesBaseline || !reviewsReady} onClick={apply}>确认应用此提案</button>
-          </> : <p>当前平台没有已核验的归档写入器；提案保持未写入。</p>}
+          </> : <p>此平台暂不支持写入档案，建议会继续保留为未写入状态。</p>}
         </>}
       </div>}
       {selectedProposal.status === 'write_uncertain' && <div>
@@ -326,7 +326,7 @@ export function ArchiveMaintenancePanel({ adapter, sourceHandoff, handoffs, agen
           clearOwnerView();
           await adapter.reconcileArchiveMaintenanceProposal(selectedProposal.id);
           await load(selectedProposal.id);
-        })}>核对上次写回状态</button>}
+        })}>查看上次保存结果</button>}
         {writerAvailable ? <>
           <label><input type="checkbox" checked={recoverConfirmed} disabled={busy} onChange={(event) => setRecoverConfirmed(event.target.checked)} />我已核对保存的路径和摘要，并明确确认尝试恢复至基线。</label>
           <button className="button" type="button" disabled={busy || !recoverConfirmed} onClick={() => run(async () => {

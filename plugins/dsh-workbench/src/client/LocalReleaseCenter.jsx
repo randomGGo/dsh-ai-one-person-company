@@ -18,14 +18,14 @@ const WORKING_UPDATE_STATUSES = new Set(['checking', 'importing', 'changing-chan
 const BLOCKING_UPDATE_STATUSES = new Set([...WORKING_UPDATE_STATUSES, 'closing', 'closed']);
 const UPDATE_OPERATION_MESSAGES = {
   idle: '更新器空闲。',
-  checking: '后台更新检查进行中。',
-  'preparing-download': '正在核对发行信息，准备更新包。',
-  downloading: '正在下载更新包。',
-  verifying: '正在校验更新包。',
+  checking: '正在检查更新…',
+  'preparing-download': '正在准备下载…',
+  downloading: '正在下载更新…',
+  verifying: '正在检查下载的文件…',
   importing: '正在导入并校验离线更新包。',
   'changing-channel': '正在切换更新渠道。',
-  closing: '更新器正在停止；更新操作已禁用。',
-  closed: '更新器已关闭；更新操作不可用。',
+  closing: '更新服务正在关闭。请重新打开工作台后再试。',
+  closed: '更新服务已关闭。请重新打开工作台后再试。',
 };
 
 function savedReadRelease() {
@@ -39,8 +39,7 @@ function confirmedRelease(state) {
 }
 
 const readUpdateState = (adapter, controller) => readWithDeadline(() => adapter.getUpdateState(), controller);
-const updateStateReadError = (error) => error?.name === 'TimeoutError' ? '本机更新状态读取超时。'
-  : error?.message ?? '无法读取更新状态。';
+const updateStateReadError = (error) => error?.name === 'TimeoutError' ? '获取更新状态超时。' : '暂时无法获取更新状态。';
 
 export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState, metadataRequest = 0 }) {
   const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
@@ -100,6 +99,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       ? visibleUpdateState.operationPhase : updateBusy && pendingUpdateOperation ? pendingUpdateOperation : observedOperation;
   const showDownload = preparingDownload
     || (!metadataUnconfirmed && visibleUpdateState?.updateAvailable === true && checkedRelease?.status === 'available');
+  const redownload = Boolean(liveCandidate && checkedRelease?.version === liveCandidate.version);
   const updateOperationBlocksActions = BLOCKING_UPDATE_STATUSES.has(observedOperation)
     || updateStateLoading || updateStateAdapter !== adapter;
   const updateControlsDisabled = updateBusy || updateOperationBlocksActions;
@@ -107,11 +107,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const checkStartBasis = visibleUpdateState?.lastCheckAtBasis;
   const parsedCheckStart = typeof checkStart === 'string' ? Date.parse(checkStart) : NaN;
   const checkStartLabel = Number.isFinite(parsedCheckStart) && checkStartBasis === 'attempt-start'
-    ? `${observedOperation === 'checking' ? '本次' : '最近一次'}检查尝试开始于 ${new Date(parsedCheckStart).toLocaleString()}。`
+    ? `${observedOperation === 'checking' ? '本次检查开始于' : '上次开始检查'} ${new Date(parsedCheckStart).toLocaleString()}`
     : Number.isFinite(parsedCheckStart)
-      ? `最近记录的检查时间：${new Date(parsedCheckStart).toLocaleString()}（起点口径未提供）。`
-    : observedOperation === 'checking' ? '检查进行中；未提供尝试开始时点。'
-      : '尚未提供检查尝试开始时点。';
+      ? `最近检查记录 ${new Date(parsedCheckStart).toLocaleString()}`
+      : '暂无检查时间记录';
   const isRead = readReleaseId === releaseId;
   const diagnostic = {
     ...diagnosticEnvironment(adapter, preview, visibleUpdateState),
@@ -172,7 +171,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       setUpdateStateLoading(false);
       setUpdateBusy(false);
       setPendingUpdateOperation(null);
-      setUpdateReadMessage(`${updateStateReadError(error)} 可以刷新本机状态后重试。`);
+      setUpdateReadMessage(`${updateStateReadError(error)} 请刷新本机状态。`);
     });
     return cancelRead;
   }, [adapter, active, updateAvailable]);
@@ -201,12 +200,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         if (stillWorking && refreshCount < pollLimit) {
           timer = window.setTimeout(refresh, pollInterval);
         } else if (stillWorking) {
-          setUpdateReadMessage('自动状态刷新已暂停；保留了最后读取状态。可手动刷新状态。');
+          setUpdateReadMessage('页面已暂停自动刷新。可手动查看最新状态。');
         }
       } catch (error) {
         if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
         setUpdateStateLoading(false);
-        setUpdateReadMessage(`${updateStateReadError(error)} 已保留上次读取状态；可手动刷新状态。`);
+        setUpdateReadMessage(`${updateStateReadError(error)} 页面仍显示上次状态。请手动刷新。`);
       }
     };
     timer = window.setTimeout(refresh, pollInterval);
@@ -226,7 +225,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     const requestToken = new AbortController();
     updateStateRefreshRef.current = requestToken;
     setUpdateStateRefreshing(true);
-    setUpdateReadMessage('正在只读刷新更新状态…');
+    setUpdateReadMessage('正在刷新更新状态…');
     try {
       const current = await readUpdateState(requestAdapter, requestToken);
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
@@ -240,7 +239,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     } catch (error) {
       if (!isCurrent() || requestSequence !== updateReadSequence.current) return;
       setUpdateStateLoading(false);
-      setUpdateReadMessage(`${updateStateReadError(error)}${visibleUpdateState ? ' 已保留上次读取状态；可稍后重试。' : ' 可稍后重试。'}`);
+      setUpdateReadMessage(`${updateStateReadError(error)}${visibleUpdateState ? ' 页面仍显示上次状态。' : ''} 请稍后再试。`);
       if (WORKING_UPDATE_STATUSES.has(visibleUpdateState?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } finally {
       if (updateStateRefreshRef.current === requestToken) {
@@ -267,7 +266,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     setPendingUpdateOperation(operationStatus);
     setUpdateMessage('');
     setPackageFeedback(null);
-    setMetadataNotice(metadataOnly ? '正在检查版本信息，不下载更新包…' : '');
+    setMetadataNotice(metadataOnly ? UPDATE_OPERATION_MESSAGES.checking : '');
     try {
       const value = await (metadataOnly ? readWithDeadline(action) : action());
       if (!isCurrent()) return;
@@ -278,10 +277,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         const latest = confirmedRelease(value);
         setMetadataUnconfirmed(!latest);
         setMetadataNotice(latest?.status === 'available' && value.updateAvailable === true
-          ? `发现新版本 ${latest.version}。尚未下载。`
-          : latest?.status === 'up-to-date' ? '当前已是此渠道的最新版本。'
-            : latest?.status === 'downloaded-and-verified' ? '已确认发行版本 ' + latest.version + '。可查看本机暂存记录。'
-              : updateErrorText(value?.message) || '此次检查未确认可用的新版本。未下载更新包。');
+          ? ''
+          : latest?.status === 'up-to-date' ? '已是最新版本。'
+            : latest?.status === 'downloaded-and-verified' ? ''
+              : updateErrorText(value?.message) || '暂时无法确认是否有更新。请稍后再试。');
       } else {
         if (operationStatus === 'changing-channel') setMetadataUnconfirmed(false);
         showResult(value?.message ?? '更新状态已刷新。');
@@ -291,9 +290,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       if (!isCurrent()) return;
       if (metadataOnly) {
         setMetadataUnconfirmed(true);
-        const detail = error?.name === 'TimeoutError' ? '检查发行版本超时。'
-          : error?.message?.startsWith('update-') ? updateErrorText(error.message) : '无法检查版本。';
-        setMetadataNotice(`${detail} 可重试或导入离线 ZIP。此次未下载更新包。`);
+        const detail = error?.name === 'TimeoutError' ? '检查更新超时。请重试。'
+          : error?.message?.startsWith('update-') ? updateErrorText(error.message) : '无法检查更新。请稍后再试。';
+        setMetadataNotice(detail);
       } else showResult(error?.message ?? '更新操作失败。');
       if (!(metadataOnly && error?.name === 'TimeoutError') && typeof requestAdapter?.getUpdateState === 'function') {
         try {
@@ -316,12 +315,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const checkVersion = () => {
     if (metadataInFlight.current?.adapter === adapter && metadataInFlight.current.generation === updateGeneration.current) return;
     if (!canCheckVersion) {
-      setMetadataNotice(preview ? '合成预览不连接发行源，无法确认是否有新版本。' : '当前运行版本不支持此处检查版本。');
+      setMetadataNotice(preview ? '请在 DSH 插件里检查更新。' : '当前版本不支持单独检查。可使用「检查并下载更新」。');
       return;
     }
     if (updateBusy || observedOperation === 'importing' || observedOperation === 'changing-channel'
       || observedOperation === 'closing' || observedOperation === 'closed') {
-      setMetadataNotice('更新器当前不可接受新检查。请待当前操作结束后重试。');
+      setMetadataNotice('请等当前更新操作结束后再试。');
       return;
     }
     const request = { adapter, generation: updateGeneration.current };
@@ -386,11 +385,20 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   };
 
   const updateErrorText = (message) => ({
-    'update-no-public-release': '无法确认该 GitHub 发行源的版本。可重新检查。',
-    'update-release-source-unavailable': '无法访问发行源，未能确认最新版本。仓库可能暂不可公开访问。',
-    'update-no-stable-release': '可以读取发行源，但 GitHub 未返回最新稳定版。',
-    'update-no-test-release': '可以读取发行源，最近的发行记录中没有测试版。',
-    'update-no-compatible-release-asset': '该渠道没有符合要求的更新包。',
+    '正在检查所选渠道的更新。': '',
+    '当前已是该渠道最新版本。': '已是最新版本。',
+    '发现新版本。可在「版本与更新」中手动下载。': '',
+    '已重新核对暂存更新包的 Release 来源、包内完整性和兼容性。': '',
+    '暂存包不可用，已用通过 Release 校验的归档恢复。': '',
+    '更新包已暂存，通过 Release 来源、包内完整性和兼容性检查。': '',
+    '离线包摘要与本地缓存的 Release 摘要匹配，包内完整性和兼容性检查通过；缓存记录未重新认证，来源仍未经认证，禁止自动安装。': '已导入离线包。来源仍待确认，暂不可安装。',
+    '离线包完整性和兼容性检查通过；包未签名，来源声明未经认证，禁止自动安装。': '已导入离线包。来源仍待确认，暂不可安装。',
+    '导入文件与已核对发行来源的暂存包一致。已保留该包；应用时仍会重新核对发行来源。': '这份更新包已在本机，已保留原文件。',
+    'update-no-public-release': '暂时查不到发布版本。请稍后再试。',
+    'update-release-source-unavailable': '暂时无法连接更新服务。请稍后再试。',
+    'update-no-stable-release': '暂时没有可用的稳定版。',
+    'update-no-test-release': '暂时没有可用的测试版。',
+    'update-no-compatible-release-asset': '当前渠道没有适用的更新包。请稍后再试。',
     'update-release-digest-missing': 'Release 未提供 SHA-256 文件摘要，已拒绝下载。',
     'update-release-digest-mismatch': '下载包与 GitHub Release 的 SHA-256 不一致；原暂存包未更改。',
     'update-release-origin-mismatch': 'GitHub Release 来源或标签与固定发行仓库不匹配。',
@@ -404,9 +412,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     'update-manifest-invalid': '更新包版本清单无效或 DSH 兼容版本不匹配。',
     'update-not-newer': '更新包版本不高于当前版本，未暂存。',
     'update-zip-invalid': 'ZIP 包结构损坏或无效，原暂存包未更改。',
-    'update-zip-file-not-allowed': 'ZIP 包包含不在白名单中的文件路径。',
-    'update-zip-special-file': 'ZIP 包包含符号链接、特殊文件或加密内容。',
-    'update-zip-crc-mismatch': 'ZIP 文件 CRC 校验失败，原暂存包未更改。',
+    'update-zip-file-not-allowed': '更新包包含不受支持的文件，请重新下载。',
+    'update-zip-special-file': '更新包包含不受支持的文件格式，请重新下载。',
+    'update-zip-crc-mismatch': '更新文件校验失败。请重新下载。',
     'update-zip-entry-too-large': 'ZIP 中有文件超过大小上限。',
     'update-zip-total-too-large': 'ZIP 解压后的总大小超过上限。',
     'update-package-files-incomplete': '更新包文件清单不完整或含有额外文件。',
@@ -423,25 +431,26 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     'update-network-unavailable': '无法连接 GitHub 或下载中断。请检查网络后重试。',
     'update-operation-failed': '更新检查或暂存未完成。请重新检查，若重复失败可查看本机诊断。',
     'update-operation-cancelled': '本次更新操作已取消；未进入安装。',
-    'update-zip-reader-unavailable': '当前 Host 缺少 ZIP 读取能力，无法导入。',
+    'update-zip-reader-unavailable': '当前环境无法打开离线更新包。',
     'update-offline-file-invalid': '所选离线文件格式无效。',
     'update-operation-in-progress': '已有更新校验正在进行。',
-    'update-updater-closed': '更新器已关闭，本次无法检查或导入。',
+    'update-updater-closed': UPDATE_OPERATION_MESSAGES.closed,
   })[message] ?? (message?.startsWith('update-http-') ? `GitHub 请求失败（${message.slice('update-http-'.length)}）。` : message);
   const rawUpdateMessage = packageFeedback?.message ?? (updateMessage || visibleUpdateState?.message || '');
   const rejection = rawUpdateMessage === 'update-manifest-invalid' ? visibleUpdateState?.lastRejection : null;
-  let shownUpdateMessage = rawUpdateMessage === '正在检查所选渠道的更新。' ? '' : rawUpdateMessage.startsWith('update-asset-integrity-failed:')
-    ? '包内文件的大小或指纹与清单不符，原暂存包未更改。' : updateErrorText(rawUpdateMessage);
+  let shownUpdateMessage = rawUpdateMessage.startsWith('update-asset-integrity-failed:')
+    ? '更新文件校验失败。请重新下载。' : updateErrorText(rawUpdateMessage);
   if (rejection?.reason === 'dsh-compatibility-mismatch') {
-    shownUpdateMessage = `候选包 ${rejection.packageVersion} 要求 DSH ${rejection.packageDshCompatibility}，当前更新器校验 DSH ${visibleUpdateState.dshCompatibility}。请选择兼容包，原暂存记录仍可查看。`;
+    shownUpdateMessage = `版本 ${rejection.packageVersion} 需要 DSH ${rejection.packageDshCompatibility}，此工作台适用 DSH ${visibleUpdateState.dshCompatibility}。请选择兼容的更新包。`;
   } else if (rejection?.reason === 'channel-mismatch') {
-    shownUpdateMessage = `候选包属于${channelLabel(rejection.packageChannel)}，当前选择${channelLabel(visibleUpdateState.channel)}。可切换渠道后再导入。`;
+    shownUpdateMessage = `这个更新包属于${channelLabel(rejection.packageChannel)}，当前选择${channelLabel(visibleUpdateState.channel)}。可切换渠道后再导入。`;
   }
   const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation]
-    : packageFeedback?.source === 'online' ? shownUpdateMessage : metadataNotice;
+    : packageFeedback?.source === 'online' ? shownUpdateMessage
+      : metadataNotice || (showDownload && !redownload ? `有新版本 ${checkedRelease.version} 可下载。` : '');
   const importNotice = importingPackage ? UPDATE_OPERATION_MESSAGES[updateOperation]
     : packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
-  const previousUpdateNotice = !updateMessage && !packageFeedback && !metadataNotice && !updateBusy
+  const previousUpdateNotice = !updateMessage && !packageFeedback && !primaryUpdateNotice && !updateBusy
     && !WORKING_UPDATE_STATUSES.has(observedOperation) ? shownUpdateMessage : '';
   const installAction = Boolean(liveCandidate && adapter.liveUpdate);
   const openRecoveryGuide = () => {
@@ -459,19 +468,19 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     <header className="release-center-heading">
       <div><h2 id="workbench-release-heading" tabIndex={-1}>版本与更新</h2></div>
       <div className="release-version-actions">
-        <div className="release-version" aria-label="当前客户端版本"><b>已安装客户端 {pluginPackage.version}</b></div>
+        <div className="release-version" aria-label="当前版本"><b>当前版本 {pluginPackage.version}</b></div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
             <button ref={checkButton} className={showDownload || installAction ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) checkVersion();
-            }}>检查版本</button>
-            {showDownload && <button ref={attachDownloadButton} className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            }}>检查更新</button>
+            {showDownload && <button ref={attachDownloadButton} className={redownload ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
-            }}>检查并下载更新包</button>}
+            }}>{redownload ? '重新下载' : '下载更新'}</button>}
           </> : <>
             <button className={installAction ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
-            }}>立即检查并下载</button>
+            }}>检查并下载更新</button>
           </>}
         </div>}
       </div>
@@ -480,16 +489,15 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
 
     <section className="release-update" aria-label="插件更新">
       {updateAvailable ? <>
-        {hostBuildMismatch && <p role="alert">客户端与 Host 的构建时间不同。更新应用完成后，可刷新页面再核对版本。</p>}
+        {hostBuildMismatch && <p role="alert">页面和插件版本不同。更新结束后请刷新页面。</p>}
         {previousUpdateNotice && <p className="release-previous-result"><b>上次更新记录</b> · {previousUpdateNotice}</p>}
         <p className="release-update-status release-live-message" role="status">{updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
-        {checkedRelease && (checkedRelease.version !== staged?.version || metadataUnconfirmed) && <p>{metadataUnconfirmed ? '上次确认的发行版本' : '最近确认的发行版本'} {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）
-          {metadataUnconfirmed && ' · 本次检查尚未确认。请重新检查。'}</p>}
+        {checkedRelease && metadataUnconfirmed && <p>上次查到的版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
         {updateOperation !== 'idle' && !importingPackage && !preparingDownload && !metadataNotice && <p className="release-update-status release-live-message" role="status">
-          {UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在读取更新状态。' : visibleUpdateState ? '更新器未提供操作状态。' : '更新状态尚未确认。')}
+          {UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在获取更新状态…' : '暂时无法确认更新状态。')}
         </p>}
         {staged && <div className="release-update-stage-summary" role="status">
-          <b>{retainedStage ? '本机保留的暂存记录' : liveCandidate ? '本机待安装包' : '本机暂存包'} {staged.version}（{channelLabel(staged.channel)}）</b>
+          <b>{retainedStage ? '本机保留的更新包' : liveCandidate ? '已下载' : '本机更新包'} {staged.version}（{channelLabel(staged.channel)}）</b>
           {incompatibleDsh && <span>需要 DSH {stagedDsh}，当前更新器要求 DSH {visibleUpdateState.dshCompatibility}。</span>}
           {!liveCandidate && !incompatibleDsh && <span>{stagedUsage(staged, visibleUpdateState)}</span>}
         </div>}
@@ -502,7 +510,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
               <label className="release-channel-select">更新渠道
                 <select aria-label="更新渠道" value={visibleUpdateState?.channel ?? 'stable'} disabled={updateControlsDisabled}
                   onChange={(event) => runUpdateAction(() => adapter.setUpdateChannel({ channel: event.target.value }), 'changing-channel')}>
-                  <option value="stable">稳定版（默认）</option><option value="test">测试版（主动选择）</option>
+                  <option value="stable">稳定版（默认）</option><option value="test">测试版</option>
                 </select>
               </label>
               <div className="release-update-download-actions">
@@ -513,15 +521,15 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
                 <p className="release-update-status release-action-feedback release-live-message" role="status">{importNotice}</p>
               </div>
             </div>
-            <p>运行中的宿主组件 {visibleUpdateState?.currentVersion ?? '待核对'} · 客户端要求 DSH {releaseNotes.dshCompatibility}</p>
-            <details><summary>更新来源</summary><p>通过 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases 查询版本。自动检查只读取发行信息。</p></details>
+            <p>运行中的插件 {visibleUpdateState?.currentVersion ?? '暂未获取'} · 适用 DSH {releaseNotes.dshCompatibility}</p>
+            <details><summary>更新来源</summary><p>更新发布在 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases。</p></details>
             {(builtAt || visibleUpdateState?.runningBuildTime) && <details className="release-build-details">
               <summary>构建时间与兼容性</summary>
               <p>客户端：{builtAt || '未知'} · 宿主：{visibleUpdateState?.runningBuildTime || '未知'}</p>
               <p>宿主更新包要求 DSH {visibleUpdateState?.dshCompatibility ?? '未记录'}</p>
             </details>}
             <div className="release-update-readback">
-              {updateOperation === 'idle' && <p className="release-update-status">更新器空闲。</p>}
+              {updateOperation === 'idle' && <p className="release-update-status">没有正在进行的更新。</p>}
               <small>{checkStartLabel}</small>
               <button className="button" type="button" aria-disabled={updateStateRefreshing} onClick={refreshUpdateState}>刷新本机状态</button>
               <p className="release-update-status release-action-feedback release-live-message" role="status">{updateReadMessage}</p>
@@ -541,16 +549,16 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
             </details></div>
             <section className="release-diagnostic" aria-label="本机诊断信息">
               <SupportDiagnostic payload={diagnostic} label="反馈与本机诊断" filename="ai-workbench-diagnostic.json"
-                description="先核对预览，再复制或下载。诊断包括版本、客户端平台及已有更新检查记录，保存在本机。反馈时可另附复现步骤、预期和实际结果。" />
+                description="诊断信息保存在本机。反馈时可附上诊断文件和遇到问题前的操作。" />
             </section>
           </div>
         </details>
-      </> : <p>当前运行模式没有更新 Host 接口，无法进行检查或导入。</p>}
+      </> : <p>请在桌面 DSH 的工作台中检查或导入更新。</p>}
     </section>
 
     {!updateAvailable && <section className="release-diagnostic" aria-label="本机诊断信息">
       <SupportDiagnostic payload={diagnostic} label="反馈与本机诊断" filename="ai-workbench-diagnostic.json"
-        description="先核对预览，再复制或下载。诊断保存在本机。反馈时可另附复现步骤、预期和实际结果。" />
+        description="诊断信息保存在本机。反馈时可附上诊断文件和遇到问题前的操作。" />
     </section>}
 
     <section className="release-notice" aria-label="当前更新说明">
@@ -558,7 +566,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         <button className="button" type="button" aria-expanded={noticeOpen} aria-controls="release-notice-body" onClick={noticeOpen ? markRead : () => setNoticeOpen(true)}>{noticeOpen ? '标记已读并收起' : '查看完整更新说明'}</button>
       </div>
       <div id="release-notice-body" className="release-notice-body" hidden={!noticeOpen}>
-        <p className="release-internal-note">此为随包提供的版本说明。版本取自实际插件包，构建时间取自本次客户端构建；更新检查仅连接固定 GitHub Releases 仓库，并且不会自动替换运行中的插件。</p>
         <h4>{releaseNotes.title}</h4>
         <h4>本次变更</h4><ul>{releaseNotes.changes.map((item) => <li key={item}>{item}</li>)}</ul>
         <h4>已知限制</h4><ul>{releaseNotes.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
@@ -574,16 +581,16 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
 
 function stagedUsage(staged, state) {
   if (state.stagedVersionRelation === 'same' || staged.version === state.currentVersion) {
-    return '运行版本号与此暂存记录相同。可核对两者的构建清单。';
+    return '与当前版本相同，无需安装。';
   }
-  if (state.stagedVersionRelation === 'older') return '暂存包低于当前运行版本，仅保留供核对。';
-  if (staged.channel !== state.channel) return '暂存包所属渠道与当前选择不同。';
-  if (staged.sourceVerification !== 'github-release-metadata-and-asset-digest') return '当前仅保留离线暂存。';
+  if (state.stagedVersionRelation === 'older') return '这是旧版更新包，已留在本机。';
+  if (staged.channel !== state.channel) return '这个更新包来自其他渠道。切换渠道后可再检查。';
+  if (staged.sourceVerification !== 'github-release-metadata-and-asset-digest') return '离线包的来源仍待确认，暂不可安装。';
   if (state.stagedVersionRelation !== 'newer' || !staged.receipt?.dshCompatibility || !state.dshCompatibility) {
-    return '暂存包的当前安装条件待核对。';
+    return '暂时无法确认能否安装。请重新检查更新。';
   }
-  if (staged.receipt.dshCompatibility !== state.dshCompatibility) return '暂存记录仍可用于核对来源和文件指纹。';
-  return staged.receipt.reviewedRecovery ? '可在安全启动时重新检查安装条件。' : '缺少与当前安装匹配的回退演练条件，需维护者核对。';
+  if (staged.receipt.dshCompatibility !== state.dshCompatibility) return '这个更新包适用于其他 DSH 版本。';
+  return staged.receipt.reviewedRecovery ? '可通过安全启动检查能否安装。' : '暂时无法确认能否恢复到旧版。请联系维护者。';
 }
 
 function channelLabel(channel) {

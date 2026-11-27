@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
-  "description": "AI一人公司首版（M0/M1 只读档案浏览 + 公司总览；M2-A 本机模拟任务持久化）",
+  "description": "AI一人公司工作台原型，支持查看项目档案、记录任务和管理 Agent 配置。任务运行状态为模拟记录。",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

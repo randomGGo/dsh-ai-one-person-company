@@ -69,8 +69,8 @@ describe('local task status snapshot UI', () => {
     expect(markup).toContain('任务快照');
     expect(markup).toContain('任务调度');
     expect(markup).toContain('版本与更新');
-    expect(markup).toContain('当前 Host 未提供本机预览能力');
-    expect(markup).toContain('其他设置仍可使用');
+    expect(markup).toContain('当前无法查看任务快照');
+    expect(markup).toContain('任务调度');
   });
 
 });

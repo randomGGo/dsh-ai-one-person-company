@@ -360,13 +360,13 @@ export function AgentsPage({ overview, onToast }: AgentsPageProps) {
         <div>
           <h1 className="page-title">Agent 组织</h1>
           <p className="page-subtitle">
-            M2-B1：Agent、岗位、技能与组织关系的<strong>配置记录</strong>。
+            管理 Agent、岗位、技能与组织关系配置。
             {snapshot && ` ${snapshot.status.detail}`}
           </p>
         </div>
         <div className="page-intro-meta">
-          <Chip tone="amber">仅配置记录</Chip>
-          <Chip tone="muted">未接入执行/权限</Chip>
+          <Chip tone="amber">配置管理</Chip>
+          <Chip tone="muted">不授予执行权限</Chip>
         </div>
       </div>
 
@@ -397,7 +397,7 @@ export function AgentsPage({ overview, onToast }: AgentsPageProps) {
 
       {tab === 'agents' && (
         <div className="task-layout">
-          <SectionCard title={`Agent 列表（${snapshot?.agents.length ?? 0}）`} subtitle="配置记录，未在执行">
+        <SectionCard title={`Agent 列表（${snapshot?.agents.length ?? 0}）`} subtitle="管理成员和岗位配置">
             {(snapshot?.agents.length ?? 0) === 0 ? (
               <EmptyState title="暂无 Agent 配置" detail="在右侧创建第一条 Agent 配置。" />
             ) : (

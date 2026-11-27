@@ -292,8 +292,8 @@ it('saves an incomplete role profile, returns to the same list member, and resum
     await reopened.getByRole('button', { name: '转到模型设置', exact: true }).press('Enter');
     await expect.poll(() => reopened.locator('.agent-model-connection-status').count()).toBe(1);
     const modelStatus = await reopened.locator('.agent-model-connection-status').innerText();
-    expect(modelStatus).toContain('模型选择：跟随 DSH 默认');
-    expect(modelStatus).toContain('连接验证：本工作台未记录');
+    expect(modelStatus).toContain('此 Agent 已选择：跟随 DSH 默认');
+    expect(modelStatus).toContain('工作台暂无连接检查记录');
     expect(await page.evaluate(() => window.editWrites)).toEqual(['fixture-agent-2']);
     expect(await page.evaluate(() => window.modelWrites ?? [])).toEqual([]);
   }), 20_000);

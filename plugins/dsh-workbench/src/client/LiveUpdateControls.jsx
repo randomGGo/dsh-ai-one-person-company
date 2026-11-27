@@ -4,32 +4,32 @@ const POLL_DELAY = 1000;
 const POLL_LIMIT = 45;
 const CONSECUTIVE_READ_FAILURE_LIMIT = 3;
 const STATUS_TEXT = {
-  running: '正在应用更新。工作台操作可能短暂停止。',
-  accepted: '更新已应用。可刷新 DSH 页面，载入新的工作台。',
-  restored: '已恢复旧版插件资产。工作库保留最新记录。',
-  cancelled: '已停止本次更新。请核对任务状态后再试。',
-  'candidate-digest-mismatch': '候选包已变化。请刷新更新状态并核对版本。',
-  'candidate-previously-restored': '此候选包已回退。请等待修正后的版本。',
-  'candidate-review-required': '新版缺少与当前插件和工作库匹配的升级验证。请联系发布者核对适用版本。',
-  'initial-host-unavailable': '暂时无法核对当前工作台版本，无法应用更新。',
+  running: '正在升级，工作台将短暂不可用。',
+  accepted: '更新已应用。请刷新 DSH 页面以使用新版。',
+  restored: '已恢复到上一个版本，工作记录已保留。',
+  cancelled: '本次升级已停止。请确认没有未完成的任务，再试一次。',
+  'candidate-digest-mismatch': '更新包有变化。请刷新升级状态并确认版本。',
+  'candidate-previously-restored': '此版本升级失败，已恢复旧版。请等待下一次更新。',
+  'candidate-review-required': '此更新包暂不适用于当前安装。请查看发行说明或联系发布者。',
+  'initial-host-unavailable': '暂时无法确认当前版本。请刷新工作台后再试。',
   'launcher-already-running': '另一个更新或恢复操作正在运行。',
-  'live-update-recovery-blocked': '升级未能完成。请核对状态和回退指引。',
+  'live-update-recovery-blocked': '升级未完成。请查看恢复指引。',
   'recovery-unavailable': '工作台的恢复记录需要核对。请查看回退指引。',
   'no-recovery-required': '当前没有需要恢复的升级。',
   'no-candidate': '当前没有可应用的新版本。',
-  'invalid-archive-digest': '暂存包的校验信息已失效，请重新检查并下载。',
+  'invalid-archive-digest': '更新包校验失败。请重新下载。',
   'safe-start-recovery-pending': '安全启动的恢复尚未完成。请查看回退指引。',
-  'same-build': '候选包和正在运行的是同一个构建。',
-  unavailable: '运行中升级暂不可用。请核对更新协调插件及当前安装状态。',
+  'same-build': '你已经在使用这个版本。',
+  unavailable: '暂时无法在工作台内升级。请在插件管理中检查更新协调插件。',
 };
 const REASON_TEXT = {
   'live-update-work-in-progress': '工作台仍有正在执行、排队或收尾的任务。待任务处理完毕后再升级。',
-  'live-update-work-or-host-not-ready': '暂时无法确认工作台或任务状态。请重新读取升级状态后再试。',
-  'live-update-queued-handoffs': '工作台已有排队任务，已保留原队列，本次升级在换包前结束。请等队列处理完毕后重新读取状态并重试。',
-  'live-update-settling-tasks': '检测到任务正在启动、执行或直接写入收尾，本次升级在换包前结束。请等这些任务完成后重新读取状态并重试。',
+  'live-update-work-or-host-not-ready': '暂时无法确认工作台或任务状态。请刷新升级状态后再试。',
+  'live-update-queued-handoffs': '还有任务在排队，升级已停止。排队任务仍会继续，请等它们处理完毕后再升级。',
+  'live-update-settling-tasks': '还有任务正在处理，升级已停止。请等任务完成后再升级。',
   'workbench-update-automation-active': '工作台的自动任务仍在运行。请停用相关计划后再升级。',
-  'live-update-backup-not-accepted': '升级前的一致备份未能验证。请保留当前工作库，并联系维护者。',
-  'live-update-workspace-not-ready': '工作库预检未通过。请先查看处理办法，核对工作库状态和版本兼容性。',
+  'live-update-backup-not-accepted': '备份检查未通过，升级已停止。请保留现有工作记录并联系维护者。',
+  'live-update-workspace-not-ready': '当前无法安全升级。请查看处理办法，确认本机工作记录和安装版本。',
   'live-update-desktop-runtime-unsupported': '当前 DSH 版本不支持此包的运行中升级。请查看发行页的兼容版本。',
   'live-update-required-bundle-not-selected': '工作台或更新协调插件尚未启用。请到插件管理检查。',
   'update-release-digest-mismatch': '发行包的 SHA-256 与已下载的包不同。请重新检查并下载。',
@@ -93,7 +93,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
   const previouslyRestored = Boolean(candidate?.archiveDigest && (state?.restoredArchiveDigest === candidate.archiveDigest
     || (state?.status === 'candidate-previously-restored' && lastAppliedDigest.current === candidate.archiveDigest)));
   const appliedBuildLoaded = clientBuildTime && state?.status === 'accepted' && state.appliedBuildTime === clientBuildTime;
-  const outcome = appliedBuildLoaded ? '更新已应用。当前页面已载入此构建。'
+  const outcome = appliedBuildLoaded ? '更新已应用，你正在使用新版。'
     : ['cancelled', 'live-update-recovery-blocked', 'unavailable'].includes(state?.status)
       ? REASON_TEXT[state.reason] ?? STATUS_TEXT[state.status]
       : state?.status === 'candidate-previously-restored' ? null : STATUS_TEXT[state?.status];
@@ -128,8 +128,8 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
   return <div className={`release-update-stage release-install-action${workspaceCheckFailed ? ' is-blocked' : ''}`}>
     {workspaceCheckFailed && <b>升级暂缓</b>}
     {inProgress || outcomeMessage || recovery || readProblem ? <span role="status">
-      {readProblem === 'connection' ? '暂时无法连接升级协调服务。请在插件管理中确认更新协调插件已启用，再重新读取状态。'
-        : readProblem === 'result' ? '暂时无法确认升级结果，请重新读取状态。'
+      {readProblem === 'connection' ? '暂时无法连接更新服务。请在插件管理中确认更新协调插件已启用，再刷新升级状态。'
+        : readProblem === 'result' ? '暂时无法确认升级结果。请刷新升级状态。'
         : inProgress ? STATUS_TEXT.running : outcomeMessage || '有一项升级尚未完成，可恢复工作台。'}
     </span> : <span>升级期间工作台会短暂停止操作。请先保存其他窗口里的草稿。</span>}
     <div className="release-update-actions">
@@ -144,7 +144,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
       {allowRefresh && !appliedBuildLoaded && ['accepted', 'restored'].includes(state?.status) && <button className="button" type="button"
         onClick={() => window.location.reload()}>刷新 DSH 页面</button>}
       {(inProgress || readProblem || state?.status === 'unavailable' || ['live-update-work-or-host-not-ready', 'live-update-queued-handoffs', 'live-update-settling-tasks'].includes(state?.reason)) && <button className="button" type="button" disabled={submitting}
-        onClick={() => setCheck((value) => value + 1)}>重新读取升级状态</button>}
+        onClick={() => setCheck((value) => value + 1)}>刷新升级状态</button>}
     </div>
   </div>;
 }
