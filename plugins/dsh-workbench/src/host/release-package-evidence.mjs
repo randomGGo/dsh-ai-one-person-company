@@ -104,7 +104,7 @@ function readStaged({ stageRoot, staged, expectedDirectory }) {
   }
 }
 
-function readLastSafeStart(stateDir) {
+function readLastSafeStart(stateDir, stagedDigest) {
   try {
     const file = path.join(stateDir, 'safe-start', 'active.json');
     const record = JSON.parse(readFile(file, 32 * 1024));
@@ -112,7 +112,10 @@ function readLastSafeStart(stateDir) {
     const recoveryBlock = record.phase === 'awaiting-shutdown'
       && ['schema-changed', 'database-check-failed', 'boot-configuration-changed', 'plugin-layout-changed',
         'host-installation-changed', 'assets-unverified'].includes(record.recoveryBlock) ? record.recoveryBlock : null;
+    const rolledBackStage = record.phase === 'rolled-back' && record.archiveDigest === stagedDigest
+      && /^sha256:[a-f0-9]{64}$/.test(stagedDigest ?? '');
     return { phase: record.phase, previousVersion: versionText(record.previousVersion), nextVersion: versionText(record.nextVersion),
+      ...(rolledBackStage ? { rolledBackStageArchiveDigest: stagedDigest } : {}),
       ...(recoveryBlock ? { recoveryBlock } : {}) };
   } catch { return null; }
 }
@@ -127,6 +130,6 @@ export function readReleasePackageEvidence(options) {
         manifestSha256: isHash(options.staged.receipt.manifestSha256) ? options.staged.receipt.manifestSha256 : null,
         zipSha256: isHash(options.staged.receipt.zipSha256) ? options.staged.receipt.zipSha256 : null,
       } : null } : null,
-    lastSafeStart: readLastSafeStart(options.stateDir),
+    lastSafeStart: readLastSafeStart(options.stateDir, options.staged?.archiveDigest),
   };
 }

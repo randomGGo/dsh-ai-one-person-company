@@ -92,6 +92,8 @@ export function ReleasePackageEvidence({ adapter, staged }) {
       {lastSafeStart && <p>{RECOVERY_BLOCK_MESSAGES[lastSafeStart.recoveryBlock] ?? SAFE_START_MESSAGES[lastSafeStart.phase]} {versions}</p>}
       <p><b>当前 Host</b> · {BUILD_MESSAGES[view.installed.status] ?? '构建清单状态待核对。'}</p>
       {staged && <p><b>暂存包 {staged.version}</b> · {stageNote}</p>}
+      {sameStage && lastSafeStart?.rolledBackStageArchiveDigest && lastSafeStart.rolledBackStageArchiveDigest === staged.archiveDigest
+        && <p>此暂存包上次经安全启动回退，再次安全启动会跳过同一份包。</p>}
     </>}</div>
     {error && <p role="alert">{error}</p>}
     {(installedBuild || stageDetails) && <div className="release-guides">

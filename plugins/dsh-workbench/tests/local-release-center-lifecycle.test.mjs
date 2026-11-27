@@ -227,6 +227,36 @@ describe('LocalReleaseCenter update lifecycle', () => {
     }
   }, 10000);
 
+  it('withholds upgrading a restored archive after restart and offers a replacement of the same version', async () => {
+    const name = 'restored-live-release';
+    const restoredArchiveDigest = `sha256:${'a'.repeat(64)}`;
+    const staged = { version: '1.1.0', channel: 'stable', status: 'pending-safe-install', archiveDigest: restoredArchiveDigest,
+      sourceVerification: 'github-release-metadata-and-asset-digest', receipt: { reviewedRecovery: true, dshCompatibility: '0.2.1-rc.5' } };
+    const state = { operationStatus: 'idle', channel: 'stable', currentVersion: '1.0.0',
+      dshCompatibility: '0.2.1-rc.5', stagedVersionRelation: 'newer', staged };
+    const states = new Map([[name, state]]);
+    const { context, page } = await createHarness(states);
+    const updates = [];
+    try {
+      await page.exposeFunction('readRestoredStatus', () => ({ status: 'idle', recoveryRequired: false, restoredArchiveDigest }));
+      await page.exposeFunction('applyReplacementUpdate', value => { updates.push(value); });
+      await page.evaluate((key) => {
+        const adapter = window.makeReleaseAdapter(key);
+        adapter.liveUpdate = { getStatus: window.readRestoredStatus, applyStagedUpdate: window.applyReplacementUpdate };
+        window.mountReleaseCenter(adapter);
+      }, name);
+      const hint = page.locator('.release-update-stage [role="status"]');
+      const upgrade = page.getByRole('button', { name: '升级到 1.1.0' });
+      await expectText(hint, '此候选包已回退');
+      expect(await upgrade.count()).toBe(0);
+      states.set(name, { ...state, staged: { ...staged, archiveDigest: `sha256:${'b'.repeat(64)}` } });
+      await page.getByRole('button', { name: '刷新本机状态' }).click({ timeout: 3000 });
+      await expect.poll(() => upgrade.isEnabled()).toBe(true);
+      expect(await hint.count()).toBe(0);
+      expect(updates).toEqual([]);
+    } finally { await context.close(); }
+  });
+
   it('applies the displayed archive digest once and offers a page refresh after acceptance', async () => {
     const name = 'live-release';
     const digest = `sha256:${'a'.repeat(64)}`;
@@ -485,7 +515,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
 
   it('distinguishes the running Host, retained stage, and rejected package requirements', async () => {
     const receipt = { manifestSha256: 'a'.repeat(64), zipSha256: 'b'.repeat(64) };
-    const staged = { version: '1.1.0', channel: 'stable', receivedAt: '2026-11-16T03:00:00.000Z',
+    const staged = { version: '1.1.0', channel: 'stable', receivedAt: '2026-11-16T03:00:00.000Z', archiveDigest: `sha256:${receipt.zipSha256}`,
       sourceVerification: 'unsigned-source-claim-only', receipt };
     const state = { operationStatus: 'idle', channel: 'stable', currentVersion: '1.0.0', dshCompatibility: '0.2.1-rc.5', staged,
       message: 'update-manifest-invalid', lastRejection: { reason: 'dsh-compatibility-mismatch', packageVersion: '1.2.0', packageDshCompatibility: '0.3.0' } };
@@ -500,13 +530,13 @@ describe('LocalReleaseCenter update lifecycle', () => {
         if (evidenceReads === 9) return { installed: { status: 'verification-failed' }, staged: null, lastSafeStart: null };
         if (evidenceReads === 10) return null;
         const lastSafeStart = evidenceReads >= 6
-          ? { phase: evidenceReads === 6 ? 'rolled-back' : 'accepted' }
+          ? evidenceReads === 6 ? { phase: 'rolled-back', rolledBackStageArchiveDigest: staged.archiveDigest } : { phase: 'accepted' }
           : { phase: 'awaiting-shutdown', recoveryBlock: {
             1: 'schema-changed', 3: 'database-check-failed', 4: 'boot-configuration-changed', 5: 'assets-unverified',
           }[evidenceReads] };
         return { installed: { status: 'verified-on-disk', build: { version: '1.0.0', commit: 'a'.repeat(40), assets: [] } },
           staged: { ...staged, status: 'matches-staging-receipt',
-          receiptIdentity: evidenceReads === 1 ? receipt : { ...receipt, manifestSha256: 'c'.repeat(64) },
+          receiptIdentity: [1, 6].includes(evidenceReads) ? receipt : { ...receipt, manifestSha256: 'c'.repeat(64) },
           tag: 'v1.1.0', dshCompatibility: state.dshCompatibility, zipSha256: receipt.zipSha256, zipBytes: 128, retainedArchive: false },
         lastSafeStart: { ...lastSafeStart, previousVersion: '1.0.0', nextVersion: '1.1.0' } };
       });
@@ -558,6 +588,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(packageEvidence.getByRole('status'), '上次安全启动已恢复旧插件文件');
       const outcome = packageEvidence.getByRole('status');
       await expectText(outcome, '尝试安装 1.1.0，已恢复 1.0.0');
+      await expectText(outcome, '再次安全启动会跳过同一份包');
       expect(await outcome.evaluate(node => Boolean(
         node.compareDocumentPosition(node.parentElement.querySelector('details')) & Node.DOCUMENT_POSITION_FOLLOWING,
       ))).toBe(true);

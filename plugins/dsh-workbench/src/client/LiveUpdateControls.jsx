@@ -90,13 +90,17 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
 
   const inProgress = submitting || state?.status === 'running';
   const recovery = state?.recoveryRequired === true;
+  const previouslyRestored = Boolean(candidate?.archiveDigest && (state?.restoredArchiveDigest === candidate.archiveDigest
+    || (state?.status === 'candidate-previously-restored' && lastAppliedDigest.current === candidate.archiveDigest)));
   const appliedBuildLoaded = clientBuildTime && state?.status === 'accepted' && state.appliedBuildTime === clientBuildTime;
   const outcome = appliedBuildLoaded ? '更新已应用。当前页面已载入此构建。'
     : ['cancelled', 'live-update-recovery-blocked', 'unavailable'].includes(state?.status)
-      ? REASON_TEXT[state.reason] ?? STATUS_TEXT[state.status] : STATUS_TEXT[state?.status];
+      ? REASON_TEXT[state.reason] ?? STATUS_TEXT[state.status]
+      : state?.status === 'candidate-previously-restored' ? null : STATUS_TEXT[state?.status];
+  const outcomeMessage = [outcome, previouslyRestored && STATUS_TEXT['candidate-previously-restored']].filter(Boolean).join(' ');
   const applyBlocked = ['unavailable', 'recovery-unavailable', 'safe-start-recovery-pending'].includes(state?.status);
   if (!state && !submitting && !readProblem) return null;
-  if (!candidate && !recovery && !outcome && !readProblem) return null;
+  if (!candidate && !recovery && !outcomeMessage && !readProblem) return null;
 
   async function run(action, digest = null) {
     const token = current.current;
@@ -120,13 +124,13 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
   }
 
   return <div className="release-update-stage">
-    {inProgress || outcome || recovery || readProblem ? <span role="status">
+    {inProgress || outcomeMessage || recovery || readProblem ? <span role="status">
       {readProblem === 'connection' ? '暂时无法连接升级协调服务。请在插件管理中确认更新协调插件已启用，再重新读取状态。'
         : readProblem === 'result' ? '暂时无法确认升级结果，请重新读取状态。'
-        : inProgress ? STATUS_TEXT.running : outcome || '有一项升级尚未完成，可恢复工作台。'}
+        : inProgress ? STATUS_TEXT.running : outcomeMessage || '有一项升级尚未完成，可恢复工作台。'}
     </span> : <span>升级期间工作台会短暂停止操作。请先保存其他窗口里的草稿。</span>}
     <div className="release-update-actions">
-      {candidate && !recovery && !applyBlocked && !(state?.status === 'accepted' && candidate.archiveDigest === lastAppliedDigest.current) && <button className="button" type="button"
+      {candidate && !previouslyRestored && !recovery && !applyBlocked && !(state?.status === 'accepted' && candidate.archiveDigest === lastAppliedDigest.current) && <button className="button" type="button"
         disabled={disabled || inProgress || readProblem}
         onClick={() => { void run(() => connection.applyStagedUpdate(candidate.archiveDigest), candidate.archiveDigest); }}>
         升级到 {candidate.version}

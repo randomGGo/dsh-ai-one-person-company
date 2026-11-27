@@ -102,8 +102,9 @@ export function readLiveUpdateStatus({ layout, hostPid }) {
     if (!journal) return { status: 'idle', recoveryRequired: false };
     if (journal.phase !== 'finished') return { status: 'recovery-required', recoveryRequired: true,
       reason: 'live-update-recovery-pending' };
-    if (hostPid !== undefined && journal.hostPid !== hostPid) return { status: 'idle', recoveryRequired: false };
-    return { status: journal.outcome, recoveryRequired: false,
+    const restored = journal.outcome === 'restored' ? { restoredArchiveDigest: journal.archiveDigest } : {};
+    if (hostPid !== undefined && journal.hostPid !== hostPid) return { status: 'idle', recoveryRequired: false, ...restored };
+    return { status: journal.outcome, recoveryRequired: false, ...restored,
       ...(journal.outcome === 'accepted' ? { appliedBuildTime: journal.candidate.buildTime } : {}),
       ...(journal.reason ? { reason: journal.reason } : {}) };
   } catch (error) {
@@ -243,15 +244,15 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       }
       if (mode === 'recover') return { status: 'no-recovery-required' };
       if (hold()) throw new Error('live-update-hold-without-journal');
+      if (priorRun?.outcome === 'restored' && priorRun.archiveDigest === expectedArchiveDigest) {
+        return { status: 'candidate-previously-restored' };
+      }
       const installed = installedPluginAssets(layout.pluginRoot);
       const previousBuild = buildTime(verifyReleaseProvenance(path.join(dist, 'release-provenance.json')));
       const candidate = await system.readCandidate(installed.version);
       if (!candidate) return { status: 'no-candidate' };
       if (candidate.archiveDigest !== expectedArchiveDigest) {
         return { status: 'candidate-digest-mismatch', reason: 'candidate-digest-mismatch' };
-      }
-      if (priorRun?.outcome === 'restored' && priorRun.archiveDigest === candidate.archiveDigest) {
-        return { status: 'candidate-previously-restored' };
       }
       const rootContractHash = boundPluginRootContract(layout);
       if (!eligible(candidate, installed, rootContractHash) || !/^sha256:[a-f0-9]{64}$/.test(candidate.archiveDigest ?? '')) {

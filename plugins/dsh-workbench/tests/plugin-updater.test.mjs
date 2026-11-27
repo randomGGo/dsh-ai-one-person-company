@@ -269,6 +269,14 @@ try {
   const retained = path.join(staged.staged.path, 'release-source.zip');
   assert.deepEqual(fs.readFileSync(retained), testArchive);
   assert.equal(online.getPackageEvidence().staged.retainedArchive, true);
+  const coldState = path.join(root, 'online-state', 'safe-start');
+  fs.mkdirSync(coldState);
+  const coldJournal = path.join(coldState, 'active.json');
+  const coldRollback = { formatVersion: 1, phase: 'rolled-back', previousVersion: '0.0.9', nextVersion: staged.staged.version };
+  fs.writeFileSync(coldJournal, JSON.stringify({ ...coldRollback, archiveDigest: `sha256:${'0'.repeat(64)}` }));
+  assert.equal(online.getPackageEvidence().lastSafeStart.rolledBackStageArchiveDigest, undefined);
+  fs.writeFileSync(coldJournal, JSON.stringify({ ...coldRollback, archiveDigest: staged.staged.archiveDigest }));
+  assert.equal(online.getPackageEvidence().lastSafeStart.rolledBackStageArchiveDigest, staged.staged.archiveDigest);
   const downloads = () => requestedUrls.filter((url) => url.endsWith('/releases/assets/42')).length;
   assert.equal(downloads(), 1);
   const checkedAgain = await online.checkNow();

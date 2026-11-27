@@ -203,6 +203,7 @@ export async function apply(ctx) {
       if (persisted.recoveryRequired || persisted.status === 'recovery-unavailable') return persisted;
       if (!result) return persisted;
       return { status: result.status, recoveryRequired: false,
+        ...(persisted.restoredArchiveDigest ? { restoredArchiveDigest: persisted.restoredArchiveDigest } : {}),
         ...(result.appliedBuildTime ? { appliedBuildTime: result.appliedBuildTime } : {}),
         ...(result.reason ? { reason: result.reason } : {}) };
     }

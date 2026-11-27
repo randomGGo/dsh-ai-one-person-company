@@ -657,7 +657,16 @@ it('recovers an interrupted switch only in the original context and never replac
   expect(scenario.getRuntime()).toMatchObject({ runningBuildTime: scenario.oldTime, maintenance: { active: false } });
   expect(readLiveUpdateHold(layout.stateDir)).toBe(null);
   expect(fs.readFileSync(scenario.dbFile, 'utf8')).toBe('最新真实数据保留');
+  const restoredArchiveDigest = scenario.stage.archiveDigest;
+  expect(readLiveUpdateStatus({ layout, hostPid: scenario.getRuntime().hostPid })).toMatchObject({ status: 'restored', restoredArchiveDigest });
+  expect(readLiveUpdateStatus({ layout, hostPid: 4243 })).toMatchObject({ status: 'idle', restoredArchiveDigest });
+  system.readCandidate.mockClear();
   expect(await scenario.live()).toEqual({ status: 'candidate-previously-restored' });
+  expect(system.readCandidate).not.toHaveBeenCalled();
+  const secondDigest = `sha256:${'9'.repeat(64)}`;
+  system.readCandidate.mockResolvedValueOnce(null);
+  expect(await runLiveUpdate({ layout, system, expectedArchiveDigest: secondDigest })).toEqual({ status: 'no-candidate' });
+  expect(system.readCandidate).toHaveBeenCalledTimes(1);
   expect(system.startDsh).not.toHaveBeenCalled();
 });
 
