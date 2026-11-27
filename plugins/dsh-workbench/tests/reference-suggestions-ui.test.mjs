@@ -127,6 +127,8 @@ it('keeps suggestion paging and feedback recovery usable with the keyboard', asy
       return [...range.getClientRects()].every(rect => rect.x >= section.x && rect.right <= section.right);
     })).toBe(true);
     const note = detail.getByRole('textbox', { name: '反馈理由' });
+    expect(await note.evaluate(element => element.getBoundingClientRect().right
+      <= element.closest('fieldset').getBoundingClientRect().right)).toBe(true);
     await note.fill('保留尚未提交的反馈草稿');
     await summary.press('Enter');
     await summary.press('Enter');
