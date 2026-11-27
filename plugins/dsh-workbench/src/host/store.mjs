@@ -1770,14 +1770,22 @@ export class WorkbenchStore {
   }
 
   getOrganizationCatalog({ includeSkillDetails = false } = {}, agents = this.org.listAgents()) {
+    const inactiveAgents = agents.filter((agent) => agent.status !== 'enabled');
+    const archiveDates = new Map((inactiveAgents.length ? this.db.prepare(`SELECT archive.agent_id, archive.created_at
+      FROM workbench_agent_retirement_receipts archive
+      WHERE archive.rowid IN (SELECT MAX(rowid) FROM workbench_agent_retirement_receipts GROUP BY agent_id)
+        AND NOT EXISTS (SELECT 1 FROM workbench_agent_reactivation_receipts restored
+          WHERE restored.agent_id = archive.agent_id AND restored.prior_retirement_receipt_id = archive.receipt_id)`).all() : [])
+      .map(({ agent_id, created_at }) => [agent_id, created_at]));
     return {
       positions: this.org.listPositions(),
       skills: includeSkillDetails ? this.org.listSkillCatalog() : this.org.listActiveSkills(),
       samplePositions: SAMPLE_POSITIONS.map((item) => ({ ...item, isTemplate: true })),
       sampleSkills: SAMPLE_SKILLS.map((item) => ({ ...item, isTemplate: true })),
-      inactiveAgents: agents.filter((agent) => agent.status !== 'enabled').map((agent) => ({
+      inactiveAgents: inactiveAgents.map((agent) => ({
         id: agent.id, name: agent.name, projectName: agent.projectName ?? null, managerId: agent.managerId ?? null,
         positionId: agent.positionId ?? null, skillIds: agent.skillIds ?? [], status: agent.status,
+        archivedAt: archiveDates.get(agent.id) ?? null,
       })),
     };
   }

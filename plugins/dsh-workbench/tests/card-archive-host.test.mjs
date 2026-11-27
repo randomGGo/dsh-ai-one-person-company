@@ -30,6 +30,43 @@ afterEach(async () => {
 });
 
 describe('card archive Host contract', () => {
+  it('reads only the current archived Agent’s receipt date, even after restart', async () => {
+    const { store, stateDir } = openStore();
+    ensureDefaultOrganization(store);
+    const agent = await store.createAgent({ name: '归档轮次合成成员' });
+    const legacy = await store.createAgent({ name: '旧停用合成成员' });
+    const legacyDisable = store.db.prepare("UPDATE agents SET status='disabled' WHERE id=?");
+    const readDate = (fromStore, id) => fromStore.getOrganizationCatalog().inactiveAgents.find(item => item.id === id)?.archivedAt;
+    const setDate = store.db.prepare('UPDATE workbench_agent_retirement_receipts SET created_at=? WHERE receipt_id=?');
+    function retire(at) {
+      const preview = store.previewAgentRetirement(agent.id);
+      const receipt = store.retireAgent({ agentId: agent.id, expectedPreviewDigest: preview.previewDigest });
+      setDate.run(at, receipt.receiptId);
+    }
+    function reactivate() {
+      const preview = store.previewAgentReactivation(agent.id);
+      store.reactivateAgent({ agentId: agent.id, expectedPreviewDigest: preview.previewDigest });
+    }
+
+    legacyDisable.run(legacy.id);
+    expect(readDate(store, legacy.id)).toBeNull();
+    retire('2026-11-27T07:00:00.000Z');
+    expect(readDate(store, agent.id)).toBe('2026-11-27T07:00:00.000Z');
+    reactivate();
+    expect(readDate(store, agent.id)).toBeUndefined();
+    legacyDisable.run(agent.id);
+    expect(readDate(store, agent.id)).toBeNull();
+    reactivate();
+    retire('2026-11-27T06:30:00.000Z');
+    store.close();
+    stores.splice(stores.indexOf(store), 1);
+
+    const reopened = new WorkbenchStore(stateDir, { syntheticExecutionIsolation: () => true });
+    stores.push(reopened);
+    expect(readDate(reopened, agent.id)).toBe('2026-11-27T06:30:00.000Z');
+    expect(readDate(reopened, legacy.id)).toBeNull();
+  });
+
   it('restores with an explicit eligible owner when the archived card’s original owner has retired', async () => {
     const { store } = openStore();
     ensureDefaultOrganization(store);

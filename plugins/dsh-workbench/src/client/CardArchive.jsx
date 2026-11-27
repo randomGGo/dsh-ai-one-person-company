@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { formatLocalDateTime } from '../shared/local-dates.mjs';
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 import { canAssignCardAgent, cardSelectionContexts, cardsForSearch } from './workspace-navigation.mjs';
@@ -128,7 +129,9 @@ export function ArchivedCardsPanel({ adapter, agents, searchAgents = agents, rev
           .set(card.id, { ...feedback, ...changes, updatedAt: card.updatedAt }));
         return <section key={card.id} className="overview-archived-card" aria-label={identity}>
           <div className="button-row">
-            <div><b>{card.title}</b><small>{contexts.get(card.id) || [card.projectName, card.groupName].filter(Boolean).join(' · ') || '未归属项目'}</small></div>
+            <div><b>{card.title}</b><small>{contexts.get(card.id) || [card.projectName, card.groupName].filter(Boolean).join(' · ') || '未归属项目'}</small>
+              {card.archivedAt && <small>归档于 <time dateTime={card.archivedAt}>{formatLocalDateTime(card.archivedAt)}</time></small>}
+            </div>
             <button className="button" type="button" disabled={historyBusy} aria-expanded={expanded === card.id}
               onClick={() => setExpanded(expanded === card.id ? null : card.id)}>查看历史任务</button>
             <button className="button" type="button" disabled={busy || (!needsCheck && chooseOwner && !validChoice)}

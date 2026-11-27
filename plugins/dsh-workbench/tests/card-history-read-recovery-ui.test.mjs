@@ -21,13 +21,14 @@ const fixture = `
   const unreadableOnThisCard = { handoffId: task.id, goal: task.goal, cardId: card.id };
   const unreadableOnOtherCard = { handoffId: 'fixture-other-unreadable', goal: '卡片乙不可读交办', cardId: otherCard.id };
   const lostCard = { ...card, id:'archived-card', title:'同成员的已归档卡片', groupName:'旧业务',
-    responsibleAgentId:task.agentId, archivedAt:'2026-11-26T02:00:00Z' };
+    responsibleAgentId:task.agentId, archivedAt:'2026-11-26T02:00:00Z', updatedAt:'2026-11-26T03:00:00Z' };
   const sameTitle = { ...lostCard, id:'other-archive-02', responsibleAgentId:null };
   const oldTask = { ...task, id:'fixture-archived-task', requestId:'fixture-create-archived', cardId:lostCard.id, goal:'已归档卡片的原交办',
     snapshot:{...task.snapshot, card:lostCard}, execution:{status:'completed', result:{summary:'归档前的原成果'}} };
-  const person = { id:task.agentId, name:'合成 Agent', status:'disabled', projectName:'原归档项目', positionId:'checker' };
-  const sameName = { ...person, id:'other-agent', projectName:'另一归档项目', positionId:null };
-  const catalog = { positions:[{id:'checker', name:'交付审核'}], skills:[], inactiveAgents:[person,sameName] };
+  const person = { id:task.agentId, name:'合成 Agent', status:'disabled', projectName:'原归档项目', positionId:'checker',
+    archivedAt:'2026-11-26T01:10:00Z' };
+  const sameName = { ...person, id:'other-agent', projectName:'另一归档项目', positionId:null, archivedAt:null };
+  const catalog = { positions:[{id:'checker', name:'交付审核'}], skills:[], inactiveAgents:[sameName,person] };
   const sameNameTask = { ...task, id:'different-agent-task', agentId:sameName.id, goal:'其他同名成员的交办',
     snapshot:{...task.snapshot, agent:sameName} };
   const memberTasks = [task, oldTask, sameNameTask];
@@ -124,6 +125,12 @@ it('opens original tasks from a disabled member and returns to the same history 
   const archiveSearch = page.getByRole('searchbox',{name:'查找已归档或已停用成员'});
   await archiveSearch.fill('合成 Agent');
   await page.getByText('匹配 2 位归档或停用成员',{exact:true}).waitFor();
+  const archived = page.locator('.agent-archived-roster .agent-retirement-preview').first();
+  await archived.getByRole('heading',{name:'合成 Agent · 已归档',exact:true}).waitFor();
+  expect(await archived.locator('time').getAttribute('datetime')).toBe('2026-11-26T01:10:00Z');
+  const legacy = page.getByRole('region',{name:/另一归档项目/});
+  await legacy.getByRole('heading',{name:'合成 Agent · 当前停用',exact:true}).waitFor();
+  expect(await legacy.locator('time').count()).toBe(0);
   await page.getByText('fixture-agent',{exact:true}).waitFor();
   await page.getByText('other-agent',{exact:true}).waitFor();
   await archiveSearch.fill('原归档项目');
@@ -185,6 +192,7 @@ it('keeps an archived card’s read and retry on the original task and preserves
   await panel.getByText('没有匹配的归档卡片。',{exact:true}).waitFor();
   await archiveSearch.fill('卡片编号：archived-card');
   const card = panel.getByRole('region',{name:/卡片编号末尾 ved-card/});
+  expect(await card.locator('time').getAttribute('datetime')).toBe('2026-11-26T02:00:00Z');
   await card.getByRole('button',{name:'查看历史任务',exact:true}).press('Enter');
   const history = panel.getByRole('region',{name:'此卡片的运行历史',exact:true});
   const search = history.getByRole('searchbox',{name:'查找本卡交办',exact:true});

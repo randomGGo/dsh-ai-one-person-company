@@ -6,6 +6,7 @@ import { AGENT_TEMPLATES, agentCreationDraft, agentManagementDraftDirty, applyAg
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
 import { normalizeAgentProfile } from '../shared/agent-profile.mjs';
 import { MAX_AGENT_SKILLS } from '../shared/agent-preset-skills.mjs';
+import { formatLocalDateTime } from '../shared/local-dates.mjs';
 import { teamProposalForTemplate } from '../shared/team-workflows.mjs';
 import { OrganizationSuggestionsPanel } from './OrganizationSuggestionsPanel.jsx';
 import { agentDraftPreviewFromPresetFile, agentPresetProfileFromFile, presetFileFromAgentDraft } from './agent-preset-file.mjs';
@@ -89,7 +90,8 @@ function AgentReactivationPanel({ agent, role, sameName, hidden, busy, blocked, 
   };
   const identity = sameName ? `${agent.name} 重新启用 · ${agent.projectName || '全局'} · ${agent.id}` : `${agent.name} 重新启用`;
   return <section className="agent-retirement-preview" aria-label={identity} hidden={hidden}>
-    <h4>{agent.name} · 当前停用</h4>
+    <h4>{agent.name} · {agent.archivedAt ? '已归档' : '当前停用'}</h4>
+    {agent.archivedAt && <p>归档于 <time dateTime={agent.archivedAt}>{formatLocalDateTime(agent.archivedAt)}</time></p>}
     <p>{agent.projectName || '全局'} · 上级：{agent.managerId || '无'} · 岗位：{role} · 技能：{(agent.skillIds ?? []).join('、') || '未设置'}</p>
     {sameName && <p>成员编号 <code>{agent.id}</code></p>}
     {renderHistory && <details onToggle={(event) => {
@@ -208,7 +210,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const archivedMembers = inactiveAgents.map(agent => {
     archivedNameCounts.set(agent.name, (archivedNameCounts.get(agent.name) ?? 0) + 1);
     return { agent, ...memberRosterSummary(agent, organizationCatalog?.positions) };
-  });
+  }).sort((left, right) => (right.agent.archivedAt ?? '').localeCompare(left.agent.archivedAt ?? ''));
   const archivedSearch = archivedQuery.trim().toLocaleLowerCase();
   const archivedMatches = new Set(archivedMembers.filter(({ agent, role, scope }) => !archivedSearch
     || agent.id.toLocaleLowerCase() === archivedSearch
