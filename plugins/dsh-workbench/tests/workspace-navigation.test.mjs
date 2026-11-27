@@ -424,6 +424,30 @@ describe('workspace navigation data views', () => {
       .toMatchObject({ label: '正在执行', responsible: '执行Agent' });
   });
 
+  it('shows the registered reviewer state and directs ended reviews back to the owner', () => {
+    const handoff = { id: 'root', execution: { status: 'completed' } };
+    const step = { stepId: 'step', title: '核对交付', status: 'submitted', attempt: 2,
+      reviewProgress: { reviewerAgentId: 'reviewer', reviewerName: '复核Agent', reviewRound: 2, status: 'running' } };
+    expect(describeTodoActivity(handoff, { activeStep: step })).toMatchObject({
+      label: '复核人正在复核', responsible: '复核Agent', reason: '核对交付 · 第 2 轮交付 · 第 2 次复核',
+      nextAction: { stepId: 'step', label: '查看待复核步骤', section: 'workflow' },
+    });
+    expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'queued' } } }))
+      .toMatchObject({ label: '复核已排队', responsible: '复核Agent' });
+    expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'starting' } } }))
+      .toMatchObject({ label: '复核人正在启动', responsible: '复核Agent' });
+    expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'pending', reviewerName: undefined } } }))
+      .toMatchObject({ label: '待复核人处理', responsible: '独立复核人' });
+    expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'completed' } } }))
+      .toMatchObject({ label: '待负责人核对', responsible: '负责人' });
+    expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'failed' } } }))
+      .toMatchObject({ label: '复核失败，待负责人核对', responsible: '负责人', waiting: true });
+    expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'queued_paused' } } }))
+      .toMatchObject({ label: '复核已暂停，待负责人恢复', responsible: '负责人' });
+    expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: undefined } }))
+      .toMatchObject({ label: '交付待复核', reason: '核对交付 · 第 2 轮' });
+  });
+
   it('shows a searchable recent handoff slice without duplicating the other task groups', () => {
     const handoffs = Array.from({ length: 10 }, (_, index) => ({ id: String(index), goal: index === 9 ? 'latest match' : `task ${index}`, createdAt: `2026-11-${String(index + 1).padStart(2, '0')}T00:00:00.000Z`, execution: { status: 'completed' } }));
     expect(filterTodoGroups(handoffs, [], 'recent').flatMap((group) => group.items.map((item) => item.id))).toEqual(['9', '8', '7', '6', '5', '4', '3', '2']);

@@ -321,8 +321,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     [workspace.completedWorkflowDeliverySummaries]);
   const pendingDeliveryIds = useMemo(() => new Set(workspace.pendingDeliveryAcceptances?.map(item => item.handoffId)), [workspace.pendingDeliveryAcceptances]);
   const statusForTask = useCallback(handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds), [completedWorkflowIds, pendingDeliveryIds]);
-  const activeWorkflowByTask = useMemo(() => new Map(workspace.activeWorkflowSteps?.map(step => [step.handoffId, step])),
-    [workspace.activeWorkflowSteps]);
+  const activeWorkflowByTask = useMemo(() => {
+    const names = new Map(workspace.agents?.map(agent => [agent.id, agent.name]));
+    return new Map(workspace.activeWorkflowSteps?.map(step => {
+      const reviewerName = names.get(step.reviewProgress?.reviewerAgentId);
+      return [step.handoffId, reviewerName ? { ...step, reviewProgress: { ...step.reviewProgress, reviewerName } } : step];
+    }));
+  }, [workspace.activeWorkflowSteps, workspace.agents]);
   const statusForCardTask = useCallback(handoff => taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask),
     [completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask]);
   const relatedHandoffs = workspace.detailCardId !== undefined ? todoHandoffs : workspace.handoffs;

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
+import { activeWorkflowStep } from '../src/shared/active-workflow-step.mjs';
 
 const stores = [], directories = [];
 afterEach(() => {
@@ -44,6 +45,30 @@ async function fixture() {
 }
 
 describe('independent failed review round reservation', () => {
+  it('projects only the review task bound to the current step and result into the workspace summary', async () => {
+    const { store, workflow, root, stepId, options } = await fixture();
+    const active = (handoffs = store.listHandoffs()) => workflow.listActiveWorkflowSteps(handoffs).find(step => step.handoffId === root.id);
+    const progress = (reviewRound, status) => ({ reviewerAgentId: options.reviewerAgentId, reviewRound, status });
+    expect(active()?.reviewProgress).toEqual(progress(1, 'failed'));
+    const next = workflow.reserveFailedReviewRound(root.id, stepId, options, () => {});
+    expect(active()?.reviewProgress).toEqual(progress(2, 'pending'));
+    expect(activeWorkflowStep(workflow.get(root.id))?.reviewProgress).toEqual(progress(2, 'pending'));
+
+    store.db.prepare("UPDATE workbench_handoffs SET execution_status='running' WHERE id=?").run(next.id);
+    expect(active()?.reviewProgress).toEqual(progress(2, 'running'));
+    const inconsistent = store.listHandoffs().map(task => task.id === next.id ? { ...task, cardId: 'other-card' } : task);
+    expect(active(inconsistent)?.reviewProgress).toBeUndefined();
+    const changeReviewer = store.db.prepare('UPDATE workbench_goal_workflow_reviews SET reviewer_agent_id=? WHERE review_handoff_id=?');
+    changeReviewer.run('unexpected-reviewer', next.id);
+    expect(active()?.reviewProgress).toBeUndefined();
+    expect(activeWorkflowStep(workflow.get(root.id))?.reviewProgress).toBeUndefined();
+    changeReviewer.run(options.reviewerAgentId, next.id);
+    store.db.prepare('UPDATE workbench_goal_workflow_reviews SET result_digest=? WHERE review_handoff_id=?')
+      .run('0'.repeat(64), next.id);
+    expect(active()?.reviewProgress).toBeUndefined();
+    expect(activeWorkflowStep(workflow.get(root.id))?.reviewProgress).toBeUndefined();
+  });
+
   it('preserves history, reserves pending once, rejects the old reviewer and accepts only the new round', async () => {
     const { store, workflow, root, stepId, oldId, options, acceptance } = await fixture();
     const old = store.getHandoff(oldId);

@@ -1,4 +1,5 @@
 const stepPriority = ['rework', 'submitted', 'planned', 'dispatched'];
+const reviewTaskStatuses = new Set(['pending', 'queued', 'queued_paused', 'starting', 'running', 'completed', 'failed', 'interrupted', 'cancelled']);
 
 export function isIdleTaskExecution(execution) {
   return execution?.status === 'pending'
@@ -7,6 +8,18 @@ export function isIdleTaskExecution(execution) {
 
 export function canShowActiveWorkflowStep(handoff) {
   return handoff?.execution?.status === 'completed' || isIdleTaskExecution(handoff?.execution);
+}
+
+export function workflowReviewProgress(step, assignment = step?.reviewAssignment) {
+  if (step?.status !== 'submitted' || !step.result || !assignment || assignment.attempt !== step.attempt) return null;
+  const attempt = Array.isArray(step.attempts) ? step.attempts.at(-1) : null;
+  if (!Number.isSafeInteger(step.attempt) || step.attempt < 1 || attempt?.attempt !== step.attempt
+    || !/^[a-f0-9]{64}$/.test(attempt.resultDigest ?? '') || assignment.resultDigest !== attempt.resultDigest) return null;
+  const { reviewerAgentId, reviewRound, status } = assignment;
+  if (typeof assignment.handoffId !== 'string' || !assignment.handoffId || typeof reviewerAgentId !== 'string'
+    || !reviewerAgentId || reviewerAgentId === step.assigneeId || !Number.isSafeInteger(reviewRound)
+    || reviewRound < 1 || !reviewTaskStatuses.has(status)) return null;
+  return { reviewerAgentId, reviewRound, status };
 }
 
 export function activeWorkflowStep(workflow, updatedAt) {
@@ -18,7 +31,9 @@ export function activeWorkflowStep(workflow, updatedAt) {
       const attempt = Number.isSafeInteger(step.attempt) && step.attempt > 0 ? step.attempt : null;
       const recordedAt = [updatedAt, step.review?.reviewedAt, step.result?.submittedAt]
         .find(value => typeof value === 'string' && Number.isFinite(Date.parse(value))) ?? null;
-      return { handoffId: workflow.handoffId, stepId: step.id, title: step.title, status, attempt, recordedAt };
+      const reviewProgress = workflowReviewProgress(step);
+      return { handoffId: workflow.handoffId, stepId: step.id, title: step.title, status, attempt, recordedAt,
+        ...(reviewProgress && { reviewProgress }) };
     }
   }
   return null;

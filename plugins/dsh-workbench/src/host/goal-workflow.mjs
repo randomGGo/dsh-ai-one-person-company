@@ -5,7 +5,7 @@ import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
-import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active-workflow-step.mjs';
+import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowReviewProgress } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
 import { isRegisteredTestReport } from './task-deliverables.mjs';
@@ -181,10 +181,36 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           AND json_type(workflow_json,'$.steps')='array'
         END`).iterate(JSON.stringify([...roots.keys()]));
     const steps = [];
+    const submitted = new Map();
     for (const row of rows) {
       if (row.binding_json !== JSON.stringify(bindingForRoot(roots.get(row.handoff_id)))) continue;
-      const step = activeWorkflowStep(JSON.parse(row.workflow_json), row.updated_at);
-      if (step) steps.push(step);
+      const workflow = JSON.parse(row.workflow_json);
+      const summary = activeWorkflowStep(workflow, row.updated_at);
+      if (!summary) continue;
+      steps.push(summary);
+      if (summary.status === 'submitted' && summary.attempt) {
+        const step = workflow.steps.find(item => item?.id === summary.stepId);
+        delete summary.reviewProgress; // Persisted workflow JSON is not the source of the live assignment.
+        submitted.set(summary.handoffId, { summary, step });
+      }
+    }
+    if (!submitted.size) return steps;
+    const keys = [...submitted.values()].map(({ summary }) => [summary.handoffId, summary.stepId, summary.attempt]);
+    const assignments = store.db.prepare(`SELECT r.root_handoff_id AS rootId, r.review_handoff_id AS handoffId,
+      r.attempt, r.review_round AS reviewRound, r.result_digest AS resultDigest, r.reviewer_agent_id AS reviewerAgentId
+      FROM json_each(?) s JOIN workbench_goal_workflow_reviews r ON r.review_handoff_id=(
+        SELECT review_handoff_id FROM workbench_goal_workflow_reviews
+        WHERE root_handoff_id=json_extract(s.value,'$[0]') AND step_id=json_extract(s.value,'$[1]')
+          AND attempt=json_extract(s.value,'$[2]') ORDER BY review_round DESC LIMIT 1
+      )`).all(JSON.stringify(keys));
+    if (!assignments.length) return steps;
+    const tasks = new Map(handoffs.map(handoff => [handoff.id, handoff]));
+    for (const assignment of assignments) {
+      const task = tasks.get(assignment.handoffId);
+      if (!task || task.cardId !== roots.get(assignment.rootId).cardId || task.agentId !== assignment.reviewerAgentId) continue;
+      const { summary, step } = submitted.get(assignment.rootId);
+      const progress = workflowReviewProgress(step, { ...assignment, status: task.execution?.status });
+      if (progress) summary.reviewProgress = progress;
     }
     return steps;
   }
@@ -278,7 +304,8 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       return { handoffId, parentHandoffId, status: 'child', steps: [],
         ...(links.length === 1 ? { taskRelation } : {}) };
     }
-    if (row.binding_json !== JSON.stringify(rootBinding(handoffId))) throw new Error('goal-workflow-binding-changed');
+    const binding = rootBinding(handoffId);
+    if (row.binding_json !== JSON.stringify(binding)) throw new Error('goal-workflow-binding-changed');
     const workflow = JSON.parse(row.workflow_json);
     if (!WORKFLOW_STATUSES.has(workflow.status) || !Array.isArray(workflow.steps)
       || workflow.steps.some((step) => !STEP_STATUSES.has(step.status))) throw new Error('goal-workflow-data-invalid');
@@ -302,7 +329,9 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     workflow.steps = workflow.steps.map((step, index) => {
       const assignment = assignments[index];
       if (!assignment.review_handoff_id && !assignment.task_handoff_id) return step;
-      const reviewTask = tasks.get(assignment.review_handoff_id);
+      const assignedReview = tasks.get(assignment.review_handoff_id);
+      const reviewTask = assignedReview?.cardId === binding.cardId
+        && assignedReview?.agentId === assignment.reviewer_agent_id ? assignedReview : null;
       const collectionTask = tasks.get(assignment.task_handoff_id);
       return { ...step, ...(assignment.review_handoff_id ? { reviewAssignment: {
         handoffId: assignment.review_handoff_id, reviewerAgentId: assignment.reviewer_agent_id,
