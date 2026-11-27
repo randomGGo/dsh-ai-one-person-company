@@ -259,7 +259,15 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const createCard = recovery.getByRole('button', { name: '创建第一张业务卡片' });
       await createCard.waitFor();
       await recovery.waitForFunction((button) => button === document.activeElement, await createCard.elementHandle());
+      const guide = recovery.locator('details.workbench-first-use');
+      const guideToggle = guide.locator('summary');
+      expect(await guideToggle.textContent()).toBe('快速上手');
+      expect(await guide.getByText(/任务编号搜索并打开原任务/).isVisible()).toBe(false);
+      await guideToggle.press('Enter');
+      await guide.getByText(/「交付详情」会显示复核状态和下一位处理人/).waitFor();
       await recovery.getByRole('button', { name: '可选：绑定或新建协作档案' }).waitFor();
+      await guideToggle.press('Enter');
+      expect(await guide.getByRole('list').count()).toBe(0);
       expect(await recovery.getByRole('alert').count()).toBe(0);
 
       const editor = recovery.getByRole('complementary', { name: '业务卡片详情' });

@@ -4150,13 +4150,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         className="button workspace-boot-retry" aria-disabled={workspaceRetryBlocked || undefined} onClick={retryWorkspaceBoot}>重新读取工作台</button>}
       {workspaceBootError && !workspaceBootError.timedOut && <details><summary>查看读取错误</summary><p>{workspaceBootError.message}</p></details>}
     </div>}
-    {activeTab === 'overview' && firstWorkspace && !editingCard && !selectedCard && <p className="notice workbench-first-use">
-      {starterCardIds.size > 0 && <>工作台已预置 {starterCardIds.size} 张卡片。{' '}</>}
-      创建自己的业务卡片后，可以从卡片发起交办。
+    {activeTab === 'overview' && showOverview && !editingCard && !selectedCard && <details className="notice workbench-first-use">
+      <summary>快速上手</summary>
+      {firstWorkspace && starterCardIds.size > 0 && <p>工作台已预置 {starterCardIds.size} 张卡片。</p>}
+      <ol>
+        <li>在「Agent 设置」新建或继续配置成员。已有合适的 Agent 可以直接选用。</li>
+        <li>在「待办 → 新建交办」写目标，选择或新建业务卡片，选好负责人后点「保存交办」。详情会显示任务编号和「待启动」状态。</li>
+        <li>回到「待办」，用任务编号搜索并打开原任务。有成果后，可查看执行结果。分步任务的「交付详情」会显示复核状态和下一位处理人。</li>
+      </ol>
       {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>
         {workspace.archiveBindingId ? '查看协作档案设置' : '可选：绑定或新建协作档案'}
       </button>}
-    </p>}
+    </details>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
     {!taskReadFromCardHistory && !taskReadFromArchivedAgent && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
