@@ -332,7 +332,7 @@ async function readMatchingStageArchive(inspected, digest, size) {
 }
 
 // The launcher may only use bytes unpacked from the archive re-authenticated in this call.
-export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, dshCompatibility, fetchImpl = globalThis.fetch }) {
+export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, dshCompatibility, rolledBackDigest, fetchImpl = globalThis.fetch }) {
   if (!path.isAbsolute(stateDir) || !validVersion(currentVersion) || typeof dshCompatibility !== 'string') throw new Error('update-config-invalid');
   const statePath = path.join(stateDir, STATE_FILE);
   let stateStat;
@@ -346,7 +346,7 @@ export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, 
     || !/^sha256:[a-f0-9]{64}$/.test(staged.archiveDigest ?? '')) {
     throw new Error('update-stage-source-unverified');
   }
-  if (compareVersions(staged.version, currentVersion) <= 0) return null;
+  if (staged.archiveDigest === rolledBackDigest || compareVersions(staged.version, currentVersion) <= 0) return null;
   const stageDir = path.join(stateDir, 'update-staging', stageFolderName(staged.version, staged.channel, staged.archiveDigest));
   if (typeof staged.path !== 'string' || (process.platform === 'win32' ? staged.path.toLowerCase() !== stageDir.toLowerCase() : staged.path !== stageDir)) {
     throw new Error('update-stage-path-invalid');

@@ -291,6 +291,12 @@ try {
   assert.deepEqual([...authenticated.files.keys()].sort(),
     ['client.bundle.js', 'index.mjs', 'native-archive-metadata.py', 'release-provenance.json', 'release-provenance.json.sha256']);
   assert.equal(authenticated.files.get('index.mjs').toString(), 'export const host = true;\n');
+  const offlineFetch = async () => { throw new Error('fixture-offline'); };
+  const rolledBackDigest = authenticated.archiveDigest;
+  assert.equal(await readAuthenticatedStagedUpdate({ ...stageInput, rolledBackDigest, fetchImpl: offlineFetch }), null);
+  assert.equal((await readAuthenticatedStagedUpdate({ ...stageInput, rolledBackDigest: `sha256:${'0'.repeat(64)}` })).archiveDigest,
+    authenticated.archiveDigest);
+  assert.deepEqual(fs.readFileSync(retained), testArchive);
   await assert.rejects(readAuthenticatedStagedUpdate({ ...stageInput, fetchImpl: async () => response(404, {}) }), /update-http-404/);
   const changedArchive = Buffer.from(testArchive);
   changedArchive[7] ^= 1;

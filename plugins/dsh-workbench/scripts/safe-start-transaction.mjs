@@ -232,9 +232,10 @@ async function runLocked(layout, system, control) {
   });
   let candidate;
   try {
-    candidate = await system.readCandidate(installed.version);
+    const rolledBackDigest = previousRun?.phase === 'rolled-back' ? previousRun.archiveDigest : undefined;
+    candidate = await system.readCandidate(installed.version, rolledBackDigest);
     if (!candidate) return startVerifiedCurrent();
-    if (previousRun?.phase === 'rolled-back' && previousRun.archiveDigest === candidate.archiveDigest) {
+    if (rolledBackDigest && rolledBackDigest === candidate.archiveDigest) {
       return startVerifiedCurrent('safe-start-candidate-previously-rolled-back');
     }
     if (!eligible(candidate, installed, rootContractHash)) return startVerifiedCurrent('safe-start-review-evidence-required');

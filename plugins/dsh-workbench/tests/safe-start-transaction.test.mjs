@@ -265,6 +265,24 @@ it('resumes a directory switch interrupted by a concurrent DSH start and retains
   expect(system.startDsh).toHaveBeenCalledWith();
 });
 
+it('checks the rolled-back digest locally before starting the restored version again', async () => {
+  const { run, system, stage, layout, dist, previous } = fixture();
+  system.waitForHealth.mockRejectedValueOnce(new Error('fixture-host-timeout'));
+  expect(await run()).toMatchObject({ status: 'assets-rolled-back' });
+  const journal = path.join(layout.stateDir, 'safe-start', 'active.json');
+  const rollback = fs.readFileSync(journal);
+  system.readCandidate.mockClear();
+  system.readCandidate.mockResolvedValueOnce(null);
+
+  expect(await run()).toEqual({ status: 'started-current', pid: 42 });
+  expect(system.readCandidate).toHaveBeenCalledWith('1.0.0', stage.archiveDigest);
+  expect(system.backupDatabase).toHaveBeenCalledTimes(1);
+  expect(system.waitForHealth).toHaveBeenCalledTimes(1);
+  expect(system.startDsh).toHaveBeenLastCalledWith();
+  expect(fs.readFileSync(journal)).toEqual(rollback);
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+});
+
 it('holds failed candidate assets for inspection if the database schema changed during its boot', async () => {
   const { run, system, stage, database, dist, layout, previous } = fixture();
   system.waitForHealth.mockImplementationOnce(async () => {

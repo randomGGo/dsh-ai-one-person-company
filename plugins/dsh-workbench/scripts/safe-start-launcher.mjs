@@ -115,14 +115,14 @@ function createWindowsSystem(layout) {
     },
     inspectDatabase: () => inspect('inspect', liveDatabase),
     backupDatabase: (snapshot) => inspect('backup', liveDatabase, snapshot),
-    async readCandidate(currentVersion) {
+    async readCandidate(currentVersion, rolledBackDigest) {
       checkHostFiles();
       if (!compatibility) {
         const read = (name) => JSON.parse(readAsarEntry(asar, `dsh/node_modules/@deepseek-ai/${name}/package.json`)).version;
         compatibility = read('dsh-home-paths');
         if (!compatibility || read('dsh-typert-protocol') !== compatibility) throw new Error('safe-start-host-compatibility-unknown');
       }
-      return readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, currentVersion, dshCompatibility: compatibility });
+      return readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, currentVersion, dshCompatibility: compatibility, rolledBackDigest });
     },
     async startDsh(challenge) {
       checkHostFiles();
