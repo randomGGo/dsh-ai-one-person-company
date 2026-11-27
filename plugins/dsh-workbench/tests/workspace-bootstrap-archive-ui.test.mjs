@@ -139,6 +139,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       ];
       if (window.reportReviews) common.reviewRequests = reportReviews;
       if (window.assignmentDesk) common.unassignedTargetHandoffCapability = true;
+      const projectCard = { id: 'project-from-archive', title: '运营项目', projectName: '运营项目', metrics: [] };
+      const projectFolder = '04-项目档案/项目-02-运营项目';
+      const projectStatus = { name: '02-项目当前状态.md', type: 'markdown', readAllowed: true,
+        relativePath: projectFolder + '/02-项目当前状态.md' };
       window.reads = { full: 0, archive: 0, sources: [] };
       window.todoReads = { overview: [], detail: [], fullRefresh: [] };
       window.modelTrialReads = [];
@@ -153,6 +157,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             window.createdArchive = input;
             window.binding = { root: '/fixture/personal', bindingId: 'fixture-binding', identityValid: true };
             return { ...window.binding, created: true };
+          },
+          getArchiveOverview: async () => ({ sections: [{ id: 'projects-v2', label: '项目档案（新版）', relativePath: '04-项目档案' }] }),
+          listArchiveEntries: async folder => folder === projectFolder ? [projectStatus] : [],
+          previewArchiveEntry: async (path, bindingId) => {
+            if (path !== projectStatus.relativePath || bindingId !== 'fixture-binding') throw new Error('Wrong project archive');
+            return { relativePath: path, type: 'markdown', text: '# 项目当前状态\\n\\n运营项目：待整理发布说明。' };
+          },
+          syncArchiveCards: async () => {
+            if (!common.cards.some(item => item.id === projectCard.id)) common.cards.push(projectCard);
+            return { created: 1, matched: 0, skipped: 0 };
           },
           saveUnassignedTarget: async input => ({ ...input, id: 'desk-target', status: 'pending', createdAt: '2026-11-27T00:00:00Z' }),
         } : {}),
@@ -226,6 +240,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         },
         listArchiveCardSources: async (id) => {
           window.reads.sources.push([name, id]);
+          if (id === projectCard.id) return [{ label: '当前状态', relativePath: projectStatus.relativePath }];
           if (window.rejectCardSources) {
             window.rejectCardSources = false;
             throw new Error('fixture archive offline');
@@ -440,9 +455,20 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByText(/## 关联任务\s+- \[合成任务\]/u).waitFor();
       expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
       await desk.getByRole('button', { name: '确认新建并绑定' }).click();
-      await desk.getByText('协作档案已新建并绑定。', { exact: true }).waitFor();
+      await desk.getByText('协作档案已新建并绑定。打开「协作档案」，可将项目同步到总览。', { exact: true }).waitFor();
       expect(await desk.evaluate(() => window.createdArchive)).toEqual({ ...multiDraft, tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }] });
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
+      await desk.getByRole('button', { name: '协作档案', exact: true }).press('Enter');
+      await desk.getByRole('button', { name: '同步到总览', exact: true }).press('Enter');
+      await desk.getByRole('status').filter({ hasText: '已同步到总览。新增 1 张卡片' }).waitFor();
+      await desk.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '总览', exact: true }).press('Enter');
+      await desk.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+      await desk.locator('.workspace-business-card').getByRole('button', { name: '运营项目', exact: true }).press('Enter');
+      const sources = desk.getByLabel('档案来源', { exact: true });
+      await sources.locator('summary').press('Enter');
+      await sources.getByRole('button', { name: '查看原档案', exact: true }).press('Enter');
+      await desk.getByLabel('Markdown 原文').getByText(/运营项目：待整理发布说明/).waitFor();
+      await desk.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '交办台', exact: true }).press('Enter');
       await desk.getByRole('button', { name: '关系画布', exact: true }).first().click();
       await desk.getByRole('button', { name: '总览', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByRole('button', { name: '交办台', exact: true }).click();

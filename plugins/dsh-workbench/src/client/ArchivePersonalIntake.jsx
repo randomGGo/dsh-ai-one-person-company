@@ -93,7 +93,8 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
     try {
       const result = await adapter.createPersonalArchive(normalizedDraft);
       if (result?.created !== true) throw new Error('archive-personal-create-unconfirmed');
-      onSaved?.(result);
+      const hasProjects = projectDraft ? normalizedDraft.projects.length > 0 : Boolean(normalizedDraft.project);
+      onSaved?.(result, hasProjects);
     } catch (cause) {
       setError(cause?.message === 'archive-personal-existing-binding'
         ? '检测到已有或不可读取的档案绑定，已停止创建。请先从工作台打开当前档案。'

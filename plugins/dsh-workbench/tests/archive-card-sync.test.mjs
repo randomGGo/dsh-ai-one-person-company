@@ -9,6 +9,7 @@ import { ensureDefaultOrganization } from '../src/host/default-organization.mjs'
 import { createPreviewApi } from '../src/preview/api.mjs';
 import { createFixtureAdapter } from '../src/preview/fixture.mjs';
 import { ACTIVE_PROJECT_NAME } from '../src/shared/default-organization.mjs';
+import { buildPersonalArchiveFiles } from '../src/shared/personal-archive.mjs';
 
 const temporary = [];
 const stores = [];
@@ -81,6 +82,64 @@ describe('archive card sync', () => {
     expect(await adapter.listArchiveCardSources(rulesCard.id)).toEqual(expect.arrayContaining([
       { relativePath: '03-通用方法/12-通用UI构建与验收规则.md', label: '12-通用UI构建与验收规则.md' },
     ]));
+  });
+
+  it('syncs generated and imported project folders to distinct cards with readable project sources', async () => {
+    const { adapter, root, store, base, servedRoot } = await setup();
+    const draft = { background: '', preference: '', bounds: '', projects: [
+      { name: '合成发布 [一期]', scope: '桌面安装说明', status: '已完成初稿', nextStep: '核对首次启动' },
+      { name: '运营手册', scope: '更新说明', status: '刚开始', nextStep: '收集反馈' },
+    ], tasks: [{ name: '查启动入口', goal: '验证安装流程', status: '', nextStep: '', projectIndex: 1 }] };
+    for (const [file, contents] of Object.entries(buildPersonalArchiveFiles(draft))) {
+      if (!file.startsWith('04-项目档案/') && !file.startsWith('02-任务档案/')) continue;
+      const target = path.join(root, file);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, contents);
+    }
+    const imported = path.join(root, '04-项目档案', '导入的项目');
+    const unrecognized = path.join(root, '04-项目档案', '只有临时文件');
+    const legacyPersonal = path.join(root, '04-项目档案', '当前项目');
+    for (const folder of [imported, unrecognized, legacyPersonal]) await fs.mkdir(folder);
+    await fs.writeFile(path.join(imported, '00-项目入口.md'), '# 项目入口');
+    await fs.writeFile(path.join(legacyPersonal, '00-项目入口.md'), '# 旧版个人项目｜项目入口');
+    await fs.writeFile(path.join(unrecognized, '草稿.md'), '# 不是项目入口');
+    const first = await adapter.syncArchiveCards();
+    expect(first).toEqual({ created: 10, matched: 2, skipped: 0 });
+    const second = await adapter.syncArchiveCards();
+    expect(second).toEqual({ created: 0, matched: 12, skipped: 0 });
+
+    const projectCards = store.db.prepare(`SELECT id,title,project_name FROM workbench_cards
+      WHERE responsible_agent_id='dsh-workbench-default-org-v1-project-manager' AND deleted_at IS NULL`).all();
+    const published = projectCards.filter(card => card.project_name === '合成发布 [一期]');
+    expect(published).toHaveLength(1);
+    expect(projectCards.map(card => card.title)).toEqual(expect.arrayContaining(['合成发布 [一期]', '运营手册', '导入的项目', '旧版个人项目']));
+    expect(projectCards.map(card => card.title)).not.toContain('只有临时文件');
+    expect(projectCards.map(card => card.title)).not.toContain('查启动入口');
+    const workspaceAfterReopen = createArchiveWorkspace({ store, stateDir: path.join(base, 'state'), servedRoot, documentsDir: path.join(base, 'Documents') });
+    const sources = await workspaceAfterReopen.listArchiveCardSources(published[0].id);
+    expect(sources).toEqual(expect.arrayContaining([
+      { relativePath: '04-项目档案/项目-01-合成发布-一期/00-项目入口.md', label: '项目入口' },
+      { relativePath: '04-项目档案/项目-01-合成发布-一期/01-项目目标与范围.md', label: '项目目标与范围' },
+      { relativePath: '04-项目档案/项目-01-合成发布-一期/02-项目当前状态.md', label: '当前状态' },
+    ]));
+    const state = await workspaceAfterReopen.readArchiveDocument(sources.find(source => source.label === '当前状态').relativePath);
+    expect(state.text).toContain('核对首次启动');
+    expect(state.text).not.toContain('收集反馈');
+    expect(store.db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_links').get().count).toBe(0);
+  });
+
+  it('retains the original card sources when two archive layouts contain the same project name', async () => {
+    const { adapter, root, store } = await setup();
+    await adapter.syncArchiveCards();
+    const card = store.db.prepare(`SELECT id FROM workbench_cards WHERE project_name='项目甲'
+      AND responsible_agent_id='dsh-workbench-default-org-v1-project-manager'`).get();
+    const original = await adapter.listArchiveCardSources(card.id);
+    const duplicate = path.join(root, '04-项目档案', '项目-01-项目甲');
+    await fs.mkdir(duplicate, { recursive: true });
+    await fs.writeFile(path.join(duplicate, '00-项目入口.md'), '# 项目甲');
+    await fs.writeFile(path.join(duplicate, '02-项目当前状态.md'), '不同档案的合成状态');
+    await expect(adapter.syncArchiveCards()).resolves.toEqual({ created: 0, matched: 7, skipped: 1, ambiguousProjectNames: ['项目甲'] });
+    expect(await adapter.listArchiveCardSources(card.id)).toEqual(original);
   });
 
   it('keeps existing edits and soft deletion without restoring or duplicating cards', async () => {

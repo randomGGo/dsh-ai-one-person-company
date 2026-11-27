@@ -3904,7 +3904,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!changeTab('aiWork')) return;
     setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), openSettings: true });
   };
-  const onDeskArchiveSaved = (result) => {
+  const onDeskArchiveSaved = (result, hasProjects) => {
     setDeskPersonalOpen(false);
     if (result?.bindingId) {
       archiveBindingSequence.current += 1;
@@ -3913,7 +3913,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     } else {
       void reload(true, readVisibleWorkspace).catch(() => setError('档案已保存。请在档案设置中核对绑定状态。'));
     }
-    setMessage('协作档案已新建并绑定。');
+    setMessage(hasProjects && typeof adapter.syncArchiveCards === 'function'
+      ? '协作档案已新建并绑定。打开「协作档案」，可将项目同步到总览。' : '协作档案已新建并绑定。');
   };
   const openDeskArchive = () => {
     if (busyRef.current || archivePathDirty || hasUnsavedDraft) {

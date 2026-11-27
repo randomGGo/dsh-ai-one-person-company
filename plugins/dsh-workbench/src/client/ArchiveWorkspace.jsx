@@ -265,16 +265,19 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
 
   const syncCards = async (alreadyBusy = false) => {
     if (typeof adapter.syncArchiveCards !== 'function' || (!alreadyBusy && busy)) return;
-    if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再匹配总览卡片。'); return; }
+    if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再同步到总览。'); return; }
     if (!alreadyBusy) setBusy(true);
     setSyncMessage('');
     setSyncError('');
     setSyncRefreshError('');
     try {
       const result = await adapter.syncArchiveCards();
-      setSyncMessage(`总览匹配完成：新增 ${result.created ?? 0} 张卡片，匹配 ${result.matched ?? 0} 张，未匹配 ${result.skipped ?? 0} 项。`);
+      const collisions = result.ambiguousProjectNames ?? [];
+      setSyncMessage(`已同步到总览。新增 ${result.created ?? 0} 张卡片，关联 ${result.matched ?? 0} 张。`
+        + (result.skipped ? `有 ${result.skipped} 项未同步。` : '')
+        + (collisions.length ? `请核对同名项目「${collisions.slice(0, 3).join('」「')}」${collisions.length > 3 ? `等 ${collisions.length} 项` : ''}。` : ''));
       try { await onCardsSynced(); }
-      catch { setSyncRefreshError('档案匹配已完成，但总览暂未刷新，请稍后重试刷新页面。'); }
+      catch { setSyncRefreshError('卡片已同步，请刷新总览查看。'); }
     } catch (cause) {
       setSyncError(archiveError(cause));
     } finally {
@@ -294,7 +297,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
 
   const matchArchiveCards = async () => {
     if (busy || loadingEntries) return;
-    if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再匹配总览卡片。'); return; }
+    if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再同步到总览。'); return; }
     setBusy(true);
     setBindingMessage('');
     setSyncMessage('');
@@ -329,7 +332,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       setBindingMessage('档案位置已绑定。');
       await refresh({ resetPathDraft: true });
       if (canSyncArchiveCards) await syncCards(true);
-      else setSyncMessage('档案已绑定；请先保存或放弃工作台草稿，再匹配总览卡片。');
+      else setSyncMessage('档案已绑定。保存或放弃工作台草稿后，可以同步到总览。');
     } catch (cause) {
       const message = archiveError(cause);
       await refresh();
@@ -359,7 +362,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       else setBindingMessage('默认档案位置已绑定。');
       await refresh({ resetPathDraft: true });
       if (canSyncArchiveCards) await syncCards(true);
-      else setSyncMessage('档案已绑定；请先保存或放弃工作台草稿，再匹配总览卡片。');
+      else setSyncMessage('档案已绑定。保存或放弃工作台草稿后，可以同步到总览。');
     }
     catch (cause) {
       const message = archiveError(cause);
@@ -571,13 +574,13 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
           <button className="button button-primary" type="button" aria-disabled={busy || loadingEntries || Boolean(readNotice)} onClick={rereadArchive}>刷新档案</button>
           {typeof adapter.syncArchiveCards === 'function' && <button className="button" type="button"
             disabled={busy || loadingEntries || accessDenied || Boolean(readNotice) || pathDirty || !canSyncArchiveCards}
-            onClick={() => void matchArchiveCards()}>匹配总览卡片</button>}
+            onClick={() => void matchArchiveCards()}>同步到总览</button>}
         </>}
       </div>
     </header>
     {bindingMessage && <p className="notice notice-success" role="status">{bindingMessage}</p>}
     {syncMessage && <p className="notice notice-success" role="status">{syncMessage}</p>}
-    {syncError && <p className="notice notice-error" role="alert">卡片匹配失败：{syncError}</p>}
+    {syncError && <p className="notice notice-error" role="alert">无法同步卡片。{syncError}</p>}
     {syncRefreshError && <p className="notice notice-error" role="alert">{syncRefreshError}</p>}
     {loadingEntries && <p className="archive-loading" role="status">{directoryReadPhase === 'location' ? '正在检查档案位置…' : '正在读取目录…'}{slowDirectoryRead && ' 本机读取耗时较长，可先处理其他事项。'}</p>}
     {readNotice && <div className="notice notice-error">

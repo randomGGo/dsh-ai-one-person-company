@@ -155,7 +155,7 @@ describe('archive workspace overview and safe preview', () => {
           holdRead = null;
           return new Promise((resolve) => { releaseRead = resolve; });
         }
-        if (method === 'syncArchiveCards') { syncs++; return {}; }
+        if (method === 'syncArchiveCards') { syncs++; return { created: 2, matched: 1, skipped: 1, ambiguousProjectNames: ['合成同名项目'] }; }
         if (!['getArchiveLocation', 'getArchiveOverview', 'listArchiveEntries', 'listCardArchiveLinks',
           'previewArchiveEntry', 'searchArchiveEntries', 'bindArchiveLocation'].includes(method)) throw Error('Unexpected fixture operation');
         return adapter[method](...args);
@@ -168,7 +168,7 @@ describe('archive workspace overview and safe preview', () => {
       const recheck = page.getByRole('button', { name: '重新检查档案位置' });
       const retry = page.getByRole('button', { name: '重新读取档案' });
       const refresh = page.getByRole('button', { name: '刷新档案', exact: true });
-      const sync = page.getByRole('button', { name: '匹配总览卡片', exact: true });
+      const sync = page.getByRole('button', { name: '同步到总览', exact: true });
       const loading = page.locator('.archive-loading');
       const alert = page.getByRole('alert');
       const heading = page.getByRole('heading', { name: '协作档案', exact: true });
@@ -265,7 +265,8 @@ describe('archive workspace overview and safe preview', () => {
       expect(await shortcut.getAttribute('class')).toBe('is-active');
       expect(syncs).toBe(0);
       await sync.press('Enter');
-      await page.getByRole('status').filter({ hasText: '总览匹配完成' }).waitFor();
+      await page.getByRole('status').filter({ hasText: '已同步到总览。新增 2 张卡片，关联 1 张。' }).waitFor();
+      await page.getByRole('status').filter({ hasText: '请核对同名项目「合成同名项目」。' }).waitFor();
       await entryFolder.waitFor();
       expect(syncs).toBe(1);
       await move(original, moved);
@@ -303,7 +304,7 @@ describe('archive workspace overview and safe preview', () => {
       await refresh.click();
       await recheck.waitFor();
       expect(syncs).toBe(1);
-      expect(await page.getByRole('status').filter({ hasText: '总览匹配完成' }).count()).toBe(0);
+      expect(await page.getByRole('status').filter({ hasText: '已同步到总览' }).count()).toBe(0);
       const directory = page.getByRole('textbox', { name: '档案目录', exact: true });
       const consent = page.getByRole('checkbox', { name: /确认这是同一档案移动后的新位置/ });
       const bind = page.getByRole('button', { name: '绑定此档案位置' });
