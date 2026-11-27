@@ -104,9 +104,9 @@ describe('task review evidence draft', () => {
     const props = { step, review, source: { id: 'child', goal: '生成文本', execution: { status: 'completed' } },
       agents: [{ id: 'reviewer', name: '审核员' }], statusText: String, onViewDeliverables: () => {} };
     const html = renderToStaticMarkup(React.createElement(WorkflowDeliveryDetail, props));
-    expect(html).toContain('由 审核员 完成独立复核');
+    expect(html).toContain('查看审核员的复核进度');
     expect(html).toContain('证据与审核');
-    expect(html).toContain('独立复核进行中');
+    expect(html).toContain('复核人正在复核');
     expect(html).not.toContain('前往终验确认');
     expect(html).not.toContain('接受此版本');
     expect(html).toContain('新版内容');
@@ -120,7 +120,7 @@ describe('task review evidence draft', () => {
       step: { ...step, reviewAssignment: { ...step.reviewAssignment, attempt: 1 } },
     }));
     expect(stale).toContain('负责人安排独立复核');
-    expect(stale).not.toContain('由 审核员 完成独立复核');
+    expect(stale).not.toContain('查看审核员的复核进度');
     expect(stale).not.toContain('打开执行任务的成果与差异');
   });
 
@@ -130,6 +130,27 @@ describe('task review evidence draft', () => {
       review: null, agents: [{ id: 'executor', name: '执行员甲' }], statusText: String,
     }));
     expect(html).toContain('下一步</b> · 负责人安排返工 · 上轮执行人 执行员甲');
+  });
+
+  it.each([
+    ['pending', '待复核人处理', '等待审核员开始复核'],
+    ['queued', '复核已排队', '等待复核任务启动'],
+    ['starting', '复核人正在启动', '等待审核员确认复核启动'],
+    ['queued_paused', '复核已暂停，待负责人恢复', '核对暂停原因并决定是否恢复'],
+    ['failed', '复核失败，待负责人核对', '核对复核失败原因并决定是否恢复'],
+    ['interrupted', '复核中断，待负责人核对', '核对复核进度并决定是否恢复'],
+    ['cancelled', '复核已取消，待负责人核对', '核对取消状态并决定下一步'],
+    ['completed', '待负责人核对', '复核已结束，由负责人核对结果'],
+  ])('shows the actual %s reviewer state and next action for the current delivery', (status, label, next) => {
+    const resultDigest = 'a'.repeat(64);
+    const step = { attempt: 2, status: 'submitted', result: { summary: '本轮交付' },
+      attempts: [{ attempt: 2, resultDigest }],
+      reviewAssignment: { attempt: 2, resultDigest, status, reviewerAgentId: 'reviewer' } };
+    const html = renderToStaticMarkup(React.createElement(WorkflowDeliveryDetail, {
+      step, agents: [{ id: 'reviewer', name: '审核员' }], statusText: String,
+    }));
+    expect(html).toContain(`class="delivery-review-state">${label}<`);
+    expect(html).toContain(`下一步</b> · ${next}`);
   });
 
   it('compares recorded results by acceptance item even when evidence is ordered differently', () => {

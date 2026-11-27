@@ -6,6 +6,7 @@ import { reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.
 import { WorkflowLocalTestEvidence, WorkflowRunReproduction } from './WorkflowRunReproduction.jsx';
 import { workflowHistoricalFileReports, workflowRunChecks } from '../shared/workflow-run-reproduction.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
+import { workflowReviewActivity } from './workspace-navigation.mjs';
 import { LocalDateTime } from './LocalDateTime.jsx';
 
 const statusLabel = {
@@ -504,10 +505,10 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       : ['failed', 'interrupted', 'cancelled'].includes(source?.execution?.status) ? '负责人核对执行记录'
       : step.assigneeId ? `${agentName(step.assigneeId)}处理交付` : '负责人核对执行任务';
   }
-  const reviewerWorking = currentReviewer && ['pending', 'starting', 'running', 'queued'].includes(currentReviewer.status);
+  const [reviewLabel, reviewNext] = (currentReviewer && step.status === 'submitted'
+    ? workflowReviewActivity(currentReviewer.status, agents.find(agent => agent.id === currentReviewer.reviewerAgentId)?.name || undefined) : null) ?? [];
   if (step.status === 'submitted') {
-    next = reviewerWorking ? `由 ${agentName(currentReviewer.reviewerAgentId)} 完成独立复核`
-      : currentReviewer || review ? '负责人核对复核记录与待核验项' : '负责人安排独立复核';
+    next = reviewNext ?? (currentReviewer || review ? '负责人核对复核记录与待核验项' : '负责人安排独立复核');
   }
   if (step.status === 'accepted') {
     next = canConfirm ? (filesReady ? '确认是否接受本轮成果'
@@ -526,7 +527,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const reviewState = accepted ? `已接受第 ${step.attempt} 轮` : reviewed ? (onAccept ? '待你终验' : '终验未登记 · 当前只读')
     : step.status === 'accepted' ? '复核与成果待核对'
     : step.status === 'rework' ? '待返工'
-    : reviewerWorking ? '独立复核进行中'
+    : reviewLabel ? reviewLabel
     : review?.decision === 'pending_verification' ? '复核有待核验项'
     : review?.decision === 'check_failed' ? '复核检查失败'
     : step.result ? '本轮复核待确认' : '尚无交付';

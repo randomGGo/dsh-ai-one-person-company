@@ -3,6 +3,20 @@ import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
 import { canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active-workflow-step.mjs';
 
+export function workflowReviewActivity(status, reviewer = '独立复核人') {
+  return {
+    pending: ['待复核人处理', `等待${reviewer}开始复核`, reviewer],
+    queued: ['复核已排队', '等待复核任务启动', reviewer],
+    starting: ['复核人正在启动', `等待${reviewer}确认复核启动`, reviewer],
+    running: ['复核人正在复核', `查看${reviewer}的复核进度`, reviewer],
+    completed: ['待负责人核对', '复核已结束，由负责人核对结果', '负责人'],
+    failed: ['复核失败，待负责人核对', '核对复核失败原因并决定是否恢复', '负责人'],
+    queued_paused: ['复核已暂停，待负责人恢复', '核对暂停原因并决定是否恢复', '负责人'],
+    interrupted: ['复核中断，待负责人核对', '核对复核进度并决定是否恢复', '负责人'],
+    cancelled: ['复核已取消，待负责人核对', '核对取消状态并决定下一步', '负责人'],
+  }[status];
+}
+
 const OVERVIEW_VIEW_PREFERENCE = 'dsh-workbench-overview-view-v1';
 const OVERVIEW_VIEWS = new Set(['graph', 'list', 'projects']);
 export function readOverviewView(storage) {
@@ -360,18 +374,7 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
       const deliveryRound = activeStep.attempt ? `第 ${activeStep.attempt} 轮交付` : null;
       const reviewRound = reviewProgress.reviewRound > 1 ? `第 ${reviewProgress.reviewRound} 次复核` : '首次复核';
       const reason = [activeStep.title, deliveryRound, reviewRound].filter(Boolean).join(' · ');
-      const reviewer = reviewProgress.reviewerName || '独立复核人';
-      const reviewActions = {
-        pending: ['待复核人处理', `等待${reviewer}开始复核`, reviewer],
-        queued: ['复核已排队', '等待复核任务启动', reviewer],
-        starting: ['复核人正在启动', `等待${reviewer}确认复核启动`, reviewer],
-        running: ['复核人正在复核', `查看${reviewer}的复核进度`, reviewer],
-        completed: ['待负责人核对', '复核已结束，由负责人核对结果', '负责人'],
-        failed: ['复核失败，待负责人核对', '核对复核失败原因并决定是否恢复', '负责人'],
-        queued_paused: ['复核已暂停，待负责人恢复', '核对暂停原因并决定是否恢复', '负责人'],
-        interrupted: ['复核中断，待负责人核对', '核对复核进度并决定是否恢复', '负责人'],
-        cancelled: ['复核已取消，待负责人核对', '核对取消状态并决定下一步', '负责人'],
-      }[reviewProgress.status];
+      const reviewActions = workflowReviewActivity(reviewProgress.status, reviewProgress.reviewerName || undefined);
       if (Array.isArray(reviewActions)) return { ...describe(reviewActions, { reason,
         nextAction: { ...taskAction(button, 'workflow'), stepId: activeStep.stepId } }), displayStatus: 'workflow_followup',
         recentAt: activeStep.recordedAt ?? null };
