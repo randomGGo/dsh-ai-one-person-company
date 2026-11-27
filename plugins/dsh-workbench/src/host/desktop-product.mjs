@@ -693,6 +693,14 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
       if (args.length !== 1 || !hasExactKeys(args[0], ['agentId', 'expectedPreviewDigest'])) throw new Error('invalid-agent-reactivation');
       return store.reactivateAgent({ agentId: requireString(args[0].agentId, 'invalid-agent-id'), expectedPreviewDigest: requireString(args[0].expectedPreviewDigest, 'invalid-agent-reactivation-preview-required') });
     },
+    getAgentLifecycleReceipt(...args) {
+      const [kind, input] = args;
+      const retirement = kind === 'retirement';
+      if (args.length !== 2 || (!retirement && kind !== 'reactivation')
+        || !hasExactKeys(input, retirement ? ['agentId', 'expectedPreviewDigest', 'successorAgentId'] : ['agentId', 'expectedPreviewDigest'])
+        || (retirement && input.successorAgentId !== null && typeof input.successorAgentId !== 'string')) throw new Error('invalid-agent-lifecycle-receipt');
+      return store.getAgentLifecycleReceipt(kind, input);
+    },
     listAgentProfileVersions(...args) {
       if (args.length !== 1) throw new Error('invalid-agent-profile-version-list');
       return store.listAgentProfileVersions(requireString(args[0], 'invalid-agent-id'));
@@ -2324,7 +2332,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         'previewFailedGoalWorkflowReview', 'approveFailedGoalWorkflowReview', 'startFailedGoalWorkflowReview',
         'listAssignedTaskControls', 'previewAssignedTaskControl', 'issueAssignedTaskControl', 'revokeAssignedTaskControl',
         'listTaskModelRequestReceipts', 'inspectTaskRecoverySession', 'inspectTaskContinuation', 'approveTaskContinuation', 'continueTaskContinuation', 'cancelTaskContinuation',
-        'previewAgentRetirement', 'retireAgent', 'previewAgentReactivation', 'reactivateAgent', 'listAgentProfileVersions', 'getAgentProfileVersion', 'createCeoSchedule', 'disableCeoSchedule',
+        'previewAgentRetirement', 'retireAgent', 'previewAgentReactivation', 'reactivateAgent', 'getAgentLifecycleReceipt', 'listAgentProfileVersions', 'getAgentProfileVersion', 'createCeoSchedule', 'disableCeoSchedule',
         'chooseExecutionProjectRoot', 'previewExecutionPermissionApproval', 'approveExecutionPermissionRequest', 'revokeExecutionPermissionGrant',
         'listPublicSkillSources', 'previewPublicSkillSource',
         'registerAgentTemplate', 'listAgentTemplates', 'listAgentTemplateVersions', 'getAgentTemplate', 'previewAgentTemplate',

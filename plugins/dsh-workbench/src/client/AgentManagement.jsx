@@ -59,16 +59,32 @@ function roleProfile(agent, cards) {
   };
 }
 
+function AgentLifecycleControls({ input, label, danger, busy, blocked, canConfirm = true, onConfirm, onClose }) {
+  const [failure, setFailure] = useState(null);
+  const submit = async (check = false) => {
+    const attempt = failure?.input ?? input;
+    const completed = await onConfirm(attempt, (message, state) => setFailure({ input: attempt, message, state }), check);
+    if (completed) onClose();
+  };
+  return <>
+    {failure && <p className="notice notice-error" role="alert">{failure.message}</p>}
+    <div className="agent-management-actions">
+      {failure?.state === 'check'
+        ? <button className="button button-primary" type="button" disabled={busy || blocked} onClick={() => { void submit(true); }}>核对原回执</button>
+        : <button className={`button ${danger ? 'button-danger' : 'button-primary'}`} type="button"
+          disabled={busy || blocked || failure?.state === 'refresh' || (!canConfirm && failure?.state !== 'retry')} onClick={() => { void submit(); }}>
+          {failure?.state === 'retry' ? '重试原确认' : label}
+        </button>}
+      <button className="button" type="button" disabled={busy} onClick={onClose}>关闭预览</button>
+    </div>
+  </>;
+}
+
 function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate }) {
   const [preview, setPreview] = useState(null);
   const loadPreview = async () => {
     const next = await onPreview?.(agent.id);
     if (next) setPreview(next);
-  };
-  const confirm = async () => {
-    if (!preview) return;
-    const ok = await onReactivate?.({ agentId: agent.id, expectedPreviewDigest: preview.previewDigest });
-    if (ok) setPreview(null);
   };
   return <section className="agent-retirement-preview" aria-label={`${agent.name} 重新启用`}>
     <h4>{agent.name} · 当前停用</h4>
@@ -82,7 +98,8 @@ function AgentReactivationPanel({ agent, busy, blocked, onPreview, onReactivate 
         {preview.blockers.map((item, index) => <li key={`${item.kind}-${item.id}-${index}`}>阻止项：{item.kind} · {item.id} · {item.status ?? ''}</li>)}</ul>
       {preview.blockers.length > 0 && <p role="alert">存在未结束任务或无效组织引用；当前不能重新启用。</p>}
       <details><summary>核验摘要</summary><code>{preview.previewDigest}</code></details>
-      <div className="agent-management-actions"><button className="button button-primary" type="button" disabled={busy || blocked || !preview.reactivationAllowed} onClick={() => { void confirm(); }}>确认仅重新启用</button><button className="button" type="button" disabled={busy} onClick={() => setPreview(null)}>关闭预览</button></div>
+      <AgentLifecycleControls key={preview.previewDigest} label="确认仅重新启用" busy={busy} blocked={blocked || !preview.reactivationAllowed}
+        input={{ agentId: agent.id, expectedPreviewDigest: preview.previewDigest }} onConfirm={onReactivate} onClose={() => setPreview(null)} />
     </>}
   </section>;
 }
@@ -978,11 +995,6 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   useEffect(() => {
     if (retirementPreview) showEditorHeading(retirementHeading.current);
   }, [retirementPreview]);
-  const confirmRetirement = async () => {
-    const completed = await onRetireAgent?.({ agentId: draft.id, successorAgentId: retirementSuccessorId || null,
-      expectedPreviewDigest: retirementPreview?.previewDigest });
-    if (completed) { setRetirementPreview(null); setRetirementSuccessorId(''); }
-  };
   return <div className="agent-management-form" onKeyDown={(event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || workbenchBusy
       || event.target.closest('select,[role="dialog"]')) return;
@@ -1233,7 +1245,11 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       </select></label> : <p>该 Agent 没有负责卡片或直属下级，可在明确确认后直接停用。</p>}
       {retirementPreview.requiresSuccessor && retirementPreview.successorCandidates.length === 0 && <p role="alert">没有同时符合项目负责范围与组织关系要求的接任 Agent；当前配置保持不变。</p>}
       <details><summary>核验摘要</summary><code>{retirementPreview.previewDigest}</code></details>
-      <div className="agent-management-actions"><button className="button button-danger" type="button" disabled={busy || retirementBlocked || draftDirty || !retirementPreview.retirementAllowed || (retirementPreview.requiresSuccessor && (!retirementSuccessorId || !retirementPreview.successorCandidates.some((candidate) => candidate.id === retirementSuccessorId)))} onClick={() => { void confirmRetirement(); }}>确认归档并交接（停用）</button><button className="button" type="button" disabled={busy} onClick={() => { setRetirementPreview(null); setRetirementSuccessorId(''); }}>关闭预览</button></div>
+      <AgentLifecycleControls key={retirementPreview.previewDigest} label="确认归档并交接（停用）" danger busy={busy}
+        blocked={retirementBlocked || draftDirty || !retirementPreview.retirementAllowed}
+        canConfirm={!retirementPreview.requiresSuccessor || retirementPreview.successorCandidates.some((candidate) => candidate.id === retirementSuccessorId)}
+        input={{ agentId: draft.id, successorAgentId: retirementSuccessorId || null, expectedPreviewDigest: retirementPreview.previewDigest }}
+        onConfirm={onRetireAgent} onClose={() => { setRetirementPreview(null); setRetirementSuccessorId(''); }} />
     </section>}
     {draftDirty && <button className="text-link agent-draft-return" type="button"
       onClick={() => (confirmDiscard ? continueEditing.current : saveControl.current?.disabled ? cancelControl.current : saveControl.current)?.focus()}>转到保存与取消</button>}

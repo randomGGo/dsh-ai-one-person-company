@@ -219,6 +219,7 @@ export async function apply(ctx) {
         retireAgent: (input) => productAction('retireAgent', input),
         previewAgentReactivation: (agentId) => productAction('previewAgentReactivation', agentId),
         reactivateAgent: (input) => productAction('reactivateAgent', input),
+        getAgentLifecycleReceipt: (kind, input) => productAction('getAgentLifecycleReceipt', kind, input),
         registerAgentTemplate: (input) => productAction('registerAgentTemplate', input),
         listAgentTemplates: (input = {}) => productAction('listAgentTemplates', input),
         listAgentTemplateVersions: (input) => productAction('listAgentTemplateVersions', input),

@@ -415,12 +415,26 @@ describe('DSH desktop product actions', () => {
     try {
       const preview = await owner.invokeProductAction({ method: 'previewAgentReactivation', args: [agent.id] });
       expect(preview.value.reactivationAllowed).toBe(true);
+      const activationInput = { agentId: agent.id, expectedPreviewDigest: preview.value.previewDigest };
+      const lookup = (peer, kind, input) => peer.invokeProductAction({ method: 'getAgentLifecycleReceipt', args: [kind, input] });
+      await expect(lookup(guest, 'reactivation', activationInput)).rejects.toThrow('owner-required');
+      expect((await lookup(owner, 'reactivation', activationInput)).value).toEqual({ status: 'not-recorded' });
       await expect(guest.invokeProductAction({ method: 'previewAgentReactivation', args: [agent.id] })).rejects.toThrow('owner-required');
       await expect(guest.invokeProductAction({ method: 'reactivateAgent', args: [{ agentId: agent.id,
         expectedPreviewDigest: preview.value.previewDigest }] })).rejects.toThrow('owner-required');
       const confirmed = await owner.invokeProductAction({ method: 'reactivateAgent', args: [{ agentId: agent.id,
         expectedPreviewDigest: preview.value.previewDigest }] });
       expect(confirmed.value).toMatchObject({ reactivated: true, agentId: agent.id });
+      expect((await lookup(owner, 'reactivation', activationInput)).value).toEqual({ status: 'confirmed', receiptId: confirmed.value.receiptId });
+
+      const retirementPreview = (await owner.invokeProductAction({ method: 'previewAgentRetirement', args: [agent.id] })).value;
+      const retirementInput = { agentId: agent.id, successorAgentId: DEFAULT_CEO_AGENT_ID, expectedPreviewDigest: retirementPreview.previewDigest };
+      const retirement = (await owner.invokeProductAction({ method: 'retireAgent', args: [retirementInput] })).value;
+      expect((await lookup(owner, 'retirement', retirementInput)).value).toEqual({ status: 'confirmed', receiptId: retirement.receiptId });
+      expect((await lookup(owner, 'retirement', { ...retirementInput, successorAgentId: null })).value).toEqual({ status: 'changed' });
+      expect((await lookup(owner, 'reactivation', activationInput)).value).toEqual({ status: 'changed' });
+      expect(store.db.prepare('SELECT count(*) count FROM workbench_agent_retirement_receipts WHERE agent_id=?').get(agent.id).count).toBe(1);
+      expect(store.db.prepare('SELECT count(*) count FROM workbench_agent_reactivation_receipts WHERE agent_id=?').get(agent.id).count).toBe(1);
     } finally { await product.close(); }
   });
 

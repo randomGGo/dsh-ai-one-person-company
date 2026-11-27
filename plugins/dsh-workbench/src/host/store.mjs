@@ -2237,6 +2237,25 @@ export class WorkbenchStore {
     return this.buildAgentReactivationPreview(agentId);
   }
 
+  getAgentLifecycleReceipt(kind, { agentId, expectedPreviewDigest, successorAgentId = null } = {}) {
+    const id = requiredText(agentId, 'agent-id', 80);
+    if (typeof expectedPreviewDigest !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPreviewDigest)) throw new Error('invalid-agent-lifecycle-preview');
+    const retirement = kind === 'retirement';
+    const agent = this.org.getAgent(id);
+    const latestRetirement = this.db.prepare(`SELECT receipt_id AS receiptId, preview_digest AS previewDigest, successor_agent_id AS successorAgentId
+      FROM workbench_agent_retirement_receipts WHERE agent_id=? ORDER BY rowid DESC LIMIT 1`).get(id);
+    const latest = retirement ? latestRetirement
+      : this.db.prepare(`SELECT receipt_id AS receiptId, preview_digest AS previewDigest, prior_retirement_receipt_id AS priorRetirementReceiptId
+          FROM workbench_agent_reactivation_receipts WHERE agent_id=? ORDER BY rowid DESC LIMIT 1`).get(id);
+    const matchesPreview = latest?.previewDigest === expectedPreviewDigest;
+    const applicable = matchesPreview && (retirement ? latest.successorAgentId === successorAgentId
+      : latest.priorRetirementReceiptId === (latestRetirement?.receiptId ?? null));
+    if (agent.status === (retirement ? 'disabled' : 'enabled')) {
+      return applicable ? { status: 'confirmed', receiptId: latest.receiptId } : { status: 'changed' };
+    }
+    return { status: matchesPreview ? 'changed' : 'not-recorded' };
+  }
+
   reactivateAgent({ agentId, expectedPreviewDigest } = {}) {
     const id = requiredText(agentId, 'agent-id', 80);
     if (id === 'dsh-workbench-default-org-v1-ceo') throw new Error('default-ceo-cannot-be-reactivated');

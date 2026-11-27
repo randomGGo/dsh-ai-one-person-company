@@ -170,7 +170,7 @@ describe('Agent management draft helpers', () => {
   });
 });
 
-it('opens and focuses the retirement preview from the roster archive action while ordinary edit stays unchanged', async () => {
+it('opens the retirement preview from the roster and checks the original confirmation after a lost reply', async () => {
   const bundle = (await build({
     stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
       import React from 'react';
@@ -181,12 +181,18 @@ it('opens and focuses the retirement preview from the roster archive action whil
       function Harness() {
         const [draft, setDraft] = React.useState(null);
         window.previewCalls ??= [];
+        window.lifecycleCalls ??= [];
         return React.createElement(AgentManagement, { agents: [agent], cards: [], draft, busy: false,
           onStartEdit: (item) => { setDraft({ ...item }); return true; }, onCancel: () => setDraft(null),
           onPreviewAgentRetirement: async (id) => { window.previewCalls.push(id); return {
             retirementAllowed: true, cards: [], reports: [], handoffs: [], subagentRuns: [], continuationReceipts: [],
-            requiresSuccessor: false, successorCandidates: [], previewDigest: 'synthetic-digest' };
-          }, onRetireAgent: async () => true });
+            requiresSuccessor: true, successorCandidates: [{ id: 'first', name: '合成接任甲' }, { id: 'second', name: '合成接任乙' }],
+            previewDigest: 'synthetic-digest' };
+          }, onRetireAgent: async (input, reportError, check) => {
+            window.lifecycleCalls.push({ input, check });
+            if (!check) { reportError('核对原归档操作', 'check'); return false; }
+            return true;
+          } });
       }
       createRoot(document.getElementById('root')).render(React.createElement(Harness));
     ` }, define: { 'process.env.NODE_ENV': '"test"' }, bundle: true, platform: 'browser',
@@ -194,8 +200,9 @@ it('opens and focuses the retirement preview from the roster archive action whil
   })).outputFiles[0].text;
   const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
+  const context = await browser.newContext({ serviceWorkers: 'block' });
   try {
-    const page = await browser.newPage({ serviceWorkers: 'block' });
+    const page = await context.newPage();
     page.setDefaultTimeout(4500);
     await page.route('**/*', route => route.abort());
     await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
@@ -205,12 +212,23 @@ it('opens and focuses the retirement preview from the roster archive action whil
     await previewHeading.waitFor();
     await expect.poll(() => page.evaluate(() => window.previewCalls)).toEqual(['archive-target']);
     expect(await previewHeading.evaluate((heading) => heading === document.activeElement)).toBe(true);
+    const successor = page.getByLabel('接任 Agent');
+    await successor.selectOption('first');
+    await page.getByRole('button', { name: '确认归档并交接（停用）' }).click();
+    await page.getByRole('alert').filter({ hasText: '核对原归档操作' }).waitFor();
+    await successor.selectOption('second');
+    await page.getByRole('button', { name: '核对原回执' }).click();
+    await previewHeading.waitFor({ state: 'hidden' });
+    expect(await page.evaluate(() => window.lifecycleCalls)).toEqual([false, true].map((check) => ({
+      check, input: { agentId: 'archive-target', successorAgentId: 'first', expectedPreviewDigest: 'synthetic-digest' },
+    })));
     await page.getByRole('button', { name: '取消', exact: true }).click();
     await page.getByRole('button', { name: '继续配置成员：合成归档成员' }).click();
     await page.getByRole('heading', { name: '编辑 Agent' }).waitFor();
     expect(await page.getByRole('heading', { name: '归档 Agent · 停用与交接预览' }).count()).toBe(0);
     expect(await page.evaluate(() => window.previewCalls)).toEqual(['archive-target']);
   } finally {
+    await context.close();
     await browser.close();
   }
 });

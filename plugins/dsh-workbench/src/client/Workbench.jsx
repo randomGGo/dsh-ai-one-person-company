@@ -2052,25 +2052,51 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return ok ? result : null;
   };
 
-  const retireAgent = (input) => run(async () => {
-    if (hasUnsavedDraft) throw new Error('请先保存或放弃其他草稿，再确认停用与交接');
-    if (typeof adapter.retireAgent !== 'function') throw new Error('agent-retirement-unavailable');
-    let result;
-    try { result = await adapter.retireAgent(input); }
-    catch (reason) {
-      const code = messageOf(reason);
-      if (['agent-retirement-preview-stale', 'agent-retirement-agent-not-enabled'].includes(code)) {
-        throw new Error('配置已变化，本次未停用，请重新预览');
+  const changeAgentLifecycle = (kind, input, reportError, check = false) => {
+    const retirement = kind === 'retirement';
+    const label = retirement ? '归档' : '重新启用';
+    const action = retirement ? adapter.retireAgent : adapter.reactivateAgent;
+    const outcome = retirement ? 'retired' : 'reactivated';
+    return run(async () => {
+      if (hasUnsavedDraft) throw new Error('agent-lifecycle-draft-open');
+      const result = await readWithDeadline(() => check ? adapter.getAgentLifecycleReceipt(kind, input) : action(input));
+      if (check && ['not-recorded', 'changed'].includes(result?.status)) throw new Error(`agent-lifecycle-${result.status}`);
+      const confirmed = check ? result?.status === 'confirmed'
+        : result?.[outcome] === true && result.agentId === input.agentId && result.previewDigest === input.expectedPreviewDigest
+          && (!retirement || result.successorAgentId === input.successorAgentId);
+      if (!confirmed || typeof result.receiptId !== 'string' || !result.receiptId) throw new Error('agent-lifecycle-unconfirmed');
+      if (retirement) {
+        setAgentManagementDraft(null);
+        if (editingAgentId === input.agentId) cancelEditAgent();
+        setTemporaryAssignmentDraft((old) => old.agentId === input.agentId ? { cardId: old.cardId, agentId: '', reason: '' } : old);
       }
-      throw reason;
-    }
-    if (result?.retired !== true) throw new Error('agent-retirement-not-confirmed');
-    setAgentManagementDraft(null);
-    if (editingAgentId === input.agentId) cancelEditAgent();
-    setTemporaryAssignmentDraft((old) => old.agentId === input.agentId ? { cardId: old.cardId, agentId: '', reason: '' } : old);
-    try { setWorkspace(workspaceWithDefaults(await readVisibleWorkspace())); }
-    catch { setRefreshStatus('Agent 已停用，但工作台读回失败；请刷新核对当前配置。'); }
-  }, 'Agent 已归档。负责卡片和直属下级已按确认结果交接，任务历史保留。');
+      try { setWorkspace(workspaceWithDefaults(await readWithDeadline(readVisibleWorkspace))); }
+      catch { setRefreshStatus(`已确认 Agent ${label}，但工作台读取失败。请刷新工作台。`); }
+    }, check ? `已核对原回执，Agent 已${label}。` : retirement
+      ? 'Agent 已归档。负责卡片和直属下级已按确认结果交接，任务历史保留。'
+      : 'Agent 已重新启用。', (code) => {
+      const known = {
+        'agent-lifecycle-draft-open': '请先保存或放弃其他草稿。',
+        'agent-lifecycle-changed': '当前成员状态或回执已变化。请刷新工作台并重新预览。',
+        'agent-lifecycle-not-recorded': '暂未查到本次回执。可以用原确认内容再试一次。',
+        'agent-retirement-preview-stale': '交接情况已变化，请重新预览归档。',
+        'agent-retirement-agent-not-enabled': '成员状态已变化，请刷新工作台。',
+        'agent-retirement-already-completed': '成员已有其他归档回执，请刷新工作台。',
+        'agent-retirement-unresolved-activity': '成员仍有未结束事项，请处理后重新预览。',
+        'agent-retirement-successor-invalid': '接任人已变化，请重新预览归档。',
+        'agent-retirement-successor-project-mismatch': '接任人的项目范围已变化，请重新预览归档。',
+        'agent-reactivation-preview-stale': '成员配置已变化，请重新预览。',
+        'agent-reactivation-agent-not-disabled': '成员状态已变化，请刷新工作台。',
+        'agent-reactivation-blocked': '成员仍有未结束任务或无效组织引用，请核对当前配置。',
+        'owner-required': '只有工作台负责人可执行此操作。',
+      }[code];
+      const state = code === 'agent-lifecycle-not-recorded' ? 'retry'
+        : known ? 'refresh' : typeof adapter.getAgentLifecycleReceipt === 'function' ? 'check' : 'refresh';
+      const message = known ?? (state === 'check' ? `暂未确认 Agent ${label}结果。请核对原回执。` : `暂未确认 Agent ${label}结果。请刷新工作台。`);
+      if (reportError) reportError(message, state);
+      else setError(message);
+    });
+  };
 
   const previewAgentReactivation = async (agentId) => {
     if (hasUnsavedDraft || (!preview && workspace.companyRolesCapability !== true)
@@ -2078,27 +2104,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     let result = null;
     const ok = await run(async () => { result = await adapter.previewAgentReactivation(agentId); });
     return ok ? result : null;
-  };
-
-  const reactivateAgent = async (input) => {
-    if (hasUnsavedDraft) { setError('请先保存或放弃其他草稿，再确认重新启用'); return false; }
-    let result = null;
-    const ok = await run(async () => {
-      if (typeof adapter.reactivateAgent !== 'function') throw new Error('agent-reactivation-unavailable');
-      try { result = await adapter.reactivateAgent(input); }
-      catch (reason) {
-        const code = messageOf(reason);
-        if (['agent-reactivation-preview-stale', 'agent-reactivation-agent-not-disabled'].includes(code)) {
-          throw new Error('配置已变化，本次未重新启用，请重新预览');
-        }
-        if (code === 'agent-reactivation-blocked') throw new Error('Agent 仍有未结束任务或无效组织引用，本次未重新启用；请核对当前配置');
-        throw reason;
-      }
-      if (result?.reactivated !== true) throw new Error('agent-reactivation-not-confirmed');
-      try { setWorkspace(workspaceWithDefaults(await readVisibleWorkspace())); }
-      catch { setRefreshStatus('Agent 已重新启用，但工作台读回失败；请刷新核对当前配置。'); }
-    }, 'Agent 已重新启用；责任、任务、档案声明和授权均保持现状');
-    return ok && result?.reactivated === true;
   };
 
   const listAgentProfileVersions = (agentId) => {
@@ -4312,9 +4317,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onOrganizationSuggestionCreate={createAgentFromOrganizationSuggestion}
         onOrganizationSuggestionTemporaryTask={prepareTemporaryTaskFromOrganizationSuggestion}
         onPreviewAgentRetirement={typeof adapter.previewAgentRetirement === 'function' && (preview || workspace.companyRolesCapability === true) ? previewAgentRetirement : undefined}
-        onRetireAgent={typeof adapter.retireAgent === 'function' && (preview || workspace.companyRolesCapability === true) ? retireAgent : undefined}
+        onRetireAgent={typeof adapter.retireAgent === 'function' && (preview || workspace.companyRolesCapability === true) ? (...args) => changeAgentLifecycle('retirement', ...args) : undefined}
         onPreviewAgentReactivation={typeof adapter.previewAgentReactivation === 'function' && (preview || workspace.companyRolesCapability === true) ? previewAgentReactivation : undefined}
-        onReactivateAgent={typeof adapter.reactivateAgent === 'function' && (preview || workspace.companyRolesCapability === true) ? reactivateAgent : undefined}
+        onReactivateAgent={typeof adapter.reactivateAgent === 'function' && (preview || workspace.companyRolesCapability === true) ? (...args) => changeAgentLifecycle('reactivation', ...args) : undefined}
         onListAgentProfileVersions={typeof adapter.listAgentProfileVersions === 'function' && (preview || workspace.companyRolesCapability === true) ? listAgentProfileVersions : undefined}
         onGetAgentProfileVersion={typeof adapter.getAgentProfileVersion === 'function' && (preview || workspace.companyRolesCapability === true) ? getAgentProfileVersion : undefined}
       />}
