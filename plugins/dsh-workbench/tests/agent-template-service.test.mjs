@@ -81,6 +81,26 @@ describe('versioned Agent template registry', () => {
     } finally { db.close(); }
   });
 
+  it('previews a saved template with more matches than can be attached by offering manual selection', () => {
+    const { db, service, setSkills } = fixture();
+    try {
+      const skills = Array.from({ length: 13 }, (_, index) => ({ id: `skill-${index}`, name: `Skill ${index}` }));
+      const raw = input();
+      raw.preset.profile.skills = skills.map(({ name }) => name);
+      const saved = service.registerAgentTemplate(raw);
+      const reference = { templateId: saved.templateId, version: saved.version, expectedDigest: saved.digest };
+      setSkills(skills);
+      expect(service.previewAgentTemplate(reference)).toMatchObject({
+        preset: raw.preset, skillIds: [], unresolvedSkills: raw.preset.profile.skills, requiresSkillSelection: true,
+        createsAgent: false, grantsPermissions: false, startsTask: false,
+      });
+      setSkills(skills.slice(0, 12));
+      expect(service.previewAgentTemplate(reference)).toMatchObject({
+        skillIds: skills.slice(0, 12).map(({ id }) => id), unresolvedSkills: [skills[12].name],
+      });
+    } finally { db.close(); }
+  });
+
   it('rejects spoofed source, identity, unsupported versions and untrusted fields before storage', () => {
     const { db, service } = fixture();
     try {

@@ -127,7 +127,7 @@ export function createAgentTemplateService({ db, isOwnerAction, getSkills = () =
       if (typeof expectedDigest !== 'string' || !/^[a-f0-9]{64}$/.test(expectedDigest)) throw new Error('agent-template-preview-digest-required');
       const value = get({ templateId, version });
       if (value.digest !== expectedDigest) throw new Error('agent-template-preview-stale');
-      return { ...value, ...resolveAgentPresetSkills(value.preset.profile.skills, getSkills()),
+      return { ...value, ...resolveAgentPresetSkills(value.preset.profile.skills, getSkills(), { allowManualSelection: true }),
         createsAgent: false, grantsPermissions: false, startsTask: false };
     },
   });

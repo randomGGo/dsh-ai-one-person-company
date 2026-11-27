@@ -26,12 +26,13 @@ export function agentPresetProfileFromFile(text) {
   return result.preset.profile;
 }
 
-export function agentDraftPreviewFromPresetFile(text, agents, skills = []) {
+export function agentDraftPreviewFromPresetFile(text, agents, skills = [], options) {
   const profile = agentPresetProfileFromFile(text);
-  const { skillIds, unresolvedSkills } = resolveAgentPresetSkills(profile.skills, skills);
+  const { skillIds, unresolvedSkills, requiresSkillSelection } = resolveAgentPresetSkills(profile.skills, skills, options);
   return {
     profile,
     unresolvedSkills,
+    requiresSkillSelection,
     draft: { ...agentCreationDraft(profile, agents), instructions: profile.instructions,
       deliverables: profile.deliverables, skillIds },
   };

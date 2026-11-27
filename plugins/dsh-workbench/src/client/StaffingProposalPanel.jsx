@@ -2,10 +2,10 @@ import { createStaffingRequestRunner } from './staffing-request-runner.mjs';
 import { inspectAgentPresetSkills } from '../shared/agent-preset-skills.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 
-export function PresetSkillReferences({ names = [], skills = [], unresolvedSkills = [] }) {
+export function PresetSkillReferences({ names = [], skills = [], unresolvedSkills = [], requiresSkillSelection = false }) {
   if (!names.length && !unresolvedSkills.length) return <p>技能引用为空，可直接继续。</p>;
   const references = inspectAgentPresetSkills(names, skills);
-  const groups = [['matched', '将引用的本机技能'], ['missing', '本机缺少的技能'], ['ambiguous', '本机重名的技能'], ['disabled', '已停用的本机技能']];
+  const groups = [['matched', requiresSkillSelection ? '可在草稿中选择的本机技能' : '将引用的本机技能'], ['missing', '本机缺少的技能'], ['ambiguous', '本机重名的技能'], ['disabled', '已停用的本机技能']];
   return <div aria-label="技能引用" className="staffing-proposal-checks">
     {groups.map(([status, label]) => {
       const items = references.filter(reference => reference.status === status).map(reference => reference.name);

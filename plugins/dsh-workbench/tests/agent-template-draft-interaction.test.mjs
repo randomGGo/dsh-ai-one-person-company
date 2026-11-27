@@ -211,8 +211,9 @@ describe('Agent template preview to editable draft', () => {
     expect(props.onCancel).not.toHaveBeenCalled();
   });
 
-  it('shows valid file and catalogue previews when local skill matches exceed the draft limit', async () => {
+  it('opens a text-only draft from files and catalogue templates when local skill matches exceed the limit', async () => {
     const props = fixture();
+    props.onStartCreate.mockReturnValue(true);
     const skills = Array.from({ length: 13 }, (_, index) => ({ id: `skill-${index}`, name: `技能 ${index}` }));
     const oversized = { ...profile, skills: skills.map(({ name }) => name) };
     props.organizationCatalog = { positions: [], skills };
@@ -221,9 +222,14 @@ describe('Agent template preview to editable draft', () => {
       { kind: 'local', templateId: 'local:synthetic', version: 2 });
     let selected = preview(render(props));
     expect(text(selected)).toContain('匹配到的技能超过 12 项');
-    expect(button(selected, '填入可编辑的 Agent 草稿').props.disabled).toBe(true);
-    button(selected, '取消预览').props.onClick();
+    expect(button(selected, '填入草稿，手动选技能').props.disabled).toBe(false);
+    button(selected, '填入草稿，手动选技能').props.onClick();
+    expect(props.onStartCreate).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      name: profile.name, description: profile.description, deliverables: profile.deliverables,
+      instructions: profile.instructions, skillIds: [], archiveGrants: [],
+    }));
 
+    button(render(props), '新增 Agent').props.onClick();
     view = render(props);
     const input = nodes(view).find(node => node.type === 'input' && node.props.accept === '.json,application/json');
     const file = { name: 'synthetic.json', size: 1000, text: async () => JSON.stringify({
@@ -232,12 +238,14 @@ describe('Agent template preview to editable draft', () => {
     await input.props.onChange({ currentTarget: { files: [file], value: 'synthetic.json' } });
     selected = preview(render(props));
     expect(nodes(selected).find(node => node.props?.origin?.kind === 'file')?.props.origin.filename).toBe(file.name);
-    expect(text(selected)).toContain('匹配到的技能超过 12 项');
-    expect(button(selected, '填入可编辑的 Agent 草稿').props.disabled).toBe(true);
+    expect(button(selected, '填入草稿，手动选技能').props.disabled).toBe(false);
+    button(selected, '填入草稿，手动选技能').props.onClick();
+    expect(props.onStartCreate).toHaveBeenNthCalledWith(2, props.onStartCreate.mock.calls[0][0]);
 
-    props.organizationCatalog = { positions: [], skills: skills.slice(0, 12) };
-    expect(button(preview(render(props)), '填入可编辑的 Agent 草稿').props.disabled).toBe(false);
-    expect(props.onStartCreate).not.toHaveBeenCalled();
+    props.draft = { ...props.onStartCreate.mock.calls[1][0], id: null };
+    view = render(props);
+    expect(text(view)).toContain('配置包引用 13 项技能，已选 0 项。');
+    expect(button(view, '核对技能')).toBeDefined();
     expect(props.onSave).not.toHaveBeenCalled();
   });
 });

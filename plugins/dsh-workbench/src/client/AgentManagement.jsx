@@ -5,6 +5,7 @@ import { AGENT_DESKTOP_LAYOUT_CSS } from './agent-desktop-layout.mjs';
 import { AGENT_TEMPLATES, agentCreationDraft, agentManagementDraftDirty, applyAgentProfileVersionToDraft, eligibleAgentManagers } from './agent-management.mjs';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
 import { normalizeAgentProfile } from '../shared/agent-profile.mjs';
+import { MAX_AGENT_SKILLS } from '../shared/agent-preset-skills.mjs';
 import { teamProposalForTemplate } from '../shared/team-workflows.mjs';
 import { OrganizationSuggestionsPanel } from './OrganizationSuggestionsPanel.jsx';
 import { agentDraftPreviewFromPresetFile, agentPresetProfileFromFile, presetFileFromAgentDraft } from './agent-preset-file.mjs';
@@ -383,7 +384,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   let presetDraftPreview = null;
   let presetDraftError = '';
   if (presetPreview) {
-    try { presetDraftPreview = agentDraftPreviewFromPresetFile(JSON.stringify({ schemaVersion: 1, type: 'agent-preset', profile: presetPreview }), suggestionAgents, organizationCatalog?.skills); }
+    try { presetDraftPreview = agentDraftPreviewFromPresetFile(JSON.stringify({ schemaVersion: 1, type: 'agent-preset', profile: presetPreview }), suggestionAgents, organizationCatalog?.skills, { allowManualSelection: true }); }
     catch (error) { presetDraftError = error.message; }
   }
   return <section className="agent-management" aria-label="Agent 管理">
@@ -486,7 +487,7 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
                 setDraftPresetOrigin({ ...presetSelection.origin, skillNames: presetDraftPreview.profile.skills });
                 setPresetSelection(null); setPresetImport(null); setCreationOpen(false); setAssistantOpen(false);
               }
-            }}>填入可编辑的 Agent 草稿</button>
+            }}>{presetDraftPreview?.requiresSkillSelection ? '填入草稿，手动选技能' : '填入可编辑的 Agent 草稿'}</button>
             <button className="button" type="button" disabled={busy || importingSkill || templateBusy} onClick={cancelPreview}>取消预览</button>
           </div>
         </header>
@@ -496,7 +497,8 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         {presetSelection.comparedWith && <PresetVersionChanges profile={presetPreview} previous={presetSelection.comparedWith} />}
         {presetDraftPreview && presetDraftPreview.draft.name !== presetPreview.name && <p>草稿名称 · <b>{presetDraftPreview.draft.name}</b>（与现有成员同名，已加上新建标记，可在草稿中改名）</p>}
         <p>交付内容：{presetPreview.deliverables || '未填写'}</p>
-        <PresetSkillReferences names={presetPreview.skills} skills={organizationCatalog?.skills} />
+        {presetDraftPreview?.requiresSkillSelection && <p>匹配到的技能超过 {MAX_AGENT_SKILLS} 项。草稿会保留配置文字，技能初始留空，可手动选择最多 {MAX_AGENT_SKILLS} 项。</p>}
+        <PresetSkillReferences names={presetPreview.skills} skills={organizationCatalog?.skills} requiresSkillSelection={presetDraftPreview?.requiresSkillSelection} />
         <details><summary>查看完整指令</summary><pre className="agent-skill-public-preview">{presetPreview.instructions}</pre></details>
         <p>模板字段：名称、职责、交付要求、指令和技能名称。项目归属、上级、模型供应方设置、工作区、权限、身份与历史记录留在本机。未匹配技能不会安装或绑定；填入草稿不会恢复授权或启动 Agent。保存后请在 DSH 核对模型配置，连接验证需另行确认。</p>
       </section>}
@@ -1093,12 +1095,13 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       {draft.positionId && !organizationCatalog?.positions?.some((item) => item.id === draft.positionId) && <option value={draft.positionId}>当前岗位不可用</option>}
     </select><small>岗位说明用于介绍工作，不改变权限。</small></label>
     <fieldset className="agent-profile-skills" tabIndex={-1}><legend>技能（可多选）</legend>
+      {(organizationCatalog?.skills?.length ?? 0) > MAX_AGENT_SKILLS && <p role="status">已选 {selectedSkills.length} / {MAX_AGENT_SKILLS} 项{selectedSkills.length >= MAX_AGENT_SKILLS ? '。取消一项后可以换选。' : '。'}</p>}
       {(organizationCatalog?.skills ?? []).map((skill) => {
         const checked = selectedSkills.includes(skill.id);
         const saved = savedSkills.includes(skill.id);
         const inactive = skill.catalog?.status === 'disabled';
         return <label className="agent-profile-check" key={skill.id}>
-          <input type="checkbox" disabled={busy || (inactive && !checked && !saved)} checked={checked} onChange={(event) => onDraftChange({
+          <input type="checkbox" disabled={busy || (!checked && (selectedSkills.length >= MAX_AGENT_SKILLS || (inactive && !saved)))} checked={checked} onChange={(event) => onDraftChange({
             ...draft, skillIds: event.target.checked ? [...new Set([...selectedSkills, skill.id])] : selectedSkills.filter((id) => id !== skill.id),
           })} />
           <span>{skill.name}<SkillCatalogSummary skill={skill} />
