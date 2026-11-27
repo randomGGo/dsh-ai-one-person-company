@@ -152,7 +152,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           createPersonalArchive: async input => {
             window.createdArchive = input;
             window.binding = { root: '/fixture/personal', bindingId: 'fixture-binding', identityValid: true };
-            return window.binding;
+            return { ...window.binding, created: true };
           },
           saveUnassignedTarget: async input => ({ ...input, id: 'desk-target', status: 'pending', createdAt: '2026-11-27T00:00:00Z' }),
         } : {}),
@@ -380,11 +380,51 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await input.fill('帮我生成协作档案');
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
       await desk.getByRole('heading', { name: '创建个人协作档案' }).waitFor();
+      await desk.getByRole('heading', { name: '通过 AI 对话整理' }).and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('button', { name: '改为逐项填写' }).press('Enter');
       for (let step = 0; step < 6; step++) await desk.getByRole('button', { name: '跳过', exact: true }).click();
-      await desk.getByRole('heading', { name: '拟建文件预览' }).waitFor();
+      await desk.getByText('预览将创建的文件（13 项）', { exact: true }).waitFor();
+      expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
+      await desk.getByRole('button', { name: '返回问答' }).press('Enter');
+      await desk.getByRole('button', { name: '改用 AI 对话' }).press('Enter');
+      await desk.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+          writeText: async (value) => { window.copiedPrompt = value; throw new Error('fixture copy unavailable'); },
+        } });
+      });
+      await desk.getByRole('button', { name: '复制建档提示词' }).press('Enter');
+      const copyField = desk.getByRole('textbox', { name: '建档提示词' });
+      await copyField.and(desk.locator(':focus')).waitFor();
+      expect(await copyField.evaluate(field => field.selectionStart === 0 && field.selectionEnd === field.value.length)).toBe(true);
+      expect(await desk.evaluate(() => window.copiedPrompt)).toContain('一次问一个最有用的问题');
+      expect(await desk.evaluate(() => window.copiedPrompt)).not.toContain('合成任务：整理工作台发布说明');
+      const paste = desk.getByRole('textbox', { name: '粘贴 AI 生成的草稿' });
+      const preview = desk.getByRole('button', { name: '核对草稿' });
+      await paste.fill('{"goal":"字段不足"}');
+      await preview.press('Enter');
+      await desk.getByRole('alert').filter({ hasText: /没有找到可用草稿/ }).waitFor();
+      const archiveDraft = { background: '合成背景', preference: '用中文报告', goal: '整理合成安装指南',
+        status: '已有第 1 版\n待核对安装步骤', bounds: '', project: '合成项目' };
+      await paste.fill('```json\n' + JSON.stringify(archiveDraft) + '\n```');
+      await preview.press('Enter');
+      await desk.getByRole('heading', { name: '核对并修改内容' }).and(desk.locator(':focus')).waitFor();
+      const goalField = desk.getByRole('textbox', { name: '任务目标', exact: true });
+      expect(await goalField.inputValue()).toBe(archiveDraft.goal);
+      await goalField.fill('整理修订后的合成安装指南');
+      await desk.getByRole('button', { name: '返回粘贴草稿' }).press('Enter');
+      expect(JSON.parse(await paste.inputValue()).goal).toBe('整理修订后的合成安装指南');
+      await desk.getByRole('button', { name: '关闭', exact: true }).press('Enter');
+      const keepEditing = desk.getByRole('button', { name: '继续编辑' });
+      await keepEditing.and(desk.locator(':focus')).waitFor();
+      await keepEditing.press('Enter');
+      await preview.press('Enter');
+      await desk.getByText(/^预览将创建的文件/).press('Enter');
+      await desk.getByText('04-项目档案/当前任务/00-任务入口.md', { exact: true }).press('Enter');
+      await desk.getByText(/## 目标\s+整理修订后的合成安装指南/u).waitFor();
       expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
       await desk.getByRole('button', { name: '确认新建并绑定' }).click();
       await desk.getByText('协作档案已新建并绑定。', { exact: true }).waitFor();
+      expect(await desk.evaluate(() => window.createdArchive)).toEqual({ ...archiveDraft, goal: '整理修订后的合成安装指南' });
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
       await desk.getByRole('button', { name: '关系画布', exact: true }).first().click();
       await desk.getByRole('button', { name: '总览', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();

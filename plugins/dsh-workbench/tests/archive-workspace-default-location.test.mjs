@@ -21,7 +21,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 });
 
 import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
-import { advancePersonalArchive, buildPersonalArchiveFiles, personalArchiveQuestions } from '../src/shared/personal-archive.mjs';
+import { advancePersonalArchive, buildPersonalArchiveFiles, parsePersonalArchiveDraft, personalArchiveQuestions } from '../src/shared/personal-archive.mjs';
 
 const temporary = [];
 const databases = [];
@@ -170,7 +170,7 @@ describe('default archive initialization', () => {
 
   it('creates a separate personal archive only when no archive is bound', async () => {
     const { adapter, base } = await fixture({ withDocuments: true });
-    const input = { background: '合成背景', preference: '先列清单', goal: '整理任务', status: '刚开始', bounds: '只用合成资料', project: '样例项目' };
+    const input = parsePersonalArchiveDraft('```json\n{"background":"合成背景","preference":"先列清单","goal":"整理任务","status":"刚开始","bounds":"只用合成资料","project":"样例项目"}\n```');
     const result = await adapter.createPersonalArchive(input);
     expect(result).toMatchObject({ created: true, bindingId: expect.any(String) });
     expect(result.root).toBe(path.join(base, 'Documents', 'AI协作档案'));
@@ -225,6 +225,21 @@ describe('default archive initialization', () => {
     }
     expect(draft).toMatchObject({ background: '第1项合成答案', preference: '第2项合成答案', goal: '', status: '第4项合成答案' });
     expect(Object.keys(buildPersonalArchiveFiles(draft))).toHaveLength(17);
+  });
+
+  it('accepts only supported paste fields and retains explicit boundaries without a task', () => {
+    const raw = { background: null, preference: ' 简短汇报 ', goal: '', status: '', bounds: '不擅自外发', project: '' };
+    const draft = parsePersonalArchiveDraft(JSON.stringify(raw));
+    expect(draft).toEqual({ ...raw, background: '', preference: '简短汇报' });
+    const fenced = '```json\n' + JSON.stringify(raw) + '\n```';
+    expect(parsePersonalArchiveDraft('这是草稿：\n' + fenced + '\n请先核对。')).toEqual(draft);
+    expect(Object.keys(buildPersonalArchiveFiles(draft))).toHaveLength(13);
+    expect(buildPersonalArchiveFiles(draft)['03-通用规则/01-AI执行与交付规则.md']).toContain('不擅自外发');
+    for (const malformed of ['[{}]', '{}', '{"goal":', '说明\n' + JSON.stringify(raw), '两个草稿：\n' + fenced + '\n' + fenced,
+      JSON.stringify({ ...raw, path: '不属于草稿字段' }), JSON.stringify({ ...raw, goal: ['工作'] }),
+      JSON.stringify({ ...raw, goal: '字'.repeat(601) })]) {
+      expect(parsePersonalArchiveDraft(malformed)).toBeNull();
+    }
   });
 
   it('protects an existing binding and an occupied destination', async () => {

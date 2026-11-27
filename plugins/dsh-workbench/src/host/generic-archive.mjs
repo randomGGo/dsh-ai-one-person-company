@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { validPersonalArchiveInput } from '../shared/personal-archive.mjs';
 
 const ROOT_NAME = 'generic-collaboration-archive';
 const USAGE_FILE = 'usage.json';
@@ -287,10 +288,7 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, now = 
   }
 
   async function createPersonalArchive(input) {
-    const fields = ['background', 'preference', 'goal', 'status', 'bounds', 'project'];
-    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== fields.length
-      || fields.some((field) => !Object.hasOwn(input, field) || input[field] !== null
-        && (typeof input[field] !== 'string' || input[field].length > 600))) throw new Error('personal-archive-input-invalid');
+    if (!validPersonalArchiveInput(input)) throw new Error('personal-archive-input-invalid');
     if (typeof archiveWorkspace.createPersonalArchive !== 'function') throw new Error('personal-archive-service-unavailable');
     const result = await archiveWorkspace.createPersonalArchive(input);
     return { root: result.root, created: result.created === true };
