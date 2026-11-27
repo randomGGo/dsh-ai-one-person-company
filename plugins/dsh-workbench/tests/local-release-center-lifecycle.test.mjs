@@ -155,8 +155,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
         checks++;
         if (checks === 1) return new Promise((_, reject) => { failFirstCheck = reject; });
         if (checks <= 3) throw new Error(['update-http-403', 'update-network-unavailable'][checks - 2]);
+        if (checks === 4) return { ...initial, latest: null, lastCheckOutcome: 'checked', message: 'update-no-compatible-baseline' };
         const latest = { ...states.get(name), lastCheckOutcome: 'checked', updateAvailable: true,
-          latest: { channel: 'stable', status: 'available', version: checks === 4 ? '0.1.2' : '0.1.3' } };
+          latest: { channel: 'stable', status: 'available', version: checks === 5 ? '0.1.2' : '0.1.3' } };
         states.set(name, latest);
         return latest;
       });
@@ -196,6 +197,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(page.locator('.release-metadata-feedback'), '发行源拒绝访问');
       await check.click();
       await expectText(page.locator('.release-metadata-feedback'), '无法连接 GitHub');
+      await check.click();
+      await expectText(releaseStatus, '当前渠道暂时没有可从本机版本直接安装的更新。');
+      expect(await page.getByRole('button', { name: '下载更新', exact: true }).count()).toBe(0);
       await check.click();
       await expectText(page.locator('.release-metadata-feedback'), '有新版本 0.1.2 可下载');
       expect(actionCalls.get(name) ?? 0).toBe(0);

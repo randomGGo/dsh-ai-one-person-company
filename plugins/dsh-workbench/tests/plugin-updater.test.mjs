@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildUpdatePackage, encodeUpdateZip, writeUpdatePackage } from '../scripts/package-update.mjs';
 import { createPluginUpdater, readAuthenticatedStagedUpdate } from '../src/host/plugin-updater.mjs';
 import { pluginRootContract } from '../scripts/safe-start-layout.mjs';
+import { updateBaselineLabel } from '../src/shared/release-source.mjs';
 import releaseNotes from '../src/release/current.json' with { type: 'json' };
 
 const require = createRequire(path.join(process.cwd(), 'package.json'));
@@ -123,6 +124,59 @@ try {
     if (name !== 'update-manifest.json') fs.writeFileSync(path.join(installed, name), bytes);
   }
   const hostUrl = pathToFileURL(path.join(installed, 'index.mjs')).href;
+  const compatibilityPolicy = { ...previous, commit: '1'.repeat(40) };
+  const compatiblePackage = buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    safeInstallEvidence: { ...evidence, previous: compatibilityPolicy, restored: compatibilityPolicy } });
+  const compatibilityLabel = updateBaselineLabel(compatiblePackage.manifest.installPolicy, dshCompatibility);
+  assert.equal(compatibilityLabel, `workbench-from:0.0.9/${'1'.repeat(40)}/${dshCompatibility}`);
+  const listedRelease = (tag, id, pkg, label) => ({ draft: false, prerelease: false, tag_name: tag,
+    html_url: `https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/${tag}`,
+    assets: [{ id, name: 'ai-workbench-update.zip', label, state: 'uploaded', size: pkg.archive.length, digest: `sha256:${pkg.sha256}` }] });
+  const compatible = listedRelease('v0.1.0', 52, compatiblePackage, compatibilityLabel);
+  const compatibleLower = listedRelease('v0.0.10', 53, compatiblePackage, compatibilityLabel);
+  const newerWrongBuild = listedRelease('v0.2.0', 54, compatiblePackage, compatibilityLabel.replace('1'.repeat(40), '2'.repeat(40)));
+  const newerWrongDsh = listedRelease('v0.3.0', 55, compatiblePackage, compatibilityLabel.replace(dshCompatibility, '0.3.0'));
+  const unlabeledHistory = listedRelease('v0.4.0', 56, compatiblePackage, 'Package');
+  const newest = listedRelease('v1.0.0', 57, compatiblePackage, compatibilityLabel.replace('0.0.9/', '0.8.0/'));
+  const markedStateDir = path.join(root, 'marked-state');
+  const markedRequests = [];
+  let currentRecent = [compatibleLower, newest, newerWrongDsh, unlabeledHistory, compatible, newerWrongBuild];
+  let returnedCompatible = compatible;
+  let returnedArchive = compatiblePackage.archive;
+  const compatibleFetch = async (url) => {
+    const urlPath = new URL(url);
+    markedRequests.push(`${urlPath.pathname.split('/releases')[1]}${urlPath.search}`);
+    if (url.endsWith('/latest')) return response(200, newest);
+    if (url.endsWith('?per_page=10')) return response(200, currentRecent.map(item => item === compatible ? returnedCompatible : item));
+    if (url.endsWith('/assets/52')) return response(200, returnedArchive);
+    if (url.endsWith('/tags/v0.1.0')) return response(200, returnedCompatible);
+    throw new Error('Unexpected update request');
+  };
+  const marked = makeUpdater(markedStateDir, { hostUrl, runningBuildTime: buildTime, fetchImpl: compatibleFetch });
+  const markedMetadata = await marked.refreshMetadata();
+  assert.deepEqual(markedRequests, ['/latest', '?per_page=10']);
+  assert.equal(markedMetadata.latest.version, '0.1.0');
+  assert.equal(markedMetadata.staged, null);
+  const markedStaged = await marked.checkNow();
+  assert.deepEqual(markedRequests.slice(2), ['/latest', '?per_page=10', '/assets/52']);
+  assert.equal(markedStaged.staged.version, '0.1.0');
+  const markedAdmission = { stateDir: markedStateDir, currentVersion: '0.0.9', dshCompatibility, fetchImpl: compatibleFetch };
+  assert.equal((await readAuthenticatedStagedUpdate(markedAdmission)).manifest.installPolicy.previousCommit, compatibilityPolicy.commit);
+
+  returnedCompatible = listedRelease('v0.1.0', 52, safePackage, compatibilityLabel);
+  returnedArchive = safePackage.archive;
+  await assert.rejects(marked.checkNow(), /update-release-baseline-mismatch/);
+  assert.equal(marked.getState().staged.path, markedStaged.staged.path);
+  currentRecent = [newest, newerWrongBuild, newerWrongDsh, unlabeledHistory];
+  const noCompatible = await marked.refreshMetadata();
+  assert.equal(noCompatible.message, 'update-no-compatible-baseline');
+  assert.equal(noCompatible.updateAvailable, false);
+  assert.equal(noCompatible.staged.path, markedStaged.staged.path);
+  const unidentified = makeUpdater(path.join(root, 'unknown-build'), { fetchImpl: compatibleFetch });
+  await assert.rejects(unidentified.refreshMetadata(), /update-current-build-unverified/);
+  await unidentified.close();
+  await marked.close();
+
   const offline = makeUpdater(offlineStateDir, { now: () => now, hostUrl, runningBuildTime: buildTime });
   assert.equal(offline.getState().channel, 'stable');
   assert.equal(offline.getState().lastCheckDue, true);

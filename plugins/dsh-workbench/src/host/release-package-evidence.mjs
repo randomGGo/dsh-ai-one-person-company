@@ -52,7 +52,7 @@ function readBuild(directory, expectedVersion, read = readFile) {
   };
 }
 
-function readInstalled({ hostUrl, currentVersion, runningBuildTime }) {
+export function readInstalledReleaseEvidence({ hostUrl, currentVersion, runningBuildTime }) {
   if (!hostUrl || !runningBuildTime) return { status: 'unavailable' };
   try {
     const host = fs.realpathSync(fileURLToPath(hostUrl));
@@ -123,7 +123,7 @@ function readLastSafeStart(stateDir, stagedDigest) {
 export function readReleasePackageEvidence(options) {
   const staged = readStaged(options);
   return {
-    installed: readInstalled(options),
+    installed: readInstalledReleaseEvidence(options),
     staged: staged ? { ...staged, version: versionText(options.staged.version), channel: options.staged.channel,
       receivedAt: options.staged.receivedAt ?? null,
       receiptIdentity: options.staged.receipt ? {

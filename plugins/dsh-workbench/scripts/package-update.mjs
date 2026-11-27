@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyReleaseProvenance } from './release-provenance.mjs';
 import { hashPluginRootContract } from './safe-start-layout.mjs';
-import { RELEASE_OWNER as OWNER, RELEASE_REPO as REPO } from '../src/shared/release-source.mjs';
+import { RELEASE_OWNER as OWNER, RELEASE_REPO as REPO, updateBaselineLabel } from '../src/shared/release-source.mjs';
 
 const PLUGIN_PREFIX = 'plugins/dsh-workbench/';
 const PLUGIN_NAME = '@local/dsh-workbench';
@@ -210,6 +210,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const result = writeUpdatePackage({ distPath: args['--dist'], channel: args['--channel'], tagName: args['--tag'], outputPath: args['--output'],
       safeInstallEvidence: evidencePath ? JSON.parse(fs.readFileSync(evidencePath, 'utf8')) : null });
     process.stdout.write(`${result.fileName} ${result.archive.byteLength} bytes sha256:${result.sha256}\n`);
+    if (result.manifest.installPolicy) process.stdout.write(`release-asset-label=${updateBaselineLabel(result.manifest.installPolicy, result.manifest.dshCompatibility)}\n`);
   } catch (error) {
     process.stderr.write(`${error?.message ?? 'update-package-failed'}\n`);
     process.exitCode = 1;

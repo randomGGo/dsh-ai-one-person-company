@@ -4,8 +4,8 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import { verifyReleaseProvenance, verifyReleaseProvenanceBytes } from '../../scripts/release-provenance.mjs';
-import { readReleasePackageEvidence } from './release-package-evidence.mjs';
-import { RELEASE_OWNER as OWNER, RELEASE_REPO as REPO, RELEASE_REPOSITORY } from '../shared/release-source.mjs';
+import { readInstalledReleaseEvidence, readReleasePackageEvidence } from './release-package-evidence.mjs';
+import { RELEASE_OWNER as OWNER, RELEASE_REPO as REPO, RELEASE_REPOSITORY, UPDATE_BASELINE_LABEL_PREFIX } from '../shared/release-source.mjs';
 
 const FORMAT = 'dsh-workbench-update';
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
@@ -116,7 +116,15 @@ function validateReleaseMetadata(release, channel) {
     || !Number.isSafeInteger(matches[0].id)) throw new Error('update-release-asset-missing');
   const digest = matches[0].digest;
   if (typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('update-release-digest-missing');
-  return { tag, version: tag.replace(/^v/, ''), asset: matches[0], releaseUrl: release.html_url };
+  const asset = matches[0];
+  let baseline = null;
+  if (typeof asset.label === 'string' && asset.label.startsWith(UPDATE_BASELINE_LABEL_PREFIX)) {
+    const [version, commit, dshCompatibility, ...extra] = asset.label.slice(UPDATE_BASELINE_LABEL_PREFIX.length).split('/');
+    if (extra.length || !validVersion(version) || !/^[a-f0-9]{40}$/.test(commit ?? '') || !validVersion(dshCompatibility)
+      || compareVersions(version, tag.replace(/^v/, '')) >= 0) throw new Error('update-release-baseline-invalid');
+    baseline = { version, commit, dshCompatibility };
+  }
+  return { tag, version: tag.replace(/^v/, ''), asset, releaseUrl: release.html_url, baseline };
 }
 
 async function readResponseBytes(response, maxBytes, signal) {
@@ -266,6 +274,13 @@ function validateManifest(files, { currentVersion, dshCompatibility, channel, ex
   }
   const actualOuterHash = expectedDigest ? expectedDigest.replace(/^sha256:/, '') : null;
   if (expectedSource && (expectedSource.tag !== source.tagName || expectedSource.version !== manifest.package.version)) throw new Error('update-release-metadata-mismatch');
+  const baseline = expectedSource?.baseline;
+  const policy = manifest.installPolicy;
+  if (baseline && (manifest.dshCompatibility !== baseline.dshCompatibility || policy?.formatVersion !== 1
+    || policy.databaseSchemaEffect !== 'none' || policy.onFailure !== 'asset-only-rollback-preserve-database'
+    || policy.previousVersion !== baseline.version || policy.previousCommit !== baseline.commit)) {
+    throw new Error('update-release-baseline-mismatch');
+  }
   const provenance = files.get('release-provenance.json');
   const provenanceSidecar = files.get('release-provenance.json.sha256');
   if (!provenance || !provenanceSidecar) throw new Error('update-provenance-missing');
@@ -632,6 +647,32 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         state.latest = { version: found.version, tag: found.tag, channel: state.channel, status: 'up-to-date' };
         state.message = '当前已是该渠道最新版本。';
         return;
+      }
+      if (found.baseline) {
+        const installed = readInstalledReleaseEvidence({ hostUrl, currentVersion, runningBuildTime });
+        if (installed.status !== 'verified-on-disk' || !installed.build.commit || installed.build.dirty !== false) {
+          throw new Error('update-current-build-unverified');
+        }
+        const applies = candidate => candidate.baseline?.version === currentVersion && candidate.baseline.commit === installed.build.commit
+          && candidate.baseline.dshCompatibility === dshCompatibility;
+        if (!applies(found)) {
+          const recent = stable ? safeJson(await readResponseBytes(
+            await fetchReleaseMetadata('?per_page=10', releaseSignal, responses), 1024 * 1024, releaseSignal)) : candidates;
+          if (!Array.isArray(recent)) throw new Error('update-release-invalid');
+          found = null;
+          for (const candidate of recent.slice(0, 10)) {
+            let checked;
+            try { checked = validateReleaseMetadata(candidate, state.channel); }
+            catch { continue; }
+            if (applies(checked) && compareVersions(checked.version, currentVersion) > 0
+              && (!found || compareVersions(checked.version, found.version) > 0)) found = checked;
+          }
+          if (!found) {
+            state.latest = null;
+            state.message = 'update-no-compatible-baseline';
+            return;
+          }
+        }
       }
       return found;
   }
