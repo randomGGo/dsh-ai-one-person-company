@@ -219,6 +219,46 @@ describe('card archive Host contract', () => {
     expect(service.get(root.id)).toEqual(closed);
   });
 
+  it('archives manually delivered steps without starting either attempt or ignoring an unrelated pending task', async () => {
+    const { store } = openStore();
+    ensureDefaultOrganization(store);
+    const manager = await store.createAgent({ name: '分工负责人' });
+    const executor = await store.createAgent({ name: '未启动子交办的成员' });
+    const card = store.saveCard({ title: '人工交付卡', responsibleAgentId: manager.id });
+    const root = store.createHandoff({ requestId: randomUUID(), goal: '由负责人录入交付结果', cardId: card.id, agentId: manager.id });
+    const service = createGoalWorkflowService(store);
+    const plan = service.update({ handoffId: root.id, action: 'plan', steps: [{ title: '汇总资料', acceptance: '提供可核对的摘要' }] });
+    const input = { handoffId: root.id, stepId: plan.steps[0].id };
+    const first = service.update({ ...input, action: 'dispatch', agentId: executor.id }).steps[0].childHandoffId;
+    service.update({ ...input, action: 'submit', summary: '手动录入第一轮结果' });
+    service.update({ ...input, action: 'review', decision: 'rework', note: '补全第二类金额' });
+    const second = service.update({ ...input, action: 'dispatch', agentId: executor.id }).steps[0].childHandoffId;
+    service.update({ ...input, action: 'submit', summary: '手动录入补全后的结果' });
+    const reviewed = service.update({ ...input, action: 'review', decision: 'accept', note: '核对通过' });
+    const preview = () => store.previewAgentRetirement(executor.id);
+    expect(preview().retirementAllowed).toBe(false);
+    service.recordDeliveryAcceptance({ ...input, attempt: 2, resultDigest: reviewed.steps[0].attempts[1].resultDigest });
+
+    const ordinary = store.createHandoff({ requestId: randomUUID(), goal: '真正待启动的独立任务', cardId: card.id, agentId: executor.id });
+    store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'queued',?)")
+      .run(first, new Date().toISOString());
+    expect(preview().blockers).toContainEqual({ kind: 'handoff', id: first, status: 'queued' });
+    expect(store.cardArchiveBlockers(card.id)).toContainEqual({ kind: 'unfinished-handoff', id: first, status: 'pending' });
+    store.db.prepare('DELETE FROM workbench_execution_queue WHERE handoff_id=?').run(first);
+
+    expect(preview().blockers).toEqual([{ kind: 'handoff', id: ordinary.id, status: 'pending' }]);
+    expect(store.cardArchiveBlockers(card.id)).toEqual([{ kind: 'unfinished-handoff', id: ordinary.id, status: 'pending' }]);
+    store.cancelQueuedHandoff(ordinary.id);
+    const retirement = preview();
+    expect(retirement.retirementAllowed).toBe(true);
+    expect(retirement.handoffs).toEqual(expect.arrayContaining([first, second].map(id => ({ id, status: 'workflow-manual-delivery' }))));
+    expect(store.retireAgent({ agentId: executor.id, expectedPreviewDigest: retirement.previewDigest })).toMatchObject({ retired: true });
+    expect(store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: card.updatedAt }).archivedAt).toBeTruthy();
+    for (const id of [first, second]) expect(store.getHandoff(id).execution).toMatchObject({ status: 'pending', sessionId: null, queue: null });
+    expect(service.get(root.id).steps[0].attempts.map(attempt => attempt.result.summary))
+      .toEqual(['手动录入第一轮结果', '手动录入补全后的结果']);
+  });
+
   it('exposes archive actions only through Owner product actions and advertises Host capability', async () => {
     const { store, stateDir } = openStore();
     ensureDefaultOrganization(store);

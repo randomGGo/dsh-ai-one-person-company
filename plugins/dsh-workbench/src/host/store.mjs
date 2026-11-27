@@ -6,6 +6,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { isIdleTaskExecution, workflowRootBinding } from '../shared/active-workflow-step.mjs';
+import { goalWorkflowRequestIdFor } from './goal-workflow.mjs';
 import path from 'node:path';
 import { isPromise } from 'node:util/types';
 import { DatabaseSync } from 'node:sqlite';
@@ -2104,7 +2105,7 @@ export class WorkbenchStore {
       WHEN h.execution_status='pending' AND q.state='cancelled' THEN 'cancelled'
       ELSE h.execution_status END`;
     const hasWorkflows = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflows'").get());
-    const handoffs = this.db.prepare(`SELECT h.id,${executionStatusSql} AS status${hasWorkflows ? ',w.binding_json,w.workflow_json' : ''}
+    const handoffs = this.db.prepare(`SELECT h.id,h.card_id AS cardId,q.handoff_id AS queuedId,${executionStatusSql} AS status${hasWorkflows ? ',w.binding_json,w.workflow_json' : ''}
       FROM workbench_handoffs h LEFT JOIN workbench_execution_queue q ON q.handoff_id=h.id
       ${hasWorkflows ? "LEFT JOIN workbench_goal_workflows w ON w.handoff_id=h.id AND h.execution_status='pending' AND q.handoff_id IS NULL" : ''}
       WHERE h.agent_id=? ORDER BY h.id`).all(agentId).map((row) => {
@@ -2112,7 +2113,8 @@ export class WorkbenchStore {
       if (row.workflow_json) {
         try { workflow = JSON.parse(row.workflow_json); } catch { workflow = null; }
       }
-      const closed = this.closedWorkflowRootStatus(row.id, workflow, row.binding_json);
+      const closed = hasWorkflows && row.status === 'pending' && !row.queuedId
+        ? this.workflowHandoffStatusForArchive(row.id, row.cardId, workflow, row.binding_json) : null;
       return { id: row.id, status: closed ?? row.status ?? 'unknown',
         blocked: !closed && !['completed', 'failed', 'cancelled'].includes(row.status) };
     });
@@ -2432,14 +2434,49 @@ export class WorkbenchStore {
     });
   }
 
-  closedWorkflowRootStatus(handoffId, workflow, bindingJson) {
-    if (workflow?.handoffId !== handoffId || !['complete', 'archived'].includes(workflow.status)
+  closedWorkflowStatus(root, workflow, bindingJson) {
+    if (!root || workflow?.handoffId !== root.id || !['complete', 'archived'].includes(workflow.status)
       || !Array.isArray(workflow.steps) || !workflow.steps.length || workflow.steps.some(step => step?.status !== 'accepted')) return null;
     if (workflow.status === 'complete' && completedWorkflowDeliverySummary(workflow)?.acceptedSteps !== workflow.steps.length) return null;
     if (workflow.status === 'archived' && !Number.isFinite(Date.parse(workflow.archivedAt))) return null;
-    const handoff = this.getHandoff(handoffId);
-    if (!isIdleTaskExecution(handoff?.execution) || bindingJson !== JSON.stringify(workflowRootBinding(handoff))) return null;
+    if (bindingJson !== JSON.stringify(workflowRootBinding(root))) return null;
     return workflow.status === 'archived' ? 'workflow-archived' : 'workflow-completed';
+  }
+
+  workflowHandoffStatusForArchive(id, cardId, workflow, bindingJson) {
+    if (workflow) {
+      const root = this.getHandoff(id);
+      return isIdleTaskExecution(root?.execution) ? this.closedWorkflowStatus(root, workflow, bindingJson) : null;
+    }
+    if (!cardId) return null;
+    const matches = this.db.prepare(`SELECT w.handoff_id,w.binding_json,w.workflow_json
+      FROM workbench_goal_workflows w JOIN workbench_handoffs root ON root.id=w.handoff_id
+      WHERE root.card_id=? AND CASE WHEN json_valid(w.workflow_json) THEN EXISTS (
+        SELECT 1 FROM json_each(w.workflow_json,'$.steps') step
+        CROSS JOIN json_each(CASE WHEN step.type='object' THEN step.value END,'$.attempts') attempt
+        WHERE CASE WHEN attempt.type='object' THEN json_extract(attempt.value,'$.childHandoffId') END=?) END LIMIT 2`).all(cardId, id);
+    if (matches.length !== 1) return null;
+    const child = this.getHandoff(id);
+    if (!isIdleTaskExecution(child?.execution)) return null;
+    const saved = matches[0];
+    const parent = JSON.parse(saved.workflow_json);
+    if (!this.closedWorkflowStatus(this.getHandoff(saved.handoff_id), parent, saved.binding_json)) return null;
+    const attempts = parent.steps.flatMap(step => (Array.isArray(step.attempts) ? step.attempts : [])
+      .filter(attempt => attempt?.childHandoffId === id).map(attempt => ({ step, attempt })));
+    if (attempts.length !== 1) return null;
+    const { step, attempt } = attempts[0];
+    const latest = attempt.attempt === step.attempt;
+    const expectedStatus = latest ? 'accepted' : 'rework';
+    const result = attempt.result;
+    if (attempt.assigneeId !== child.agentId || attempt.status !== expectedStatus
+      || attempt.review?.decision !== (latest ? 'accept' : 'rework')
+      || (latest && (step.childHandoffId !== id || step.assigneeId !== child.agentId || JSON.stringify(step.result) !== JSON.stringify(result)))
+      || !Number.isSafeInteger(attempt.attempt) || attempt.attempt < 1 || attempt.attempt > step.attempt
+      || child.requestId !== goalWorkflowRequestIdFor(parent.handoffId, step.id, attempt.attempt)
+      || result?.source !== 'owner' || result.actorId !== null || result.recoveredFiles
+      || typeof result.summary !== 'string' || !result.summary.trim()
+      || attempt.resultDigest !== createHash('sha256').update(JSON.stringify(result)).digest('hex')) return null;
+    return 'workflow-manual-delivery';
   }
 
   cardArchiveBlockers(cardId) {
@@ -2458,7 +2495,8 @@ export class WorkbenchStore {
       WHERE h.card_id=? AND h.execution_status IN ('pending','starting','running','interrupted') ORDER BY h.created_at,h.id`).all(cardId)) {
       if (row.status === 'pending' && row.queueState === 'cancelled') continue;
       const saved = workflows.get(row.id);
-      if (row.status === 'pending' && this.closedWorkflowRootStatus(row.id, saved?.workflow, saved?.binding)) continue;
+      if (hasWorkflows && row.status === 'pending' && row.queueState === null
+        && this.workflowHandoffStatusForArchive(row.id, cardId, saved?.workflow, saved?.binding)) continue;
       blockers.push({ kind: 'unfinished-handoff', id: row.id, status: row.status });
     }
     for (const row of this.db.prepare(`SELECT id,status FROM workbench_unassigned_targets
