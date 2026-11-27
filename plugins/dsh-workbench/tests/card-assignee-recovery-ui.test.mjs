@@ -37,6 +37,7 @@ const fixture = `
   adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, unassignedTargets: targets, nativeTextAuthorizations, teamProposalAgents: [inactive],
     cardArchiveCapability: Boolean(window.cardArchiveFixture)});
   if (window.cardArchiveFixture) {
+    adapter.sharedBridge = true;
     writes.archives = [];
     window.blockArchive = true;
     const original = cards.find(item => item.id === 'healthy');
@@ -45,9 +46,7 @@ const fixture = `
       snapshot: { card: structuredClone(original), agent: agents[0] }, execution: { status: 'completed', result: { summary: '合成历史结果' }}});
     adapter.getHandoff = async id => structuredClone(handoffs.find(task => task.id === id));
     adapter.listArchivedCards = async () => structuredClone(archived);
-    adapter.setCardArchived = async input => {
-      writes.archives.push(input);
-      if (window.blockArchive) return { status: 'blocked', cardId: input.cardId, reasons: ['pending-target', 'pending-delivery-acceptance'] };
+    const moveCard = input => {
       const before = input.archived ? cards : archived;
       const after = input.archived ? archived : cards;
       const index = before.findIndex(item => item.id === input.cardId && item.updatedAt === input.expectedUpdatedAt);
@@ -56,6 +55,15 @@ const fixture = `
       const saved = { ...card, archivedAt: input.archived ? '2026-11-27T06:00:00Z' : null, updatedAt: '2026-11-27T06:00:00Z' };
       after.push(saved);
       return structuredClone(saved);
+    };
+    window.changeCardArchiveInOtherWindow = archive => {
+      const current = (archive ? cards : archived).find(item => item.id === original.id);
+      return moveCard({ cardId: original.id, archived: archive, expectedUpdatedAt: current.updatedAt });
+    };
+    adapter.setCardArchived = async input => {
+      writes.archives.push(input);
+      if (window.blockArchive) return { status: 'blocked', cardId: input.cardId, reasons: ['pending-target', 'pending-delivery-acceptance'] };
+      return moveCard(input);
     };
   }
   if (window.targetRecoveryFixture) {
@@ -271,6 +279,29 @@ it('archives a card, keeps its historical task readable, and restores new assign
     { cardId: 'healthy', archived: true, expectedUpdatedAt: '2026-11-25T01:00:00Z' },
     { cardId: 'healthy', archived: false, expectedUpdatedAt: '2026-11-27T06:00:00Z' },
   ], 0, 0]);
+}, { cardArchive: true }), 15_000);
+
+it('refreshes active and open archived card lists after changes in another window', () => withWorkbench(async page => {
+  await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+  const currentCard = page.getByRole('button', { name: '负责人可用卡', exact: true });
+  const panel = page.locator('.overview-card-archives');
+  const restore = panel.getByRole('button', { name: '恢复卡片：负责人可用卡', exact: true });
+  const refresh = page.getByRole('button', { name: '刷新工作台', exact: true });
+  await panel.getByText('已归档卡片', { exact: true }).press('Enter');
+  await panel.getByText('暂无已归档的卡片。', { exact: true }).waitFor();
+  await currentCard.waitFor();
+
+  await page.evaluate(() => window.changeCardArchiveInOtherWindow(true));
+  await refresh.press('Enter');
+  await currentCard.waitFor({ state: 'hidden' });
+  await restore.waitFor();
+
+  await page.evaluate(() => window.changeCardArchiveInOtherWindow(false));
+  await refresh.press('Enter');
+  await currentCard.waitFor();
+  await panel.getByText('暂无已归档的卡片。', { exact: true }).waitFor();
+  expect(await restore.count()).toBe(0);
+  expect(await page.evaluate(() => writes.archives)).toEqual([]);
 }, { cardArchive: true }), 15_000);
 
 it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread followup: %s', mode => withWorkbench(async page => {

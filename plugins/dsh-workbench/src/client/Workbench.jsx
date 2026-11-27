@@ -3807,6 +3807,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       });
       const applied = await Promise.race([reload(true, readVisibleWorkspace, () => active && writeEpochRef.current === readEpoch), deadline]);
       if (!applied) throw new Error('工作区已变化，请重新读取。');
+      setCardArchiveRevision(old => old + 1);
       latestWorkspaceRead.current = new Date();
       setScheduleSave(previous => previous?.adapter === adapter && previous.status === 'unknown' ? null : previous);
       setRefreshStatus(null);
