@@ -267,9 +267,11 @@ function keepCeoKeyboardFocusVisible({ target, currentTarget: support }) {
   afterKeyboardFocusScroll(target, () => clearStickyCeoToolbar(target, support));
 }
 
-function revealTaskControl(target, panel, block, anchor = target) {
+function revealTaskControl(target, panel, block, anchor = target, { withinTaskPane = false } = {}) {
   if (!target || !anchor) return;
-  anchor.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
+  const scrollInTaskPane = withinTaskPane && panel?.parentElement?.classList.contains('todo-task-route')
+    && panel.contains(anchor) && /^(auto|scroll)$/.test(getComputedStyle(panel).overflowY);
+  anchor.scrollIntoView({ block, inline: 'nearest', behavior: 'instant', container: scrollInTaskPane ? 'nearest' : 'all' });
   clearStickyTaskHeader(anchor, panel);
   target.focus({ preventScroll: true });
 }
@@ -1175,7 +1177,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           focus?.focus({ preventScroll: true });
           detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
         } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current,
-          fileHeading || (openTaskSection === 'review' && sectionControl) ? 'start' : 'nearest');
+          fileHeading || (openTaskSection === 'review' && sectionControl) ? 'start' : 'nearest', undefined,
+          { withinTaskPane: activeTab === 'todo' && openTaskSection === 'workflow' });
       };
       if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
         restoreDetailOrigin(linkedOrigin, focusTask, () => clearStickyTaskHeader(linkedOrigin.element, detailRef.current));
@@ -3794,7 +3797,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const historyLabel = selectedCard ? '同卡交办记录' : '普通问答记录';
   const CardContext = todoTaskHeading ? 'details' : 'div';
   const focusPlanControl = useCallback((field) => revealTaskControl(field, detailRef.current, 'nearest'), []);
-  const focusTaskRegionControl = useCallback((target, region) => revealTaskControl(target, detailRef.current, 'start', region), []);
+  const focusTaskRegionControl = useCallback((target, region, options) => revealTaskControl(target, detailRef.current, 'start', region, options), []);
   const focusTaskOverview = () => {
     detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
     cardDetailHeadingRef.current?.focus({ preventScroll: true });

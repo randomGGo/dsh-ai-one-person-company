@@ -665,13 +665,14 @@ it('returns from workflow child tasks to the actual opener even when it was not 
       const task = (id, goal, owner = agent) => ({ id, goal, cardId: card.id, requestId: id + '-request', agentId: owner.id,
         createdAt: '2026-11-20T00:00:00Z', execution: { status: 'pending' }, snapshot: { version: 1, card, agent: owner } });
       const parent = task('parent', '合成父交付');
+      const todoReview = task('todo-review', '合成待办复核');
       const child = task('child', '合成执行子任务');
       const review = task('review', '合成独立复核', reviewer);
       const retryReview = { ...task('retry-review', '合成再次独立复核', reviewer),
         execution: { status: 'pending', sessionId: 'new-review-session', requestId: 'new-review-request' } };
       const collector = task('collector', '合成结果收集');
       const rework = task('rework', '合成返工复核', reviewer);
-      const tasks = [parent, child, review, collector, rework];
+      const tasks = [parent, child, review, collector, rework, todoReview];
       const currentDigest = 'b'.repeat(64);
       const step = (id, title, fields) => ({ id, title, status: 'accepted', attempt: 1, acceptance: '核对合成结果', attempts: [], ...fields });
       const workflow = { handoffId: parent.id, status: 'active', steps: [
@@ -694,12 +695,13 @@ it('returns from workflow child tasks to the actual opener even when it was not 
       window.retryReviewReads = 0;
       const adapter = {
         getWorkspace: async () => ({ cards: [card], agents: [agent, reviewer], handoffs: tasks.filter(task => task.id !== collector.id),
-          goalWorkflowCapability: true, taskWorkspaceBindingCapability: true, workflowDecisions: [decision] }),
+          goalWorkflowCapability: true, taskWorkspaceBindingCapability: true, workflowDecisions: [decision],
+          activeWorkflowSteps: [{ handoffId: todoReview.id, stepId: 'retry-review', status: 'submitted', title: '再次复核', attempt: 2 }] }),
         getHandoff: async id => id === retryReview.id ? (++window.retryReviewReads === 1
           ? { ...retryReview, execution: { ...retryReview.execution, requestId: 'old-review-request' } } : retryReview)
           : tasks.find(item => item.id === id),
         inspectTaskDeliverables: async () => { window.fileInspectionReads++; throw new Error('Unexpected inspection'); },
-        getGoalWorkflow: async id => id === parent.id ? workflow : id === child.id ? childWorkflow : null,
+        getGoalWorkflow: async id => id === parent.id ? workflow : id === todoReview.id ? { ...workflow, handoffId: id } : id === child.id ? childWorkflow : null,
         getGoalWorkflowContinuation: async id => id === parent.id ? { status: 'unknown-result', decisions: [decision],
           dispatches: 1, maxDispatches: 2, modelRequests: 1, maxModelRequests: 3 } : null,
         listCardLinks: async () => ({ links: [] }),
@@ -727,6 +729,40 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
     const decisions = page.getByRole('region', { name: '需要你决定' });
+    const hostLayout = await page.addStyleTag({ content: 'body { overflow: auto; } #root { height: calc(100% + 240px); }' });
+    const reviewFromTodo = page.getByRole('region', { name: '任务筛选结果' })
+      .getByRole('button', { name: '查看待复核步骤：合成待办复核', exact: true });
+    const backToTodo = page.getByRole('button', { name: '返回待办', exact: true });
+    for (const width of [1440, 940, 720]) {
+      await page.setViewportSize({ width, height: 690 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await reviewFromTodo.press('Enter');
+      const target = page.getByRole('heading', { name: '步骤 5 · 再次复核', exact: true });
+      await target.and(page.locator(':focus')).waitFor();
+      const positions = await backToTodo.evaluate(button => {
+        const panel = button.closest('.detail-panel');
+        const visible = element => {
+          const box = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        };
+        return { page: window.scrollY, workbench: panel.closest('.workbench').scrollTop,
+          step: visible(document.activeElement), back: visible(button) };
+      });
+      expect(positions, `${width}px viewport`).toMatchObject({ page: 0, workbench: 0, step: true });
+      if (width === 720) {
+        await backToTodo.evaluate(button => { button.closest('.detail-panel').scrollTop = 0; });
+      } else {
+        expect(positions.back, `${width}px pinned return control`).toBe(true);
+      }
+      expect(await backToTodo.evaluate(button => {
+        const box = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      })).toBe(true);
+      await backToTodo.press('Enter');
+      await reviewFromTodo.and(page.locator(':focus')).waitFor();
+      expect(await reviewFromTodo.evaluate(button => [window.scrollY, button.closest('.workbench').scrollTop])).toEqual([0, 0]);
+    }
+    await hostLayout.evaluate(style => style.remove());
     await decisions.getByRole('button', { name: '查看根任务：合成父交付', exact: true }).press('Enter');
     const source = page.getByRole('region', { name: '目标工作流', exact: true });
     await source.getByRole('button', { name: '读取收集任务详情', exact: true }).waitFor();

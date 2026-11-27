@@ -336,7 +336,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           .find(element => element.dataset.workflowStep === stepFocus.stepId);
         const heading = step?.querySelector('header > h5');
         setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
-        if (heading) onFocusDeliveryReceipt?.(heading);
+        if (heading) onFocusDeliveryReceipt?.(heading, undefined, { withinTaskPane: true });
       }
       onStepFocused?.(stepFocus);
     });
