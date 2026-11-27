@@ -22,7 +22,7 @@ function contextGovernanceReasonLabel(reason) {
   return labels[reason] ?? (String(reason).startsWith('archive-') ? '档案维护状态尚未满足接续条件，请检查档案维护记录后重试。' : '操作未完成，请检查当前状态后重试。');
 }
 
-export function ContextGovernancePanel({ adapter, handoff, handoffs, overviewAvailable, onOpenArchiveMaintenance }) {
+export function ContextGovernancePanel({ adapter, handoff, handoffs, overviewAvailable, onOpenArchiveMaintenance, onReturnToContinuation }) {
   const [opened, setOpened] = useState(false);
   const [editing, setEditing] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
@@ -154,7 +154,7 @@ export function ContextGovernancePanel({ adapter, handoff, handoffs, overviewAva
     if (revision !== executionRevision.current) throw new Error('context-governance-handoff-changed');
     setPacket(checked);
   });
-  return <details className="team-workflow-details context-governance-panel" onToggle={(event) => {
+  return <details id={`task-diagnostic-progress-${handoff.id}`} className="team-workflow-details context-governance-panel" onToggle={(event) => {
     if (event.target === event.currentTarget && event.currentTarget.open) setOpened(true);
   }}>
     <summary>进展与会话接续</summary>
@@ -199,6 +199,7 @@ export function ContextGovernancePanel({ adapter, handoff, handoffs, overviewAva
       {packet.status === 'ready' && packet.checkpoint && <details><summary>接续资料详情</summary><pre>{JSON.stringify(packet.checkpoint, null, 2)}</pre></details>}
       {packet.blockedReason && <details><summary>技术详情</summary><code>{packet.blockedReason}</code></details>}
     </div>}
+    {onReturnToContinuation && <button className="text-link" type="button" onClick={onReturnToContinuation}>回到续作核对</button>}
     {(governanceEvents.length > 0 || historyError) && <details aria-label="会话历史正文授权"><summary>历史会话授权</summary>
       {historyError && <p role="alert">历史会话记录读取失败。<code>{historyError}</code></p>}
       <p>可为指定的档案任务授权读取一条会话记录，授权 30 分钟内有效，可随时撤回。同一任务切换会话时，若模型配置保持一致，授权继续有效。</p>

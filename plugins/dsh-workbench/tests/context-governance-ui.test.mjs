@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 
-it('shows saved progress first and checks the current resume packet from the task', async () => {
+it('shows saved progress first and connects recovery to the current task progress', async () => {
   const bundle = (await build({
     stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
       import React from 'react';
@@ -12,15 +12,19 @@ it('shows saved progress first and checks the current resume packet from the tas
 
       const card = { id:'card', title:'合成项目卡', projectName:'合成项目', metrics:[] };
       const agent = { id:'agent', name:'合成人员', role:'', status:'enabled' };
+      const recovering = window.location.search === '?recover';
       const task = { id:'task', cardId:card.id, agentId:agent.id, requestId:'created', goal:'合成接续任务',
-        createdAt:'2026-11-20T00:00:00Z', execution:{status:'pending'}, snapshot:{card,agent} };
-      const state = window.fixture = { calls:[], readFailed:true, changeOnRead:false, saved:{
+        createdAt:'2026-11-20T00:00:00Z', execution:recovering ? {status:'interrupted', sessionId:'fixture-session',
+          requestId:'fixture-request', diagnostic:{kind:'owner-reconnect-required'}} : {status:'pending'}, snapshot:{card,agent} };
+      const state = window.fixture = { calls:[], readFailed:!recovering, reason:'task-continuation-checkpoint-missing',
+        changeOnRead:false, saved:recovering ? null : {
         handoffId:task.id, version:1, stage:'进行中', progress:'已读合成文件', blockers:[],
         nextStep:'整理最初的说明', archiveDisposition:'required',
       } };
       const adapter = {
         getWorkspace:async () => ({cards:[card], agents:[agent], handoffs:[task],
-          contextGovernanceCapability:true, sessionGovernanceOverviewCapability:true, archiveMaintenanceCapability:true}),
+          contextGovernanceCapability:true, sessionGovernanceOverviewCapability:true, archiveMaintenanceCapability:true,
+          taskContinuationCapability:recovering}),
         getHandoff:async () => task,
         getContextGovernance:async (id) => {
           state.calls.push(['load',id]);
@@ -35,8 +39,8 @@ it('shows saved progress first and checks the current resume packet from the tas
         } } : {}),
         saveContextCheckpoint:async (input) => {
           state.calls.push(['save',input.handoffId,input.expectedVersion]);
-          if (input.expectedVersion !== state.saved.version) throw new Error('context-governance-version-conflict');
-          state.saved = {...input,version:state.saved.version + 1};
+          if (input.expectedVersion !== (state.saved?.version ?? 0)) throw new Error('context-governance-version-conflict');
+          state.saved = {...input,version:input.expectedVersion + 1};
           return state.saved;
         },
         prepareContextRotation:async (input) => {
@@ -53,6 +57,13 @@ it('shows saved progress first and checks the current resume packet from the tas
           }
           return {status:'ready',checkpoint:state.saved};
         },
+        inspectTaskContinuation:async (id) => {
+          state.calls.push(['inspect',id]);
+          return {status:'blocked',blockedReason:state.reason,
+            ...(state.reason === 'task-continuation-outcome-unknown' ? {outcomeUnknown:true} : {})};
+        },
+        approveTaskContinuation:async () => { state.calls.push(['approve']); throw new Error('unexpected-approval'); },
+        continueTaskContinuation:async () => { state.calls.push(['start']); throw new Error('unexpected-start'); },
       };
       createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
     ` },
@@ -133,5 +144,57 @@ it('shows saved progress first and checks the current resume packet from the tas
         expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       } finally { await page.close(); }
     }
+    const page = await browser.newPage({viewport:{width:960,height:780},serviceWorkers:'block'});
+    try {
+      const url = 'https://context-governance.test/?recover';
+      page.setDefaultTimeout(5000);
+      await page.route('**/*', route => route.request().isNavigationRequest() && route.request().url() === url
+        ? route.fulfill({contentType:'text/html',body:'<div id="root"></div>'}) : route.abort());
+      await page.goto(url);
+      await page.addScriptTag({content:bundle});
+      for (const css of ['interface.css','workbench.css']) {
+        await page.addStyleTag({path:fileURLToPath(new URL('../src/client/' + css, import.meta.url))});
+      }
+      await page.getByRole('button',{name:/^待办/}).press('Enter');
+      await page.getByRole('button',{name:/^全部任务/}).press('Enter');
+      await page.getByRole('button',{name:'核对原会话：合成接续任务'}).press('Enter');
+      const recovery = page.locator('#task-diagnostic-recovery-task');
+      const recoverySummary = recovery.locator('summary').first();
+      if (!await recoverySummary.isVisible()) await page.getByText('任务记录与设置',{exact:true}).press('Enter');
+      if (!await recovery.evaluate(el => el.open)) await recoverySummary.press('Enter');
+      await recovery.getByRole('link',{name:'前往续作核对'}).press('Enter');
+      const continuation = page.locator('#task-continuation-task');
+      const continuationHeading = continuation.getByRole('heading',{name:'续作中断任务'});
+      await continuationHeading.and(page.locator(':focus')).waitFor();
+      const inspect = continuation.getByRole('button',{name:'检查原会话与续作条件'});
+      await inspect.press('Enter');
+      await continuation.getByRole('alert').filter({hasText:'此任务还没有保存进展'}).waitFor();
+      const progress = page.locator('#task-diagnostic-progress-task');
+      const progressSummary = progress.getByText('进展与会话接续',{exact:true});
+      await continuation.getByRole('button',{name:'补充任务进展'}).press('Enter');
+      await progressSummary.and(page.locator(':focus')).waitFor();
+      await progress.getByRole('textbox',{name:'当前阶段'}).fill('交付前');
+      await progress.getByRole('textbox',{name:'已完成进展'}).fill('已整理第一部分');
+      await progress.getByRole('textbox',{name:'下一步',exact:true}).fill('核对剩余内容');
+      await progress.getByRole('button',{name:'保存进展'}).press('Enter');
+      await progress.getByText(/已保存进展 · 第 1 版/).waitFor();
+      await progress.getByRole('button',{name:'回到续作核对'}).press('Enter');
+      await continuationHeading.and(page.locator(':focus')).waitFor();
+      expect(await page.evaluate(() => window.fixture.calls.filter(([name]) => name === 'inspect' || name === 'save')))
+        .toEqual([['inspect','task'],['save','task',0]]);
+
+      await page.evaluate(() => { window.fixture.reason = 'archive-maintenance-pending'; });
+      await inspect.press('Enter');
+      await continuation.getByRole('alert').filter({hasText:'档案更新未通过核对'}).waitFor();
+      await continuation.getByRole('button',{name:'查看接续资料'}).press('Enter');
+      await progressSummary.and(page.locator(':focus')).waitFor();
+      await progress.getByRole('button',{name:'回到续作核对'}).press('Enter');
+
+      await page.evaluate(() => { window.fixture.reason = 'task-continuation-outcome-unknown'; });
+      await inspect.press('Enter');
+      await continuation.getByRole('alert').filter({hasText:'本次操作的结果待核对'}).waitFor();
+      expect(await continuation.getByRole('button',{name:/任务进展|接续资料|明确继续/}).count()).toBe(0);
+      expect(await page.evaluate(() => window.fixture.calls.some(([name]) => ['approve','start'].includes(name)))).toBe(false);
+    } finally { await page.close(); }
   } finally { await browser.close(); }
 }, 22000);

@@ -4190,18 +4190,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const focusTaskSection = (section, taskId = selectedTask?.id) => {
     const taskRow = handoffRefs.current.get(taskId);
     if (taskRow) taskRow.open = true;
-    const region = document.getElementById(`task-diagnostic-${section}-${taskId}`);
+    const region = document.getElementById(section === 'continuation'
+      ? `task-continuation-${taskId}` : `task-diagnostic-${section}-${taskId}`);
     if (!region) return false;
     const summary = region.querySelector(':scope > summary');
     if (summary) region.open = true;
-    const heading = region.querySelector(':scope > h3, :scope > .task-evidence-heading > h3');
+    const heading = region.querySelector(section === 'continuation'
+      ? ':scope > .section-title h4' : ':scope > h3, :scope > .task-evidence-heading > h3');
     if (!summary && !heading && !region.hasAttribute('tabindex')) region.tabIndex = -1;
     const target = summary ?? heading ?? region;
     const reveal = () => {
       for (let parent = region.parentElement; parent && parent !== taskRow; parent = parent.parentElement) {
         if (parent.tagName === 'DETAILS') parent.open = true;
       }
-      revealTaskControl(target, detailRef.current, 'start', undefined, { withinTaskPane: section === 'workflow' });
+      revealTaskControl(target, detailRef.current, 'start', undefined,
+        { withinTaskPane: ['workflow', 'progress', 'continuation'].includes(section) });
     };
     if (region.closest('.task-technical-history')) requestAnimationFrame(reveal);
     else reveal();
@@ -5041,10 +5044,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const isTask = item.snapshot?.purpose !== 'query';
               const showEvidenceHeading = hasFirstActions && isTask;
               const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
+              const progressAvailable = isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function';
+              const continuationAvailable = !osActionProposalFor(item) && workspace.taskContinuationCapability === true
+                && canInspectTaskContinuation(item, workspace.workflowDecisions ?? []) && typeof adapter.inspectTaskContinuation === 'function';
               const archiveMaintenanceAvailable = isTask && workspace.archiveMaintenanceCapability === true && typeof adapter.listArchiveMaintenanceProposals === 'function';
               const renderRelatedSections = (workflowRead) => <>
-                {isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function' &&
+                {progressAvailable &&
                   <ContextGovernancePanel adapter={adapter} handoff={item} handoffs={relatedHandoffs} overviewAvailable={workspace.sessionGovernanceOverviewCapability === true}
+                    onReturnToContinuation={continuationAvailable ? () => focusTaskSection('continuation', item.id) : undefined}
                     onOpenArchiveMaintenance={archiveMaintenanceAvailable ? (event) => {
                       const archive = event.currentTarget.closest('details.handoff-row')?.querySelector('.archive-maintenance-panel');
                       if (!archive) return false;
@@ -5106,8 +5113,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   refreshRevision={recoveryRefreshRevision}
                   onReturnToOverview={hasFirstActions && (executionPhase === 'queued_paused' || executionPhase === 'interrupted')
                     ? () => returnFromTaskSection('recovery') : undefined}
-                  continuationAvailable={!osActionProposalFor(item) && workspace.taskContinuationCapability === true && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
-                    && typeof adapter.inspectTaskContinuation === 'function'}
+                  continuationAvailable={continuationAvailable}
+                  onOpenContinuation={() => focusTaskSection('continuation', item.id)}
                   checkpointEnabled={isTask && workspace.contextGovernanceCapability === true}
                   workspaceBindingEnabled={isTask && workspace.taskWorkspaceBindingCapability === true}
                   reviewRequests={workspace.reviewRequests ?? []} />
@@ -5209,10 +5216,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                     || (previous?.binding === binding && previous.mode === mode)) return old;
                   return { ...old, [handoffId]: { binding, mode, refreshVersion: choiceRefreshVersion } };
                 })} />}
-              {!osActionProposalFor(item) && workspace.taskContinuationCapability === true
-                && canInspectTaskContinuation(item, workspace.workflowDecisions ?? [])
-                && typeof adapter.inspectTaskContinuation === 'function' && <TaskContinuationPanel
+              {continuationAvailable && <TaskContinuationPanel
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
+                onOpenTaskProgress={progressAvailable ? () => focusTaskSection('progress', item.id) : undefined}
                 busy={busy} sessionReadbackLabel={sessionReadback?.action} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
               {isTask && (!workflowProgress || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}

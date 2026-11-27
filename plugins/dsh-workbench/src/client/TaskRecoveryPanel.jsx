@@ -18,7 +18,7 @@ const systemEvidence = {
 };
 
 export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = false,
-  checkpointEnabled = true, workspaceBindingEnabled = true, reviewRequests = [], onReturnToOverview, refreshRevision = 0 }) {
+  checkpointEnabled = true, workspaceBindingEnabled = true, reviewRequests = [], onReturnToOverview, onOpenContinuation, refreshRevision = 0 }) {
   const [opened, setOpened] = useState(false);
   const [refresh, setRefresh] = useState(null);
   const [read, setRead] = useState(null);
@@ -94,7 +94,9 @@ export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = fa
         <p>当前记录：{model.task.status}。{model.task.evidence}</p>
         {model.task.pauseReason && <p>暂停原因：{model.task.pauseReason}</p>}
         <p>{model.task.continuation}</p>
-        {continuationAvailable && <a className="text-link" href={`#task-continuation-${handoff.id}`}>前往续作核对</a>}
+        {continuationAvailable && <a className="text-link" href={`#task-continuation-${handoff.id}`} onClick={(event) => {
+          if (onOpenContinuation?.()) event.preventDefault();
+        }}>前往续作核对</a>}
       </section>
       <section aria-label="会话连接恢复范围">
         <h4>DSH 会话连接</h4>

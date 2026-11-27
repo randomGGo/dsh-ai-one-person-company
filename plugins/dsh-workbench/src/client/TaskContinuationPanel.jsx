@@ -1,11 +1,11 @@
 import React, { useRef, useState } from 'react';
 import { NativeTextAuthorizationPanel } from './NativeSessionPanels.jsx';
-import { buildTaskContinuationEvidence } from './task-continuation.mjs';
+import { buildTaskContinuationEvidence, taskContinuationProgressIssue } from './task-continuation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
 const actionLabels = { approved: '批准续作', cancelled: '撤回批准', started: '启动续作' };
 
-export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, sessionReadbackLabel }) {
+export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, sessionReadbackLabel, onOpenTaskProgress }) {
   const [review, setReview] = useState(null);
   const [receiptId, setReceiptId] = useState(null);
   const [confirmOriginalResultReviewed, setConfirmOriginalResultReviewed] = useState(false);
@@ -13,9 +13,13 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
   const [reviewedOriginalEvidenceKey, setReviewedOriginalEvidenceKey] = useState(null);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState('');
+  const [operationBlock, setOperationBlock] = useState(null);
   const [inspection, setInspection] = useState(null);
   const heading = useRef(null);
   const blocked = busy || working;
+  const inspectedProgressIssue = review?.status === 'blocked' && !review.outcomeUnknown
+    ? taskContinuationProgressIssue(review.blockedReason) : null;
+  const progressIssue = operationBlock ?? inspectedProgressIssue;
   const receiptEvidenceMatches = review?.existingReceipt !== receiptId || review?.existingReceiptEvidenceMatches === true;
   const authorizationReady = authorization?.status === 'active' && authorization.modelRequests < authorization.maxModelRequests;
   const controlledRecovery = review?.controlledRecovery;
@@ -39,6 +43,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
   const runAction = async (operation, success, expectedStatus) => {
     setWorking(true);
     setMessage('');
+    setOperationBlock(null);
     try {
       const result = await (expectedStatus ? readWithDeadline(operation) : operation());
       if (result?.outcomeUnknown === true) throw new Error('task-continuation-outcome-unknown');
@@ -47,9 +52,11 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       if (success) setMessage(success);
       return result;
     } catch (error) {
+      const code = error?.message ?? String(error);
+      setOperationBlock(taskContinuationProgressIssue(code));
       setMessage(expectedStatus && error?.name === 'TimeoutError'
         ? `${actionLabels[expectedStatus]}超过 15 秒，结果待核对。请重新检查原会话与续作条件。`
-        : continuationErrorMessage(error?.message ?? String(error)));
+        : continuationErrorMessage(code));
       return null;
     } finally { setWorking(false); }
   };
@@ -71,6 +78,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       throw new Error('task-continuation-inspect-incomplete');
     });
     setInspection(result ? null : 'failed');
+    if (!result) clearReview();
     if (result) {
       setReview(result);
       if (result.existingReceiptStatus === 'approved') {
@@ -131,7 +139,9 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       <small>收据：<code>{review.originalResult.receiptId}</code> · 结果摘要：<code>{review.originalResult.sourceEvidenceDigest}</code></small>
       <p>若属于多阶段流程，阶段结果已记录；母流程仍需 Owner 在原工作流中明确恢复。</p>
     </div>}
-    {review?.status === 'blocked' && <p className="execution-error">{continuationErrorMessage(review.blockedReason)}</p>}
+    {review?.status === 'blocked' && <p className="execution-error" role="alert">{continuationErrorMessage(review.blockedReason)}</p>}
+    {progressIssue && onOpenTaskProgress && <button className="button" type="button" disabled={blocked}
+      onClick={onOpenTaskProgress}>{progressIssue.action}</button>}
     {review?.status === 'reviewable' && <>
       {review.recoveryRequired && <p className="execution-error">上次续作尝试已停止且没有自动重放。请核对当前原会话终态；批准后将封存该尝试，并为剩余工作创建全新请求。</p>}
       {controlledRecovery && <p className="execution-isolation-note">受控巡查续作将沿用原 occurrence、项目和母授权，不创建新巡查或 dispatch。需先显式更新本任务 Native 授权；每次实际模型请求才分别计入母授权与 Native 额度。</p>}
@@ -197,6 +207,8 @@ function continuationReasonLabel(reason) {
 function continuationErrorMessage(code) {
   if (code === 'task-continuation-inspect-timeout') return '检查续作条件超过 15 秒。可以在原处重新检查。';
   if (code === 'task-continuation-inspect-incomplete') return '续作条件返回不完整。请重新检查后再决定。';
+  const progressIssue = taskContinuationProgressIssue(code);
+  if (progressIssue) return progressIssue.message;
   const message = ({
     'task-continuation-owner-required': '只允许已认证的 DSH Owner 操作。',
     'task-continuation-owner-changed': '当前 Owner 身份与批准时不同；请重新检查并批准。',
@@ -206,7 +218,6 @@ function continuationErrorMessage(code) {
     'task-continuation-original-result-review-required': '请只读追读原 Session，核对结果后再确认。',
     'task-continuation-original-result-found': '原 Session 中已找到合法结果；工作台已保存结果并结束此续作流程。',
     'task-continuation-outcome-unknown': '本次操作的结果待核对。请重新检查原会话与续作条件，再决定下一步。',
-    'task-continuation-resume-packet-not-ready': '治理检查点尚未通过；请完成治理后重新检查。',
     'task-continuation-executor-did-not-bind': 'Host 未能确认新请求绑定；状态不确定，不会自动重试。',
     'task-continuation-prompt-not-started': '授权在启动前失效，未发送新请求；请重新核对状态与授权。',
     'ceo-controlled-prompt-intent-authorization-invalid': '授权在启动前失效，未发送新请求；请重新核对状态与授权。',
