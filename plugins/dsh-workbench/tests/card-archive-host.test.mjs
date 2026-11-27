@@ -121,6 +121,8 @@ describe('card archive Host contract', () => {
     const archived = store.setCardArchived({ cardId: card.id, archived: true, expectedUpdatedAt: beforeArchive.updatedAt });
     expect(archived.archivedAt).toBeTruthy();
     expect(store.getHandoff(query.id).execution.result.summary).toBe('历史答案');
+    const replay = store.createHandoff({ requestId: query.requestId, goal: query.goal, cardId: card.id, agentId: agent.id, query: true });
+    expect(replay.id).toBe(query.id);
     expect(() => store.createHandoff({ requestId: randomUUID(), goal: '不能开始', cardId: card.id, agentId: agent.id }))
       .toThrow('card-archived');
     expect(() => store.createQueryFollowup({ threadId: query.snapshot.queryThread.threadId, goal: '不能续问',

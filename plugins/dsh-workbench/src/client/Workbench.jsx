@@ -2183,15 +2183,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setMessage(`交办已保存。${next}`);
   };
 
-  const refreshHandoffAssignee = async (source) => {
+  const refreshHandoffCardsAndAgents = async (source) => {
     try {
       const latest = await readWithDeadline(readVisibleWorkspace);
       if (source === currentSaveAdapter.current) {
         setWorkspace(old => ({ ...old, cards: latest.cards, agents: latest.agents }));
       }
-      return '卡片负责人已变更。请核对刚读回的负责人后重新提交。';
+      return true;
     } catch {
-      return '卡片负责人已变更，暂时无法读取最新负责人。再次提交时会继续核对。';
+      return false;
     }
   };
 
@@ -2223,11 +2223,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (attempt.adapter !== currentSaveAdapter.current) return;
       const canReportRejection = phase === 'saving' || (input.query && phase === 'retrying');
       const rejection = messageOf(reason);
+      if (phase !== 'checking' && input.cardId && rejection === 'card-archived') {
+        const refreshed = await refreshHandoffCardsAndAgents(attempt.adapter);
+        if (attempt.adapter !== currentSaveAdapter.current) return;
+        if (!refreshed) setWorkspace(old => ({ ...old, cards: old.cards.filter(card => card.id !== input.cardId) }));
+        setHandoffSave(null);
+        reportError?.('提交时原业务卡片已归档。请选择可用卡片后重新提交。');
+        return;
+      }
       if (canReportRejection && rejection === 'handoff-card-owner-changed') {
-        const hint = await refreshHandoffAssignee(attempt.adapter);
+        const refreshed = await refreshHandoffCardsAndAgents(attempt.adapter);
         if (attempt.adapter !== currentSaveAdapter.current) return;
         setHandoffSave(null);
-        reportError?.(hint);
+        reportError?.(refreshed ? '卡片负责人已变更。请核对刚读回的负责人后重新提交。'
+          : '卡片负责人已变更，暂时无法读取最新负责人。再次提交时会继续核对。');
         return;
       }
       const rejected = canReportRejection && handoffSaveRejections.get(rejection);

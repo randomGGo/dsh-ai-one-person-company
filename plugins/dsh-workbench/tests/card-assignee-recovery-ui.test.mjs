@@ -30,6 +30,10 @@ const fixture = `
   const targets = [];
   const nativeTextAuthorizations = [];
   const archived = [];
+  if (window.staleCardFixture) {
+    cards.push(card('replacement', '备用合成卡', 'ready'));
+    window.archiveSelectedCard = () => cards.splice(cards.findIndex(item => item.id === 'healthy'), 1);
+  }
   adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, unassignedTargets: targets, nativeTextAuthorizations, teamProposalAgents: [inactive],
     cardArchiveCapability: Boolean(window.cardArchiveFixture)});
   if (window.cardArchiveFixture) {
@@ -91,7 +95,10 @@ const fixture = `
   adapter.getAgentCreateReceipt = async ({requestId}) => receipts.get(requestId) ?? null;
   adapter.createHandoff = async input => {
     writes.handoffs.push(input);
-    if (!window.firstUseFixture) throw Error('交办测试到达保存入口');
+    if (window.staleCardFixture) {
+      if (window.loseFirstHandoffBeforeWrite && writes.handoffs.length === 1) throw Error('合成断开');
+      if (input.cardId === 'healthy' && !cards.some(item => item.id === input.cardId)) throw Error('card-archived');
+    } else if (!window.firstUseFixture) throw Error('交办测试到达保存入口');
     const saved = { ...input, id: 'first-handoff', createdAt: '2026-11-25T01:00:00Z', status: 'pending_execution_adapter',
       snapshot: { card: cards.find(card => card.id === input.cardId), agent: agents.find(agent => agent.id === input.agentId) },
       execution: { status: 'pending' } };
@@ -162,7 +169,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withWorkbench(test, { firstUse = false, targetRecovery = false, questionRecovery = false, cardArchive = false } = {}) {
+async function withWorkbench(test, { firstUse = false, targetRecovery = false, questionRecovery = false, cardArchive = false, staleCard = false } = {}) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   try {
@@ -175,12 +182,13 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false, q
       : route.abort());
     await page.goto('https://workbench.test/');
     await page.addStyleTag({ content: styles });
-    await page.evaluate(({ firstUse, targetRecovery, questionRecovery, cardArchive }) => {
+    await page.evaluate(({ firstUse, targetRecovery, questionRecovery, cardArchive, staleCard }) => {
       window.firstUseFixture = firstUse;
       window.targetRecoveryFixture = targetRecovery;
       window.questionRecoveryFixture = questionRecovery;
       window.cardArchiveFixture = cardArchive;
-    }, { firstUse, targetRecovery, questionRecovery, cardArchive });
+      window.staleCardFixture = staleCard;
+    }, { firstUse, targetRecovery, questionRecovery, cardArchive, staleCard });
     await page.addScriptTag({ content: bundle });
     await test(page);
     expect(errors).toEqual([]);
@@ -188,6 +196,38 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false, q
 }
 
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
+
+it.each([false, true])('keeps an archived-card handoff draft editable after save or retry (%s)', retry => withWorkbench(async page => {
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
+  const composer = page.getByRole('region', { name: '新建交办' });
+  const goal = composer.getByLabel('交办目标');
+  const card = composer.getByLabel('关联业务卡片');
+  const title = '原卡片归档后保留的合成交办';
+  await goal.fill(title);
+  await card.selectOption('healthy');
+  if (retry) {
+    await page.evaluate(() => { window.loseFirstHandoffBeforeWrite = true; });
+    await composer.getByRole('button', { name: '保存交办', exact: true }).press('Enter');
+    await composer.getByRole('button', { name: '重试原保存', exact: true }).waitFor();
+  }
+  await page.evaluate(() => window.archiveSelectedCard());
+  await composer.getByRole('button', { name: retry ? '重试原保存' : '保存交办', exact: true }).press('Enter');
+  await composer.getByRole('alert').filter({ hasText: '原业务卡片已归档' }).waitFor();
+  expect(await goal.inputValue()).toBe(title);
+  expect(await card.getAttribute('aria-invalid')).toBe('true');
+  expect(await composer.getByRole('button', { name: '重试原保存' }).count()).toBe(0);
+  expect(await composer.getByRole('button', { name: '保存交办', exact: true }).isDisabled()).toBe(true);
+  await card.selectOption('replacement');
+  await composer.getByRole('button', { name: '保存交办', exact: true }).press('Enter');
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  const writes = await page.evaluate(() => window.writes);
+  expect(writes.handoffs).toHaveLength(retry ? 3 : 2);
+  expect(writes.handoffs.at(-1)).toMatchObject({ cardId: 'replacement', goal: title });
+  expect(writes.handoffs.at(-1).requestId).not.toBe(writes.handoffs[0].requestId);
+  if (retry) expect(writes.handoffs[1].requestId).toBe(writes.handoffs[0].requestId);
+  expect(writes.starts).toBe(0);
+}, { staleCard: true }));
 
 it('archives a card, keeps its historical task readable, and restores new assignment', () => withWorkbench(async page => {
   await page.setViewportSize({ width: 720, height: 690 });
