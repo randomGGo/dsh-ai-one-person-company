@@ -173,10 +173,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         ...(window.assignmentDesk ? {
           getGenericArchiveState: async () => {
             window.genericReads = (window.genericReads ?? 0) + 1;
+            window.genericArchivedGoals = common.unassignedTargets.map(item => item.goal);
             return { status: 'ready', files: [{ path: 'README.md', title: '通用协作档案' },
+              { path: '00-入口/04-待归属目标.md', title: '待安排的目标' },
               { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' }], preference: '' };
           },
-          previewGenericArchiveFile: async ({ path }) => ({ path, content: '合成通用档案' }),
+          previewGenericArchiveFile: async ({ path }) => ({ path, content: path === '00-入口/04-待归属目标.md'
+            ? window.genericArchivedGoals.join('\\n') : '合成通用档案' }),
           createPersonalArchive: async input => {
             window.createdArchive = input;
             window.binding = { root: '/fixture/personal', bindingId: 'fixture-binding', identityValid: true };
@@ -499,10 +502,15 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '稍后再说' }).click();
       await desk.getByRole('button', { name: '创建个人档案', exact: true }).waitFor();
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
+      await archiveFiles.selectOption({ label: '待安排的目标' });
+      const archivedGoals = desk.getByLabel('档案文件正文');
+      await archivedGoals.getByText('较早的合成目标', { exact: true }).waitFor();
       const input = desk.getByRole('textbox', { name: '交办目标', exact: true });
       await input.fill('合成任务：整理工作台发布说明');
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
       await desk.getByText('目标已保存。接下来确认这项任务放在哪张卡片下。', { exact: true }).waitFor();
+      await archivedGoals.getByText('合成任务：整理工作台发布说明', { exact: false }).waitFor();
+      expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
       await desk.getByRole('button', { name: /合成任务：整理工作台发布说明.*待选业务卡片/u }).waitFor();
       await desk.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
       const guided = desk.getByRole('region', { name: '安排当前任务', exact: true });

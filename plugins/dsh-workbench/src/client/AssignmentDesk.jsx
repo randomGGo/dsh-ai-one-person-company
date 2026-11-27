@@ -100,15 +100,16 @@ export function AssignmentTasks({ handoffs, targets, statusForTask, activeWorkfl
 export function AssignmentArchive({ adapter, archiveState, revision, visible, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
   const [expanded, setExpanded] = useState(false);
   const [snapshot, setSnapshot] = useState(null);
+  const [selectedFile, setSelectedFile] = useState('');
   const [file, setFile] = useState(null);
   const [issue, setIssue] = useState('');
+  const [previewIssue, setPreviewIssue] = useState('');
   const [loadedPreference, setLoadedPreference] = useState(null);
   const [preference, setPreference] = useState('');
   const [preferenceFeedback, setPreferenceFeedback] = useState('');
   const [pending, setPending] = useState(false);
   const [retry, setRetry] = useState(0);
   const waiting = useRef(false);
-  const request = useRef(0);
   const shownNotice = archiveFailureText[archiveState] && !noticeDismissed;
   const checkGenericArchive = archiveState === 'unbound' || archiveState === 'unavailable' || expanded;
 
@@ -124,7 +125,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
       setIssue('暂时无法读取通用档案，可以重新检查。');
     });
     return () => { current = false; };
-  }, [adapter, visible, checkGenericArchive, revision, retry]);
+  }, [adapter, visible, checkGenericArchive, expanded, revision, retry]);
 
   useEffect(() => {
     if (loadedPreference === null && snapshot?.status === 'ready') {
@@ -133,17 +134,25 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
     }
   }, [loadedPreference, snapshot]);
 
-  async function previewFile(path) {
-    const sequence = ++request.current;
-    setFile(null);
-    setIssue('');
-    try {
-      const next = await readWithDeadline(() => adapter.previewGenericArchiveFile({ path }));
-      if (sequence === request.current) setFile(next);
-    } catch {
-      if (sequence === request.current) setIssue('文件暂时读不到，可以重新打开。');
+  useEffect(() => {
+    if (!visible || !expanded || !selectedFile || snapshot?.status !== 'ready') return;
+    if (!snapshot.files.some(item => item.path === selectedFile)) {
+      setSelectedFile('');
+      setFile(null);
+      return;
     }
-  }
+    let current = true;
+    readWithDeadline(() => adapter.previewGenericArchiveFile({ path: selectedFile })).then(next => {
+      if (next?.path !== selectedFile || typeof next.content !== 'string') throw new Error('generic-archive-preview-unconfirmed');
+      if (current) setFile(next);
+    }).catch(() => {
+      if (!current) return;
+      setSelectedFile('');
+      setFile(null);
+      setPreviewIssue('暂时无法读取此文件。可重新选择文件打开。');
+    });
+    return () => { current = false; };
+  }, [adapter, expanded, selectedFile, snapshot, visible]);
 
   async function savePreference(event) {
     event.preventDefault();
@@ -157,7 +166,6 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
       setLoadedPreference(result.preference);
       setPreference(result.preference);
       setPreferenceFeedback('已保存到通用协作档案。');
-      setFile(null);
       setRetry(value => value + 1);
     } catch {
       setPreferenceFeedback('未能确认保存结果。重新打开通用档案可核对已保存的偏好。');
@@ -191,12 +199,18 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
         </div> : <>
           <div className="assignment-file-list">
             <label>档案文件
-              <select value={file?.path ?? ''} onChange={(event) => { if (event.target.value) void previewFile(event.target.value); }}>
+              <select value={selectedFile} onChange={(event) => {
+                setPreviewIssue('');
+                setFile(null);
+                setSelectedFile(event.target.value);
+              }}>
                 <option value="">选择文件查看</option>
                 {snapshot.files.map(item => <option value={item.path} key={item.path}>{item.title || item.path}</option>)}
               </select>
             </label>
-            {file && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>}
+            {previewIssue && <p className="notice notice-error" role="alert">{previewIssue}</p>}
+            {selectedFile && !file && <p role="status">正在读取档案文件…</p>}
+            {file?.path === selectedFile && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>}
           </div>
           <form onSubmit={savePreference} className="assignment-preference">
             <label>希望 AI 以后怎么和你配合？

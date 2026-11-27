@@ -1,5 +1,7 @@
 import { localDateKey } from './local-dates.mjs';
 
+export const PROJECT_BUSINESS_STATUS_LABELS = Object.freeze({ normal: '正常', paused: '暂停', blocked: '阻塞', waiting_input: '等待输入' });
+
 const GROUPS = [
   ['checkDate'],
   ['lastProgressDate', 'lastProgressNote'],

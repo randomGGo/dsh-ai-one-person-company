@@ -566,6 +566,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [activeTab, setActiveTab] = useState(developmentAcceptanceEnabled ? DEV_ACCEPTANCE_TAB.id : assignmentDeskEnabled ? 'desk' : 'overview');
   const [deskFilter, setDeskFilter] = useState('attention');
   const [dismissedDeskArchiveState, setDismissedDeskArchiveState] = useState(null);
+  const [deskArchiveGoalRevision, setDeskArchiveGoalRevision] = useState(0);
   const [deskPersonalOpen, setDeskPersonalOpen] = useState(false);
   const [deskProjectsAwaitingSync, setDeskProjectsAwaitingSync] = useState(null);
   const deskGoalInput = useRef(null);
@@ -2540,6 +2541,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (activeTab === 'desk') setDeskFilter('attention');
     setCeoSavedTargetId(target.id);
     setCeoGoalSaveFeedback(null);
+    setDeskArchiveGoalRevision(value => value + 1);
   };
 
   const saveCeoGoal = () => run(async () => {
@@ -4442,7 +4444,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onOpenTarget={target => openDeskTarget(target.id)} onViewAll={viewAllDeskTasks} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />
-        <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={workspace.workspaceRevision} visible={pageVisible}
+        <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={`${workspace.workspaceRevision ?? ''}:${deskArchiveGoalRevision}`} visible={pageVisible}
           onSettings={() => openDeskArchiveSettings('location')} onCreate={typeof adapter.createPersonalArchive === 'function' ? openDeskArchive : null}
           noticeDismissed={dismissedDeskArchiveState === deskArchiveState} onDismiss={() => setDismissedDeskArchiveState(deskArchiveState)} busy={busy} />
       </>}

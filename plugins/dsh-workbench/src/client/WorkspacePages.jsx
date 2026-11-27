@@ -13,7 +13,7 @@ import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, ov
 import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryExcerpt, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, matchesTaskNumber, parseTaskNumberQuery, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskSearchMatchExcerpt, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
-import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
+import { emptyProjectProgress, PROJECT_BUSINESS_STATUS_LABELS, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 import { displayCardDescription } from '../shared/default-organization.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
@@ -181,7 +181,6 @@ function useLocalToday() {
 }
 
 const PROJECT_PROGRESS_GROUP_LABELS = { checkDate: '检查日', lastProgressDate: '最近进展', businessStatus: '业务状态' };
-const PROJECT_BUSINESS_STATUS_LABELS = { normal: '正常', paused: '暂停', blocked: '阻塞', waiting_input: '等待输入' };
 
 function projectProgressGroupText(progress, field) {
   if (field === 'checkDate') return progress.checkDate ?? '未设置';

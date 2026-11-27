@@ -155,7 +155,7 @@ describe('project progress records', () => {
   it('shows only recorded progress when no check date exists, and flags an actual due date', () => {
     const props = {
       cards: [{ id: 'a', title: '项目卡', projectName: '项目A', responsibleAgentId: null, metrics: [] }],
-      agents: [], handoffs: [{ id: 'h1', cardId: 'a', goal: '项目任务目标应只在待办显示', execution: { status: 'failed' } }], projectProgress: [], busy: false, onSelectCard() {},
+      agents: [], handoffs: [{ id: 'h1', cardId: 'a', goal: '项目卡最近的任务目标', execution: { status: 'failed' } }], projectProgress: [], busy: false, onSelectCard() {},
       onSaveProjectProgress: async () => true, onProjectProgressDraftDirtyChange() {},
       executionStatus: (status) => status, formatDate: () => '', query: '', onQueryChange() {},
     };
@@ -164,7 +164,7 @@ describe('project progress records', () => {
     expect(unconfigured).not.toContain('暂无业务进展记录');
     expect(unconfigured).toContain('记录进展');
     expect(unconfigured).toContain('失败 1');
-    expect(unconfigured).not.toContain('项目任务目标应只在待办显示');
+    expect(unconfigured).toContain('class="workspace-card-task-goal" title="项目卡最近的任务目标"');
     expect(unconfigured).not.toContain('到期需核对');
 
     const configured = renderToStaticMarkup(React.createElement(ProjectOverview, {

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { validPersonalArchiveInput } from '../shared/personal-archive.mjs';
+import { PROJECT_BUSINESS_STATUS_LABELS } from '../shared/project-progress.mjs';
 
 const ROOT_NAME = 'generic-collaboration-archive';
 const USAGE_FILE = 'usage.json';
@@ -52,32 +53,46 @@ function readPreference(markdown) {
 
 function markdownFiles({ handoffs, cards, progress, usage, unassigned, preference, now }) {
   const files = new Map();
-  files.set('README.md', '# 通用协作档案\n\n本机工作台自动维护的协作副本。它与已绑定档案分开保存，可随时回看。\n\n- [任务索引](00-入口/02-任务索引.md)\n- [项目索引](00-入口/03-项目索引.md)\n- [使用习惯观察](01-个人档案/03-使用习惯观察.md)\n- [已确认的协作偏好](01-个人档案/02-AI协作偏好.md)\n');
+  const cardsById = new Map(cards.map(card => [card.id, card]));
+  const pendingTargets = unassigned.filter(target => !target.handoffId);
+  const pendingTargetLine = (target) => {
+    const card = cardsById.get(target.cardId);
+    const status = card ? '待创建任务' : target.cardId ? '待核对业务卡片' : '待选业务卡片';
+    const project = text(card?.projectName);
+    return `- ${summary(target.goal, 100)} · ${status}${project ? ` · ${escapeCell(project)}` : ''} · 目标编号 ${escapeCell(target.id)}`;
+  };
+  files.set('README.md', '# 通用协作档案\n\n本机工作台自动维护的协作副本。它与已绑定档案分开保存，可随时回看。\n\n- [待安排的目标](00-入口/04-待归属目标.md)\n- [任务索引](00-入口/02-任务索引.md)\n- [项目索引](00-入口/03-项目索引.md)\n- [使用习惯观察](01-个人档案/03-使用习惯观察.md)\n- [已确认的协作偏好](01-个人档案/02-AI协作偏好.md)\n');
   files.set('00-入口/02-任务索引.md', `# 工作台任务索引\n\n${handoffs.length ? handoffs.map((item) => `- [${escapeCell(item.id)}](../02-任务档案/${idName(item.id)}.md) · ${TASK_STATUS[item.execution?.status] ?? '【待确认】状态不可识别'}`).join('\n') : '暂无已保存任务。'}\n`);
   const projects = [...new Set(cards.map((card) => text(card.projectName)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   files.set('00-入口/03-项目索引.md', `# 工作台项目索引\n\n${projects.length ? projects.map((name) => `- [${escapeCell(name)}](../02-项目档案/${idName(name)}.md)`).join('\n') : '暂无已纳管项目。'}\n`);
-  files.set('00-入口/04-待归属目标.md', `# 待归属目标索引\n\n${unassigned.length ? unassigned.map((item) => `- ${escapeCell(item.id)} · ${escapeCell(item.status)} · ${escapeCell(safeMarkdown(item.goal).slice(0, 100))}`).join('\n') : '暂无待归属目标。'}\n`);
+  files.set('00-入口/04-待归属目标.md', `# 待安排的目标\n\n${pendingTargets.length ? pendingTargets.map(pendingTargetLine).join('\n') : '目前没有待安排的目标。'}\n`);
   const usageCounts = { manual: 0, ceo: 0 };
-  for (const item of usage) if (SOURCE_LABELS[item.source]) usageCounts[item.source] += 1;
+  const countedHandoffs = new Set();
+  for (const item of usage) {
+    if (countedHandoffs.has(item.handoffId)) continue;
+    countedHandoffs.add(item.handoffId);
+    usageCounts[item.source] += 1;
+  }
   files.set(PREFERENCE_FILE, `# 已确认的协作偏好\n\n${preference || '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。'}\n`);
-  files.set(OBSERVATION_FILE, `# 使用习惯观察\n\n以下内容来自成功保存的工作台任务和使用动作，仅表示观察，不代表长期偏好。长期偏好需由用户明确保存，见 [已确认的协作偏好](02-AI协作偏好.md)。\n\n截至 ${now.toISOString().slice(0, 10)}，来源：本机工作台任务库及通用档案使用记录。\n\n- 工作台中已保存任务：${handoffs.length}\n- 已纳入的项目：${projects.length}\n- 手动交办成功保存：${usageCounts.manual} 次\n- CEO 交办成功保存：${usageCounts.ceo} 次\n`);
+  files.set(OBSERVATION_FILE, `# 使用习惯观察\n\n以下内容来自成功保存的工作台任务和使用动作，仅表示观察，不代表长期偏好。长期偏好需由用户明确保存，见 [已确认的协作偏好](02-AI协作偏好.md)。\n\n截至 ${now.toISOString().slice(0, 10)}，来源：本机工作台任务库及通用档案使用记录。\n\n- 已保存的目标：${unassigned.length}\n- 待安排的目标：${pendingTargets.length}\n- 工作台中已保存任务：${handoffs.length}\n- 已纳入的项目：${projects.length}\n- 手动交办成功保存：${usageCounts.manual} 次\n- CEO 交办成功保存：${usageCounts.ceo} 次\n`);
   for (const handoff of handoffs) {
     const rel = `02-任务档案/${idName(handoff.id)}.md`;
-    const card = cards.find((item) => item.id === handoff.cardId);
+    const card = cardsById.get(handoff.cardId);
     const status = TASK_STATUS[handoff.execution?.status] ?? '【待确认】状态不可识别';
     const taskSummary = summary(handoff.goal);
     files.set(rel, `# 任务 ${summary(handoff.goal, 48) || escapeCell(handoff.id)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 执行状态：${status}\n- 状态来源：工作台任务库（只读投影）\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
   }
   const progressByProject = new Map(progress.map((item) => [item.projectName, item]));
   for (const projectName of projects) {
-    const relatedCards = cards.filter((item) => item.projectName === projectName);
-    const relatedHandoffs = handoffs.filter((item) => relatedCards.some((card) => card.id === item.cardId));
+    const belongsToProject = (item) => text(cardsById.get(item.cardId)?.projectName) === projectName;
+    const relatedHandoffs = handoffs.filter(belongsToProject);
+    const relatedTargets = pendingTargets.filter(belongsToProject);
     const saved = progressByProject.get(projectName);
     const rel = `02-项目档案/${idName(projectName)}.md`;
     files.set(rel, `# 项目 ${escapeCell(projectName)}\n\n来源：工作台中当前纳管的项目卡片。\n\n## 已保存进展\n\n${saved ? [
-      `- 业务状态：${escapeCell(saved.businessStatus)}`,
+      `- 业务状态：${PROJECT_BUSINESS_STATUS_LABELS[saved.businessStatus] ?? '待核对'}`,
       saved.lastProgressDate ? `- 最近进展日期：${escapeCell(saved.lastProgressDate)}` : '',
-    ].filter(Boolean).join('\n') : '【待确认】工作台尚无已保存的项目进展。'}\n\n## 关联任务\n\n${relatedHandoffs.length ? relatedHandoffs.map((item) => `- [${escapeCell(item.id)}](../02-任务档案/${idName(item.id)}.md) · ${TASK_STATUS[item.execution?.status] ?? '【待确认】状态不可识别'}`).join('\n') : '暂无关联任务。'}\n`);
+    ].filter(Boolean).join('\n') : '【待确认】工作台尚无已保存的项目进展。'}\n\n## 关联任务\n\n${relatedHandoffs.length ? relatedHandoffs.map((item) => `- [${escapeCell(item.id)}](../02-任务档案/${idName(item.id)}.md) · ${TASK_STATUS[item.execution?.status] ?? '【待确认】状态不可识别'}`).join('\n') : '暂无关联任务。'}\n${relatedTargets.length ? `\n## 待安排的目标\n\n${relatedTargets.map(pendingTargetLine).join('\n')}\n` : ''}`);
   }
   return files;
 }
@@ -201,7 +216,7 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, now = 
       Promise.resolve().then(() => store.listCards()),
       Promise.resolve().then(() => store.listProjectProgress()),
       readUsage(dir),
-      Promise.resolve().then(() => typeof store.listUnassignedTargets === 'function' ? store.listUnassignedTargets() : []),
+      Promise.resolve().then(() => typeof store.listUnassignedTargets === 'function' ? store.listUnassignedTargets({ includeHandoffIds: true }) : []),
     ]);
     const ids = new Set(handoffs.map((item) => item.id));
     const validUsage = usage.filter((item) => ids.has(item.handoffId));
@@ -280,7 +295,10 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, now = 
       if (usableBinding(await archiveWorkspace.getArchiveLocation())) return { recorded: false, reason: 'personal-archive-bound' };
       const dir = await ensureRoot(true);
       const usage = await readUsage(dir);
-      if (usage.some((item) => item.handoffId === handoff.id && item.source === input.source)) return { recorded: true, duplicate: true };
+      if (usage.some((item) => item.handoffId === handoff.id)) {
+        await syncFiles(dir);
+        return { recorded: true, duplicate: true };
+      }
       usage.push({ handoffId: handoff.id, source: input.source, at: now().toISOString() });
       await atomicWrite(path.join(dir, USAGE_FILE), `${JSON.stringify(usage)}\n`);
       await syncFiles(dir);
