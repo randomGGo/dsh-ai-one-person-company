@@ -60,11 +60,11 @@ it('reads back a lost preparation reply without resubmitting or accepting anothe
     await page.route('**/*', (route) => route.abort());
     await page.setContent('<html lang="zh"><button type="button">其他任务操作</button><main id="root"></main></html>');
     await page.addScriptTag({ content: bundle });
-    const inspect = page.getByRole('button', { name: '核对派发前失败' });
+    const inspect = page.getByRole('button', { name: '检查能否重新启动' });
     await inspect.press('Enter');
     await page.waitForFunction(() => window.deferred.preview);
     await page.clock.fastForward(15_100);
-    await page.getByRole('status').filter({ hasText: '核对派发前失败超过 15 秒' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '检查超过 15 秒' }).waitFor();
     expect(await inspect.evaluate(el => document.activeElement === el)).toBe(true);
     await inspect.press('Enter');
     await page.getByRole('status').filter({ hasText: '请查看原任务的故障记录' }).waitFor();
@@ -73,6 +73,10 @@ it('reads back a lost preparation reply without resubmitting or accepting anothe
     const review = page.getByRole('region', { name: '重新准备核对结果' });
     await review.waitFor();
     await expect.poll(() => review.evaluate(el => document.activeElement === el)).toBe(true);
+    await review.getByText('已确认上次模型请求未发出', { exact: false }).waitFor();
+    expect(await review.getByText('原合成失败', { exact: false }).isVisible()).toBe(false);
+    await review.getByText('查看上次失败记录', { exact: true }).press('Enter');
+    await review.getByText('原合成失败', { exact: false }).waitFor();
     await page.evaluate(() => window.deferred.preview());
     expect(await review.innerText()).not.toContain('迟到的旧预览');
     await page.getByRole('checkbox').check();
@@ -82,7 +86,7 @@ it('reads back a lost preparation reply without resubmitting or accepting anothe
     await page.clock.fastForward(15_100);
     const verify = page.getByRole('button', { name: '核对重新准备结果' });
     await verify.waitFor();
-    expect(await page.getByRole('button', { name: '核对派发前失败' }).count()).toBe(0);
+    expect(await inspect.count()).toBe(0);
     await expect.poll(() => verify.evaluate(el => document.activeElement === el)).toBe(true);
     await page.evaluate(() => { window.fixture.holdHistory = true; });
     await verify.press('Enter');
@@ -96,7 +100,7 @@ it('reads back a lost preparation reply without resubmitting or accepting anothe
     await page.clock.fastForward(15_100);
     await page.getByText(/已确认重新准备.*当前任务状态/).waitFor();
     expect(await page.getByText('new-receipt', { exact: true }).count()).toBe(1);
-    expect(await page.getByRole('button', { name: '核对派发前失败' }).count()).toBe(0);
+    expect(await inspect.count()).toBe(0);
     expect(await verify.count()).toBe(0);
     const reread = page.getByRole('button', { name: '重新读取任务状态' });
     await expect.poll(() => reread.evaluate(el => document.activeElement === el)).toBe(true);

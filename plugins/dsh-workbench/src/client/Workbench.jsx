@@ -5135,6 +5135,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </div>}
               <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment}
                 onReturnToOverview={hasFirstActions ? () => returnFromTaskSection('failure') : undefined} />
+              {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
+                adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
               {!hasFirstActions && <p><b>{!isTask ? '回答人' : item.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}：</b>{item.snapshot.agent.name}{item.snapshot.agent.projectName ? ` · ${item.snapshot.agent.projectName}` : ' · 全局'}</p>}
               {item.snapshot.intent && <p><b>意图辅助提示：</b>{item.snapshot.intent.value} · {item.snapshot.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限、不改变启动条件。</p>}
               {item.snapshot.temporaryAssignment && <p className="handoff-temporary-assignment-note"><b>临时职责 / 原因：</b>{item.snapshot.temporaryAssignment.reason} · 仅本任务；卡片负责人和 Agent 配置未改变。{!workflowProgress && isUnstartedHandoffExecution(item) && ' 已记录临时指派，暂不可启动，等待隔离验证。'}</p>}
@@ -5274,8 +5276,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                     detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
                     reviewShortcutRef.current?.focus({ preventScroll: true });
                   } : undefined} />}
-              {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
-                adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
               {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
               {isTask && !workflowProgress && !startUnconfirmed && executionPhase === 'pending' && isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : nativeStatus === 'active' ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : nativeStatus === 'active' ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
               {!hasFirstActions && !workflowProgress && startUnconfirmed && item.execution?.status === 'pending' && <div>{nativeStartCheck(item)}</div>}

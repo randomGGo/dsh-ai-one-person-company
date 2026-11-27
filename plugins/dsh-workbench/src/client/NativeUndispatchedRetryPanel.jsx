@@ -2,12 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { readWithDeadline } from './workspace-read.mjs';
 
 function previewFailure(error) {
-  if (error?.name === 'TimeoutError') return '核对派发前失败超过 15 秒。可在此重试。';
+  if (error?.name === 'TimeoutError') return '检查超过 15 秒。可以重新检查。';
   switch (error?.message) {
     case 'native-retry-failed-native-task-required':
     case 'native-retry-original-session-binding-required':
     case 'native-retry-explicit-admission-denial-proof-required':
-      return '没有可核实的派发前失败记录。请查看原任务的故障记录。';
+      return '暂时无法确认上次请求是否发出。请查看原任务的故障记录。';
     case 'native-retry-unused-inactive-grants-required':
     case 'native-retry-dispatch-receipt-present':
       return '原授权仍有效、已有用量或存在派发回执。请先核对任务的执行授权和回执。';
@@ -23,7 +23,7 @@ function previewFailure(error) {
     case 'native-retry-reused-session-unsupported':
       return '当前任务类型或会话配置不适用此操作。请查看原任务的故障记录。';
     default:
-      return '暂时无法核对派发前失败。可在此重试。';
+      return '暂时无法确认能否重新启动。可以重新检查。';
   }
 }
 
@@ -50,7 +50,7 @@ export function NativeUndispatchedRetryPanel({ adapter, handoff, busy, onPrepare
       .then((value) => { if (latestHistoryRead.current === read && Array.isArray(value)) setHistory(value); })
       .catch(() => {
         if (latestHistoryRead.current === read && controller.signal.reason?.name !== 'AbortError') {
-          setMessage((current) => current || '暂时无法读取失败历史。可继续核对派发前失败。');
+          setMessage((current) => current || '暂时无法读取失败历史。仍可检查能否重新启动。');
         }
       });
     return () => controller.abort();
@@ -143,14 +143,14 @@ export function NativeUndispatchedRetryPanel({ adapter, handoff, busy, onPrepare
     finally { setWorking(null); }
   }
   const feedback = ({
-    preview: '正在核对派发前失败…',
+    preview: '正在检查能否重新启动…',
     prepare: '正在提交重新准备…',
     check: '正在核对本次准备回执…',
     refresh: '正在读取当前任务状态…',
   })[working] ?? message;
-  return <section className="workspace-form-section" aria-label="未派发任务重新准备">
-    <h4 ref={heading} tabIndex={-1}>未派发任务重新准备</h4>
-    <p>仅适用于可核实的 Native 模型准入拒绝，且原授权均未用、已失效。保留原任务和失败记录；恢复待启动后仍需重新授权并选择新会话，不会自动执行。</p>
+  return <section className="workspace-form-section" aria-labelledby={`retry-task-${handoff.id}`}>
+    <h4 id={`retry-task-${handoff.id}`} ref={heading} tabIndex={-1}>重新启动任务</h4>
+    {handoff.execution?.status === 'failed' && <p>检查上次请求是否发出，以及是否需要重新授权。检查只读取原任务记录。</p>}
     {history.map((item) => <details key={item.receiptId}>
       <summary>已保留的失败尝试 · {item.createdAt}</summary>
       <p>{item.previousExecution.error} · {item.terminalEvidence.errorCode}</p>
@@ -160,10 +160,10 @@ export function NativeUndispatchedRetryPanel({ adapter, handoff, busy, onPrepare
     {pendingReadback ? <button ref={actionControl} className="button" type="button" disabled={busy || Boolean(working)} onClick={checkPreparation}>
       {pendingReadback.receiptId ? '重新读取任务状态' : '核对重新准备结果'}
     </button>
-      : handoff.execution?.status === 'failed' && <button ref={actionControl} className="button" type="button" disabled={busy || Boolean(working)} onClick={inspect}>核对派发前失败</button>}
+      : handoff.execution?.status === 'failed' && <button ref={actionControl} className="button" type="button" disabled={busy || Boolean(working)} onClick={inspect}>检查能否重新启动</button>}
     {review && <div ref={reviewRegion} role="region" aria-label="重新准备核对结果" tabIndex={-1}>
-      <p>原失败：{review.execution.error} · 已核实：{review.terminalEvidence.errorCode}</p>
-      <p>原授权请求使用量均为 0；这不会重置原预算，也不代表供应方免费。</p>
+      <p>已确认上次模型请求未发出，旧授权已失效。恢复待启动后，需要重新授权并选择新会话。</p>
+      <details><summary>查看上次失败记录</summary><p>{review.execution.error} · {review.terminalEvidence.errorCode}</p></details>
       <label><input type="checkbox" checked={confirmed} disabled={busy || Boolean(working)} onChange={(event) => setConfirmed(event.target.checked)} />我已核对旧失败；本次只恢复待启动，不自动执行</label>
       <button className="button" type="button" disabled={busy || Boolean(working) || !confirmed} onClick={prepare}>保留失败并恢复待启动</button>
     </div>}

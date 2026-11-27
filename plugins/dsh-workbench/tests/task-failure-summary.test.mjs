@@ -28,6 +28,15 @@ describe('task failure summaries only use recorded evidence', () => {
     execution.telemetry.sessionId = 'current';
     expect(summarizeTaskFailure(execution).lastConfirmed).toBe('已记录本次请求的可见输出，结果未确认');
   });
+  it('explains recorded model permission denials without inferring a denied request from raw text', () => {
+    const codes = ['native-text-model-request-not-authorized', 'native-text-model-route-not-authorized'];
+    for (const internalNativeError of codes) {
+      const summary = summarizeTaskFailure({ status: 'failed', diagnostic: { reasonKind: 'error', internalNativeError } });
+      expect(summary.step).toBe('模型权限检查未通过');
+      expect(summary.nextAction).toBe('打开「查看故障记录」，检查能否重新启动。');
+      expect(summarizeTaskFailure({ status: 'failed', error: internalNativeError }).step).toBeNull();
+    }
+  });
   it('renders no failure summary for completed, running or unavailable execution data', () => {
     for (const status of ['completed', 'running', 'queued', undefined]) {
       expect(summarizeTaskFailure({ status })).toBeNull();

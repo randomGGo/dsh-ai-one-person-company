@@ -163,13 +163,20 @@ it('opens the requested evidence from Todo and returns to its original control',
           snapshot: { ...source.snapshot, goal }, execution });
         const interrupted = task(interruptedId, '合成原会话核对', { status: 'interrupted', sessionId: 'synthetic-session', requestId: 'synthetic-request' });
         const question = task('synthetic-interrupted-question', '合成问答原会话', interrupted.execution);
-        return { ...state, handoffs: [...state.handoffs, task(permissionId, '合成权限核对', { status: 'pending' }),
+        const handoffs = state.handoffs.map(item => item.id === 'fixture-handoff-failed' ? { ...item, execution: {
+          status: 'failed', error: '合成模型权限错误',
+          diagnostic: { reasonKind: 'error', internalNativeError: 'native-text-model-route-not-authorized' },
+        } } : item);
+        return { ...state, handoffs: [...handoffs, task(permissionId, '合成权限核对', { status: 'pending' }),
           interrupted, { ...question, cardId: null, snapshot: { ...question.snapshot, card: null, purpose: 'query' } }],
           executionPermissionRequests: [{ id: 'synthetic-permission', handoffId: permissionId,
             status: 'recorded_unverified', createdAt: '2026-11-24T00:00:00Z' }] };
       },
       decideReviewRequest: blockWrite('decision'), approveExecutionPermissionRequest: blockWrite('permission'),
       executeHandoff: blockWrite('execute'), refreshHandoff: blockWrite('refresh'),
+      listUndispatchedNativeRetryHistory: async () => [],
+      previewUndispatchedNativeRetry: async () => { throw Error('native-retry-unused-inactive-grants-required'); },
+      prepareUndispatchedNativeRetry: blockWrite('prepare-restart'),
     }} />));
   `, resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx' }, bundle: true,
     platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
@@ -236,7 +243,19 @@ it('opens the requested evidence from Todo and returns to its original control',
     ]) {
       await results.getByRole('button', { name: openerLabel, exact: true }).press('Enter');
       const shortcut = progress.getByRole('button', { name: shortcutLabel, exact: true });
+      const checkingRetry = shortcutLabel === '查看故障记录';
+      const retry = page.getByRole('button', { name: '检查能否重新启动', exact: true });
+      if (checkingRetry) {
+        await progress.getByText('模型权限检查未通过', { exact: true }).waitFor();
+        expect(await retry.isVisible()).toBe(false);
+      }
       await shortcut.press('Enter');
+      if (checkingRetry) {
+        await retry.waitFor();
+        expect(await retry.evaluate(button => button.closest('section').previousElementSibling.id)).toBe('task-diagnostic-failure-fixture-handoff-failed');
+        await retry.press('Enter');
+        await page.getByRole('status').getByText(/请先核对任务的执行授权和回执/u).waitFor();
+      }
       await page.getByRole('button', { name: returnLabel, exact: true }).press('Enter');
       await shortcut.and(page.locator(':focus')).waitFor();
       expect(await shortcut.evaluate(control => {

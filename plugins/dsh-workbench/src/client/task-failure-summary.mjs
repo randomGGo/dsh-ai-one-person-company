@@ -8,6 +8,8 @@ export function summarizeTaskFailure(execution) {
   const diagnostic = execution.diagnostic;
   const terminal = diagnostic?.reasonKind === 'completed';
   const rateLimit = diagnostic?.code === 'RATE_LIMIT';
+  const modelPermissionDenied = !terminal && ['native-text-model-request-not-authorized', 'native-text-model-route-not-authorized']
+    .includes(diagnostic?.internalNativeError);
   const telemetry = execution.telemetry;
   const sessionPresent = typeof execution.sessionId === 'string' && execution.sessionId.trim().length > 0;
   const requestPresent = typeof execution.requestId === 'string' && execution.requestId.trim().length > 0;
@@ -19,12 +21,14 @@ export function summarizeTaskFailure(execution) {
   else if (sessionPresent) lastConfirmed = '已记录关联会话，后续步骤未确认';
   return {
     status: execution.status,
-    step: terminal && !rateLimit ? '结果校验或写回' : rateLimit && !terminal ? '模型请求（触发频率限制）' : null,
+    step: terminal && !rateLimit ? '结果校验或写回' : rateLimit && !terminal ? '模型请求（触发频率限制）'
+      : modelPermissionDenied ? '模型权限检查未通过' : null,
     lastConfirmed,
     nextAction: execution.status === 'interrupted'
       ? '只读核对原会话及已保存结果后，再决定是否续作'
       : terminal ? '检查结果校验或写回记录；不会自动重试'
-        : '查看失败原因和已保存结果；不会自动重试',
+        : modelPermissionDenied ? '打开「查看故障记录」，检查能否重新启动。'
+          : '查看失败原因和已保存结果；不会自动重试',
   };
 }
 
