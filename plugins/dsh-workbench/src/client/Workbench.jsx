@@ -3587,10 +3587,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setArchiveOpenRequest(null);
     setSettingsReleaseOpenRequest(checkMetadata ? 'check' : 'open');
   };
-  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null, task = null) => {
+  const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null, { task = null, linkedFile = false } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再查看档案来源'); return; }
     setArchiveTaskOrigin(task);
-    setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), relativePath, passage, expectedBindingId });
+    setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), relativePath, passage, expectedBindingId, linkedFile });
     setActiveTab('aiWork');
     setError(''); setMessage('');
   };
@@ -4361,7 +4361,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {archiveSourceStatus === 'loaded' && (archiveSources.length ? <ul>{archiveSources.map((source) => <li key={source.relativePath}><span><b>{source.label || source.relativePath}</b><small>{source.relativePath}</small></span><button className="button" type="button" disabled={busy} onClick={() => openArchiveSource(source.relativePath)}>查看原档案</button></li>)}</ul>
               : <p className="empty">此业务卡片暂无档案来源。</p>)}
           </details>}
-          {(preview || workspace.archiveWorkspaceCapability === true) && workspace.archiveBindingId && typeof adapter.listCardArchiveLinks === 'function' && <CardReferencesPanel key={`${selectedCard.id}:${workspace.archiveBindingId}`} adapter={adapter} cardId={selectedCard.id} busy={busy} archiveBindingId={workspace.archiveBindingId} refreshRevision={archivePassageRevision} onAction={run} onOpenArchive={openArchiveSource} onDraftDirtyChange={setCardReferenceDirty} />}
+          {(preview || workspace.archiveWorkspaceCapability === true) && workspace.archiveBindingId && typeof adapter.listCardArchiveLinks === 'function' && <CardReferencesPanel key={`${selectedCard.id}:${workspace.archiveBindingId}`} adapter={adapter} cardId={selectedCard.id} busy={busy} archiveBindingId={workspace.archiveBindingId} refreshRevision={archivePassageRevision} onAction={run}
+            onOpenArchive={(relativePath, passage, bindingId) => openArchiveSource(relativePath, passage, bindingId, { linkedFile: !passage })} onDraftDirtyChange={setCardReferenceDirty} />}
           {canReadCardLinks && <details className="card-detail-fold card-links" aria-label="关联业务卡片">
             <summary>关联卡片 <span className="muted">{cardLinksStatus === 'loading' ? '读取中'
               : cardLinksStatus === 'loaded' ? `${cardLinks.length} 条` : '读取失败'}</span></summary>
@@ -4626,7 +4627,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onReadReceipts={typeof adapter.listTaskModelRequestReceipts === 'function' ? input => adapter.listTaskModelRequestReceipts(input) : undefined} />}
               {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`memory-${item.id}`} adapter={adapter} handoffId={item.id}
                 requestId={item.execution?.requestId} sessionId={item.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
-                onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, item)}
+                onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, { task: item })}
                 onTaskRead={saved => setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }))} />}
               {item.snapshot?.purpose !== 'query' && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function' && <ExecutionPlatformPreflightPanel adapter={adapter} handoff={item}
                 refreshKey={JSON.stringify([
@@ -4749,7 +4750,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </div>
       {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`archived-memory-${archivedHandoff.id}`} adapter={adapter} handoffId={archivedHandoff.id}
         requestId={archivedHandoff.execution?.requestId} sessionId={archivedHandoff.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
-        onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, archivedHandoff)} onTaskRead={setArchivedHandoff} />}
+        onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, { task: archivedHandoff })} onTaskRead={setArchivedHandoff} />}
       {archivedHandoff.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function'
         && <DouyinHandoffEvidence key={`archived-douyin-${archivedHandoff.id}`} adapter={adapter} handoffId={archivedHandoff.id} />}
       {completedResultForHandoff(archivedHandoff)?.summary && <p><b>执行结果：</b>{completedResultForHandoff(archivedHandoff).summary}</p>}

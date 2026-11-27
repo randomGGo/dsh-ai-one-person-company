@@ -238,7 +238,8 @@ export async function apply(ctx) {
         createArchiveLocation: () => productAction('createArchiveLocation'),
         bindArchiveLocation: (input, options) => productAction('bindArchiveLocation', input, options),
         chooseArchiveDirectory: () => productAction('chooseArchiveDirectory'),
-        listArchiveEntries: (relativePath) => productAction('listArchiveEntries', relativePath),
+        listArchiveEntries: (relativePath, bindingId) => bindingId
+          ? productAction('listArchiveEntries', relativePath, bindingId) : productAction('listArchiveEntries', relativePath),
         searchArchiveEntries: (query, options) => options === undefined
           ? productAction('searchArchiveEntries', query)
           : productAction('searchArchiveEntries', query, options),

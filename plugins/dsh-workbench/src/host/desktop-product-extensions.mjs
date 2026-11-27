@@ -167,8 +167,9 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
       return archiveWorkspace.bindArchiveLocation(requiredString(args[0], 2048, 'archive-location'), args[1]);
     },
     listArchiveEntries: (args) => {
-      if (args.length > 1 || (args.length && typeof args[0] !== 'string')) invalid('list-archive-entries');
-      return archiveRead(() => archiveWorkspace.listArchiveEntries(args[0] ?? ''));
+      if (args.length > 2 || (args.length && typeof args[0] !== 'string')) invalid('list-archive-entries');
+      const bindingId = args.length === 2 ? requiredString(args[1], 120, 'archive-binding') : null;
+      return archiveRead(() => archiveWorkspace.listArchiveEntries(args[0] ?? '', bindingId));
     },
     searchArchiveEntries: (args) => {
       if (args.length < 1 || args.length > 2) invalid('search-archive-entries');

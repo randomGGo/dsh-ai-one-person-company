@@ -172,3 +172,82 @@ it('reopens the same archived passage after a directory timeout and returns to t
     }
   } finally { await browser.close(); }
 }, 22000);
+
+it('opens whole-file references only from the archive shown on the card', async () => {
+  const bundle = (await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      const card = { id:'fixture-card', title:'合成引用卡片', metrics:[] };
+      const entries = ['markdown', 'image'].map((type, index) => {
+        const name = index ? '合成图片.png' : '合成说明.md';
+        return { type, name, relativePath:'资料/' + name, readAllowed:true, linkAllowed:true };
+      });
+      window.fixture = { binding:'original', changeAtDirectoryRead:false, directoryReads:[], previews:[] };
+      const fixture = window.fixture;
+      const adapter = {
+        getWorkspace: async () => ({ cards:[card], agents:[], handoffs:[], archiveWorkspaceCapability:true, archiveBindingId:'original' }),
+        getArchiveLocation: async () => ({ root:'X:/' + fixture.binding, bindingId:fixture.binding, identityValid:true }),
+        getArchiveOverview: async () => ({ sections:[] }),
+        listCardArchiveLinks: async () => entries.map(({relativePath}) => ({relativePath})),
+        listArchiveEntries: async (folder, binding) => {
+          if (folder !== '资料') return [];
+          if (fixture.changeAtDirectoryRead) fixture.binding = 'replacement';
+          fixture.directoryReads.push([folder, binding ?? null]);
+          if (binding && binding !== fixture.binding) throw new Error('archive-binding-changed-before-read');
+          return entries;
+        },
+        previewArchiveEntry: async (relativePath, binding) => {
+          fixture.previews.push([relativePath, binding]);
+          const file = entries.find(entry => entry.relativePath === relativePath);
+          return { relativePath, type:file.type, text:fixture.binding + ' 合成目录正文', mimeType:'image/png',
+            base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=' };
+        },
+      };
+      createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
+    ` },
+    define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.css':'empty' },
+    bundle:true, write:false, platform:'browser', format:'iife',
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel:'msedge', headless:true,
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const url = 'https://whole-file-reference.test/';
+    for (const scenario of ['rebound-before-open', 'rebound-during-open', 'markdown', 'image']) {
+      const page = await browser.newPage({ viewport:{width:1000,height:740}, serviceWorkers:'block' });
+      try {
+        page.setDefaultTimeout(4000);
+        await page.route('**/*', route => route.request().url() === url
+          ? route.fulfill({ contentType:'text/html', body:'<div id="root"></div>' }) : route.abort());
+        await page.goto(url);
+        await page.addScriptTag({ content:bundle });
+        await page.getByRole('button', { name:'卡片列表', exact:true }).click();
+        await page.getByRole('button', { name:'合成引用卡片', exact:true }).click();
+        const refs = page.locator('.card-references');
+        await refs.locator('summary').click();
+        const name = scenario === 'image' ? '合成图片.png' : '合成说明.md';
+        const path = '资料/' + name;
+        const reference = refs.getByRole('button', { name:path, exact:true });
+        await reference.waitFor();
+        if (scenario === 'rebound-before-open') await page.evaluate(() => { window.fixture.binding = 'replacement'; });
+        if (scenario === 'rebound-during-open') await page.evaluate(() => { window.fixture.changeAtDirectoryRead = true; });
+        await reference.press('Enter');
+        const archive = page.getByRole('region', { name:'协作档案', exact:true });
+        if (scenario.startsWith('rebound')) {
+          const alert = archive.getByRole('alert').filter({ hasText:/此前绑定的档案|另一份绑定档案/ });
+          await alert.or(archive.getByLabel('Markdown 原文')).first().waitFor();
+          expect(await page.evaluate(() => window.fixture.previews)).toEqual([]);
+          await alert.waitFor();
+        } else if (scenario === 'image') {
+          await archive.getByRole('img', { name, exact:true }).waitFor();
+        } else {
+          await archive.getByLabel('Markdown 原文').filter({ hasText:'original 合成目录正文' }).waitFor();
+        }
+        const calls = await page.evaluate(() => ({ listings:window.fixture.directoryReads, previews:window.fixture.previews }));
+        expect(calls.listings).toEqual(scenario === 'rebound-before-open' ? [] : [['资料', 'original']]);
+        expect(calls.previews).toEqual(scenario.startsWith('rebound') ? [] : [[path, 'original']]);
+      } finally { await page.close(); }
+    }
+  } finally { await browser.close(); }
+}, 22000);

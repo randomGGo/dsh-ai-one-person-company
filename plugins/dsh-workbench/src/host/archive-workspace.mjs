@@ -546,8 +546,9 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       await setRoot(root);
       return { root };
     }); },
-    async listArchiveEntries(relativePath = '') {
+    async listArchiveEntries(relativePath = '', expectedBindingId = null) {
       const before = await requireRoot();
+      if (expectedBindingId !== null && before.bindingId !== expectedBindingId) throw new Error('archive-binding-changed-before-read');
       const out = await listEntries(before.root, relativePath, { requireDirectory: true });
       const current = await requireRoot();
       if (current.bindingId !== before.bindingId || current.identity.dev !== before.identity.dev || current.identity.ino !== before.identity.ino) throw new Error('archive-root-identity-changed');

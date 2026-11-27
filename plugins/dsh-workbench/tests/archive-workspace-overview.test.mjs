@@ -538,6 +538,8 @@ describe('archive workspace overview and safe preview', () => {
     await adapter.bindArchiveLocation(replacement, { movedArchive: true });
     const currentBinding = (await adapter.getArchiveLocation()).bindingId;
     expect(currentBinding).not.toBe(originalBinding);
+    await expect(adapter.listArchiveEntries('00-入口', originalBinding)).rejects.toThrow('archive-binding-changed-before-read');
+    await expect(adapter.listArchiveEntries('00-入口', currentBinding)).resolves.toContainEqual(expect.objectContaining({ relativePath: newLink }));
     await expect(adapter.saveCardArchiveLink(cardId, newLink, originalBinding)).rejects.toThrow('archive-reference-binding-changed');
     await expect(adapter.removeCardArchiveLink(cardId, existing, originalBinding)).rejects.toThrow('archive-reference-binding-changed');
     expect(await adapter.listCardArchiveLinks(cardId)).toEqual(links);

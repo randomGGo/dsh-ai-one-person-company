@@ -48,7 +48,7 @@ export function CardReferencesPanel({ adapter, cardId, busy, archiveBindingId, r
     <ReferenceReadFeedback label="文件引用" read={files} />
     {files.items?.length > 0 ? <ul>{files.items.map((link) => <li key={link.relativePath}>
       <button type="button" className="text-link" disabled={busy || Boolean(relativePath.trim()) || files.phase !== 'loaded'}
-        onClick={() => onOpenArchive(link.relativePath)}>{link.relativePath}</button>
+        onClick={() => onOpenArchive(link.relativePath, null, archiveBindingId)}>{link.relativePath}</button>
       <ArchiveReferenceRemoval label="移除引用" source={link.relativePath} busy={busy || files.phase !== 'loaded'}
         onRemove={() => remove(link.relativePath)} returnFocus={refreshControl} />
     </li>)}</ul> : files.phase === 'loaded' && <p className="empty">暂无整份文件引用。</p>}

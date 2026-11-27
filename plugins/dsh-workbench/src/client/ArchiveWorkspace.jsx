@@ -161,7 +161,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     setDirectoryError(null);
     setDirectoryReadPhase('entries');
     try {
-      const result = await readWithDeadline(() => adapter.listArchiveEntries(nextFolder));
+      const result = await readWithDeadline(() => adapter.listArchiveEntries(nextFolder, bindingId ?? undefined));
       if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
       setEntries(result);
     } catch (cause) {
@@ -220,7 +220,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       });
       const [nextOverview, nextEntries] = await Promise.all([
         overviewRead,
-        found.root ? readWithDeadline(() => adapter.listArchiveEntries(nextFolder)) : [],
+        found.root ? readWithDeadline(() => adapter.listArchiveEntries(nextFolder, bindingId ?? undefined)) : [],
       ]);
       if (sequence !== listSequence.current || bindingId !== bindingRef.current) return;
       setEntries(nextEntries);
@@ -434,7 +434,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         phase = 'entries';
         setDirectoryReadPhase(phase);
       }
-      const result = await readWithDeadline(() => adapter.listArchiveEntries(parent));
+      const result = await readWithDeadline(() => adapter.listArchiveEntries(parent, expectedBindingId ?? bindingId ?? undefined));
       if (!requestIsCurrent()) return;
       setEntries(result);
       setDirectoryReadPhase(null);
@@ -444,8 +444,9 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         onOpenRequestHandled(request.key);
         return;
       }
-      if (expectedBindingId && (entry.type !== 'markdown' || !entry.readAllowed)) {
-        setError('引用目标已无法作为 Markdown 原文预览，请核对档案。');
+      if (expectedBindingId && (request.linkedFile ? !entry.linkAllowed : entry.type !== 'markdown' || !entry.readAllowed)) {
+        setError(request.linkedFile ? '此文件已无法作为整份文件引用打开，请核对档案。'
+          : '引用目标已无法作为 Markdown 原文预览，请核对档案。');
         onOpenRequestHandled(request.key);
         return;
       }
