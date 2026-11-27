@@ -8,6 +8,8 @@ const ERROR_LABELS = {
   'reference-suggestion-source-invalid': '请核对公开 HTTPS 链接或当前档案中可查看的 Markdown 文件路径。链接可带章节锚点，请去除查询参数。',
   'reference-suggestion-archive-changed': '档案绑定已变化，请核对当前档案位置后再保存。',
   'reference-suggestion-card-unavailable': '业务卡片已不可用。',
+  'reference-suggestion-not-found': '参考建议已不可用。',
+  'reference-suggestions-owner-required': '只有工作台负责人可以登记参考建议和反馈。',
   'reference-suggestion-version-changed': '这条建议已有新反馈，请核对最新记录后再保存。',
 };
 
@@ -30,11 +32,14 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
   const [list, setList] = useState({ loading: true, items: [], hasMore: false, error: '' });
   const [selected, setSelected] = useState(null);
   const [feedbackNeedsRefresh, setFeedbackNeedsRefresh] = useState(false);
+  const [feedbackRecovery, setFeedbackRecovery] = useState(null);
+  const [feedbackError, setFeedbackError] = useState('');
   const [sourceKind, setSourceKind] = useState('public');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const detailTitle = useRef(null);
+  const feedbackButton = useRef(null);
   const locked = busy || saving;
   const availableCards = useMemo(() => cards.filter((card) => !card.deletedAt), [cards]);
   const cardContexts = useMemo(() => cardSelectionContexts(availableCards, { showProject: true }), [availableCards]);
@@ -55,6 +60,11 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
   }, [adapter, filterCardId, filterStatus, offset, reload]);
 
   useEffect(() => { detailTitle.current?.focus(); }, [selected?.id]);
+  useEffect(() => {
+    if (feedbackRecovery && !locked && feedbackButton.current?.ownerDocument.activeElement === feedbackButton.current?.ownerDocument.body) {
+      feedbackButton.current?.focus();
+    }
+  }, [feedbackRecovery, locked]);
 
   function changePage(nextOffset) {
     setPagingUsed(true);
@@ -62,41 +72,88 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
     setOffset(nextOffset);
   }
 
-  async function refreshSelectedSuggestion(id) {
+  async function readSuggestion(id) {
     const latest = await readWithDeadline(() => adapter.listReferenceSuggestions({ id }));
     if (latest.items.length !== 1 || latest.items[0].id !== id) throw new Error('reference-suggestion-not-found');
-    setSelected(latest.items[0]);
+    return latest.items[0];
+  }
+
+  async function refreshSelectedSuggestion(id) {
+    setSelected(await readSuggestion(id));
     setFeedbackNeedsRefresh(false);
   }
 
   async function refreshSuggestions() {
     setReload((value) => value + 1);
-    if (!selected) return;
+    if (!selected || feedbackRecovery) return;
     setSaving(true); setError(''); setNotice('');
-    try { await refreshSelectedSuggestion(selected.id); }
+    try { await refreshSelectedSuggestion(selected.id); setFeedbackError(''); }
     catch (reason) { setFeedbackNeedsRefresh(true); setError(readErrorLabel(reason, '当前建议')); }
     finally { setSaving(false); }
   }
 
   async function saveSuggestion(event) {
     event.preventDefault();
+    if (locked) return;
     const form = event.currentTarget;
     const values = new FormData(form);
     setSaving(true); setError(''); setNotice('');
     try {
-      const { suggestion, duplicate } = await adapter.createReferenceSuggestion({
+      const { suggestion, duplicate } = await readWithDeadline(() => adapter.createReferenceSuggestion({
         cardId: values.get('cardId'), title: values.get('title'),
         source: { kind: sourceKind, location: values.get('source'), ...(sourceKind === 'archive' ? { bindingId: archiveBindingId } : {}) },
         rationale: values.get('rationale'), evidence: values.get('evidence'), verificationCost: values.get('verificationCost'),
-      });
+      }));
       setSelected(suggestion);
       setFeedbackNeedsRefresh(false);
+      if (suggestion.id !== selected?.id) { setFeedbackRecovery(null); setFeedbackError(''); }
       setFilterCardId(suggestion.cardId); setFilterStatus(''); setOffset(0); setPagingUsed(false);
       setReload((value) => value + 1);
       setNotice(duplicate ? '已打开该卡片下的原建议。原证据和反馈保留。' : '参考建议已保存，等待评估。');
       if (!duplicate) form.reset();
-    } catch (reason) { setError(errorLabel(reason)); }
+    } catch (reason) {
+      setError(reason?.name === 'TimeoutError' || !Object.hasOwn(ERROR_LABELS, reason?.message)
+        ? '建议保存尚未确认。填写内容已保留，按原卡片、标题和来源再次保存会回到同一条建议。'
+        : errorLabel(reason));
+    }
     finally { setSaving(false); }
+  }
+
+  function finishFeedback(result, input, form, checked = false) {
+    setSelected(result);
+    setFeedbackRecovery(null);
+    setOffset(0);
+    setReload(value => value + 1);
+    setNotice(result.revision > input.expectedRevision + 1
+      ? `原反馈已登记。此后更新为${STATUSES[result.status]}，可在反馈历史中核对。`
+      : `${checked ? '已核对原反馈' : '反馈已保存'} · ${STATUSES[result.status]}`);
+    form.reset();
+  }
+
+  async function checkFeedback(input, form) {
+    const latest = await readSuggestion(input.id);
+    if (latest.revision === input.expectedRevision) {
+      if (latest.status === input.status && latest.latestFeedback === input.note) {
+        finishFeedback(latest, input, form, true);
+      } else {
+        setFeedbackRecovery({ input, retry: true });
+        setFeedbackError('尚未查到原反馈。可按同一决定和理由重试。');
+      }
+      return;
+    }
+    if (!Number.isSafeInteger(latest.revision) || latest.revision < input.expectedRevision) throw new Error('reference-feedback-read-unconfirmed');
+    const revision = input.expectedRevision + 1;
+    const history = await readWithDeadline(() => adapter.listReferenceSuggestionFeedback({ id: input.id, beforeRevision: revision + 1 }));
+    const receipt = history.items.find(item => item.revision === revision);
+    if (!receipt) throw new Error('reference-feedback-read-unconfirmed');
+    if (receipt.status === input.status && receipt.note === input.note) {
+      finishFeedback(latest, input, form, true);
+    } else {
+      setSelected(latest);
+      setFeedbackRecovery(null);
+      setReload(value => value + 1);
+      setFeedbackError('原版次已登记其他反馈。已读回最新状态，你填写的理由仍在，请重新核对处理决定。');
+    }
   }
 
   async function saveFeedback(event) {
@@ -104,27 +161,36 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
     if (locked || feedbackNeedsRefresh || !selected?.cardAvailable) return;
     const form = event.currentTarget;
     const values = new FormData(form);
-    setSaving(true); setError(''); setNotice('');
+    const input = feedbackRecovery?.input ?? {
+      id: selected.id, expectedRevision: selected.revision, status: values.get('status'), note: String(values.get('note') ?? '').trim(),
+    };
+    const rechecking = feedbackRecovery && !feedbackRecovery.retry;
+    setSaving(true); setFeedbackError(''); setError(''); setNotice('');
     try {
-      const result = await adapter.recordReferenceSuggestionFeedback({
-        id: selected.id, expectedRevision: selected.revision, status: values.get('status'), note: values.get('note'),
-      });
-      setSelected(result);
-      setOffset(0);
-      setReload((value) => value + 1);
-      setNotice(result.revision > selected.revision + 1
-        ? `原提交已登记。此后更新为${STATUSES[result.status]}，可在反馈历史中核对。`
-        : `反馈已保存 · ${STATUSES[result.status]}`);
-      form.reset();
+      if (rechecking) await checkFeedback(input, form);
+      else {
+        const result = await readWithDeadline(() => adapter.recordReferenceSuggestionFeedback(input));
+        if (result?.id !== input.id || !Number.isSafeInteger(result.revision) || result.revision < input.expectedRevision
+          || (result.revision <= input.expectedRevision + 1 && (result.status !== input.status || result.latestFeedback !== input.note))) {
+          throw new Error('reference-feedback-unconfirmed');
+        }
+        finishFeedback(result, input, form);
+      }
     } catch (reason) {
-      setError(errorLabel(reason));
+      if (rechecking || reason?.name === 'TimeoutError' || !Object.hasOwn(ERROR_LABELS, reason?.message)) {
+        setFeedbackRecovery({ input, retry: false });
+        setFeedbackError(rechecking ? '原反馈暂时无法核对，请重试读取。' : '反馈保存尚未确认，请先核对原反馈。');
+        return;
+      }
+      setFeedbackRecovery(null);
+      setFeedbackError(errorLabel(reason));
       setReload((value) => value + 1);
       if (reason?.message === 'reference-suggestion-version-changed') {
         setFeedbackNeedsRefresh(true);
         try {
           await refreshSelectedSuggestion(selected.id);
-          setError('这条建议已有新反馈。已读回最新状态，你填写的理由仍在，请重新核对处理决定。');
-        } catch { setError('这条建议已有新反馈。请刷新建议并核对最新状态后再保存。'); }
+          setFeedbackError('这条建议已有新反馈。已读回最新状态，你填写的理由仍在，请重新核对处理决定。');
+        } catch { setFeedbackError('这条建议已有新反馈。请刷新建议并核对最新状态后再保存。'); }
       }
     } finally { setSaving(false); }
   }
@@ -170,7 +236,10 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
     {!list.loading && (list.error ? <p role="alert">{list.error}</p>
         : list.items.length ? <ul className="handoff-list">{list.items.map((suggestion) => <li key={suggestion.id} className="handoff-row">
           <button className="button" type="button" disabled={locked} aria-pressed={selected?.id === suggestion.id}
-            onClick={() => { setSelected(suggestion); setFeedbackNeedsRefresh(false); setError(''); setNotice(''); }}>{suggestion.title}</button>
+            onClick={() => {
+              if (feedbackRecovery && selected?.id === suggestion.id) return;
+              setSelected(suggestion); setFeedbackRecovery(null); setFeedbackNeedsRefresh(false); setFeedbackError(''); setError(''); setNotice('');
+            }}>{suggestion.title}</button>
           <p>{STATUSES[suggestion.status]} · {cardLabel(suggestion, cardContexts)} · {formatDate(suggestion.updatedAt)}</p>
         </li>)}</ul> : <p className="empty">当前筛选没有参考建议。</p>)}
     {(pagingUsed || offset > 0 || list.hasMore) && <div className="button-row" role="group" aria-label="参考建议翻页">
@@ -196,11 +265,13 @@ function ReferenceSuggestionsBody({ adapter, cards, archiveBindingId, busy, onOp
       {selected.cardAvailable && <form key={`feedback-form-${selected.id}`} onSubmit={saveFeedback}>
         <fieldset disabled={locked}>
           <legend>登记采纳反馈</legend>
-          <label>处理决定<select key={selected.revision} name="status" defaultValue={selected.status}>
+          <label>处理决定<select key={selected.revision} name="status" defaultValue={selected.status} disabled={Boolean(feedbackRecovery)}>
             {Object.entries(STATUSES).map(([key, label]) => <option key={key} value={key}>{key === 'pending' && selected.status !== 'pending' ? '重新评估' : label}</option>)}
           </select></label>
-          <label>反馈理由<textarea name="note" required maxLength={800} rows={2} /></label>
-          <button className="button" type="submit" disabled={feedbackNeedsRefresh}>保存反馈</button>
+          <label>反馈理由<textarea name="note" required maxLength={800} rows={2} readOnly={Boolean(feedbackRecovery)} /></label>
+          {feedbackError && <p role="alert">{feedbackError}</p>}
+          <button ref={feedbackButton} className="button" type="submit" disabled={feedbackNeedsRefresh}>{feedbackRecovery
+            ? feedbackRecovery.retry ? '重试原反馈' : '核对原反馈' : '保存反馈'}</button>
         </fieldset>
       </form>}
       {selected.revision > 0 && <ReferenceFeedbackHistory key={`feedback-history-${selected.id}`} adapter={adapter} id={selected.id}

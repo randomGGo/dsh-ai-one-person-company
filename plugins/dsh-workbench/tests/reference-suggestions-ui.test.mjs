@@ -17,14 +17,33 @@ it('keeps suggestion paging and feedback recovery usable with the keyboard', asy
       const adapter = createFixtureAdapter();
       const readWorkspace = adapter.getWorkspace;
       adapter.getWorkspace = async () => ({ ...await readWorkspace(), referenceSuggestionsCapability: true });
-      const suggestion = {
+      let suggestion = {
         id: 'suggestion', title: '合成长链接建议', cardId: 'fixture', cardTitle: '合成业务卡片', cardAvailable: true,
         source: { kind: 'public', location: 'https://example.test/' + 'long-source-path-'.repeat(40) },
         rationale: '合成理由', evidence: '合成证据', verificationCost: '本机验证', status: 'pending', revision: 3,
       };
       window.fixtureReads = 0;
       window.feedbackReads = [];
-      adapter.listReferenceSuggestions = async ({ offset }) => {
+      const writeHistory = [];
+      window.feedbackWrites = [];
+      window.createWrites = [];
+      window.replaceFeedback = (status, note) => {
+        suggestion = { ...suggestion, status, latestFeedback: note, revision: suggestion.revision + 1 };
+        writeHistory.unshift({ revision: suggestion.revision, status, note, recordedAt: '2026-11-21T00:00:00Z' });
+      };
+      adapter.recordReferenceSuggestionFeedback = async input => {
+        window.feedbackWrites.push(input);
+        if (window.writeMode !== 'before') window.replaceFeedback(input.status, input.note);
+        if (window.writeMode !== 'normal') await new Promise(() => {});
+        return suggestion;
+      };
+      adapter.createReferenceSuggestion = async input => {
+        window.createWrites.push(input);
+        if (window.createWrites.length === 1) await new Promise(() => {});
+        return { suggestion, duplicate: true };
+      };
+      adapter.listReferenceSuggestions = async ({ id, offset }) => {
+        if (id) return { items: id === suggestion.id ? [suggestion] : [], hasMore: false };
         if (++window.fixtureReads === 1) {
           await new Promise(resolve => { window.finishOldRead = resolve; });
           return { items: [{ ...suggestion, title: '过期结果' }], hasMore: false };
@@ -38,6 +57,7 @@ it('keeps suggestion paging and feedback recovery usable with the keyboard', asy
       };
       adapter.listReferenceSuggestionFeedback = async ({ beforeRevision }) => {
         window.feedbackReads.push(beforeRevision);
+        if (window.writeMode) return { items: writeHistory.filter(item => item.revision < beforeRevision), nextBeforeRevision: null };
         const record = (revision, note) => ({ revision, note, status: 'deferred', recordedAt: '2026-11-21T00:00:00Z' });
         if (beforeRevision === 4) return { items: [record(3, '合成最新反馈')], nextBeforeRevision: 3 };
         if (window.feedbackReads.length === 2) {
@@ -157,6 +177,72 @@ it('keeps suggestion paging and feedback recovery usable with the keyboard', asy
     expect(await detail.count()).toBe(1);
     expect(await note.count()).toBe(1);
     expect(await note.inputValue()).toBe('保留尚未提交的反馈草稿');
+
+    const decision = detail.getByRole('combobox', { name: '处理决定' });
+    const submit = detail.getByRole('button', { name: '保存反馈', exact: true });
+    const check = detail.getByRole('button', { name: '核对原反馈', exact: true });
+    const repeat = detail.getByRole('button', { name: '重试原反馈', exact: true });
+    const failWrite = async (mode, status, text, count) => {
+      await page.evaluate(value => { window.writeMode = value; }, mode);
+      await decision.selectOption(status);
+      await note.fill(text);
+      await submit.press('Enter');
+      await expect.poll(() => page.evaluate(() => window.feedbackWrites.length)).toBe(count);
+      await page.clock.runFor(15_001);
+      await check.waitFor();
+      await check.and(page.locator(':focus')).waitFor();
+      expect(await note.inputValue()).toBe(text);
+    };
+
+    await failWrite('after', 'adopted', '保存后丢失的合成理由', 1);
+    await page.evaluate(() => window.replaceFeedback('deferred', '另一窗口的更新'));
+    await check.press('Enter');
+    await disclosure.getByRole('status').filter({ hasText: '原反馈已登记。此后更新为' }).waitFor();
+    expect(await page.evaluate(() => window.feedbackWrites.length)).toBe(1);
+    expect(await page.evaluate(() => window.feedbackReads)).toContain(5);
+    expect(await note.inputValue()).toBe('');
+
+    await failWrite('before', 'declined', '请求未到宿主的合成理由', 2);
+    await check.press('Enter');
+    await repeat.waitFor();
+    expect(await decision.isDisabled()).toBe(true);
+    expect(await page.evaluate(() => window.feedbackWrites.length)).toBe(2);
+    await page.evaluate(() => { window.writeMode = 'normal'; });
+    await repeat.press('Enter');
+    await disclosure.getByRole('status').filter({ hasText: '反馈已保存' }).waitFor();
+    const writes = await page.evaluate(() => window.feedbackWrites);
+    expect(writes[1]).toEqual(writes[2]);
+    expect(writes[2].expectedRevision).toBe(5);
+
+    await failWrite('before', 'adopted', '其他窗口覆盖后仍保留的草稿', 4);
+    await page.evaluate(() => window.replaceFeedback('pending', '不同的已登记理由'));
+    await check.press('Enter');
+    await disclosure.getByRole('alert').filter({ hasText: '原版次已登记其他反馈' }).waitFor();
+    expect(await note.inputValue()).toBe('其他窗口覆盖后仍保留的草稿');
+    expect(await decision.inputValue()).toBe('pending');
+    expect(await page.evaluate(() => window.feedbackWrites.length)).toBe(4);
+
+    const create = disclosure.getByText('记录新建议', { exact: true });
+    await create.press('Enter');
+    const createForm = create.locator('..');
+    await createForm.getByRole('combobox', { name: '关联业务卡片' }).selectOption({ index: 1 });
+    const title = createForm.getByRole('textbox', { name: '建议标题' });
+    await title.fill('原建议回执丢失');
+    await createForm.getByLabel('公开 HTTPS 链接').fill('https://example.test/synthetic');
+    await createForm.getByLabel('借鉴理由').fill('隔离练习理由');
+    await createForm.getByLabel('证据与适用限制').fill('隔离练习证据');
+    await createForm.getByLabel('预计验证成本').fill('本机练习');
+    const createButton = createForm.getByRole('button', { name: '保存建议', exact: true });
+    await createButton.press('Enter');
+    await expect.poll(() => page.evaluate(() => window.createWrites.length)).toBe(1);
+    await page.clock.runFor(15_001);
+    await disclosure.getByRole('alert').filter({ hasText: '建议保存尚未确认' }).waitFor();
+    expect(await title.inputValue()).toBe('原建议回执丢失');
+    await createButton.press('Enter');
+    await disclosure.getByRole('status').filter({ hasText: '已打开该卡片下的原建议' }).waitFor();
+    const creates = await page.evaluate(() => window.createWrites);
+    expect(creates).toHaveLength(2);
+    expect(creates[0]).toEqual(creates[1]);
   } finally {
     await browser.close();
     expect(readPids()).toBe('');
