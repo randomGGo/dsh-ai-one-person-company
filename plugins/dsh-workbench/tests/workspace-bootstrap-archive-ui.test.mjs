@@ -185,7 +185,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             window.genericArchivedGoals = common.unassignedTargets.filter(item => !item.handoffId).map(item => item.goal);
             return { status: 'ready', files: [{ path: 'README.md', title: '通用协作档案' },
               { path: '00-入口/04-待归属目标.md', title: '待安排的目标' },
-              { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' }], preference: window.genericPreference ?? '' };
+              { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' },
+              { path: '02-任务档案/completed-hash.md', title: '任务 合成已完成任务 1' },
+              { path: '02-任务档案/accepted-hash.md', title: '任务 合成已完成任务 2' }], preference: window.genericPreference ?? '' };
           },
           saveGenericArchivePreference: async ({ preference }) => {
             window.preferenceWrites = [...(window.preferenceWrites ?? []), preference];
@@ -196,6 +198,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           previewGenericArchiveFile: async ({ path }) => {
             window.genericPreviewPaths = [...(window.genericPreviewPaths ?? []), path];
             if (window.previewFailurePath === path) throw new Error('synthetic file read failure');
+            if (path === '02-任务档案/completed-hash.md') return { path, content: '已保存的合成任务档案',
+              task: { id: 'desk-completed-0', cardId: 'card' } };
+            if (path === '02-任务档案/accepted-hash.md') return { path, content: '已验收的合成任务档案',
+              task: { id: 'desk-completed-1', cardId: 'archived-card' } };
             return { path, content: path === '00-入口/04-待归属目标.md'
               ? window.genericArchivedGoals.join('\\n') : '合成通用档案' };
           },
@@ -597,7 +603,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const document = desk.getByLabel('档案文件正文');
       await document.getByText('较早的合成目标').waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
-      expect(await archiveFiles.locator('optgroup').evaluateAll(groups => groups.map(group => group.label))).toEqual(['入口与索引', '项目档案']);
+      expect(await archiveFiles.locator('optgroup').evaluateAll(groups => groups.map(group => group.label))).toEqual(['入口与索引', '项目档案', '任务档案']);
       expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
       await desk.evaluate(() => { window.previewFailurePath = 'README.md'; });
       await archiveFiles.selectOption({ label: '通用协作档案' });
@@ -607,6 +613,22 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '重试读取文件', exact: true }).press('Enter');
       await document.getByText('合成通用档案').waitFor();
       await archiveFiles.and(desk.locator(':focus')).waitFor();
+      await archiveFiles.selectOption({ label: '任务 合成已完成任务 1' });
+      const originalTask = desk.getByRole('button', { name: '打开原任务', exact: true });
+      await originalTask.press('Enter');
+      await desk.getByRole('region', { name: '任务成果摘要' }).getByText('结果摘要 · 合成成果 1', { exact: true }).waitFor();
+      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await archiveFiles.and(desk.locator(':focus')).waitFor();
+      expect(await archiveFiles.inputValue()).toBe('02-任务档案/completed-hash.md');
+      await document.getByText('已保存的合成任务档案', { exact: true }).waitFor();
+      await archiveFiles.selectOption({ label: '任务 合成已完成任务 2' });
+      await originalTask.press('Enter');
+      await desk.getByText(/成果验收.*已验收 2 \/ 2 项/u).and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await archiveFiles.and(desk.locator(':focus')).waitFor();
+      expect(await archiveFiles.inputValue()).toBe('02-任务档案/accepted-hash.md');
+      await document.getByText('已验收的合成任务档案', { exact: true }).waitFor();
+      expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
       const preference = desk.getByRole('textbox', { name: '希望 AI 以后怎么和你配合？', exact: true });
       const savePreference = desk.getByRole('button', { name: '确认保存偏好', exact: true });
       const checkPreference = desk.getByRole('button', { name: '核对保存结果', exact: true });

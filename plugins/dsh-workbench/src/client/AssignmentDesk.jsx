@@ -108,10 +108,11 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
   </section>;
 }
 
-export function AssignmentArchive({ adapter, archiveState, revision, visible, targets, onOpenTarget, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
-  const [expanded, setExpanded] = useState(false);
+export function AssignmentArchive({ adapter, archiveState, revision, visible, targets, onOpenTarget, onOpenTask,
+  returnFile, onReturnFileShown, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
+  const [expanded, setExpanded] = useState(Boolean(returnFile));
   const [snapshot, setSnapshot] = useState(null);
-  const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedFile, setSelectedFile] = useState(returnFile ?? null);
   const [originalOpen, setOriginalOpen] = useState(false);
   const [file, setFile] = useState(null);
   const [issue, setIssue] = useState('');
@@ -183,6 +184,14 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     return () => { current = false; };
   }, [adapter, expanded, selectedPath, snapshot, visible, previewRetry, showOriginal]);
 
+  useEffect(() => {
+    if (!returnFile || !archiveDisclosure.current) return;
+    const summary = archiveDisclosure.current;
+    const active = summary.ownerDocument.activeElement;
+    if (active === summary || active === summary.ownerDocument.body) (filePicker.current ?? summary).focus();
+    if (snapshot || issue) onReturnFileShown();
+  }, [returnFile, snapshot, issue, onReturnFileShown]);
+
   function movePreferenceFocus(from, target) {
     requestAnimationFrame(() => {
       const doc = from?.ownerDocument;
@@ -251,6 +260,9 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
       setPreviewRetry(value => value + 1);
     }}>重试读取文件</button>}
     {selectedPath && !file && !previewIssue && <p role="status">正在读取档案文件…</p>}
+    {file?.path === selectedPath && file.task && onOpenTask &&
+      <button className="button" type="button" disabled={busy || pending}
+        onClick={event => onOpenTask(file.task, file.path, event.currentTarget)}>打开原任务</button>}
     {file?.path === selectedPath && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>}
   </>;
   return <div className="assignment-archive wb-ui-surface">

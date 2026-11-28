@@ -593,6 +593,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [deskFilter, setDeskFilter] = useState('attention');
   const [dismissedDeskArchiveState, setDismissedDeskArchiveState] = useState(null);
   const [deskArchiveGoalRevision, setDeskArchiveGoalRevision] = useState(0);
+  const [deskArchiveReturnFile, setDeskArchiveReturnFile] = useState(null);
   const [deskPersonalOpen, setDeskPersonalOpen] = useState(false);
   const [deskProjectsAwaitingSync, setDeskProjectsAwaitingSync] = useState(null);
   const deskGoalInput = useRef(null);
@@ -1601,11 +1602,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const returnToOverviewTaskSource = () => {
     if (!overviewTaskOrigin) return false;
-    const { section, location, fallback, task } = overviewTaskOrigin;
+    const { section, location, fallback, task, deskArchiveFile } = overviewTaskOrigin;
     setOverviewTaskOrigin(null);
     setActiveTab(section === 'desk' ? 'desk' : section === 'agent-archive' ? 'agentSettings' : 'overview');
     if (section === 'desk') {
       setDeskTargetId(null);
+      if (deskArchiveFile) {
+        setDeskArchiveReturnFile(deskArchiveFile);
+        return true;
+      }
       restoreDetailOrigin(location, () => {
         const id = location?.element.dataset.deskHandoffId;
         const heading = deskTasksHeading.current;
@@ -2784,7 +2789,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         const task = fromOverviewRow ? { view: options.overviewTaskView,
           section: options.overviewTaskSource, taskId: summary.id, cardId: summary.cardId, goal: summary.goal } : null;
         if (task && !options.overviewReturnShortcut) setOverviewTaskReturn(null);
-        setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin, fallback: options.overviewTaskFallback, task });
+        setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin, fallback: options.overviewTaskFallback,
+          task, deskArchiveFile: options.deskArchiveFile });
       }
       else if (opened && options.returnOrigin?.element.closest('.todo-page')) setOverviewTaskOrigin(null);
       return opened;
@@ -4514,6 +4520,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           })} />
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={`${workspace.workspaceRevision ?? ''}:${deskArchiveGoalRevision}`} visible={pageVisible}
           targets={workspace.unassignedTargets} onOpenTarget={openDeskTarget}
+          returnFile={deskArchiveReturnFile} onReturnFileShown={() => setDeskArchiveReturnFile(null)}
+          onOpenTask={(task, file, trigger) => viewOverviewHandoff(task, {
+            trigger, expectedCardId: task.cardId, overviewTaskSource: 'desk', deskArchiveFile: file,
+          })}
           onSettings={() => openDeskArchiveSettings('location')} onCreate={typeof adapter.createPersonalArchive === 'function' ? openDeskArchive : null}
           noticeDismissed={dismissedDeskArchiveState === deskArchiveState} onDismiss={() => setDismissedDeskArchiveState(deskArchiveState)} busy={busy} />
       </>}

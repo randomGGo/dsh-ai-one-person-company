@@ -43,18 +43,23 @@ async function fixture({ binding = { root: null, identityValid: true } } = {}) {
 
 describe('generic collaboration archive', () => {
   it('creates a local Markdown projection when no archive is bound and refreshes task and project state', async () => {
-    const { service, stateDir } = await fixture();
+    const { service, stateDir, handoffs } = await fixture();
     const state = await service.getState();
     expect(state.status).toBe('ready');
     const taskFile = state.files.find((item) => item.path.startsWith('02-任务档案/'));
     expect(taskFile).toBeTruthy();
     expect(taskFile.title).toBe('任务 合成目标 [本机路径已省略]');
     const task = await service.previewFile({ path: taskFile.path });
+    expect(task.task).toEqual({ id: 'task-1', cardId: 'card-1' });
     expect(task.content).toContain('任务编号：task-1');
     expect(task.content).toContain('合成目标');
     expect(task.content).toContain('[本机路径已省略]');
     expect(task.content).not.toContain('synthetic\\private');
     expect(task.content).not.toContain('异常：');
+    handoffs.push({ ...handoffs[0], id: 'different-task' });
+    await fs.writeFile(path.join(stateDir, 'generic-collaboration-archive', taskFile.path),
+      task.content.replace('任务编号：task-1', '任务编号：different-task'));
+    expect((await service.previewFile({ path: taskFile.path })).task).toBeUndefined();
     const project = state.files.find((item) => item.path.startsWith('02-项目档案/'));
     const projectContent = (await service.previewFile({ path: project.path })).content;
     expect(projectContent).toContain('业务状态：暂停');

@@ -44,6 +44,8 @@ function idName(value) {
   return `${slug}-${digest}`;
 }
 
+function taskArchivePath(id) { return `02-任务档案/${idName(id)}.md`; }
+
 function readPreference(markdown) {
   const prefix = '# 已确认的协作偏好\n\n';
   if (!markdown.startsWith(prefix)) return '';
@@ -65,7 +67,7 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
     if (completedTaskIds.has(task.id)) return '工作流已结束';
     return TASK_STATUS[task.execution?.status] ?? '【待确认】状态不可识别';
   };
-  const taskLine = (task) => `- [${escapeCell(task.id)}](../02-任务档案/${idName(task.id)}.md) · ${taskStatus(task)}`;
+  const taskLine = (task) => `- [${escapeCell(task.id)}](../${taskArchivePath(task.id)}) · ${taskStatus(task)}`;
   const pendingTargets = unassigned.filter(target => !target.handoffId);
   const pendingTargetLine = (target) => {
     const card = cardsById.get(target.cardId);
@@ -88,7 +90,7 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
   files.set(PREFERENCE_FILE, `# 已确认的协作偏好\n\n${preference || '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。'}\n`);
   files.set(OBSERVATION_FILE, `# 使用习惯观察\n\n以下内容来自成功保存的工作台任务和使用动作，仅表示观察，不代表长期偏好。长期偏好需由用户明确保存，见 [已确认的协作偏好](02-AI协作偏好.md)。\n\n截至 ${now.toISOString().slice(0, 10)}，来源：本机工作台任务库及通用档案使用记录。\n\n- 已保存的目标：${unassigned.length}\n- 待安排的目标：${pendingTargets.length}\n- 工作台中已保存任务：${handoffs.length}\n- 已纳入的项目：${projects.length}\n- 手动交办成功保存：${usageCounts.manual} 次\n- CEO 交办成功保存：${usageCounts.ceo} 次\n`);
   for (const handoff of handoffs) {
-    const rel = `02-任务档案/${idName(handoff.id)}.md`;
+    const rel = taskArchivePath(handoff.id);
     const card = cardsById.get(handoff.cardId);
     const delivery = deliveriesByTask.get(handoff.id);
     const acceptance = delivery ? `- 验收进度：${delivery.acceptedSteps} / ${delivery.totalSteps} 个步骤\n- 最近验收时间：${escapeCell(delivery.acceptedAt)}\n` : '';
@@ -286,7 +288,15 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
       const files = await listExistingMarkdown(dir);
       const content = files.get(input.path);
       if (content === undefined) throw new Error('generic-archive-file-not-found');
-      return { path: input.path, content };
+      const preview = { path: input.path, content };
+      if (!input.path.startsWith('02-任务档案/')) return preview;
+      const id = /^- 任务编号：([^\r\n]{1,80})$/mu.exec(content)?.[1];
+      if (!id || input.path !== taskArchivePath(id)) return preview;
+      try {
+        const task = store.getHandoff(id);
+        if (task?.id === id) preview.task = { id, cardId: task.cardId ?? null };
+      } catch { /* Keep the archive readable when the original task cannot be read. */ }
+      return preview;
     });
   }
 
