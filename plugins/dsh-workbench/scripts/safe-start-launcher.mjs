@@ -9,8 +9,8 @@ import { parseDocument } from 'yaml';
 import { readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { readAsarEntry } from './asar-reader.mjs';
 import { boundPluginRootContract, hash, installedPluginAssets, requireDirectory, requireFile, samePath } from './safe-start-layout.mjs';
-import { readAuthenticatedStagedUpdate } from '../src/host/plugin-updater.mjs';
-import { runSafeStart } from './safe-start-transaction.mjs';
+import { createPluginUpdater, readAuthenticatedStagedUpdate } from '../src/host/plugin-updater.mjs';
+import { hasPendingSafeStart, runSafeStart, verifyAssets, withUpdateLock } from './safe-start-transaction.mjs';
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL('./safe-start-sqlite.py', import.meta.url));
@@ -83,8 +83,18 @@ function createWindowsSystem(layout) {
     const { stdout } = await exec('python', [helper, ...args], { windowsHide: true, timeout: 180_000, maxBuffer: 64 * 1024 });
     return JSON.parse(stdout);
   }
+  function getUpdateCompatibility() {
+    checkHostFiles();
+    if (!compatibility) {
+      const read = (name) => JSON.parse(readAsarEntry(asar, `dsh/node_modules/@deepseek-ai/${name}/package.json`)).version;
+      compatibility = read('dsh-home-paths');
+      if (!compatibility || read('dsh-typert-protocol') !== compatibility) throw new Error('safe-start-host-compatibility-unknown');
+    }
+    return compatibility;
+  }
   return {
     listProcesses: scan,
+    getUpdateCompatibility,
     async checkUpdateEnvironment() {
       checkHostFiles();
       // The global scheduler is outside the Workbench database and must also be inactive.
@@ -116,13 +126,8 @@ function createWindowsSystem(layout) {
     inspectDatabase: () => inspect('inspect', liveDatabase),
     backupDatabase: (snapshot) => inspect('backup', liveDatabase, snapshot),
     async readCandidate(currentVersion, rolledBackDigest) {
-      checkHostFiles();
-      if (!compatibility) {
-        const read = (name) => JSON.parse(readAsarEntry(asar, `dsh/node_modules/@deepseek-ai/${name}/package.json`)).version;
-        compatibility = read('dsh-home-paths');
-        if (!compatibility || read('dsh-typert-protocol') !== compatibility) throw new Error('safe-start-host-compatibility-unknown');
-      }
-      return readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, currentVersion, dshCompatibility: compatibility, rolledBackDigest });
+      return readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, currentVersion,
+        dshCompatibility: getUpdateCompatibility(), rolledBackDigest });
     },
     async startDsh(challenge) {
       checkHostFiles();
@@ -161,6 +166,8 @@ function createWindowsSystem(layout) {
 }
 
 const STATUS_TEXT = {
+  'release-prepared': '更新包已准备好。请重新打开 DSH，在工作台的「版本与更新」确认升级。',
+  'safe-start-recovery-pending': '有一笔安全启动更新待恢复。请先使用原维护入口处理。',
   'preflight-ready': '本机环境和工作库预检通过。',
   'started-current': '已启动当前版本。',
   'already-running': 'DSH 正在运行。请在需要更新时正常退出，再打开此入口。',
@@ -173,7 +180,51 @@ const STATUS_TEXT = {
   'installed-integrity-blocked': '当前插件资产或安装布局未能通过核对，已暂停安全启动。',
   'startup-gate-blocked': '启动检查发现待处理状态，已暂停更新。',
   'backup-not-accepted': '备份未通过核对，已暂停更新。',
+  'update-prepare-dsh-or-recovery-active': 'DSH 已重新打开，或有待恢复的更新。请处理后再准备更新包。',
+  'update-prepare-environment-changed': '准备期间插件或更新状态有变化。请重新核对后再试。',
+  'update-release-baseline-mismatch': '这个更新包不适用于当前安装的工作台版本。',
 };
+
+export function prepareReleaseUpdate({ layout, system, tag, fetchImpl = globalThis.fetch }) {
+  return withUpdateLock(layout, async (control) => {
+    const blockedStatus = async () => {
+      if ((await system.listProcesses()).length) return 'already-running';
+      if (readLiveUpdateHold(layout.stateDir)) return 'live-update-recovery-pending';
+      if (hasPendingSafeStart(control, layout.pluginRoot)) return 'safe-start-recovery-pending';
+      return null;
+    };
+    const blocked = await blockedStatus();
+    if (blocked) return { status: blocked };
+    const rootContract = boundPluginRootContract(layout);
+    const installed = installedPluginAssets(layout.pluginRoot);
+    const dist = path.join(layout.pluginRoot, 'dist');
+    const stateFile = path.join(layout.stateDir, 'update-state.json');
+    const readStateDigest = () => {
+      try {
+        requireFile(stateFile, 512 * 1024);
+        return hash(fs.readFileSync(stateFile));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      }
+    };
+    const initialState = readStateDigest();
+    const dshCompatibility = system.getUpdateCompatibility();
+    const updater = createPluginUpdater({ stateDir: layout.stateDir, currentVersion: installed.version,
+      dshCompatibility, runningBuildTime: installed.buildTime, hostUrl: pathToFileURL(path.join(dist, 'index.mjs')).href, fetchImpl });
+    try {
+      const { staged } = await updater.preparePublishedUpdate(tag, async () => {
+        if (await blockedStatus()) throw new Error('update-prepare-dsh-or-recovery-active');
+        if (readStateDigest() !== initialState || boundPluginRootContract(layout) !== rootContract
+          || system.getUpdateCompatibility() !== dshCompatibility) throw new Error('update-prepare-environment-changed');
+        verifyAssets(dist, installed.hashes);
+      });
+      return { status: 'release-prepared', currentVersion: installed.version, version: staged.version, archiveDigest: staged.archiveDigest };
+    } finally {
+      await updater.close();
+    }
+  });
+}
 
 export async function preflight(layout, system) {
   if ((await system.listProcesses()).length) return { status: 'already-running' };
@@ -193,19 +244,23 @@ async function main() {
   const args = process.argv.slice(2);
   const checkOnly = args[0] === '--check';
   if (checkOnly) args.shift();
+  const prepareRelease = args[0] === '--prepare-release';
+  const tag = prepareRelease ? args.splice(0, 2)[1] : null;
+  if (prepareRelease && (checkOnly || !/^v\d+\.\d+\.\d+$/.test(tag ?? ''))) throw new Error('safe-start-release-tag-invalid');
   if (args.length > 1 || args[0]?.startsWith('--')) throw new Error('safe-start-arguments-invalid');
   const configFile = path.resolve(args[0] ?? fileURLToPath(new URL('./safe-start.local.json', import.meta.url)));
   requireFile(configFile, 8192);
   const layout = makeLayout(JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, '')));
   const system = createWindowsSystem(layout);
-  const result = checkOnly ? await preflight(layout, system) : await runSafeStart({ layout, system });
+  const result = prepareRelease ? await prepareReleaseUpdate({ layout, system, tag })
+    : checkOnly ? await preflight(layout, system) : await runSafeStart({ layout, system });
   process.stdout.write(`${STATUS_TEXT[result.status] ?? result.status}\n${JSON.stringify(result)}\n`);
-  if (!['preflight-ready', 'started-current', 'installed-readback-accepted', 'assets-rolled-back'].includes(result.status) || result.reason) process.exitCode = 2;
+  if (!['release-prepared', 'preflight-ready', 'started-current', 'installed-readback-accepted', 'assets-rolled-back'].includes(result.status) || result.reason) process.exitCode = 2;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   main().catch((error) => {
-    process.stderr.write(`安全启动停在需核对的状态。 ${error.message}\n`);
+    process.stderr.write(`${STATUS_TEXT[error.message] ?? `安全启动停在需核对的状态。 ${error.message}`}\n`);
     process.exitCode = 1;
   });
 }

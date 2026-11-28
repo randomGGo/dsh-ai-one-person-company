@@ -483,7 +483,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     if (closing || closed) throw new Error('update-updater-closed');
   }
 
-  function runOperation(kind, operation, { metadataOnly = false } = {}) {
+  function runOperation(kind, operation, { metadataOnly = false, persistFailure = true } = {}) {
     assertOpen();
     if (activeOperation) throw new Error('update-operation-in-progress');
     if (!metadataOnly) state.lastRejection = null;
@@ -501,7 +501,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         state.message = failure.message;
         if (!metadataOnly) state.lastRejection = failure?.rejection ?? null;
         if (kind === 'checking') state.lastCheckOutcome = entry.controller.signal.aborted ? 'cancelled' : 'failed';
-        await saveState().catch(() => {});
+        if (persistFailure) await saveState().catch(() => {});
         throw failure;
       } finally {
         entry.controller.abort(new Error('update-operation-finished'));
@@ -524,7 +524,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     if (!realRoot.startsWith(`${realState}${path.sep}`)) throw new Error('update-stage-path-invalid');
   }
 
-  async function stage(archiveBytes, source, signal, { reusedStageDir, replacedStageStat } = {}) {
+  async function stage(archiveBytes, source, signal, { reusedStageDir, replacedStageStat, beforePublish } = {}) {
     let tempDir;
     try {
       const isOnline = source?.kind === 'github';
@@ -554,6 +554,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         verified = verifyReleaseProvenance(path.join(tempDir, 'release-provenance.json'));
       }
       if (verified.package?.version !== imported.manifest.package.version || verified.package?.name !== '@local/dsh-workbench') throw new Error('update-provenance-mismatch');
+      if (beforePublish) await beforePublish();
       signal.throwIfAborted();
       if (tempDir) {
         if (replacedStageStat) {
@@ -758,9 +759,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     state.message = '发现新版本。可在「版本与更新」中手动下载。';
   }
 
-  async function checkAndDownload(signal, responses, setPhase) {
-      const found = await findNewRelease(signal, responses);
-      if (!found) return;
+  async function readReleaseArchive(found, signal, responses, setPhase) {
       const stageDir = path.join(root, stageFolderName(found.version, state.channel, found.asset.digest));
       const cached = await inspectStageArchive(stateDir, stageDir);
       let bytes = await readMatchingStageArchive(cached, found.asset.digest, found.asset.size);
@@ -795,12 +794,17 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       }
       setPhase('verifying');
       signal.throwIfAborted();
+      return { bytes, reusedStageDir, replacedStageStat: reusedStageDir ? null : cached?.stageStat };
+  }
+
+  async function checkAndDownload(signal, responses, setPhase) {
+      const found = await findNewRelease(signal, responses);
+      if (!found) return;
+      const { bytes, ...stageOptions } = await readReleaseArchive(found, signal, responses, setPhase);
       rememberReleaseAsset(found);
       await saveState();
       signal.throwIfAborted();
-      await stage(bytes, { kind: 'github', release: found, digest: found.asset.digest }, signal, {
-        reusedStageDir, replacedStageStat: reusedStageDir ? null : cached?.stageStat,
-      });
+      await stage(bytes, { kind: 'github', release: found, digest: found.asset.digest }, signal, stageOptions);
       state.latest = { version: found.version, tag: found.tag, channel: state.channel, status: 'downloaded-and-verified' };
   }
 
@@ -829,6 +833,25 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     async checkNow() { return runOperation('checking', checkAndDownload); },
     checkIfDue: () => runMetadataCheck(true),
     refreshMetadata: () => runMetadataCheck(false),
+    async preparePublishedUpdate(tag, beforePublish) {
+      if (state.channel !== 'stable' || typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag) || !validVersion(tag.slice(1))
+        || compareVersions(tag.slice(1), currentVersion) <= 0) throw new Error('update-release-invalid');
+      return runOperation('checking-source', async (signal, responses, setPhase) => {
+        const attemptAt = new Date(now()).toISOString();
+        const installedBuild = readVerifiedInstalledBuild();
+        if (!installedBuild) throw new Error('update-current-build-unverified');
+        const releaseSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+        const release = await readTaggedRelease(fetchImpl, tag, 'stable', releaseSignal, responses);
+        if (!matchesInstalledBaseline(release, installedBuild)) throw new Error('update-release-baseline-mismatch');
+        const { bytes, ...stageOptions } = await readReleaseArchive(release, signal, responses, setPhase);
+        await stage(bytes, { kind: 'github', release, digest: release.asset.digest }, signal, { ...stageOptions, beforePublish });
+        rememberReleaseAsset(release);
+        state.latest = { version: release.version, tag: release.tag, channel: state.channel, status: 'downloaded-and-verified' };
+        state.lastCheckAt = attemptAt;
+        state.lastCheckAtBasis = 'attempt-start';
+        state.lastCheckOutcome = 'checked';
+      }, { persistFailure: false });
+    },
     async verifyImportedPackage(expectedArchiveDigest) {
       return runOperation('checking-source', async (signal, responses) => {
         const { staged, channel } = state;

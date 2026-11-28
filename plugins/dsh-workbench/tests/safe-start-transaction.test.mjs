@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { hash, pluginRootContract } from '../scripts/safe-start-layout.mjs';
 import { runSafeStart } from '../scripts/safe-start-transaction.mjs';
-import { PROCESS_SCAN, preflight } from '../scripts/safe-start-launcher.mjs';
+import { PROCESS_SCAN, preflight, prepareReleaseUpdate } from '../scripts/safe-start-launcher.mjs';
+import { encodeUpdateZip } from '../scripts/package-update.mjs';
 import { readLiveUpdateStatus, runLiveUpdate, waitForLiveUpdateRuntime } from '../scripts/live-update-transaction.mjs';
 import { verifyReleaseProvenance } from '../scripts/release-provenance.mjs';
 import { liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
@@ -125,6 +126,69 @@ it('reports a pending live update in the read-only preflight before inspecting t
   expect(system.backupDatabase).not.toHaveBeenCalled();
   expect(system.startDsh).not.toHaveBeenCalled();
   expect(fs.readFileSync(hold, 'utf8')).toBe(receipt);
+});
+
+it('prepares an exact official release while closed without installing assets or changing the working database', async () => {
+  const { layout, dist, stage, system, previous } = fixture();
+  system.getUpdateCompatibility = () => '0.2.2-rc.5';
+  for (const [name, bytes] of release('1.0.0', 'a'.repeat(40), '2026-11-28T00:00:00.000Z')) {
+    fs.writeFileSync(path.join(dist, name), bytes);
+    previous.set(name, bytes);
+  }
+  const tag = 'v2.0.0';
+  const releaseUrl = 'https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/' + tag;
+  const assets = [...stage.files].filter(([name]) => !name.startsWith('release-provenance.'));
+  const manifest = {
+    format: 'dsh-workbench-update', formatVersion: 1,
+    package: { name: '@local/dsh-workbench', version: '2.0.0' },
+    channel: 'stable', dshCompatibility: system.getUpdateCompatibility(),
+    source: { provider: 'github-releases', owner: 'randomGGo', repo: 'dsh-ai-one-person-company', tagName: tag, releaseUrl },
+    installPolicy: stage.manifest.installPolicy,
+    assets: assets.map(([name, bytes]) => ({ path: name, bytes: bytes.length, sha256: hash(bytes) })),
+  };
+  const archive = encodeUpdateZip({ ...Object.fromEntries(stage.files), 'update-manifest.json': Buffer.from(JSON.stringify(manifest)) });
+  const archiveDigest = 'sha256:' + hash(archive);
+  const label = 'workbench-from:1.0.0/' + 'a'.repeat(40) + '/0.2.2-rc.5';
+  const published = { draft: false, prerelease: false, tag_name: tag, html_url: releaseUrl,
+    assets: [{ id: 61, name: 'ai-workbench-update.zip', state: 'uploaded', size: archive.length, digest: archiveDigest, label }] };
+  const wrong = { ...published, assets: [{ ...published.assets[0], label: label.replace('a'.repeat(40), 'd'.repeat(40)) }] };
+  const endpoint = 'https://api.github.com/repos/randomGGo/dsh-ai-one-person-company/releases';
+  let metadata = published;
+  const request = vi.fn(async url => {
+    if (url === endpoint + '/tags/' + tag) return Response.json(metadata);
+    if (url === endpoint + '/assets/61') return new Response(archive);
+    throw new Error('Unexpected update request');
+  });
+  const prepare = () => prepareReleaseUpdate({ layout, system, tag, fetchImpl: request });
+  const state = path.join(layout.stateDir, 'update-state.json');
+  system.listProcesses.mockResolvedValueOnce([42]);
+  expect(await prepare()).toEqual({ status: 'already-running' });
+  expect(request).not.toHaveBeenCalled();
+  expect(fs.readFileSync(state, 'utf8')).toBe('{}');
+
+  system.listProcesses.mockResolvedValueOnce([]).mockResolvedValueOnce([42]);
+  await expect(prepare()).rejects.toThrow('update-prepare-dsh-or-recovery-active');
+  expect(fs.readFileSync(state, 'utf8')).toBe('{}');
+  expect(fs.readdirSync(path.join(layout.stateDir, 'update-staging'))).toEqual([]);
+
+  request.mockClear();
+  expect(await prepare()).toEqual({ status: 'release-prepared', currentVersion: '1.0.0', version: '2.0.0', archiveDigest });
+  expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint + '/tags/' + tag, endpoint + '/assets/61']);
+  const saved = fs.readFileSync(state);
+  const selected = JSON.parse(saved).staged;
+  expect(selected).toMatchObject({ archiveDigest, status: 'pending-safe-install',
+    sourceVerification: 'github-release-metadata-and-asset-digest' });
+  expect(fs.readFileSync(path.join(selected.path, 'release-source.zip'))).toEqual(archive);
+
+  metadata = wrong;
+  request.mockClear();
+  await expect(prepare()).rejects.toThrow('update-release-baseline-mismatch');
+  expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint + '/tags/' + tag]);
+  expect(fs.readFileSync(state)).toEqual(saved);
+  for (const [name, bytes] of previous) expect(fs.readFileSync(path.join(dist, name))).toEqual(bytes);
+  expect(system.startDsh).not.toHaveBeenCalled();
+  expect(system.inspectDatabase).not.toHaveBeenCalled();
+  expect(system.backupDatabase).not.toHaveBeenCalled();
 });
 
 it('stops before native launch when the installed assets fail verification with an update staged', async () => {

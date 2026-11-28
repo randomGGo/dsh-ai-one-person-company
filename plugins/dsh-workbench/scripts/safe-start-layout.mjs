@@ -67,5 +67,7 @@ export function installedPluginAssets(pluginRoot) {
     || provenance.source?.dirty !== false || !/^[a-f0-9]{40}$/.test(provenance.source.commit ?? '')) {
     throw new Error('safe-start-installed-source-invalid');
   }
-  return { hashes, version: provenance.package.version, commit: provenance.source.commit };
+  const timestamp = Date.parse(provenance.build?.startedAt ?? provenance.build?.completedAt);
+  return { hashes, version: provenance.package.version, commit: provenance.source.commit,
+    buildTime: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null };
 }
