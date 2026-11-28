@@ -199,9 +199,13 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(page.locator('.release-metadata-feedback'), '无法连接 GitHub');
       await check.click();
       await expectText(releaseStatus, '暂未找到可从当前版本安装的更新。');
+      const legacyHelp = page.getByRole('link', { name: '查看保留数据的升级办法', exact: true });
+      expect(await legacyHelp.isVisible()).toBe(true);
+      expect(await legacyHelp.getAttribute('href')).toBe('https://github.com/randomGGo/dsh-ai-one-person-company#旧版本保留数据升级');
       expect(await page.getByRole('button', { name: '下载更新', exact: true }).count()).toBe(0);
       await check.click();
       await expectText(page.locator('.release-metadata-feedback'), '有新版本 0.1.2 可下载');
+      expect(await legacyHelp.count()).toBe(0);
       expect(actionCalls.get(name) ?? 0).toBe(0);
       let finishDownload;
       actionHeld.set(name, { promise: new Promise((resolve) => { finishDownload = resolve; }) });

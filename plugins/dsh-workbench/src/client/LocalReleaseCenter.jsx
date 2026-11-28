@@ -471,6 +471,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const previousUpdateNotice = !updateMessage && !packageFeedback && !primaryUpdateNotice && !updateBusy
     && !WORKING_UPDATE_STATUSES.has(observedOperation) ? shownUpdateMessage : '';
   const installAction = Boolean(liveCandidate && adapter.liveUpdate);
+  const showLegacyUpgradeHelp = visibleUpdateState?.channel === 'stable'
+    && rawUpdateMessage === 'update-no-compatible-baseline' && !updateControlsDisabled && !showDownload && !installAction;
   const openRecoveryGuide = () => {
     options.current.open = true;
     recoveryGuide.current.open = true;
@@ -515,6 +517,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         {hostBuildMismatch && <p role="alert">页面和插件版本不同。更新结束后请刷新页面。</p>}
         {previousUpdateNotice && <p className="release-previous-result"><b>上次更新记录</b> · {previousUpdateNotice}</p>}
         <p className="release-update-status release-live-message" role="status">{updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
+        {showLegacyUpgradeHelp && <p><a className="text-link" href={`https://github.com/${RELEASE_REPOSITORY}#旧版本保留数据升级`}
+          target="_blank" rel="noreferrer">查看保留数据的升级办法</a></p>}
         {checkedRelease && metadataUnconfirmed && <p>上次查到的版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
         {updateOperation !== 'idle' && !importingPackage && !preparingDownload && !metadataNotice && <p className="release-update-status release-live-message" role="status">
           {UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在获取更新状态…' : '暂时无法确认更新状态。')}

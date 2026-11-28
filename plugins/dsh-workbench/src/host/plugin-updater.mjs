@@ -695,6 +695,16 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
             complete = !stable || recent.length < RELEASE_PAGE_SIZE;
             if (complete) break;
           }
+          // A long release history can push the adjacent stable upgrade beyond the list window.
+          const currentPatch = !complete && /^(\d+\.\d+\.)(\d+)$/.exec(currentVersion);
+          if (currentPatch) {
+            const tag = `v${currentPatch[1]}${BigInt(currentPatch[2]) + 1n}`;
+            const adjacent = await readTaggedRelease(fetchImpl, tag, 'stable', releaseSignal, responses).catch((error) => {
+              if (error.message === 'update-http-404') return null;
+              throw error;
+            });
+            if (adjacent && applies(adjacent)) return adjacent;
+          }
           if (!upToDate || !complete) {
             state.latest = null;
             state.message = 'update-no-compatible-baseline';

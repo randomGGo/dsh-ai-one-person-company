@@ -138,6 +138,13 @@ try {
   const newerWrongDsh = listedRelease('v0.3.0', 55, compatiblePackage, compatibilityLabel.replace(dshCompatibility, '0.3.0'));
   const unlabeledHistory = listedRelease('v0.4.0', 56, compatiblePackage, 'Package');
   const newest = listedRelease('v1.0.0', 57, compatiblePackage, compatibilityLabel.replace('0.0.9/', '0.8.0/'));
+  const nextPatchFiles = releaseFiles('0.0.10', 'stable', 'v0.0.10');
+  const nextPatchManifest = JSON.parse(nextPatchFiles['update-manifest.json']);
+  nextPatchManifest.installPolicy = compatiblePackage.manifest.installPolicy;
+  nextPatchFiles['update-manifest.json'] = Buffer.from(JSON.stringify(nextPatchManifest));
+  const nextPatchArchive = encodeUpdateZip(nextPatchFiles);
+  const nextPatch = listedRelease('v0.0.10', 59,
+    { archive: nextPatchArchive, sha256: sha256(nextPatchArchive) }, compatibilityLabel);
   const markedStateDir = path.join(root, 'marked-state');
   const markedRequests = [];
   let currentLatest = newest;
@@ -145,6 +152,7 @@ try {
   let olderPages = [];
   let returnedCompatible = compatible;
   let returnedArchive = compatiblePackage.archive;
+  let nextPatchAtTag = null;
   const compatibleFetch = async (url) => {
     const urlPath = new URL(url);
     markedRequests.push(`${urlPath.pathname.split('/releases')[1]}${urlPath.search}`);
@@ -153,7 +161,9 @@ try {
     const page = Number(urlPath.searchParams.get('page'));
     if (page >= 2 && page <= olderPages.length + 1) return response(200, olderPages[page - 2]);
     if (url.endsWith('/assets/52')) return response(200, returnedArchive);
+    if (url.endsWith('/assets/59')) return response(200, nextPatchArchive);
     if (url.endsWith('/tags/v0.1.0')) return response(200, returnedCompatible);
+    if (url.endsWith('/tags/v0.0.10')) return nextPatchAtTag ? response(200, nextPatchAtTag) : response(404, {});
     throw new Error('Unexpected update request');
   };
   const marked = makeUpdater(markedStateDir, { hostUrl, runningBuildTime: buildTime, fetchImpl: compatibleFetch });
@@ -206,11 +216,30 @@ try {
   assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10', '?per_page=10&page=2', '/assets/52']);
 
   olderPages = [currentRecent, currentRecent, currentRecent, currentRecent, [compatible]];
+  const cappedRequests = ['/latest', '?per_page=10', ...[2, 3, 4, 5].map(page => `?per_page=10&page=${page}`), '/tags/v0.0.10'];
   requestOffset = markedRequests.length;
   const cappedSearch = await pinned.refreshMetadata();
-  assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10', ...[2, 3, 4, 5].map(page => `?per_page=10&page=${page}`)]);
+  assert.deepEqual(markedRequests.slice(requestOffset), cappedRequests);
   assert.equal(cappedSearch.latest, null);
   assert.equal(cappedSearch.message, 'update-no-compatible-baseline');
+
+  const direct = makeUpdater(path.join(root, 'exact-next-tag'), { hostUrl, runningBuildTime: buildTime, fetchImpl: compatibleFetch });
+  nextPatchAtTag = { ...nextPatch, assets: [{ ...nextPatch.assets[0], label: newerWrongBuild.assets[0].label }] };
+  assert.equal((await direct.refreshMetadata()).latest, null);
+  assert.equal(direct.getState().staged, null);
+  nextPatchAtTag = compatible;
+  await assert.rejects(direct.refreshMetadata(), /update-release-metadata-mismatch/);
+  nextPatchAtTag = nextPatch;
+  requestOffset = markedRequests.length;
+  assert.equal((await direct.refreshMetadata()).latest.version, '0.0.10');
+  assert.deepEqual(markedRequests.slice(requestOffset), cappedRequests);
+  assert.equal(direct.getState().staged, null);
+  requestOffset = markedRequests.length;
+  const exactStage = (await direct.checkNow()).staged;
+  assert.deepEqual(markedRequests.slice(requestOffset), [...cappedRequests, '/assets/59']);
+  assert.equal(exactStage.archiveDigest, nextPatch.assets[0].digest);
+  assert.equal(exactStage.sourceVerification, 'github-release-metadata-and-asset-digest');
+  await direct.close();
 
   currentRecent = [currentLatest, newest, unlabeledHistory, newerWrongBuild, newerWrongDsh];
   requestOffset = markedRequests.length;
