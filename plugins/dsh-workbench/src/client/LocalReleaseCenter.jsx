@@ -73,6 +73,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const [updateStateLoading, setUpdateStateLoading] = useState(() => active && typeof adapter?.getUpdateState === 'function');
   const [pendingUpdateOperation, setPendingUpdateOperation] = useState(null);
   const [updatePollRevision, setUpdatePollRevision] = useState(0);
+  const [retryRevision, setRetryRevision] = useState(0);
   const updateGeneration = useRef(0);
   const updateReadSequence = useRef(0);
   const updateStateRefreshRef = useRef(null);
@@ -83,6 +84,14 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const updateAvailable = typeof adapter?.getUpdateState === 'function';
   const canCheckVersion = typeof adapter?.refreshUpdateMetadata === 'function';
   const visibleUpdateState = updateStateAdapter === adapter ? updateState : null;
+  const retryTime = Date.parse(visibleUpdateState?.releaseRetryAt);
+  const waitingToRetry = retryTime > Date.now();
+  useEffect(() => {
+    if (!active || !waitingToRetry) return;
+    const delay = Math.min(Math.max(0, retryTime - Date.now()) + 5, 2_147_483_647);
+    const timer = window.setTimeout(() => setRetryRevision((revision) => revision + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [active, retryTime, waitingToRetry, retryRevision]);
   useEffect(() => {
     if (active && visibleUpdateState) onUpdateState?.(visibleUpdateState);
   }, [active, onUpdateState, visibleUpdateState]);
@@ -114,6 +123,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const updateOperationBlocksActions = BLOCKING_UPDATE_STATUSES.has(observedOperation)
     || updateStateLoading || updateStateAdapter !== adapter;
   const updateControlsDisabled = updateBusy || updateOperationBlocksActions;
+  const onlineUpdateDisabled = updateControlsDisabled || waitingToRetry;
   const checkStart = visibleUpdateState?.lastCheckAt;
   const checkStartBasis = visibleUpdateState?.lastCheckAtBasis;
   const parsedCheckStart = typeof checkStart === 'string' ? Date.parse(checkStart) : NaN;
@@ -325,6 +335,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
 
   const checkVersion = () => {
     if (metadataInFlight.current?.adapter === adapter && metadataInFlight.current.generation === updateGeneration.current) return;
+    if (waitingToRetry) return;
     if (!canCheckVersion) {
       setMetadataNotice(preview ? '请在 DSH 插件里检查更新。' : '当前版本不支持单独检查。可使用「检查并下载更新」。');
       return;
@@ -473,17 +484,26 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       ? `可先更新到 ${checkedRelease.version}。`
       : `有新版本 ${checkedRelease.version} 可下载。`
     : '';
-  const retryTime = Date.parse(visibleUpdateState?.releaseRetryAt);
-  const rateLimitNotice = retryTime > Date.now()
+  const rateLimitNotice = waitingToRetry
     ? `${fromReleaseNotice ? '暂时无法核对更新包。' : 'GitHub 暂时限制更新查询。'}${new Date(retryTime).toLocaleString()} 后可重试。` : '';
   const showReleaseNoticeLink = Boolean(rateLimitNotice && fromReleaseNotice);
+  const retryReadyNotice = !waitingToRetry && Number.isFinite(retryTime) && !updateBusy
+    ? (canVerifyImportedPackage ? '现在可以核对已导入更新包的来源。' : '现在可以重新检查更新。') : '';
   const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation]
-    : rateLimitNotice || (packageFeedback?.source === 'online' ? shownUpdateMessage : metadataNotice || downloadNotice);
+    : rateLimitNotice || retryReadyNotice || (packageFeedback?.source === 'online' ? shownUpdateMessage : metadataNotice || downloadNotice);
   const importNotice = importingPackage ? UPDATE_OPERATION_MESSAGES[updateOperation]
     : packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
   const previousUpdateNotice = !updateMessage && !packageFeedback && !primaryUpdateNotice && !updateBusy
     && !WORKING_UPDATE_STATUSES.has(observedOperation) ? shownUpdateMessage : '';
   const installAction = Boolean(liveCandidate && adapter.liveUpdate);
+  const showOfflineFallback = Number.isFinite(retryTime) && !installAction && typeof adapter.importOfflineUpdatePackage === 'function';
+  const importControl = <>
+    <label className={`button release-update-import${updateControlsDisabled ? ' is-disabled' : ''}`}>导入离线 ZIP
+      <input type="file" accept=".zip,application/zip" disabled={updateControlsDisabled && !importingPackage}
+        aria-disabled={importingPackage} onClick={(event) => { if (updateControlsDisabled) event.preventDefault(); }} onChange={selectUpdateFile} />
+    </label>
+    <p className="release-update-status release-action-feedback release-live-message" role="status">{importNotice}</p>
+  </>;
   const showLegacyUpgradeHelp = visibleUpdateState?.channel === 'stable'
     && rawUpdateMessage === 'update-no-compatible-baseline' && !updateControlsDisabled && !showDownload && !installAction;
   const openRecoveryGuide = () => {
@@ -508,19 +528,19 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         </div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
-            <button ref={checkButton} className={showDownload || installAction || canVerifyImportedPackage || showLegacyUpgradeHelp || showReleaseNoticeLink ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
-              if (!updateControlsDisabled) checkVersion();
+            <button ref={checkButton} className={showDownload || installAction || canVerifyImportedPackage || showLegacyUpgradeHelp || rateLimitNotice ? 'button' : 'button button-primary'} type="button" aria-disabled={onlineUpdateDisabled} onClick={() => {
+              if (!onlineUpdateDisabled) checkVersion();
             }}>检查更新</button>
-            {showDownload && <button ref={attachDownloadButton} className={redownload || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
-              if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
+            {showDownload && !waitingToRetry && <button ref={attachDownloadButton} className={redownload || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={onlineUpdateDisabled} onClick={() => {
+              if (!onlineUpdateDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
             }}>{redownload ? '重新下载' : '下载更新'}</button>}
           </> : <>
-            <button ref={checkButton} className={installAction || canVerifyImportedPackage || showLegacyUpgradeHelp || showReleaseNoticeLink ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
-              if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
+            <button ref={checkButton} className={installAction || canVerifyImportedPackage || showLegacyUpgradeHelp || rateLimitNotice ? 'button' : 'button button-primary'} type="button" aria-disabled={onlineUpdateDisabled} onClick={() => {
+              if (!onlineUpdateDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
             }}>检查并下载更新</button>
           </>}
-          {canVerifyImportedPackage && <button ref={attachSourceCheckButton} className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
-            if (!updateControlsDisabled) void runUpdateAction(() => adapter.verifyImportedUpdatePackage({
+          {canVerifyImportedPackage && <button ref={attachSourceCheckButton} className={waitingToRetry ? 'button' : 'button button-primary'} type="button" aria-disabled={onlineUpdateDisabled} onClick={() => {
+            if (!onlineUpdateDisabled) void runUpdateAction(() => adapter.verifyImportedUpdatePackage({
               expectedArchiveDigest: `sha256:${staged.receipt.zipSha256}`,
             }), 'checking-source');
           }}>核对更新包来源</button>}
@@ -537,6 +557,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     <section className="release-update" aria-label="插件更新">
       {updateAvailable ? <>
         {hostBuildMismatch && <p role="alert">页面和插件版本不同。更新结束后请刷新页面。</p>}
+        {showOfflineFallback && <div className="release-update-download-actions">
+          <p>已有适用于当前版本的 ZIP 时，可以先导入。核对来源后才能安装。</p>
+          {importControl}
+        </div>}
         {previousUpdateNotice && <p className="release-previous-result"><b>上次更新记录</b> · {previousUpdateNotice}</p>}
         <p className="release-update-status release-live-message" role="status">{updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
         {checkedRelease && metadataUnconfirmed && <p>上次查到的版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
@@ -560,13 +584,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
                   <option value="stable">稳定版（默认）</option><option value="test">测试版</option>
                 </select>
               </label>
-              <div className="release-update-download-actions">
-                <label className={`button release-update-import${updateControlsDisabled ? ' is-disabled' : ''}`}>导入离线 ZIP
-                  <input type="file" accept=".zip,application/zip" disabled={updateControlsDisabled && !importingPackage}
-                    aria-disabled={importingPackage} onClick={(event) => { if (updateControlsDisabled) event.preventDefault(); }} onChange={selectUpdateFile} />
-                </label>
-                <p className="release-update-status release-action-feedback release-live-message" role="status">{importNotice}</p>
-              </div>
+              {!showOfflineFallback && <div className="release-update-download-actions">{importControl}</div>}
             </div>
             <p>运行中的插件 {visibleUpdateState?.currentVersion ?? '暂未获取'} · 适用 DSH {releaseNotes.dshCompatibility}</p>
             <details><summary>更新来源</summary><p>更新发布在 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases。</p></details>

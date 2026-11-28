@@ -17,13 +17,22 @@ it('opens the update page through one stable affordance and only discovers metad
     const adapter = createFixtureAdapter();
     let current = { operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.1', updateAvailable: false };
     window.updates = { metadata: 0, forced: 0, downloads: 0 };
+    window.imports = [];
+    adapter.importOfflineUpdatePackage = async input => {
+      window.imports.push(input);
+      return (current = { ...current, dshCompatibility: '0.2.2-rc.5', stagedVersionRelation: 'newer',
+        importedPackageVerificationAvailable: true, message: '离线包已暂存，发行来源待核对。',
+        staged: { version: '0.1.2', channel: 'stable', status: 'pending-safe-install-source-unverified',
+          receipt: { dshCompatibility: '0.2.2-rc.5', reviewedRecovery: true, zipSha256: 'a'.repeat(64) } } });
+    };
+    adapter.verifyImportedUpdatePackage = async () => current;
     if (window.fixtureMetadata) adapter.refreshUpdateMetadata = () => {
       window.updates.forced += 1;
       window.checkRouteVisible = Boolean(document.querySelector('#ai-workspace-release:not([hidden]) .release-center')?.getBoundingClientRect().width);
       return new Promise((resolve, reject) => {
         window.finishForced = (result) => {
           if (result === 'failure') { current = { ...current, updateAvailable: false, lastCheckOutcome: 'failed' }; reject(new Error('offline')); return; }
-          current = { ...current, updateAvailable: result === 'new', lastCheckOutcome: 'checked',
+          current = { ...current, releaseRetryAt: null, updateAvailable: result === 'new', lastCheckOutcome: 'checked',
             latest: {version: result === 'new' ? '0.1.2' : '0.1.1', status: result === 'new' ? 'available' : 'up-to-date', channel: current.channel} };
           current.latestPublished = {version: current.latest.version, channel: current.channel};
           current.newerReleasePublished = result === 'new';
@@ -88,6 +97,8 @@ it('opens the update page through one stable affordance and only discovers metad
       const heading = page.getByRole('heading', { name: '版本与更新', exact: true });
       expect(await heading.isVisible()).toBe(false);
       await entry.focus();
+      const waiting = outcome === 'rate-limited' || outcome === 'release-notice';
+      if (waiting) await page.clock.install();
       if (outcome !== 'unsupported') {
         await expect.poll(reads).toEqual({ metadata: 1, forced: 0, downloads: 0 });
         await page.evaluate(value => window.finishMetadata(value), outcome);
@@ -116,7 +127,7 @@ it('opens the update page through one stable affordance and only discovers metad
         .toEqual(['release-center-heading', 'release-update', 'release-notice']);
       expect(await page.getByRole('region', { name: '本机诊断信息' }).isVisible()).toBe(false);
       const outcomeStatus = page.locator('.release-metadata-feedback');
-      if (outcome === 'rate-limited' || outcome === 'release-notice') {
+      if (waiting) {
         const notice = outcome === 'release-notice';
         await expect.poll(() => outcomeStatus.textContent()).toMatch(notice
           ? /暂时无法核对更新包。.+后可重试。/u : /GitHub 暂时限制更新查询。.+后可重试。/u);
@@ -128,6 +139,29 @@ it('opens the update page through one stable affordance and only discovers metad
         expect(await source.evaluate(el => el.classList.contains('button-primary'))).toBe(notice);
         expect(await page.getByRole('button', { name: '下载更新', exact: true }).count()).toBe(0);
         expect(await reads()).toEqual({ metadata: 1, forced: 0, downloads: 0 });
+        const check = page.getByRole('button', { name: '检查更新', exact: true }).and(page.locator('.release-center-heading button'));
+        expect(await check.getAttribute('aria-disabled')).toBe('true');
+        await check.press('Enter');
+        expect(await reads()).toEqual({ metadata: 1, forced: 0, downloads: 0 });
+        const importFile = page.locator('.release-update > .release-update-download-actions').getByLabel('导入离线 ZIP');
+        expect(await importFile.isEnabled()).toBe(true);
+        expect(await page.getByRole('region', { name: '本机诊断信息' }).isVisible()).toBe(false);
+        if (notice) {
+          await importFile.setInputFiles({ name: 'ai-workbench-update.zip', mimeType: 'application/zip', buffer: Buffer.from('fixture') });
+          await page.getByRole('status').filter({ hasText: '离线包已暂存，发行来源待核对。' }).waitFor();
+          expect(await page.evaluate(() => window.imports.map(item => item.fileName))).toEqual(['ai-workbench-update.zip']);
+          expect(await page.getByRole('button', { name: '核对更新包来源', exact: true }).getAttribute('aria-disabled')).toBe('true');
+          expect(await page.getByRole('button', { name: /升级到/ }).count()).toBe(0);
+        }
+        await page.clock.fastForward(120_100);
+        await expect.poll(() => check.getAttribute('aria-disabled')).toBe('false');
+        expect(await outcomeStatus.textContent()).toBe(notice ? '现在可以核对已导入更新包的来源。' : '现在可以重新检查更新。');
+        expect(await reads()).toEqual({ metadata: 1, forced: 0, downloads: 0 });
+        if (notice) expect(await page.getByRole('button', { name: '核对更新包来源', exact: true }).getAttribute('aria-disabled')).toBe('false');
+        await check.press('Enter');
+        await expect.poll(reads).toEqual({ metadata: 1, forced: 1, downloads: 0 });
+        await page.evaluate(() => window.finishForced('new'));
+        await page.getByRole('button', { name: '下载更新', exact: true }).waitFor();
         expect(await page.locator('.workbench').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
         await page.close();
         continue;
