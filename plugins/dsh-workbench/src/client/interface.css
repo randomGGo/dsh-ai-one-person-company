@@ -441,14 +441,17 @@
 .workbench .todo-page.wb-ui-surface > .workspace-page-heading > .workspace-page-actions { grid-column: 2; }
 .workbench .todo-page.wb-ui-surface .daily-review-queues {
   flex: 0 0 auto;
-  max-height: clamp(104px, 28vh, 250px);
-  overflow: auto;
   margin: 0 0 10px;
   padding: 8px 10px;
 }
 .workbench .todo-page.wb-ui-surface .daily-review-queues[hidden] { display: none; }
-.workbench .todo-page.wb-ui-surface .daily-review-queues > h4 { margin-bottom: 4px; }
-.workbench .todo-page.wb-ui-surface .daily-review-queues > section > h5 { margin: 0 0 3px; }
+.workbench .todo-priority > summary { padding: 4px 0; cursor: pointer; }
+.workbench .todo-priority-items { display: grid; gap: 8px; margin-block-start: 8px; }
+.workbench .todo-priority-actions { display: grid; justify-items: end; gap: 4px; max-width: 100%; }
+.workbench .todo-priority-actions > small { max-width: 16rem; }
+.workbench .todo-decision-evidence > summary { width: fit-content; cursor: pointer; color: var(--ui-muted); font-size: 12px; }
+.workbench .todo-decision-evidence > div { display: grid; gap: 5px; margin-block-start: 6px; }
+.workbench .todo-decision-evidence p { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workbench .todo-page.wb-ui-surface .daily-review-queues .review-queue-row {
   flex-flow: row wrap;
   align-items: flex-start;
@@ -660,9 +663,9 @@
   border-radius: 8px;
   background: #252523;
 }
-.workbench.command-workbench .todo-page .daily-review-queues h3 { margin: 0 0 6px; font-size: 15px; }
-.workbench.command-workbench .todo-page .daily-review-queues h3 > small { color: #ebce9d; font-size: 12px; }
-.workbench.command-workbench .todo-page .daily-review-queues > section > h4 { margin: 0 0 3px; color: #e6d8c4; font-size: 12px; }
+.workbench.command-workbench .todo-page .todo-priority > summary { font-size: 15px; }
+.workbench.command-workbench .todo-page .todo-priority > summary > small { color: #ebce9d; font-size: 12px; }
+.workbench.command-workbench .todo-page .todo-priority-items > section > h4 { margin: 0 0 3px; color: #e6d8c4; font-size: 12px; }
 .workbench.command-workbench .todo-page .daily-review-queues .review-queue-row {
   padding: 6px 0;
   border: none;

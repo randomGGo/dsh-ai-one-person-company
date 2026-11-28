@@ -888,7 +888,7 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     expect(await unassignedReviewer.inputValue()).toBe('');
     await backToTodo.press('Enter');
     await hostLayout.evaluate(style => style.remove());
-    await decisions.getByRole('button', { name: '查看根任务：合成父交付', exact: true }).press('Enter');
+    await decisions.getByRole('button', { name: '查看主任务：合成父交付', exact: true }).press('Enter');
     const source = page.getByRole('region', { name: '目标工作流', exact: true });
     await source.getByRole('button', { name: '读取收集任务详情', exact: true }).waitFor();
     const retryReviewStep = source.locator('[data-workflow-step=retry-review]');
@@ -974,7 +974,7 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     await results.getByRole('button', { name: '打开来源任务：合成父交付', exact: true }).press('Enter');
     await recovery.locator(':scope > summary').and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-    await decisions.getByRole('button', { name: '查看根任务：合成父交付', exact: true }).press('Enter');
+    await decisions.getByRole('button', { name: '查看主任务：合成父交付', exact: true }).press('Enter');
     const decisionCard = page.locator('#task-diagnostic-workflow-parent').getByRole('region', { name: '工作流待决策' });
     const verifySource = decisionCard.getByRole('button', { name: '打开来源任务', exact: true });
     await verifySource.waitFor();
