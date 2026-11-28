@@ -210,8 +210,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             ].join('\\n') };
             if (path === '00-入口/02-任务索引.md') return { path, content: [
               '# 工作台任务索引', '',
-              window.missingArchiveTask ? '- [原任务](../02-任务档案/missing.md) · 已验收'
-                : '- [desk-completed-0](../02-任务档案/completed-hash.md) · 已完成',
+              ...(window.missingArchiveTask ? ['- [缺失任务](../02-任务档案/missing.md) · 已验收'] : []),
+              ...(window.missingArchiveTask === 'all' ? [] : ['- [合成已完成任务 1](../02-任务档案/completed-hash.md) · 已完成']),
             ].join('\\n') };
             if (path === '00-入口/03-项目索引.md') return { path, content: [
               '# 工作台项目索引', '', '- [合成项目](../02-项目档案/opaque-hash.md)',
@@ -667,7 +667,17 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('list', { name: '任务索引', exact: true })
         .getByRole('button', { name: /合成已完成任务 1\s+已完成/u }).press('Enter');
       await document.getByText('已保存的合成任务档案', { exact: true }).waitFor();
-      await desk.evaluate(() => { window.missingArchiveTask = true; });
+      await desk.evaluate(() => { window.missingArchiveTask = 'partial'; });
+      await desk.getByRole('button', { name: '返回任务索引', exact: true }).press('Enter');
+      const taskIndex = desk.getByRole('list', { name: '任务索引', exact: true });
+      await desk.getByText('有 1 项暂时无法从这里打开，可查看档案原文。', { exact: true }).waitFor();
+      expect(await taskIndex.getByRole('button').count()).toBe(1);
+      expect(await document.isVisible()).toBe(false);
+      await archiveOriginal.press('Enter');
+      await document.getByText('missing.md', { exact: false }).waitFor();
+      await taskIndex.getByRole('button', { name: /合成已完成任务 1\s+已完成/u }).press('Enter');
+      await document.getByText('已保存的合成任务档案', { exact: true }).waitFor();
+      await desk.evaluate(() => { window.missingArchiveTask = 'all'; });
       await desk.getByRole('button', { name: '返回任务索引', exact: true }).press('Enter');
       await document.getByText('missing.md', { exact: false }).waitFor();
       expect(await desk.getByRole('list', { name: '任务索引', exact: true }).count()).toBe(0);

@@ -7,11 +7,14 @@ import { activeWorkflowStepLabel } from '../shared/workflow-activity.mjs';
 
 const ROOT_NAME = 'generic-collaboration-archive';
 const USAGE_FILE = 'usage.json';
+const TASK_INDEX_FILE = '00-入口/02-任务索引.md';
+const PROJECT_INDEX_FILE = '00-入口/03-项目索引.md';
 const PREFERENCE_FILE = '01-个人档案/02-AI协作偏好.md';
 const OBSERVATION_FILE = '01-个人档案/03-使用习惯观察.md';
 const MAX_PREFERENCE = 600;
 const MAX_ARCHIVE_FILES = 2000;
 const MAX_ARCHIVE_FILE_BYTES = 256 * 1024;
+const MAX_ARCHIVE_INDEX_BYTES = 1024 * 1024;
 const SOURCE_LABELS = Object.freeze({ manual: '手动交办', ceo: 'CEO 交办' });
 const TASK_STATUS = Object.freeze({
   pending: '等待启动', queued: '排队中', queued_paused: '队列已暂停', starting: '启动中', running: '执行中',
@@ -33,6 +36,7 @@ function safeMarkdown(value) {
 
 function escapeCell(value) { return safeMarkdown(value).replace(/[|\r\n]+/gu, ' '); }
 function summary(value, limit = 160) { return safeMarkdown(value).replace(/\s+/gu, ' ').slice(0, limit); }
+function escapeLinkLabel(value) { return value.replace(/[\\[\]*_`~<>!&]/gu, '\\$&'); }
 function usableBinding(binding) {
   return typeof binding?.root === 'string' && binding.identityValid === true && binding.accessDenied !== true;
 }
@@ -49,6 +53,7 @@ function idName(value) {
 }
 
 function taskArchivePath(id) { return `02-任务档案/${idName(id)}.md`; }
+function taskArchiveTitle(task) { return summary(task.goal, 48) || escapeCell(task.id); }
 
 function readPreference(markdown) {
   const prefix = '# 已确认的协作偏好\n\n';
@@ -75,7 +80,7 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
     return activeStepLabels.get(task.id) ?? reviewLabels.get(task.id)
       ?? TASK_STATUS[task.execution?.status] ?? '【待确认】状态不可识别';
   };
-  const taskLine = (task) => `- [${escapeCell(task.id)}](../${taskArchivePath(task.id)}) · ${taskStatus(task)}`;
+  const taskLine = (task) => `- [${escapeLinkLabel(taskArchiveTitle(task))}](../${taskArchivePath(task.id)}) · ${taskStatus(task)}`;
   const pendingTargets = unassigned.filter(target => !target.handoffId);
   const pendingTargetLine = (target) => {
     const card = cardsById.get(target.cardId);
@@ -84,9 +89,9 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
     return `- ${summary(target.goal, 100)} · ${status}${project ? ` · ${escapeCell(project)}` : ''} · 目标编号 ${escapeCell(target.id)}`;
   };
   files.set('README.md', '# 通用协作档案\n\n本机工作台自动维护的协作副本。它与已绑定档案分开保存，可随时回看。\n\n- [待安排的目标](00-入口/04-待归属目标.md)\n- [任务索引](00-入口/02-任务索引.md)\n- [项目索引](00-入口/03-项目索引.md)\n- [使用习惯观察](01-个人档案/03-使用习惯观察.md)\n- [已确认的协作偏好](01-个人档案/02-AI协作偏好.md)\n');
-  files.set('00-入口/02-任务索引.md', `# 工作台任务索引\n\n${handoffs.length ? handoffs.map(taskLine).join('\n') : '暂无已保存任务。'}\n`);
+  files.set(TASK_INDEX_FILE, `# 工作台任务索引\n\n${handoffs.length ? handoffs.map(taskLine).join('\n') : '暂无已保存任务。'}\n`);
   const projects = [...new Set(cards.map((card) => text(card.projectName)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  files.set('00-入口/03-项目索引.md', `# 工作台项目索引\n\n${projects.length ? projects.map((name) => `- [${escapeCell(name)}](../02-项目档案/${idName(name)}.md)`).join('\n') : '暂无已纳管项目。'}\n`);
+  files.set(PROJECT_INDEX_FILE, `# 工作台项目索引\n\n${projects.length ? projects.map((name) => `- [${escapeLinkLabel(escapeCell(name))}](../02-项目档案/${idName(name)}.md)`).join('\n') : '暂无已纳管项目。'}\n`);
   files.set('00-入口/04-待归属目标.md', `# 待安排的目标\n\n${pendingTargets.length ? pendingTargets.map(pendingTargetLine).join('\n') : '目前没有待安排的目标。'}\n`);
   const usageCounts = { manual: 0, ceo: 0 };
   const countedHandoffs = new Set();
@@ -106,7 +111,7 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
       ? '- 回看交付：在工作台「待办」搜索上面的任务编号。\n'
       : activeStepLabels.has(handoff.id) ? '- 查看分工与进度：在工作台「待办」搜索上面的任务编号。\n' : '';
     const taskSummary = summary(handoff.goal);
-    files.set(rel, `# 任务 ${summary(handoff.goal, 48) || escapeCell(handoff.id)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 任务状态：${taskStatus(handoff)}\n${acceptance}${lookup}- 状态来源：工作台任务与验收记录\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
+    files.set(rel, `# 任务 ${taskArchiveTitle(handoff)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 任务状态：${taskStatus(handoff)}\n${acceptance}${lookup}- 状态来源：工作台任务与验收记录\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
   }
   const progressByProject = new Map(progress.map((item) => [item.projectName, item]));
   for (const projectName of projects) {
@@ -187,7 +192,9 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
         if (childStat.isSymbolicLink()) throw new Error('generic-archive-path-unsafe');
         if (childStat.isDirectory()) await walk(child);
         else if (childStat.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-          if (childStat.nlink !== 1 || childStat.size > MAX_ARCHIVE_FILE_BYTES) throw new Error('generic-archive-path-unsafe');
+          const maxBytes = child === TASK_INDEX_FILE || child === PROJECT_INDEX_FILE || relative === '02-项目档案'
+            ? MAX_ARCHIVE_INDEX_BYTES : MAX_ARCHIVE_FILE_BYTES;
+          if (childStat.nlink !== 1 || childStat.size > maxBytes) throw new Error('generic-archive-path-unsafe');
           if (files.size >= MAX_ARCHIVE_FILES) throw new Error('generic-archive-files-limit');
           const content = await safeReadMarkdown(dir, child);
           if (content !== null) files.set(child, content);

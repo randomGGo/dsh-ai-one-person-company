@@ -60,16 +60,22 @@ function archiveFileLinks(file, files) {
   const links = new Map();
   const targetFolder = isProjectIndex ? '02-项目档案/' : '02-任务档案/';
   const titlePrefix = isProjectIndex ? /^项目\s+/u : /^任务\s+/u;
+  let unavailableLinks = 0;
   for (const line of markdown.slice(start, end).trim().split('\n')) {
     const match = /^- \[.+\]\(\.\.\/((?:02-项目档案|02-任务档案)\/[\p{L}\p{N}._-]+\.md)\)(?: · (.+))?$/u.exec(line);
     const item = match?.[1].startsWith(targetFolder) && byPath.get(match[1]);
-    if (!item || (!isProjectIndex && !match[2])) return null;
+    if (!item || (!isProjectIndex && !match[2])) {
+      unavailableLinks += 1;
+      continue;
+    }
     links.set(item.path, { path: item.path, title: item.title?.replace(titlePrefix, '') || item.path, status: match[2] });
   }
+  if (!links.size) return null;
   return {
     label: indexLabel ?? '关联任务',
     summary: indexLabel ? '' : [markdown.slice(0, header).trim(), markdown.slice(end).trim()].filter(Boolean).join('\n\n'),
     entries: [...links.values()],
+    unavailableLinks,
   };
 }
 
@@ -340,6 +346,9 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     {fileLinks ? <>
       {fileLinks.summary && <pre tabIndex={0} aria-label="档案摘要">{fileLinks.summary}</pre>}
       {renderArchiveLinks(fileLinks.entries.slice(0, 8), fileLinks.label)}
+      {fileLinks.unavailableLinks > 0 && <p className="note" role="status">
+        有 {fileLinks.unavailableLinks} 项暂时无法从这里打开，可查看档案原文。
+      </p>}
       {fileLinks.entries.length > 8 && <details key={selectedPath + '-more'}>
         <summary>查看其余 {fileLinks.entries.length - 8} 项</summary>
         {renderArchiveLinks(fileLinks.entries.slice(8), '其余档案')}

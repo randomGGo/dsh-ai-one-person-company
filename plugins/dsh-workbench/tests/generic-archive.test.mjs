@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ReactMarkdown from 'react-markdown';
 
 import { createGenericArchive } from '../src/host/generic-archive.mjs';
 import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
@@ -73,6 +76,44 @@ describe('generic collaboration archive', () => {
     await expect(service.previewFile({ path: '../outside.md' })).rejects.toThrow('generic-archive-file-invalid');
   });
 
+  it('writes readable and literal task and project links in portable Markdown', async () => {
+    const { service, store, handoffs } = await fixture();
+    handoffs[0].goal = '整理 [方案] **Q4** <草稿> &amp;\n复核内容';
+    store.listCards()[0].projectName = '合成 [项目] ![备注]';
+    const state = await service.getState();
+    const task = state.files.find(file => file.path.startsWith('02-任务档案/')).path;
+    const project = state.files.find(file => file.path.startsWith('02-项目档案/')).path;
+    const render = async path => renderToStaticMarkup(createElement(ReactMarkdown, null, (await service.previewFile({ path })).content));
+    for (const source of ['00-入口/02-任务索引.md', project]) {
+      const html = await render(source);
+      expect(html.match(/<a href=/gu)).toHaveLength(1);
+      expect(html).toContain('>整理 [方案] **Q4** &lt;草稿&gt; &amp;amp; 复核内容</a> · 已完成');
+      expect(html).toContain(encodeURI('../' + task));
+    }
+    const projectIndex = await render('00-入口/03-项目索引.md');
+    expect(projectIndex.match(/<a href=/gu)).toHaveLength(1);
+    expect(projectIndex).toContain('>合成 [项目] ![备注]</a>');
+    expect(projectIndex).toContain(encodeURI('../' + project));
+    expect((await service.previewFile({ path: task })).task).toEqual({ id: 'task-1', cardId: 'card-1' });
+  });
+
+  it('keeps larger indexes readable while limiting other archive files', async () => {
+    const { service, stateDir, currentBinding } = await fixture();
+    const state = await service.getState();
+    const project = state.files.find(file => file.path.startsWith('02-项目档案/')).path;
+    const root = path.join(stateDir, 'generic-collaboration-archive');
+    const index = '00-入口/02-任务索引.md';
+    const content = '# 工作台任务索引\n\n' + Array.from({ length: 1400 }, (_, i) =>
+      `- [${'整理样例任务'.repeat(7)}${i}](../02-任务档案/${'0'.repeat(34)}${i}.md) · 已完成\n`).join('');
+    expect(Buffer.byteLength(content)).toBeGreaterThan(256 * 1024);
+    await Promise.all([index, project].map(file => fs.writeFile(path.join(root, file), content)));
+    Object.assign(currentBinding, { root: path.join(stateDir, 'synthetic-personal'), identityValid: true });
+    expect((await service.getState()).status).toBe('ready');
+    expect((await service.previewFile({ path: index })).content).toBe(content);
+    await fs.writeFile(path.join(root, 'README.md'), content);
+    expect((await service.getState()).status).toBe('unavailable');
+  });
+
   it('projects saved targets into the correct task and project stages without listing created tasks twice', async () => {
     const { service, targets } = await fixture();
     const pendingFile = '00-入口/04-待归属目标.md';
@@ -125,8 +166,8 @@ describe('generic collaboration archive', () => {
       const read = async file => (await archive.previewFile({ path: file })).content;
       const expectStatus = async (status) => {
         expect(await read(task)).toContain(`任务状态：${status}`);
-        expect(await read(index)).toContain(`[${parent.id}](../${task}) · ${status}`);
-        expect(await read(project)).toContain(`[${parent.id}](../${task}) · ${status}`);
+        expect(await read(index)).toContain(`[回看手动交付的样例](../${task}) · ${status}`);
+        expect(await read(project)).toContain(`[回看手动交付的样例](../${task}) · ${status}`);
       };
       await expectStatus('步骤待派发');
       expect(await read(task)).toContain('查看分工与进度：');
@@ -192,8 +233,8 @@ describe('generic collaboration archive', () => {
         expect(content).toContain(`任务状态：${status}\n`);
         expect(content.includes('回看交付：')).toBe(expectedLookup);
         expect(content).not.toContain('仅工作台');
-        expect(await read('00-入口/02-任务索引.md')).toContain(`[${handoff.id}](../${task}) · ${status}`);
-        expect(await read(project)).toContain(`[${handoff.id}](../${task}) · ${status}`);
+        expect(await read('00-入口/02-任务索引.md')).toContain(`[整理样例清单](../${task}) · ${status}`);
+        expect(await read(project)).toContain(`[整理样例清单](../${task}) · ${status}`);
       };
       await refresh('已完成');
       const request = store.createReviewRequest({ handoffId: handoff.id, risk: 'ordinary',
