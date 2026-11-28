@@ -43,6 +43,7 @@ const crc32 = (bytes) => {
 };
 const releaseApi = (pathPart) => `https://api.github.com/repos/${OWNER}/${REPO}/releases${pathPart}`;
 const firstReleasePage = `?per_page=${RELEASE_PAGE_SIZE}`;
+const STABLE_VERSION_NOTICE = `https://raw.githubusercontent.com/${RELEASE_REPOSITORY}/main/updates/stable.json`;
 
 function nextPatchTag(version) {
   const patch = /^(\d+\.\d+\.)(\d+)$/.exec(version);
@@ -113,7 +114,8 @@ function readCheck(value, channel, now) {
   const knownPublished = published?.channel === channel && validVersion(published.version);
   return { lastCheckAt, lastCheckAtBasis: lastCheckAt ? value.lastCheckAtBasis === 'attempt-start' ? 'attempt-start' : 'legacy-recorded-time' : null,
     lastCheckOutcome, latest: knownLatest ? latest : null,
-    latestPublished: knownPublished ? { version: published.version, channel } : null };
+    latestPublished: knownPublished ? { version: published.version, channel,
+      ...(channel === 'stable' && published.source === 'notice' && !published.version.includes('-') ? { source: 'notice' } : {}) } : null };
 }
 
 function validatePublishedRelease(release, channel) {
@@ -530,6 +532,20 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     return Date.parse(state.releaseRetryAt) > now() ? state.releaseRetryAt : null;
   }
 
+  async function refreshStableVersionNotice(signal, responses) {
+    const noticeSignal = AbortSignal.any([signal, AbortSignal.timeout(3_000)]);
+    const response = await requestRelease(fetchImpl, STABLE_VERSION_NOTICE, {
+      redirect: 'error', headers: { accept: 'application/json' }, signal: noticeSignal,
+    });
+    responses.add(response);
+    if (response.url && response.url !== STABLE_VERSION_NOTICE) return;
+    const { version } = safeJson(await readResponseBytes(response, 1024, noticeSignal)) ?? {};
+    if (!validVersion(version) || version.includes('-')
+      || (state.latestPublished && compareVersions(version, state.latestPublished.version) <= 0)) return;
+    // The notice is for display. It never supplies an asset, digest, or a compatible update.
+    state.latestPublished = { version, channel: 'stable', source: 'notice' };
+  }
+
   function getState() {
     const versionOrder = validVersion(state.staged?.version) ? compareVersions(state.staged.version, currentVersion) : NaN;
     const stagedVersionRelation = versionOrder < 0 ? 'older' : versionOrder > 0 ? 'newer' : versionOrder === 0 ? 'same' : null;
@@ -538,7 +554,8 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     const updateAvailable = !releaseRetryAt && state.lastCheckOutcome === 'checked' && state.latest?.channel === state.channel
       && ['available', 'downloaded-and-verified'].includes(state.latest.status)
       && compareVersions(state.latest.version, currentVersion) > 0;
-    const newerReleasePublished = !releaseRetryAt && state.lastCheckOutcome === 'checked' && state.latestPublished?.channel === state.channel
+    const publishedDiscovered = releaseRetryAt ? state.latestPublished?.source === 'notice' : state.lastCheckOutcome === 'checked';
+    const newerReleasePublished = publishedDiscovered && state.latestPublished?.channel === state.channel
       && compareVersions(state.latestPublished.version, currentVersion) > 0;
     return { ...publicState, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
       releaseRetryAt, updateAvailable, newerReleasePublished, stagedVersionRelation, importedPackageVerificationAvailable: true,
@@ -583,6 +600,9 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
           const retryTimes = [currentTime + failure.retrySeconds * 1000, failure.resetSeconds * 1000]
             .filter(time => time > currentTime && time <= 8.64e15);
           state.releaseRetryAt = new Date(retryTimes.length ? Math.max(...retryTimes) : currentTime + 60_000).toISOString();
+          if (kind === 'checking' && state.channel === 'stable') {
+            await refreshStableVersionNotice(entry.controller.signal, entry.responses).catch(() => {});
+          }
         }
         if (!metadataOnly) state.lastRejection = failure?.rejection ?? null;
         if (kind === 'checking') state.lastCheckOutcome = entry.controller.signal.aborted ? 'cancelled' : 'failed';

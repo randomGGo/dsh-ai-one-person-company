@@ -466,6 +466,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   }
   const latestPublished = visibleUpdateState?.latestPublished?.channel === visibleUpdateState?.channel
     ? visibleUpdateState?.latestPublished?.version : null;
+  const fromReleaseNotice = latestPublished && visibleUpdateState.latestPublished.source === 'notice';
   const latestLabel = visibleUpdateState?.channel === 'test' ? '最新测试版' : '最新稳定版';
   const downloadNotice = showDownload && !redownload
     ? latestPublished && checkedRelease.version !== latestPublished
@@ -473,7 +474,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       : `有新版本 ${checkedRelease.version} 可下载。`
     : '';
   const retryTime = Date.parse(visibleUpdateState?.releaseRetryAt);
-  const rateLimitNotice = retryTime > Date.now() ? `GitHub 暂时限制更新查询。${new Date(retryTime).toLocaleString()} 后可重试。` : '';
+  const rateLimitNotice = retryTime > Date.now()
+    ? `${fromReleaseNotice ? '暂时无法核对更新包。' : 'GitHub 暂时限制更新查询。'}${new Date(retryTime).toLocaleString()} 后可重试。` : '';
+  const showReleaseNoticeLink = Boolean(rateLimitNotice && fromReleaseNotice);
   const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation]
     : rateLimitNotice || (packageFeedback?.source === 'online' ? shownUpdateMessage : metadataNotice || downloadNotice);
   const importNotice = importingPackage ? UPDATE_OPERATION_MESSAGES[updateOperation]
@@ -500,19 +503,19 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       <div className="release-version-actions">
         <div className="release-version">
           <b>当前安装 {visibleUpdateState?.currentVersion ?? pluginPackage.version}</b>
-          {updateAvailable && <span>{latestPublished && (visibleUpdateState.lastCheckOutcome !== 'checked' || rateLimitNotice) ? '上次查到的' : ''}{latestLabel}
-            {' '}{latestPublished ?? '待检查'}</span>}
+          {updateAvailable && <span>{latestPublished && !fromReleaseNotice && (visibleUpdateState.lastCheckOutcome !== 'checked' || rateLimitNotice) ? '上次查到的' : ''}{latestLabel}
+            {' '}{latestPublished ?? '待检查'}{fromReleaseNotice && '（发行公告）'}</span>}
         </div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
-            <button ref={checkButton} className={showDownload || installAction || canVerifyImportedPackage || showLegacyUpgradeHelp ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            <button ref={checkButton} className={showDownload || installAction || canVerifyImportedPackage || showLegacyUpgradeHelp || showReleaseNoticeLink ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) checkVersion();
             }}>检查更新</button>
             {showDownload && <button ref={attachDownloadButton} className={redownload || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
             }}>{redownload ? '重新下载' : '下载更新'}</button>}
           </> : <>
-            <button ref={checkButton} className={installAction || canVerifyImportedPackage || showLegacyUpgradeHelp ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            <button ref={checkButton} className={installAction || canVerifyImportedPackage || showLegacyUpgradeHelp || showReleaseNoticeLink ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
             }}>检查并下载更新</button>
           </>}
@@ -523,8 +526,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           }}>核对更新包来源</button>}
           {showLegacyUpgradeHelp && <a className="button button-primary" href={`https://github.com/${RELEASE_REPOSITORY}#旧版本保留数据升级`}
             target="_blank" rel="noreferrer">查看保留数据的升级办法</a>}
-          {rateLimitNotice && <a className="button" href={`https://github.com/${RELEASE_REPOSITORY}/releases`}
-            target="_blank" rel="noreferrer">查看发行记录</a>}
+          {rateLimitNotice && <a className={showReleaseNoticeLink ? 'button button-primary' : 'button'}
+            href={`https://github.com/${RELEASE_REPOSITORY}/releases${fromReleaseNotice ? '/tag/v' + encodeURIComponent(latestPublished) : ''}`}
+            target="_blank" rel="noreferrer">{fromReleaseNotice ? '查看发行公告' : '查看发行记录'}</a>}
         </div>}
       </div>
       <p className="release-metadata-feedback release-live-message" role="status">{primaryUpdateNotice}</p>

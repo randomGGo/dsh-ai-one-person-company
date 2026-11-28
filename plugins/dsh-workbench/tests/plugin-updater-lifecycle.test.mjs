@@ -316,7 +316,8 @@ describe('plugin updater operation lifecycle', () => {
     const calls = [];
     const options = { now: () => time, fetchImpl: async (url) => {
       calls.push(url);
-      if (limited) return new Response('{}', { status, headers });
+      if (limited) return url.startsWith('https://raw.githubusercontent.com/')
+        ? jsonResponse({ version: '0.0.9' }) : new Response('{}', { status, headers });
       return jsonResponse(url.endsWith('/latest') ? metadata : [metadata]);
     } };
     const updater = makeUpdater(stateDir, options);
@@ -335,14 +336,61 @@ describe('plugin updater operation lifecycle', () => {
       await expect(reopened.checkNow()).rejects.toThrow('update-release-rate-limited');
       await reopened.setChannel('test');
       await expect(reopened.refreshMetadata()).rejects.toThrow('update-release-rate-limited');
-      expect(calls).toHaveLength(3);
+      expect(calls).toHaveLength(4);
       await reopened.setChannel('stable');
       time += seconds * 1000;
       limited = false;
       await expect(reopened.refreshMetadata()).resolves.toMatchObject({ latestPublished, updateAvailable: true, releaseRetryAt: null });
-      expect(calls).toHaveLength(5);
+      expect(calls).toHaveLength(6);
     } finally {
       await reopened.close();
+    }
+  });
+
+  it('shows a newer stable release notice during cooldown without authorizing a download', async () => {
+    const stateDir = await makeStateDir();
+    const releaseApi = `https://api.github.com/repos/${OWNER}/${REPO}/releases`;
+    const noticeUrl = `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/updates/stable.json`;
+    const calls = [];
+    const options = { fetchImpl: async (url, request) => {
+      calls.push(url);
+      if (url === noticeUrl) {
+        expect(request.redirect).toBe('error');
+        return jsonResponse({ version: '0.1.1' });
+      }
+      expect(url).toBe(releaseApi + '/latest');
+      return new Response('{}', { status: 429, headers: { 'retry-after': '60' } });
+    } };
+    const latestPublished = { version: '0.1.1', channel: 'stable', source: 'notice' };
+    const updater = makeUpdater(stateDir, options);
+    await expect(updater.refreshMetadata()).rejects.toThrow('update-release-rate-limited');
+    expect(updater.getState()).toMatchObject({ latestPublished, newerReleasePublished: true,
+      latest: null, updateAvailable: false, staged: null, knownReleaseAssets: [], lastCheckOutcome: 'failed' });
+    expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
+    await updater.close();
+    const reopened = makeUpdater(stateDir, options);
+    try {
+      await expect(reopened.checkIfDue()).resolves.toMatchObject({ latestPublished, newerReleasePublished: true, updateAvailable: false });
+      await expect(reopened.checkNow()).rejects.toThrow('update-release-rate-limited');
+      await reopened.setChannel('test');
+      expect(reopened.getState()).toMatchObject({ latestPublished: null, newerReleasePublished: false });
+      await reopened.setChannel('stable');
+      expect(reopened.getState()).toMatchObject({ latestPublished, newerReleasePublished: true });
+      expect(calls).toEqual([releaseApi + '/latest', noticeUrl]);
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it.each(['v0.1.1', '0.1.1-beta.1', '../0.1.1', '1'.repeat(1024)])('ignores an invalid stable release notice (%s)', async (version) => {
+    const stateDir = await makeStateDir();
+    const updater = makeUpdater(stateDir, { fetchImpl: async url => url.startsWith('https://raw.githubusercontent.com/')
+      ? jsonResponse({ version }) : new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) });
+    try {
+      await expect(updater.refreshMetadata()).rejects.toThrow('update-release-rate-limited');
+      expect(updater.getState()).toMatchObject({ latestPublished: null, latest: null, updateAvailable: false });
+    } finally {
+      await updater.close();
     }
   });
 

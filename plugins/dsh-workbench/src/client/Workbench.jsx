@@ -259,7 +259,8 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
   const state = discovery?.adapter === adapter ? discovery.state : null;
   const latestPublished = state?.latestPublished?.channel === state?.channel ? state?.latestPublished?.version : null;
   const fresh = state?.lastCheckOutcome === 'checked' && !state.releaseRetryAt;
-  const publishedLabel = fresh ? (state.channel === 'test' ? '最新测试版' : '最新稳定版') : '上次查到';
+  const publishedLabel = state?.latestPublished?.source === 'notice' ? '发行公告'
+    : fresh ? (state.channel === 'test' ? '最新测试版' : '最新稳定版') : '上次查到';
   const newer = state?.newerReleasePublished === true || state?.updateAvailable === true;
   return <div className="workbench-release-actions" role="group" aria-label="版本与更新">
     <WorkbenchBuildMeta pageVisible={pageVisible} currentVersion={state?.currentVersion ?? pluginPackage.version} />

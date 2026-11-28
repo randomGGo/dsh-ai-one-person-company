@@ -39,8 +39,10 @@ it('opens the update page through one stable affordance and only discovers metad
       return new Promise((resolve, reject) => {
         window.finishMetadata = (result) => {
           if (result === 'failure') { reject(new Error('offline')); return; }
-          if (result === 'rate-limited') {
-            current = { ...current, latestPublished: { version: '0.1.5', channel: 'stable' }, lastCheckOutcome: 'failed',
+          if (result === 'rate-limited' || result === 'release-notice') {
+            const notice = result === 'release-notice';
+            current = { ...current, latestPublished: { version: '0.1.5', channel: 'stable', ...(notice && { source: 'notice' }) },
+              lastCheckOutcome: 'failed', newerReleasePublished: notice,
               message: 'update-release-rate-limited', releaseRetryAt: new Date(Date.now() + 120_000).toISOString() };
             reject(new Error('update-release-rate-limited'));
             return;
@@ -61,7 +63,7 @@ it('opens the update page through one stable affordance and only discovers metad
   const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
   try {
-    for (const [width, outcome] of [[900, 'new'], [760, 'bridge'], [1366, 'current'], [2048, 'failure'], [760, 'unsupported'], [760, 'rate-limited']]) {
+    for (const [width, outcome] of [[900, 'new'], [760, 'bridge'], [1366, 'current'], [2048, 'failure'], [760, 'unsupported'], [760, 'rate-limited'], [760, 'release-notice']]) {
       const discoveredUpdate = outcome === 'new' || outcome === 'bridge';
       const publishedVersion = outcome === 'bridge' ? '0.1.5' : '0.1.2';
       const page = await browser.newPage({ viewport: { width, height: 620 }, serviceWorkers: 'block' });
@@ -90,7 +92,8 @@ it('opens the update page through one stable affordance and only discovers metad
       }
       await expect.poll(() => entry.textContent()).toBe(discoveredUpdate ? `查看更新 · 最新稳定版 ${publishedVersion}`
         : outcome === 'current' ? '检查更新 · 最新稳定版 0.1.1'
-          : outcome === 'rate-limited' ? '检查更新 · 上次查到 0.1.5' : '检查更新');
+          : outcome === 'rate-limited' ? '检查更新 · 上次查到 0.1.5'
+            : outcome === 'release-notice' ? '查看更新 · 发行公告 0.1.5' : '检查更新');
       if (discoveredUpdate || outcome === 'current') expect(await currentVersion.textContent()).toBe('当前 0.1.1');
       expect(await entry.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await heading.isVisible()).toBe(false);
@@ -102,13 +105,19 @@ it('opens the update page through one stable affordance and only discovers metad
         .toEqual(['release-center-heading', 'release-update', 'release-notice']);
       expect(await page.getByRole('region', { name: '本机诊断信息' }).isVisible()).toBe(false);
       const outcomeStatus = page.locator('.release-metadata-feedback');
-      if (outcome === 'rate-limited') {
-        await expect.poll(() => outcomeStatus.textContent()).toMatch(/GitHub 暂时限制更新查询。.+后可重试。/u);
-        expect(await page.locator('.release-version').textContent()).toContain('上次查到的最新稳定版 0.1.5');
-        expect(await page.getByRole('link', { name: '查看发行记录', exact: true }).getAttribute('href'))
-          .toBe('https://github.com/randomGGo/dsh-ai-one-person-company/releases');
+      if (outcome === 'rate-limited' || outcome === 'release-notice') {
+        const notice = outcome === 'release-notice';
+        await expect.poll(() => outcomeStatus.textContent()).toMatch(notice
+          ? /暂时无法核对更新包。.+后可重试。/u : /GitHub 暂时限制更新查询。.+后可重试。/u);
+        expect(await page.locator('.release-version').textContent())
+          .toContain(notice ? '最新稳定版 0.1.5（发行公告）' : '上次查到的最新稳定版 0.1.5');
+        const source = page.getByRole('link', { name: notice ? '查看发行公告' : '查看发行记录', exact: true });
+        expect(await source.getAttribute('href'))
+          .toBe('https://github.com/randomGGo/dsh-ai-one-person-company/releases' + (notice ? '/tag/v0.1.5' : ''));
+        expect(await source.evaluate(el => el.classList.contains('button-primary'))).toBe(notice);
         expect(await page.getByRole('button', { name: '下载更新', exact: true }).count()).toBe(0);
         expect(await reads()).toEqual({ metadata: 1, forced: 0, downloads: 0 });
+        expect(await page.locator('.workbench').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
         await page.close();
         continue;
       }
