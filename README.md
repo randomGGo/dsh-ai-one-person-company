@@ -95,15 +95,13 @@ flowchart TD
 
 0.1.5 可以在插件内先升级到 [0.1.6](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6)。默认发行保留为 0.1.6 供这一步使用。0.1.6 只查默认发行，因此安装后可能提示已是最新。
 
-**准备更新，再回插件确认。** 如果版本页找不到适用包，可以用 [Windows 维护包](https://github.com/randomGGo/dsh-ai-one-person-company/releases/download/v0.1.33/ai-workbench-safe-start.zip)准备官方更新。解压后按包内说明填写本机路径，再保存草稿、等待任务结束并正常退出 DSH。
+**准备更新，再回插件确认。** 0.1.6、0.1.23、0.1.24 等早期版本如果找不到适用包，可以用 Windows 维护包自动找到下一段。请先解压并按包内说明填写本机路径。[下载 Windows 维护包](https://github.com/randomGGo/dsh-ai-one-person-company/releases/download/v0.1.35/ai-workbench-safe-start.zip)
 
-| 当前安装 | 在维护包目录运行 | 回版本页确认 |
-|---|---|---|
-| 0.1.6 | `node safe-start-launcher.mjs --prepare-release v0.1.23` | 升级到 0.1.23 |
-| 0.1.23 | `node safe-start-launcher.mjs --prepare-release v0.1.24` | 升级到 0.1.24 |
-| 0.1.24 | `node safe-start-launcher.mjs --prepare-release v0.1.25` | 升级到 0.1.25 |
+1. 选择稳定版渠道，保存草稿，等待任务结束并正常退出 DSH。
+2. 双击 `prepare-update.bat`。看到当前版本和已准备的下一版后，重新打开 DSH。
+3. 在「工作台设置 → 版本与更新」确认升级。如果还需要准备后续更新，退出 DSH 后再次使用同一入口。
 
-看到「更新包已准备好」后，重新打开 DSH，在「工作台设置 → 版本与更新」确认升级。之后按版本页提示继续更新。以上路径已在隔离的 Windows DSH 0.2.2-rc.5 用原待办验证。其他早期版本如果找不到适用包，请联系维护者核对当前版本。
+已在隔离的 Windows DSH 0.2.2-rc.5 验证 0.1.6、0.1.23、0.1.24 的自动准备和应用，原待办保留。维护者可按包内说明继续准备指定版本。
 
 维护者先确认任务已结束并正常退出 DSH，备份插件目录和一致的工作库，再用 [0.1.35 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.35)的 `local-dsh-workbench-0.1.35.tgz` 更换插件文件。重开后核对版本和原任务。需要回退时，只恢复备份的旧插件文件，保留当前工作库。0.1.6 到 0.1.35 的路径已在隔离的 DSH 0.2.2-rc.5 验证。
 
