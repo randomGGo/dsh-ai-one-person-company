@@ -2123,9 +2123,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         return;
       }
       setAgentManagementDraft(null);
-    }, input.id === null
-      ? input.projectName ? 'Agent 配置已保存；未启动任务' : '全局 Agent 配置已保存；未关联业务卡、未启动任务'
-      : undefined);
+    }, input.id === null ? '成员已保存。' : undefined);
   };
 
   const saveOrganizationRecord = (kind, input, reportError) => run(async () => {

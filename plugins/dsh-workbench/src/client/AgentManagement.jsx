@@ -854,6 +854,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   const cancelControl = useRef(null);
   const nameControl = useRef(null);
   const instructionsControl = useRef(null);
+  const instructionsDisclosure = useRef(null);
   const beforeDiscard = useRef(null);
   const permissionsDisclosure = useRef(null);
   const cardAssignmentsDisclosure = useRef(null);
@@ -1108,6 +1109,44 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
     </select></label>
     <label className="agent-management-core-text">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>
     <label className="agent-management-core-text">交付内容<textarea disabled={busy} maxLength={2000} rows={3} value={draft.deliverables ?? ''} onChange={(event) => onDraftChange({ ...draft, deliverables: event.target.value })} /></label>
+    <details ref={cardAssignmentsDisclosure} className="agent-profile-advanced"><summary>负责的业务卡
+      {selectedCards.size > 0 && <small> · 已选 {selectedCards.size} 张</small>}
+      {unavailableCards.length > 0 && <small> · {unavailableCards.length} 张已选卡片不可用</small>}
+      {selectedOutsideProject.length > 0 && <small> · {selectedOutsideProject.length} 张已选卡片超出项目</small>}</summary>
+      <fieldset className="agent-profile-cards"><legend>选择业务卡</legend>
+        <p>保存后，此 Agent 将负责已选卡片。{project && `当前项目「${project}」。`}</p>
+        {invalidCardIds.length > 0 && <p role="status">请取消以下不可用或超出当前项目的选择，再保存成员。</p>}
+        {invalidCardIds.map(id => {
+          const card = cardsById.get(id);
+          return <label className="agent-profile-check" key={id}>
+            <input type="checkbox" disabled={busy} checked data-invalid-card="" onChange={event => {
+              returnFromInvalidCard.current = document.activeElement === event.target;
+              onDraftChange({ ...draft, cardIds: [...selectedCards].filter(cardId => cardId !== id) });
+            }} /><span>{card ? [card.title, cardContexts.get(id)].filter(Boolean).join(' · ') : '不可用的已选卡片'}
+              <small>{card ? '已选 · 超出当前项目' : `卡片编号：${id}`}</small></span>
+          </label>;
+        })}
+        {cardsInScope.length > 1 && <div className="agent-assignment-search">
+          <label>查找业务卡片<input ref={cardSearch} type="search" value={cardQuery} disabled={busy}
+            placeholder="名称、项目、分组、负责人或卡片编号" onChange={event => setCardQuery(event.target.value)} /></label>
+          {cardQuery && <button type="button" className="text-link" disabled={busy} onClick={() => {
+            setCardQuery('');
+            cardSearch.current?.focus();
+          }}>清除搜索</button>}
+        </div>}
+        {!matchedCards.length && <p role="status">{cardsInScope.length ? '没有匹配的可选卡片。' : project ? '此项目暂无业务卡。' : '当前没有业务卡。'}</p>}
+        {matchedCards.length > 0 && <div className="agent-assignment-list">
+          {matchedCards.map(card => <label className="agent-profile-check" key={card.id}>
+            <input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)} onChange={(event) => {
+              const next = new Set(selectedCards);
+              if (event.target.checked) next.add(card.id); else next.delete(card.id);
+              onDraftChange({ ...draft, cardIds: [...next] });
+            }} /><span>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}
+              <small>当前负责人：{agents.find((agent) => agent.id === card.responsibleAgentId)?.name ?? '无'}</small></span>
+          </label>)}
+        </div>}
+      </fieldset>
+    </details>
     <details id={permissionId} ref={permissionsDisclosure} className="agent-profile-advanced agent-permission-disclosure">
       <summary>权限设置 <small>· {permissionSummary}</small></summary>
       <fieldset>
@@ -1190,43 +1229,8 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       </div>
       {roleSettings}
     </details>
-    <details ref={cardAssignmentsDisclosure} className="agent-profile-advanced"><summary>业务卡与指令
-      {unavailableCards.length > 0 && <small> · {unavailableCards.length} 张已选卡片不可用</small>}
-      {selectedOutsideProject.length > 0 && <small> · {selectedOutsideProject.length} 张已选卡片超出项目</small>}</summary>
+    <details ref={instructionsDisclosure} className="agent-profile-advanced"><summary>指令与配置包</summary>
       <label>画布颜色<input disabled={busy} type="color" value={draft.color ?? '#6cb6b3'} onChange={(event) => onDraftChange({ ...draft, color: event.target.value })} /><small>未选颜色时沿用画布默认配色。</small></label>
-      <fieldset className="agent-profile-cards"><legend>负责的业务卡</legend>
-        <p>保存会把已选卡片负责人设为此 Agent。{project && `当前项目「${project}」· `}已选 {selectedCards.size} 张。</p>
-        {invalidCardIds.length > 0 && <p role="status">请取消以下不可用或超出当前项目的选择，再保存成员。</p>}
-        {invalidCardIds.map(id => {
-          const card = cardsById.get(id);
-          return <label className="agent-profile-check" key={id}>
-            <input type="checkbox" disabled={busy} checked data-invalid-card="" onChange={event => {
-              returnFromInvalidCard.current = document.activeElement === event.target;
-              onDraftChange({ ...draft, cardIds: [...selectedCards].filter(cardId => cardId !== id) });
-            }} /><span>{card ? [card.title, cardContexts.get(id)].filter(Boolean).join(' · ') : '不可用的已选卡片'}
-              <small>{card ? '已选 · 超出当前项目' : `卡片编号：${id}`}</small></span>
-          </label>;
-        })}
-        {cardsInScope.length > 1 && <div className="agent-assignment-search">
-          <label>查找业务卡片<input ref={cardSearch} type="search" value={cardQuery} disabled={busy}
-            placeholder="名称、项目、分组、负责人或卡片编号" onChange={event => setCardQuery(event.target.value)} /></label>
-          {cardQuery && <button type="button" className="text-link" disabled={busy} onClick={() => {
-            setCardQuery('');
-            cardSearch.current?.focus();
-          }}>清除搜索</button>}
-        </div>}
-        {!matchedCards.length && <p role="status">{cardsInScope.length ? '没有匹配的可选卡片。' : project ? '此项目暂无业务卡。' : '当前没有业务卡。'}</p>}
-        {matchedCards.length > 0 && <div className="agent-assignment-list">
-          {matchedCards.map(card => <label className="agent-profile-check" key={card.id}>
-            <input type="checkbox" disabled={busy} checked={selectedCards.has(card.id)} onChange={(event) => {
-              const next = new Set(selectedCards);
-              if (event.target.checked) next.add(card.id); else next.delete(card.id);
-              onDraftChange({ ...draft, cardIds: [...next] });
-            }} /><span>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}
-              <small>当前负责人：{agents.find((agent) => agent.id === card.responsibleAgentId)?.name ?? '无'}</small></span>
-          </label>)}
-        </div>}
-      </fieldset>
       <label>指令 / 说明 Markdown<textarea ref={instructionsControl} disabled={busy} maxLength={20000} rows={8} value={draft.instructions ?? ''} onChange={(event) => onDraftChange({ ...draft, instructions: event.target.value })} /><small>原文保存在专用 Agent 档案目录，数据库仅保存相对引用和结构化配置。交办时会将本 Agent 的指令一同发送给模型；指令只提供岗位要求，不会授予额外权限。</small></label>
       {previewHierarchy && <button className="button" type="button" disabled={busy || !draft.name.trim()} onClick={downloadSkill}>导出 SKILL.md</button>}
       {previewHierarchy && <button ref={presetExportControl} className="button" type="button"
@@ -1262,7 +1266,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       onDraftChange={(restoredDraft) => { onDraftChange(restoredDraft); nameControl.current?.focus(); }}
       onUseInstructions={(instructions) => {
         onDraftChange({ ...draft, instructions });
-        cardAssignmentsDisclosure.current.open = true;
+        instructionsDisclosure.current.open = true;
         instructionsControl.current?.focus();
       }}
       onList={onListAgentProfileVersions} onRead={onGetAgentProfileVersion} />}

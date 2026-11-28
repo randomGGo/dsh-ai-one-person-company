@@ -14,6 +14,7 @@ const source = [
   "import { normalizeAgentProfile } from '../shared/agent-profile.mjs';",
   "const adapter = createFixtureAdapter();",
   "const read = adapter.getWorkspace;",
+  "window.readFixtureWorkspace = read;",
   "const save = adapter.updateAgent;",
   "if (window.testModelDraft) {",
   "  adapter.persistentPreview = true;",
@@ -97,7 +98,12 @@ async function withAgentEditor(options, test) {
     page.setDefaultTimeout(2500);
     await page.route('**/*', route => route.abort());
     if (options.clock) await page.clock.install();
-    await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>');
+    const html = '<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>';
+    if (options.secureContext) {
+      const url = 'https://workbench.fixture/';
+      await page.route(url, route => route.fulfill({ body: html, contentType: 'text/html' }));
+      await page.goto(url);
+    } else await page.setContent(html);
     await page.addStyleTag({ content: styles });
     if (options.conflict) await page.evaluate(() => { window.testConflict = true; });
     if (options.permissionDraft) await page.evaluate(() => { window.testPermissionDraft = true; });
@@ -115,12 +121,40 @@ async function withAgentEditor(options, test) {
   } finally { await browser.close(); }
 }
 
+it('lets a new member take responsibility for a card from the basic profile', () =>
+  withAgentEditor({ inline: true, secureContext: true }, async ({ page }) => {
+    await page.setViewportSize({ width: 720, height: 680 });
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: 'Agent 设置' }).click();
+    await page.getByRole('button', { name: '新增 Agent', exact: true }).click();
+    await page.getByRole('button', { name: '空白创建', exact: true }).click();
+    const form = page.getByRole('region', { name: '新增 Agent', exact: true });
+    const sections = form.locator('details > summary');
+    const cards = sections.filter({ hasText: /^负责的业务卡/u });
+    const permissions = sections.filter({ hasText: /^权限设置/u });
+    const instructions = sections.filter({ hasText: /^指令与配置包$/u });
+    expect((await sections.allTextContents()).slice(0, 2)).toEqual([
+      expect.stringMatching(/^负责的业务卡/u), expect.stringMatching(/^权限设置/u),
+    ]);
+    await form.getByRole('textbox', { name: '名称', exact: true }).fill('合成新成员');
+    await cards.press('Enter');
+    await form.getByRole('searchbox', { name: '查找业务卡片' }).fill('开源发布核对');
+    await form.getByRole('checkbox', { name: /^开源发布核对/u }).check();
+    expect(await cards.textContent()).toContain('已选 1 张');
+    expect(await permissions.evaluate(node => node.parentElement.open)).toBe(false);
+    expect(await instructions.evaluate(node => node.parentElement.open)).toBe(false);
+    await form.getByRole('button', { name: '保存', exact: true }).click();
+    await form.waitFor({ state: 'hidden' });
+    await page.getByText('成员已保存。', { exact: true }).waitFor();
+    const profile = await page.evaluate(async () => (await window.readFixtureWorkspace()).agents.find(agent => agent.name === '合成新成员'));
+    expect(profile.cardIds).toEqual(['fixture-card-4']);
+  }));
+
 it('previews the exact Agent package, cancels without downloading, and rejects an outdated preview', () =>
   withAgentEditor({ presetExport: true }, async ({ page, form, name }) => {
     await page.setViewportSize({ width: 900, height: 640 });
     const downloads = [];
     page.on('download', download => downloads.push(download));
-    await form.getByText(/^业务卡与指令/).click();
+    await form.getByText(/^指令与配置包$/u).click();
     const instructions = form.getByRole('textbox', { name: /^指令 \/ 说明 Markdown/ });
     await instructions.fill('仅填入合成测试指令。\n保留原始换行。');
     await form.getByRole('textbox', { name: '交付内容' }).fill('合成核对清单');

@@ -42,9 +42,8 @@ describe('template browsing presentation (not browser geometry)', () => {
     const html = render({ profile, api: { registerAgentTemplate() { throw new Error('must not save on render'); } } });
     expect(html).toContain('<details class="agent-template-save"><summary>保存为我的模板（可选）</summary>');
     expect(html).toContain('我的修改 &lt;保留&gt;');
-    expect(html).toContain('不保存成员身份、模型、工作区或权限');
-    expect(html).toContain('同编号、同版本不能覆盖');
-    expect(html).toContain('旧版和已有成员不变');
+    expect(html).toContain('的成员身份、模型、工作区和权限留在本机');
+    expect(html).toContain('同编号、同版本不可覆盖');
     expect(render({ api: { registerAgentTemplate() {} } })).not.toContain('class="agent-template-save"');
   });
 

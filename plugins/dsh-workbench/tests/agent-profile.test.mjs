@@ -161,17 +161,21 @@ describe('Agent profile normalization and persistence', () => {
     } finally { store.close(); }
   });
 
-  it('updates selected card owners inside the same profile save and rejects project mismatch', async () => {
+  it('assigns card owners on Agent creation and update and rejects invalid choices', async () => {
     const { store } = createStore();
     try {
       const card = store.saveCard({ id: 'profile-card', title: '待负责卡', projectName: '项目甲', responsibleAgentId: null });
-      const agent = await store.createAgent({ name: 'Owner Agent', projectName: '项目甲', managerId: null });
+      const originalCard = store.saveCard({ id: 'original-profile-card', title: '原负责卡', projectName: '项目甲', responsibleAgentId: null });
+      const agent = await store.createAgent({ name: 'Owner Agent', managerId: null, cardIds: [originalCard.id] });
+      expect(agent.cardIds).toEqual([originalCard.id]);
+      expect(store.getCard(originalCard.id).responsibleAgentId).toBe(agent.id);
       const updated = await store.updateAgent({
         id: agent.id, name: agent.name, description: agent.description, projectName: '项目甲',
         managerId: null, cardIds: [card.id],
       });
       expect(updated.cardIds).toEqual([card.id]);
       expect(store.getCard(card.id).responsibleAgentId).toBe(agent.id);
+      expect(store.getCard(originalCard.id).responsibleAgentId).toBeNull();
       await expect(store.updateAgent({
         id: agent.id, name: 'Invalid Change', description: agent.description, projectName: '项目甲',
         managerId: null, cardIds: ['missing-card'],
