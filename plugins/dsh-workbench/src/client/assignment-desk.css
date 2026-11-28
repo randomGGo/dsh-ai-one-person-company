@@ -36,13 +36,13 @@
 .workbench .assignment-file-list, .workbench .assignment-preference, .workbench .assignment-archive-empty { margin-top: .7rem; }
 .workbench .assignment-file-list select { width: 100%; }
 .workbench .assignment-archive-search { display: block; width: min(100%, 22rem); box-sizing: border-box; margin-block: .5rem; }
-.workbench .assignment-project-summary { display: grid; gap: .45rem; margin-block: .55rem; overflow-wrap: anywhere; }
-.workbench .assignment-project-summary :is(h3, p, ul, dl) { margin: 0; }
-.workbench .assignment-project-summary summary { cursor: pointer; }
-.workbench .assignment-project-facts { display: flex; flex-wrap: wrap; gap: .35rem 1.2rem; }
-.workbench .assignment-project-facts > div { display: flex; flex-wrap: wrap; gap: .25rem .5rem; }
-.workbench .assignment-project-facts dt { color: var(--workbench-muted, #9fb4c5); }
-.workbench .assignment-project-facts dd { margin: 0; }
+.workbench .assignment-archive-summary { display: grid; gap: .45rem; margin-block: .55rem; overflow-wrap: anywhere; }
+.workbench .assignment-archive-summary :is(h3, p, ul, dl) { margin: 0; }
+.workbench .assignment-archive-summary summary { cursor: pointer; }
+.workbench .assignment-archive-facts { display: flex; flex-wrap: wrap; gap: .35rem 1.2rem; }
+.workbench .assignment-archive-facts > div { display: flex; flex-wrap: wrap; gap: .25rem .5rem; }
+.workbench .assignment-archive-facts dt { color: var(--workbench-muted, #9fb4c5); }
+.workbench .assignment-archive-facts dd { margin: 0; }
 .workbench .assignment-usage-records {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));

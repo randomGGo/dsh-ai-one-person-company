@@ -732,7 +732,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const cardOwnerIssueId = useId();
   const archivedFromCardHistory = Boolean(archivedHandoff && cardHistoryOrigin?.cardId === archivedHandoff.cardId);
   const cardHistoryFallbackLabel = cardHistoryOrigin?.tab === 'agentSettings' ? '返回 Agent 名册' : '返回卡片列表';
-  const overviewTaskReturnLabel = { patrol: '返回巡查记录', project: '返回项目周期', card: '返回业务卡',
+  const overviewTaskReturnLabel = overviewTaskOrigin?.deskArchiveFile
+    ? overviewTaskOrigin.deskArchiveFile.restoreTaskAction ? '返回任务档案' : '返回协作档案'
+    : { patrol: '返回巡查记录', project: '返回项目周期', card: '返回业务卡',
     'card-archive': '返回已归档卡片', 'agent-archive': '返回已归档成员', desk: '返回交办台' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
   useEffect(() => {
     if (activeTab !== 'todo' && overviewTaskOrigin) setOverviewTaskOrigin(null);

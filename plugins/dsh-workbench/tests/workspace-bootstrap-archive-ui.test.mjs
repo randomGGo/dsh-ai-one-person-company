@@ -218,7 +218,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             ].join('\\n') };
             if (path === '02-任务档案/completed-hash.md') return { path, content: '已保存的合成任务档案',
               task: { id: 'desk-completed-0', cardId: 'card' } };
-            if (path === '02-任务档案/accepted-hash.md') return { path, content: '已验收的合成任务档案',
+            if (path === '02-任务档案/accepted-hash.md') return { path, content: [
+              '# 任务 合成已完成任务 2', '', '- 任务编号：desk-completed-1', '- 项目：合成项目',
+              '- 创建时间：2026-11-27T12:00:00Z', '- 任务状态：已验收', '- 验收进度：2 / 2 个步骤',
+              '- 最近验收时间：2026-11-28T12:00:00Z', '- 回看交付：在交办台打开原任务。',
+              '- 状态来源：工作台任务与验收记录', '', '## 任务目标摘要', '', '已验收的合成任务档案', '',
+            ].join('\\n'),
               task: { id: 'desk-completed-1', cardId: 'archived-card' } };
             if (path === '02-项目档案/opaque-hash.md') return { path, content: [
               '# 项目 合成项目', '', '来源：工作台中当前纳管的项目卡片。', '', '## 已保存进展', '',
@@ -673,7 +678,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await resumeArchivedGoal.press('Enter');
       await archivedAssignment.getByRole('button', { name: '打开 CEO 归属任务', exact: true }).press('Enter');
       await desk.getByRole('heading', { name: 'CEO 判断归属 · 较早的合成目标', exact: true }).waitFor();
-      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await desk.getByRole('button', { name: '返回协作档案', exact: true }).press('Enter');
       await resumeArchivedGoal.and(desk.locator(':focus')).waitFor();
       await document.getByText('较早的合成目标').waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
@@ -691,8 +696,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const originalTask = desk.getByRole('button', { name: '打开原任务', exact: true });
       await originalTask.press('Enter');
       await desk.getByRole('region', { name: '任务成果摘要' }).getByText('结果摘要 · 合成成果 1', { exact: true }).waitFor();
-      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
-      await archiveFiles.and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('button', { name: '返回任务档案', exact: true }).press('Enter');
+      await originalTask.and(desk.locator(':focus')).waitFor();
       expect(await archiveFiles.inputValue()).toBe('02-任务档案/completed-hash.md');
       await document.getByText('已保存的合成任务档案', { exact: true }).waitFor();
       const archiveIndexes = desk.getByRole('group', { name: '常用档案', exact: true });
@@ -744,12 +749,20 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await desk.evaluate(() => window.genericPreviewPaths.length)).toBe(beforeSearch);
       await result.press('Enter');
       expect(await archiveFiles.inputValue()).toBe('02-任务档案/accepted-hash.md');
+      const taskSummary = desk.getByRole('region', { name: '任务档案摘要', exact: true });
+      await taskSummary.getByRole('heading', { name: '合成已完成任务 2', exact: true }).and(desk.locator(':focus')).waitFor();
+      await taskSummary.getByText('已验收', { exact: true }).waitFor();
+      await taskSummary.getByText('2 / 2 个步骤', { exact: true }).waitFor();
+      await taskSummary.getByText('合成项目', { exact: true }).waitFor();
+      expect(await document.isVisible()).toBe(false);
+      await archiveOriginal.press('Enter');
+      await document.getByText('已验收的合成任务档案', { exact: false }).waitFor();
       await originalTask.press('Enter');
       await desk.getByText(/成果验收.*已验收 2 \/ 2 项/u).and(desk.locator(':focus')).waitFor();
-      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
-      await archiveFiles.and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('button', { name: '返回任务档案', exact: true }).press('Enter');
+      await originalTask.and(desk.locator(':focus')).waitFor();
       expect(await archiveFiles.inputValue()).toBe('02-任务档案/accepted-hash.md');
-      await document.getByText('已验收的合成任务档案', { exact: true }).waitFor();
+      await document.getByText('已验收的合成任务档案', { exact: false }).waitFor();
       expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
       await desk.getByRole('button', { name: '返回项目档案', exact: true }).press('Enter');
       await result.and(desk.locator(':focus')).waitFor();
@@ -757,7 +770,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await archiveSearch.fill('');
       await moreArchiveTasks.press('Enter');
       await linkedTask.press('Enter');
-      await document.getByText('已验收的合成任务档案', { exact: true }).waitFor();
+      await taskSummary.getByText('已验收的合成任务档案', { exact: true }).waitFor();
+      expect(await document.isVisible()).toBe(false);
       await desk.getByRole('button', { name: '返回项目档案', exact: true }).press('Enter');
       await linkedTask.and(desk.locator(':focus')).waitFor();
       expect(await moreArchiveTasks.evaluate(el => el.parentElement.open)).toBe(true);
@@ -1110,21 +1124,21 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await fileSelect.selectOption('02-任务档案/completed-hash.md');
       const openOriginal = archiveScope.getByRole('button', { name: '打开原任务', exact: true });
       const reviewSection = archiveScope.locator('#task-diagnostic-review-desk-completed-0');
-      const returnToDesk = archiveScope.getByRole('button', { name: '返回交办台', exact: true });
+      const returnToDesk = archiveScope.getByRole('button', { name: '返回任务档案', exact: true });
       for (const [status, label] of [['pending_user', '待用户决策'], ['pending_review', '待独立复核'], ['accepted', '已记录接受']]) {
         await archiveScope.evaluate(status => { window.archiveReviewStatus = status; }, status);
         await openOriginal.press('Enter');
         await reviewSection.and(archiveScope.locator(':focus')).waitFor();
         await reviewSection.getByText(label, { exact: true }).waitFor();
         await returnToDesk.press('Enter');
-        await fileSelect.and(archiveScope.locator(':focus')).waitFor();
+        await openOriginal.and(archiveScope.locator(':focus')).waitFor();
         expect(await fileSelect.inputValue()).toBe('02-任务档案/completed-hash.md');
       }
       await archiveScope.evaluate(() => { window.archiveReviewStale = true; });
       await openOriginal.press('Enter');
       await archiveScope.locator('details.task-deliverables[open] > summary').and(archiveScope.locator(':focus')).waitFor();
       await returnToDesk.press('Enter');
-      await fileSelect.and(archiveScope.locator(':focus')).waitFor();
+      await openOriginal.and(archiveScope.locator(':focus')).waitFor();
       await archiveScope.evaluate(() => { window.failArchiveTaskRead = true; });
       await openOriginal.press('Enter');
       const readNotice = archiveScope.getByRole('region', { name: '任务详情读取', exact: true });
@@ -1217,7 +1231,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         const panel = field.closest('.detail-panel');
         return bounds.bottom <= Math.min(innerHeight, panel.getBoundingClientRect().bottom);
       })).toBe(true);
-      await firstGoal.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await firstGoal.getByRole('button', { name: '返回协作档案', exact: true }).press('Enter');
       await firstGoal.getByRole('combobox', { name: '档案文件', exact: true }).and(firstGoal.locator(':focus')).waitFor();
       await filters.getByRole('button', { name: '待我处理 1', exact: true }).press('Enter');
       await tasks.getByRole('button', { name: `${goal} 待安排分工`, exact: true }).press('Enter');

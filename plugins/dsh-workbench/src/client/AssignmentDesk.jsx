@@ -65,6 +65,17 @@ function projectArchiveSummary(beforeTasks, afterTasks) {
     pendingGoals: pending.map(line => line.slice(2)) };
 }
 
+function taskArchiveSummary(file) {
+  if (!file?.path.startsWith('02-任务档案/')) return null;
+  const markdown = file.content.replace(/\r\n/gu, '\n').trim();
+  const heading = /^# 任务 ([^\n]+)\n\n- 任务编号：[^\n]+\n- 项目：([^\n]+)\n- 创建时间：[^\n]+\n- 任务状态：([^\n]+)/u.exec(markdown);
+  if (!heading) return null;
+  const metadata = /^(?:\n- 验收进度：([^\n]+)\n- 最近验收时间：[^\n]*)?(?:\n- (?:回看交付|查看分工与进度)：[^\n]+)?\n- 状态来源：工作台任务与验收记录\n\n## 任务目标摘要\n\n([^\n]+)$/u
+    .exec(markdown.slice(heading[0].length));
+  if (!metadata) return null;
+  return { name: heading[1], project: heading[2], status: heading[3], acceptance: metadata[1], goal: metadata[2] };
+}
+
 function archiveFileLinks(file, files) {
   if (!file || !files) return null;
   const indexLabel = archiveIndexLabels.get(file.path);
@@ -251,6 +262,9 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const archiveRead = useRef(null);
   const returningTarget = useRef(null);
   const returningEntry = useRef(null);
+  const originalTaskButton = useRef(null);
+  const taskArchiveHeading = useRef(null);
+  const taskArchiveToFocus = useRef(null);
   const moreArchiveEntries = useRef(null);
   const filePicker = useRef(null);
   const preferenceInput = useRef(null);
@@ -273,6 +287,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const fileLinks = useMemo(() => archiveFileLinks(file?.path === selectedPath ? file : null, archiveFiles),
     [file, selectedPath, archiveFiles]);
   const projectSummary = fileLinks?.project;
+  const taskSummary = taskArchiveSummary(file?.path === selectedPath ? file : null);
   const archiveEntryKind = selectedPath === projectIndexFile ? '项目' : '任务';
   const archiveSearchTerms = archiveQuery.normalize('NFKC').trim().toLowerCase().split(/\s+/u).filter(Boolean);
   const archiveEntries = fileLinks?.entries ?? [];
@@ -332,13 +347,16 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   useEffect(() => {
     if (!returnFile || !archiveDisclosure.current) return;
     if (returnFile.targetId && !snapshot && !issue) return;
+    const restoreTask = returnFile.restoreTaskAction && returnFile.path === selectedPath;
+    if (restoreTask && !issue && !previewIssue
+      && (!snapshot || (snapshot.status === 'ready' && file?.path !== selectedPath))) return;
     const summary = archiveDisclosure.current;
     const active = summary.ownerDocument.activeElement;
     if (active === summary || active === summary.ownerDocument.body) {
-      (returningTarget.current ?? filePicker.current ?? summary).focus();
+      (returningTarget.current ?? (restoreTask ? originalTaskButton.current : null) ?? filePicker.current ?? summary).focus();
     }
     if (snapshot || issue) onReturnFileShown();
-  }, [returnFile, snapshot, issue, onReturnFileShown]);
+  }, [returnFile, snapshot, issue, previewIssue, file, selectedPath, onReturnFileShown]);
 
   useEffect(() => {
     if (!returnEntryPath || !expanded || file?.path !== selectedPath || busy) return;
@@ -350,6 +368,16 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     }
     setReturnEntryPath(null);
   }, [returnEntryPath, expanded, file, selectedPath, busy]);
+
+  useEffect(() => {
+    if (file?.path !== selectedPath || taskArchiveToFocus.current !== selectedPath) return;
+    taskArchiveToFocus.current = null;
+    const heading = taskArchiveHeading.current;
+    if (heading && heading.ownerDocument.activeElement === filePicker.current) {
+      heading.focus({ preventScroll: true });
+      heading.parentElement.scrollIntoView({ block: 'nearest' });
+    }
+  }, [file, selectedPath]);
 
   function movePreferenceFocus(from, target) {
     requestAnimationFrame(() => {
@@ -412,8 +440,9 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     }
   }
 
-  function chooseFile(path, sources = [], { entryToRestore = null, query = '' } = {}) {
+  function chooseFile(path, sources = [], { entryToRestore = null, query = '', focusTask = false } = {}) {
     if (path !== selectedPath) {
+      taskArchiveToFocus.current = focusTask && path.startsWith('02-任务档案/') ? path : null;
       setOriginalOpen(false);
       setPreviewIssue('');
       setFile(null);
@@ -428,13 +457,17 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const renderArchiveLinks = (items, label) => <ul className="assignment-task-list" aria-label={label}>
     {items.map(item => <li key={item.path}>
       <button type="button" className="assignment-task" disabled={busy} ref={item.path === returnEntryPath ? returningEntry : null}
-        onClick={() => chooseFile(item.path, [...sourceFiles, { path: selectedPath, query: archiveQuery }])}>
+        onClick={() => chooseFile(item.path, [...sourceFiles, { path: selectedPath, query: archiveQuery }], { focusTask: true })}>
         <span className="assignment-task-copy">{taskGoalPreview(item.title)}</span>
         {item.status && <span className="assignment-task-state">{item.status}</span>}
       </button>
     </li>)}
   </ul>;
   const originalFile = file?.path === selectedPath && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>;
+  const openOriginalTask = file?.path === selectedPath && file.task && onOpenTask &&
+    <button className="button" type="button" ref={originalTaskButton} disabled={busy || pending}
+      onClick={event => onOpenTask(file.task, { path: file.path, sourceFiles, originalOpen, restoreTaskAction: true }, event.currentTarget)}>
+      打开原任务</button>;
   const filePreview = <>
     {previewIssue && <p className="notice notice-error" role="alert">{previewIssue}</p>}
     {previewIssue && selectedPath && <button className="button" type="button" onClick={() => {
@@ -445,14 +478,21 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     {sourceFile && <button className="text-link" type="button" onClick={() => chooseFile(sourceFile.path, sourceFiles.slice(0, -1),
       { entryToRestore: selectedPath, query: sourceFile.query })}>
       返回{archiveIndexLabels.get(sourceFile.path) ?? '项目档案'}</button>}
-    {file?.path === selectedPath && file.task && onOpenTask &&
-      <button className="button" type="button" disabled={busy || pending}
-        onClick={event => onOpenTask(file.task, { path: file.path, sourceFiles }, event.currentTarget)}>打开原任务</button>}
-    {fileLinks || observationRecords.length > 0 ? <>
+    {taskSummary ? <section className="assignment-archive-summary" aria-label="任务档案摘要">
+      <h3 ref={taskArchiveHeading} tabIndex={-1}>{taskSummary.name}</h3>
+      <dl className="assignment-archive-facts">
+        <div><dt>任务状态</dt><dd>{taskSummary.status}</dd></div>
+        <div><dt>项目</dt><dd>{taskSummary.project}</dd></div>
+        {taskSummary.acceptance && <div><dt>验收进度</dt><dd>{taskSummary.acceptance}</dd></div>}
+      </dl>
+      {taskSummary.goal !== taskSummary.name && <p>{taskSummary.goal}</p>}
+      {openOriginalTask && <div className="button-row">{openOriginalTask}</div>}
+    </section> : openOriginalTask}
+    {taskSummary || fileLinks || observationRecords.length > 0 ? <>
       {fileLinks && <>
-        {projectSummary && <section className="assignment-project-summary" aria-label="档案摘要">
+        {projectSummary && <section className="assignment-archive-summary" aria-label="档案摘要">
           <h3>{projectSummary.name}</h3>
-          {projectSummary.status ? <dl className="assignment-project-facts">
+          {projectSummary.status ? <dl className="assignment-archive-facts">
             <div><dt>项目状态</dt><dd>{projectSummary.status}</dd></div>
             {projectSummary.date && <div><dt>最近进展</dt><dd><time dateTime={projectSummary.date}>{projectSummary.date}</time></dd></div>}
           </dl> : <p className="note">暂无已保存的进展。</p>}
@@ -482,7 +522,8 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
           {observationRecords.map(line => <li key={line}>{line.slice(2)}</li>)}
         </ul>
       </>}
-      <details key={selectedPath + '-source'}>
+      <details key={selectedPath + '-source'} open={taskSummary ? originalOpen : undefined}
+        onToggle={taskSummary ? event => setOriginalOpen(event.currentTarget.open) : undefined}>
         <summary>查看档案原文</summary>
         {originalFile}
       </details>
