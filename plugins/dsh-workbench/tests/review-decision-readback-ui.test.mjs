@@ -72,7 +72,7 @@ it('distinguishes current review stages in the assignment desk and opens the mat
       const review = page.locator(`#task-diagnostic-review-${id}`);
       await review.and(page.locator(':focus')).waitFor();
       await expect.poll(() => page.getByText(/受控 Native 任务需先签发未过期授权/u).count()).toBe(0);
-      expect(await review.getByRole('button', { name: '提交验收请求', exact: true }).isDisabled()).toBe(true);
+      expect(await review.getByRole('button', { name: '提交独立复核', exact: true }).isDisabled()).toBe(true);
       if (id === 'desk-new') {
         const full = review.getByText(/合成正文末尾$/u);
         expect(await full.isVisible()).toBe(false);
@@ -82,7 +82,7 @@ it('distinguishes current review stages in the assignment desk and opens the mat
         await review.getByText(/历史状态：/u).waitFor();
         expect(await review.evaluate(element => Boolean(element.querySelector('.review-request-form')
           .compareDocumentPosition(element.querySelector('.review-request-list')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
-        expect(await review.getByRole('button', { name: '记录接受此验收请求', exact: true }).count()).toBe(0);
+        expect(await review.getByRole('button', { name: '记录验收通过', exact: true }).count()).toBe(0);
       }
       await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await row.and(page.locator(':focus')).waitFor();
@@ -331,8 +331,8 @@ it('opens the requested evidence from Todo and returns to its original control',
         && group.width === groups[0].width && (index === 0 || group.top >= groups[index - 1].bottom)), `viewport ${width}`).toBe(true);
     }
     for (const [label, selector, title] of [
-      [/^查看任务并决定：核对本期播放量并回写指标 · .+ · 任务编号末尾 ompleted$/u, '#task-diagnostic-review-fixture-handoff-completed', '结果复核与用户决策'],
-      ['查看复核要求：复核内容互动记录', '#task-diagnostic-review-fixture-handoff-completed-user-review', '结果复核与用户决策'],
+      [/^查看任务并决定：核对本期播放量并回写指标 · .+ · 任务编号末尾 ompleted$/u, '#task-diagnostic-review-fixture-handoff-completed', '成果与验收'],
+      ['查看复核要求：复核内容互动记录', '#task-diagnostic-review-fixture-handoff-completed-user-review', '成果与验收'],
       ['查看权限范围：合成权限核对', '#task-diagnostic-permissions-synthetic-pending-permission > summary', '权限范围记录（1）'],
       ['核对原会话：合成原会话核对', '#task-diagnostic-recovery-synthetic-interrupted > summary', '分层恢复范围'],
       ['核对原会话：合成问答原会话', '#task-diagnostic-recovery-synthetic-interrupted-question > summary', '普通问答的分层恢复范围'],
@@ -525,7 +525,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       const nav = page.getByRole('navigation', { name: '工作台主导航' });
       await nav.getByRole('button', { name: /^待办/u }).press('Enter');
       const progress = page.getByRole('region', { name: '当前任务进展', exact: true });
-      const review = page.getByRole('region', { name: '结果复核与用户决策', exact: true });
+      const review = page.getByRole('region', { name: '成果与验收', exact: true });
       if (/^(?:sign|escalate)-/.test(mode)) {
         const signing = mode.startsWith('sign-');
         await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
@@ -538,7 +538,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         await form.fill(input);
         const submit = review.getByRole('button', { name: signing ? '提交并由 Host 验签' : '转交用户决定', exact: true });
         const back = review.getByRole('button', { name: '返回任务进展', exact: true });
-        const title = review.getByRole('heading', { name: '结果复核与用户决策', exact: true });
+        const title = review.getByRole('heading', { name: '成果与验收', exact: true });
         const assertReceiptVisible = async () => {
           const sticky = page.locator('.todo-sticky-detail-head');
           expect(await sticky.evaluate(el => getComputedStyle(el).position)).toBe('sticky');
@@ -622,10 +622,22 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
         await page.getByRole('button', { name: '查看结果：复核内容互动记录', exact: true }).press('Enter');
         await progress.getByRole('button', { name: '发起成果验收', exact: true }).press('Enter');
-        await review.getByRole('combobox', { name: '风险类型' }).selectOption('important');
-        const rationale = review.getByRole('textbox', { name: '提出理由', exact: true });
+        const route = review.getByRole('combobox', { name: '处理方式' });
+        expect(await route.inputValue()).toBe('ordinary');
+        expect(await route.locator('option').evaluateAll(options => options.map(option => option.value)))
+          .toEqual(['ordinary', 'important', 'irreversible', 'outside_scope']);
+        const ordinary = review.getByRole('button', { name: '提交独立复核', exact: true });
+        const rationale = review.getByRole('textbox', { name: '申请说明', exact: true });
+        const requiredRef = review.getByRole('textbox', { name: '已有授权依据（必填）', exact: true });
         await rationale.fill('合成：申请验收当前成果');
-        await review.getByRole('button', { name: '提交验收请求', exact: true }).press('Enter');
+        expect(await ordinary.isDisabled()).toBe(true);
+        await requiredRef.fill('合成：既有授权记录');
+        expect(await ordinary.isEnabled()).toBe(true);
+        await requiredRef.clear();
+        await route.selectOption('important');
+        await review.getByText('提交后由你选择接受或驳回。', { exact: true }).waitFor();
+        expect(await review.getByRole('textbox', { name: '已有授权依据（可选）', exact: true }).isVisible()).toBe(true);
+        await review.getByRole('button', { name: '登记待决定事项', exact: true }).press('Enter');
         await page.waitForFunction(() => window.releaseCreate);
         await page.clock.fastForward(15_100);
         const check = review.getByRole('button', { name: '核对本次验收请求', exact: true });
@@ -683,11 +695,11 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         const open = progress.getByRole('button', { name: mode === 'stale' ? '查看历史验收' : '发起成果验收', exact: true });
         await open.press('Enter');
         expect(await review.evaluate(el => document.activeElement === el)).toBe(true);
-        const submit = review.getByRole('button', { name: '提交验收请求', exact: true });
+        const submit = review.getByRole('button', { name: '提交独立复核', exact: true });
         if (mode === 'stale') {
           await review.getByText(/历史状态：/).waitFor();
           expect(await submit.count()).toBe(0);
-          expect(await review.getByRole('button', { name: '记录接受此验收请求', exact: true }).count()).toBe(0);
+          expect(await review.getByRole('button', { name: '记录验收通过', exact: true }).count()).toBe(0);
         } else {
           expect(await submit.isDisabled()).toBe(true);
         }
@@ -707,7 +719,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       await progress.getByRole('button', { name: '查看验收请求', exact: true }).press('Enter');
       const reason = review.getByRole('textbox', { name: '决定理由', exact: true });
       await reason.fill('合成：对照记录通过');
-      const accept = review.getByRole('button', { name: '记录接受此验收请求', exact: true });
+      const accept = review.getByRole('button', { name: '记录验收通过', exact: true });
       if (mode === 'result-replaced-owner') {
         const oldBinding = await page.evaluate(async () => (await window.readSavedRequests())[0]);
         await accept.press('Enter');
@@ -724,17 +736,17 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         await review.getByText(/拟验收的当前成果 · 合成：同一会话的新成果/u).waitFor();
         await review.getByText(/历史状态：/).waitFor();
         expect(await accept.count()).toBe(0);
-        const newReason = review.getByRole('textbox', { name: '提出理由', exact: true });
+        const newReason = review.getByRole('textbox', { name: '申请说明', exact: true });
         expect(await newReason.inputValue()).toBe('');
-        const risk = review.getByRole('combobox', { name: '风险类型', exact: true });
+        const risk = review.getByRole('combobox', { name: '处理方式', exact: true });
         await risk.selectOption('important');
         await newReason.fill('合成：只申请验收新内容');
-        await review.getByRole('button', { name: '提交验收请求', exact: true }).press('Enter');
+        await review.getByRole('button', { name: '登记待决定事项', exact: true }).press('Enter');
         await review.getByText('验收请求已保存。', { exact: true }).waitFor();
         const old = review.locator('article').filter({ hasText: oldBinding.resultSummary });
         await old.getByText(/历史状态：/).waitFor();
         const fresh = review.locator('article').filter({ hasText: '合成：同一会话的新成果' });
-        await fresh.getByRole('button', { name: '记录接受此验收请求', exact: true }).waitFor();
+        await fresh.getByRole('button', { name: '记录验收通过', exact: true }).waitFor();
         const writes = await page.evaluate(() => ({ creates: window.creates, decisions: window.decisions }));
         expect(writes.creates).toHaveLength(1);
         expect(writes.creates[0].expectedResultDigest).toMatch(/^[a-f0-9]{64}$/u);

@@ -326,8 +326,8 @@ describe('host review request queue', () => {
     }));
     const userDetail = renderDetail(pendingTask, requests.find((item) => item.id === pendingUser.id));
     expect(userDetail).toContain('此请求不可操作');
-    expect(userDetail).not.toContain('记录接受此验收请求');
-    expect(userDetail).not.toContain('记录驳回此验收请求');
+    expect(userDetail).not.toContain('记录验收通过');
+    expect(userDetail).not.toContain('记录验收未通过');
     const ordinaryDetail = renderDetail(ordinaryTask, requests.find((item) => item.id === ordinary.id));
     expect(ordinaryDetail).not.toContain('提交并由 Host 验签');
     expect(ordinaryDetail).not.toContain('转交用户决定');

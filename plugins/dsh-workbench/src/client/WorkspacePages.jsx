@@ -1838,9 +1838,9 @@ export function HandoffReviewPanel({
   const hasReviewActivity = needsResultRead || readingResult || pendingSubmission || submissionPhase || submissionMessage
     || pendingDecision || decisionPhase || decisionMessage;
   if (execution.status !== "completed" && handoffRequests.length === 0 && !hasReviewActivity) return null;
-  return <section ref={reviewRegion} id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="结果复核与用户决策">
+  return <section ref={reviewRegion} id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="成果与验收">
   <div className="review-request-heading">
-    <h4>结果复核与用户决策</h4>
+    <h4>成果与验收</h4>
     {onBackToTask && <button className="button" type="button" onClick={onBackToTask}>返回任务进展</button>}
   </div>
   {(submissionPhase || submissionMessage) && <p role="status">{submissionPhase ? REVIEW_SUBMISSIONS[submissionPhase.kind][submissionPhase.operation] : submissionMessage}</p>}
@@ -1869,27 +1869,27 @@ export function HandoffReviewPanel({
     <WorkflowResultPreview text={execution.result.summary} label={hasHistory ? '拟验收的当前成果' : '本次成果'} />
   </>}
   {canCreate ? <>
-    {<p className="review-request-note">提交验收请求只记录待复核或待用户决策状态，不会启动任务、授予权限或写入正式业务档案。</p>}
+    {<p className="review-request-note">这里只记录验收。执行、授权和归档各有自己的入口。</p>}
     {<form className="review-request-form" onSubmit={event => {
         void submitReview(event);
       }}>
-      {<label>风险类型{<select disabled={submissionBlocked} value={risk} onChange={event => setCreateDraft({
+      {<label>处理方式{<select disabled={submissionBlocked} value={risk} aria-describedby={`review-route-${handoff.id}`} onChange={event => setCreateDraft({
             risk: event.target.value
           })}>
-          {<option value="ordinary">普通：已有授权范围内</option>}
-          {<option value="important">重要：需用户决定</option>}
-          {<option value="irreversible">不可逆：需用户决定</option>}
-          {<option value="outside_scope">超出明确授权：需用户决定</option>}
+          {<option value="ordinary">独立复核（在授权范围内）</option>}
+          {<option value="important">由你决定（重要事项）</option>}
+          {<option value="irreversible">由你决定（不可逆事项）</option>}
+          {<option value="outside_scope">由你决定（超出授权范围）</option>}
         </select>}</label>}
-      {<label>提出理由{<textarea maxLength={1e3} disabled={submissionBlocked} value={rationale} onChange={event => setCreateDraft({
+      {<p id={`review-route-${handoff.id}`}>{risk === "ordinary" ? "提交后进入「待独立复核」，复核结果会显示在这里。" : "提交后由你选择接受或驳回。"}</p>}
+      {<label>申请说明{<textarea maxLength={1e3} disabled={submissionBlocked} value={rationale} onChange={event => setCreateDraft({
             rationale: event.target.value
-          })} placeholder="说明要验收的结果和原因" />}</label>}
-      {<label>现有授权依据{risk === "ordinary" ? "（必填）" : "（可选）"}{<input maxLength={240} disabled={submissionBlocked} value={authorizationRef} onChange={event => setCreateDraft({
+          })} placeholder={risk === "ordinary" ? "说明希望复核哪些内容" : "说明需要决定的事项"} />}</label>}
+      {<label>已有授权依据{risk === "ordinary" ? "（必填）" : "（可选）"}{<input maxLength={240} disabled={submissionBlocked} value={authorizationRef} onChange={event => setCreateDraft({
             authorizationRef: event.target.value
-          })} placeholder="仅引用已有授权，不会增加权限" />}</label>}
-      {<p>{risk === "ordinary" ? "普通结果会进入待独立复核；此页不能把它直接标为通过。" : "该风险类型会进入待用户决策；验收记录不会授权或执行具体操作。"}</p>}
+          })} placeholder="填写已批准的任务或授权记录" />}</label>}
       {<div>
-        {<button className="button button-primary" disabled={submissionBlocked || !canSubmit} type="submit">提交验收请求</button>}
+        {<button className="button button-primary" disabled={submissionBlocked || !canSubmit} type="submit">{risk === "ordinary" ? "提交独立复核" : "登记待决定事项"}</button>}
         {(rationale || authorizationRef || risk !== "ordinary") && <button className="button" disabled={submissionBlocked} type="button" onClick={() => { cancelDraft(); setSubmissionMessage(""); }}>取消草稿</button>}
       </div>}
     </form>}
@@ -1917,7 +1917,7 @@ export function HandoffReviewPanel({
         {<p>结果摘要：{<code>{request.resultDigest}</code>}</p>}
       </details>}
       {stale && <p className="review-request-warning">历史状态：{reviewStatusLabel(request.status)}。关联成果已变化；原申请与既有凭证保留，此请求不可操作。</p>}
-      {!stale && request.status === "pending_review" && <p className="review-request-note">等待独立复核。本工作台不提供手工冒充独立验收的入口。</p>}
+      {!stale && request.status === "pending_review" && <p className="review-request-note">收到独立复核凭证后，可在这里核对并登记结果。</p>}
       {!stale && request.status === "pending_review" && <IndependentReviewImport request={request} busy={submissionBlocked} preview={preview} blocked={Boolean(draftDirty.escalation)} payloadText={signatureDraft}
         onPayloadTextChange={value => { setSubmissionMessage(""); setSignatureText(value); }}
         onSubmit={(event, input) => submitReview(event, { kind: "sign", request, input })} />}
@@ -1953,7 +1953,7 @@ export function HandoffReviewPanel({
         </div>}
       </form>}
       {!stale && request.status === "pending_user" && <div className="review-decision-form">
-        {<p>此记录只供用户作验收决定；提交不会执行任务、改变权限或写入正式业务档案。</p>}
+        {<p>核对成果并填写理由，再记录验收结果。后续执行和授权仍按各自流程确认。</p>}
         {<label>决定理由{<textarea maxLength={1e3} disabled={decisionBlocked} value={decisionReason} onChange={event => {
                 setDecisionReason(event.target.value);
                 updateDraftDirty("decision", Boolean(event.target.value.trim()));
@@ -1961,10 +1961,10 @@ export function HandoffReviewPanel({
         {<div>
           {<button className="button button-primary" disabled={decisionBlocked || !decisionReason.trim()} type="button" onClick={event => {
                 void updateDecision(event, { request, input: { id: request.id, decision: "accept", reason: decisionReason.trim() } });
-              }}>记录接受此验收请求</button>}
+              }}>记录验收通过</button>}
           {<button className="button" disabled={decisionBlocked || !decisionReason.trim()} type="button" onClick={event => {
                 void updateDecision(event, { request, input: { id: request.id, decision: "reject", reason: decisionReason.trim() } });
-              }}>记录驳回此验收请求</button>}
+              }}>记录验收未通过</button>}
           {decisionReason && <button className="button" disabled={decisionBlocked} type="button" onClick={clearDecisionDraft}>取消决定草稿</button>}
         </div>}
       </div>}

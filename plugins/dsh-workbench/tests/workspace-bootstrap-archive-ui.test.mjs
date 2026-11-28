@@ -1071,7 +1071,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstGoal.getByRole('button', { name: '保存工作流计划', exact: true }).press('Enter');
       const workflow = firstGoal.getByRole('region', { name: '目标工作流', exact: true });
       await workflow.getByText('状态：待派发', { exact: true }).waitFor();
-      expect(await firstGoal.getByRole('region', { name: '结果复核与用户决策', exact: true }).count()).toBe(0);
+      expect(await firstGoal.getByRole('region', { name: '成果与验收', exact: true }).count()).toBe(0);
       await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       const planned = firstGoal.getByRole('region', { name: '任务筛选结果' }).getByRole('button', { name: `查看待派发步骤：${goal}`, exact: true });
       await firstGoal.setViewportSize({ width: 1160, height: 690 });

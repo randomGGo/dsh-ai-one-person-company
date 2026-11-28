@@ -78,7 +78,7 @@ describe('workbench review request UI and preview contract', () => {
       ...panelProps, handoff: awaitingResult,
     }));
     expect(historicalMarkup).toContain('历史状态：');
-    expect(historicalMarkup).not.toContain('提交验收请求');
+    expect(historicalMarkup).not.toMatch(/提交独立复核|登记待决定事项/);
     const reviewMarkup = renderToStaticMarkup(React.createElement(HandoffReviewPanel, panelProps));
     expect(reviewMarkup).toContain('待独立复核');
     expect(reviewMarkup).toContain('复制绑定字段');
@@ -87,20 +87,20 @@ describe('workbench review request UI and preview contract', () => {
     expect(reviewMarkup).toContain('转交用户决定');
     expect(reviewMarkup).toContain('升级原因');
     expect(reviewMarkup).toContain('原授权引用仅作历史记录');
-    expect(reviewMarkup).not.toContain('记录接受此验收请求');
+    expect(reviewMarkup).not.toContain('记录验收通过');
     expect(reviewMarkup).not.toContain('已通过独立复核');
     const staleMarkup = renderToStaticMarkup(React.createElement(HandoffReviewPanel, {
       ...panelProps, reviewRequests: [{ ...pendingReview, sessionId: 'old-session' }],
     }));
     expect(staleMarkup).toContain('关联成果已变化');
     expect(staleMarkup).not.toContain('提交并由 Host 验签');
-    expect(staleMarkup).not.toContain('提交验收请求');
+    expect(staleMarkup).not.toMatch(/提交独立复核|登记待决定事项/);
 
     const userHandoff = workspace.handoffs.find((item) => item.id === pendingUser.handoffId);
     const userMarkup = renderToStaticMarkup(React.createElement(HandoffReviewPanel, { ...panelProps, handoff: userHandoff, reviewRequests: [pendingUser] }));
     expect(userMarkup).toContain('待用户决策');
-    expect(userMarkup).toContain('记录接受此验收请求');
-    expect(userMarkup).toContain('记录驳回此验收请求');
+    expect(userMarkup).toContain('记录验收通过');
+    expect(userMarkup).toContain('记录验收未通过');
 
     const pageMarkup = renderToStaticMarkup(React.createElement(DailyReport, {
       cards: workspace.cards, handoffs: workspace.handoffs, reviewRequests: [pendingReview, pendingUser], busy: false,
