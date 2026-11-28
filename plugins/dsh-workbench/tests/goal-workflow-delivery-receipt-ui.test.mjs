@@ -1171,6 +1171,8 @@ async function withWorkflowDeliveryFixture(run) {
           pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
           taskWorkspaceBindingCapability: acceptanceScenario === 'unbound-file',
           completedWorkflowHandoffIds: !acceptanceScenario || acceptedNavigation ? [task.id] : [],
+          ...(acceptedNavigation && { completedWorkflowDeliverySummaries: [{ handoffId: task.id,
+            acceptedSteps: 1, totalSteps: 1, attempt: step.attempt, acceptedAt: '2026-11-20T00:01:00.000Z' }] }),
           taskHistoryBodyScopeCapability: compact };
         if (acceptanceScenario === 'review-no-eligible') {
           const otherProject = { ...reviewer, id: 'other-reviewer', projectName: '另一项目' };
@@ -1601,6 +1603,11 @@ it('keeps the task shell in place when opening delivery and its accepted receipt
     const source = page.getByRole('region', { name: '任务筛选结果' })
       .getByRole('button', { name: '查看任务：合成交付任务', exact: true });
     await source.press('Enter');
+    const quickReceipt = panel.getByRole('button', { name: '查看交付回执', exact: true });
+    await quickReceipt.waitFor({ timeout: 1500 });
+    await quickReceipt.press('Enter');
+    await workflow.getByRole('region', { name: '终验回执', exact: true })
+      .locator('[id^="workflow-delivery-acceptance-"]:focus').waitFor();
     const position = target => target.evaluate(element => {
       const panel = element.closest('.detail-panel');
       const back = Array.from(panel.querySelectorAll('.todo-sticky-detail-head button')).find(button => button.textContent === '返回待办');
@@ -1640,6 +1647,9 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await compactPage.setViewportSize({ width: 320, height: 256 });
     const narrowDetail = compactPage.locator('.todo-task-route > .detail-panel');
     const narrowDelivery = narrowDetail.getByRole('region', { name: '交付详情', exact: true });
+    const otherRecords = narrowDetail.getByRole('navigation', { name: '任务详情快捷入口' });
+    await otherRecords.getByRole('button', { name: '任务资料与记录', exact: true }).waitFor();
+    expect(await otherRecords.getByRole('button', { name: '成果与验收', exact: true }).count()).toBe(0);
     const narrowWidths = await narrowDelivery.evaluate(delivery => {
       const evidence = delivery.querySelector('.delivery-review-evidence');
       const next = delivery.querySelector('.workflow-delivery-next');
@@ -2231,11 +2241,14 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const multipleFlow = multiple.getByRole('region', { name: '目标工作流', exact: true });
     await multipleFlow.getByText('状态：步骤复核已完成 · 2 个步骤待终验', { exact: true }).waitFor();
     const pendingSteps = multipleFlow.getByText('选择要验收的步骤', { exact: true });
-    await pendingSteps.press('Enter');
+    expect(await pendingSteps.evaluate(node => node.parentElement.open)).toBe(false);
+    await multiple.getByRole('button', { name: '查看成果并验收', exact: true }).press('Enter');
+    await pendingSteps.and(multiple.locator(':focus')).waitFor();
+    expect(await pendingSteps.evaluate(node => node.parentElement.open)).toBe(true);
     await pendingSteps.locator('..').getByRole('button', { name: '核对另一份成果', exact: true }).press('Enter');
     await otherAcceptance.locator('summary:focus').waitFor();
     expect(await multiple.locator('#workflow-delivery-acceptance-fixture-step').getByLabel('交付小结（可选）').inputValue()).toBe('');
-    expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 3, writes: 0 });
+    expect(await multiple.evaluate(() => ({ reads: window.fixture.reads, writes: window.deliveryWrites() }))).toEqual({ reads: 4, writes: 0 });
     await multiple.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
     await waiting.getByRole('button', { name: '查看终验：核对另一份成果：合成交付任务', exact: true }).click();
     await otherAcceptance.locator('summary:focus').waitFor();
@@ -2275,7 +2288,7 @@ it('opens current acceptance choices from a generic archive task', () =>
       }
       await expectFocusInView(otherAcceptance);
       expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
-      await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await page.getByRole('button', { name: '返回任务档案', exact: true }).press('Enter');
       await page.getByRole('button', { name: '打开原任务', exact: true }).waitFor();
       expect(await page.getByRole('combobox', { name: /^档案文件/ }).inputValue()).toBe('README.md');
       await page.close();

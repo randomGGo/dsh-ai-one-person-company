@@ -4308,6 +4308,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return { deliveries, activity, completedDelivery, activeStep };
   };
   const selectedWorkflow = selectedTask ? workflowProgressFor(selectedTask) : null;
+  const pendingWorkflowDeliveries = selectedWorkflow?.deliveries ?? [];
+  const hasWorkflowReceipt = selectedTaskWorkflowAvailable && Boolean(selectedWorkflow?.completedDelivery)
+    && pendingWorkflowDeliveries.length === 0;
   const archivedWorkflow = archivedTodoDetail ? workflowProgressFor(archivedHandoff) : null;
   const selectedTaskStatus = selectedTask && (selectedWorkflow.activity?.label ?? executionStatus(selectedTask.execution?.status ?? 'pending', selectedTask));
   const selectedAuthorization = (workspace.nativeTextAuthorizations ?? []).find(grant => grant.handoffId === selectedTask?.id);
@@ -4414,6 +4417,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
   const focusTaskShortcut = (section, control) => {
     if (focusTaskSection(section)) taskSectionOrigins.current[section] = control;
+  };
+  const focusSelectedWorkflow = (delivery) => {
+    if (!focusTaskSection('workflow')) return;
+    if (delivery) {
+      const id = selectedTask.id;
+      setDeliveryFocusByTask(old => ({ ...old, [id]: {
+        revision: (old[id]?.revision ?? 0) + 1, target: { ...delivery },
+      } }));
+    } else if (activeWorkflowShortcut) {
+      setWorkflowStepFocus({ handoffId: selectedTask.id, stepId: activeWorkflowShortcut.stepId });
+    }
   };
   const cardDiscardPrompt = cardCancelConfirm && <div className="notice" role="group" aria-label="放弃卡片修改">
     <p>{activeRecordSave
@@ -5077,23 +5091,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={(event) => focusTaskShortcut('deliverables', event.currentTarget)}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
             {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
               onClick={() => focusTaskSection('review')}>{selectedTaskReviewAction}</button>}
-            {selectedTaskWorkflowAvailable && <button className={selectedWorkflow.deliveries.length || canSetDeliveryPlan && !attributionHistory.has(selectedTask.id) || activeWorkflowShortcut ? 'button button-primary' : 'button'} type="button" onClick={() => {
-              if (!focusTaskSection('workflow')) return;
-              if (activeWorkflowShortcut) {
-                setWorkflowStepFocus({ handoffId: selectedTask.id, stepId: activeWorkflowShortcut.stepId });
-              } else if (selectedWorkflow.deliveries.length === 1) {
-                const { stepId, attempt } = selectedWorkflow.deliveries[0];
-                setDeliveryFocusByTask(old => ({ ...old, [selectedTask.id]: {
-                  revision: (old[selectedTask.id]?.revision ?? 0) + 1, target: { stepId, attempt },
-                } }));
-              }
-            }}>{selectedWorkflow.deliveries.length ? '查看成果并验收' : activeWorkflowShortcut?.label
+            {hasWorkflowReceipt && <button className="button button-primary" type="button"
+              onClick={() => focusSelectedWorkflow({ latestReceipt: true })}>查看交付回执</button>}
+            {selectedTaskWorkflowAvailable && <button className={pendingWorkflowDeliveries.length || canSetDeliveryPlan && !attributionHistory.has(selectedTask.id) || activeWorkflowShortcut ? 'button button-primary' : 'button'} type="button"
+              onClick={() => focusSelectedWorkflow(pendingWorkflowDeliveries.length > 1 ? { choosePending: true } : pendingWorkflowDeliveries[0])}>
+              {pendingWorkflowDeliveries.length ? '查看成果并验收' : activeWorkflowShortcut?.label
               ?? (arrangeSelectedAssignment ? '安排分工' : canSetDeliveryPlan ? '查看分工计划' : '查看任务进度与成果')}</button>}
           </>}
         </section>}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"
-            onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>成果与验收</button>}
+            onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>
+            {selectedWorkflow?.activity || selectedWorkflow?.activeStep ? '任务资料与记录' : '成果与验收'}</button>}
           {otherHistoryCount > 0 && <button className="button" type="button" onClick={(event) => {
             taskSectionOrigins.current.history = event.currentTarget;
             setTaskHistoryExpanded(true);
