@@ -1112,7 +1112,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       await firstGoal.setViewportSize({ width: 540, height: 660 });
       await firstGoalNav.getByRole('button', { name: '交办台', exact: true }).press('Enter');
-      await tasks.getByRole('button', { name: `${goal} 步骤待派发`, exact: true }).press('Enter');
+      const deskPlanned = tasks.getByRole('button', { name: `${goal} 编写交付清单 步骤待派发`, exact: true });
+      await deskPlanned.press('Enter');
       await assignee.and(firstGoal.locator(':focus')).waitFor();
       await firstGoal.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       const newGoalDraft = firstGoal.getByRole('textbox', { name: '交办目标', exact: true });

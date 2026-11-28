@@ -7,6 +7,68 @@ import { expect, it } from 'vitest';
 const css = ['workbench.css', 'interface.css', 'assignment-desk.css'].map(file =>
   readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8')).join('\n');
 
+it('distinguishes current review stages in the assignment desk and opens the matching review', async () => {
+  const bundle = (await build({ stdin: { contents: `
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { Workbench } from './Workbench.jsx';
+    import { createFixtureAdapter } from '../preview/fixture.mjs';
+    const fixture = createFixtureAdapter();
+    fixture.getWorkspace().then(base => {
+      const sample = base.handoffs.find(item => item.id === 'fixture-handoff-completed');
+      const scenarios = [
+        ['desk-independent', '等待独立复核的成果', 'pending_review'],
+        ['desk-owner', '等我验收的成果', 'pending_user'],
+        ['desk-accepted', '已接受的成果', 'accepted'],
+        ['desk-rejected', '验收被退回的成果', 'rejected'],
+        ['desk-old', '已有新成果的任务', 'pending_review', 'stale'],
+      ];
+      const handoffs = scenarios.map(([id, goal]) => ({ ...sample, id, goal }));
+      const reviewRequests = scenarios.map(([handoffId, resultSummary, status, resultBinding]) => ({
+        id: handoffId + '-review', handoffId, resultSummary, status, resultBinding, sessionId: sample.execution.sessionId,
+        risk: status === 'pending_user' ? 'important' : 'ordinary', reason: '合成的验收要求', createdAt: '2026-11-28T00:00:00Z',
+      }));
+      const workspace = { ...base, handoffs, reviewRequests, unassignedTargets: [] };
+      window.writes = 0;
+      createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
+        getWorkspace: async () => workspace, getGenericArchiveState: async () => ({ status: 'ready', files: [] }),
+        decideReviewRequest: () => { window.writes++; throw new Error('unexpected review write'); },
+      }} />);
+    });
+  `, resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx' }, bundle: true,
+    platform: 'browser', format: 'iife', loader: { '.css': 'empty' }, write: false,
+    define: { 'process.env.NODE_ENV': '"test"', '__WORKBENCH_BUILT_AT__': 'undefined' },
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true, timeout: 7000,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 650, height: 650 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(4500);
+    await page.setContent('<!doctype html><html lang="zh"><div id="root"></div></html>');
+    await page.addStyleTag({ content: css });
+    await page.addScriptTag({ content: bundle });
+    const tasks = page.getByRole('region', { name: '我的任务', exact: true });
+    await tasks.getByRole('button', { name: /等我验收的成果.*待你验收/u }).waitFor();
+    await tasks.getByRole('button', { name: /^进行中 1$/u }).press('Enter');
+    const independent = tasks.getByRole('button', { name: /等待独立复核的成果.*待独立复核/u });
+    await independent.waitFor();
+    expect(await independent.innerText()).toContain('查看复核要求');
+    expect(await independent.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await independent.press('Enter');
+    await page.locator('#task-diagnostic-review-desk-independent:focus').waitFor();
+    await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+    await independent.and(page.locator(':focus')).waitFor();
+    await tasks.getByRole('button', { name: /^已完成 3$/u }).press('Enter');
+    await tasks.getByRole('button', { name: /已有新成果的任务.*已完成/u }).waitFor();
+    await tasks.getByRole('button', { name: /验收被退回的成果.*验收未通过/u }).waitFor();
+    await tasks.getByRole('button', { name: /已接受的成果.*已验收/u }).press('Enter');
+    await page.locator('#task-diagnostic-review-desk-accepted:focus').waitFor();
+    expect(await page.evaluate(() => window.writes)).toBe(0);
+  } finally {
+    await browser.close();
+  }
+}, 15_000);
+
 it('keeps task and review reads in their source rows and retries only the selected task', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
@@ -712,7 +774,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       if (mode === 'recorded') {
         await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
         const completed = deskTasks.getByRole('button', { name: /^已完成 \d+/u });
-        const returned = deskTasks.getByRole('button', { name: /^复核内容互动记录.*已完成/u });
+        const returned = deskTasks.getByRole('button', { name: /^复核内容互动记录.*已验收/u });
         await expect.poll(() => completed.getAttribute('aria-pressed')).toBe('true');
         await returned.and(page.locator(':focus')).waitFor();
         expect(await deskTasks.getByRole('listitem').count()).toBe(9);

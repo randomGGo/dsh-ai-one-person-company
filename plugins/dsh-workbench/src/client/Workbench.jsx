@@ -24,7 +24,7 @@ import { HandoffCardSearch, HandoffCardSelect, HandoffComposer, suggestHandoffIn
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
-import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
@@ -2776,7 +2776,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         const steps = activeSteps ? new Map(activeSteps.map(step => [step.handoffId, step])) : activeWorkflowByTask;
         const deliveryIds = deliveryList ? new Set(deliveryList.map(item => item.handoffId)) : pendingDeliveryIds;
         const status = taskDisplayStatus(handoff, completed, deliveryIds, steps);
-        const review = fromDesk && (detailWorkspace?.reviewRequests ?? workspace.reviewRequests)
+        const review = fromDesk && handoff.execution?.status === 'completed' && (detailWorkspace?.reviewRequests ?? workspace.reviewRequests)
           .find(item => item.handoffId === handoff.id && item.resultBinding !== 'stale');
         if (review?.status === 'pending_user') {
           navigation = { ...options, openTaskSection: 'review' };
@@ -2791,12 +2791,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         } else if (fromDesk && (options.openDeskDecision || canArrangeSavedAssignment(handoff))) {
           navigation = { ...options, openTaskSection: 'workflow' };
         } else if (fromDesk && status === 'completed') {
-          if (completed.has(handoff.id)) {
+          if (review && (!options.deskArchiveFile || !completed.has(handoff.id))) {
+            navigation = { ...options, openTaskSection: 'review' };
+          } else if (completed.has(handoff.id)) {
             const receipts = detailWorkspace?.completedWorkflowDeliverySummaries ?? workspace.completedWorkflowDeliverySummaries;
             navigation = { ...options, openTaskSection: 'workflow',
               deliveryAcceptance: options.deskArchiveFile && receipts?.some(item => item.handoffId === handoff.id) ? { latestReceipt: true } : null };
-          } else if (options.deskArchiveFile && review) {
-            navigation = { ...options, openTaskSection: 'review' };
           } else if (completedResultForHandoff(handoff)) {
             navigation = { ...options, openTaskSection: 'deliverables' };
           }
@@ -3936,8 +3936,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   [todoHandoffs, attributionHistory, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask]);
   const deskWorkflowDecisions = useMemo(() => new Set(pendingWorkflowDecisions(workspace.workflowDecisions).map(item => item.rootHandoffId)),
     [workspace.workflowDecisions]);
-  const deskPendingReviews = useMemo(() => new Set(pendingUserDecisionRequests(workspace.reviewRequests).map(item => item.handoffId)),
-    [workspace.reviewRequests]);
   const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab)
     && !(activeTab === 'agentSettings' && graphAgentJourney && !graphAgentJourney.showCard);
   const returnFromGraphAgent = () => {
@@ -4541,7 +4539,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
             <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
         </div>
-        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsWorkflowDecision={deskWorkflowDecisions} pendingReviews={deskPendingReviews} canArrangeSavedAssignment={canArrangeSavedAssignment}
+        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsWorkflowDecision={deskWorkflowDecisions} reviewRequests={workspace.reviewRequests} canArrangeSavedAssignment={canArrangeSavedAssignment}
           group={deskFilter} onGroupChange={(group, keepReturnedTask) => {
             if (!keepReturnedTask) setDeskReturnHandoffId(null);
             if (group !== deskFilter) setDeskTaskLimit(undefined);

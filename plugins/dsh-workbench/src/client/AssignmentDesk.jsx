@@ -27,6 +27,11 @@ const workflowStatuses = {
   submitted: ['attention', '待复核'],
   rework: ['attention', '待返工'],
 };
+const ordinaryReviewStatuses = {
+  pending_review: ['running', '待独立复核', '查看复核要求'],
+  accepted: ['done', '已验收', '查看验收回执'],
+  rejected: ['done', '验收未通过', '查看验收决定'],
+};
 const archiveFailureText = {
   unbound: '可以先交办，通用档案会整理你保存的任务和项目记录。',
   unavailable: '原档案暂时无法读取。可继续交办，或前往档案设置处理原绑定。',
@@ -102,7 +107,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, pendingReviews, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId }) {
+export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId }) {
   const taskList = useRef(null);
   const nextTaskIndex = useRef(null);
   const focusedReturn = useRef(null);
@@ -111,13 +116,27 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
     taskList.current?.querySelectorAll('.assignment-task')[nextTaskIndex.current]?.focus();
     nextTaskIndex.current = null;
   }, [visibleLimit]);
+  const reviewByTask = useMemo(() => {
+    const current = new Map();
+    for (const review of reviewRequests ?? []) {
+      if (review.resultBinding !== 'stale' && !current.has(review.handoffId)) current.set(review.handoffId, review.status);
+    }
+    return current;
+  }, [reviewRequests]);
   const rows = [...targets.filter(target => !target.handoffId).map(target => ({
     key: 'target:' + target.id, goal: target.goal, group: 'attention', status: goalNextSteps.get(target.id), target,
   })), ...handoffs.flatMap(handoff => {
     if (attributionGoals.has(handoff.id)) return [];
-    if (pendingReviews.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '待你验收', priority: 1, handoff }];
+    const review = handoff.execution?.status === 'completed' ? reviewByTask.get(handoff.id) : null;
+    if (review === 'pending_user') return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '待你验收',
+      detail: '查看成果并决定', priority: 1, handoff }];
     if (needsWorkflowDecision.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '需要你决定', priority: 1, handoff }];
     const taskStatus = statusForTask(handoff);
+    const ordinaryReview = taskStatus === 'completed' && ordinaryReviewStatuses[review];
+    if (ordinaryReview) {
+      const [reviewGroup, status, detail] = ordinaryReview;
+      return [{ key: handoff.id, goal: handoff.goal, group: reviewGroup, status, detail, handoff }];
+    }
     const activeStep = taskStatus === 'workflow_followup' ? activeWorkflowByTask?.get(handoff.id) : null;
     const status = canArrangeSavedAssignment?.(handoff) ? ['attention', '待安排分工'] : workflowStatuses[activeStep?.status] || statuses[taskStatus];
     if (!status) return [];
@@ -129,7 +148,9 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
       return [{ key: handoff.id, goal: handoff.goal, group: inProgress ? 'running' : 'attention', status: activity.label,
         detail: [activity.reason && taskGoalPreview(activity.reason), activity.responsible].filter(Boolean).join(' · '), handoff }];
     }
-    return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], priority: taskStatus === 'awaiting_acceptance' ? 1 : 0, handoff }];
+    const detail = activeStep?.title && activeStep.title !== handoff.goal ? taskGoalPreview(activeStep.title) : null;
+    return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], detail,
+      priority: taskStatus === 'awaiting_acceptance' ? 1 : 0, handoff }];
   })];
   const visible = rows.filter(row => row.group === group).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   const returnedTask = returnHandoffId ? rows.find(row => row.handoff?.id === returnHandoffId) : null;
@@ -161,7 +182,7 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
         <button type="button" className="assignment-task" data-desk-handoff-id={row.handoff?.id} data-desk-target-id={row.target?.id} disabled={busy}
           onClick={(event) => row.target ? onOpenTarget(row.target, event.currentTarget) : onOpenTask(row.handoff, event.currentTarget)}>
           <span className="assignment-task-copy">{taskGoalPreview(row.goal)}{row.detail && <small>{row.detail}</small>}</span>
-          <span className="assignment-task-state">{row.status}</span>
+          <span className="assignment-task-state">{row.status}<span className="assignment-task-arrow" aria-hidden="true">›</span></span>
         </button>
       </li>)}
     </ul> : <p className="empty">{rows.length === 0 ? '交办后在这里跟进进度和验收成果。'
