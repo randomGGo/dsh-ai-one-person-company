@@ -92,6 +92,14 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await page.getByRole('button', {name:/^全部任务/}).press('Enter');
       await page.getByRole('button', {name:'查看任务：合成归档来源任务'}).press('Enter');
       const memory = page.getByText('本轮读取了哪些资料',{exact:true});
+      const records = page.locator('.task-technical-history');
+      const recordsSummary = records.locator(':scope > summary');
+      await recordsSummary.waitFor({ state: 'attached' });
+      if (!await recordsSummary.isVisible()) await page.getByText('任务记录与设置', { exact: true }).press('Enter');
+      expect(await memory.isVisible()).toBe(false);
+      await recordsSummary.press('Enter');
+      await memory.waitFor();
+      expect(await page.evaluate(() => window.fixture.manifest)).toBe(0);
       await memory.press('Enter');
       const shortcut = page.getByRole('navigation',{name:'档案快捷视图和目录'}).getByRole('button',{name:'合成档案快捷分类'});
       const openSource = async () => {
@@ -154,6 +162,7 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await inspector.getByRole('button',{name:'返回原任务',exact:true}).press('Enter');
       await page.getByRole('heading',{name:'合成归档来源任务',exact:true}).waitFor();
       await expect.poll(() => memory.evaluate(element => document.activeElement === element)).toBe(true);
+      expect(await records.getAttribute('open')).not.toBeNull();
       await page.getByText('有读取回执',{exact:true}).waitFor();
       expect(await page.evaluate(() => window.fixture.manifest)).toBe(2);
 

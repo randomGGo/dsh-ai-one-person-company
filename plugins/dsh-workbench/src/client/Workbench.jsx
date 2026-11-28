@@ -5296,22 +5296,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 deliveryFocusRevision={deliveryFocusByTask[item.id]?.revision ?? 0} onDeliveryFocused={finishDeliveryFocus}
                 renderRelatedSections={renderRelatedSections} /> : renderRelatedSections()}
               <details className="task-technical-history">
-                <summary>运行与技术记录</summary>
+                <summary>资料与运行记录</summary>
+                {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`memory-${item.id}`} adapter={adapter} handoffId={item.id}
+                  requestId={item.execution?.requestId} sessionId={item.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
+                  onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, { task: item })}
+                  onTaskRead={saved => setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }))} />}
                 <TaskTelemetryPanel handoff={item} formatDate={formatDate}
                   onReadReceipts={typeof adapter.listTaskModelRequestReceipts === 'function' ? input => adapter.listTaskModelRequestReceipts(input) : undefined} />
                 {item.snapshot?.purpose !== 'query' && typeof adapter.getTaskDelegationBudget === 'function' && <TaskDelegationBudgetPanel adapter={adapter} handoff={item} />}
                 <AgentSessionUsageDetails handoff={item} usages={workspace.agentSessionUsages ?? []} />
+                {item.snapshot?.purpose !== 'query' && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function' && <ExecutionPlatformPreflightPanel adapter={adapter} handoff={item}
+                  refreshKey={JSON.stringify([
+                    (workspace.executionPermissionRequests ?? []).filter((request) => request.handoffId === item.id),
+                    nativeAuthorization, managedSessionMode, item.execution?.requestId, item.execution?.sessionId, item.execution?.status, item.execution?.osRunnerBound,
+                  ])}
+                  onPreflight={(value) => setExecutionPreflights((old) => ({ ...old, [item.id]: value }))} />}
               </details>
-              {typeof adapter.getTaskMemoryManifest === 'function' && <TaskMemoryManifest key={`memory-${item.id}`} adapter={adapter} handoffId={item.id}
-                requestId={item.execution?.requestId} sessionId={item.execution?.sessionId} archiveBindingId={workspace.archiveBindingId} busy={busy}
-                onOpenArchive={(path, passage, bindingId) => openArchiveSource(path, passage, bindingId, { task: item })}
-                onTaskRead={saved => setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }))} />}
-              {item.snapshot?.purpose !== 'query' && workspace.executionPlatformPreflightCapability === true && typeof adapter.getExecutionPlatformPreflight === 'function' && <ExecutionPlatformPreflightPanel adapter={adapter} handoff={item}
-                refreshKey={JSON.stringify([
-                  (workspace.executionPermissionRequests ?? []).filter((request) => request.handoffId === item.id),
-                  nativeAuthorization, managedSessionMode, item.execution?.requestId, item.execution?.sessionId, item.execution?.status, item.execution?.osRunnerBound,
-                ])}
-                onPreflight={(value) => setExecutionPreflights((old) => ({ ...old, [item.id]: value }))} />}
               {item.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function' && <DouyinHandoffEvidence key={item.id} adapter={adapter} handoffId={item.id} />}
               {archiveMaintenanceAvailable && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
               {item.snapshot?.purpose !== 'query' && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}

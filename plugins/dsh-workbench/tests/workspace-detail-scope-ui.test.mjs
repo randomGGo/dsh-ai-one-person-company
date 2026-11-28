@@ -853,7 +853,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await expect.poll(() => page.evaluate(() => window.copiedTaskNumber)).toBe('任务编号：a-two');
     const session = otherRow.getByText('本任务当前会话记录（1）', { exact: true });
     expect(await session.isVisible()).toBe(false);
-    await otherRow.getByText('运行与技术记录', { exact: true }).press('Enter');
+    await otherRow.getByText('资料与运行记录', { exact: true }).press('Enter');
     await session.click();
     await otherRow.getByText(/session-a-two.*请求 execution-a-two/).waitFor();
     await otherRow.locator('details.task-deliverables > summary').click();
@@ -1054,6 +1054,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).press('Enter');
       await list.locator('.workspace-task-row').filter({ hasText: '卡片 A 主任务' }).getByRole('button', { name: '查看结果' }).press('Enter');
       const preflight = page.locator('#task-diagnostic-platform-a-one');
+      const records = preflight.locator('..');
+      if (await records.getAttribute('open') === null) await records.locator(':scope > summary').press('Enter');
       await preflight.locator(':scope > summary').press('Enter');
       const host = preflight.locator(':scope > p').filter({ hasText: /^当前主机/u });
       await host.filter({ hasText: 'Windows' }).waitFor();

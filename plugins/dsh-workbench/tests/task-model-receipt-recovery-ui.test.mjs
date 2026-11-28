@@ -17,8 +17,9 @@ it('opens task diagnostics destinations and retries older model receipts in plac
         execution: { status: 'failed', sessionId: 'synthetic-session', requestId: 'synthetic-model-request' } };
       window.reads = [];
       const adapter = {
-        getWorkspace: async () => ({ cards: [card], agents: [], handoffs: [handoff] }),
+        getWorkspace: async () => ({ cards: [card], agents: [], handoffs: [handoff], executionPlatformPreflightCapability: true }),
         getHandoff: async () => handoff,
+        getExecutionPlatformPreflight: async ({ handoffId }) => ({ handoffId, hostOs: { platform: 'win32' } }),
         listTaskModelRequestReceipts: input => new Promise(resolve => window.reads.push({ input, resolve })),
       };
       createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview />);
@@ -41,7 +42,14 @@ it('opens task diagnostics destinations and retries older model receipts in plac
     await p.getByRole('button', { name: /合成诊断任务/ }).press('Enter');
     const diagnostics = p.locator('.task-diagnostics');
     if (!await diagnostics.locator('summary').isVisible()) await p.getByText('任务记录与设置', { exact: true }).press('Enter');
+    const platform = p.locator('#task-diagnostic-platform-receipt-task');
+    const platformSummary = platform.locator(':scope > summary');
+    expect(await platformSummary.isVisible()).toBe(false);
     await diagnostics.locator('summary').press('Enter');
+    await diagnostics.getByRole('link', { name: '查看文件工具和隔离证据', exact: true }).press('Enter');
+    await platformSummary.and(p.locator(':focus')).waitFor();
+    await platform.getByText(/当前主机.*Windows/u).waitFor();
+    expect(await p.locator('.task-technical-history').getAttribute('open')).not.toBeNull();
     await diagnostics.getByRole('link', { name: '前往请求回执与耗时', exact: true }).press('Enter');
     const telemetry = p.locator('#task-diagnostic-telemetry-receipt-task');
     expect(await telemetry.getAttribute('open')).not.toBeNull();
