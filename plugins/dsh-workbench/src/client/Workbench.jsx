@@ -600,6 +600,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [activeTab, setActiveTab] = useState(developmentAcceptanceEnabled ? DEV_ACCEPTANCE_TAB.id : assignmentDeskEnabled ? 'desk' : 'overview');
   const [deskFilter, setDeskFilter] = useState('attention');
   const [deskTaskLimit, setDeskTaskLimit] = useState(undefined);
+  const [deskReturnHandoffId, setDeskReturnHandoffId] = useState(null);
   const [dismissedDeskArchiveState, setDismissedDeskArchiveState] = useState(null);
   const [deskArchiveGoalRevision, setDeskArchiveGoalRevision] = useState(0);
   const [deskArchiveReturnFile, setDeskArchiveReturnFile] = useState(null);
@@ -1620,16 +1621,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setActiveTab(section === 'desk' ? 'desk' : section === 'agent-archive' ? 'agentSettings' : 'overview');
     if (section === 'desk') {
       setDeskTarget(null);
+      const id = location?.element.dataset.deskHandoffId;
+      setDeskReturnHandoffId(id ?? null);
       if (deskArchiveFile) {
         setDeskArchiveReturnFile(deskArchiveFile);
         return true;
       }
-      restoreDetailOrigin(location, () => {
-        const id = location?.element.dataset.deskHandoffId;
-        const heading = deskTasksHeading.current;
-        const row = id && heading?.closest('.assignment-tasks')?.querySelector(`[data-desk-handoff-id="${CSS.escape(id)}"]:enabled`);
-        (row || heading)?.focus();
-      });
+      if (!id) restoreDetailOrigin(location, () => deskTasksHeading.current?.focus());
     } else if (section === 'project' || section === 'card') {
       const project = section === 'project';
       const sameTask = task && matchesOverviewCardTask(location?.element, task.taskId, task.cardId);
@@ -3973,6 +3971,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setDeskTarget(null);
       if (activeTab === 'todo') setComposerOpen(false);
     }
+    setDeskReturnHandoffId(null);
     setActiveTab(tabId);
     setError(''); setMessage('');
     return true;
@@ -4541,10 +4540,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
         </div>
         <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsWorkflowDecision={deskWorkflowDecisions} pendingReviews={deskPendingReviews} canArrangeSavedAssignment={canArrangeSavedAssignment}
-          group={deskFilter} onGroupChange={group => {
+          group={deskFilter} onGroupChange={(group, keepReturnedTask) => {
+            if (!keepReturnedTask) setDeskReturnHandoffId(null);
             if (group !== deskFilter) setDeskTaskLimit(undefined);
             setDeskFilter(group);
-          }} visibleLimit={deskTaskLimit} onShowMore={setDeskTaskLimit} headingRef={deskTasksHeading} busy={busy}
+          }} visibleLimit={deskTaskLimit} onShowMore={setDeskTaskLimit} headingRef={deskTasksHeading} busy={busy} returnHandoffId={deskReturnHandoffId}
           onOpenTarget={target => openDeskTarget(target.id)} onViewCompleted={viewCompletedDeskTasks} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />

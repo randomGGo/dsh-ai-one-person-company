@@ -102,9 +102,10 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, pendingReviews, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef }) {
+export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, pendingReviews, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId }) {
   const taskList = useRef(null);
   const nextTaskIndex = useRef(null);
+  const focusedReturn = useRef(null);
   useEffect(() => {
     if (nextTaskIndex.current === null) return;
     taskList.current?.querySelectorAll('.assignment-task')[nextTaskIndex.current]?.focus();
@@ -131,7 +132,21 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
     return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], priority: taskStatus === 'awaiting_acceptance' ? 1 : 0, handoff }];
   })];
   const visible = rows.filter(row => row.group === group).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
-  const remaining = visible.length - visibleLimit;
+  const returnedTask = returnHandoffId ? rows.find(row => row.handoff?.id === returnHandoffId) : null;
+  const returnedGroup = returnedTask?.group;
+  const displayed = visible.slice(0, visibleLimit);
+  if (returnedGroup === group && !displayed.includes(returnedTask)) displayed.push(returnedTask);
+  const remaining = visible.length - displayed.length;
+  useEffect(() => {
+    if (!returnHandoffId || focusedReturn.current === returnHandoffId || busy) return;
+    if (returnedGroup && returnedGroup !== group) {
+      onGroupChange(returnedGroup, true);
+      return;
+    }
+    const row = taskList.current?.querySelector(`[data-desk-handoff-id="${CSS.escape(returnHandoffId)}"]:enabled`);
+    (row ?? headingRef.current)?.focus();
+    focusedReturn.current = returnHandoffId;
+  }, [returnHandoffId, returnedGroup, group, busy, headingRef, onGroupChange]);
   return <section className="assignment-tasks wb-ui-surface" aria-labelledby="assignment-tasks-title">
     <div className="assignment-section-title"><h2 id="assignment-tasks-title" tabIndex={-1} ref={headingRef}>我的任务</h2></div>
     {rows.length > 0 && <div role="group" aria-label="筛选任务状态" className="assignment-filters">
@@ -142,7 +157,7 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
       ))}
     </div>}
     {visible.length ? <ul className="assignment-task-list" ref={taskList}>
-      {visible.slice(0, visibleLimit).map(row => <li key={row.key}>
+      {displayed.map(row => <li key={row.key}>
         <button type="button" className="assignment-task" data-desk-handoff-id={row.handoff?.id} data-desk-target-id={row.target?.id} disabled={busy}
           onClick={(event) => row.target ? onOpenTarget(row.target, event.currentTarget) : onOpenTask(row.handoff, event.currentTarget)}>
           <span className="assignment-task-copy">{taskGoalPreview(row.goal)}{row.detail && <small>{row.detail}</small>}</span>

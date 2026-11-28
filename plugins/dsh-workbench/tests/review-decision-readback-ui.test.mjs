@@ -319,9 +319,16 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
     window.readSavedRequests = async () => (await fixture.getWorkspace()).reviewRequests;
     const adapter = {
       ...fixture,
+      ...(window.reviewMode === 'recorded' ? { getGenericArchiveState: async () => ({ status: 'ready', files: [] }) } : {}),
       getWorkspace: async () => {
         if (window.readMode === 'offline') throw Error('synthetic read unavailable');
         const state = await fixture.getWorkspace();
+        if (window.reviewMode === 'recorded') {
+          const completed = state.handoffs.find(task => task.id === taskId);
+          state.handoffs.unshift(...Array.from({ length: 9 }, (_, index) => ({
+            ...completed, id: 'desk-completed-' + index, goal: '较早完成的样例 ' + index,
+          })));
+        }
         if (['sign-recorded', 'sign-direct'].includes(window.reviewMode)) state.handoffs.find(task => task.id === taskId).goal =
           '复核内容互动记录：' + '在桌面分屏和文字放大后仍需看见回执、任务状态及原返回入口。'.repeat(8);
         if (signed) state.reviewRequests = [structuredClone(signed)];
@@ -601,7 +608,13 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         await page.close();
         continue;
       }
-      await page.getByRole('button', { name: /^查看任务并决定：复核内容互动记录 · /u }).press('Enter');
+      const deskTasks = page.getByRole('region', { name: '我的任务', exact: true });
+      if (mode === 'recorded') {
+        await nav.getByRole('button', { name: '交办台', exact: true }).press('Enter');
+        await deskTasks.getByRole('button', { name: /^复核内容互动记录.*待你验收/u }).press('Enter');
+      } else {
+        await page.getByRole('button', { name: /^查看任务并决定：复核内容互动记录 · /u }).press('Enter');
+      }
       await progress.getByRole('button', { name: '查看验收请求', exact: true }).press('Enter');
       const reason = review.getByRole('textbox', { name: '决定理由', exact: true });
       await reason.fill('合成：对照记录通过');
@@ -696,6 +709,18 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       expect(await review.evaluate(el => document.activeElement === el)).toBe(true);
       await page.evaluate(() => window.releaseDecision());
       expect(await page.evaluate(() => window.decisions.length)).toBe(1);
+      if (mode === 'recorded') {
+        await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+        const completed = deskTasks.getByRole('button', { name: /^已完成 \d+/u });
+        const returned = deskTasks.getByRole('button', { name: /^复核内容互动记录.*已完成/u });
+        await expect.poll(() => completed.getAttribute('aria-pressed')).toBe('true');
+        await returned.and(page.locator(':focus')).waitFor();
+        expect(await deskTasks.getByRole('listitem').count()).toBe(9);
+        await deskTasks.getByRole('button', { name: /^待我处理 \d+/u }).press('Enter');
+        await completed.press('Enter');
+        expect(await returned.count()).toBe(0);
+        expect(await deskTasks.getByRole('listitem').count()).toBe(8);
+      }
       await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
       await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
       await page.close();
