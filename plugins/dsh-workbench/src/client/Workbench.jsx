@@ -1616,18 +1616,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const returnToOverviewTaskSource = () => {
     if (!overviewTaskOrigin) return false;
-    const { section, location, fallback, task, deskArchiveFile } = overviewTaskOrigin;
+    const { section, location, fallback, task, deskArchiveFile, deskHandoffId } = overviewTaskOrigin;
     setOverviewTaskOrigin(null);
     setActiveTab(section === 'desk' ? 'desk' : section === 'agent-archive' ? 'agentSettings' : 'overview');
     if (section === 'desk') {
       setDeskTarget(null);
-      const id = location?.element.dataset.deskHandoffId;
-      setDeskReturnHandoffId(id ?? null);
+      setDeskReturnHandoffId(deskArchiveFile ? null : deskHandoffId);
       if (deskArchiveFile) {
         setDeskArchiveReturnFile(deskArchiveFile);
         return true;
       }
-      if (!id) restoreDetailOrigin(location, () => deskTasksHeading.current?.focus());
+      if (!deskHandoffId) restoreDetailOrigin(location, () => deskTasksHeading.current?.focus());
     } else if (section === 'project' || section === 'card') {
       const project = section === 'project';
       const sameTask = task && matchesOverviewCardTask(location?.element, task.taskId, task.cardId);
@@ -2811,7 +2810,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           section: options.overviewTaskSource, taskId: summary.id, cardId: summary.cardId, goal: summary.goal } : null;
         if (task && !options.overviewReturnShortcut) setOverviewTaskReturn(null);
         setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin, fallback: options.overviewTaskFallback,
-          task, deskArchiveFile: options.deskArchiveFile });
+          task, deskArchiveFile: options.deskArchiveFile, deskHandoffId: fromDesk ? handoff.id : null });
       }
       else if (opened && options.returnOrigin?.element.closest('.todo-page')) setOverviewTaskOrigin(null);
       return opened;
