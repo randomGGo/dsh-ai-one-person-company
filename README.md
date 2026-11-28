@@ -3,7 +3,7 @@
 <p align="center"><strong>在 DSH 里分派 Agent、跟进任务、验收交付</strong></p>
 
 <p align="center">
-  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.38">下载工作台 0.1.38</a> ·
+  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.39">下载工作台 0.1.39</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#看看怎么用">看看怎么用</a> ·
   <a href="#协作档案集成">协作档案</a> ·
@@ -18,7 +18,7 @@ AI一人公司是面向独立开发者和个人经营者的 [DeepSeek Harness（
 
 ### 安装工作台
 
-1. 从 [0.1.38 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.38)下载 `local-dsh-workbench-0.1.38.tgz`，保留文件原样。
+1. 从 [0.1.39 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.39)下载 `local-dsh-workbench-0.1.39.tgz`，保留文件原样。
 2. 打开 DSH 左侧的「插件管理」，选择「添加插件 → 安装第三方插件」，粘贴下载的 TGZ 文件完整路径，点击「安装」。安装后确认工作台已启用。
 3. 从 DSH 左侧栏打开「AI一人公司」。
 
@@ -78,12 +78,12 @@ flowchart TD
 
 ## 插件内更新
 
-如尚未安装更新协调插件，可从[发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.38)下载 `local-dsh-workbench-update-0.1.0.tgz`，在 DSH「插件管理」安装并启用。发行页里的 `ai-workbench-update.zip` 是更新包，可从工作台版本页下载。
+如尚未安装更新协调插件，可从[发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.39)下载 `local-dsh-workbench-update-0.1.0.tgz`，在 DSH「插件管理」安装并启用。发行页里的 `ai-workbench-update.zip` 是更新包，可从工作台版本页下载。
 
 1. 打开「工作台设置 → 版本与更新」，点击「检查更新」。有适用于当前版本的更新时，点击「下载更新」。
 2. 保存草稿并等工作台任务结束，再点击「升级到…」。如果升级后回到 DSH 首页，从侧栏重新打开「AI 一人公司」核对版本。页面仍显示刷新提示时，按提示刷新。
 
-从 0.1.33 开始，版本页同时显示「当前安装」和「最新稳定版」。0.1.37 起，发现新版后可点击工作台顶部的「查看更新」。需要分步更新时，按「可先更新到…」提示操作。已在用 0.1.28 至 0.1.37 时，每次应用更新后回到版本页重新检查，按提示升到 0.1.38。0.1.6 或 0.1.23 至 0.1.27 可走下方的旧版更新路径。升级受阻时，打开「查看处理办法」。
+从 0.1.33 开始，版本页同时显示「当前安装」和「最新稳定版」。0.1.37 起，发现新版后可点击工作台顶部的「查看更新」。需要分步更新时，按「可先更新到…」提示操作。已在用 0.1.29 至 0.1.38 时，每次应用更新后回到版本页重新检查，按提示升到 0.1.39。0.1.6 或 0.1.23 至 0.1.28 可走下方的旧版更新路径。升级受阻时，打开「查看处理办法」。
 
 从 0.1.32 开始，也可在「高级选项与诊断」导入适用的更新 ZIP。点击「核对更新包来源」，通过后可继续使用本机已有的更新包。
 
@@ -95,13 +95,13 @@ flowchart TD
 
 0.1.5 可以在插件内先升级到 [0.1.6](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6)。默认发行保留为 0.1.6 供这一步使用。0.1.6 只查默认发行，因此安装后可能提示已是最新。
 
-**准备更新，再回插件确认。** 0.1.6 及 0.1.23 至 0.1.27 等早期版本如果找不到适用包，可以用 Windows 维护包自动找到下一段。请先解压并按包内说明填写本机路径。[下载 Windows 维护包](https://github.com/randomGGo/dsh-ai-one-person-company/releases/download/v0.1.35/ai-workbench-safe-start.zip)
+**准备更新，再回插件确认。** 0.1.6 及 0.1.23 至 0.1.28 等早期版本如果找不到适用包，可以用 Windows 维护包自动找到下一段。请先解压并按包内说明填写本机路径。[下载 Windows 维护包](https://github.com/randomGGo/dsh-ai-one-person-company/releases/download/v0.1.35/ai-workbench-safe-start.zip)
 
 1. 选择稳定版渠道，保存草稿，等待任务结束并正常退出 DSH。
 2. 双击 `prepare-update.bat`。看到当前版本和已准备的下一版后，重新打开 DSH。
 3. 在「工作台设置 → 版本与更新」确认升级。如果还需要准备后续更新，退出 DSH 后再次使用同一入口。
 
-已在隔离的 Windows DSH 0.2.2-rc.5 验证 0.1.6 及 0.1.23 至 0.1.27 的自动准备和应用，原待办保留。维护者可按包内说明继续准备指定版本。
+已在隔离的 Windows DSH 0.2.2-rc.5 验证 0.1.6 及 0.1.23 至 0.1.28 的自动准备和应用，原待办保留。维护者可按包内说明继续准备指定版本。
 
 维护者先确认任务已结束并正常退出 DSH，备份插件目录和一致的工作库，再用 [0.1.38 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.38)的 `local-dsh-workbench-0.1.38.tgz` 更换插件文件。重开后核对版本和原任务。需要回退时，只恢复备份的旧插件文件，保留当前工作库。0.1.6 到 0.1.38 的路径已在隔离的 DSH 0.2.2-rc.5 验证。
 
