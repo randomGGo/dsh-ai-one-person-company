@@ -14,11 +14,12 @@ const UPDATE_POLL_INTERVAL = 750;
 const UPDATE_POLL_LIMIT = 40;
 const DOWNLOAD_POLL_INTERVAL = 1500;
 const DOWNLOAD_POLL_LIMIT = 80;
-const WORKING_UPDATE_STATUSES = new Set(['checking', 'importing', 'changing-channel']);
+const WORKING_UPDATE_STATUSES = new Set(['checking', 'checking-source', 'importing', 'changing-channel']);
 const BLOCKING_UPDATE_STATUSES = new Set([...WORKING_UPDATE_STATUSES, 'closing', 'closed']);
 const UPDATE_OPERATION_MESSAGES = {
   idle: '更新器空闲。',
   checking: '正在检查更新…',
+  'checking-source': '正在核对更新包来源…',
   'preparing-download': '正在准备下载…',
   downloading: '正在下载更新…',
   verifying: '正在检查下载的文件…',
@@ -55,11 +56,16 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const metadataInFlight = useRef(null);
   const checkButton = useRef(null);
   const downloadButton = useRef(null);
+  const sourceCheckButton = useRef(null);
   const options = useRef(null);
   const recoveryGuide = useRef(null);
   const attachDownloadButton = useCallback((node) => {
     if (!node && downloadButton.current === document.activeElement) checkButton.current?.focus();
     downloadButton.current = node;
+  }, []);
+  const attachSourceCheckButton = useCallback((node) => {
+    if (!node && sourceCheckButton.current === document.activeElement) checkButton.current?.focus();
+    sourceCheckButton.current = node;
   }, []);
   const [updateReadMessage, setUpdateReadMessage] = useState('');
   const [updateBusy, setUpdateBusy] = useState(false);
@@ -91,6 +97,11 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     && staged.channel === visibleUpdateState.channel && stagedDsh && stagedDsh === visibleUpdateState.dshCompatibility
     && staged.sourceVerification === 'github-release-metadata-and-asset-digest' && staged.receipt?.reviewedRecovery === true
     && /^sha256:[a-f0-9]{64}$/.test(staged.archiveDigest ?? '') ? staged : null;
+  const canVerifyImportedPackage = visibleUpdateState?.importedPackageVerificationAvailable === true
+    && typeof adapter.verifyImportedUpdatePackage === 'function' && staged?.status === 'pending-safe-install-source-unverified'
+    && !staged.archiveDigest && visibleUpdateState.stagedVersionRelation === 'newer' && staged.channel === visibleUpdateState.channel
+    && stagedDsh === visibleUpdateState.dshCompatibility && staged.receipt?.reviewedRecovery === true
+    && /^[a-f0-9]{64}$/.test(staged.receipt.zipSha256 ?? '');
   const hostBuildMismatch = builtAt && visibleUpdateState?.runningBuildTime && builtAt !== visibleUpdateState.runningBuildTime;
   const preparingDownload = updateBusy && pendingUpdateOperation === 'preparing-download';
   const importingPackage = updateBusy && pendingUpdateOperation === 'importing';
@@ -318,7 +329,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       setMetadataNotice(preview ? '请在 DSH 插件里检查更新。' : '当前版本不支持单独检查。可使用「检查并下载更新」。');
       return;
     }
-    if (updateBusy || observedOperation === 'importing' || observedOperation === 'changing-channel'
+    if (updateBusy || observedOperation === 'importing' || observedOperation === 'checking-source' || observedOperation === 'changing-channel'
       || observedOperation === 'closing' || observedOperation === 'closed') {
       setMetadataNotice('请等当前更新操作结束后再试。');
       return;
@@ -403,6 +414,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     'update-current-build-unverified': '暂时无法核对本机版本。请刷新工作台后重新检查更新。',
     'update-release-baseline-invalid': '发布页的更新适用范围有误，请等待修正。',
     'update-release-baseline-mismatch': '更新包与发布页标明的适用范围不一致。原有暂存包已保留。',
+    'update-offline-stage-changed': '本机更新包已变化。请重新核对当前包。',
+    'update-offline-source-mismatch': '本机更新包与发行页的文件不一致。请从发行页重新下载。',
+    'update-offline-baseline-mismatch': '此包不适用于当前版本。可检查更新以获取适用的包。',
     'update-release-digest-missing': 'Release 未提供 SHA-256 文件摘要，已拒绝下载。',
     'update-release-digest-mismatch': '下载包与 GitHub Release 的 SHA-256 不一致；原暂存包未更改。',
     'update-release-origin-mismatch': 'GitHub Release 来源或标签与固定发行仓库不匹配。',
@@ -475,17 +489,22 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         <div className="release-version" aria-label="当前版本"><b>当前版本 {pluginPackage.version}</b></div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
-            <button ref={checkButton} className={showDownload || installAction ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            <button ref={checkButton} className={showDownload || installAction || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) checkVersion();
             }}>检查更新</button>
-            {showDownload && <button ref={attachDownloadButton} className={redownload ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            {showDownload && <button ref={attachDownloadButton} className={redownload || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
             }}>{redownload ? '重新下载' : '下载更新'}</button>}
           </> : <>
-            <button className={installAction ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            <button ref={checkButton} className={installAction || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
             }}>检查并下载更新</button>
           </>}
+          {canVerifyImportedPackage && <button ref={attachSourceCheckButton} className="button button-primary" type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            if (!updateControlsDisabled) void runUpdateAction(() => adapter.verifyImportedUpdatePackage({
+              expectedArchiveDigest: `sha256:${staged.receipt.zipSha256}`,
+            }), 'checking-source');
+          }}>核对更新包来源</button>}
         </div>}
       </div>
       <p className="release-metadata-feedback release-live-message" role="status">{primaryUpdateNotice}</p>
@@ -583,8 +602,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     </section>
 
   </section>;
-}
-
+          }
 function stagedUsage(staged, state) {
   if (state.stagedVersionRelation === 'same' || staged.version === state.currentVersion) {
     return '与当前版本相同，无需安装。';

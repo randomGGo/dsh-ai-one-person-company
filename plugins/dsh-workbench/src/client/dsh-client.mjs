@@ -118,6 +118,7 @@ export async function apply(ctx) {
         checkForUpdateMetadata: () => callPage('checkForUpdateMetadata'),
         refreshUpdateMetadata: () => callPage('refreshUpdateMetadata'),
         checkForUpdates: () => callPage('checkForUpdates'),
+        verifyImportedUpdatePackage: (input) => callPage('verifyImportedUpdatePackage', input),
         importOfflineUpdatePackage: (input) => callPage('importOfflineUpdatePackage', input),
         setExecutionConcurrency: (input) => callPage('setExecutionConcurrency', input),
         getMobileSharingPreview: () => productAction('getMobileSharingPreview'),

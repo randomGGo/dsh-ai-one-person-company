@@ -220,6 +220,46 @@ try {
   assert.equal(pinnedWithoutUpdate.message, '当前版本暂无可用更新。');
   await pinned.close();
 
+  const verifierStateDir = path.join(root, 'verify-imported-state');
+  const verificationRequests = [];
+  let publishedImport = compatible;
+  const verifyFetch = async (url) => {
+    verificationRequests.push(new URL(url).pathname.split('/releases')[1]);
+    if (!url.endsWith('/tags/v0.1.0')) throw new Error('unexpected-url');
+    return response(200, publishedImport);
+  };
+  const verifier = makeUpdater(verifierStateDir, { hostUrl, runningBuildTime: buildTime, fetchImpl: verifyFetch });
+  const input = { fileName: 'local-release.zip', bytesBase64: compatiblePackage.archive.toString('base64') };
+  const offlineImport = await verifier.importOfflinePackage(input);
+  const expectedDigest = `sha256:${compatiblePackage.sha256}`;
+  assert.equal(offlineImport.staged.status, 'pending-safe-install-source-unverified');
+  assert.deepEqual(verificationRequests, []);
+  await assert.rejects(verifier.verifyImportedPackage('sha256:' + 'b'.repeat(64)), /update-offline-stage-changed/);
+  assert.deepEqual(verificationRequests, []);
+  publishedImport = { ...compatible, assets: [{ ...compatible.assets[0], digest: 'sha256:' + 'b'.repeat(64) }] };
+  await assert.rejects(verifier.verifyImportedPackage(expectedDigest), /update-offline-source-mismatch/);
+  assert.deepEqual(verifier.getState().staged, offlineImport.staged);
+  publishedImport = { ...compatible, assets: [{ ...compatible.assets[0], label: newerWrongBuild.assets[0].label }] };
+  await assert.rejects(verifier.verifyImportedPackage(expectedDigest), /update-offline-baseline-mismatch/);
+  assert.deepEqual(verifier.getState().staged, offlineImport.staged);
+  publishedImport = compatible;
+  const importedZip = path.join(offlineImport.staged.path, 'offline-source.zip');
+  const modifiedImport = Buffer.from(compatiblePackage.archive);
+  modifiedImport[modifiedImport.length - 1] ^= 1;
+  fs.writeFileSync(importedZip, modifiedImport);
+  await assert.rejects(verifier.verifyImportedPackage(expectedDigest), /update-offline-source-mismatch/);
+  assert.deepEqual(verifier.getState().staged, offlineImport.staged);
+  fs.writeFileSync(importedZip, compatiblePackage.archive);
+  const verifiedImport = await verifier.verifyImportedPackage(expectedDigest);
+  assert.deepEqual(verificationRequests, Array(4).fill('/tags/v0.1.0'));
+  assert.equal(verifiedImport.staged.status, 'pending-safe-install');
+  assert.equal(verifiedImport.staged.archiveDigest, expectedDigest);
+  assert.equal(verifiedImport.autoInstall, false);
+  assert.equal(verifiedImport.lastCheckAt, offlineImport.lastCheckAt);
+  assert.equal((await readAuthenticatedStagedUpdate({ ...markedAdmission, stateDir: verifierStateDir, fetchImpl: verifyFetch })).archiveDigest, expectedDigest);
+  assert.deepEqual((await verifier.importOfflinePackage(input)).staged, verifiedImport.staged);
+  await verifier.close();
+
   const offline = makeUpdater(offlineStateDir, { now: () => now, hostUrl, runningBuildTime: buildTime });
   assert.equal(offline.getState().channel, 'stable');
   assert.equal(offline.getState().lastCheckDue, true);

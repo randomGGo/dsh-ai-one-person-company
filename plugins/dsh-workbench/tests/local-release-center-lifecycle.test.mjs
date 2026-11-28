@@ -852,6 +852,47 @@ describe('LocalReleaseCenter update lifecycle', () => {
     } finally { await context.close(); }
   });
 
+  it('offers a separate source check for the imported file and retains it after a mismatch', async () => {
+    const digest = 'a'.repeat(64);
+    const imported = { operationStatus: 'idle', channel: 'stable', currentVersion: '0.1.0', dshCompatibility: '0.2.2-rc.5',
+      importedPackageVerificationAvailable: true, stagedVersionRelation: 'newer',
+      staged: { version: '0.1.1', channel: 'stable', status: 'pending-safe-install-source-unverified',
+        sourceVerification: 'unsigned-source-claim-only', receipt: { dshCompatibility: '0.2.2-rc.5', zipSha256: digest, reviewedRecovery: true } } };
+    const name = 'verify-imported-source';
+    const { context, page, actionCalls } = await createHarness(new Map([[name, imported]]));
+    try {
+      await page.evaluate(name => {
+        const adapter = window.makeReleaseAdapter(name);
+        adapter.refreshUpdateMetadata = () => window.bridgeGetUpdateState(name);
+        window.verifyCalls = [];
+        adapter.verifyImportedUpdatePackage = input => {
+          window.verifyCalls.push(input);
+          return new Promise((resolve, reject) => { window.finishSourceCheck = { resolve, reject }; });
+        };
+        window.mountReleaseCenter(adapter);
+      }, name);
+      const verify = page.getByRole('button', { name: '核对更新包来源', exact: true });
+      const section = page.getByRole('region', { name: '版本与更新', exact: true });
+      await verify.press('Enter');
+      await expectText(section, '正在核对更新包来源…');
+      expect(await verify.isDisabled()).toBe(true);
+      expect(await page.evaluate(() => window.verifyCalls)).toEqual([{ expectedArchiveDigest: 'sha256:' + digest }]);
+      await page.evaluate(() => window.finishSourceCheck.reject(new Error('update-offline-source-mismatch')));
+      await expectText(section, '本机更新包与发行页的文件不一致');
+      await expect.poll(() => verify.isEnabled()).toBe(true);
+      await verify.press('Enter');
+      await expect.poll(() => page.evaluate(() => window.verifyCalls.length)).toBe(2);
+      await page.evaluate(state => window.finishSourceCheck.resolve({ ...state, staged: {
+        ...state.staged, status: 'pending-safe-install', sourceVerification: 'github-release-metadata-and-asset-digest',
+        archiveDigest: 'sha256:' + state.staged.receipt.zipSha256,
+      }, message: '已核对更新包来源。' }), imported);
+      await verify.waitFor({ state: 'hidden' });
+      await expectText(section, '已核对更新包来源。');
+      await page.getByRole('button', { name: '检查更新', exact: true }).and(page.locator(':focus')).waitFor({ timeout: 4000 });
+      expect(actionCalls.get(name) ?? 0).toBe(0);
+    } finally { await context.close(); }
+  });
+
   it('keeps actions disabled while working and restores them after an idle snapshot', async () => {
     const states = new Map([
       ['work', { operationStatus: 'checking', lastCheckAt: '2026-11-16T03:04:05.000Z', lastCheckAtBasis: 'attempt-start', channel: 'stable', currentVersion: '1.0.0' }],

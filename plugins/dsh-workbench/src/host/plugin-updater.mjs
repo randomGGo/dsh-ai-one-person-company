@@ -348,6 +348,17 @@ async function readMatchingStageArchive(inspected, digest, size) {
   return `sha256:${sha256(bytes)}` === digest ? bytes : null;
 }
 
+async function readTaggedRelease(fetchImpl, tag, channel, signal, responses) {
+  const response = await requestRelease(fetchImpl, releaseApi(`/tags/${encodeURIComponent(tag)}`), {
+    signal, redirect: 'error', headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+  });
+  responses?.add(response);
+  if (response.url && new URL(response.url).hostname !== 'api.github.com') throw new Error('update-release-origin-mismatch');
+  const release = validateReleaseMetadata(safeJson(await readResponseBytes(response, 1024 * 1024, signal)), channel);
+  if (release.tag !== tag) throw new Error('update-release-metadata-mismatch');
+  return release;
+}
+
 // The launcher may only use bytes unpacked from the archive re-authenticated in this call.
 export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, dshCompatibility, rolledBackDigest, fetchImpl = globalThis.fetch }) {
   if (!path.isAbsolute(stateDir) || !validVersion(currentVersion) || typeof dshCompatibility !== 'string') throw new Error('update-config-invalid');
@@ -374,12 +385,7 @@ export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, 
   if (archiveStat.size < 1 || archiveStat.size > MAX_ARCHIVE_BYTES) throw new Error('update-stage-path-invalid');
   const tag = `v${staged.version}`;
   const signal = AbortSignal.timeout(10_000);
-  const response = await requestRelease(fetchImpl, releaseApi(`/tags/${encodeURIComponent(tag)}`), {
-    signal, redirect: 'error', headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
-  });
-  if (response.url && new URL(response.url).hostname !== 'api.github.com') throw new Error('update-release-origin-mismatch');
-  const release = validateReleaseMetadata(safeJson(await readResponseBytes(response, 1024 * 1024, signal)), staged.channel);
-  if (release.tag !== tag) throw new Error('update-release-metadata-mismatch');
+  const release = await readTaggedRelease(fetchImpl, tag, staged.channel, signal);
   if (release.asset.digest !== staged.archiveDigest || release.asset.size !== archiveStat.size) throw new Error('update-release-digest-mismatch');
   const archive = await readPinnedFile(archivePath, archiveStat);
   if (archive.byteLength !== release.asset.size || `sha256:${sha256(archive)}` !== release.asset.digest) throw new Error('update-release-digest-mismatch');
@@ -448,7 +454,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       && ['available', 'downloaded-and-verified'].includes(state.latest.status)
       && compareVersions(state.latest.version, currentVersion) > 0;
     return { ...publicState, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
-      updateAvailable, stagedVersionRelation,
+      updateAvailable, stagedVersionRelation, importedPackageVerificationAvailable: true,
       operationStatus: closed ? 'closed' : closing ? 'closing' : activeOperation?.kind ?? 'idle',
       operationPhase: !closing && !closed ? activeOperation?.phase ?? null : null,
       lastCheckDue: !state.lastCheckAt || now() - Date.parse(state.lastCheckAt) >= CHECK_INTERVAL_MS };
@@ -609,6 +615,23 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     return response;
   }
 
+  function readVerifiedInstalledBuild() {
+    const installed = readInstalledReleaseEvidence({ hostUrl, currentVersion, runningBuildTime });
+    return installed.status === 'verified-on-disk' && installed.build.commit && installed.build.dirty === false
+      ? installed.build : null;
+  }
+
+  function matchesInstalledBaseline(release, installedBuild) {
+    return release.baseline?.version === currentVersion && release.baseline.commit === installedBuild.commit
+      && release.baseline.dshCompatibility === dshCompatibility;
+  }
+
+  function rememberReleaseAsset(release) {
+    state.knownReleaseAssets = [...(state.knownReleaseAssets ?? []).filter((item) => item.tag !== release.tag), {
+      channel: state.channel, tag: release.tag, version: release.version, digest: release.asset.digest, releaseUrl: release.releaseUrl,
+    }].slice(-10);
+  }
+
   async function findNewRelease(signal, responses) {
       state.lastCheckAt = new Date(now()).toISOString();
       state.lastCheckAtBasis = 'attempt-start';
@@ -648,14 +671,12 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       if (!found) throw candidateError ?? new Error('update-no-compatible-release-asset');
       const upToDate = compareVersions(found.version, currentVersion) <= 0;
       if ((!upToDate && found.baseline) || (stable && upToDate)) {
-        const installed = readInstalledReleaseEvidence({ hostUrl, currentVersion, runningBuildTime });
-        const verified = installed.status === 'verified-on-disk' && installed.build.commit && installed.build.dirty === false;
-        if (!verified && !upToDate) {
+        const installedBuild = readVerifiedInstalledBuild();
+        if (!installedBuild && !upToDate) {
           throw new Error('update-current-build-unverified');
         }
-        const applies = candidate => candidate.baseline?.version === currentVersion && candidate.baseline.commit === installed.build.commit
-          && candidate.baseline.dshCompatibility === dshCompatibility;
-        if (verified && !applies(found)) {
+        const applies = candidate => matchesInstalledBaseline(candidate, installedBuild);
+        if (installedBuild && !applies(found)) {
           let complete = false;
           for (let page = 1; page <= MAX_COMPATIBILITY_PAGES; page += 1) {
             const query = page === 1 ? firstPage : `${firstPage}&page=${page}`;
@@ -735,9 +756,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       }
       setPhase('verifying');
       signal.throwIfAborted();
-      state.knownReleaseAssets = [...(state.knownReleaseAssets ?? []).filter((item) => item.tag !== found.tag), {
-        channel: state.channel, tag: found.tag, version: found.version, digest: found.asset.digest, releaseUrl: found.releaseUrl,
-      }].slice(-10);
+      rememberReleaseAsset(found);
       await saveState();
       signal.throwIfAborted();
       await stage(bytes, { kind: 'github', release: found, digest: found.asset.digest }, signal, {
@@ -771,6 +790,35 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     async checkNow() { return runOperation('checking', checkAndDownload); },
     checkIfDue: () => runMetadataCheck(true),
     refreshMetadata: () => runMetadataCheck(false),
+    async verifyImportedPackage(expectedArchiveDigest) {
+      return runOperation('checking-source', async (signal, responses) => {
+        const { staged, channel } = state;
+        if (!/^sha256:[a-f0-9]{64}$/.test(expectedArchiveDigest ?? '') || staged?.status !== 'pending-safe-install-source-unverified'
+          || staged.archiveDigest || !validVersion(staged.version) || compareVersions(staged.version, currentVersion) <= 0
+          || staged.channel !== channel || staged.receipt?.dshCompatibility !== dshCompatibility
+          || expectedArchiveDigest !== `sha256:${staged.receipt.zipSha256}`) throw new Error('update-offline-stage-changed');
+        const importedDir = path.join(root, stageFolderName(staged.version, channel));
+        if (staged.path !== importedDir) throw new Error('update-stage-path-invalid');
+        const installedBuild = readVerifiedInstalledBuild();
+        if (!installedBuild) throw new Error('update-current-build-unverified');
+        const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+        const release = await readTaggedRelease(fetchImpl, `v${staged.version}`, channel, sourceSignal, responses);
+        if (release.asset.digest !== expectedArchiveDigest || release.asset.size !== staged.receipt.zipBytes) {
+          throw new Error('update-offline-source-mismatch');
+        }
+        if (!matchesInstalledBaseline(release, installedBuild)) throw new Error('update-offline-baseline-mismatch');
+        const inspected = await inspectStageArchive(stateDir, importedDir, OFFLINE_ARCHIVE);
+        const bytes = await readMatchingStageArchive(inspected, expectedArchiveDigest, release.asset.size);
+        if (!bytes) throw new Error('update-offline-source-mismatch');
+        const verifiedDir = path.join(root, stageFolderName(staged.version, channel, expectedArchiveDigest));
+        const cache = await inspectStageArchive(stateDir, verifiedDir);
+        const reuse = await readMatchingStageArchive(cache, expectedArchiveDigest, release.asset.size);
+        await stage(bytes, { kind: 'github', release, digest: expectedArchiveDigest }, signal,
+          reuse ? { reusedStageDir: verifiedDir } : { replacedStageStat: cache?.stageStat });
+        rememberReleaseAsset(release);
+        state.message = '已核对更新包来源。';
+      });
+    },
     async importOfflinePackage(input) {
       return runOperation('importing', async (signal) => {
         signal.throwIfAborted();

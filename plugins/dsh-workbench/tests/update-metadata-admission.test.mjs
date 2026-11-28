@@ -33,4 +33,29 @@ describe('automatic update metadata admission', () => {
     expect(updater.checkNow).not.toHaveBeenCalled();
   });
 
+  it('admits the imported package source check only for the current native owner and an exact digest', async () => {
+    const methods = [];
+    class RemoteBase { constructor(ctx) { this.ctx = ctx; } }
+    const Service = createWorkbenchRemoteService({
+      Remote: (name) => () => { methods.push(name); }, TypertRemoteService: RemoteBase,
+    });
+    const ctx = { invocation: { peer: { principal: { kind: 'owner' } } } };
+    const result = { staged: { status: 'pending-safe-install' } };
+    const updater = { getState: () => ({}), verifyImportedPackage: vi.fn(async () => result), checkNow: vi.fn(), isClosing: () => false };
+    const service = new Service(ctx, {}, {}, {}, updater, 'synthetic-build');
+    const { hostInstanceId } = await service.getUpdateState();
+    const input = { expectedArchiveDigest: 'sha256:' + 'a'.repeat(64) };
+    expect(methods).toContain('pageVerifyImportedUpdatePackage');
+    await expect(service.invokeBrowserBridge('verifyImportedUpdatePackage', [input])).rejects.toThrow('unknown-browser-bridge-method');
+    await expect(service.verifyImportedUpdatePackage(input, randomUUID())).rejects.toThrow('workbench-host-instance-changed');
+    await expect(service.verifyImportedUpdatePackage({ ...input, tag: 'v0.1.1' }, hostInstanceId)).rejects.toThrow('update-offline-stage-changed');
+    ctx.invocation.peer.principal.kind = 'guest';
+    await expect(service.verifyImportedUpdatePackage(input, hostInstanceId)).rejects.toThrow('owner-required');
+    expect(updater.verifyImportedPackage).not.toHaveBeenCalled();
+    ctx.invocation.peer.principal.kind = 'owner';
+    await expect(service.verifyImportedUpdatePackage(input, hostInstanceId)).resolves.toBe(result);
+    expect(updater.verifyImportedPackage).toHaveBeenCalledExactlyOnceWith(input.expectedArchiveDigest);
+    expect(updater.checkNow).not.toHaveBeenCalled();
+  });
+
 });

@@ -42,6 +42,10 @@ const workbenchMethods = Object.fromEntries([
     ['checkForUpdateMetadata', [], 'UpdateState'],
     ['refreshUpdateMetadata', [], 'UpdateState'],
     ['checkForUpdates', [], 'UpdateState'],
+    ['verifyImportedUpdatePackage', (() => {
+      const codec = objectArg('ImportedUpdateSourceInput', () => z.object({ expectedArchiveDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/) }).strict());
+      return [{ name: 'input', source: 'json', codec, strictCodec: codec }];
+    })(), 'UpdateState'],
     ['importOfflineUpdatePackage', [{ name: 'input', source: 'json', codec: objectArg('OfflineUpdateInput', offlineUpdateInput), strictCodec: objectArg('OfflineUpdateInput', offlineUpdateInput) }], 'UpdateState'],
     ['setExecutionConcurrency', [{ name: 'input', source: 'json', codec: objectArg('ExecutionConcurrencyInput', executionConcurrencyInput), strictCodec: objectArg('ExecutionConcurrencyInput', executionConcurrencyInput) }], 'ExecutionSettings'],
     ['invokeProductAction', [{ name: 'input', source: 'json', codec: objectArg('ProductActionInput', productActionInput), strictCodec: objectArg('ProductActionInput', productActionInput) }], 'ProductActionResult'],

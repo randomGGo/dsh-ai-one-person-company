@@ -471,6 +471,18 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       return this.updater.checkNow();
     }
 
+    async verifyImportedUpdatePackage(input, hostInstanceId) {
+      return this.withPage(hostInstanceId, () => {
+        if (!input || Object.getPrototypeOf(input) !== Object.prototype || Reflect.ownKeys(input).length !== 1
+          || !Object.hasOwn(input, 'expectedArchiveDigest') || typeof input.expectedArchiveDigest !== 'string'
+          || !/^sha256:[a-f0-9]{64}$/.test(input.expectedArchiveDigest)) {
+          throw new Error('update-offline-stage-changed');
+        }
+        if (!this.updater) throw new Error('update-service-unavailable');
+        return this.updater.verifyImportedPackage(input.expectedArchiveDigest);
+      });
+    }
+
     async importOfflineUpdatePackage(input, hostInstanceId) {
       return this.withPage(hostInstanceId, () => this.importOfflineUpdatePackageData(input));
     }
@@ -725,7 +737,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
     }
   }
 
-  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getGenericArchiveState', 'previewGenericArchiveFile', 'saveGenericArchivePreference', 'recordGenericArchiveUsage', 'createPersonalArchive', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdateMetadata', 'refreshUpdateMetadata', 'checkForUpdates', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance']) {
+  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getGenericArchiveState', 'previewGenericArchiveFile', 'saveGenericArchivePreference', 'recordGenericArchiveUsage', 'createPersonalArchive', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdateMetadata', 'refreshUpdateMetadata', 'checkForUpdates', 'verifyImportedUpdatePackage', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance']) {
     Remote(workbenchPageEndpoint(method))(WorkbenchRemoteService.prototype[method], {
       kind: 'method', name: method, static: false, private: false,
       addInitializer(initializer) { methodInitializers.push(initializer); },

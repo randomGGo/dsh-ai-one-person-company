@@ -546,6 +546,16 @@ it('rejects a staged archive digest mismatch before creating a hold or backing u
   expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
 });
 
+it('leaves the current build in place when an authenticated package targets another commit of its version', async () => {
+  const { layout, system, stage, dist, previous } = liveFixture();
+  stage.manifest.installPolicy.previousCommit = 'c'.repeat(40);
+  const result = await runLiveUpdate({ layout, system, expectedArchiveDigest: stage.archiveDigest });
+  expect(result).toEqual({ status: 'candidate-review-required' });
+  expect(readLiveUpdateHold(layout.stateDir)).toBe(null);
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+});
+
 it('reports confirmed work still settling and leaves the assets in place', async () => {
   const scenario = liveFixture();
   scenario.setBusy(true);
