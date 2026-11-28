@@ -4513,6 +4513,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={`${workspace.workspaceRevision ?? ''}:${deskArchiveGoalRevision}`} visible={pageVisible}
+          targets={workspace.unassignedTargets} onOpenTarget={openDeskTarget}
           onSettings={() => openDeskArchiveSettings('location')} onCreate={typeof adapter.createPersonalArchive === 'function' ? openDeskArchive : null}
           noticeDismissed={dismissedDeskArchiveState === deskArchiveState} onDismiss={() => setDismissedDeskArchiveState(deskArchiveState)} busy={busy} />
       </>}

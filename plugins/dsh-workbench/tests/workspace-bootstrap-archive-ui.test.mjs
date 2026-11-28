@@ -182,7 +182,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           getGenericArchiveState: async () => {
             window.genericReads = (window.genericReads ?? 0) + 1;
             if (window.preferenceReadUnavailable) throw new Error('synthetic temporary read failure');
-            window.genericArchivedGoals = common.unassignedTargets.map(item => item.goal);
+            window.genericArchivedGoals = common.unassignedTargets.filter(item => !item.handoffId).map(item => item.goal);
             return { status: 'ready', files: [{ path: 'README.md', title: '通用协作档案' },
               { path: '00-入口/04-待归属目标.md', title: '待安排的目标' },
               { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' }], preference: window.genericPreference ?? '' };
@@ -194,6 +194,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             return { saved: true, preference };
           },
           previewGenericArchiveFile: async ({ path }) => {
+            window.genericPreviewPaths = [...(window.genericPreviewPaths ?? []), path];
             if (window.previewFailurePath === path) throw new Error('synthetic file read failure');
             return { path, content: path === '00-入口/04-待归属目标.md'
               ? window.genericArchivedGoals.join('\\n') : '合成通用档案' };
@@ -580,6 +581,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByText('查看通用协作档案', { exact: true }).click();
       const archiveFiles = desk.getByRole('combobox', { name: '档案文件' });
       await archiveFiles.getByRole('option', { name: '项目 合成项目', exact: true }).waitFor({ state: 'attached' });
+      const pendingInArchive = desk.getByRole('list', { name: '待安排的目标', exact: true });
+      const resumeArchivedGoal = pendingInArchive.getByRole('button', { name: '继续安排：较早的合成目标', exact: true });
+      await resumeArchivedGoal.waitFor();
+      expect(await desk.evaluate(() => window.genericPreviewPaths ?? [])).toEqual([]);
+      await resumeArchivedGoal.press('Enter');
+      const archivedAssignment = desk.getByRole('region', { name: '安排当前任务', exact: true });
+      await archivedAssignment.getByRole('combobox', { name: '关联业务卡片：较早的合成目标', exact: true }).and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await desk.getByRole('heading', { name: '我的任务', exact: true }).and(desk.locator(':focus')).waitFor();
+      expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
+      await desk.getByText('查看通用协作档案', { exact: true }).press('Enter');
+      const archiveOriginal = desk.getByText('查看档案原文', { exact: true });
+      await archiveOriginal.press('Enter');
       const document = desk.getByLabel('档案文件正文');
       await document.getByText('较早的合成目标').waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
@@ -633,12 +647,14 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '创建个人档案', exact: true }).waitFor();
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
       await archiveFiles.selectOption({ label: '待安排的目标' });
+      await archiveOriginal.press('Enter');
       const archivedGoals = desk.getByLabel('档案文件正文');
       await archivedGoals.getByText('较早的合成目标', { exact: true }).waitFor();
       const input = desk.getByRole('textbox', { name: '交办目标', exact: true });
       await input.fill('合成任务：整理工作台发布说明');
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
       await desk.getByText('目标已保存。接下来确认这项任务放在哪张卡片下。', { exact: true }).waitFor();
+      await pendingInArchive.getByRole('button', { name: '继续安排：合成任务：整理工作台发布说明', exact: true }).waitFor();
       await archivedGoals.getByText('合成任务：整理工作台发布说明', { exact: false }).waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
       await desk.getByRole('button', { name: /合成任务：整理工作台发布说明.*待选业务卡片/u }).waitFor();
@@ -925,6 +941,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const archiveDisclosure = firstGoal.getByText('查看通用协作档案', { exact: true });
       await archiveDisclosure.and(firstGoal.locator(':focus')).waitFor();
       await archiveDisclosure.press('Enter');
+      await firstGoal.getByRole('combobox', { name: '档案文件', exact: true }).waitFor();
+      expect(await firstGoal.getByRole('button', { name: '继续安排：' + goal, exact: true }).count()).toBe(0);
       await firstGoal.getByRole('button', { name: '导入已有档案', exact: true }).press('Enter');
       const archivePath = firstGoal.getByRole('textbox', { name: '档案目录', exact: true });
       await archivePath.and(firstGoal.locator(':focus')).fill('/fixture/imported');

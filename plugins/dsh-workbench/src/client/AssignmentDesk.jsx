@@ -108,10 +108,11 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
   </section>;
 }
 
-export function AssignmentArchive({ adapter, archiveState, revision, visible, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
+export function AssignmentArchive({ adapter, archiveState, revision, visible, targets, onOpenTarget, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
   const [expanded, setExpanded] = useState(false);
   const [snapshot, setSnapshot] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [originalOpen, setOriginalOpen] = useState(false);
   const [file, setFile] = useState(null);
   const [issue, setIssue] = useState('');
   const [previewIssue, setPreviewIssue] = useState('');
@@ -135,6 +136,8 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
   const initialFile = archiveFiles?.find(item => item.path === pendingTargetFile)
     ?? archiveFiles?.find(item => item.path === 'README.md');
   const selectedPath = selectedFile ?? initialFile?.path ?? '';
+  const pendingTargets = selectedPath === pendingTargetFile ? targets.filter(target => !target.handoffId) : [];
+  const showOriginal = pendingTargets.length === 0 || originalOpen;
   const fileGroups = useMemo(() => {
     const groups = new Map([...archiveFileGroupNames.values(), '其他文件'].map(label => [label, []]));
     for (const item of archiveFiles ?? []) {
@@ -160,7 +163,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
   }, [adapter, visible, checkGenericArchive, expanded, revision, retry]);
 
   useEffect(() => {
-    if (!visible || !expanded || !selectedPath || snapshot?.status !== 'ready') return;
+    if (!visible || !expanded || !showOriginal || !selectedPath || snapshot?.status !== 'ready') return;
     if (!snapshot.files.some(item => item.path === selectedPath)) {
       setSelectedFile('');
       setFile(null);
@@ -178,7 +181,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
       setPreviewIssue('暂时无法读取此文件。');
     });
     return () => { current = false; };
-  }, [adapter, expanded, selectedPath, snapshot, visible, previewRetry]);
+  }, [adapter, expanded, selectedPath, snapshot, visible, previewRetry, showOriginal]);
 
   function movePreferenceFocus(from, target) {
     requestAnimationFrame(() => {
@@ -241,6 +244,15 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
     }
   }
 
+  const filePreview = <>
+    {previewIssue && <p className="notice notice-error" role="alert">{previewIssue}</p>}
+    {previewIssue && selectedPath && <button className="button" type="button" onClick={() => {
+      filePicker.current?.focus();
+      setPreviewRetry(value => value + 1);
+    }}>重试读取文件</button>}
+    {selectedPath && !file && !previewIssue && <p role="status">正在读取档案文件…</p>}
+    {file?.path === selectedPath && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>}
+  </>;
   return <div className="assignment-archive wb-ui-surface">
     {shownNotice && <section className="assignment-archive-hint" aria-label="协作档案提示">
       <div><strong>{archiveState === 'unbound' && snapshot?.status === 'ready' ? '已准备通用协作档案' : '协作档案'}</strong>
@@ -251,7 +263,9 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
         <button className="text-link" type="button" onClick={() => { onDismiss(); archiveDisclosure.current?.focus(); }}>稍后再说</button>
       </div>
     </section>}
-    <details className="assignment-generic" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details className="assignment-generic" open={expanded} onToggle={(event) => {
+      if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
+    }}>
       <summary ref={archiveDisclosure}>查看通用协作档案</summary>
       {expanded && <>
         {archiveState === 'unbound' && noticeDismissed && <div className="button-row">
@@ -266,6 +280,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
           <div className="assignment-file-list">
             <label>档案文件
               <select ref={filePicker} value={selectedPath} onChange={(event) => {
+                setOriginalOpen(false);
                 setPreviewIssue('');
                 setFile(null);
                 setSelectedFile(event.target.value);
@@ -276,13 +291,21 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
                 </optgroup>)}
               </select>
             </label>
-            {previewIssue && <p className="notice notice-error" role="alert">{previewIssue}</p>}
-            {previewIssue && selectedPath && <button className="button" type="button" onClick={() => {
-              filePicker.current?.focus();
-              setPreviewRetry(value => value + 1);
-            }}>重试读取文件</button>}
-            {selectedPath && !file && !previewIssue && <p role="status">正在读取档案文件…</p>}
-            {file?.path === selectedPath && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>}
+            {pendingTargets.length ? <>
+              <ul className="assignment-task-list assignment-archive-targets" aria-label="待安排的目标">
+                {pendingTargets.map(target => <li key={target.id}>
+                  <button className="assignment-task" type="button" disabled={busy}
+                    aria-label={'继续安排：' + taskGoalPreview(target.goal)} onClick={() => onOpenTarget(target.id)}>
+                    <span className="assignment-task-copy">{taskGoalPreview(target.goal)}</span>
+                    <span className="assignment-task-state">{target.cardId ? '待创建交办' : '待选卡片'}</span>
+                  </button>
+                </li>)}
+              </ul>
+              <details open={originalOpen} onToggle={(event) => setOriginalOpen(event.currentTarget.open)}>
+                <summary>查看档案原文</summary>
+                {originalOpen && filePreview}
+              </details>
+            </> : filePreview}
           </div>
           <form onSubmit={savePreference} className="assignment-preference">
             <label>希望 AI 以后怎么和你配合？

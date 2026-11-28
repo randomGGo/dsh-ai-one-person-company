@@ -30,5 +30,6 @@
 .workbench .assignment-generic > summary { cursor: pointer; }
 .workbench .assignment-file-list, .workbench .assignment-preference, .workbench .assignment-archive-empty { margin-top: .7rem; }
 .workbench .assignment-file-list select { width: 100%; }
+.workbench .assignment-archive-targets { max-block-size: 18rem; overflow-y: auto; padding-inline: 3px; }
 .workbench .assignment-file-list pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workbench .assignment-preference textarea { width: 100%; box-sizing: border-box; }
