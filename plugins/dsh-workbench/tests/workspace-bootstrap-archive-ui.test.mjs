@@ -256,10 +256,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             return { ...window.binding, created: true };
           },
           getPersonalArchiveCreateReceipt: async requestId => {
+            if (!requestId) return window.recoveredPersonalArchive ?? null;
             window.archiveReceiptReads = [...(window.archiveReceiptReads ?? []), requestId];
             if (window.personalArchiveStatus === 'pending') return { status: 'pending' };
             return requestId === window.archiveCreateRequests?.[0]
               ? { ...window.binding, status: 'saved', created: true } : { status: 'unconfirmed' };
+          },
+          acknowledgePersonalArchiveCreateReceipt: async requestId => {
+            window.archiveReceiptAcknowledged = requestId;
+            window.recoveredPersonalArchive = null;
+            return { acknowledged: true };
           },
           bindArchiveLocation: async (root, options) => {
             window.importRequests = [...(window.importRequests ?? []), { root, options }];

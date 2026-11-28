@@ -341,14 +341,20 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
     if (!stat.isDirectory() || stat.isSymbolicLink() || (row.root_dev && String(stat.dev) !== row.root_dev) || (row.root_ino && String(stat.ino) !== row.root_ino)) throw new Error('archive-root-identity-changed');
     return { root: checked, bindingId: row.binding_id || null, identity: { dev: String(stat.dev), ino: String(stat.ino) } };
   };
-  const setRoot = async (root) => {
+  const setRoot = async (root, { beforeBind, requireUnbound = false } = {}) => {
     await assertSafeRoot(root);
     const stat = await fs.lstat(root, { bigint: true });
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('archive-location-not-directory');
     const current = db.prepare('SELECT root,root_dev,root_ino,binding_id FROM archive_workspace_location WHERE id=1').get();
+    if (requireUnbound && current) throw new Error('archive-personal-existing-binding');
     const unchanged = current && path.resolve(current.root) === root && String(stat.dev) === current.root_dev && String(stat.ino) === current.root_ino;
     const bindingId = unchanged && current.binding_id ? current.binding_id : randomUUID();
-    db.prepare('INSERT INTO archive_workspace_location(id,root,root_dev,root_ino,binding_id) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,root_dev=excluded.root_dev,root_ino=excluded.root_ino,binding_id=excluded.binding_id').run(root, String(stat.dev), String(stat.ino), bindingId);
+    if (beforeBind) await beforeBind(bindingId);
+    const conflict = requireUnbound ? 'DO NOTHING'
+      : 'DO UPDATE SET root=excluded.root,root_dev=excluded.root_dev,root_ino=excluded.root_ino,binding_id=excluded.binding_id';
+    const { changes } = db.prepare(`INSERT INTO archive_workspace_location(id,root,root_dev,root_ino,binding_id) VALUES(1,?,?,?,?) ON CONFLICT(id) ${conflict}`)
+      .run(root, String(stat.dev), String(stat.ino), bindingId);
+    if (requireUnbound && changes !== 1) throw new Error('archive-personal-existing-binding');
     return bindingId;
   };
   const requireCard = (cardId) => {
@@ -531,7 +537,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       const bindingId = await setRoot(root);
       return { root, created: !existing, bindingId };
     }); },
-    async createPersonalArchive(input) { return serializeMutation(async () => {
+    async createPersonalArchive(input, { beforeBind } = {}) { return serializeMutation(async () => {
       const values = normalizePersonalArchiveInput(input, { allowPartial: true });
       if (!values) throw new Error('archive-personal-input-invalid');
       if (readLocation.get()) throw new Error('archive-personal-existing-binding');
@@ -567,8 +573,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
             finally { await handle.close(); }
           }
         }
-        if (readLocation.get()) throw new Error('archive-personal-existing-binding');
-        await setRoot(root);
+        await setRoot(root, { beforeBind, requireUnbound: true });
         bound = true;
         const identity = await requireRoot();
         return { root: identity.root, created: true, bindingId: identity.bindingId };

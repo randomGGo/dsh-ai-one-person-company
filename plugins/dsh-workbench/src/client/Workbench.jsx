@@ -532,6 +532,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [todoSearchState, setTodoSearchState] = useState({ filter: 'followUp', query: '' });
   const [selectedArchiveSources, setSelectedArchiveSources] = useState(null);
   const [archiveBindingRead, setArchiveBindingRead] = useState(null);
+  const [recoveredArchive, setRecoveredArchive] = useState(null);
+  const shownArchiveReceipt = useRef(null);
   const [archiveSourcesRefreshNonce, setArchiveSourcesRefreshNonce] = useState(0);
   const [archivePassageRevision, setArchivePassageRevision] = useState(0);
   const [archiveOpenRequest, setArchiveOpenRequest] = useState(null);
@@ -1160,6 +1162,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     : archiveBindingStatus === 'loading' ? 'loading' : 'failed';
   const deskArchiveFolder = deskArchiveState === 'ready' && archiveBindingRead.bindingId === archiveBindingId
     && typeof archiveBindingRead.root === 'string' ? archiveBindingRead.root.split(/[\\/]/u).filter(Boolean).at(-1) : null;
+  const recoveredDeskArchive = deskArchiveState === 'ready' && recoveredArchive?.adapter === adapter
+    && recoveredArchive.bindingId === archiveBindingId ? recoveredArchive : null;
+  useEffect(() => {
+    if (activeTab !== 'desk' || deskArchiveState !== 'ready' || shownArchiveReceipt.current === archiveBindingId
+      || typeof adapter.getPersonalArchiveCreateReceipt !== 'function') return;
+    const controller = new AbortController();
+    readWithDeadline(() => adapter.getPersonalArchiveCreateReceipt(), controller).then(receipt => {
+      if (!controller.signal.aborted && receipt?.status === 'saved' && receipt.bindingId === archiveBindingId
+        && shownArchiveReceipt.current !== archiveBindingId) setRecoveredArchive({ ...receipt, adapter });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [activeTab, adapter, archiveBindingId, deskArchiveState]);
   const archiveSourceStatus = archiveBindingId ? archiveSourceRead?.status ?? 'loading'
     : { loading: 'checking', failed: 'bindingFailed', timeout: 'bindingTimeout', loaded: 'unbound' }[archiveBindingStatus];
   const archiveSources = archiveSourceRead?.items ?? [];
@@ -4125,6 +4139,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), openSettings: action });
     return true;
   };
+  const acknowledgeDeskArchive = (requestId, bindingId) => {
+    shownArchiveReceipt.current = bindingId;
+    setRecoveredArchive(null);
+    if (requestId) void Promise.resolve().then(() => adapter.acknowledgePersonalArchiveCreateReceipt?.(requestId)).catch(() => {});
+  };
   const openDeskArchiveShortcut = () => {
     const summary = deskGenericArchiveDisclosure.current;
     if (deskArchiveState === 'unbound' && summary) {
@@ -4132,15 +4151,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       revealTaskControl(summary, null, 'start');
       return;
     }
-    openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location');
+    if (openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location') && recoveredDeskArchive) {
+      acknowledgeDeskArchive(recoveredDeskArchive.requestId, recoveredDeskArchive.bindingId);
+    }
   };
   const closeDeskArchive = () => {
     deskArchiveReturnFocus.current = true;
     setDeskPersonalOpen(false);
   };
-  const onDeskArchiveSaved = (result, hasProjects) => {
+  const onDeskArchiveSaved = (result, hasProjects, requestId) => {
     closeDeskArchive();
     if (result?.bindingId) {
+      acknowledgeDeskArchive(requestId, result.bindingId);
       archiveBindingSequence.current += 1;
       setArchiveBindingRead({ adapter, status: 'loaded', bindingId: result.bindingId, root: result.root, unavailable: false });
       setWorkspace(old => ({ ...old, archiveBindingId: result.bindingId }));
@@ -4635,6 +4657,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
             <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
         </div>
+        {recoveredDeskArchive && <div className="assignment-archive assignment-archive-hint wb-ui-surface">
+          <span role="status">已找回上次建档结果。协作档案已保存并绑定。</span>
+          <button className="text-link" type="button"
+            onClick={() => acknowledgeDeskArchive(recoveredDeskArchive.requestId, recoveredDeskArchive.bindingId)}>知道了</button>
+        </div>}
         <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} completedWorkflowIds={completedWorkflowIds} needsWorkflowDecision={deskWorkflowDecisions} reviewRequests={workspace.reviewRequests} canArrangeSavedAssignment={canArrangeSavedAssignment}
           selectedGroup={deskFilter} onGroupChange={(group, keepReturnedTask) => {
             if (!keepReturnedTask) setDeskReturnHandoffId(null);

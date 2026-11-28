@@ -2339,7 +2339,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         'registerAgentTemplate', 'listAgentTemplates', 'listAgentTemplateVersions', 'getAgentTemplate', 'previewAgentTemplate',
         'listStaffingProposals', 'previewStaffingProposal', 'confirmStaffingProposalDraft', 'getAgentCreateReceipt', 'getHandoffCreateReceipt',
         'getImportedDocumentLibrary', 'configureImportedDocumentOcr', 'previewImportedDocument', 'cancelImportedDocumentPreview', 'confirmImportedDocument', 'listImportedDocuments', 'searchImportedDocuments', 'readImportedDocument', 'readImportedDocumentSource', 'getMobileSharingPreview',
-        'getGenericArchiveState', 'previewGenericArchiveFile', 'saveGenericArchivePreference', 'recordGenericArchiveUsage', 'createPersonalArchive', 'getPersonalArchiveCreateReceipt']);
+        'getGenericArchiveState', 'previewGenericArchiveFile', 'saveGenericArchivePreference', 'recordGenericArchiveUsage', 'createPersonalArchive',
+        'getPersonalArchiveCreateReceipt', 'acknowledgePersonalArchiveCreateReceipt']);
       for (const method of ['getSemanticSearchStatus', 'configureSemanticSearchModel', 'indexSemanticDocuments', 'searchSemanticDocuments', 'cancelSemanticOperation']) ownerMethods.add(method);
       for (const method of ['getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace']) ownerMethods.add(method);
       ownerMethods.add('cardArchivePassages');

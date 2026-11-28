@@ -339,27 +339,44 @@ describe('generic collaboration archive', () => {
     await expect(service.createPersonalArchive({ ...input, extra: 'x' })).rejects.toThrow('personal-archive-input-invalid');
   });
 
-  it('confirms a lost personal archive response only for its request and current readable binding', async () => {
-    const { base, service, archiveWorkspace, currentBinding } = await fixture();
+  it('recovers a lost personal archive response after reopening and only for its current readable binding', async () => {
+    const { base, stateDir, store, service, archiveWorkspace, currentBinding } = await fixture();
     const requestId = randomUUID();
     const input = { background: 'b', preference: null, goal: '', status: 's', bounds: null, project: 'p' };
-    const saved = { root: path.join(base, 'personal'), created: true, bindingId: 'personal-fixture' };
+    const saved = { root: path.join(base, 'personal'), created: true, bindingId: randomUUID() };
     let finish;
-    archiveWorkspace.createPersonalArchive.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    let persist;
+    archiveWorkspace.createPersonalArchive.mockImplementationOnce((_, { beforeBind }) => new Promise(resolve => {
+      persist = () => beforeBind(saved.bindingId);
+      finish = resolve;
+    }));
     expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unbound' });
     const write = service.createPersonalArchive(input, requestId);
     expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'pending' });
     await expect(service.createPersonalArchive(input, requestId)).rejects.toThrow('personal-archive-request-already-used');
+    await persist();
+    const reopen = () => createGenericArchive({ store, stateDir, archiveWorkspace });
+    expect(await reopen().getPersonalArchiveCreateReceipt()).toBeNull();
+    expect(await reopen().getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unbound' });
+    Object.assign(currentBinding, { root: saved.root, bindingId: saved.bindingId, identityValid: true });
     finish(saved);
     expect(await write).toEqual(saved);
     expect(archiveWorkspace.createPersonalArchive).toHaveBeenCalledOnce();
 
-    Object.assign(currentBinding, { root: saved.root, bindingId: saved.bindingId, identityValid: true });
-    expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'saved', ...saved });
-    expect(await service.getPersonalArchiveCreateReceipt(randomUUID())).toEqual({ status: 'unconfirmed' });
+    const reopened = reopen();
+    const recovered = { status: 'saved', ...saved, requestId };
+    expect(await reopened.getPersonalArchiveCreateReceipt()).toEqual(recovered);
+    expect(await reopened.getPersonalArchiveCreateReceipt(requestId)).toEqual(recovered);
+    expect(await reopened.getPersonalArchiveCreateReceipt(randomUUID())).toEqual({ status: 'unconfirmed' });
     currentBinding.identityValid = false;
-    expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unconfirmed' });
-    Object.assign(currentBinding, { bindingId: 'replaced-at-same-root', identityValid: true });
-    expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unconfirmed' });
+    expect(await reopened.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unconfirmed' });
+    Object.assign(currentBinding, { bindingId: randomUUID(), identityValid: true });
+    expect(await reopened.getPersonalArchiveCreateReceipt()).toBeNull();
+    expect(await reopened.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unconfirmed' });
+    currentBinding.bindingId = saved.bindingId;
+    expect(await reopened.acknowledgePersonalArchiveCreateReceipt(randomUUID())).toEqual({ acknowledged: false });
+    expect(await reopened.acknowledgePersonalArchiveCreateReceipt(requestId)).toEqual({ acknowledged: true });
+    expect(await reopen().getPersonalArchiveCreateReceipt()).toBeNull();
+    expect(await reopen().getPersonalArchiveCreateReceipt(requestId)).toEqual(recovered);
   });
 });

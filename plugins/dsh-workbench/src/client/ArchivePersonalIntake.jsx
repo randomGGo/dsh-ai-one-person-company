@@ -95,9 +95,9 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
     else setStep(next.step);
   };
 
-  const finishSave = (result) => {
+  const finishSave = (result, requestId) => {
     const hasProjects = projectDraft ? normalizedDraft.projects.length > 0 : Boolean(normalizedDraft.project);
-    onSaved?.(result, hasProjects);
+    onSaved?.(result, hasProjects, requestId);
   };
 
   const confirm = async () => {
@@ -109,7 +109,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
     try {
       const result = await readWithDeadline(() => adapter.createPersonalArchive(normalizedDraft, requestId));
       if (result?.created !== true) throw new Error('archive-personal-create-unconfirmed');
-      finishSave(result);
+      finishSave(result, requestId);
     } catch (cause) {
       if (cause?.message === 'archive-personal-existing-binding') {
         setError('检测到已有或不可读取的档案绑定，请从工作台打开当前档案。');
@@ -130,7 +130,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
     setBusy(true);
     try {
       const result = await readWithDeadline(() => adapter.getPersonalArchiveCreateReceipt(pendingRequest));
-      if (result?.status === 'saved' && result.created === true && result.bindingId) finishSave(result);
+      if (result?.status === 'saved' && result.created === true && result.bindingId) finishSave(result, pendingRequest);
       else if (result?.status === 'unbound') {
         setPendingRequest(null);
         setError('当前尚未绑定档案。可以重新确认新建，草稿已保留。');

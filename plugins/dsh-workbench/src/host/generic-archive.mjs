@@ -8,6 +8,7 @@ import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 
 const ROOT_NAME = 'generic-collaboration-archive';
 const PERSONAL_ARCHIVE_REQUEST_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+const PERSONAL_CREATE_RECEIPT = '.personal-archive-create-receipt.json';
 const USAGE_FILE = 'usage.json';
 const TASK_INDEX_FILE = '00-入口/02-任务索引.md';
 const PROJECT_INDEX_FILE = '00-入口/03-项目索引.md';
@@ -138,7 +139,6 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
 
   const root = path.join(path.resolve(stateDir), ROOT_NAME);
   const pendingPersonalCreates = new Set();
-  let personalCreateReceipt = null;
   let mutation = Promise.resolve();
   const serialize = (operation) => {
     const result = mutation.then(operation, operation);
@@ -164,7 +164,7 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
     return actual;
   }
 
-  async function safeReadMarkdown(dir, relative) {
+  async function safeReadMarkdown(dir, relative, maxBytes = Infinity) {
     const parts = relative.split('/');
     let cursor = dir;
     for (const part of parts.slice(0, -1)) {
@@ -177,7 +177,7 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
     const target = path.join(cursor, parts.at(-1));
     try {
       const stat = await fs.lstat(target);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error('generic-archive-path-unsafe');
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('generic-archive-path-unsafe');
       return await fs.readFile(target, 'utf8');
     } catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
   }
@@ -359,38 +359,64 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
     });
   }
 
+  async function readPersonalCreateReceipt() {
+    let dir;
+    try { dir = await ensureRoot(false); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    const text = await safeReadMarkdown(dir, PERSONAL_CREATE_RECEIPT, 512);
+    if (text === null) return null;
+    const receipt = JSON.parse(text);
+    if (typeof receipt?.requestId !== 'string' || !PERSONAL_ARCHIVE_REQUEST_ID.test(receipt.requestId)
+      || typeof receipt.bindingId !== 'string' || !PERSONAL_ARCHIVE_REQUEST_ID.test(receipt.bindingId)
+      || typeof receipt.acknowledged !== 'boolean') throw new Error('personal-archive-receipt-invalid');
+    return receipt;
+  }
+
   async function createPersonalArchive(input, requestId) {
     if (!validPersonalArchiveInput(input)) throw new Error('personal-archive-input-invalid');
     if (requestId !== undefined && (typeof requestId !== 'string' || !PERSONAL_ARCHIVE_REQUEST_ID.test(requestId))) {
       throw new Error('personal-archive-request-invalid');
     }
     if (typeof archiveWorkspace.createPersonalArchive !== 'function') throw new Error('personal-archive-service-unavailable');
-    if (requestId && (pendingPersonalCreates.has(requestId) || personalCreateReceipt?.requestId === requestId)) {
-      throw new Error('personal-archive-request-already-used');
-    }
+    if (requestId && pendingPersonalCreates.has(requestId)) throw new Error('personal-archive-request-already-used');
     if (requestId) pendingPersonalCreates.add(requestId);
     try {
-      const saved = await archiveWorkspace.createPersonalArchive(input);
-      const result = { root: saved.root, created: saved.created === true, bindingId: saved.bindingId };
-      if (requestId && result.created && result.bindingId) personalCreateReceipt = { requestId, result };
-      return result;
+      const beforeBind = requestId ? bindingId => serialize(() => atomicWrite(path.join(root, PERSONAL_CREATE_RECEIPT),
+        JSON.stringify({ requestId, bindingId, acknowledged: false }))) : undefined;
+      const saved = await archiveWorkspace.createPersonalArchive(input, { beforeBind });
+      return { root: saved.root, created: saved.created === true, bindingId: saved.bindingId };
     } finally {
       if (requestId) pendingPersonalCreates.delete(requestId);
     }
   }
 
   async function getPersonalArchiveCreateReceipt(requestId) {
-    if (typeof requestId !== 'string' || !PERSONAL_ARCHIVE_REQUEST_ID.test(requestId)) throw new Error('personal-archive-request-invalid');
+    if (requestId !== undefined && (typeof requestId !== 'string' || !PERSONAL_ARCHIVE_REQUEST_ID.test(requestId))) {
+      throw new Error('personal-archive-request-invalid');
+    }
     if (pendingPersonalCreates.has(requestId)) return { status: 'pending' };
+    const receipt = await serialize(readPersonalCreateReceipt);
     const location = await archiveWorkspace.getArchiveLocation();
     if (pendingPersonalCreates.has(requestId)) return { status: 'pending' };
-    if (!location?.root) return { status: 'unbound' };
-    const receipt = personalCreateReceipt?.requestId === requestId ? personalCreateReceipt.result : null;
-    if (receipt && location.identityValid === true && location.bindingId === receipt.bindingId && location.root === receipt.root) {
-      return { status: 'saved', ...receipt };
+    if (receipt && location?.root && location.identityValid === true && location.bindingId === receipt.bindingId
+      && (requestId === undefined ? !receipt.acknowledged : receipt.requestId === requestId)) {
+      return { status: 'saved', root: location.root, bindingId: location.bindingId, created: true, requestId: receipt.requestId };
     }
-    return { status: 'unconfirmed' };
+    return requestId === undefined ? null : { status: location?.root ? 'unconfirmed' : 'unbound' };
   }
 
-  return Object.freeze({ getState, previewFile, savePreference, recordUsage, createPersonalArchive, getPersonalArchiveCreateReceipt });
+  async function acknowledgePersonalArchiveCreateReceipt(requestId) {
+    if (typeof requestId !== 'string' || !PERSONAL_ARCHIVE_REQUEST_ID.test(requestId)) throw new Error('personal-archive-request-invalid');
+    return serialize(async () => {
+      const receipt = await readPersonalCreateReceipt();
+      if (receipt?.requestId !== requestId) return { acknowledged: false };
+      if (!receipt.acknowledged) {
+        await atomicWrite(path.join(root, PERSONAL_CREATE_RECEIPT), JSON.stringify({ ...receipt, acknowledged: true }));
+      }
+      return { acknowledged: true };
+    });
+  }
+
+  return Object.freeze({ getState, previewFile, savePreference, recordUsage, createPersonalArchive,
+    getPersonalArchiveCreateReceipt, acknowledgePersonalArchiveCreateReceipt });
 }

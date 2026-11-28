@@ -195,6 +195,22 @@ describe('default archive initialization', () => {
     await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root: null });
   });
 
+  it('keeps the archive unbound and removes only generated files if recording the creation receipt fails', async () => {
+    const { adapter, base } = await fixture({ withDocuments: true });
+    const documents = path.join(base, 'Documents');
+    const generated = path.join(documents, 'AI协作档案');
+    const beforeBind = vi.fn(async bindingId => {
+      expect(bindingId).toEqual(expect.any(String));
+      expect(await adapter.getArchiveLocation()).toMatchObject({ root: null });
+      expect(await fs.readFile(path.join(generated, '00-入口', '00-开始这里.md'), 'utf8')).toContain('个人协作档案');
+      throw new Error('synthetic receipt disk failure');
+    });
+    await expect(adapter.createPersonalArchive({ goal: '合成目标' }, { beforeBind })).rejects.toThrow('synthetic receipt disk failure');
+    expect(beforeBind).toHaveBeenCalledOnce();
+    expect(await adapter.getArchiveLocation()).toMatchObject({ root: null });
+    expect(await fs.readdir(documents)).toEqual([]);
+  });
+
   it('binds separate projects and tasks with readable sources and verified cross-references', async () => {
     const { adapter, base } = await fixture({ withDocuments: true });
     const draft = { background: '合成背景', preference: '先给结论', bounds: '只使用合成资料', projects: [
