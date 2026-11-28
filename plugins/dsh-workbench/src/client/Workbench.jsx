@@ -817,6 +817,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (editingCard) {
       const selector = { metric: '.metric-form input', agent: '.agent-edit input', newAgent: '.agent-form input', assignment: '[data-card-editor-focus]', owner: '[data-card-editor-owner]' }[target];
       const field = selector && detailRef.current?.querySelector(selector);
+      const settings = field?.closest('.guided-card-settings');
+      if (settings) settings.open = true;
       if (field?.getClientRects().length) {
         cardFocusTarget.current = null;
         revealTaskControl(field, detailRef.current, 'nearest');
@@ -865,7 +867,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [activeTab, ceoSavedTargetId, deskTargetId, needsFullWorkspace, workspace.unassignedTargets]);
 
   useEffect(() => {
-    if (todoBusy || !unassignedTargetFocus.current) return;
+    if (todoBusy || editingCard || !unassignedTargetFocus.current) return;
     const { targetId, action } = unassignedTargetFocus.current;
     unassignedTargetFocus.current = null;
     if (activeTab !== 'todo') return;
@@ -873,7 +875,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const next = action === 'saved' ? row?.querySelector('.unassigned-target-goal')
       : row?.querySelector(`[data-unassigned-target-next="${action}"]:not(:disabled)`) ?? row?.querySelector('select');
     revealSavedTargetControl(next);
-  }, [activeTab, todoBusy, unassignedTargetFeedback]);
+  }, [activeTab, editingCard, todoBusy, unassignedTargetFeedback]);
 
   const editingManagedAgentId = agentManagementDraft?.id;
   useEffect(() => {
@@ -4511,6 +4513,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const todoReviewReadFeedback = activeTab === 'todo' && !taskReadFromDetail && taskOpenFeedback?.options.todoReviewReadKey
     ? { key: taskOpenFeedback.options.todoReviewReadKey, content: taskReadNotice }
     : null;
+  const guidedCardSetup = Boolean(guidedTarget) && !cardAssignmentOnly;
+  const CardSettings = guidedCardSetup ? 'details' : React.Fragment;
+  const cardExtraFields = editingCard && !cardAssignmentOnly && <>
+    <label>卡片分组<input disabled={recordEditingLocked} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
+    <label className="wide-field">资料说明 / 指标口径<textarea disabled={recordEditingLocked} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label>
+  </>;
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -5206,9 +5214,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               else { cardFocusTarget.current = 'newAgent'; setAgentOpen(true); }
             }}>在此新增负责人</button>
           </div>}
-          <details className="editor-fold wide-field card-extra-fields"><summary>更多资料（分组与说明）</summary>
-          <label>卡片分组<input disabled={recordEditingLocked} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
-          <label className="wide-field">资料说明 / 指标口径<textarea disabled={recordEditingLocked} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label></details>
+          {!guidedCardSetup && <details className="editor-fold wide-field card-extra-fields"><summary>更多资料（分组与说明）</summary>{cardExtraFields}</details>}
         </div>
         <div className="card-edit-actions">
           {cardNeedsSave
@@ -5220,6 +5226,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {recordSaveFeedback(cardSave)}
           {cardDiscardPrompt}
 
+        <CardSettings {...(guidedCardSetup ? { className: 'editor-fold guided-card-settings' } : {})}>
+        {guidedCardSetup && <>
+          <summary>更多设置 <span>分组、指标与 Agent</span></summary>
+          <div className="card-extra-fields">{cardExtraFields}</div>
+        </>}
         <details className="editor-fold" open={metricOpen} onToggle={(event) => setMetricOpen(event.currentTarget.open)}>
         <summary>指标编辑与记录 <span>{selectedCard?.metrics.length ?? 0} 项{metricDirty && ' · 草稿待保存'}</span></summary>
         <div className="section-title metric-title"><div><p className="eyebrow">手动记录</p><h3>指标</h3></div><span className="muted">没有观测值 = 暂无数据，不按 0 处理</span></div>
@@ -5261,6 +5272,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {!selectedCard && <p className="note">新卡片尚未保存前创建的 Agent 会作为全局 Agent。</p>}
         {selectedCard && cardDirty && <p className="note">卡片有未保存改动；保存后才能写指标或创建交办快照。</p>}
         </details>
+        </CardSettings>
 
         </>}
       </section>}
