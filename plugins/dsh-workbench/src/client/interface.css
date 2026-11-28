@@ -607,6 +607,7 @@
 .workbench.command-workbench .workbench-head-actions .workbench-update-entry.has-update {
   border-color: #52786f; color: #bde8d8; background: var(--wb-active-surface, #283a34);
 }
+.workbench-update-entry .workbench-update-version { font-weight: 500; }
 .workbench.command-workbench .workbench-command-header .workbench-build-meta > summary {
   min-height: 32px;
   padding-inline: 7px;

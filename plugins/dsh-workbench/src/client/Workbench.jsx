@@ -261,8 +261,9 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
   const available = state?.updateAvailable === true && typeof state.latest?.version === 'string' ? state.latest.version : null;
   const newer = latestPublished ?? available;
   return <button className={'button workbench-update-entry' + (newer ? ' has-update' : '')}
-    type="button" disabled={disabled} onClick={() => onOpen(!newer)} aria-description={newer ? '新版本 ' + newer + '；打开版本与更新' : '打开版本与更新并检查版本'}>
-    {latestPublished ? '最新 ' + latestPublished : newer ? '有新版本' : '检查更新'}
+    type="button" disabled={disabled} onClick={() => onOpen(!newer)}>
+    {newer ? '查看更新' : '检查更新'}
+    {latestPublished && <span className="workbench-update-version"> · {state.channel === 'test' ? '测试版' : '最新'} {latestPublished}</span>}
   </button>;
 }
 

@@ -39,10 +39,11 @@ it('opens the update page through one stable affordance and only discovers metad
       return new Promise((resolve, reject) => {
         window.finishMetadata = (result) => {
           if (result === 'failure') { reject(new Error('offline')); return; }
-          current = { ...current, updateAvailable: result === 'new', lastCheckOutcome: 'checked',
-            latest: { version: result === 'new' ? '0.1.2' : '0.1.1', status: result === 'new' ? 'available' : 'up-to-date', channel: current.channel } };
-          current.latestPublished = {version: current.latest.version, channel: current.channel};
-          current.newerReleasePublished = result === 'new';
+          const newer = result === 'new' || result === 'bridge';
+          current = { ...current, updateAvailable: newer, lastCheckOutcome: 'checked',
+            latest: { version: newer ? '0.1.2' : '0.1.1', status: newer ? 'available' : 'up-to-date', channel: current.channel } };
+          current.latestPublished = { version: result === 'bridge' ? '0.1.5' : current.latest.version, channel: current.channel };
+          current.newerReleasePublished = newer;
           resolve(current);
         };
       });
@@ -54,7 +55,9 @@ it('opens the update page through one stable affordance and only discovers metad
   const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'] });
   try {
-    for (const [width, outcome] of [[900, 'new'], [1366, 'current'], [2048, 'failure'], [760, 'unsupported']]) {
+    for (const [width, outcome] of [[900, 'new'], [760, 'bridge'], [1366, 'current'], [2048, 'failure'], [760, 'unsupported']]) {
+      const discoveredUpdate = outcome === 'new' || outcome === 'bridge';
+      const publishedVersion = outcome === 'bridge' ? '0.1.5' : '0.1.2';
       const page = await browser.newPage({ viewport: { width, height: 620 }, serviceWorkers: 'block' });
       page.setDefaultTimeout(4500);
       await page.route('**/*', route => route.abort());
@@ -77,7 +80,7 @@ it('opens the update page through one stable affordance and only discovers metad
         await expect.poll(reads).toEqual({ metadata: 1, forced: 0, downloads: 0 });
         await page.evaluate(value => window.finishMetadata(value), outcome);
       }
-      await expect.poll(() => entry.textContent()).toBe(outcome === 'new' ? '最新 0.1.2' : '检查更新');
+      await expect.poll(() => entry.textContent()).toBe(discoveredUpdate ? `查看更新 · 最新 ${publishedVersion}` : '检查更新');
       expect(await entry.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await heading.isVisible()).toBe(false);
       await entry.press('Enter');
@@ -88,10 +91,13 @@ it('opens the update page through one stable affordance and only discovers metad
         .toEqual(['release-center-heading', 'release-update', 'release-notice']);
       expect(await page.getByRole('region', { name: '本机诊断信息' }).isVisible()).toBe(false);
       const outcomeStatus = page.locator('.release-metadata-feedback');
-      if (outcome === 'new') {
-        expect(await page.locator('.release-version').textContent()).toContain('最新稳定版 0.1.2');
-        await expect.poll(() => outcomeStatus.textContent()).toBe('有新版本 0.1.2 可下载。');
-        expect(await page.getByText('有新版本 0.1.2 可下载。', { exact: true }).count()).toBe(1);
+      if (discoveredUpdate) {
+        expect(await page.locator('.release-version').textContent()).toContain('当前安装 0.1.1');
+        expect(await page.locator('.release-version').textContent()).toContain(`最新稳定版 ${publishedVersion}`);
+        const notice = outcome === 'bridge' ? '可先更新到 0.1.2。' : '有新版本 0.1.2 可下载。';
+        await expect.poll(() => outcomeStatus.textContent()).toBe(notice);
+        expect(await page.getByText(notice, { exact: true }).count()).toBe(1);
+        expect(await page.getByRole('button', { name: '下载更新', exact: true }).isVisible()).toBe(true);
         expect(await page.getByText(/最近确认的发行版本/).count()).toBe(0);
       }
       if (outcome === 'unsupported') await outcomeStatus.getByText(/请在 DSH 插件里检查更新/).waitFor();
@@ -103,7 +109,7 @@ it('opens the update page through one stable affordance and only discovers metad
         await page.evaluate(value => window.finishForced(value), outcome === 'current' ? 'current' : 'failure');
         await expect.poll(() => outcomeStatus.textContent()).toContain(outcome === 'current' ? '当前版本暂无可用更新' : '无法检查更新');
       }
-      if (outcome === 'new') {
+      if (discoveredUpdate) {
         await page.getByText('高级选项与诊断', { exact: true }).click();
         await page.getByLabel('更新渠道', {exact: true}).selectOption('test');
         await expect.poll(() => entry.textContent()).toBe('检查更新');
@@ -113,15 +119,15 @@ it('opens the update page through one stable affordance and only discovers metad
       if (outcome !== 'unsupported') {
         await settingsNav.getByRole('button', { name: /版本与更新/ }).click();
         await heading.waitFor();
-        expect((await reads()).forced).toBe(outcome === 'new' ? 0 : 1);
+        expect((await reads()).forced).toBe(discoveredUpdate ? 0 : 1);
       }
       await entry.press('Enter');
       await heading.waitFor();
       expect(await heading.evaluate(el => el === document.activeElement)).toBe(true);
       if (outcome !== 'unsupported') {
-        await expect.poll(() => reads().then(calls => calls.forced)).toBe(outcome === 'new' ? 1 : 2);
+        await expect.poll(() => reads().then(calls => calls.forced)).toBe(discoveredUpdate ? 1 : 2);
         await page.evaluate(() => window.finishForced('new'));
-        await expect.poll(() => entry.textContent()).toBe('最新 0.1.2');
+        await expect.poll(() => entry.textContent()).toBe(discoveredUpdate ? '查看更新 · 测试版 0.1.2' : '查看更新 · 最新 0.1.2');
         await expect.poll(() => outcomeStatus.textContent()).toContain('可下载');
       }
       const nav = page.getByRole('navigation', { name: '工作台主导航' });
@@ -133,7 +139,7 @@ it('opens the update page through one stable affordance and only discovers metad
       await page.getByText('当前有未保存草稿；保存或放弃后再切换视图', { exact: true }).waitFor();
       expect(await name.inputValue()).toBe('未保存合成成员名称');
       expect(await heading.isVisible()).toBe(false);
-      expect(await reads()).toEqual({ metadata: outcome === 'unsupported' ? 0 : 1, forced: outcome === 'unsupported' ? 0 : outcome === 'new' ? 1 : 2, downloads: 0 });
+      expect(await reads()).toEqual({ metadata: outcome === 'unsupported' ? 0 : 1, forced: outcome === 'unsupported' ? 0 : discoveredUpdate ? 1 : 2, downloads: 0 });
       expect(await page.locator('.workbench').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       await page.close();
     }
