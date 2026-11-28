@@ -7,6 +7,9 @@ import { AgentCreationAssistant } from './AgentCreationAssistant.jsx';
 import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
 import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
 import { completedResultForHandoff, failedExecutionDetails, readableNativeSessionSettingsError } from './actions.mjs';
+import { hasReviewableTaskResult } from './task-review-evidence.mjs';
+import { WorkflowResultPreview } from './TaskDeliverablesPanel.jsx';
+import { resultPreviewLayout } from './delivery-review-layout.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle, projectTaskGroup } from './overview.mjs';
@@ -1686,13 +1689,12 @@ export function HandoffReviewPanel({
     setDraftDirty(next);
     onDraftDirtyChange(Object.values(next).some(Boolean));
   };
-  const hasResult = execution.status === "completed" && Boolean(execution.sessionId
-    && typeof execution.result?.summary === "string" && execution.result.summary.trim());
+  const hasResult = hasReviewableTaskResult(handoff);
   const handoffRequests = reviewRequests.filter(item => item.handoffId === handoff.id);
   const isHistorical = item => item.resultBinding === "stale" || item.sessionId !== execution.sessionId || !hasResult;
   const hasHistory = handoffRequests.some(isHistorical);
-  const canCreate = allowNewRequest && hasResult && !handoffRequests.some(item => !isHistorical(item))
-    && (!hasHistory || reviewHistoryAvailable);
+  const showCurrentResult = hasResult && handoffRequests.every(isHistorical);
+  const canCreate = allowNewRequest && showCurrentResult && (!hasHistory || reviewHistoryAvailable);
   const needsResultRead = staleResult || (Object.values(draftDirty).some(Boolean) && draftBinding.current !== resultBinding);
   const canSubmit = Boolean(rationale.trim()) && (risk !== "ordinary" || Boolean(authorizationRef.trim()));
   const setCreateDraft = next => {
@@ -1862,6 +1864,37 @@ export function HandoffReviewPanel({
     <button ref={checkDecisionButton} className="button" type="button" disabled={busy || Boolean(decisionPhase)} onClick={event => { void updateDecision(event, pendingDecision, true); }}>核对本次验收决定</button>
     {pendingDecision.canRetry && <button className="button" type="button" disabled={busy || Boolean(decisionPhase)} onClick={event => { void updateDecision(event, pendingDecision); }}>按原决定重试</button>}
   </div>}
+  {showCurrentResult && <>
+    <style>{resultPreviewLayout}</style>
+    <WorkflowResultPreview text={execution.result.summary} label={hasHistory ? '拟验收的当前成果' : '本次成果'} />
+  </>}
+  {canCreate ? <>
+    {<p className="review-request-note">提交验收请求只记录待复核或待用户决策状态，不会启动任务、授予权限或写入正式业务档案。</p>}
+    {<form className="review-request-form" onSubmit={event => {
+        void submitReview(event);
+      }}>
+      {<label>风险类型{<select disabled={submissionBlocked} value={risk} onChange={event => setCreateDraft({
+            risk: event.target.value
+          })}>
+          {<option value="ordinary">普通：已有授权范围内</option>}
+          {<option value="important">重要：需用户决定</option>}
+          {<option value="irreversible">不可逆：需用户决定</option>}
+          {<option value="outside_scope">超出明确授权：需用户决定</option>}
+        </select>}</label>}
+      {<label>提出理由{<textarea maxLength={1e3} disabled={submissionBlocked} value={rationale} onChange={event => setCreateDraft({
+            rationale: event.target.value
+          })} placeholder="说明要验收的结果和原因" />}</label>}
+      {<label>现有授权依据{risk === "ordinary" ? "（必填）" : "（可选）"}{<input maxLength={240} disabled={submissionBlocked} value={authorizationRef} onChange={event => setCreateDraft({
+            authorizationRef: event.target.value
+          })} placeholder="仅引用已有授权，不会增加权限" />}</label>}
+      {<p>{risk === "ordinary" ? "普通结果会进入待独立复核；此页不能把它直接标为通过。" : "该风险类型会进入待用户决策；验收记录不会授权或执行具体操作。"}</p>}
+      {<div>
+        {<button className="button button-primary" disabled={submissionBlocked || !canSubmit} type="submit">提交验收请求</button>}
+        {(rationale || authorizationRef || risk !== "ordinary") && <button className="button" disabled={submissionBlocked} type="button" onClick={() => { cancelDraft(); setSubmissionMessage(""); }}>取消草稿</button>}
+      </div>}
+    </form>}
+  </> : execution.status === "completed" && !handoffRequests.length && allowNewRequest
+    && <p className="review-request-note">当前缺少可用于验收的成果或会话。请先在任务进展中核对执行结果。</p>}
   {hasHistory && <p className="review-request-warning">旧验收请求保留为历史凭证。</p>}
   {handoffRequests.length > 0 && <div className="review-request-list">{handoffRequests.map(request => {
         const stale = isHistorical(request);
@@ -1950,34 +1983,6 @@ export function HandoffReviewPanel({
       </>}
     </article>;
       })}</div>}
-  {canCreate ? <>
-    {hasHistory && <p><b>拟验收的当前成果：</b>{execution.result.summary}</p>}
-    {<p className="review-request-note">提交验收请求只记录待复核或待用户决策状态，不会启动任务、授予权限或写入正式业务档案。</p>}
-    {<form className="review-request-form" onSubmit={event => {
-        void submitReview(event);
-      }}>
-      {<label>风险类型{<select disabled={submissionBlocked} value={risk} onChange={event => setCreateDraft({
-            risk: event.target.value
-          })}>
-          {<option value="ordinary">普通：已有授权范围内</option>}
-          {<option value="important">重要：需用户决定</option>}
-          {<option value="irreversible">不可逆：需用户决定</option>}
-          {<option value="outside_scope">超出明确授权：需用户决定</option>}
-        </select>}</label>}
-      {<label>提出理由{<textarea maxLength={1e3} disabled={submissionBlocked} value={rationale} onChange={event => setCreateDraft({
-            rationale: event.target.value
-          })} placeholder="说明要验收的结果和原因" />}</label>}
-      {<label>现有授权依据{risk === "ordinary" ? "（必填）" : "（可选）"}{<input maxLength={240} disabled={submissionBlocked} value={authorizationRef} onChange={event => setCreateDraft({
-            authorizationRef: event.target.value
-          })} placeholder="仅引用已有授权，不会增加权限" />}</label>}
-      {<p>{risk === "ordinary" ? "普通结果会进入待独立复核；此页不能把它直接标为通过。" : "该风险类型会进入待用户决策；验收记录不会授权或执行具体操作。"}</p>}
-      {<div>
-        {<button className="button button-primary" disabled={submissionBlocked || !canSubmit} type="submit">提交验收请求</button>}
-        {(rationale || authorizationRef || risk !== "ordinary") && <button className="button" disabled={submissionBlocked} type="button" onClick={() => { cancelDraft(); setSubmissionMessage(""); }}>取消草稿</button>}
-      </div>}
-    </form>}
-  </> : execution.status === "completed" && !handoffRequests.length && allowNewRequest
-    && <p className="review-request-note">当前缺少可用于验收的成果或会话。请先在任务进展中核对执行结果。</p>}
   {preview && <small className="review-preview-note">合成预览：只模拟验收记录，不执行任务或授予权限。</small>}
 </section>;
 }

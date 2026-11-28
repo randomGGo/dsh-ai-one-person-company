@@ -22,17 +22,23 @@ it('distinguishes current review stages in the assignment desk and opens the mat
         ['desk-accepted', '已接受的成果', 'accepted'],
         ['desk-rejected', '验收被退回的成果', 'rejected'],
         ['desk-old', '已有新成果的任务', 'pending_review', 'stale'],
+        ['desk-new', '还未申请验收的成果'],
+        ['desk-no-session', '缺少会话的已完成任务'],
       ];
-      const handoffs = scenarios.map(([id, goal]) => ({ ...sample, id, goal }));
-      const reviewRequests = scenarios.map(([handoffId, resultSummary, status, resultBinding]) => ({
+      const longResult = '这里是合成成果，用于检查首次验收的正文。'.repeat(16) + '合成正文末尾';
+      const handoffs = scenarios.map(([id, goal]) => ({ ...sample, id, goal,
+        execution: id === 'desk-new' ? { ...sample.execution, result: { summary: longResult } }
+          : id === 'desk-no-session' ? { ...sample.execution, sessionId: null } : sample.execution }));
+      const reviewRequests = scenarios.filter(([, , status]) => status).map(([handoffId, resultSummary, status, resultBinding]) => ({
         id: handoffId + '-review', handoffId, resultSummary, status, resultBinding, sessionId: sample.execution.sessionId,
         risk: status === 'pending_user' ? 'important' : 'ordinary', reason: '合成的验收要求', createdAt: '2026-11-28T00:00:00Z',
       }));
-      const workspace = { ...base, handoffs, reviewRequests, unassignedTargets: [] };
+      const workspace = { ...base, handoffs, reviewRequests, unassignedTargets: [], reviewHistoryCapability: true };
       window.writes = 0;
       createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
         getWorkspace: async () => workspace, getGenericArchiveState: async () => ({ status: 'ready', files: [] }),
         decideReviewRequest: () => { window.writes++; throw new Error('unexpected review write'); },
+        createReviewRequest: () => { window.writes++; throw new Error('unexpected review creation'); },
       }} />);
     });
   `, resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx' }, bundle: true,
@@ -58,8 +64,28 @@ it('distinguishes current review stages in the assignment desk and opens the mat
     await page.locator('#task-diagnostic-review-desk-independent:focus').waitFor();
     await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
     await independent.and(page.locator(':focus')).waitFor();
-    await tasks.getByRole('button', { name: /^已完成 3$/u }).press('Enter');
-    await tasks.getByRole('button', { name: /已有新成果的任务.*已完成/u }).waitFor();
+    await tasks.getByRole('button', { name: /^已完成 5$/u }).press('Enter');
+    await tasks.getByRole('button', { name: /缺少会话的已完成任务.*已完成/u }).waitFor();
+    for (const [id, goal] of [['desk-new', '还未申请验收的成果'], ['desk-old', '已有新成果的任务']]) {
+      const row = tasks.getByRole('button', { name: new RegExp(goal + '.*成果已就绪', 'u') });
+      await row.press('Enter');
+      const review = page.locator(`#task-diagnostic-review-${id}`);
+      await review.and(page.locator(':focus')).waitFor();
+      expect(await review.getByRole('button', { name: '提交验收请求', exact: true }).isDisabled()).toBe(true);
+      if (id === 'desk-new') {
+        const full = review.getByText(/合成正文末尾$/u);
+        expect(await full.isVisible()).toBe(false);
+        await review.locator('details > summary').filter({ hasText: '展开全文' }).press('Enter');
+        await full.waitFor();
+      } else {
+        await review.getByText(/历史状态：/u).waitFor();
+        expect(await review.evaluate(element => Boolean(element.querySelector('.review-request-form')
+          .compareDocumentPosition(element.querySelector('.review-request-list')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+        expect(await review.getByRole('button', { name: '记录接受此验收请求', exact: true }).count()).toBe(0);
+      }
+      await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await row.and(page.locator(':focus')).waitFor();
+    }
     await tasks.getByRole('button', { name: /验收被退回的成果.*验收未通过/u }).waitFor();
     await tasks.getByRole('button', { name: /已接受的成果.*已验收/u }).press('Enter');
     await page.locator('#task-diagnostic-review-desk-accepted:focus').waitFor();
@@ -694,7 +720,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         expect(await reason.isDisabled()).toBe(true);
         await page.evaluate(() => { window.readMode = 'changed-result'; });
         await readCurrent.press('Enter');
-        await review.getByText(/拟验收的当前成果：合成：同一会话的新成果/u).waitFor();
+        await review.getByText(/拟验收的当前成果 · 合成：同一会话的新成果/u).waitFor();
         await review.getByText(/历史状态：/).waitFor();
         expect(await accept.count()).toBe(0);
         const newReason = review.getByRole('textbox', { name: '提出理由', exact: true });

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { describeTodoActivity, taskGoalPreview } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
+import { hasReviewableTaskResult } from './task-review-evidence.mjs';
 import './assignment-desk.css';
 
 const taskGroups = {
@@ -107,7 +108,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId }) {
+export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId }) {
   const taskList = useRef(null);
   const nextTaskIndex = useRef(null);
   const focusedReturn = useRef(null);
@@ -136,6 +137,9 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
     if (ordinaryReview) {
       const [reviewGroup, status, detail] = ordinaryReview;
       return [{ key: handoff.id, goal: handoff.goal, group: reviewGroup, status, detail, handoff }];
+    }
+    if (taskStatus === 'completed' && !completedWorkflowIds.has(handoff.id) && hasReviewableTaskResult(handoff)) {
+      return [{ key: handoff.id, goal: handoff.goal, group: 'done', status: '成果已就绪', detail: '查看成果', handoff }];
     }
     const activeStep = taskStatus === 'workflow_followup' ? activeWorkflowByTask?.get(handoff.id) : null;
     const status = canArrangeSavedAssignment?.(handoff) ? ['attention', '待安排分工'] : workflowStatuses[activeStep?.status] || statuses[taskStatus];

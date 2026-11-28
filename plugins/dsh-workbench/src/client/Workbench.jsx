@@ -36,7 +36,7 @@ import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
 import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
 import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
-import { matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
+import { hasReviewableTaskResult, matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
 import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
 import { ContextGovernancePanel } from './ContextGovernancePanel.jsx';
@@ -2797,6 +2797,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const receipts = detailWorkspace?.completedWorkflowDeliverySummaries ?? workspace.completedWorkflowDeliverySummaries;
             navigation = { ...options, openTaskSection: 'workflow',
               deliveryAcceptance: options.deskArchiveFile && receipts?.some(item => item.handoffId === handoff.id) ? { latestReceipt: true } : null };
+          } else if (!options.deskArchiveFile && hasReviewableTaskResult(handoff)) {
+            navigation = { ...options, openTaskSection: 'review' };
           } else if (completedResultForHandoff(handoff)) {
             navigation = { ...options, openTaskSection: 'deliverables' };
           }
@@ -4270,12 +4272,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const checkSession = nativeStartup && !selectedQuestion && selectedAuthorizationActive && supportsManagedSessionChoice(adapter);
   const selectedTaskHandler = selectedTaskActivity?.responsible;
   const selectedTaskReviewPending = Boolean(selectedTaskReview && ['pending_review', 'pending_user'].includes(selectedTaskReview.status));
+  const selectedTaskCanRequestReview = !selectedWorkflow?.activity && hasReviewableTaskResult(selectedTask)
+    && (!selectedTaskReviews.length || workspace.reviewHistoryCapability === true);
   const selectedTaskReviewAction = selectedQuestion ? null
     : selectedTaskReviewPending ? '查看验收请求'
       : selectedTaskReview ? '查看验收回执'
-        : selectedTaskReviews.length ? '查看历史验收'
-          : !selectedWorkflow?.activity && typeof selectedTaskResult?.summary === 'string'
-            && selectedTaskResult.summary.trim() && selectedTask.execution.sessionId ? '发起成果验收' : null;
+        : selectedTaskCanRequestReview ? '发起成果验收'
+          : selectedTaskReviews.length ? '查看历史验收' : null;
   const selectedTaskReviewSummary = selectedWorkflow?.completedDelivery && selectedTaskActivity?.acceptanceLabel
     ? selectedTaskActivity.acceptanceLabel : selectedTaskReview && !selectedTaskReviewPending
     ? (taskReviewLabels[selectedTaskReview.status] ?? '验收状态待核对')
@@ -4539,7 +4542,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
             <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
         </div>
-        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsWorkflowDecision={deskWorkflowDecisions} reviewRequests={workspace.reviewRequests} canArrangeSavedAssignment={canArrangeSavedAssignment}
+        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} completedWorkflowIds={completedWorkflowIds} needsWorkflowDecision={deskWorkflowDecisions} reviewRequests={workspace.reviewRequests} canArrangeSavedAssignment={canArrangeSavedAssignment}
           group={deskFilter} onGroupChange={(group, keepReturnedTask) => {
             if (!keepReturnedTask) setDeskReturnHandoffId(null);
             if (group !== deskFilter) setDeskTaskLimit(undefined);

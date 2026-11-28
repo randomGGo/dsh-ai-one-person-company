@@ -1,3 +1,9 @@
+export function hasReviewableTaskResult(handoff) {
+  const execution = handoff?.execution;
+  return handoff?.snapshot?.purpose !== 'query' && execution?.status === 'completed' && Boolean(execution.sessionId
+    && typeof execution.result?.summary === 'string' && execution.result.summary.trim());
+}
+
 export function currentWorkflowReview(step) {
   const review = step.review;
   if (!review?.checks?.length) return review;
