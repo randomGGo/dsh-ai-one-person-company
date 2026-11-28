@@ -93,9 +93,9 @@ flowchart TD
 
 ### 旧版本保留数据升级
 
-0.1.5 可以在插件内先升级到 [0.1.6](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6)。0.1.6 只检查默认发行页，因此会提示已经是最新版本。要保留已有记录并继续升级，请告知维护者当前插件版本和 DSH 版本。
+0.1.5 可以在插件内先升级到 [0.1.6](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6)。0.1.6 只检查默认发行，0.1.23 至 0.1.29 只查最近一页发行。旧版提示没有可用更新时，可以把工作台版本和 DSH 版本告诉维护者，核对保留已有记录的升级办法。
 
-维护者先确认任务已结束并正常退出 DSH，备份插件目录和一致的工作库，再用 [0.1.32 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.32)的 `local-dsh-workbench-0.1.32.tgz` 更换插件文件。重开后核对版本和原任务。需要回退时，只恢复备份的旧插件文件，保留当前工作库。此路径已在隔离的 DSH 0.2.2-rc.5 验证。
+维护者先确认任务已结束并正常退出 DSH，备份插件目录和一致的工作库，再用 [0.1.32 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.32)的 `local-dsh-workbench-0.1.32.tgz` 更换插件文件。重开后核对版本和原任务。需要回退时，只恢复备份的旧插件文件，保留当前工作库。此路径已用 0.1.6 和 0.1.23 在隔离的 DSH 0.2.2-rc.5 验证。
 
 ## 反馈与开源
 
