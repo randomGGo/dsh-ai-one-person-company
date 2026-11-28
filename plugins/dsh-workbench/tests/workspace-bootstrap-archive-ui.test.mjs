@@ -295,6 +295,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           },
           createUnassignedTargetAttributionHandoff: async () => { throw new Error('fixture must not call CEO automatically'); },
           createUnassignedTargetHandoff: async ({ targetId }) => {
+            window.guidedCreates = [...(window.guidedCreates ?? []), targetId];
             const target = common.unassignedTargets.find(item => item.id === targetId);
             const card = common.cards.find(item => item.id === target.cardId);
             if (!card?.responsibleAgentId) throw new Error('fixture requires a saved owner');
@@ -1217,14 +1218,15 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const ownerEditor = firstGoal.getByRole('region', { name: '卡片编辑' });
       await ownerEditor.getByLabel('负责 Agent').selectOption('desk-owner');
       await ownerEditor.getByRole('button', { name: '保存负责人并返回交办', exact: true }).press('Enter');
-      await guided.getByRole('button', { name: '创建交办', exact: true }).and(firstGoal.locator(':focus')).waitFor();
+      const createPlan = guided.getByRole('button', { name: '创建交办并打开分工', exact: true });
+      await createPlan.and(firstGoal.locator(':focus')).waitFor();
       await guided.getByRole('button', { name: '返回协作档案', exact: true }).press('Enter');
       await savedGoalInArchive.getByText('待创建交办', { exact: true }).waitFor();
       await savedGoalInArchive.press('Enter');
-      await guided.getByRole('button', { name: '创建交办', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
-      await guided.getByRole('button', { name: '打开任务并安排分工', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
+      await createPlan.and(firstGoal.locator(':focus')).press('Enter');
       await firstGoal.getByRole('heading', { name: goal, exact: true }).waitFor();
       await firstGoal.getByRole('textbox', { name: '任务标题', exact: true }).and(firstGoal.locator(':focus')).waitFor();
+      expect(await firstGoal.evaluate(() => window.guidedCreates)).toEqual(['desk-target-0']);
       const acceptance = firstGoal.getByRole('textbox', { name: '验收标准', exact: true });
       await expect.poll(() => acceptance.evaluate(field => {
         const bounds = field.getBoundingClientRect();

@@ -2677,14 +2677,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setUnassignedTargetFeedback({ targetId: target.id, message });
   }, undefined, (error) => setUnassignedTargetFeedback({ targetId: target.id, error }));
 
-  const createTaskForUnassignedTarget = (target, button, action) => {
+  const createTaskForUnassignedTarget = async (target, button, action, deskPlan = null) => {
     const isAttribution = action === 'attribution';
     const label = isAttribution ? ' CEO 归属任务' : '交办';
     const method = isAttribution ? 'createUnassignedTargetAttributionHandoff' : 'createUnassignedTargetHandoff';
     const field = isAttribution ? 'attributionHandoffId' : 'handoffId';
-    return run(async () => {
+    const returnOrigin = deskPlan ? captureDetailOrigin(button) : null;
+    let created;
+    const saved = await run(async () => {
       setUnassignedTargetFeedback({ targetId: target.id, message: `正在创建${label}…` });
       const handoff = await adapter[method]({ targetId: target.id });
+      if (adapter !== currentSaveAdapter.current) return;
+      if (deskPlan && (!handoff?.id || handoff.cardId !== target.cardId || handoff.snapshot?.purpose === 'query')) {
+        throw new Error('暂时无法核对交办归属。');
+      }
+      created = handoff;
       if (!isAttribution) recordDeskUsage(handoff, 'ceo');
       if (button === document.activeElement) unassignedTargetFocus.current = { targetId: target.id, action };
       setWorkspace((old) => ({
@@ -2694,7 +2701,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       }));
       setUnassignedTargetFeedback({ targetId: target.id, message: isAttribution
         ? `已关联${label}，状态为${executionStatusText(handoff.execution?.status, handoff)}。`
-        : '交办已创建。可以打开任务。' });
+        : deskPlan ? '交办已创建。正在打开分工。' : '交办已创建。可以打开任务。' });
     }, undefined, (error) => {
       const attributionChanged = isAttribution && /unassigned-target-(already-attributed|attribution-changed)/.test(error);
       setUnassignedTargetFeedback({
@@ -2702,6 +2709,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         error: attributionChanged ? '目标归属已变化。请刷新工作台后核对。' : `暂未确认${label}已创建。可在此重试同一目标。 ${error}`,
       });
     });
+    if (saved && deskPlan && created && adapter === currentSaveAdapter.current) {
+      const opened = await viewOverviewHandoff(created, { preserveSameCardDraft: true, trigger: button,
+        overviewTaskSource: 'desk', returnOrigin, deskArchiveFile: deskPlan.archiveFile, openTaskSection: 'workflow' });
+      if (!opened) setUnassignedTargetFeedback({ targetId: target.id, message: '交办已创建。分工暂时未打开，可从原处重试。' });
+    }
+    return saved;
   };
 
   const viewHandoff = (handoff, { preserveSameCardDraft = false, openDeliverables = false, openDouyinEvidence = false, openTaskSection, workflowStepId, openMemory = false, openWorkspace = false, deliveryAcceptance = null,
@@ -4879,6 +4892,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const workflow = teamWorkflowForGoal(item.goal, targetCard?.projectName, staffingRoster);
           const linkedHandoff = item.handoffId ? todoHandoffs.find((handoff) => handoff.id === item.handoffId) : null;
           const arrangeLinkedTask = guidedTarget && canArrangeSavedAssignment(linkedHandoff);
+          const createAndOpenPlan = guidedTarget && deliveryPlanningAvailable ? deskTarget : null;
           const attributionHandoff = item.attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === item.attributionHandoffId) : null;
           const targetBusy = todoBusy || Boolean(guidedTarget && editingCard);
           const noCards = guidedTarget && !workspace.cards.length && !item.cardId && !item.handoffId;
@@ -4932,7 +4946,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 disabled={targetBusy} onClick={() => openCardSettings(targetCard, { assignmentOnly: true })}>设置卡片负责人</button>
               : (!guidedTarget || targetAssigned && !cardChangePending) && <button className={targetAssigned && !cardChangePending ? 'button button-primary' : 'button'} type="button" data-unassigned-target-next="handoff" aria-disabled={targetBusy || undefined} disabled={!targetAssigned || cardChangePending}
                 title={targetAssigned ? '' : '请先保存卡片选择，并确认卡片有负责人'}
-                onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'handoff'); }}>创建交办</button>)}
+                onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'handoff', createAndOpenPlan); }}>
+                {createAndOpenPlan ? '创建交办并打开分工' : '创建交办'}</button>)}
           </div>
           <p className="notice notice-error unassigned-target-feedback task-save-feedback" role="alert">{feedback?.error}</p>
           <p className="note unassigned-target-feedback task-save-feedback" role="status" aria-atomic="true">{feedback?.message ?? (guidedTarget && cardChangePending ? pendingCardHint : '')}</p>
