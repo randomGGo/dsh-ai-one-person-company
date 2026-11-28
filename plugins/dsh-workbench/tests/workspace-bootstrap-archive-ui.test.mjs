@@ -854,6 +854,22 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.evaluate(() => { window.genericPreference = '另一窗口已保存的偏好。'; });
       await archiveSummary.press('Enter');
       await expect.poll(() => preference.inputValue()).toBe('另一窗口已保存的偏好。');
+      await archiveFiles.selectOption({ label: '通用协作档案' });
+      await archiveSummary.press('Enter');
+      await archiveFiles.waitFor({ state: 'hidden' });
+      await desk.evaluate(() => { window.preferenceReadUnavailable = true; });
+      await archiveSummary.press('Enter');
+      await desk.getByRole('alert').filter({ hasText: '暂时无法读取通用档案，可以重新检查。' }).waitFor();
+      expect(await archiveFiles.inputValue()).toBe('README.md');
+      await desk.evaluate(() => {
+        window.preferenceReadUnavailable = false;
+        window.genericPreference = '重试后读到的协作偏好。';
+      });
+      await desk.getByRole('button', { name: '重新检查', exact: true }).press('Enter');
+      await desk.getByText('暂时无法读取通用档案，可以重新检查。').waitFor({ state: 'hidden' });
+      await archiveSummary.and(desk.locator(':focus')).waitFor();
+      await expect.poll(() => preference.inputValue()).toBe('重试后读到的协作偏好。');
+      expect(await archiveFiles.inputValue()).toBe('README.md');
       await desk.getByRole('button', { name: '稍后再说' }).click();
       await desk.getByRole('button', { name: '创建个人档案', exact: true }).waitFor();
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
@@ -1120,7 +1136,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await archiveScope.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await deskTask.and(archiveScope.locator(':focus')).waitFor();
       expect(await draft.inputValue()).toBe('查看详情时保留的目标草稿');
-      await archiveScope.getByText('查看通用协作档案', { exact: true }).press('Enter');
+      await archiveScope.getByText('查看通用档案历史', { exact: true }).press('Enter');
       const fileSelect = archiveScope.getByRole('combobox', { name: '档案文件' });
       await fileSelect.selectOption('02-任务档案/completed-hash.md');
       const openOriginal = archiveScope.getByRole('button', { name: '打开原任务', exact: true });
@@ -1382,7 +1398,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await firstGoal.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
       const openBoundArchive = firstGoal.getByRole('button', { name: '打开已绑定档案 · imported', exact: true });
       await openBoundArchive.waitFor();
-      await firstGoal.getByText('查看通用协作档案', { exact: true }).waitFor();
+      const archiveHistory = firstGoal.getByText('查看通用档案历史', { exact: true });
+      await archiveHistory.press('Enter');
+      await firstGoal.getByRole('combobox', { name: '档案文件', exact: true }).waitFor();
       await openBoundArchive.press('Enter');
       await firstGoal.getByRole('heading', { name: '协作档案', exact: true }).and(firstGoal.locator(':focus')).waitFor();
       await firstGoal.getByText('/fixture/imported', { exact: true }).first().waitFor();

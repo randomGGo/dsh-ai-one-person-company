@@ -542,16 +542,21 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     <details className="assignment-generic" open={expanded} onToggle={(event) => {
       if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
     }}>
-      <summary ref={archiveDisclosure}>查看通用协作档案</summary>
+      <summary ref={archiveDisclosure}>{archiveState === 'ready' ? '查看通用档案历史' : '查看通用协作档案'}</summary>
       {expanded && <>
         {archiveState === 'unbound' && noticeDismissed && <div className="button-row">
           {onCreate && <button className="text-link" type="button" disabled={busy} onClick={onCreate}>创建个人档案</button>}
           <button className="text-link" type="button" disabled={busy} onClick={onSettings}>导入已有档案</button>
         </div>}
-        {issue && <p className="notice notice-error" role="alert">{issue}</p>}
-        {!snapshot || snapshot.status !== 'ready' ? <div className="assignment-archive-empty">
-          {!issue && <p className="note">{snapshot ? '当前没有可查看的通用档案。' : '正在读取通用档案…'}</p>}
-          {issue && <button className="button" type="button" onClick={() => setRetry(value => value + 1)}>重新检查</button>}
+        {issue && <div className="assignment-archive-empty">
+          <p className="notice notice-error" role="alert">{issue}</p>
+          <button className="button" type="button" onClick={() => {
+            archiveDisclosure.current?.focus();
+            setRetry(value => value + 1);
+          }}>重新检查</button>
+        </div>}
+        {snapshot?.status !== 'ready' ? !issue && <div className="assignment-archive-empty">
+          <p className="note">{snapshot ? '当前没有可查看的通用档案。' : '正在读取通用档案…'}</p>
         </div> : <div className="assignment-file-list">
             {fileShortcuts.length > 0 && <div className="button-row" role="group" aria-label="常用档案">
               {fileShortcuts.map(([path, label]) => <button key={path} type="button" className="button"
