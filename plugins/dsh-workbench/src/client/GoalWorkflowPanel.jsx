@@ -177,6 +177,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const deliveryActionFocus = useRef(null);
   const sequence = useRef(0);
   const workflowRegion = useRef(null);
+  const pendingAcceptancePicker = useRef(null);
   const firstPlanInput = useRef(null);
   const retryReadControl = useRef(null);
   const planOperation = useRef(null);
@@ -353,17 +354,27 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       if (!busy) retryReadControl.current?.focus();
       return;
     }
-    const receiptTarget = deliveryFocus.latestReceipt ? latestAcceptedWorkflowDelivery(workflow) : deliveryFocus;
-    const step = receiptTarget && workflow?.steps.find(item => item.id === receiptTarget.stepId);
     if (workflow) onDeliveryRead(workflow);
-    if (!step || step.attempt !== receiptTarget.attempt || !openDeliveryAcceptance(step.id)) {
-      if (!error) setDeliveryFocusMessage(deliveryFocus.latestReceipt
-        ? '暂未找到可查看的验收回执。可在此核对当前分工与成果。'
-        : '该待终验步骤或轮次已变化，请核对当前工作流。');
+    let focused;
+    let fallback;
+    if (deliveryFocus.choosePending) {
+      const pending = pendingWorkflowDeliveryAcceptances(workflow);
+      focused = pending.length === 1 ? openDeliveryAcceptance(pending[0].stepId)
+        : focusDeliveryAcceptance(pendingAcceptancePicker.current, onFocusDeliveryReceipt);
+      fallback = '待验收步骤已变化。可在此查看当前进度。';
+    } else {
+      const receiptTarget = deliveryFocus.latestReceipt ? latestAcceptedWorkflowDelivery(workflow) : deliveryFocus;
+      const step = receiptTarget && workflow?.steps.find(item => item.id === receiptTarget.stepId);
+      focused = Boolean(step && step.attempt === receiptTarget.attempt && openDeliveryAcceptance(step.id));
+      fallback = deliveryFocus.latestReceipt ? '暂未找到可查看的验收回执。可在此核对当前分工与成果。'
+        : '该待终验步骤或轮次已变化，请核对当前工作流。';
+    }
+    if (!focused) {
+      if (!error) setDeliveryFocusMessage(fallback);
       workflowRegion.current?.focus();
     }
     onDeliveryFocused(handoff.id, deliveryFocus);
-  }, [busy, deliveryFocus, deliveryFocusRevision, loading, workflow, handoff.id, error, readError, onDeliveryFocused, onDeliveryRead]);
+  }, [busy, deliveryFocus, deliveryFocusRevision, loading, workflow, handoff.id, error, readError, onDeliveryFocused, onDeliveryRead, onFocusDeliveryReceipt]);
   useEffect(() => {
     if (!stepFocus || loading || readError) return;
     const frame = requestAnimationFrame(() => {
@@ -820,7 +831,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         </p>
         {canAcceptDelivery && pendingCount === 1 && <button className="button" type="button" disabled={busy}
           onClick={() => openDeliveryAcceptance(unconfirmedDeliveries[0].stepId)}>前往验收</button>}
-        {canAcceptDelivery && pendingCount > 1 && <details>
+        {canAcceptDelivery && pendingCount > 1 && <details ref={pendingAcceptancePicker}>
           <summary>选择要验收的步骤</summary>
           <ul>{unconfirmedDeliveries.map(({ stepId, stepTitle }) => <li key={stepId}>
             <button className="button" type="button" disabled={busy}

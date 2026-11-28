@@ -1139,7 +1139,8 @@ async function withWorkflowDeliveryFixture(run) {
         const followup = acceptanceScenario === 'review-owner-next-plan'
           ? [{ id: 'next-plan', title: '整理复核记录', acceptance: '交出核对清单', attempt: 0, status: 'planned' }]
           : acceptanceScenario === 'review-owner-next-acceptance' ? [another] : [];
-        const isMultiple = acceptanceScenario === 'multiple';
+        const fromArchive = acceptanceScenario?.startsWith('archive-multiple');
+        const isMultiple = acceptanceScenario === 'multiple' || fromArchive;
         const alreadyAccepted = { ...step, attempts: [first, second, { ...attempt,
           deliveryAcceptance: { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: attempt.resultDigest, note: '其他窗口已接受',
             ...(hasAcceptedOriginals ? { fileEvidence: { revision: 1, files: ['delivery.txt', 'report.txt']
@@ -1174,6 +1175,10 @@ async function withWorkflowDeliveryFixture(run) {
           ({ id, cardId, agentId, goal, execution, createdAt,
             snapshot: { card: { title: card.title, projectName: card.projectName }, agent: { name: agent.name } } }));
         const adapter = {
+          ...(fromArchive ? {
+            getGenericArchiveState: async () => ({ status: 'ready', files: [{ path: 'README.md', title: '合成任务档案' }] }),
+            previewGenericArchiveFile: async ({ path }) => ({ path, content: '# 合成任务档案', task: { id: task.id, cardId: task.cardId } }),
+          } : {}),
           ...(compact ? {
             getWorkspaceOverview: async () => {
               window.workspaceReads.overview++;
@@ -1221,6 +1226,9 @@ async function withWorkflowDeliveryFixture(run) {
           getGoalWorkflow: async (handoffId) => {
             if (reworkScenario && handoffId === reworkTask.id) return null;
             window.fixture.reads++;
+            if (acceptanceScenario === 'archive-multiple-one-left') {
+              return { ...workflow, steps: [alreadyAccepted, another] };
+            }
             if (window.holdNextWorkflowRead) {
               window.holdNextWorkflowRead = false;
               return new Promise(resolve => { window.finishHeldWorkflow = () => resolve(null); });
@@ -1394,7 +1402,7 @@ async function withWorkflowDeliveryFixture(run) {
       }, { scenario: acceptanceScenario, compact });
       await page.addScriptTag({ content: outputFiles[0].text });
       await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
-      if (acceptanceScenario === 'accepted-navigation' || /^(review|dispatch)-/.test(acceptanceScenario ?? '')) return page;
+      if (acceptanceScenario === 'accepted-navigation' || /^(review|dispatch|archive-multiple)-/.test(acceptanceScenario ?? '')) return page;
       await page.getByLabel('其他状态').selectOption('waiting');
       await page.getByRole('region', { name: '任务筛选结果' }).getByText('待用户终验', { exact: true }).waitFor();
       expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1, details: [], handoffs: [] });
@@ -2235,6 +2243,30 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       await current.close();
     }
   }), 60_000);
+
+it('opens current acceptance choices from a generic archive task', () =>
+  withWorkflowDeliveryFixture(async ({ openTodo, applyWorkspaceStyles }) => {
+    for (const scenario of ['archive-multiple-choose', 'archive-multiple-one-left']) {
+      const page = await openTodo(scenario, 760);
+      await applyWorkspaceStyles(page);
+      await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '交办台', exact: true }).click();
+      await page.getByText('查看通用协作档案', { exact: true }).click();
+      await page.getByRole('button', { name: '打开原任务', exact: true }).click();
+      const otherAcceptance = page.locator('#workflow-delivery-acceptance-other-step[open] > summary');
+      if (scenario === 'archive-multiple-choose') {
+        const choice = page.locator('.workflow-status-summary details[open] > summary').filter({ hasText: '选择要验收的步骤' });
+        await expectFocusInView(choice);
+        expect(await page.locator('details[id^="workflow-delivery-acceptance-"][open]').count()).toBe(0);
+        await choice.locator('..').getByRole('button', { name: '核对另一份成果', exact: true }).press('Enter');
+      }
+      await expectFocusInView(otherAcceptance);
+      expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
+      await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await page.getByRole('button', { name: '打开原任务', exact: true }).waitFor();
+      expect(await page.getByRole('combobox', { name: /^档案文件/ }).inputValue()).toBe('README.md');
+      await page.close();
+    }
+  }), 30_000);
 
 it('recovers review and dispatch requests and reopens the rework linked to its receipt', () =>
   withWorkflowDeliveryFixture(async ({ openTodo, openTask, applyWorkspaceStyles }) => {

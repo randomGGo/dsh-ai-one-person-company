@@ -2784,7 +2784,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const deliveries = (deliveryList ?? workspace.pendingDeliveryAcceptances ?? []).filter(item => item.handoffId === handoff.id);
           const delivery = deliveries.length === 1 ? deliveries[0] : null;
           navigation = { ...options, openTaskSection: 'workflow',
-            deliveryAcceptance: delivery ? { stepId: delivery.stepId, attempt: delivery.attempt } : null };
+            deliveryAcceptance: delivery ? { stepId: delivery.stepId, attempt: delivery.attempt }
+              : deliveries.length > 1 ? { choosePending: true } : null };
         } else if (status === 'workflow_followup') {
           navigation = { ...options, openTaskSection: 'workflow', workflowStepId: steps.get(handoff.id)?.stepId };
         } else if (fromDesk && (options.openDeskDecision || canArrangeSavedAssignment(handoff))) {
