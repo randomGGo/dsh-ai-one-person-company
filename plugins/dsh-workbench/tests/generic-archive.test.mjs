@@ -338,4 +338,28 @@ describe('generic collaboration archive', () => {
     expect(archiveWorkspace.createPersonalArchive).toHaveBeenCalledOnce();
     await expect(service.createPersonalArchive({ ...input, extra: 'x' })).rejects.toThrow('personal-archive-input-invalid');
   });
+
+  it('confirms a lost personal archive response only for its request and current readable binding', async () => {
+    const { base, service, archiveWorkspace, currentBinding } = await fixture();
+    const requestId = randomUUID();
+    const input = { background: 'b', preference: null, goal: '', status: 's', bounds: null, project: 'p' };
+    const saved = { root: path.join(base, 'personal'), created: true, bindingId: 'personal-fixture' };
+    let finish;
+    archiveWorkspace.createPersonalArchive.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unbound' });
+    const write = service.createPersonalArchive(input, requestId);
+    expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'pending' });
+    await expect(service.createPersonalArchive(input, requestId)).rejects.toThrow('personal-archive-request-already-used');
+    finish(saved);
+    expect(await write).toEqual(saved);
+    expect(archiveWorkspace.createPersonalArchive).toHaveBeenCalledOnce();
+
+    Object.assign(currentBinding, { root: saved.root, bindingId: saved.bindingId, identityValid: true });
+    expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'saved', ...saved });
+    expect(await service.getPersonalArchiveCreateReceipt(randomUUID())).toEqual({ status: 'unconfirmed' });
+    currentBinding.identityValid = false;
+    expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unconfirmed' });
+    Object.assign(currentBinding, { bindingId: 'replaced-at-same-root', identityValid: true });
+    expect(await service.getPersonalArchiveCreateReceipt(requestId)).toEqual({ status: 'unconfirmed' });
+  });
 });

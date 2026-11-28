@@ -9,7 +9,7 @@ const WORKSPACE_RECHECK_MS = 15_000;
 const OVERVIEW_SUMMARY_PREVIEW_LENGTH = 400;
 const WORKSPACE_READ_ACTIONS = new Set([
   'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
-  'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries',
+  'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries', 'getPersonalArchiveCreateReceipt',
 ]);
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);

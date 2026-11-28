@@ -248,10 +248,18 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             return { path, content: path === '00-入口/04-待归属目标.md'
               ? window.genericArchivedGoals.join('\\n') : '合成通用档案' };
           },
-          createPersonalArchive: async input => {
+          createPersonalArchive: async (input, requestId) => {
+            window.archiveCreateRequests = [...(window.archiveCreateRequests ?? []), requestId];
             window.createdArchive = input;
             window.binding = { root: '/fixture/personal', bindingId: 'fixture-binding', identityValid: true };
+            if (window.holdPersonalArchiveReceipt) return new Promise(() => {});
             return { ...window.binding, created: true };
+          },
+          getPersonalArchiveCreateReceipt: async requestId => {
+            window.archiveReceiptReads = [...(window.archiveReceiptReads ?? []), requestId];
+            if (window.personalArchiveStatus === 'pending') return { status: 'pending' };
+            return requestId === window.archiveCreateRequests?.[0]
+              ? { ...window.binding, status: 'saved', created: true } : { status: 'unconfirmed' };
           },
           bindArchiveLocation: async (root, options) => {
             window.importRequests = [...(window.importRequests ?? []), { root, options }];
@@ -1041,9 +1049,26 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByText('04-项目档案/项目-02-运营项目/04-需求与验收.md', { exact: true }).press('Enter');
       await desk.getByText(/# 需求与验收\s+读者能按三步完成发布/u).waitFor();
       expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
+      await desk.clock.install();
+      await desk.evaluate(() => { window.holdPersonalArchiveReceipt = true; window.personalArchiveStatus = 'pending'; });
       await create.click();
+      await expect.poll(() => desk.evaluate(() => window.archiveCreateRequests?.length)).toBe(1);
+      await desk.clock.fastForward(15_010);
+      await desk.getByRole('alert').filter({ hasText: '未收到建档结果。' }).waitFor();
+      const checkSave = desk.getByRole('button', { name: '核对保存结果', exact: true });
+      await checkSave.and(desk.locator(':focus')).waitFor();
+      expect(await create.count()).toBe(0);
+      const projectName = projectToRename.getByRole('textbox', { name: /^项目名称/u });
+      expect(await projectName.inputValue()).toBe('运营项目');
+      await checkSave.press('Enter');
+      await desk.getByRole('alert').filter({ hasText: '建档仍在进行，请稍后再核对。' }).waitFor();
+      await desk.evaluate(() => { window.personalArchiveStatus = 'saved'; });
+      await checkSave.press('Enter');
       await desk.getByText('协作档案已新建并绑定。', { exact: true }).waitFor();
       await input.and(desk.locator(':focus')).waitFor();
+      expect(await desk.evaluate(() => window.archiveCreateRequests.length === 1
+        && window.archiveReceiptReads.length === 2
+        && window.archiveReceiptReads.every(id => id === window.archiveCreateRequests[0]))).toBe(true);
       expect(await desk.evaluate(() => window.createdArchive)).toEqual({ ...multiDraft,
         projects: [multiDraft.projects[0], { ...multiDraft.projects[1], acceptance: '读者能按三步完成发布' }],
         tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }],

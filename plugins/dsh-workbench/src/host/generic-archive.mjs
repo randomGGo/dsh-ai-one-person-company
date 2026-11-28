@@ -7,6 +7,7 @@ import { activeWorkflowStepLabel } from '../shared/workflow-activity.mjs';
 import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 
 const ROOT_NAME = 'generic-collaboration-archive';
+const PERSONAL_ARCHIVE_REQUEST_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const USAGE_FILE = 'usage.json';
 const TASK_INDEX_FILE = '00-入口/02-任务索引.md';
 const PROJECT_INDEX_FILE = '00-入口/03-项目索引.md';
@@ -136,6 +137,8 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
     || typeof archiveWorkspace?.getArchiveLocation !== 'function') throw new Error('generic-archive-dependencies-invalid');
 
   const root = path.join(path.resolve(stateDir), ROOT_NAME);
+  const pendingPersonalCreates = new Set();
+  let personalCreateReceipt = null;
   let mutation = Promise.resolve();
   const serialize = (operation) => {
     const result = mutation.then(operation, operation);
@@ -356,12 +359,38 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
     });
   }
 
-  async function createPersonalArchive(input) {
+  async function createPersonalArchive(input, requestId) {
     if (!validPersonalArchiveInput(input)) throw new Error('personal-archive-input-invalid');
+    if (requestId !== undefined && (typeof requestId !== 'string' || !PERSONAL_ARCHIVE_REQUEST_ID.test(requestId))) {
+      throw new Error('personal-archive-request-invalid');
+    }
     if (typeof archiveWorkspace.createPersonalArchive !== 'function') throw new Error('personal-archive-service-unavailable');
-    const result = await archiveWorkspace.createPersonalArchive(input);
-    return { root: result.root, created: result.created === true, bindingId: result.bindingId };
+    if (requestId && (pendingPersonalCreates.has(requestId) || personalCreateReceipt?.requestId === requestId)) {
+      throw new Error('personal-archive-request-already-used');
+    }
+    if (requestId) pendingPersonalCreates.add(requestId);
+    try {
+      const saved = await archiveWorkspace.createPersonalArchive(input);
+      const result = { root: saved.root, created: saved.created === true, bindingId: saved.bindingId };
+      if (requestId && result.created && result.bindingId) personalCreateReceipt = { requestId, result };
+      return result;
+    } finally {
+      if (requestId) pendingPersonalCreates.delete(requestId);
+    }
   }
 
-  return Object.freeze({ getState, previewFile, savePreference, recordUsage, createPersonalArchive });
+  async function getPersonalArchiveCreateReceipt(requestId) {
+    if (typeof requestId !== 'string' || !PERSONAL_ARCHIVE_REQUEST_ID.test(requestId)) throw new Error('personal-archive-request-invalid');
+    if (pendingPersonalCreates.has(requestId)) return { status: 'pending' };
+    const location = await archiveWorkspace.getArchiveLocation();
+    if (pendingPersonalCreates.has(requestId)) return { status: 'pending' };
+    if (!location?.root) return { status: 'unbound' };
+    const receipt = personalCreateReceipt?.requestId === requestId ? personalCreateReceipt.result : null;
+    if (receipt && location.identityValid === true && location.bindingId === receipt.bindingId && location.root === receipt.root) {
+      return { status: 'saved', ...receipt };
+    }
+    return { status: 'unconfirmed' };
+  }
+
+  return Object.freeze({ getState, previewFile, savePreference, recordUsage, createPersonalArchive, getPersonalArchiveCreateReceipt });
 }

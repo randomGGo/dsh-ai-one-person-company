@@ -3,6 +3,7 @@ import { advancePersonalArchive, buildPersonalArchiveFiles, isProjectArchiveDraf
   parsePersonalArchiveDraft, personalArchiveFieldLimit, personalArchivePasteLimit, personalArchivePrompt,
   personalArchiveQuestions } from '../shared/personal-archive.mjs';
 import { personalArchiveProjectDetails, personalArchiveTaskDetails } from '../shared/personal-archive-projects.mjs';
+import { readWithDeadline } from './workspace-read.mjs';
 import './archive-personal-intake.css';
 
 const blank = () => Object.fromEntries(personalArchiveQuestions.map(({ key }) => [key, '']));
@@ -40,6 +41,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pendingRequest, setPendingRequest] = useState(null);
   const normalizedDraft = useMemo(() => draft && normalizePersonalArchiveInput(draft), [draft]);
   const files = useMemo(() => normalizedDraft && buildPersonalArchiveFiles(normalizedDraft), [normalizedDraft]);
   const projectDraft = isProjectArchiveDraft(draft);
@@ -49,12 +51,15 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
   const pasteInput = useRef(null);
   const closeButton = useRef(null);
   const closeChoice = useRef(null);
+  const checkSaveButton = useRef(null);
+  const createButton = useRef(null);
   const saving = useRef(false);
   const reviewing = draft !== null;
   const hasPastedDraft = Boolean(paste.trim());
 
   useEffect(() => { heading.current?.focus(); }, [mode, reviewing]);
   useEffect(() => { if (closing) closeChoice.current?.focus(); }, [closing]);
+  useEffect(() => { if (pendingRequest) checkSaveButton.current?.focus(); }, [pendingRequest]);
 
   const copyPrompt = async () => {
     try {
@@ -90,22 +95,52 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
     else setStep(next.step);
   };
 
+  const finishSave = (result) => {
+    const hasProjects = projectDraft ? normalizedDraft.projects.length > 0 : Boolean(normalizedDraft.project);
+    onSaved?.(result, hasProjects);
+  };
+
   const confirm = async () => {
-    if (saving.current || !normalizedDraft) return;
+    if (saving.current || pendingRequest || !normalizedDraft) return;
     saving.current = true;
     setBusy(true);
     setError('');
+    const requestId = typeof adapter.getPersonalArchiveCreateReceipt === 'function' ? globalThis.crypto.randomUUID() : undefined;
     try {
-      const result = await adapter.createPersonalArchive(normalizedDraft);
+      const result = await readWithDeadline(() => adapter.createPersonalArchive(normalizedDraft, requestId));
       if (result?.created !== true) throw new Error('archive-personal-create-unconfirmed');
-      const hasProjects = projectDraft ? normalizedDraft.projects.length > 0 : Boolean(normalizedDraft.project);
-      onSaved?.(result, hasProjects);
+      finishSave(result);
     } catch (cause) {
-      setError(cause?.message === 'archive-personal-existing-binding'
-        ? '检测到已有或不可读取的档案绑定，已停止创建。请先从工作台打开当前档案。'
-        : cause?.message === 'archive-personal-destination-exists'
-          ? '默认位置已存在档案，出于保护未覆盖任何内容。请通过原有导入入口选择并核验该档案。'
-        : '创建失败，档案未确认完成。请检查默认文档位置后重试。');
+      if (cause?.message === 'archive-personal-existing-binding') {
+        setError('检测到已有或不可读取的档案绑定，请从工作台打开当前档案。');
+      } else if (cause?.message === 'archive-personal-destination-exists') {
+        setError('默认位置已存在档案。请打开「导入已有档案」选择并核对。');
+      } else if (requestId) {
+        setPendingRequest(requestId);
+        setError('未收到建档结果。请先核对保存结果，草稿已保留。');
+      } else {
+        setError('档案未确认完成。请检查默认文档位置后重试。');
+      }
+    } finally { saving.current = false; setBusy(false); }
+  };
+
+  const checkSave = async () => {
+    if (saving.current || !pendingRequest) return;
+    saving.current = true;
+    setBusy(true);
+    try {
+      const result = await readWithDeadline(() => adapter.getPersonalArchiveCreateReceipt(pendingRequest));
+      if (result?.status === 'saved' && result.created === true && result.bindingId) finishSave(result);
+      else if (result?.status === 'unbound') {
+        setPendingRequest(null);
+        setError('当前尚未绑定档案。可以重新确认新建，草稿已保留。');
+        requestAnimationFrame(() => createButton.current?.focus());
+      } else {
+        setError(result?.status === 'pending' ? '建档仍在进行，请稍后再核对。'
+          : '当前已有绑定档案。请从交办台打开档案核对，草稿仍在此处。');
+      }
+    } catch {
+      setError('暂时无法核对保存结果。草稿已保留，可以在这里重新核对。');
     } finally { saving.current = false; setBusy(false); }
   };
 
@@ -163,19 +198,21 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
       {!files && <p className="notice notice-error" role="alert">请处理项目或任务中的提示，再确认建档。</p>}
       <div className="personal-intake-review-fields">
         {personalArchiveQuestions.filter(({ key }) => Object.hasOwn(draft, key)).map(({ key }) => <label key={key}>{reviewLabels[key]}
-          <textarea maxLength={personalArchiveFieldLimit} rows={2} disabled={busy} value={draft[key]}
+          <textarea maxLength={personalArchiveFieldLimit} rows={2} disabled={busy || Boolean(pendingRequest)} value={draft[key]}
             onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))} /></label>)}
       </div>
-      {projectDraft && <ProjectArchiveReview draft={draft} onChange={setDraft} busy={busy} />}
+      {projectDraft && <ProjectArchiveReview draft={draft} onChange={setDraft} busy={busy || Boolean(pendingRequest)} />}
       {files && <ArchiveFilePreviews files={files} grouped={projectDraft} />}
       <div className="personal-intake-actions">
-        <button className="button" type="button" disabled={busy} onClick={() => {
+        <button className="button" type="button" disabled={busy || Boolean(pendingRequest)} onClick={() => {
           if (mode === 'prompt') setPaste(JSON.stringify(draft, null, 2));
           else { setAnswers(draft); setStep(0); }
           setError('');
           setDraft(null);
         }}>{mode === 'prompt' ? '返回粘贴草稿' : '返回问答'}</button>
-        <button className="button button-primary" type="button" disabled={busy || !normalizedDraft} onClick={confirm}>{busy ? '正在创建…' : '确认新建并绑定'}</button>
+        {pendingRequest
+          ? <button className="button button-primary" type="button" ref={checkSaveButton} aria-disabled={busy} onClick={checkSave}>{busy ? '正在核对…' : '核对保存结果'}</button>
+          : <button className="button button-primary" type="button" ref={createButton} disabled={busy || !normalizedDraft} onClick={confirm}>{busy ? '正在创建…' : '确认新建并绑定'}</button>}
       </div>
     </div>}
     {!closing && error && reviewing && <p className="notice notice-error personal-intake-error" role="alert">{error}</p>}

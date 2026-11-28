@@ -219,7 +219,8 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
     previewGenericArchiveFile: (args) => { if (args.length !== 1) invalid('generic-archive-preview'); return genericArchive.previewFile(args[0]); },
     saveGenericArchivePreference: (args) => { if (args.length !== 1) invalid('generic-archive-preference'); return genericArchive.savePreference(args[0]); },
     recordGenericArchiveUsage: (args) => { if (args.length !== 1) invalid('generic-archive-usage'); return genericArchive.recordUsage(args[0]); },
-    createPersonalArchive: (args) => { if (args.length !== 1) invalid('personal-archive-create'); return genericArchive.createPersonalArchive(args[0]); },
+    createPersonalArchive: (args) => { if (args.length < 1 || args.length > 2) invalid('personal-archive-create'); return genericArchive.createPersonalArchive(...args); },
+    getPersonalArchiveCreateReceipt: (args) => { if (args.length !== 1) invalid('personal-archive-create-receipt'); return genericArchive.getPersonalArchiveCreateReceipt(args[0]); },
   };
 
   const importedDocuments = {

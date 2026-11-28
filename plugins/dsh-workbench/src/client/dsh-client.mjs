@@ -109,7 +109,9 @@ export async function apply(ctx) {
         previewGenericArchiveFile: (input) => callPage('previewGenericArchiveFile', input),
         saveGenericArchivePreference: (input) => callPage('saveGenericArchivePreference', input),
         recordGenericArchiveUsage: (input) => callPage('recordGenericArchiveUsage', input),
-        createPersonalArchive: (input) => callPage('createPersonalArchive', input),
+        createPersonalArchive: (input, requestId) => requestId
+          ? productAction('createPersonalArchive', input, requestId) : callPage('createPersonalArchive', input),
+        getPersonalArchiveCreateReceipt: (requestId) => productAction('getPersonalArchiveCreateReceipt', requestId),
         getTaskHistoryEntry: (handoffId) => productAction('getTaskHistoryEntry', handoffId),
         getUpdateState: readUpdateState,
         liveUpdate,
