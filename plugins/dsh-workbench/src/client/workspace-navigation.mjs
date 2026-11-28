@@ -48,7 +48,7 @@ export const TASK_GROUPS = [
   { id: 'failed', label: '执行失败', statuses: ['failed'] },
   { id: 'queued', label: '排队中', statuses: ['queued'] },
   { id: 'active', label: '正在执行', statuses: ['starting', 'running'] },
-  { id: 'awaiting-acceptance', label: '待用户终验', statuses: ['awaiting_acceptance'] },
+  { id: 'awaiting-acceptance', label: '成果待验收', statuses: ['awaiting_acceptance'] },
   { id: 'completed', label: '已完成', statuses: ['completed'] },
   { id: 'cancelled', label: '已撤回', statuses: ['cancelled'] },
 ];
@@ -160,7 +160,7 @@ export function taskDisplayStatus(handoff, completedWorkflowIds, pendingDelivery
   return handoff.execution?.status;
 }
 
-export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask) {
+export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask, reviewByTask) {
   const result = groups.map((group) => ({ ...group, items: [] }));
   const groupsByStatus = new Map();
   for (const group of result) {
@@ -171,7 +171,11 @@ export function tasksForGroups(handoffs, groups = TASK_GROUPS, completedWorkflow
   }
   for (const item of handoffs) {
     const status = taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask);
-    for (const group of groupsByStatus.get(status) ?? []) group.items.push(item);
+    const review = status === 'completed' && item.snapshot?.purpose !== 'query' && !completedWorkflowIds?.has(item.id)
+      ? reviewByTask?.get(item.id) : null;
+    const awaitingReview = review?.status === 'pending_review' || review?.status === 'pending_user';
+    const groupStatus = awaitingReview ? 'awaiting_acceptance' : status;
+    for (const group of groupsByStatus.get(groupStatus) ?? []) group.items.push(item);
   }
   return result;
 }

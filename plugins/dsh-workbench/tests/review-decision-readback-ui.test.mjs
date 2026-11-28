@@ -90,6 +90,25 @@ it('distinguishes current review stages in the assignment desk and opens the mat
     await tasks.getByRole('button', { name: /验收被退回的成果.*验收未通过/u }).waitFor();
     await tasks.getByRole('button', { name: /已接受的成果.*已验收/u }).press('Enter');
     await page.locator('#task-diagnostic-review-desk-accepted:focus').waitFor();
+    await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/u }).click();
+    const stateFilter = page.getByRole('combobox', { name: '其他状态', exact: true });
+    const listed = page.getByRole('region', { name: '任务筛选结果', exact: true });
+    await stateFilter.selectOption('completed');
+    await listed.getByText('已接受的成果', { exact: true }).waitFor();
+    expect(await listed.getByText('等待独立复核的成果', { exact: true }).count()).toBe(0);
+    expect(await listed.getByText('等我验收的成果', { exact: true }).count()).toBe(0);
+    await listed.getByText('已有新成果的任务', { exact: true }).waitFor();
+    await listed.getByText('还未申请验收的成果', { exact: true }).waitFor();
+    await stateFilter.selectOption('awaiting-acceptance');
+    const awaiting = listed.getByRole('region', { name: /^成果待验收/u });
+    await awaiting.getByText('等我验收的成果', { exact: true }).waitFor();
+    const review = awaiting.getByRole('button', { name: '查看复核要求：等待独立复核的成果', exact: true });
+    await review.press('Enter');
+    await page.locator('#task-diagnostic-review-desk-independent:focus').waitFor();
+    await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    await review.and(page.locator(':focus')).waitFor();
+    expect(await stateFilter.inputValue()).toBe('awaiting-acceptance');
     expect(await page.evaluate(() => window.writes)).toBe(0);
   } finally {
     await browser.close();

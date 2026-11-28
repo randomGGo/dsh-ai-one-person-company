@@ -2416,7 +2416,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     }
     const deliveryByTask = groupPendingDeliveries(pendingDeliveryAcceptances);
     const currentHandoffs = attributionHistory?.size ? handoffs.filter(task => !attributionHistory.has(task.id)) : handoffs;
-    const allGroups = tasksForGroups(currentHandoffs, TASK_GROUPS, completedWorkflowIds, deliveryByTask, activeWorkflowByTask);
+    const allGroups = tasksForGroups(currentHandoffs, TASK_GROUPS, completedWorkflowIds, deliveryByTask, activeWorkflowByTask, reviewByTask);
     if (attributionHistory?.size) allGroups.push({ id: 'attribution-history', label: '归属判断记录', statuses: [],
       items: handoffs.filter(task => attributionHistory.has(task.id)) });
     const followUpCount = todoCount(currentHandoffs, completedWorkflowIds, deliveryByTask, activeWorkflowByTask);
