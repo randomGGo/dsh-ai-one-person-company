@@ -341,12 +341,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           .find(element => element.dataset.workflowStep === stepFocus.stepId);
         const heading = step?.querySelector('header > h5');
         const pendingStep = workflow?.steps.find(item => item.id === stepFocus.stepId)?.status === 'planned';
-        const dispatchControl = pendingStep && (
-          step?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)')
-          ?? step?.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
-        );
+        const nextControl = pendingStep
+          ? step?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)')
+            ?? step?.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
+          : step?.querySelector('[data-workflow-child-start]:not(:disabled)');
         setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
-        if (heading) onFocusDeliveryReceipt?.(dispatchControl || heading, heading, { withinTaskPane: true, keepTargetVisible: Boolean(dispatchControl) });
+        if (heading) onFocusDeliveryReceipt?.(nextControl || heading, heading, { withinTaskPane: true, keepTargetVisible: Boolean(nextControl) });
       }
       onStepFocused?.(stepFocus);
     });
@@ -861,6 +861,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const filesBeforeDispatch = ['planned', 'rework'].includes(step.status) ? step.requiredFiles ?? [] : [];
         const executionProgress = workflowExecutionProgress(step, handoff, child);
         const executionActivity = executionProgress && workflowExecutionActivity(executionProgress.status);
+        const childNeedsStart = executionProgress?.status === 'pending';
         return <li key={step.id} data-workflow-step={step.id}>
           <header className="workflow-step-heading">
             <h5 tabIndex={-1}><span>步骤 {index + 1} · </span><span>{step.title}</span></h5>
@@ -910,10 +911,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           {step.status === 'dispatched' && <div>
             {executionActivity ? <p className="note">{executionActivity[1]}。</p>
               : !result && <p className="note">打开子任务可看进度。如果任务尚未开始，请先在子任务里查看启动方式。</p>}
-            {step.childHandoffId && step.assigneeId && <button className="button" type="button" disabled={busy} data-workflow-action-focus="dispatch"
+            {step.childHandoffId && step.assigneeId && <button className={childNeedsStart ? 'button button-primary' : 'button'}
+              type="button" disabled={busy} data-workflow-action-focus="dispatch" data-workflow-child-start={childNeedsStart || undefined}
               onClick={event => onViewHandoff({ id: step.childHandoffId, cardId: handoff.cardId },
-                { preserveSameCardDraft: true, expectedAgentId: step.assigneeId, trigger: event.currentTarget })}>{child?.agentId === step.assigneeId && child.cardId === handoff.cardId
-                ? '查看已派发子任务' : '读取子任务详情'}</button>}
+                { preserveSameCardDraft: true, expectedAgentId: step.assigneeId, trigger: event.currentTarget })}>{childNeedsStart
+                ? '查看子任务启动条件' : child?.agentId === step.assigneeId && child.cardId === handoff.cardId
+                  ? '查看已派发子任务' : '读取子任务详情'}</button>}
             {child && adapter.previewAssignedTaskControl && <details className="assigned-task-control-panel">
               <summary>员工在授权范围内启动此子任务</summary>
               <p>需先为父任务和子任务分别签发当前有效的 Native 授权，并为子任务选择新会话或有效的历史共享会话。这里仅授权员工最多入队一次；不启动计划、不增加模型额度，也不把父任务权限转给子任务。</p>

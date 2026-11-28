@@ -547,6 +547,7 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
         getWorkspace: async () => ({ cards: [card], agents: [agent], handoffs: [parent, child], goalWorkflowCapability: true,
           pendingDeliveryAcceptances: [], activeWorkflowSteps: [{ handoffId: parent.id, stepId: step.id, title: step.title, status: step.status,
             ...(step.status === 'dispatched' && { executionProgress: { status: child.execution.status, assigneeId: child.agentId } }) }] }),
+        getNativeTextAuthorization: async () => null,
         getGoalWorkflow: async id => {
           if (window.ownerReadFailed) throw new Error('fixture read failed');
           return id === parent.id ? current() : null;
@@ -587,9 +588,15 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await parentRow.getByRole('button', { name: /^查看已派发步骤/ }).press('Enter');
     await rows.getByRole('region', { name: /^待启动/ }).getByText('合成执行子任务', { exact: true }).waitFor();
     const panel = page.getByRole('region', { name: '目标工作流' });
-    await panel.getByRole('heading', { name: /合成步骤/ }).and(page.locator(':focus')).waitFor();
     await panel.getByText('子任务待启动', { exact: true }).waitFor();
     await panel.getByText('打开子任务核对执行范围，再决定是否启动。', { exact: true }).waitFor();
+    const openChild = panel.getByRole('button', { name: '查看子任务启动条件', exact: true });
+    await openChild.and(page.locator(':focus')).press('Enter');
+    await page.getByRole('heading', { name: '合成执行子任务', exact: true }).waitFor();
+    await page.getByRole('button', { name: '查看执行授权', exact: true }).waitFor();
+    expect(await page.evaluate(() => window.ownerWrites)).toEqual([]);
+    await page.getByRole('button', { name: '返回上一个任务：合成人工结果与复核', exact: true }).press('Enter');
+    await openChild.and(page.locator(':focus')).waitFor();
     const manual = panel.locator('details.workflow-manual-result > summary');
     const summary = panel.getByRole('textbox', { name: '成果说明' });
     const submit = panel.getByRole('button', { name: '提交结果供复核', exact: true });
@@ -2276,7 +2283,7 @@ it('recovers review and dispatch requests and reopens the rework linked to its r
         await expectFocusInView(readDetails);
         await readDetails.press('Enter');
       }
-      const view = panel.getByRole('button', { name: isReview ? '查看复核任务' : '查看已派发子任务', exact: true });
+      const view = panel.getByRole('button', { name: isReview ? '查看复核任务' : '查看子任务启动条件', exact: true });
       await expectFocusInView(view);
       await current.evaluate(() => {
         window.finishHeldAssignment();
