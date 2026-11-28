@@ -8,6 +8,7 @@ const taskGroups = {
   running: '进行中',
   done: '已完成',
 };
+const DESK_TASK_PAGE_SIZE = 8;
 const statuses = {
   pending: ['attention', '待启动'],
   failed: ['attention', '执行失败'],
@@ -95,7 +96,14 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, pendingReviews, canArrangeSavedAssignment, group, onGroupChange, onOpenTask, onOpenTarget, onViewAll, busy, headingRef }) {
+export function AssignmentTasks({ handoffs, targets, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, pendingReviews, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef }) {
+  const taskList = useRef(null);
+  const nextTaskIndex = useRef(null);
+  useEffect(() => {
+    if (nextTaskIndex.current === null) return;
+    taskList.current?.querySelectorAll('.assignment-task')[nextTaskIndex.current]?.focus();
+    nextTaskIndex.current = null;
+  }, [visibleLimit]);
   const rows = [...targets.filter(target => !target.handoffId).map(target => ({
     key: 'target:' + target.id, goal: target.goal, group: 'attention', status: target.cardId ? '待创建任务' : '待选业务卡片', target,
   })), ...handoffs.flatMap(handoff => {
@@ -117,6 +125,7 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
     return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], priority: taskStatus === 'awaiting_acceptance' ? 1 : 0, handoff }];
   })];
   const visible = rows.filter(row => row.group === group).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  const remaining = visible.length - visibleLimit;
   return <section className="assignment-tasks wb-ui-surface" aria-labelledby="assignment-tasks-title">
     <div className="assignment-section-title"><h2 id="assignment-tasks-title" tabIndex={-1} ref={headingRef}>我的任务</h2></div>
     {rows.length > 0 && <div role="group" aria-label="筛选任务状态" className="assignment-filters">
@@ -126,9 +135,9 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
         </button>
       ))}
     </div>}
-    {visible.length ? <ul className="assignment-task-list">
-      {visible.slice(0, 8).map(row => <li key={row.key}>
-        <button type="button" className="assignment-task" data-desk-handoff-id={row.handoff?.id} disabled={busy}
+    {visible.length ? <ul className="assignment-task-list" ref={taskList}>
+      {visible.slice(0, visibleLimit).map(row => <li key={row.key}>
+        <button type="button" className="assignment-task" data-desk-handoff-id={row.handoff?.id} data-desk-target-id={row.target?.id} disabled={busy}
           onClick={(event) => row.target ? onOpenTarget(row.target, event.currentTarget) : onOpenTask(row.handoff, event.currentTarget)}>
           <span className="assignment-task-copy">{taskGoalPreview(row.goal)}{row.detail && <small>{row.detail}</small>}</span>
           <span className="assignment-task-state">{row.status}</span>
@@ -136,7 +145,12 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
       </li>)}
     </ul> : <p className="empty">{rows.length === 0 ? '交办后在这里跟进进度和验收成果。'
       : `当前没有${group === 'attention' ? '需要你处理的' : group === 'running' ? '进行中的' : '已完成的'}任务。`}</p>}
-    {visible.length > 8 && <p className="note">这里显示前 8 项。<button className="text-link" type="button" disabled={busy} onClick={onViewAll}>去待办查看全部</button></p>}
+    {remaining > 0 && <p className="note">{group === 'done'
+      ? <button className="text-link" type="button" disabled={busy} onClick={onViewCompleted}>去待办查看全部</button>
+      : <button className="text-link" type="button" disabled={busy} onClick={() => {
+        nextTaskIndex.current = visibleLimit;
+        onShowMore(visibleLimit + DESK_TASK_PAGE_SIZE);
+      }}>显示更多（还有 {remaining} 项）</button>}</p>}
   </section>;
 }
 

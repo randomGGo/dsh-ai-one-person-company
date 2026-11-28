@@ -143,7 +143,15 @@ it('keeps task and review reads in their source rows and retries only the select
     expect(await deskTasks.getByRole('listitem').nth(0).innerText()).toContain('核对本期播放量');
     expect(await deskTasks.getByRole('listitem').nth(1).innerText()).toContain('复核内容互动记录');
     expect(await deskTasks.getByRole('listitem').nth(2).innerText()).toContain('待安排的目标');
-    await deskTasks.getByRole('button', { name: '去待办查看全部' }).waitFor();
+    const lastGoal = deskTasks.getByRole('button', { name: /^待安排的目标 8\s+待选业务卡片$/u });
+    expect(await lastGoal.count()).toBe(0);
+    await deskTasks.getByRole('button', { name: '显示更多（还有 4 项）' }).press('Enter');
+    await deskTasks.getByRole('button', { name: /^待安排的目标 6\s+待选业务卡片$/u }).and(page.locator(':focus')).waitFor();
+    await lastGoal.press('Enter');
+    const arrangement = page.getByRole('region', { name: '安排当前任务' });
+    await arrangement.getByText('待安排的目标 8', { exact: true }).waitFor();
+    await arrangement.getByRole('button', { name: '返回交办台' }).press('Enter');
+    await lastGoal.and(page.locator(':focus')).waitFor();
     await deskReview.press('Enter');
     await page.locator('#task-diagnostic-review-fixture-handoff-completed:focus').waitFor();
     await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
