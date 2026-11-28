@@ -399,7 +399,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     'update-no-stable-release': '暂时没有可用的稳定版。',
     'update-no-test-release': '暂时没有可用的测试版。',
     'update-no-compatible-release-asset': '当前渠道没有适用的更新包。请稍后再试。',
-    'update-no-compatible-baseline': '当前渠道暂时没有可从本机版本直接安装的更新。',
+    'update-no-compatible-baseline': '暂未找到可从当前版本安装的更新。',
     'update-current-build-unverified': '暂时无法核对本机版本。请刷新工作台后重新检查更新。',
     'update-release-baseline-invalid': '发布页的更新适用范围有误，请等待修正。',
     'update-release-baseline-mismatch': '更新包与发布页标明的适用范围不一致。原有暂存包已保留。',

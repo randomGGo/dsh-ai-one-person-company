@@ -198,7 +198,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await check.click();
       await expectText(page.locator('.release-metadata-feedback'), '无法连接 GitHub');
       await check.click();
-      await expectText(releaseStatus, '当前渠道暂时没有可从本机版本直接安装的更新。');
+      await expectText(releaseStatus, '暂未找到可从当前版本安装的更新。');
       expect(await page.getByRole('button', { name: '下载更新', exact: true }).count()).toBe(0);
       await check.click();
       await expectText(page.locator('.release-metadata-feedback'), '有新版本 0.1.2 可下载');

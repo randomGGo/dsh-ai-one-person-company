@@ -26,6 +26,8 @@ const ENTRY_LIMITS = {
 const STATE_FILE = 'update-state.json';
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const CHECKING_MESSAGE = '正在检查所选渠道的更新。';
+const RELEASE_PAGE_SIZE = 10;
+const MAX_COMPATIBILITY_PAGES = 5;
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const stageFolderName = (version, channel, digest) => `${version}-${channel}${digest ? `-release-${digest.slice(7, 23)}` : ''}`;
@@ -616,7 +618,8 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       await saveState();
       const releaseSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
       const stable = state.channel === 'stable';
-      const response = await fetchReleaseMetadata(stable ? '/latest' : '?per_page=10', releaseSignal, responses);
+      const firstPage = `?per_page=${RELEASE_PAGE_SIZE}`;
+      const response = await fetchReleaseMetadata(stable ? '/latest' : firstPage, releaseSignal, responses);
       if (response.status === 404) {
         if (!stable) throw new Error('update-release-source-unavailable');
         const list = await fetchReleaseMetadata('?per_page=1', releaseSignal, responses);
@@ -653,19 +656,25 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         const applies = candidate => candidate.baseline?.version === currentVersion && candidate.baseline.commit === installed.build.commit
           && candidate.baseline.dshCompatibility === dshCompatibility;
         if (verified && !applies(found)) {
-          const recent = stable ? safeJson(await readResponseBytes(
-            await fetchReleaseMetadata('?per_page=10', releaseSignal, responses), 1024 * 1024, releaseSignal)) : candidates;
-          if (!Array.isArray(recent)) throw new Error('update-release-invalid');
-          let compatible = null;
-          for (const candidate of recent.slice(0, 10)) {
-            let checked;
-            try { checked = validateReleaseMetadata(candidate, state.channel); }
-            catch { continue; }
-            if (applies(checked) && compareVersions(checked.version, currentVersion) > 0
-              && (!compatible || compareVersions(checked.version, compatible.version) > 0)) compatible = checked;
+          let complete = false;
+          for (let page = 1; page <= MAX_COMPATIBILITY_PAGES; page += 1) {
+            const query = page === 1 ? firstPage : `${firstPage}&page=${page}`;
+            const recent = stable ? safeJson(await readResponseBytes(
+              await fetchReleaseMetadata(query, releaseSignal, responses), 1024 * 1024, releaseSignal)) : candidates;
+            if (!Array.isArray(recent)) throw new Error('update-release-invalid');
+            let compatible = null;
+            for (const candidate of recent.slice(0, RELEASE_PAGE_SIZE)) {
+              let checked;
+              try { checked = validateReleaseMetadata(candidate, state.channel); }
+              catch { continue; }
+              if (applies(checked) && compareVersions(checked.version, currentVersion) > 0
+                && (!compatible || compareVersions(checked.version, compatible.version) > 0)) compatible = checked;
+            }
+            if (compatible) return compatible;
+            complete = !stable || recent.length < RELEASE_PAGE_SIZE;
+            if (complete) break;
           }
-          if (compatible) return compatible;
-          if (!upToDate) {
+          if (!upToDate || !complete) {
             state.latest = null;
             state.message = 'update-no-compatible-baseline';
             return;

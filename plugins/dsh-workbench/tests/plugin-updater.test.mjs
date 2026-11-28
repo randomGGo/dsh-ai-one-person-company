@@ -142,6 +142,7 @@ try {
   const markedRequests = [];
   let currentLatest = newest;
   let currentRecent = [compatibleLower, newest, newerWrongDsh, unlabeledHistory, compatible, newerWrongBuild];
+  let olderPages = [];
   let returnedCompatible = compatible;
   let returnedArchive = compatiblePackage.archive;
   const compatibleFetch = async (url) => {
@@ -149,6 +150,8 @@ try {
     markedRequests.push(`${urlPath.pathname.split('/releases')[1]}${urlPath.search}`);
     if (url.endsWith('/latest')) return response(200, currentLatest);
     if (url.endsWith('?per_page=10')) return response(200, currentRecent.map(item => item === compatible ? returnedCompatible : item));
+    const page = Number(urlPath.searchParams.get('page'));
+    if (page >= 2 && page <= olderPages.length + 1) return response(200, olderPages[page - 2]);
     if (url.endsWith('/assets/52')) return response(200, returnedArchive);
     if (url.endsWith('/tags/v0.1.0')) return response(200, returnedCompatible);
     throw new Error('Unexpected update request');
@@ -189,11 +192,30 @@ try {
   assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10']);
   assert.equal(pinnedMetadata.latest.version, '0.1.0');
   assert.equal(pinnedMetadata.staged, null);
+
+  currentRecent = Array.from({ length: 10 }, (_, index) => listedRelease(`v1.0.${10 - index}`, 60 + index,
+    compatiblePackage, newest.assets[0].label));
+  olderPages = [[newerWrongDsh, compatibleLower, compatible, newerWrongBuild]];
+  requestOffset = markedRequests.length;
+  const olderMetadata = await pinned.refreshMetadata();
+  assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10', '?per_page=10&page=2']);
+  assert.equal(olderMetadata.latest.version, '0.1.0');
+  assert.equal(olderMetadata.staged, null);
   requestOffset = markedRequests.length;
   assert.equal((await pinned.checkNow()).staged.version, '0.1.0');
-  assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10', '/assets/52']);
+  assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10', '?per_page=10&page=2', '/assets/52']);
+
+  olderPages = [currentRecent, currentRecent, currentRecent, currentRecent, [compatible]];
+  requestOffset = markedRequests.length;
+  const cappedSearch = await pinned.refreshMetadata();
+  assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10', ...[2, 3, 4, 5].map(page => `?per_page=10&page=${page}`)]);
+  assert.equal(cappedSearch.latest, null);
+  assert.equal(cappedSearch.message, 'update-no-compatible-baseline');
+
   currentRecent = [currentLatest, newest, unlabeledHistory, newerWrongBuild, newerWrongDsh];
+  requestOffset = markedRequests.length;
   const pinnedWithoutUpdate = await pinned.refreshMetadata();
+  assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10']);
   assert.equal(pinnedWithoutUpdate.latest.status, 'up-to-date');
   assert.equal(pinnedWithoutUpdate.message, '当前版本暂无可用更新。');
   await pinned.close();
