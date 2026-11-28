@@ -80,6 +80,7 @@
 .workbench .workflow-rework-comparison > section { min-width: 0; padding: 8px; border: 1px solid #31434e; border-radius: 6px; overflow-wrap: anywhere; }
 .workbench .workflow-rework-comparison h6 { margin: 0 0 6px; font-size: inherit; }
 .workbench .goal-workflow-continuation { display: grid; gap: 8px; margin: 10px 0; padding: 10px; border: 1px solid #3a5360; border-radius: 8px; background: #16262e; }
+.workbench .continuation-setup:not(:has(> .workflow-continuation-config[open])) > .workflow-continuation-refresh { display: none; }
 .workbench .goal-workflow-continuation .review-queue-row { display: flex; flex-direction: column; align-items: stretch; box-sizing: border-box; width: 100%; min-width: 0; }
 .workbench .goal-workflow-continuation .review-queue-row > div, .workbench .goal-workflow-continuation .review-queue-row > .button { box-sizing: border-box; width: 100%; min-width: 0; }
 .workbench .goal-workflow-continuation h4, .workbench .goal-workflow-continuation p { margin: 0; }

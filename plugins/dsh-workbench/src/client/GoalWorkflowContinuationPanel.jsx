@@ -416,6 +416,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const incompatibleStage = workflow.steps.find(step => usesPriorStageBinding(step) && !priorStages.has(step.id));
   const unsupportedStage = workflow.steps.find(step => (step.executionKind ?? 'local_text') !== 'local_text'
     || !['planned', 'rework', 'accepted', 'dispatched', 'submitted'].includes(step.status));
+  const canConfigureNew = grant === null && !incompatibleStage && !unsupportedStage && !renewing;
+  const compactSetup = canConfigureNew && !loading && !readError && !issueState && !error;
   const missingRoles = workflow.steps.some(step => {
     if (usesPriorStageBinding(step)) return false;
     const executor = assignments.assigneeAgentIds[step.id];
@@ -445,12 +447,11 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     restoreStatusFocus.current = false;
     statusRefreshControl.current?.focus();
   }, [renewing]);
-  return <section className="goal-workflow-continuation" aria-label="工作流连续推进授权">
-    <h4>连续推进授权</h4>
+  return <section className={`goal-workflow-continuation${compactSetup ? ' continuation-setup' : ''}`} aria-label="工作流连续推进授权">
+    {!compactSetup && <h4>连续推进授权</h4>}
     {loading && <p role="status">正在读取授权状态…</p>}
     {readError && <p role="alert">{readError}{grant !== undefined ? '下方保留上次读取状态。请重试后再操作。' : '请重试读取当前任务的授权状态。'}</p>}
-    {!loading && !readError && grant === null && !issueLocked && <p role="status">尚未授权。</p>}
-    {!renewing && <div className="button-row">
+    {!renewing && <div className="button-row workflow-continuation-refresh">
       <button ref={statusRefreshControl} className="button" type="button" aria-disabled={stageBusy} onClick={() => {
         if (!stageBusy) return refreshStatus();
       }}>{readError ? '重试读取阶段状态' : '刷新阶段状态'}</button>
@@ -487,11 +488,13 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         continuationError={decisionContinuationError} onRefresh={refreshStatus} onViewHandoff={onViewHandoff}
         onAnswerChange={(decisionId, version, optionId) => setDecisionAnswers((value) => ({ ...value, [decisionId]: { version, optionId } }))}
         onAnswer={answerDecision} />}
-    </> : !loading && !readError && (incompatibleStage ? <p role="status">「{incompatibleStage.title || '当前阶段'}」已有执行或复核记录，缺少连续推进授权绑定。请在对应工作流步骤中继续处理。</p>
+    </> : (canConfigureNew || (!loading && !readError)) && (incompatibleStage ? <p role="status">「{incompatibleStage.title || '当前阶段'}」已有执行或复核记录，缺少连续推进授权绑定。请在对应工作流步骤中继续处理。</p>
       : unsupportedStage ? <p role="status">「{unsupportedStage.title || '当前阶段'}」的执行类型或当前状态无法加入连续推进。请在对应工作流步骤中处理。</p>
       : <details className="workflow-continuation-config" open={renewing || undefined}>
       <summary>{renewing ? '重新配置剩余阶段' : '配置连续推进授权'}</summary>
-      <p>{grant ? `已累计使用 ${grant.dispatches} 次派发、${grant.modelRequests} 次模型分发。新上限按累计总数填写。` : '为各阶段选择执行人与独立复核人，预览范围后再确认。确认授权后，工作流可以按计划连续推进。'}</p>
+      {!loading && !readError && <>
+      <p>{grant ? `已累计使用 ${grant.dispatches} 次派发、${grant.modelRequests} 次模型分发。新上限按累计总数填写。`
+        : `${issueLocked ? '' : '尚未授权。'}你可以逐步派发，也可以在这里选好执行人与复核人，确认授权后按计划推进。`}</p>
       <p>默认处理任务文本。可另选 DSH 文本文件工具，复核保持只读。档案、终端、网络、外发和指标写回沿各自的授权流程。</p>
       <p>请求上限按 DSH 发起请求的次数计算。费用、Token 和服务商内部重试单独计算。</p>
       {workflow.steps.map((step, index) => {
@@ -575,6 +578,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         <button className="button button-primary" type="button" disabled={busy || missingRoles || invalidTtl || invalidModelRequests || invalidDispatches} aria-disabled={issueLocked} onClick={issue}>
           {preview.ownerRecoveryEvidence ? '明确续签母授权（保持阶段暂停）' : '确认一次性授权并启动'}</button>
       </div>}
+      </>}
     </details>)}
     {issueState && <div className="execution-isolation-note">
       <p role={['unconfirmed', 'rejected'].includes(issueState.phase) ? 'alert' : 'status'}>{issueState.message}</p>

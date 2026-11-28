@@ -355,9 +355,16 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await configure.waitFor();
     const executor = continuation.getByRole('combobox', { name: '连续推进执行人 · 阶段 1', exact: true });
     const reviewer = continuation.getByRole('combobox', { name: '连续推进独立复核人 · 阶段 1', exact: true });
+    const refreshStage = continuation.getByRole('button', { name: '刷新阶段状态', exact: true });
+    expect(await continuation.getByRole('heading', { name: '连续推进授权', exact: true }).count()).toBe(0);
+    expect(await continuation.getByText(/^尚未授权。/).isVisible()).toBe(false);
+    expect(await refreshStage.isVisible()).toBe(false);
     expect(await executor.isVisible()).toBe(false);
     await configure.press('Enter');
     await executor.waitFor();
+    await refreshStage.press('Enter');
+    await executor.waitFor();
+    await refreshStage.and(page.locator(':focus')).waitFor();
     const previewRoles = continuation.getByRole('button', { name: '预览授权范围', exact: true });
     expect(await previewRoles.isDisabled()).toBe(true);
     await reviewer.selectOption('reviewer');
