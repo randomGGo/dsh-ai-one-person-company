@@ -334,6 +334,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             if (window.lateInitialOverviewEmpty) return { ...common, cards: [], handoffs: [], overviewHandoffs: [], workspaceRevision: 'late-empty' };
           }
           if (window.emptyOverview) return { ...common, cards: [], handoffs: [], overviewHandoffs: [], workspaceRevision: 'fixture-overview' };
+          if (window.deskQueueScenario) return { ...common, unassignedTargets: [], handoffs: [],
+            overviewHandoffs: overviewHandoffs.filter(item => item.id.startsWith('desk-completed-')
+              || (window.deskQueueScenario === 'active' && item.id === 'desk-active-review')),
+            workspaceRevision: 'fixture-desk-' + window.deskQueueScenario };
           return { ...common, handoffs: [], overviewHandoffs, workspaceRevision: 'fixture-overview' };
         },
         getWorkspace: async () => {
@@ -968,6 +972,38 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '待办', exact: false }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByRole('textbox', { name: '交办目标' }).waitFor();
     } finally { await desk.close(); }
+    const returningDesk = await browser.newPage({ viewport: { width: 540, height: 660 }, serviceWorkers: 'block' });
+    try {
+      returningDesk.setDefaultTimeout(3500);
+      await returningDesk.route('**/*', route => route.abort());
+      await returningDesk.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+      await returningDesk.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; window.deskQueueScenario = 'active'; });
+      await returningDesk.addScriptTag({ content: bundle });
+      await returningDesk.evaluate(() => window.mount());
+      const tasks = returningDesk.getByRole('region', { name: '我的任务', exact: true });
+      const ongoing = tasks.getByRole('button', { name: /^进行中 \d+/u });
+      const completed = tasks.getByRole('button', { name: /^已完成 \d+/u });
+      const active = tasks.getByRole('button', { name: /合成正在复核.*复核人正在复核/u });
+      const refresh = returningDesk.getByRole('button', { name: '刷新工作台', exact: true });
+      const refreshSuccess = returningDesk.getByText('已从 DSH 刷新工作台数据', { exact: true });
+      await active.waitFor();
+      expect(await ongoing.getAttribute('aria-pressed')).toBe('true');
+      await returningDesk.evaluate(() => { window.deskQueueScenario = 'done'; });
+      await refresh.press('Enter');
+      await refreshSuccess.waitFor();
+      expect(await completed.getAttribute('aria-pressed'), await tasks.textContent()).toBe('true');
+      await tasks.locator('button[data-desk-handoff-id="desk-completed-0"]').waitFor();
+
+      await ongoing.press('Enter');
+      await tasks.getByText('当前没有进行中的任务。', { exact: true }).waitFor();
+      await returningDesk.evaluate(() => { window.deskQueueScenario = null; });
+      await refresh.press('Enter');
+      await refreshSuccess.waitFor();
+      await active.waitFor();
+      expect(await ongoing.getAttribute('aria-pressed')).toBe('true');
+      await tasks.getByRole('button', { name: /^待我处理 \d+/u }).press('Enter');
+      await tasks.getByRole('button', { name: /较早的合成目标/u }).waitFor();
+    } finally { await returningDesk.close(); }
     const archiveScope = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
     try {
       archiveScope.setDefaultTimeout(3500);

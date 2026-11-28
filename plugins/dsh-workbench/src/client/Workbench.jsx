@@ -605,7 +605,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, []);
   const developmentAcceptanceEnabled = preview && Boolean(DevelopmentAcceptancePage);
   const [activeTab, setActiveTab] = useState(developmentAcceptanceEnabled ? DEV_ACCEPTANCE_TAB.id : assignmentDeskEnabled ? 'desk' : 'overview');
-  const [deskFilter, setDeskFilter] = useState('attention');
+  const [deskFilter, setDeskFilter] = useState(null);
   const [deskTaskLimit, setDeskTaskLimit] = useState(undefined);
   const [deskReturnHandoffId, setDeskReturnHandoffId] = useState(null);
   const [dismissedDeskArchiveState, setDismissedDeskArchiveState] = useState(null);
@@ -2595,7 +2595,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     focusCeoGoalReceipt.current = document.activeElement === control.current;
     setCeoGoal('');
     ceoRequestId.current = null;
-    if (activeTab === 'desk') setDeskFilter('attention');
+    if (activeTab === 'desk') {
+      if (deskFilter !== 'attention') setDeskTaskLimit(undefined);
+      setDeskFilter('attention');
+    }
     setCeoSavedTargetId(target.id);
     setCeoGoalSaveFeedback(null);
     setDeskArchiveGoalRevision(value => value + 1);
@@ -4592,11 +4595,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
         </div>
         <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} completedWorkflowIds={completedWorkflowIds} needsWorkflowDecision={deskWorkflowDecisions} reviewRequests={workspace.reviewRequests} canArrangeSavedAssignment={canArrangeSavedAssignment}
-          group={deskFilter} onGroupChange={(group, keepReturnedTask) => {
+          selectedGroup={deskFilter} onGroupChange={(group, keepReturnedTask) => {
             if (!keepReturnedTask) setDeskReturnHandoffId(null);
             if (group !== deskFilter) setDeskTaskLimit(undefined);
             setDeskFilter(group);
-          }} visibleLimit={deskTaskLimit} onShowMore={setDeskTaskLimit} headingRef={deskTasksHeading} busy={busy} returnHandoffId={deskReturnHandoffId} readFeedback={deskRowReadFeedback}
+          }} visibleLimit={deskTaskLimit} onShowMore={(group, limit) => {
+            setDeskFilter(group);
+            setDeskTaskLimit(limit);
+          }} headingRef={deskTasksHeading} busy={busy} returnHandoffId={deskReturnHandoffId} readFeedback={deskRowReadFeedback}
           onOpenTarget={target => openDeskTarget(target.id)} onViewCompleted={viewCompletedDeskTasks} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />

@@ -109,7 +109,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId, readFeedback }) {
+export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, selectedGroup, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId, readFeedback }) {
   const taskList = useRef(null);
   const nextTaskIndex = useRef(null);
   const focusedReturn = useRef(null);
@@ -157,6 +157,9 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
     return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], detail,
       priority: taskStatus === 'awaiting_acceptance' ? 1 : 0, handoff }];
   })];
+  const counts = { attention: 0, running: 0, done: 0 };
+  for (const row of rows) counts[row.group] += 1;
+  const group = selectedGroup ?? Object.keys(taskGroups).find(id => counts[id] > 0) ?? 'attention';
   const visible = rows.filter(row => row.group === group).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   const returnedTask = returnHandoffId ? rows.find(row => row.handoff?.id === returnHandoffId) : null;
   const returnedGroup = returnedTask?.group;
@@ -179,7 +182,7 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
     {rows.length > 0 && <div role="group" aria-label="筛选任务状态" className="assignment-filters">
       {Object.entries(taskGroups).map(([id, label]) => (
         <button type="button" key={id} className="button" aria-pressed={group === id} onClick={() => onGroupChange(id)}>
-          {label} <span>{rows.filter(row => row.group === id).length}</span>
+          {label} <span>{counts[id]}</span>
         </button>
       ))}
     </div>}
@@ -199,7 +202,7 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
       ? <button className="text-link" type="button" disabled={busy} onClick={onViewCompleted}>去待办查看全部</button>
       : <button className="text-link" type="button" disabled={busy} onClick={() => {
         nextTaskIndex.current = visibleLimit;
-        onShowMore(visibleLimit + DESK_TASK_PAGE_SIZE);
+        onShowMore(group, visibleLimit + DESK_TASK_PAGE_SIZE);
       }}>显示更多（还有 {remaining} 项）</button>}</p>}
   </section>;
 }
