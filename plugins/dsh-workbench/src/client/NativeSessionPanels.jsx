@@ -233,7 +233,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
     catch (error) { setMessage(error?.message ?? '撤回失败。'); }
     finally { setLoading(false); }
   };
-  if (!allowConfiguration) {
+  if (!allowConfiguration || handoff?.execution?.status === 'completed') {
     if (!grant && !selected && !message) return null;
     return <details className="team-workflow-details managed-session-choice">
       <summary>受管会话记录</summary>

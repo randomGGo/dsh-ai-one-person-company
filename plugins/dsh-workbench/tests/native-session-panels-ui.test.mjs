@@ -77,7 +77,7 @@ it('invalidates the history preview and ignores delayed session choices when Nat
         import { ManagedSessionChoicePanel } from './NativeSessionPanels.jsx';
 
         const handoff = { id: 'fixture-task', snapshot: {}, execution: { status: 'pending' } };
-        const fixture = { reads: [], modes: [], candidates: [], grants: 0 };
+        const fixture = { reads: [], modes: [], candidates: [], grants: 0, revoked: [] };
         window.fixture = fixture;
         let currentAuthorization = 'grant-a';
         const adapter = {
@@ -92,6 +92,10 @@ it('invalidates the history preview and ignores delayed session choices when Nat
             }
             if (currentAuthorization === 'grant-executor') return Promise.resolve({ mode: 'unselected', manualFileSession: { role: 'executor' } });
             if (currentAuthorization === 'grant-reviewer') return Promise.resolve({ mode: 'unselected', manualFileSession: { role: 'reviewer' } });
+            if (currentAuthorization === 'grant-completed-history') return Promise.resolve({
+              mode: 'reuse', selection: { sourceSessionId: '合成历史会话', status: 'consumed' },
+              historyGrant: { grantId: 'fixture-history-grant', status: 'active', revokedAt: fixture.revoked.length ? Date.now() : null },
+            });
             return Promise.resolve({ mode: 'new' });
           },
           async previewManagedSessionReuse({ handoffId, sessionId }) {
@@ -101,12 +105,13 @@ it('invalidates the history preview and ignores delayed session choices when Nat
           },
           async issueManagedSessionHistoryGrant() { fixture.grants += 1; },
           async chooseManagedSessionForHandoff() {},
-          async revokeManagedSessionHistoryGrant() {},
+          async revokeManagedSessionHistoryGrant({ grantId }) { fixture.revoked.push(grantId); },
         };
         function Fixture() {
           const [authorizationId, setAuthorizationId] = useState(currentAuthorization);
           window.renewAuthorization = (id) => { currentAuthorization = id; setAuthorizationId(id); };
-          return <ManagedSessionChoicePanel adapter={adapter} handoff={handoff}
+          return <ManagedSessionChoicePanel adapter={adapter}
+            handoff={authorizationId.startsWith('grant-completed') ? { ...handoff, execution: { status: 'completed' } } : handoff}
             authorization={{ authorizationId, status: 'active' }} formatDate={() => '合成有效期'}
             onChoiceUpdated={(taskId, mode) => fixture.modes.push({ taskId, mode })} />;
         }
@@ -164,6 +169,19 @@ it('invalidates the history preview and ignores delayed session choices when Nat
     expect(await session.count()).toBe(0);
     expect(await preview.count()).toBe(0);
     expect(await page.evaluate(() => window.fixture.candidates)).toEqual(['grant-a', 'grant-c']);
+    await page.evaluate(() => window.renewAuthorization('grant-completed'));
+    await page.waitForFunction(() => window.fixture.reads.includes('grant-completed'));
+    expect(await page.getByRole('heading', { name: '本任务使用哪个受管 Session' }).count()).toBe(0);
+    expect(await page.getByText('受管会话记录', { exact: true }).count()).toBe(0);
+    await page.evaluate(() => window.renewAuthorization('grant-completed-history'));
+    const sessionRecord = page.getByText('受管会话记录', { exact: true });
+    await sessionRecord.waitFor();
+    const selected = page.getByText(/选择的会话：合成历史会话/);
+    expect(await selected.isVisible()).toBe(false);
+    await sessionRecord.press('Enter');
+    await selected.waitFor();
+    await page.getByRole('button', { name: '撤回历史共享授权', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.fixture.revoked)).toEqual(['fixture-history-grant']);
   } finally {
     await browser.close();
   }
@@ -552,6 +570,8 @@ it('keeps the workbench start button disabled until the current authorization ch
     await refresh.click();
     await results.getByRole('button', { name: '查看任务：合成直接取消任务', exact: true }).click();
     const taskSummary = page.locator('details.handoff-row > summary').filter({ hasText: '合成启动绑定任务' });
+    expect(await taskSummary.isVisible()).toBe(false);
+    await page.getByRole('button', { name: /^展开同卡交办记录/ }).press('Enter');
     if (await taskSummary.evaluate(element => element.parentElement.open)) await taskSummary.click();
     expect(await start.isVisible()).toBe(false);
     await page.evaluate(() => { window.staleNativeSettings = true; window.holdStaleNativeRead = true; });
