@@ -176,6 +176,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         completedWorkflowHandoffIds: ['desk-completed-1'],
         completedWorkflowDeliverySummaries: [{ handoffId: 'desk-completed-1', acceptedSteps: 2, totalSteps: 2, attempt: null, acceptedAt: '2026-11-27T00:00:00Z' }],
       });
+      window.setDeskOwnerStatus = status => { common.agents = [{ ...deskOwner, status }]; };
       const projectCard = { id: 'project-from-archive', title: '运营项目', projectName: '运营项目', metrics: [] };
       const projectFolder = '04-项目档案/项目-02-运营项目';
       const projectStatus = { name: '02-项目当前状态.md', type: 'markdown', readAllowed: true,
@@ -1135,6 +1136,26 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await assignee.selectOption('desk-owner');
       expect(await dispatch.isEnabled()).toBe(true);
       await assignee.selectOption('');
+      const refreshRoster = firstGoal.getByRole('button', { name: '刷新工作台', exact: true });
+      await firstGoal.evaluate(() => window.setDeskOwnerStatus('retired'));
+      await refreshRoster.press('Enter');
+      const configureExecutor = workflow.getByRole('button', { name: '前往 Agent 设置', exact: true });
+      await configureExecutor.waitFor();
+      expect(await dispatch.count()).toBe(0);
+      await configureExecutor.press('Enter');
+      const returnToStep = firstGoal.getByRole('button', { name: '返回原步骤', exact: true });
+      await returnToStep.waitFor();
+      await returnToStep.press('Enter');
+      await configureExecutor.and(firstGoal.locator(':focus')).waitFor();
+      await configureExecutor.press('Enter');
+      await returnToStep.waitFor();
+      await firstGoal.evaluate(() => window.setDeskOwnerStatus('enabled'));
+      await refreshRoster.press('Enter');
+      await firstGoal.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
+      await returnToStep.press('Enter');
+      await assignee.and(firstGoal.locator(':focus')).waitFor();
+      expect(await assignee.inputValue()).toBe('');
+      expect(await dispatch.isEnabled()).toBe(false);
       const coordination = firstGoal.getByRole('button', { name: '查看协调任务授权', exact: true });
       await coordination.press('Enter');
       await taskRecord.locator('details.native-text-authorization-panel[open] > summary')

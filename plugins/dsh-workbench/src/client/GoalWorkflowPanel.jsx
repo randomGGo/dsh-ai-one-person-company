@@ -20,6 +20,11 @@ import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflo
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines,
   WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 
+export function canAssignWorkflowAgent(agent, card) {
+  return Boolean(card && agent.status === 'enabled'
+    && (agent.id === card.responsibleAgentId || agent.projectName === card.projectName));
+}
+
 function WorkflowRelatedTask({ title, numberLabel, assignment, reviewer, children }) {
   return <div className="workflow-related-task">
     <div className="workflow-related-task-header">
@@ -124,7 +129,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
 }
 
 export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
-  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, renderRelatedSections }) {
+  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, onConfigureExecutor, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
   const [retryRevision, setRetryRevision] = useState(0);
@@ -191,6 +196,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const currentRead = workflowRead?.scope === scope ? workflowRead : null;
   const workflow = currentRead?.workflow ?? null;
   const waitingForDispatch = workflow?.status === 'active' && workflow.steps.length > 0 && workflow.steps.every(step => step.status === 'planned');
+  const eligibleAgents = agents.filter(agent => canAssignWorkflowAgent(agent, handoff.snapshot.card));
+  const projectName = handoff.snapshot.card?.projectName;
   const planStatus = planSave?.scope === scope ? planSave : null;
   const planLocked = Boolean(planDraft?.needsReadback || ['saving', 'checking'].includes(planStatus?.phase));
   const reworkStepKey = JSON.stringify(workflow?.steps.map(step => step.id) ?? []);
@@ -210,7 +217,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     planActionFocus.current = null;
     const document = pending.control.ownerDocument;
     if (document.activeElement !== pending.control && document.activeElement !== document.body) return;
-    const target = workflow ? workflowRegion.current?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)') ?? workflowRegion.current
+    const target = workflow ? workflowRegion.current?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled), [data-workflow-configure-executor]:not(:disabled)') ?? workflowRegion.current
       : planLocked ? checkPlanControl.current : savePlanControl.current;
     target?.scrollIntoView({ block: 'nearest' });
     target?.focus({ preventScroll: true });
@@ -324,7 +331,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     const heading = step?.querySelector('header > h5');
     if (!heading) return false;
     const status = workflow?.steps.find(item => item.id === stepId)?.status;
-    const nextControl = status === 'planned'
+    const nextControl = ['planned', 'rework'].includes(status)
       ? step.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)')
         ?? step.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
       : step.querySelector(status === 'submitted' ? workflowReviewNext
@@ -707,7 +714,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     {stepFocusMessage && <p role="status">{stepFocusMessage}</p>}
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
     {planStatus?.phase === 'complete' && waitingForDispatch
-      && <p role="status">{planStatus.message}</p>}
+      && <p role="status">{eligibleAgents.length ? planStatus.message : '分工已保存。请先配置可用的执行人。'}</p>}
     {workflow && planDraft && <details className="workflow-suggestion">
       <summary>查看保留的计划草稿</summary>
       <p>当前任务已有不同的计划。原草稿仍可在本次打开工作台期间查看。</p>
@@ -903,7 +910,6 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             || ['queued', 'running', 'outcome_unknown'].includes(item.status)));
         const expiredAssignedControl = child && assignedControls?.find((item) => item.childHandoffId === child.id
           && item.status === 'authorized' && item.expiresAt <= Date.now());
-        const eligibleAgents = agents.filter((agent) => agent.status === 'enabled' && (agent.id === handoff.snapshot.card.responsibleAgentId || agent.projectName === handoff.snapshot.card.projectName));
         const eligibleReviewers = agents.filter((agent) => agent.status === 'enabled' && agent.id !== step.assigneeId
           && (agent.projectName === null || agent.projectName === handoff.snapshot.card.projectName));
         const dispatchSelection = dispatchDraft?.agentId ?? step.assigneeId ?? '';
@@ -948,7 +954,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               })}>{collectionTask ? '查看收集任务' : '读取收集任务详情'}</button>
           </WorkflowRelatedTask>}
           {['planned', 'rework'].includes(step.status) && <section className="workflow-step-actions" aria-label={`手动派发 · 步骤 ${index + 1}`}>
-            <div className="button-row">
+            {(pendingDispatch || eligibleAgents.length > 0) && <div className="button-row">
               <label>执行人<select data-workflow-dispatch-assignee aria-label={`手动派发执行人 · 步骤 ${index + 1}`} disabled={busy || Boolean(pendingDispatch) || !eligibleAgents.length}
                 value={dispatchAgent?.id ?? ''} onChange={(event) => writeAssignment(dispatchKey, { agentId: event.target.value })}>
                 <option value="">选择执行人</option>{eligibleAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
@@ -958,9 +964,14 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                 onClick={event => act({ action: 'dispatch', stepId: step.id, attempt: step.attempt, agentId: dispatchAgent.id }, event.currentTarget)}>派发子任务</button>
               {pendingDispatch && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="dispatch"
                 onClick={event => act({ ...pendingDispatch, action: 'read-dispatch' }, event.currentTarget)}>核对派发状态</button>}
-            </div>
+            </div>}
             {pendingDispatch && !assignmentProgress && <p role="status">上次派发结果尚未核对。请先核对当前步骤。</p>}
-            {!pendingDispatch && !eligibleAgents.length && <p className="note">此步骤暂无可用的执行 Agent。</p>}
+            {!pendingDispatch && !eligibleAgents.length && <>
+              <p className="note">暂无可用执行人。可启用原卡片负责人，或配置{projectName ? <>归属「{projectName}」的 Agent</> : '未归属项目的 Agent'}。</p>
+              {onConfigureExecutor && <button className="button button-primary" type="button" disabled={busy}
+                data-workflow-configure-executor data-workflow-action-focus="dispatch"
+                onClick={() => onConfigureExecutor(step.id)}>前往 Agent 设置</button>}
+            </>}
             {!pendingDispatch && eligibleAgents.length > 0 && dispatchSelection && !dispatchAgent && <p className="note">此前选择的执行 Agent 已不可用，请重新选择。</p>}
           </section>}
           {assignmentProgress?.kind === 'dispatch' && <p role="status">{assignmentProgress.label}</p>}

@@ -22,7 +22,7 @@ import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSession
 import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
 import { HandoffCardSearch, HandoffCardSelect, HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
-import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
+import { canAssignWorkflowAgent, GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
 import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { savedGoalNextStep } from '../shared/saved-goal.mjs';
@@ -557,6 +557,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [focusedHistoryId, setFocusedHistoryId] = useState(null);
   const [handoffFocusRequest, setHandoffFocusRequest] = useState(null);
   const [workflowStepFocus, setWorkflowStepFocus] = useState(null);
+  const [dispatchAgentReturn, setDispatchAgentReturn] = useState(null);
   const [linkedTaskTrail, setLinkedTaskTrail] = useState([]);
   const [deliveryFocusByTask, setDeliveryFocusByTask] = useState({});
   const [executionPreflights, setExecutionPreflights] = useState({});
@@ -3970,6 +3971,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
+    if (activeTab === 'agentSettings') setDispatchAgentReturn(null);
     if (activeTab === 'aiWork') { setArchiveSourceOrigin(null); setArchiveOpenRequest(null); }
     setTaskOpenFeedback(null);
     if (activeTab === 'agentSettings' && graphAgentJourney) {
@@ -4016,6 +4018,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     requestAnimationFrame(() => {
       (findControl?.() ?? workbenchNav.current?.querySelector('[aria-current="page"]'))?.focus();
     });
+  };
+
+  const configureDispatchAgent = (task, stepId) => {
+    if (!changeTab('agentSettings')) return;
+    setDispatchAgentReturn({ adapter, task, stepId });
+    requestAnimationFrame(() => workbenchNav.current?.querySelector('[aria-current="page"]')?.focus());
+  };
+
+  const returnToDispatchStep = async (event) => {
+    if (dispatchAgentReturn?.adapter !== adapter || busyRef.current) return;
+    if (hasUnsavedDraft) { setError('请先保存或放弃 Agent 草稿，再返回步骤。'); return; }
+    const { task, stepId } = dispatchAgentReturn;
+    const opened = await viewOverviewHandoff(task, { openTaskSection: 'workflow', workflowStepId: stepId,
+      expectedCardId: task.cardId, trigger: event.currentTarget });
+    if (!opened) { setError('暂时无法打开原步骤，可以重试。'); return; }
+    setDispatchAgentReturn(null);
+    setActiveTab('todo');
   };
 
   const openReleaseCenter = (checkMetadata) => {
@@ -4304,7 +4323,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       ? selectedTaskReviews.length
         ? '旧验收不适用于当前成果' : '尚未记录验收'
       : null;
-  const selectedTaskNext = activeWorkflowShortcut ? selectedTaskActivity.next
+  const needsWorkflowExecutor = ['planned', 'rework'].includes(selectedWorkflow?.activeStep?.status)
+    && !workspace.agents.some(agent => canAssignWorkflowAgent(agent, selectedTask.snapshot?.card));
+  const selectedTaskNext = activeWorkflowShortcut
+    ? (needsWorkflowExecutor ? '请先配置执行人，再回来派发这一步。' : selectedTaskActivity.next)
     : selectedWorkflow?.deliveries.length ? '复核已通过，可以查看成果并验收。'
     : arrangeSelectedAssignment ? selectedTaskActivity.next
     : attributionHistory.has(selectedTask?.id) ? '可查阅原归属判断。'
@@ -4724,6 +4746,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </div>}
       {!needsAgentCatalog && (activeTab === 'agentSettings' || readingAgentCardHistory || readingAgentArchiveHistory) && <AgentSettingsPage hidden={activeTab !== 'agentSettings'}
         initialTeamProposal={teamProposalRequest}
+        onReturnToDispatchStep={dispatchAgentReturn?.adapter === adapter ? returnToDispatchStep : undefined}
         canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
         adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId}
         onOpenArchiveSettings={workspace.archiveWorkspaceCapability === true || (preview && adapter?.persistentPreview === true) ? openAgentArchiveSettings : undefined} retirementBlocked={hasUnsavedDraft}
@@ -5375,6 +5398,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onFocusDeliveryReceipt={focusTaskRegionControl}
                 stepFocus={activeTab === 'todo' && selectedHandoffId === item.id && workflowStepFocus?.handoffId === item.id ? workflowStepFocus : null}
                 onStepFocused={finishWorkflowStepFocus}
+                onConfigureExecutor={activeTab !== 'agentSettings' ? stepId => configureDispatchAgent(item, stepId) : undefined}
                 onRefreshWorkspace={refreshGoalWorkflowWorkspace} onDeliveryRead={syncWorkflowTodo} refreshToken={goalWorkflowRefreshNonce}
                 deliveryFocus={selectedHandoffId === item.id ? deliveryFocusByTask[item.id]?.target : null}
                 deliveryFocusRevision={deliveryFocusByTask[item.id]?.revision ?? 0} onDeliveryFocused={finishDeliveryFocus}
