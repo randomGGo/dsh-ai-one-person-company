@@ -557,7 +557,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [focusedHistoryId, setFocusedHistoryId] = useState(null);
   const [handoffFocusRequest, setHandoffFocusRequest] = useState(null);
   const [workflowStepFocus, setWorkflowStepFocus] = useState(null);
-  const [dispatchAgentReturn, setDispatchAgentReturn] = useState(null);
+  const [workflowAgentReturn, setWorkflowAgentReturn] = useState(null);
   const [linkedTaskTrail, setLinkedTaskTrail] = useState([]);
   const [deliveryFocusByTask, setDeliveryFocusByTask] = useState({});
   const [executionPreflights, setExecutionPreflights] = useState({});
@@ -3971,7 +3971,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (archivePathDirty) { setError('档案位置尚未保存。请绑定新位置，或点击“恢复原位置”后再切换。'); return false; }
     if (workspaceTabChangeBlocked(hasUnsavedDraft)) { setError('当前有未保存草稿；保存或放弃后再切换视图'); return false; }
-    if (activeTab === 'agentSettings') setDispatchAgentReturn(null);
+    if (activeTab === 'agentSettings') setWorkflowAgentReturn(null);
     if (activeTab === 'aiWork') { setArchiveSourceOrigin(null); setArchiveOpenRequest(null); }
     setTaskOpenFeedback(null);
     if (activeTab === 'agentSettings' && graphAgentJourney) {
@@ -4020,20 +4020,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     });
   };
 
-  const configureDispatchAgent = (task, stepId) => {
+  const configureWorkflowAgent = (task, stepId) => {
     if (!changeTab('agentSettings')) return;
-    setDispatchAgentReturn({ adapter, task, stepId });
+    setWorkflowAgentReturn({ adapter, task, stepId });
     requestAnimationFrame(() => workbenchNav.current?.querySelector('[aria-current="page"]')?.focus());
   };
 
-  const returnToDispatchStep = async (event) => {
-    if (dispatchAgentReturn?.adapter !== adapter || busyRef.current) return;
+  const returnToWorkflowStep = async (event) => {
+    if (workflowAgentReturn?.adapter !== adapter || busyRef.current) return;
     if (hasUnsavedDraft) { setError('请先保存或放弃 Agent 草稿，再返回步骤。'); return; }
-    const { task, stepId } = dispatchAgentReturn;
+    const { task, stepId } = workflowAgentReturn;
     const opened = await viewOverviewHandoff(task, { openTaskSection: 'workflow', workflowStepId: stepId,
       expectedCardId: task.cardId, trigger: event.currentTarget });
     if (!opened) { setError('暂时无法打开原步骤，可以重试。'); return; }
-    setDispatchAgentReturn(null);
+    setWorkflowAgentReturn(null);
     setActiveTab('todo');
   };
 
@@ -4746,7 +4746,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </div>}
       {!needsAgentCatalog && (activeTab === 'agentSettings' || readingAgentCardHistory || readingAgentArchiveHistory) && <AgentSettingsPage hidden={activeTab !== 'agentSettings'}
         initialTeamProposal={teamProposalRequest}
-        onReturnToDispatchStep={dispatchAgentReturn?.adapter === adapter ? returnToDispatchStep : undefined}
+        onReturnToWorkflowStep={workflowAgentReturn?.adapter === adapter ? returnToWorkflowStep : undefined}
         canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
         adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId}
         onOpenArchiveSettings={workspace.archiveWorkspaceCapability === true || (preview && adapter?.persistentPreview === true) ? openAgentArchiveSettings : undefined} retirementBlocked={hasUnsavedDraft}
@@ -5398,7 +5398,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onFocusDeliveryReceipt={focusTaskRegionControl}
                 stepFocus={activeTab === 'todo' && selectedHandoffId === item.id && workflowStepFocus?.handoffId === item.id ? workflowStepFocus : null}
                 onStepFocused={finishWorkflowStepFocus}
-                onConfigureExecutor={activeTab !== 'agentSettings' ? stepId => configureDispatchAgent(item, stepId) : undefined}
+                onConfigureStepAgent={activeTab !== 'agentSettings' ? stepId => configureWorkflowAgent(item, stepId) : undefined}
                 onRefreshWorkspace={refreshGoalWorkflowWorkspace} onDeliveryRead={syncWorkflowTodo} refreshToken={goalWorkflowRefreshNonce}
                 deliveryFocus={selectedHandoffId === item.id ? deliveryFocusByTask[item.id]?.target : null}
                 deliveryFocusRevision={deliveryFocusByTask[item.id]?.revision ?? 0} onDeliveryFocused={finishDeliveryFocus}

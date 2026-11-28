@@ -129,7 +129,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
 }
 
 export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
-  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, onConfigureExecutor, renderRelatedSections }) {
+  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, onConfigureStepAgent, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
   const [retryRevision, setRetryRevision] = useState(0);
@@ -968,9 +968,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             {pendingDispatch && !assignmentProgress && <p role="status">上次派发结果尚未核对。请先核对当前步骤。</p>}
             {!pendingDispatch && !eligibleAgents.length && <>
               <p className="note">暂无可用执行人。可启用原卡片负责人，或配置{projectName ? <>归属「{projectName}」的 Agent</> : '未归属项目的 Agent'}。</p>
-              {onConfigureExecutor && <button className="button button-primary" type="button" disabled={busy}
+              {onConfigureStepAgent && <button className="button button-primary" type="button" disabled={busy}
                 data-workflow-configure-executor data-workflow-action-focus="dispatch"
-                onClick={() => onConfigureExecutor(step.id)}>前往 Agent 设置</button>}
+                onClick={() => onConfigureStepAgent(step.id)}>前往 Agent 设置</button>}
             </>}
             {!pendingDispatch && eligibleAgents.length > 0 && dispatchSelection && !dispatchAgent && <p className="note">此前选择的执行 Agent 已不可用，请重新选择。</p>}
           </section>}
@@ -1079,7 +1079,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           {step.status === 'submitted' && <>
             {!assignment && <section className="workflow-step-actions" aria-label={`独立复核 · 步骤 ${index + 1}`}>
               <h6>安排独立复核</h6>
-              <div className="button-row">
+              {(pendingReview || eligibleReviewers.length > 0) && <div className="button-row">
                 <label>独立复核人<select data-workflow-reviewer={Boolean(resultDigest) && !ownerSaveBlocked || undefined}
                   aria-label={`独立复核人 · 步骤 ${index + 1}`}
                   disabled={busy || Boolean(pendingReview) || !eligibleReviewers.length}
@@ -1091,9 +1091,13 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                   onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: reviewerAgent.id, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
                 {pendingReview && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
                   onClick={event => act({ ...pendingReview, action: 'read-review-assignment' }, event.currentTarget)}>核对复核分配</button>}
-              </div>
+              </div>}
               {pendingReview && !assignmentProgress && <p role="status">上次复核分配尚未核对。请先核对本轮成果。</p>}
-              {!pendingReview && !eligibleReviewers.length && <p className="note">此步骤暂无可用的独立复核 Agent。</p>}
+              {!pendingReview && !eligibleReviewers.length && <>
+                <p className="note">暂无可用复核人。请启用或配置一位不同于执行人的 Agent。{projectName ? <>归属可留空或设为「{projectName}」。</> : '归属项目请留空。'}</p>
+                {onConfigureStepAgent && <button className="button button-primary" type="button" disabled={ownerSaveBlocked}
+                  data-workflow-action-focus="review" onClick={() => onConfigureStepAgent(step.id)}>前往 Agent 设置</button>}
+              </>}
               {!pendingReview && eligibleReviewers.length > 0 && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
             </section>}
             {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}

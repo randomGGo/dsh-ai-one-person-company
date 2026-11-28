@@ -638,14 +638,15 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await page.clock.fastForward(15_100);
     await reconcile.press('Enter');
     const ownerReview = panel.locator('.workflow-owner-review > summary');
-    await ownerReview.and(page.locator(':focus')).waitFor();
+    const configureReviewer = panel.getByRole('button', { name: '前往 Agent 设置', exact: true });
+    await configureReviewer.and(page.locator(':focus')).waitFor();
     const resultReceipt = panel.getByText('第 1 轮成果已提交，等待复核。', { exact: true });
     await resultReceipt.waitFor();
     expect(await resultReceipt.evaluate((node, status) => node === status, saveStatus)).toBe(true);
     await parentRow.getByText('交付待复核', { exact: true }).waitFor();
     const reviewStep = page.getByRole('region', { name: '当前任务进展' }).getByRole('button', { name: '查看待复核步骤', exact: true });
     await reviewStep.press('Enter');
-    await ownerReview.and(page.locator(':focus')).waitFor();
+    await configureReviewer.and(page.locator(':focus')).waitFor();
     expect(await panel.locator('details.workflow-step-criteria').evaluate(details => details.open)).toBe(true);
     await ownerReview.press('Enter');
     const note = panel.getByRole('textbox', { name: '复核说明' });
@@ -1110,7 +1111,7 @@ async function withWorkflowDeliveryFixture(run) {
             history: [{ attempt: 2, resultDigest: secondResult, decision: 'pending_verification', checks: [priorReport] }] } } : {}) };
         const reviewScenario = acceptanceScenario?.startsWith('review-');
         const ownerReviewScenario = acceptanceScenario?.startsWith('review-owner-');
-        if (ownerReviewScenario && !crypto.randomUUID) {
+        if ((ownerReviewScenario || acceptanceScenario === 'review-no-eligible') && !crypto.randomUUID) {
           Object.defineProperty(crypto, 'randomUUID', { value: () => '3bd3b44a-18cf-4ee4-8f03-000000000001' });
         }
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
@@ -1171,10 +1172,23 @@ async function withWorkflowDeliveryFixture(run) {
           taskWorkspaceBindingCapability: acceptanceScenario === 'unbound-file',
           completedWorkflowHandoffIds: !acceptanceScenario || acceptedNavigation ? [task.id] : [],
           taskHistoryBodyScopeCapability: compact };
+        if (acceptanceScenario === 'review-no-eligible') {
+          const otherProject = { ...reviewer, id: 'other-reviewer', projectName: '另一项目' };
+          common.agents = [agent, otherProject, { ...reviewer, status: 'disabled' }];
+          common.activeWorkflowSteps = [{ handoffId: task.id, stepId: submitted.id, status: submitted.status,
+            title: submitted.title, attempt: submitted.attempt }];
+        }
         const overviewHandoffs = tasks.map(({ id, cardId, agentId, goal, execution, createdAt }) =>
           ({ id, cardId, agentId, goal, execution, createdAt,
             snapshot: { card: { title: card.title, projectName: card.projectName }, agent: { name: agent.name } } }));
         const adapter = {
+          ...(acceptanceScenario === 'review-no-eligible' ? {
+            createAgent: async input => {
+              const saved = { ...input, id: 'new-reviewer', status: 'enabled' };
+              common.agents = [...common.agents, saved];
+              return saved;
+            },
+          } : {}),
           ...(fromArchive ? {
             getGenericArchiveState: async () => ({ status: 'ready', files: [{ path: 'README.md', title: '合成任务档案' }] }),
             previewGenericArchiveFile: async ({ path }) => ({ path, content: '# 合成任务档案', task: { id: task.id, cardId: task.cardId } }),
@@ -2267,6 +2281,39 @@ it('opens current acceptance choices from a generic archive task', () =>
       await page.close();
     }
   }), 30_000);
+
+it('returns to the same submitted step after configuring a reviewer', () =>
+  withWorkflowDeliveryFixture(async ({ openTodo, applyWorkspaceStyles }) => {
+    const page = await openTodo('review-no-eligible', 900);
+    await applyWorkspaceStyles(page);
+    await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
+    await page.getByRole('button', { name: '查看待复核步骤：合成交付任务', exact: true }).press('Enter');
+    const step = page.locator('[data-workflow-step="fixture-step"]');
+    const configure = step.getByRole('button', { name: '前往 Agent 设置', exact: true });
+    await configure.and(page.locator(':focus')).waitFor();
+    expect(await step.getByLabel('独立复核人').count()).toBe(0);
+    await step.getByText('自行复核', { exact: true }).waitFor();
+    await configure.press('Enter');
+    const back = page.getByRole('button', { name: '返回原步骤', exact: true });
+    await back.press('Enter');
+    await configure.and(page.locator(':focus')).waitFor();
+    await configure.press('Enter');
+    await page.getByRole('button', { name: '新增 Agent', exact: true }).press('Enter');
+    const editor = page.getByRole('region', { name: '新增 Agent', exact: true });
+    await editor.getByRole('textbox', { name: '名称', exact: true }).fill('新建合成复核人');
+    await back.press('Enter');
+    await page.getByText('请先保存或放弃 Agent 草稿，再返回步骤。', { exact: true }).waitFor();
+    await editor.getByRole('button', { name: '保存', exact: true }).press('Enter');
+    await page.getByText('成员已保存。', { exact: true }).waitFor();
+    await back.press('Enter');
+    const reviewer = step.getByLabel('独立复核人');
+    await reviewer.and(page.locator(':focus')).waitFor();
+    expect(await reviewer.locator('option').evaluateAll(options => options.map(option => option.value)))
+      .toEqual(['', 'new-reviewer']);
+    expect(await reviewer.inputValue()).toBe('');
+    expect(await step.getByRole('button', { name: '创建独立复核任务' }).isDisabled()).toBe(true);
+    expect(await page.evaluate(() => window.reviewWrites)).toEqual([]);
+  }), 15_000);
 
 it('recovers review and dispatch requests and reopens the rework linked to its receipt', () =>
   withWorkflowDeliveryFixture(async ({ openTodo, openTask, applyWorkspaceStyles }) => {
