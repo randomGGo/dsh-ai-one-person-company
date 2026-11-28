@@ -191,7 +191,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await previousResult.count()).toBe(0);
       expect(checks).toBe(1);
       expect(await check.evaluate(el => el === document.activeElement)).toBe(true);
-      expect(await page.locator('.release-center').textContent()).not.toContain('已是最新版本');
+      expect(await page.locator('.release-center').textContent()).not.toContain('当前版本暂无可用更新');
       expect(actionCalls.get(name) ?? 0).toBe(0);
       await check.click();
       await expectText(page.locator('.release-metadata-feedback'), '发行源拒绝访问');
@@ -1150,9 +1150,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await download.count()).toBe(0);
       expect(await check.isDisabled()).toBe(false);
       await check.press('Enter');
-      await expectText(metadata, '已是最新版本');
+      await expectText(metadata, '当前版本暂无可用更新');
       finishMetadata({ ...idle, message: 'late-version-read' });
-      await expectText(metadata, '已是最新版本');
+      await expectText(metadata, '当前版本暂无可用更新');
       expect(await page.locator('.release-center').textContent()).not.toMatch(/late-(initial|manual|version)-read/);
 
       states.set(name, { ...idle, operationStatus: 'checking' });

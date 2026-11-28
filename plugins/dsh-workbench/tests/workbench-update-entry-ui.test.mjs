@@ -96,7 +96,7 @@ it('opens the update page through one stable affordance and only discovers metad
         await entry.press('Enter');
         await expect.poll(reads).toEqual({ metadata: 1, forced: 1, downloads: 0 });
         await page.evaluate(value => window.finishForced(value), outcome === 'current' ? 'current' : 'failure');
-        await expect.poll(() => outcomeStatus.textContent()).toContain(outcome === 'current' ? '最新版本' : '无法检查更新');
+        await expect.poll(() => outcomeStatus.textContent()).toContain(outcome === 'current' ? '当前版本暂无可用更新' : '无法检查更新');
       }
       if (outcome === 'new') {
         await page.getByText('高级选项与诊断', { exact: true }).click();

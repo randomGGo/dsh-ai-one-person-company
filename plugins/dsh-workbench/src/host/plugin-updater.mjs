@@ -643,36 +643,39 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         }
       }
       if (!found) throw candidateError ?? new Error('update-no-compatible-release-asset');
-      if (compareVersions(found.version, currentVersion) <= 0) {
-        state.latest = { version: found.version, tag: found.tag, channel: state.channel, status: 'up-to-date' };
-        state.message = '当前已是该渠道最新版本。';
-        return;
-      }
-      if (found.baseline) {
+      const upToDate = compareVersions(found.version, currentVersion) <= 0;
+      if ((!upToDate && found.baseline) || (stable && upToDate)) {
         const installed = readInstalledReleaseEvidence({ hostUrl, currentVersion, runningBuildTime });
-        if (installed.status !== 'verified-on-disk' || !installed.build.commit || installed.build.dirty !== false) {
+        const verified = installed.status === 'verified-on-disk' && installed.build.commit && installed.build.dirty === false;
+        if (!verified && !upToDate) {
           throw new Error('update-current-build-unverified');
         }
         const applies = candidate => candidate.baseline?.version === currentVersion && candidate.baseline.commit === installed.build.commit
           && candidate.baseline.dshCompatibility === dshCompatibility;
-        if (!applies(found)) {
+        if (verified && !applies(found)) {
           const recent = stable ? safeJson(await readResponseBytes(
             await fetchReleaseMetadata('?per_page=10', releaseSignal, responses), 1024 * 1024, releaseSignal)) : candidates;
           if (!Array.isArray(recent)) throw new Error('update-release-invalid');
-          found = null;
+          let compatible = null;
           for (const candidate of recent.slice(0, 10)) {
             let checked;
             try { checked = validateReleaseMetadata(candidate, state.channel); }
             catch { continue; }
             if (applies(checked) && compareVersions(checked.version, currentVersion) > 0
-              && (!found || compareVersions(checked.version, found.version) > 0)) found = checked;
+              && (!compatible || compareVersions(checked.version, compatible.version) > 0)) compatible = checked;
           }
-          if (!found) {
+          if (compatible) return compatible;
+          if (!upToDate) {
             state.latest = null;
             state.message = 'update-no-compatible-baseline';
             return;
           }
         }
+      }
+      if (upToDate) {
+        state.latest = { version: found.version, tag: found.tag, channel: state.channel, status: 'up-to-date' };
+        state.message = '当前版本暂无可用更新。';
+        return;
       }
       return found;
   }

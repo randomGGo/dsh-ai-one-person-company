@@ -278,7 +278,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         setMetadataUnconfirmed(!latest);
         setMetadataNotice(latest?.status === 'available' && value.updateAvailable === true
           ? ''
-          : latest?.status === 'up-to-date' ? '已是最新版本。'
+          : latest?.status === 'up-to-date' ? '当前版本暂无可用更新。'
             : latest?.status === 'downloaded-and-verified' ? ''
               : updateErrorText(value?.message) || '暂时无法确认是否有更新。请稍后再试。');
       } else {
@@ -386,7 +386,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
 
   const updateErrorText = (message) => ({
     '正在检查所选渠道的更新。': '',
-    '当前已是该渠道最新版本。': '已是最新版本。',
+    '当前已是该渠道最新版本。': '当前版本暂无可用更新。',
     '发现新版本。可在「版本与更新」中手动下载。': '',
     '已重新核对暂存更新包的 Release 来源、包内完整性和兼容性。': '',
     '暂存包不可用，已用通过 Release 校验的归档恢复。': '',

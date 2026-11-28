@@ -140,13 +140,14 @@ try {
   const newest = listedRelease('v1.0.0', 57, compatiblePackage, compatibilityLabel.replace('0.0.9/', '0.8.0/'));
   const markedStateDir = path.join(root, 'marked-state');
   const markedRequests = [];
+  let currentLatest = newest;
   let currentRecent = [compatibleLower, newest, newerWrongDsh, unlabeledHistory, compatible, newerWrongBuild];
   let returnedCompatible = compatible;
   let returnedArchive = compatiblePackage.archive;
   const compatibleFetch = async (url) => {
     const urlPath = new URL(url);
     markedRequests.push(`${urlPath.pathname.split('/releases')[1]}${urlPath.search}`);
-    if (url.endsWith('/latest')) return response(200, newest);
+    if (url.endsWith('/latest')) return response(200, currentLatest);
     if (url.endsWith('?per_page=10')) return response(200, currentRecent.map(item => item === compatible ? returnedCompatible : item));
     if (url.endsWith('/assets/52')) return response(200, returnedArchive);
     if (url.endsWith('/tags/v0.1.0')) return response(200, returnedCompatible);
@@ -176,6 +177,26 @@ try {
   await assert.rejects(unidentified.refreshMetadata(), /update-current-build-unverified/);
   await unidentified.close();
   await marked.close();
+
+  // A stable bridge can remain the default while compatible releases are listed separately.
+  const pinned = makeUpdater(path.join(root, 'pinned-stable'), { hostUrl, runningBuildTime: buildTime, fetchImpl: compatibleFetch });
+  currentLatest = listedRelease('v0.0.9', 58, packaged, '');
+  returnedCompatible = compatible;
+  returnedArchive = compatiblePackage.archive;
+  currentRecent = [currentLatest, compatibleLower, newest, newerWrongDsh, compatible];
+  let requestOffset = markedRequests.length;
+  const pinnedMetadata = await pinned.refreshMetadata();
+  assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10']);
+  assert.equal(pinnedMetadata.latest.version, '0.1.0');
+  assert.equal(pinnedMetadata.staged, null);
+  requestOffset = markedRequests.length;
+  assert.equal((await pinned.checkNow()).staged.version, '0.1.0');
+  assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10', '/assets/52']);
+  currentRecent = [currentLatest, newest, unlabeledHistory, newerWrongBuild, newerWrongDsh];
+  const pinnedWithoutUpdate = await pinned.refreshMetadata();
+  assert.equal(pinnedWithoutUpdate.latest.status, 'up-to-date');
+  assert.equal(pinnedWithoutUpdate.message, '当前版本暂无可用更新。');
+  await pinned.close();
 
   const offline = makeUpdater(offlineStateDir, { now: () => now, hostUrl, runningBuildTime: buildTime });
   assert.equal(offline.getState().channel, 'stable');
