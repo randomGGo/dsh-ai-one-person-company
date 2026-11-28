@@ -34,13 +34,14 @@ const ordinaryReviewStatuses = {
   rejected: ['done', '验收未通过', '查看验收决定'],
 };
 const archiveFailureText = {
-  unbound: '可以先交办，通用档案会整理你保存的任务和项目记录。',
+  unbound: '可以先交办。通用档案会整理你保存的任务、项目和使用记录。',
   unavailable: '原档案暂时无法读取。可继续交办，或前往档案设置处理原绑定。',
   failed: '暂时无法确认档案状态。可继续交办，或前往档案设置重新检查。',
 };
 const pendingTargetFile = '00-入口/04-待归属目标.md';
 const taskIndexFile = '00-入口/02-任务索引.md';
 const projectIndexFile = '00-入口/03-项目索引.md';
+const observationFile = '01-个人档案/03-使用习惯观察.md';
 const archiveIndexLabels = new Map([[projectIndexFile, '项目索引'], [taskIndexFile, '任务索引']]);
 const archiveFileGroupNames = new Map([
   ['README.md', '入口与索引'],
@@ -211,6 +212,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const [issue, setIssue] = useState('');
   const [previewIssue, setPreviewIssue] = useState('');
   const [preferenceDraft, setPreferenceDraft] = useState(null);
+  const [preferenceExpanded, setPreferenceExpanded] = useState(false);
   const [unconfirmedPreference, setUnconfirmedPreference] = useState(null);
   const [preferenceFeedback, setPreferenceFeedback] = useState('');
   const [pending, setPending] = useState(false);
@@ -225,6 +227,8 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const checkPreferenceButton = useRef(null);
   const savedPreference = snapshot?.preference ?? '';
   const preference = preferenceDraft ?? savedPreference;
+  const preferenceStatus = pending ? '处理中' : unconfirmedPreference !== null ? '待核对'
+    : preferenceDraft !== null ? '有草稿' : savedPreference ? '已保存' : '未填写';
   const shownNotice = archiveFailureText[archiveState] && !noticeDismissed;
   const checkGenericArchive = archiveState === 'unbound' || archiveState === 'unavailable' || expanded;
   const archiveFiles = snapshot?.files;
@@ -232,7 +236,8 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     ?? archiveFiles?.find(item => item.path === 'README.md');
   const selectedPath = selectedFile ?? initialFile?.path ?? '';
   const sourceFile = sourceFiles.at(-1);
-  const indexShortcuts = [...archiveIndexLabels].filter(([path]) => archiveFiles?.some(file => file.path === path));
+  const fileShortcuts = [...archiveIndexLabels, [observationFile, '使用记录']]
+    .filter(([path]) => archiveFiles?.some(file => file.path === path));
   const pendingTargets = selectedPath === pendingTargetFile ? targets.filter(target => !target.handoffId) : [];
   const showOriginal = pendingTargets.length === 0 || originalOpen;
   const fileLinks = useMemo(() => archiveFileLinks(file?.path === selectedPath ? file : null, archiveFiles),
@@ -426,12 +431,28 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
         {!snapshot || snapshot.status !== 'ready' ? <div className="assignment-archive-empty">
           {!issue && <p className="note">{snapshot ? '当前没有可查看的通用档案。' : '正在读取通用档案…'}</p>}
           {issue && <button className="button" type="button" onClick={() => setRetry(value => value + 1)}>重新检查</button>}
-        </div> : <>
-          <div className="assignment-file-list">
-            {indexShortcuts.length > 0 && <div className="button-row" role="group" aria-label="常用档案">
-              {indexShortcuts.map(([path, label]) => <button key={path} type="button" className="button"
+        </div> : <div className="assignment-file-list">
+            {fileShortcuts.length > 0 && <div className="button-row" role="group" aria-label="常用档案">
+              {fileShortcuts.map(([path, label]) => <button key={path} type="button" className="button"
                 aria-pressed={selectedPath === path} onClick={() => chooseFile(path)}>{label}</button>)}
             </div>}
+            <details className="assignment-preference-disclosure" open={preferenceExpanded}
+              onToggle={event => setPreferenceExpanded(event.currentTarget.open)}>
+              <summary>协作偏好 · {preferenceStatus}</summary>
+              <form onSubmit={savePreference} className="assignment-preference">
+                <label>希望 AI 以后怎么和你配合？
+                  <textarea ref={preferenceInput} value={preference} maxLength={600} rows={2}
+                    placeholder="例如：先给结论，再补充依据。" disabled={pending || unconfirmedPreference !== null}
+                    onChange={(event) => setPreferenceDraft(event.target.value === savedPreference ? null : event.target.value)} />
+                </label>
+                <div className="button-row">
+                  <button className="button" type="submit" disabled={pending || unconfirmedPreference !== null || preference.trim() === savedPreference}>确认保存偏好</button>
+                  {unconfirmedPreference !== null && <button ref={checkPreferenceButton} className="button" type="button" disabled={pending}
+                    onClick={checkPreference}>核对保存结果</button>}
+                  {preferenceFeedback && <span role="status">{preferenceFeedback}</span>}
+                </div>
+              </form>
+            </details>
             <label>档案文件
               <select ref={filePicker} value={selectedPath} onChange={event => chooseFile(event.target.value)}>
                 <option value="">选择文件查看</option>
@@ -456,20 +477,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
                 {originalOpen && filePreview}
               </details>
             </> : filePreview}
-          </div>
-          <form onSubmit={savePreference} className="assignment-preference">
-            <label>希望 AI 以后怎么和你配合？
-              <textarea ref={preferenceInput} value={preference} maxLength={600} rows={2} disabled={pending || unconfirmedPreference !== null}
-                onChange={(event) => setPreferenceDraft(event.target.value === savedPreference ? null : event.target.value)} />
-            </label>
-            <div className="button-row">
-              <button className="button" type="submit" disabled={pending || unconfirmedPreference !== null || preference.trim() === savedPreference}>确认保存偏好</button>
-              {unconfirmedPreference !== null && <button ref={checkPreferenceButton} className="button" type="button" disabled={pending}
-                onClick={checkPreference}>核对保存结果</button>}
-              {preferenceFeedback && <span role="status">{preferenceFeedback}</span>}
-            </div>
-          </form>
-        </>}
+        </div>}
       </>}
     </details>
   </div>;

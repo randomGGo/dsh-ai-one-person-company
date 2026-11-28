@@ -193,6 +193,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
               { path: '00-入口/04-待归属目标.md', title: '待安排的目标' },
               { path: '00-入口/02-任务索引.md', title: '工作台任务索引' },
               { path: '00-入口/03-项目索引.md', title: '工作台项目索引' },
+              { path: '01-个人档案/03-使用习惯观察.md', title: '使用习惯观察' },
               { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' },
               { path: '02-任务档案/completed-hash.md', title: '任务 合成已完成任务 1' },
               { path: '02-任务档案/accepted-hash.md', title: '任务 合成已完成任务 2' }], preference: window.genericPreference ?? '' };
@@ -206,6 +207,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           previewGenericArchiveFile: async ({ path }) => {
             window.genericPreviewPaths = [...(window.genericPreviewPaths ?? []), path];
             if (window.previewFailurePath === path) throw new Error('synthetic file read failure');
+            if (path === '01-个人档案/03-使用习惯观察.md') return { path, content: '手动交办成功保存：2 次' };
             if (path === '02-任务档案/completed-hash.md') return { path, content: '已保存的合成任务档案',
               task: { id: 'desk-completed-0', cardId: 'card' } };
             if (path === '02-任务档案/accepted-hash.md') return { path, content: '已验收的合成任务档案',
@@ -645,7 +647,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await resumeArchivedGoal.and(desk.locator(':focus')).waitFor();
       await document.getByText('较早的合成目标').waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
-      expect(await archiveFiles.locator('optgroup').evaluateAll(groups => groups.map(group => group.label))).toEqual(['入口与索引', '项目档案', '任务档案']);
+      expect(await archiveFiles.locator('optgroup').evaluateAll(groups => groups.map(group => group.label))).toEqual(['入口与索引', '个人协作记录', '项目档案', '任务档案']);
       expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
       await desk.evaluate(() => { window.previewFailurePath = 'README.md'; });
       await archiveFiles.selectOption({ label: '通用协作档案' });
@@ -664,6 +666,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await archiveFiles.inputValue()).toBe('02-任务档案/completed-hash.md');
       await document.getByText('已保存的合成任务档案', { exact: true }).waitFor();
       const archiveIndexes = desk.getByRole('group', { name: '常用档案', exact: true });
+      await archiveIndexes.getByRole('button', { name: '使用记录', exact: true }).press('Enter');
+      expect(await archiveFiles.inputValue()).toBe('01-个人档案/03-使用习惯观察.md');
+      await document.getByText('手动交办成功保存：2 次', { exact: true }).waitFor();
+      expect(await desk.evaluate(() => window.preferenceWrites ?? [])).toEqual([]);
       await archiveIndexes.getByRole('button', { name: '项目索引', exact: true }).press('Enter');
       const projectEntry = desk.getByRole('list', { name: '项目索引', exact: true })
         .getByRole('button', { name: '合成项目', exact: true });
@@ -710,21 +716,34 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await document.getByText('missing.md', { exact: false }).waitFor();
       expect(await desk.getByRole('list', { name: '任务索引', exact: true }).count()).toBe(0);
       const preference = desk.getByRole('textbox', { name: '希望 AI 以后怎么和你配合？', exact: true });
+      const preferenceSummary = desk.getByText(/^协作偏好 · /u);
+      expect(await preference.isVisible()).toBe(false);
+      expect(await preferenceSummary.innerText()).toContain('未填写');
+      await preferenceSummary.press('Enter');
+      await preference.waitFor();
       const savePreference = desk.getByRole('button', { name: '确认保存偏好', exact: true });
       const checkPreference = desk.getByRole('button', { name: '核对保存结果', exact: true });
       await desk.evaluate(() => { window.preferenceMode = 'drop-after-write'; });
       await preference.fill('先说结论，再给依据。');
       await savePreference.press('Enter');
       await checkPreference.and(desk.locator(':focus')).waitFor();
+      expect(await preferenceSummary.innerText()).toContain('待核对');
       expect(await savePreference.isEnabled()).toBe(false);
       await desk.evaluate(() => { window.preferenceReadUnavailable = true; });
       await checkPreference.press('Enter');
       await desk.getByText('暂时无法读取已保存的偏好。草稿已保留，可再次核对。', { exact: true }).waitFor();
       expect(await preference.inputValue()).toBe('先说结论，再给依据。');
+      expect(await preferenceSummary.innerText()).toContain('待核对');
       expect(await savePreference.isEnabled()).toBe(false);
+      await preferenceSummary.press('Enter');
+      expect(await checkPreference.isVisible()).toBe(false);
+      expect(await preferenceSummary.innerText()).toContain('待核对');
+      await preferenceSummary.press('Enter');
+      expect(await preference.inputValue()).toBe('先说结论，再给依据。');
       await desk.evaluate(() => { window.preferenceReadUnavailable = false; });
       await checkPreference.press('Enter');
       await desk.getByText('已确认保存到通用协作档案。', { exact: true }).and(desk.getByRole('status')).waitFor();
+      expect(await preferenceSummary.innerText()).toContain('已保存');
       expect(await preference.inputValue()).toBe('先说结论，再给依据。');
       expect(await desk.evaluate(() => window.preferenceWrites)).toEqual(['先说结论，再给依据。']);
 
