@@ -349,6 +349,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
     const unchanged = current && path.resolve(current.root) === root && String(stat.dev) === current.root_dev && String(stat.ino) === current.root_ino;
     const bindingId = unchanged && current.binding_id ? current.binding_id : randomUUID();
     db.prepare('INSERT INTO archive_workspace_location(id,root,root_dev,root_ino,binding_id) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root,root_dev=excluded.root_dev,root_ino=excluded.root_ino,binding_id=excluded.binding_id').run(root, String(stat.dev), String(stat.ino), bindingId);
+    return bindingId;
   };
   const requireCard = (cardId) => {
     if (typeof cardId !== 'string' || !cardId || !db.prepare('SELECT 1 FROM workbench_cards WHERE id=? AND deleted_at IS NULL').get(cardId)) throw new Error('archive-card-not-found');
@@ -527,8 +528,8 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new Error('archive-location-not-directory');
       if (!existing) await initializeDefaultArchive(docs, root);
       await assertNoLinkComponents(docs, path.relative(docs, root).split(path.sep).join('/'));
-      await setRoot(root);
-      return { root, created: !existing };
+      const bindingId = await setRoot(root);
+      return { root, created: !existing, bindingId };
     }); },
     async createPersonalArchive(input) { return serializeMutation(async () => {
       const values = normalizePersonalArchiveInput(input, { allowPartial: true });
@@ -604,8 +605,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         }
         if (missing.length) throw Object.assign(new Error('archive-move-missing-linked-paths'), { missing });
       }
-      await setRoot(root);
-      return { root };
+      return { root, bindingId: await setRoot(root) };
     }); },
     async listArchiveEntries(relativePath = '', expectedBindingId = null) {
       const before = await requireRoot();
@@ -840,8 +840,9 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         return { relativePath: rel, text: buffer.subarray(0, bytesRead).toString('utf8'), truncated: false };
       } finally { await opened.handle.close(); }
     },
-    async syncArchiveCards() { return serializeMutation(async () => {
+    async syncArchiveCards(expectedBindingId = null) { return serializeMutation(async () => {
       const bound = await requireRoot();
+      if (expectedBindingId !== null && bound.bindingId !== expectedBindingId) throw new Error('archive-sync-binding-changed');
       const definitions = [];
       const projectIdentity = name => name.normalize('NFKC').toLowerCase();
       const ambiguousProjects = new Map();
@@ -957,6 +958,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       const afterScan = await requireRoot();
       if (afterScan.bindingId !== bound.bindingId || afterScan.identity.dev !== bound.identity.dev || afterScan.identity.ino !== bound.identity.ino) throw new Error('archive-binding-changed-during-sync');
       return store.transaction(() => {
+        if (readLocation.get()?.binding_id !== bound.bindingId) throw new Error('archive-binding-changed-during-sync');
         let created = 0;
         let matched = 0;
         let skipped = ambiguousProjects.size;

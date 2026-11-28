@@ -90,7 +90,7 @@ describe.skipIf(!['win32', 'linux'].includes(process.platform))('archive workspa
     await expect(adapter.createArchiveLocation()).rejects.toThrow('archive-documents-folder-unavailable');
     await expect(fs.readdir(base)).resolves.toEqual(beforeCreate);
 
-    await expect(adapter.bindArchiveLocation(archiveRoot)).resolves.toEqual({ root: archiveRoot });
+    await expect(adapter.bindArchiveLocation(archiveRoot)).resolves.toEqual({ root: archiveRoot, bindingId: expect.any(String) });
     await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root: archiveRoot, identityValid: true, defaultLocation: null });
     await expect(adapter.getArchiveOverview()).resolves.toMatchObject({ suggestedLocation: null, sections: expect.arrayContaining([
       expect.objectContaining({ id: 'entry' }),
@@ -105,10 +105,10 @@ describe('default archive initialization', () => {
   it('binds a complete starter archive with readable links and a next action', async () => {
     const { adapter } = await fixture({ withDocuments: true });
     const { defaultLocation: root } = await adapter.getArchiveLocation();
-    await expect(Promise.all([adapter.createArchiveLocation(), adapter.createArchiveLocation()])).resolves.toEqual([
-      { root, created: true }, { root, created: false },
-    ]);
-    await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root, identityValid: true });
+    const [created, reused] = await Promise.all([adapter.createArchiveLocation(), adapter.createArchiveLocation()]);
+    expect(created).toEqual({ root, created: true, bindingId: expect.any(String) });
+    expect(reused).toEqual({ root, created: false, bindingId: created.bindingId });
+    await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root, identityValid: true, bindingId: created.bindingId });
 
     const start = '00-入口/00-开始这里.md';
     const project = '02-项目档案/示例项目';
@@ -138,7 +138,7 @@ describe('default archive initialization', () => {
     const bytes = Buffer.from('# 我的档案\r\n保留原始换行\r\n');
     await fs.writeFile(entry, bytes);
 
-    await expect(adapter.createArchiveLocation()).resolves.toEqual({ root, created: false });
+    await expect(adapter.createArchiveLocation()).resolves.toEqual({ root, created: false, bindingId: expect.any(String) });
     await expect(adapter.getArchiveLocation()).resolves.toMatchObject({ root, identityValid: true });
     await expect(fs.readFile(entry)).resolves.toEqual(bytes);
     await expect(fs.readdir(root)).resolves.toEqual(['00-入口']);
@@ -165,7 +165,7 @@ describe('default archive initialization', () => {
     await expect(fs.stat(root)).rejects.toMatchObject({ code: 'ENOENT' });
 
     failure.mockRestore();
-    await expect(adapter.createArchiveLocation()).resolves.toEqual({ root, created: true });
+    await expect(adapter.createArchiveLocation()).resolves.toEqual({ root, created: true, bindingId: expect.any(String) });
   });
 
   it('creates a separate personal archive only when no archive is bound', async () => {

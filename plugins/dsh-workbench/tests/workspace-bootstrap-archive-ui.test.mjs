@@ -233,6 +233,15 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           bindArchiveLocation: async (root, options) => {
             window.importRequests = [...(window.importRequests ?? []), { root, options }];
             window.binding = { root, bindingId: 'fixture-import', identityValid: true };
+            if (window.holdImportReceipt) {
+              window.failNextArchiveLocation = true;
+              return new Promise(() => {});
+            }
+            if (window.replaceBindingAfterReceipt) {
+              const receipt = window.binding;
+              window.binding = { ...receipt, bindingId: 'fixture-replacement' };
+              return receipt;
+            }
             return window.binding;
           },
           getArchiveOverview: async () => ({ sections: [{ id: 'projects-v2', label: '项目档案（新版）', relativePath: '04-项目档案' }] }),
@@ -241,7 +250,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             if (path !== projectStatus.relativePath || bindingId !== 'fixture-binding') throw new Error('Wrong project archive');
             return { relativePath: path, type: 'markdown', text: '# 项目当前状态\\n\\n运营项目：待整理发布说明。' };
           },
-          syncArchiveCards: async () => {
+          syncArchiveCards: async (bindingId) => {
+            window.syncRequests = [...(window.syncRequests ?? []), bindingId];
+            if (bindingId !== window.binding?.bindingId) throw new Error('archive-sync-binding-changed');
             if (!common.cards.some(item => item.id === projectCard.id)) common.cards.push(projectCard);
             return { created: 1, matched: 0, skipped: 0 };
           },
@@ -342,7 +353,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           }
           return window.returnOnlySummary ? summary : id === task.id ? task : largeHistory.find((item) => item.id === id);
         },
-        getArchiveLocation: () => window.assignmentDesk ? Promise.resolve(window.binding ?? { bindingId: null })
+        getArchiveLocation: () => window.assignmentDesk ? (window.failNextArchiveLocation
+          ? (window.failNextArchiveLocation = false, Promise.reject(new Error('fixture binding read unavailable')))
+          : Promise.resolve(window.binding ?? { bindingId: null }))
           : compact ? Promise.resolve({ bindingId: null }) : new Promise(resolve => {
           window.reads.archive++;
           window['finish-' + name] = (bindingId) => resolve({ bindingId });
@@ -1113,8 +1126,20 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstGoal.getByRole('button', { name: '导入已有档案', exact: true }).press('Enter');
       const archivePath = firstGoal.getByRole('textbox', { name: '档案目录', exact: true });
       await archivePath.and(firstGoal.locator(':focus')).fill('/fixture/imported');
-      await firstGoal.getByRole('button', { name: '绑定此档案位置', exact: true }).press('Enter');
-      await firstGoal.getByRole('status').filter({ hasText: '档案位置已绑定' }).waitFor();
+      await firstGoal.clock.install();
+      await firstGoal.evaluate(() => { window.holdImportReceipt = true; });
+      const bindArchive = firstGoal.getByRole('button', { name: '绑定此档案位置', exact: true });
+      await bindArchive.press('Enter');
+      await expect.poll(() => firstGoal.evaluate(() => window.importRequests?.length)).toBe(1);
+      await firstGoal.clock.fastForward(15_010);
+      const checkBinding = firstGoal.getByRole('button', { name: '核对绑定结果', exact: true });
+      await checkBinding.waitFor();
+      expect(await firstGoal.getByRole('button', { name: '重新读取档案', exact: true }).count()).toBe(0);
+      expect(await bindArchive.isEnabled()).toBe(false);
+      expect(await archivePath.inputValue()).toBe('/fixture/imported');
+      await checkBinding.press('Enter');
+      await firstGoal.getByRole('status').filter({ hasText: '已核对，当前使用的是所选档案。' }).waitFor();
+      expect(await firstGoal.evaluate(() => window.syncRequests ?? [])).toEqual([]);
       const backToDesk = firstGoal.getByRole('button', { name: '返回交办台', exact: true });
       await backToDesk.press('Enter');
       await newGoalDraft.and(firstGoal.locator(':focus')).waitFor();
@@ -1133,6 +1158,15 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await openBoundArchive.press('Enter');
       await firstGoal.getByRole('heading', { name: '协作档案', exact: true }).and(firstGoal.locator(':focus')).waitFor();
       await firstGoal.getByText('/fixture/imported', { exact: true }).first().waitFor();
+      await firstGoal.locator('details.archive-settings > summary').press('Enter');
+      await firstGoal.evaluate(() => {
+        window.holdImportReceipt = false;
+        window.replaceBindingAfterReceipt = true;
+      });
+      await bindArchive.press('Enter');
+      await firstGoal.getByRole('status').filter({ hasText: '当前绑定与本次选择不一致' }).waitFor();
+      expect(await firstGoal.evaluate(() => window.syncRequests ?? [])).toEqual([]);
+      await firstGoal.getByRole('button', { name: '恢复原位置', exact: true }).press('Enter');
       await backToDesk.press('Enter');
       await newGoalDraft.and(firstGoal.locator(':focus')).waitFor();
       expect(await newGoalDraft.inputValue()).toBe('导入前已写好的交办草稿');

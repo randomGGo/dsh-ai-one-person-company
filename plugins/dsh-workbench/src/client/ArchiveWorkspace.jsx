@@ -38,6 +38,8 @@ function archiveError(cause) {
     'archive-binding-changed-before-read': '此引用来自另一份绑定档案，未打开同名文件。',
     'archive-binding-changed-during-preview': '预览期间档案绑定已变化，请核对档案位置。',
     'archive-reference-binding-changed': '档案位置已变化。请刷新档案目录，再选择要关联的文件。',
+    'archive-sync-binding-changed': '当前档案已切换。请核对目录后再同步。',
+    'archive-binding-changed-during-sync': '同步时档案已切换。请核对目录后重试。',
     'archive-content-search-restricted': '受限档案区域不能搜索正文。',
     'archive-search-options-invalid': '正文搜索范围无效，请重新选择目录后重试。',
     'archive-folder-picker-failed': '目录选择器未能打开，请使用绝对路径输入。',
@@ -53,6 +55,12 @@ function directoryReadFailure(cause, phase, folder) {
   const target = phase === 'location' ? '档案位置' : '档案目录';
   const message = cause?.name === 'TimeoutError' ? `读取${target}超时。可在此处重试。` : `读取${target}失败。${archiveError(cause)}`;
   return { message, folder, accessDenied: cause?.message === 'archive-filesystem-access-denied' };
+}
+
+function archivePathKey(root) {
+  if (typeof root !== 'string') return '';
+  const normalized = /^[a-z]:[\\/]/iu.test(root) ? root.replaceAll('\\', '/') : root;
+  return normalized.replace(/\/+/gu, '/').replace(/\/$/u, '');
 }
 
 export function ArchiveWorkspace({ active = true, adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved, archiveReturn }) {
@@ -81,6 +89,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const [movedArchive, setMovedArchive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [bindingMessage, setBindingMessage] = useState('');
+  const [bindingCheck, setBindingCheck] = useState(null);
   const [syncMessage, setSyncMessage] = useState('');
   const [syncError, setSyncError] = useState('');
   const [syncRefreshError, setSyncRefreshError] = useState('');
@@ -119,7 +128,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const locationPathDirty = Boolean(location) && pathDraft.trim() !== savedPath;
   const [importLibraryOpened, setImportLibraryOpened] = useState(false);
   const [importDraftDirty, setImportDraftDirty] = useState(false);
-  const pathDirty = locationPathDirty || semanticDraftDirty || importDraftDirty;
+  const pathDirty = locationPathDirty || Boolean(bindingCheck) || semanticDraftDirty || importDraftDirty;
   const publishBinding = (found) => {
     const id = found.bindingId ?? null;
     const unavailable = Boolean(found.root && (found.identityValid === false || found.accessDenied === true));
@@ -192,7 +201,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     }
   };
 
-  const refresh = async ({ resetPathDraft = false, nextFolder = '', nextSection = '' } = {}) => {
+  const refresh = async ({ nextFolder = '', nextSection = '', observeLocation } = {}) => {
     const sequence = ++listSequence.current;
     const overviewRequest = ++overviewSequence.current;
     const previousBindingId = bindingRef.current;
@@ -209,11 +218,12 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     try {
       const found = await readWithDeadline(() => adapter.getArchiveLocation());
       if (sequence !== listSequence.current) return;
+      observeLocation?.(found);
       const bindingId = found.bindingId ?? null;
       publishBinding(found);
       bindingRef.current = bindingId;
       setLocation(found);
-      setPathDraft((current) => resetPathDraft || !location || current.trim() === savedPath ? found.root ?? found.defaultLocation ?? '' : current);
+      setPathDraft((current) => !location || current.trim() === savedPath ? found.root ?? found.defaultLocation ?? '' : current);
       setSelected(null);
       setPreview(null);
       setSearchRead(null);
@@ -290,7 +300,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     void openSource(openRequest);
   }, [openRequest?.key, location?.bindingId]);
 
-  const syncCards = async (alreadyBusy = false) => {
+  const syncCards = async (bindingId, alreadyBusy = false) => {
     if (typeof adapter.syncArchiveCards !== 'function' || (!alreadyBusy && busy)) return;
     if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再同步到总览。'); return; }
     if (!alreadyBusy) setBusy(true);
@@ -298,7 +308,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     setSyncError('');
     setSyncRefreshError('');
     try {
-      const result = await adapter.syncArchiveCards();
+      const result = await adapter.syncArchiveCards(bindingId);
       const collisions = result.ambiguousProjectNames ?? [];
       setSyncMessage(`已同步到总览。新增 ${result.created ?? 0} 张卡片，关联 ${result.matched ?? 0} 张。`
         + (result.skipped ? `有 ${result.skipped} 项未同步。` : '')
@@ -329,7 +339,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     setBindingMessage('');
     setSyncMessage('');
     try {
-      if (await refresh()) await syncCards(true);
+      if (await refresh()) await syncCards(location.bindingId, true);
     } finally { setBusy(false); }
   };
 
@@ -339,8 +349,33 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     if (await refresh()) setBindingMessage('档案已恢复读取。');
   };
 
-  const bind = async (moved = false, requestedPath = pathDraft) => {
-    if (busy || !requestedPath.trim()) return;
+  const verifyBinding = async (attempt, autoSync = false) => {
+    let observed;
+    const readable = await refresh({ observeLocation: current => { observed = current; } });
+    if (!observed?.root || !observed.bindingId || archivePathKey(observed.root) !== archivePathKey(attempt.root)
+      || (attempt.bindingId && observed.bindingId !== attempt.bindingId)) {
+      setBindingCheck({ ...attempt, observed: Boolean(observed) });
+      return;
+    }
+    setBindingCheck(null);
+    setMovedArchive(false);
+    setPathDraft(observed.root);
+    setBindingMessage(readable ? attempt.message ?? '已核对，当前使用的是所选档案。'
+      : '已核对所选档案的绑定。目录暂时无法完整读取。');
+    if (readable && autoSync && canSyncArchiveCards) await syncCards(observed.bindingId, true);
+    else if (readable && !canSyncArchiveCards) setSyncMessage('保存或放弃工作台草稿后，可以同步到总览。');
+  };
+
+  const checkBindingAgain = async () => {
+    if (busy || !bindingCheck) return;
+    setBusy(true);
+    try { await verifyBinding(bindingCheck); }
+    finally { setBusy(false); }
+  };
+
+  const changeArchiveLocation = async (root, write, describeSaved) => {
+    if (busy || bindingCheck || !root) return;
+    setPathDraft(root);
     ++previewSequence.current;
     ++searchSequence.current;
     ++listSequence.current;
@@ -353,51 +388,28 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     setBindingMessage('');
     setSyncMessage('');
     setSyncError('');
+    setSyncRefreshError('');
     try {
-      await adapter.bindArchiveLocation(requestedPath.trim(), { movedArchive: moved, switchArchive: moved && !location?.linkedPathCount });
-      setMovedArchive(false);
-      setBindingMessage('档案位置已绑定。');
-      await refresh({ resetPathDraft: true });
-      if (canSyncArchiveCards) await syncCards(true);
-      else setSyncMessage('档案已绑定。保存或放弃工作台草稿后，可以同步到总览。');
+      const result = await readWithDeadline(write);
+      await verifyBinding({ root: result?.root ?? root, bindingId: result?.bindingId, message: describeSaved(result) }, true);
     } catch (cause) {
-      const message = archiveError(cause);
-      await refresh();
-      setError(message);
+      if (cause?.message?.startsWith('archive-')) {
+        await refresh();
+        setError(archiveError(cause));
+      } else await verifyBinding({ root });
     }
     finally { setBusy(false); }
   };
 
-  const createDefault = async () => {
-    if (busy) return;
-    ++previewSequence.current;
-    ++searchSequence.current;
-    ++listSequence.current;
-    setSelected(null);
-    setPreview(null);
-    setSearchRead(null);
-    setEntries([]);
-    setBusy(true);
-    setError('');
-    setBindingMessage('');
-    setSyncMessage('');
-    setSyncError('');
-    try {
-      const result = await adapter.createArchiveLocation();
-      if (result?.created === true) setBindingMessage('档案模板已创建并绑定。请打开「入口 → 00-开始这里.md」，查看新会话接续指令。');
-      else if (result?.created === false) setBindingMessage('已绑定默认位置的现有档案，原文件保持不变。');
-      else setBindingMessage('默认档案位置已绑定。');
-      await refresh({ resetPathDraft: true });
-      if (canSyncArchiveCards) await syncCards(true);
-      else setSyncMessage('档案已绑定。保存或放弃工作台草稿后，可以同步到总览。');
-    }
-    catch (cause) {
-      const message = archiveError(cause);
-      await refresh();
-      setError(message);
-    }
-    finally { setBusy(false); }
+  const bind = (moved = false, requestedPath = pathDraft) => {
+    const root = requestedPath.trim();
+    return changeArchiveLocation(root, () => adapter.bindArchiveLocation(root,
+      { movedArchive: moved, switchArchive: moved && !location?.linkedPathCount }), () => '档案位置已绑定。');
   };
+
+  const createDefault = () => changeArchiveLocation(location.defaultLocation, () => adapter.createArchiveLocation(), result =>
+    result?.created === true ? '档案模板已创建并绑定。请打开「入口 → 00-开始这里.md」，查看新会话接续指令。'
+      : result?.created === false ? '已绑定默认位置的现有档案，原文件保持不变。' : '默认档案位置已绑定。');
 
   const selectEntry = async (entry, passage = null, expectedBindingId = null) => {
     if (entry.type === 'directory') { await loadFolder(entry.relativePath); return; }
@@ -633,11 +645,16 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       </div>
     </header>
     {bindingMessage && <p className="notice notice-success" role="status">{bindingMessage}</p>}
+    {bindingCheck && <div className="notice">
+      <p role="status">{bindingCheck.observed ? '当前绑定与本次选择不一致。可核对绑定，或恢复原位置。'
+        : '暂时无法确认绑定结果。所选目录已保留。'}</p>
+      <button className="button" type="button" disabled={busy || loadingEntries} onClick={checkBindingAgain}>核对绑定结果</button>
+    </div>}
     {syncMessage && <p className="notice notice-success" role="status">{syncMessage}</p>}
     {syncError && <p className="notice notice-error" role="alert">无法同步卡片。{syncError}</p>}
     {syncRefreshError && <p className="notice notice-error" role="alert">{syncRefreshError}</p>}
     {loadingEntries && <p className="archive-loading" role="status">{directoryReadPhase === 'location' ? '正在检查档案位置…' : '正在读取目录…'}{slowDirectoryRead && ' 本机读取耗时较长，可先处理其他事项。'}</p>}
-    {readNotice && <div className="notice notice-error">
+    {readNotice && (!bindingCheck || bindingCheck.observed) && <div className="notice notice-error">
       <p id={directoryErrorId} role="alert">{readNotice}</p>
       <button ref={directoryRetryControl} className="button" type="button" aria-describedby={directoryErrorId} disabled={busy || loadingEntries}
         onClick={(event) => {
@@ -763,29 +780,32 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         </section>
       </aside>
     </div>}
-    {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false}>
+    {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false || Boolean(bindingCheck)}>
       <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
       <div className="archive-settings-body">
         {!location.root && <p>已有协作档案时，选择存放档案的文件夹。绑定后可以在这里查看资料。</p>}
         <div className="archive-location-path">
-          <label>档案目录<input ref={archivePathInput} value={pathDraft} disabled={busy || !location} onChange={(event) => { setPathDraft(event.target.value); setMovedArchive(false); }} placeholder="输入绝对路径，或选择文件夹" /></label>
-          {(location.directoryPickerAvailable ?? overview.directoryPickerAvailable) === true && typeof adapter.chooseArchiveDirectory === 'function' && <button className="button" type="button" disabled={busy} onClick={async () => {
+          <label>档案目录<input ref={archivePathInput} value={pathDraft} disabled={busy || Boolean(bindingCheck)} onChange={(event) => { setPathDraft(event.target.value); setMovedArchive(false); }} placeholder="输入绝对路径，或选择文件夹" /></label>
+          {(location.directoryPickerAvailable ?? overview.directoryPickerAvailable) === true && typeof adapter.chooseArchiveDirectory === 'function' && <button className="button" type="button" disabled={busy || Boolean(bindingCheck)} onClick={async () => {
             setBusy(true); setError('');
             try { const selectedPath = await adapter.chooseArchiveDirectory(); if (selectedPath) { setPathDraft(selectedPath); setMovedArchive(false); } }
             catch (cause) { setError(archiveError(cause)); }
             finally { setBusy(false); }
           }}>{busy ? '正在等待…' : '选择文件夹'}</button>}
         </div>
-        {overview.suggestedLocation && overview.suggestedLocation !== location?.root && <div className="archive-suggestion"><span>检测到建议位置：<code>{overview.suggestedLocation}</code></span><button className="button" type="button" disabled={busy} onClick={() => {
+        {overview.suggestedLocation && overview.suggestedLocation !== location?.root && <div className="archive-suggestion"><span>检测到建议位置：<code>{overview.suggestedLocation}</code></span><button className="button" type="button" disabled={busy || Boolean(bindingCheck)} onClick={() => {
           if (!location?.root) void bind(false, overview.suggestedLocation);
           else { setPathDraft(overview.suggestedLocation); setMovedArchive(false); }
         }}>使用此档案</button></div>}
         {location?.root && <p className="archive-current-path">当前绑定：<code>{location.root}</code> {archiveUnavailable && <b>{locationProblem.label}</b>}</p>}
-        {locationPathDirty && <div className="archive-path-draft-note"><p>新位置尚未保存。</p><button className="button" type="button" disabled={busy} onClick={() => { setPathDraft(savedPath); setMovedArchive(false); setError(''); }}>恢复原位置</button></div>}
-        {needsLocationConfirmation && <label className="archive-move-confirm"><input type="checkbox" checked={movedArchive} onChange={(event) => setMovedArchive(event.target.checked)} />{location.linkedPathCount ? '确认这是同一档案移动后的新位置；将检查现有卡片引用' : '确认明确切换档案工作区'}</label>}
+        {(locationPathDirty || bindingCheck) && <div className="archive-path-draft-note">
+          {!bindingCheck && <p>新位置尚未保存。</p>}
+          <button className="button" type="button" disabled={busy} onClick={() => { setPathDraft(savedPath); setMovedArchive(false); setBindingCheck(null); setError(''); }}>恢复原位置</button>
+        </div>}
+        {needsLocationConfirmation && <label className="archive-move-confirm"><input type="checkbox" checked={movedArchive} disabled={busy || Boolean(bindingCheck)} onChange={(event) => setMovedArchive(event.target.checked)} />{location.linkedPathCount ? '确认这是同一档案移动后的新位置；将检查现有卡片引用' : '确认明确切换档案工作区'}</label>}
         <div className="archive-setting-actions">
-          <button className="button button-primary" type="button" disabled={busy || !pathDraft.trim() || (needsLocationConfirmation && !movedArchive)} onClick={() => bind(movedArchive)}>绑定此档案位置</button>
-          {!archiveUnavailable && typeof adapter.createArchiveLocation === 'function' && <button className="button" type="button" disabled={busy || !location.defaultLocation} onClick={createDefault}>在默认文档位置新建并绑定</button>}
+          <button className="button button-primary" type="button" disabled={busy || Boolean(bindingCheck) || !pathDraft.trim() || (needsLocationConfirmation && !movedArchive)} onClick={() => bind(movedArchive)}>绑定此档案位置</button>
+          {!archiveUnavailable && typeof adapter.createArchiveLocation === 'function' && <button className="button" type="button" disabled={busy || Boolean(bindingCheck) || !location.defaultLocation} onClick={createDefault}>在默认文档位置新建并绑定</button>}
         </div>
         {location?.defaultLocation && <small className="archive-default-path">默认文档位置：{location.defaultLocation}</small>}
         {!location.defaultLocation && <small className="archive-default-path">默认文档位置不可用，可手动输入绝对路径。</small>}

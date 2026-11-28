@@ -262,7 +262,7 @@ export async function apply(ctx) {
           ? productAction('saveCardArchiveLink', cardId, relativePath, bindingId) : productAction('saveCardArchiveLink', cardId, relativePath),
         removeCardArchiveLink: (cardId, relativePath, bindingId) => bindingId
           ? productAction('removeCardArchiveLink', cardId, relativePath, bindingId) : productAction('removeCardArchiveLink', cardId, relativePath),
-        syncArchiveCards: () => productAction('syncArchiveCards'),
+        syncArchiveCards: (bindingId) => bindingId ? productAction('syncArchiveCards', bindingId) : productAction('syncArchiveCards'),
         listArchiveCardSources: (cardId, bindingId) => bindingId
           ? productAction('listArchiveCardSources', cardId, bindingId) : productAction('listArchiveCardSources', cardId),
         getImportedDocumentLibrary: () => productAction('getImportedDocumentLibrary'),

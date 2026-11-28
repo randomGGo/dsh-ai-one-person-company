@@ -166,9 +166,10 @@ describe('archive card sync', () => {
     const nextRoot = path.join(path.dirname(root), 'archive-moved');
     await fs.cp(root, nextRoot, { recursive: true });
     await adapter.bindArchiveLocation(nextRoot, { switchArchive: true });
+    await expect(adapter.syncArchiveCards(originalBinding)).rejects.toThrow('archive-sync-binding-changed');
     expect(await adapter.listArchiveCardSources(project.id)).toEqual([]);
-    await adapter.syncArchiveCards();
     const newBinding = (await adapter.getArchiveLocation()).bindingId;
+    await adapter.syncArchiveCards(newBinding);
     await expect(adapter.listArchiveCardSources(project.id, originalBinding)).rejects.toThrow('archive-binding-changed-before-read');
     expect(await adapter.listArchiveCardSources(project.id, newBinding)).toEqual(await adapter.listArchiveCardSources(project.id));
     expect(await adapter.listArchiveCardSources(project.id)).toEqual(expect.arrayContaining([
