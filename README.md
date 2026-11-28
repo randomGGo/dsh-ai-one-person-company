@@ -3,7 +3,7 @@
 <p align="center"><strong>在 DSH 里分派 Agent、跟进任务、验收交付</strong></p>
 
 <p align="center">
-  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.33">下载工作台 0.1.33</a> ·
+  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.34">下载工作台 0.1.34</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#看看怎么用">看看怎么用</a> ·
   <a href="#协作档案集成">协作档案</a> ·
@@ -18,7 +18,7 @@ AI一人公司是面向独立开发者和个人经营者的 [DeepSeek Harness（
 
 ### 安装工作台
 
-1. 从 [0.1.33 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.33)下载 `local-dsh-workbench-0.1.33.tgz`，保留文件原样。
+1. 从 [0.1.34 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.34)下载 `local-dsh-workbench-0.1.34.tgz`，保留文件原样。
 2. 打开 DSH 左侧的「插件管理」，选择「添加插件 → 安装第三方插件」，粘贴下载的 TGZ 文件完整路径，点击「安装」。安装后确认工作台已启用。
 3. 从 DSH 左侧栏打开「AI一人公司」。
 
@@ -78,12 +78,12 @@ flowchart TD
 
 ## 插件内更新
 
-如尚未安装更新协调插件，可从[发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.33)下载 `local-dsh-workbench-update-0.1.0.tgz`，在 DSH「插件管理」安装并启用。发行页里的 `ai-workbench-update.zip` 是更新包，可从工作台版本页下载。
+如尚未安装更新协调插件，可从[发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.34)下载 `local-dsh-workbench-update-0.1.0.tgz`，在 DSH「插件管理」安装并启用。发行页里的 `ai-workbench-update.zip` 是更新包，可从工作台版本页下载。
 
 1. 打开「工作台设置 → 版本与更新」，点击「检查更新」。有适用于当前版本的更新时，点击「下载更新」。
 2. 保存草稿并等工作台任务结束，再点击「升级到…」。升级成功后按页面提示刷新。
 
-版本页显示「当前安装」和「最新稳定版」。需要分步更新时，按「可先更新到…」提示操作。已在用 0.1.23 至 0.1.32 时，每次应用更新后回到版本页重新检查，按提示升到 0.1.33。升级受阻时，打开「查看处理办法」。
+版本页显示「当前安装」和「最新稳定版」。需要分步更新时，按「可先更新到…」提示操作。已在用 0.1.24 至 0.1.33 时，每次应用更新后回到版本页重新检查，按提示升到 0.1.34。0.1.6 和 0.1.23 可走下方的旧版更新路径。升级受阻时，打开「查看处理办法」。
 
 从 0.1.32 开始，也可在「高级选项与诊断」导入适用的更新 ZIP。点击「核对更新包来源」，通过后可继续使用本机已有的更新包。
 
@@ -104,7 +104,7 @@ flowchart TD
 
 看到「更新包已准备好」后，重新打开 DSH，在「工作台设置 → 版本与更新」确认升级。之后按版本页提示继续更新。两条路径已在隔离的 Windows DSH 0.2.2-rc.5 用原待办验证。其他早期版本如果找不到适用包，请联系维护者核对当前版本。
 
-维护者先确认任务已结束并正常退出 DSH，备份插件目录和一致的工作库，再用 [0.1.33 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.33)的 `local-dsh-workbench-0.1.33.tgz` 更换插件文件。重开后核对版本和原任务。需要回退时，只恢复备份的旧插件文件，保留当前工作库。0.1.6 到 0.1.33 的路径已在隔离的 DSH 0.2.2-rc.5 验证。
+维护者先确认任务已结束并正常退出 DSH，备份插件目录和一致的工作库，再用 [0.1.34 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.34)的 `local-dsh-workbench-0.1.34.tgz` 更换插件文件。重开后核对版本和原任务。需要回退时，只恢复备份的旧插件文件，保留当前工作库。0.1.6 到 0.1.34 的路径已在隔离的 DSH 0.2.2-rc.5 验证。
 
 ## 反馈与开源
 
