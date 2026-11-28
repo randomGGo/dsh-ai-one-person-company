@@ -4758,12 +4758,25 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const attributionHandoff = item.attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === item.attributionHandoffId) : null;
           const targetBusy = todoBusy || Boolean(guidedTarget && editingCard);
           const noCards = guidedTarget && !workspace.cards.length && !item.cardId && !item.handoffId;
+          const attributionCopy = (item.attributionQuestion || item.attributionHandoffId) ? <>
+            {item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}
+            {item.attributionHandoffId && <small>CEO 判断归属 · {attributionHandoff ? executionStatusText(attributionHandoff.execution?.status) : `任务编号 ${item.attributionHandoffId}`}</small>}
+          </> : null;
+          const attributionAction = item.attributionHandoffId
+            ? attributionHandoff ? <button className="button" type="button" data-unassigned-target-next="attribution" disabled={targetBusy}
+              onClick={(event) => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
+                overviewTaskSource: guidedTarget ? 'desk' : undefined })}>打开 CEO 归属任务</button>
+              : <small>暂时无法读取 CEO 归属任务。可刷新工作台后再试。</small>
+            : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className="button" type="button" aria-disabled={targetBusy || undefined}
+              disabled={typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'}
+              onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>{guidedTarget ? '请 CEO 判断归属' : '创建 CEO 归属任务'}</button>;
+          const foldAttribution = guidedTarget && (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
           const nextStep = item.handoffId ? (arrangeLinkedTask ? '打开任务安排分工。' : '打开任务查看进度。') : noCards ? '先建一张业务卡片，把这项任务归到卡片下。'
             : targetCard && !targetAssigned ? '先为这张卡片设置负责人。'
               : targetAssigned ? '可以创建任务并安排分工。' : '选择这项任务所属的业务卡片。';
           return <li key={item.id} id={`unassigned-target-${item.id}`}><div className="unassigned-target-copy"><strong className="unassigned-target-goal" tabIndex={-1}>{item.goal}</strong>{(item.cardId || !guidedTarget) && <small className="unassigned-target-status">{item.cardId ? `${cardChangePending ? '当前关联：' : ''}${targetCardLabel}${targetAssigned ? ` · 负责人 ${targetAgent.name}` : ''}` : '请选择这项任务所属的业务卡片'}</small>}{guidedTarget && !cardChangePending && !feedback?.message && <small>{nextStep}</small>}{item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}{workflow && <TeamWorkflowDetails workflow={workflow}
             onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
-              ? () => openTeamProposal(workflow, item.goal) : undefined} />}{item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}{item.attributionHandoffId && <small>CEO 判断归属 · {attributionHandoff ? executionStatusText(attributionHandoff.execution?.status) : item.attributionHandoffId}</small>}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls">
+              ? () => openTeamProposal(workflow, item.goal) : undefined} />}{!foldAttribution && attributionCopy}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls">
             {guidedTarget && !item.cardId && !item.handoffId && typeof adapter.saveCard === 'function' && <button className={noCards ? 'button button-primary' : 'button'} type="button"
               data-unassigned-target-next={noCards ? 'new-card' : undefined} disabled={targetBusy} onClick={addCard}>新建业务卡片</button>}
             {!noCards && <HandoffCardSelect cards={workspace.cards} matches={unassignedCardMatches} value={selectedCardId}
@@ -4785,12 +4798,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[item.id]; return next; });
               setUnassignedTargetFeedback((old) => old?.targetId === item.id ? null : old);
             }}>{clearingCard ? '保留原关联' : '取消修改'}</button>}
-            {item.attributionHandoffId ? attributionHandoff ? <button className="button" type="button" data-unassigned-target-next="attribution" disabled={targetBusy}
-              onClick={(event) => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
-                overviewTaskSource: guidedTarget ? 'desk' : undefined })}>打开 CEO 归属任务</button> : <span>CEO归属任务尚未读回</span>
-              : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className="button" type="button" aria-disabled={targetBusy || undefined}
-                disabled={typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'}
-              onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>{guidedTarget ? '请 CEO 判断归属' : '创建 CEO 归属任务'}</button>}
+            {!foldAttribution && attributionAction}
             {workspace.unassignedTargetHandoffCapability === true && (item.handoffId ? linkedHandoff ? <button className="button button-primary" type="button" data-unassigned-target-next="handoff" disabled={targetBusy}
               onClick={(event) => viewOverviewHandoff(linkedHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
                 overviewTaskSource: guidedTarget ? 'desk' : undefined, openTaskSection: arrangeLinkedTask ? 'workflow' : undefined })}>
@@ -4803,6 +4811,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </div>
           <p className="notice notice-error unassigned-target-feedback task-save-feedback" role="alert">{feedback?.error}</p>
           <p className="note unassigned-target-feedback task-save-feedback" role="status" aria-atomic="true">{feedback?.message ?? (guidedTarget && cardChangePending ? pendingCardHint : '')}</p>
+          {foldAttribution && <details className="unassigned-attribution-disclosure">
+            <summary>CEO 归属判断</summary>
+            {attributionCopy && <div className="unassigned-target-copy">{attributionCopy}</div>}
+            {attributionAction}
+          </details>}
           </li>;
         })}</ul></details></section>}
         composerOpen={composerOpen}

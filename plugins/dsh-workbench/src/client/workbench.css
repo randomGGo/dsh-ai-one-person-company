@@ -419,6 +419,8 @@
 .workbench .unassigned-target-controls :is(select, button):focus-visible { outline: 2px solid #63c7bd; outline-offset: 2px; }
 .workbench .unassigned-target-controls .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 .workbench .unassigned-target-feedback { margin: 0; overflow-wrap: anywhere; }
+.workbench .unassigned-attribution-disclosure > summary { width: fit-content; font-size: 12px; cursor: pointer; }
+.workbench .unassigned-attribution-disclosure[open] > :not(summary) { margin-top: 6px; }
 .workbench .overview-view { min-width: 0; min-height: 0; }
 .workbench .overview-view[hidden] { display: none; }
 .workbench .overview-view-switch { display: flex; align-items: center; gap: 6px; color: #91a4b1; font-size: 11px; }
