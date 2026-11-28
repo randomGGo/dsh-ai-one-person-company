@@ -40,7 +40,8 @@ const REASON_TEXT = {
   'update-network-unavailable': '暂时无法重新核验 GitHub 发行来源。请检查网络后再试。',
 };
 
-export function LiveUpdateControls({ connection, candidate, clientBuildTime, disabled = false, allowRefresh = true, onOpenRecoveryGuide }) {
+export function LiveUpdateControls({ connection, candidate, clientBuildTime, disabled = false, allowRefresh = true,
+  compactBeforeInstall = false, onOpenRecoveryGuide }) {
   const [state, setState] = useState(null);
   const [readProblem, setReadProblem] = useState(null);
   const [check, setCheck] = useState(0);
@@ -102,6 +103,9 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
   const applyBlocked = ['unavailable', 'recovery-unavailable', 'safe-start-recovery-pending'].includes(state?.status);
   const workspaceCheckFailed = !inProgress && state?.reason === 'live-update-workspace-not-ready'
     && ['cancelled', 'live-update-recovery-blocked', 'unavailable'].includes(state.status);
+  const showInstallationHelp = compactBeforeInstall && !candidate && !inProgress && !recovery
+    && !workspaceCheckFailed && !lastAppliedDigest.current
+    && (state?.status === 'unavailable' || (readProblem === 'connection' && !outcomeMessage));
   if (!state && !submitting && !readProblem) return null;
   if (!candidate && !recovery && !outcomeMessage && !readProblem) return null;
 
@@ -126,7 +130,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
     }
   }
 
-  return <div className={`release-update-stage release-install-action${workspaceCheckFailed ? ' is-blocked' : ''}`}>
+  const controls = <div className={`release-update-stage release-install-action${workspaceCheckFailed ? ' is-blocked' : ''}`}>
     {workspaceCheckFailed && <b>升级暂缓</b>}
     {inProgress || outcomeMessage || recovery || readProblem ? <span role="status">
       {readProblem === 'connection' ? '暂时无法连接更新服务。请在插件管理中确认更新协调插件已启用，再刷新升级状态。'
@@ -148,4 +152,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
         onClick={() => setCheck((value) => value + 1)}>刷新升级状态</button>}
     </div>
   </div>;
+  return showInstallationHelp
+    ? <details className="release-install-help"><summary>安装与恢复</summary>{controls}</details>
+    : controls;
 }

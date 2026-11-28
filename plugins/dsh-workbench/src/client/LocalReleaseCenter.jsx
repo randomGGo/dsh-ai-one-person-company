@@ -545,7 +545,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           {!liveCandidate && !incompatibleDsh && <span>{stagedUsage(staged, visibleUpdateState)}</span>}
         </div>}
         {active && adapter.liveUpdate && <LiveUpdateControls connection={adapter.liveUpdate} candidate={liveCandidate}
-          clientBuildTime={builtAt} disabled={updateControlsDisabled} onOpenRecoveryGuide={openRecoveryGuide} />}
+          clientBuildTime={builtAt} disabled={updateControlsDisabled} compactBeforeInstall onOpenRecoveryGuide={openRecoveryGuide} />}
         <details className="release-options" ref={options}>
           <summary>高级选项与诊断</summary>
           <div className="release-options-content">

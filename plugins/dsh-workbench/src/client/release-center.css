@@ -100,6 +100,6 @@
 .workbench .release-install-action.is-blocked { border-color: #d7a761; background: #34281c; }
 .workbench .release-install-action.is-blocked :is(b, span) { color: #f3d5a8; }
 .workbench .release-install-action .release-update-actions { justify-content: flex-start; flex-wrap: wrap; }
-.workbench .release-options > summary { cursor: pointer; width: fit-content; padding-block: 6px; color: #c1d2de; font-weight: 650; }
+.workbench :is(.release-options, .release-install-help) > summary { cursor: pointer; width: fit-content; padding-block: 6px; color: #c1d2de; font-weight: 650; }
 .workbench .release-options-content { display: grid; gap: 10px; min-width: 0; padding-top: 8px; border-top: 1px solid #2d4756; }
 .workbench .release-options-content .release-update-heading { justify-content: flex-start; align-items: flex-end; flex-wrap: wrap; }

@@ -76,6 +76,7 @@ it('keeps desktop settings labels, a long archive path and release controls usab
         };
         expect(await archiveInput.evaluate(focusVisible)).toBe(true);
         await tabs.getByRole('button', { name: /^版本与更新/u }).press('Enter');
+        await rail.getByText('高级选项与诊断', { exact: true }).press('Enter');
         const channel = rail.getByRole('combobox', { name: '更新渠道', exact: true });
         await channel.waitFor();
         await scaleText(page);

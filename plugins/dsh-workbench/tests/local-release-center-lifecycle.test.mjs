@@ -340,29 +340,40 @@ describe('LocalReleaseCenter update lifecycle', () => {
     } finally { await context.close(); }
   });
 
-  it('offers a coordinator retry while leaving the ordinary update checks available', async () => {
+  it('keeps idle coordinator checks under installation help and promotes an active recovery', async () => {
     const name = 'missing-update-coordinator';
     const { context, page, actionCalls } = await createHarness(new Map([[name, {
       operationStatus: 'idle', channel: 'stable',
     }]]));
     let coordinatorAvailable = false;
+    let status = { status: 'live-update-recovery-blocked', recoveryRequired: true };
     try {
       await page.exposeFunction('readLiveStatus', () => {
         if (!coordinatorAvailable) throw new Error('synthetic coordinator not enabled');
-        return { status: 'idle', recoveryRequired: false };
+        return status;
       });
+      await page.exposeFunction('recoverLiveUpdate', () => (status = { status: 'restored', recoveryRequired: false }));
       await page.evaluate((key) => {
         const adapter = window.makeReleaseAdapter(key);
-        adapter.liveUpdate = { getStatus: window.readLiveStatus };
+        adapter.liveUpdate = { getStatus: window.readLiveStatus, recoverUpdate: window.recoverLiveUpdate };
         window.mountReleaseCenter(adapter);
       }, name);
-      await expectText(page.locator('.release-update-stage [role="status"]'), '请在插件管理中确认更新协调插件已启用');
+      const installHelp = page.locator('.release-install-help');
+      const installStatus = page.locator('.release-install-action [role="status"]');
+      await installHelp.getByText('安装与恢复', { exact: true }).waitFor();
+      expect(await installStatus.isVisible()).toBe(false);
       const check = page.getByRole('button', { name: '检查并下载更新' });
       await check.click();
-      await await expect.poll(() => actionCalls.get(name)).toBe(1);
+      await expect.poll(() => actionCalls.get(name)).toBe(1);
+      await installHelp.locator('summary').press('Enter');
+      await expectText(installStatus, '请在插件管理中确认更新协调插件已启用');
       coordinatorAvailable = true;
       await page.getByRole('button', { name: '刷新升级状态' }).click();
-      await page.getByRole('button', { name: '刷新升级状态' }).waitFor({ state: 'hidden' });
+      const recover = page.getByRole('button', { name: '恢复工作台', exact: true });
+      await recover.waitFor();
+      expect(await installHelp.count()).toBe(0);
+      await recover.press('Enter');
+      await expectText(installStatus, '已恢复到上一个版本');
       expect(await check.isEnabled()).toBe(true);
     } finally { await context.close(); }
   });
