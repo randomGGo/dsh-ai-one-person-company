@@ -240,29 +240,42 @@ export function openAgentSettings(agent, startDraft, setActiveTab) {
 
 function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observation }) {
   const attempt = useRef(null);
+  const latestObservation = useRef(null);
   const [discovery, setDiscovery] = useState(null);
+  useEffect(() => {
+    if (observation?.adapter !== adapter) return;
+    latestObservation.current = observation;
+    setDiscovery(observation);
+  }, [adapter, observation]);
   useEffect(() => {
     if (!pageVisible || typeof adapter?.checkForUpdateMetadata !== 'function') return;
     let active = true;
-    if (attempt.current?.adapter !== adapter) {
-      attempt.current = {
-        adapter,
-        result: Promise.resolve().then(() => adapter.checkForUpdateMetadata())
-          .catch(() => readWithDeadline(() => adapter.getUpdateState?.())).catch(() => null),
-      };
-    }
-    const request = attempt.current;
-    request.result.then((state) => {
-      if (!active || request.applied || attempt.current !== request) return;
-      request.applied = true;
-      setDiscovery({ adapter, state });
-    });
-    return () => { active = false; };
+    let subscribed;
+    const check = () => {
+      if (!pageIsVisible()) return;
+      if (attempt.current?.adapter !== adapter || attempt.current.finished) {
+        const request = { adapter, observation: latestObservation.current };
+        attempt.current = request;
+        request.result = Promise.resolve().then(() => adapter.checkForUpdateMetadata())
+          .catch(() => readWithDeadline(() => adapter.getUpdateState?.())).catch(() => null)
+          .finally(() => { request.finished = true; });
+      }
+      const request = attempt.current;
+      if (subscribed === request) return;
+      subscribed = request;
+      request.result.then((state) => {
+        if (active && attempt.current === request && latestObservation.current === request.observation) {
+          setDiscovery({ adapter, state });
+        }
+      });
+    };
+    check();
+    window.addEventListener('focus', check);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', check);
+    };
   }, [adapter, pageVisible]);
-  useEffect(() => {
-    if (observation?.adapter !== adapter) return;
-    setDiscovery(observation);
-  }, [adapter, observation]);
   const state = discovery?.adapter === adapter ? discovery.state : null;
   const latestPublished = state?.latestPublished?.channel === state?.channel ? state?.latestPublished?.version : null;
   const fresh = state?.lastCheckOutcome === 'checked' && !state.releaseRetryAt;

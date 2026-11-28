@@ -8,7 +8,7 @@ const client = new URL('../src/client/', import.meta.url);
 const css = ['workbench.css', 'interface.css', 'release-center.css', 'desktop-settings.css']
   .map(file => readFileSync(new URL(file, client), 'utf8')).join('\n');
 
-it('opens the update page through one stable affordance and only discovers metadata on entry', async () => {
+it('opens the update page through one stable affordance and rechecks metadata on return', async () => {
   const bundle = (await build({ stdin: { contents: `
     import React from 'react';
     import { createRoot } from 'react-dom/client';
@@ -48,6 +48,11 @@ it('opens the update page through one stable affordance and only discovers metad
       return new Promise((resolve, reject) => {
         window.finishMetadata = (result) => {
           if (result === 'failure') { reject(new Error('offline')); return; }
+          if (result === 'stale-stable') {
+            resolve({ ...current, channel: 'stable', updateAvailable: true, newerReleasePublished: true, lastCheckOutcome: 'checked',
+              latestPublished: { version: '0.1.5', channel: 'stable' } });
+            return;
+          }
           if (result === 'rate-limited' || result === 'release-notice') {
             const notice = result === 'release-notice';
             current = { ...current, latestPublished: { version: '0.1.5', channel: 'stable', ...(notice && { source: 'notice' }) },
@@ -185,9 +190,22 @@ it('opens the update page through one stable affordance and only discovers metad
         await expect.poll(() => outcomeStatus.textContent()).toContain(outcome === 'current' ? '当前版本暂无可用更新' : '无法检查更新');
       }
       if (discoveredUpdate) {
+        if (outcome === 'bridge') {
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await expect.poll(() => reads().then(calls => calls.metadata)).toBe(2);
+        }
         await page.getByText('高级选项与诊断', { exact: true }).click();
         await page.getByLabel('更新渠道', {exact: true}).selectOption('test');
         await expect.poll(() => entry.textContent()).toBe('检查更新');
+        if (outcome === 'bridge') {
+          await expect.poll(() => latestVersion.textContent()).toBe('最新测试版 暂未查到');
+          await page.evaluate(async () => {
+            window.finishMetadata('stale-stable');
+            await new Promise(requestAnimationFrame);
+          });
+          expect(await latestVersion.textContent()).toBe('最新测试版 暂未查到');
+          expect(await entry.textContent()).toBe('检查更新');
+        }
       }
       const settingsNav = page.getByRole('navigation', { name: '工作台设置页面' });
       await settingsNav.getByRole('button', {name: /任务调度/}).click();
@@ -215,7 +233,30 @@ it('opens the update page through one stable affordance and only discovers metad
       await page.getByText('当前有未保存草稿；保存或放弃后再切换视图', { exact: true }).waitFor();
       expect(await name.inputValue()).toBe('未保存合成成员名称');
       expect(await heading.isVisible()).toBe(false);
-      expect(await reads()).toEqual({ metadata: outcome === 'unsupported' ? 0 : 1, forced: outcome === 'unsupported' ? 0 : discoveredUpdate ? 1 : 2, downloads: 0 });
+      expect(await reads()).toEqual({ metadata: outcome === 'unsupported' ? 0 : outcome === 'bridge' ? 2 : 1, forced: outcome === 'unsupported' ? 0 : discoveredUpdate ? 1 : 2, downloads: 0 });
+      if (outcome === 'current') {
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.fixtureVisibility });
+          window.fixtureVisibility = 'hidden';
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.dispatchEvent(new Event('focus'));
+        });
+        expect(await reads()).toEqual({ metadata: 1, forced: 2, downloads: 0 });
+        await page.evaluate(() => {
+          window.fixtureVisibility = 'visible';
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.dispatchEvent(new Event('focus'));
+        });
+        await expect.poll(reads).toEqual({ metadata: 2, forced: 2, downloads: 0 });
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event('focus'));
+          window.finishMetadata('bridge');
+        });
+        await expect.poll(() => latestVersion.textContent()).toBe('最新稳定版 0.1.5');
+        expect(await entry.textContent()).toBe('查看更新');
+        expect(await name.inputValue()).toBe('未保存合成成员名称');
+        expect(await reads()).toEqual({ metadata: 2, forced: 2, downloads: 0 });
+      }
       expect(await page.locator('.workbench').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       await page.close();
     }
