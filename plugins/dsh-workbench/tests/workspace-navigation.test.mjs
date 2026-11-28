@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { cardsForSearch, agentBranchIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, saveOverviewView, rootHandoffForWorkflowDecision, taskGoalPreview, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
+import { cardsForSearch, agentBranchIds, attributionHistoryIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, saveOverviewView, rootHandoffForWorkflowDecision, taskGoalPreview, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
 import { AiWorkspacePage, TodoPage } from '../src/client/WorkspacePages.jsx';
 import { ArchiveWorkspace } from '../src/client/ArchiveWorkspace.jsx';
 
@@ -255,6 +255,34 @@ describe('workspace navigation data views', () => {
       .toMatchObject({ label: '步骤待派发', nextAction: { stepId: 'step-1' } });
     expect(describeTodoActivity({ ...handoff, execution: { status: 'running' } }, planning))
       .toMatchObject({ label: '正在执行' });
+  });
+
+  it('keeps resolved, unstarted attribution records searchable outside default follow-up', () => {
+    const id = '3200f547-cb6f-438f-a2fb-a1f352c27e3b';
+    const goal = 'CEO 判断归属 · 归属历史样例';
+    const handoffs = [id, 'protected', 'running', 'attempted', 'unresolved'].map(item => ({
+      id: item, goal: '任务 ' + item, cardId: 'card',
+      execution: item === 'running' ? { status: 'running' } : item === 'attempted'
+        ? { status: 'pending', requestId: 'original-request' } : { status: 'pending' },
+    }));
+    const cards = [{ id: 'card', title: '样例业务卡' }];
+    const targets = [
+      { cardId: 'card', attributionHandoffIds: [id, 'protected', 'running'], attributionHandoffId: 'attempted' },
+      { cardId: 'removed-card', attributionHandoffId: 'unresolved' },
+    ];
+    const attributionHistory = attributionHistoryIds(handoffs, targets, cards, new Set(['protected']));
+    expect([...attributionHistory]).toEqual([id]);
+    const render = (filter, query = '') => renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs, cards, displayGoals: new Map([[id, goal]]), attributionHistory,
+      searchState: { filter, query }, onViewHandoff() {}, executionStatus: String, formatDate: String,
+    }));
+    expect(render('followUp')).not.toContain(goal);
+    expect(render('waiting')).not.toContain(goal);
+    expect(render('followUp')).toContain('任务 protected');
+    expect(render('all')).toContain('归属判断记录');
+    expect(render('all')).toContain('目标已有业务卡片');
+    expect(render('followUp', '归属历史样例')).toContain(goal);
+    expect(render('followUp', '任务编号：' + id)).toContain(goal);
   });
 
   it('renders only current user decisions and opens the existing task detail when available', () => {

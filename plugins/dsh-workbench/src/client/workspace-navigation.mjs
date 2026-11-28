@@ -2,6 +2,7 @@ import { nativeTextAuthorizationStatus } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
 import { canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active-workflow-step.mjs';
+import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
 
 export function workflowExecutionActivity(status, assignee = '执行人') {
@@ -353,7 +354,7 @@ export function workflowDecisionAppliesToTask(decision, handoff) {
   return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
 }
 
-export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, executionQueueWait, arrangeSavedAssignment = false } = {}) {
+export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, executionQueueWait, arrangeSavedAssignment = false, attributionHistory = false } = {}) {
   const execution = handoff.execution ?? {};
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
     permission?.createdAt, ...deliveries.map(item => item.reviewedAt), completedDelivery?.acceptedAt, execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
@@ -443,6 +444,7 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
       [nativeTextAuthorizationStatus(authorization)];
     if (authorizationIssue) return describe(['待启动', '核对任务范围并重新授权后，才能启动。', '你'],
       { reason: authorizationIssue });
+    if (attributionHistory) return { ...context, label: '目标已有业务卡片' };
     if (arrangeSavedAssignment) return describe(['待安排分工', '填写任务标题和验收标准', '你'],
       { nextAction: { ...taskAction('安排分工', 'workflow'), kind: 'assignment-plan' } });
   }
@@ -470,6 +472,15 @@ function taskTime(item) {
 
 export function todoCount(handoffs, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask) {
   return handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask))).length;
+}
+
+export function attributionHistoryIds(handoffs, targets, cards, idsToKeep) {
+  const cardIds = new Set(cards.map(card => card.id));
+  const related = new Set(targets.filter(target => cardIds.has(target.cardId))
+    .flatMap(target => [...(target.attributionHandoffIds ?? []), target.attributionHandoffId]));
+  return new Set(handoffs.filter(task => related.has(task.id) && !idsToKeep.has(task.id)
+    && task.execution?.status === 'pending' && !task.execution.queue && !task.execution.slotPark
+    && isUnstartedHandoffExecution(task)).map(task => task.id));
 }
 
 export function pendingUserDecisionRequests(reviewRequests = []) {
