@@ -178,10 +178,17 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         ...(window.assignmentDesk ? {
           getGenericArchiveState: async () => {
             window.genericReads = (window.genericReads ?? 0) + 1;
+            if (window.preferenceReadUnavailable) throw new Error('synthetic temporary read failure');
             window.genericArchivedGoals = common.unassignedTargets.map(item => item.goal);
             return { status: 'ready', files: [{ path: 'README.md', title: '通用协作档案' },
               { path: '00-入口/04-待归属目标.md', title: '待安排的目标' },
-              { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' }], preference: '' };
+              { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' }], preference: window.genericPreference ?? '' };
+          },
+          saveGenericArchivePreference: async ({ preference }) => {
+            window.preferenceWrites = [...(window.preferenceWrites ?? []), preference];
+            if (window.preferenceMode !== 'drop-before-write') window.genericPreference = preference;
+            if (window.preferenceMode) throw new Error('synthetic lost response');
+            return { saved: true, preference };
           },
           previewGenericArchiveFile: async ({ path }) => ({ path, content: path === '00-入口/04-待归属目标.md'
             ? window.genericArchivedGoals.join('\\n') : '合成通用档案' }),
@@ -547,6 +554,42 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await archiveFiles.getByRole('option', { name: '项目 合成项目', exact: true }).waitFor({ state: 'attached' });
       await archiveFiles.selectOption({ label: '通用协作档案' });
       await desk.getByLabel('档案文件正文').getByText('合成通用档案').waitFor();
+      const preference = desk.getByRole('textbox', { name: '希望 AI 以后怎么和你配合？', exact: true });
+      const savePreference = desk.getByRole('button', { name: '确认保存偏好', exact: true });
+      const checkPreference = desk.getByRole('button', { name: '核对保存结果', exact: true });
+      await desk.evaluate(() => { window.preferenceMode = 'drop-after-write'; });
+      await preference.fill('先说结论，再给依据。');
+      await savePreference.press('Enter');
+      await checkPreference.and(desk.locator(':focus')).waitFor();
+      expect(await savePreference.isEnabled()).toBe(false);
+      await desk.evaluate(() => { window.preferenceReadUnavailable = true; });
+      await checkPreference.press('Enter');
+      await desk.getByText('暂时无法读取已保存的偏好。草稿已保留，可再次核对。', { exact: true }).waitFor();
+      expect(await preference.inputValue()).toBe('先说结论，再给依据。');
+      expect(await savePreference.isEnabled()).toBe(false);
+      await desk.evaluate(() => { window.preferenceReadUnavailable = false; });
+      await checkPreference.press('Enter');
+      await desk.getByText('已确认保存到通用协作档案。', { exact: true }).and(desk.getByRole('status')).waitFor();
+      expect(await preference.inputValue()).toBe('先说结论，再给依据。');
+      expect(await desk.evaluate(() => window.preferenceWrites)).toEqual(['先说结论，再给依据。']);
+
+      await desk.evaluate(() => { window.preferenceMode = 'drop-before-write'; });
+      await preference.fill('遇到风险时，先问我。');
+      await savePreference.press('Enter');
+      await checkPreference.press('Enter');
+      await desk.getByText('已保存的内容与草稿不同。草稿已保留，可重新保存。', { exact: true }).and(desk.getByRole('status')).waitFor();
+      expect(await preference.inputValue()).toBe('遇到风险时，先问我。');
+      expect(await savePreference.isEnabled()).toBe(true);
+      expect(await desk.evaluate(() => window.preferenceWrites)).toHaveLength(2);
+      await desk.evaluate(() => { window.preferenceMode = ''; });
+      await savePreference.press('Enter');
+      await desk.getByText('已保存到通用协作档案。', { exact: true }).and(desk.getByRole('status')).waitFor();
+      const archiveSummary = desk.getByText('查看通用协作档案', { exact: true });
+      await archiveSummary.press('Enter');
+      await preference.waitFor({ state: 'hidden' });
+      await desk.evaluate(() => { window.genericPreference = '另一窗口已保存的偏好。'; });
+      await archiveSummary.press('Enter');
+      await expect.poll(() => preference.inputValue()).toBe('另一窗口已保存的偏好。');
       await desk.getByRole('button', { name: '稍后再说' }).click();
       await desk.getByRole('button', { name: '创建个人档案', exact: true }).waitFor();
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);

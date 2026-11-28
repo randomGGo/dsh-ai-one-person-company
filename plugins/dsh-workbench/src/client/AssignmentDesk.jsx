@@ -107,36 +107,35 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
   const [file, setFile] = useState(null);
   const [issue, setIssue] = useState('');
   const [previewIssue, setPreviewIssue] = useState('');
-  const [loadedPreference, setLoadedPreference] = useState(null);
-  const [preference, setPreference] = useState('');
+  const [preferenceDraft, setPreferenceDraft] = useState(null);
+  const [unconfirmedPreference, setUnconfirmedPreference] = useState(null);
   const [preferenceFeedback, setPreferenceFeedback] = useState('');
   const [pending, setPending] = useState(false);
   const [retry, setRetry] = useState(0);
   const waiting = useRef(false);
+  const archiveRead = useRef(null);
   const archiveDisclosure = useRef(null);
+  const preferenceInput = useRef(null);
+  const checkPreferenceButton = useRef(null);
+  const savedPreference = snapshot?.preference ?? '';
+  const preference = preferenceDraft ?? savedPreference;
   const shownNotice = archiveFailureText[archiveState] && !noticeDismissed;
   const checkGenericArchive = archiveState === 'unbound' || archiveState === 'unavailable' || expanded;
 
   useEffect(() => {
-    if (!visible || !checkGenericArchive) return;
-    let current = true;
-    readWithDeadline(() => adapter.getGenericArchiveState()).then((data) => {
-      if (!current) return;
+    if (!visible || !checkGenericArchive || waiting.current) return;
+    const controller = new AbortController();
+    archiveRead.current = controller;
+    readWithDeadline(() => adapter.getGenericArchiveState(), controller).then((data) => {
+      if (controller.signal.aborted) return;
       setSnapshot(data);
       setIssue(data?.status === 'unavailable' ? '暂时无法读取通用档案，可以重新检查。' : '');
     }).catch(() => {
-      if (!current) return;
+      if (controller.signal.reason?.name === 'AbortError') return;
       setIssue('暂时无法读取通用档案，可以重新检查。');
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [adapter, visible, checkGenericArchive, expanded, revision, retry]);
-
-  useEffect(() => {
-    if (loadedPreference === null && snapshot?.status === 'ready') {
-      setLoadedPreference(snapshot.preference || '');
-      setPreference(snapshot.preference || '');
-    }
-  }, [loadedPreference, snapshot]);
 
   useEffect(() => {
     if (!visible || !expanded || !selectedFile || snapshot?.status !== 'ready') return;
@@ -158,21 +157,61 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
     return () => { current = false; };
   }, [adapter, expanded, selectedFile, snapshot, visible]);
 
+  function movePreferenceFocus(from, target) {
+    requestAnimationFrame(() => {
+      const doc = from?.ownerDocument;
+      if (doc && (doc.activeElement === from || doc.activeElement === doc.body)) target.current?.focus();
+    });
+  }
+
   async function savePreference(event) {
     event.preventDefault();
-    if (waiting.current) return;
+    const proposed = preference.trim();
+    if (waiting.current || unconfirmedPreference !== null || proposed === savedPreference) return;
+    const control = event.nativeEvent.submitter ?? event.currentTarget.ownerDocument.activeElement;
     waiting.current = true;
+    archiveRead.current?.abort();
     setPending(true);
     setPreferenceFeedback('正在保存偏好…');
     try {
-      const result = await adapter.saveGenericArchivePreference({ preference: preference.trim() });
-      if (!result?.saved) throw new Error();
-      setLoadedPreference(result.preference);
-      setPreference(result.preference);
+      const result = await adapter.saveGenericArchivePreference({ preference: proposed });
+      if (result?.saved !== true || typeof result.preference !== 'string') throw new Error();
+      setSnapshot(current => ({ ...current, preference: result.preference }));
+      setPreferenceDraft(null);
       setPreferenceFeedback('已保存到通用协作档案。');
-      setRetry(value => value + 1);
     } catch {
-      setPreferenceFeedback('未能确认保存结果。重新打开通用档案可核对已保存的偏好。');
+      setUnconfirmedPreference(proposed);
+      setPreferenceFeedback('暂时无法确认是否保存。请核对档案中的记录。');
+      movePreferenceFocus(control, checkPreferenceButton);
+    } finally {
+      setPending(false);
+      waiting.current = false;
+    }
+  }
+
+  async function checkPreference(event) {
+    if (waiting.current || unconfirmedPreference === null) return;
+    const control = event.currentTarget;
+    waiting.current = true;
+    archiveRead.current?.abort();
+    setPending(true);
+    setPreferenceFeedback('正在核对保存结果…');
+    try {
+      const current = await readWithDeadline(() => adapter.getGenericArchiveState());
+      if (current?.status !== 'ready' || typeof current.preference !== 'string') throw new Error();
+      setSnapshot(current);
+      setIssue('');
+      setUnconfirmedPreference(null);
+      if (current.preference === unconfirmedPreference) {
+        setPreferenceDraft(null);
+        setPreferenceFeedback('已确认保存到通用协作档案。');
+      } else {
+        setPreferenceFeedback('已保存的内容与草稿不同。草稿已保留，可重新保存。');
+      }
+      movePreferenceFocus(control, preferenceInput);
+    } catch {
+      setPreferenceFeedback('暂时无法读取已保存的偏好。草稿已保留，可再次核对。');
+      movePreferenceFocus(control, checkPreferenceButton);
     } finally {
       setPending(false);
       waiting.current = false;
@@ -218,10 +257,13 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, on
           </div>
           <form onSubmit={savePreference} className="assignment-preference">
             <label>希望 AI 以后怎么和你配合？
-              <textarea value={preference} maxLength={600} rows={2} disabled={pending} onChange={(event) => setPreference(event.target.value)} />
+              <textarea ref={preferenceInput} value={preference} maxLength={600} rows={2} disabled={pending || unconfirmedPreference !== null}
+                onChange={(event) => setPreferenceDraft(event.target.value === savedPreference ? null : event.target.value)} />
             </label>
             <div className="button-row">
-              <button className="button" type="submit" disabled={pending || preference.trim() === loadedPreference}>确认保存偏好</button>
+              <button className="button" type="submit" disabled={pending || unconfirmedPreference !== null || preference.trim() === savedPreference}>确认保存偏好</button>
+              {unconfirmedPreference !== null && <button ref={checkPreferenceButton} className="button" type="button" disabled={pending}
+                onClick={checkPreference}>核对保存结果</button>}
               {preferenceFeedback && <span role="status">{preferenceFeedback}</span>}
             </div>
           </form>
