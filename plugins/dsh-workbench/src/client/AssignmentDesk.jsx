@@ -51,6 +51,19 @@ const archiveFileGroupNames = new Map([
   ['02-任务档案', '任务档案'],
 ]);
 
+function projectArchiveSummary(beforeTasks, afterTasks) {
+  const heading = /^# 项目 ([^\n]+)\n\n(?:来源：工作台中当前纳管的项目卡片。\n\n)?## 已保存进展\n\n([\s\S]+)$/u.exec(beforeTasks);
+  if (!heading) return null;
+  const progress = /^- 业务状态：([^\n]+)(?:\n- 最近进展日期：(\d{4}-\d{2}-\d{2}))?$/u.exec(heading[2]);
+  if (!progress && heading[2] !== '【待确认】工作台尚无已保存的项目进展。') return null;
+  const pendingHeading = '## 待安排的目标\n\n';
+  if (afterTasks && !afterTasks.startsWith(pendingHeading)) return null;
+  const pending = afterTasks ? afterTasks.slice(pendingHeading.length).split('\n') : [];
+  if (pending.some(line => !line.startsWith('- '))) return null;
+  return { name: heading[1], status: progress?.[1], date: progress?.[2],
+    pendingGoals: pending.map(line => line.slice(2)) };
+}
+
 function archiveFileLinks(file, files) {
   if (!file || !files) return null;
   const indexLabel = archiveIndexLabels.get(file.path);
@@ -63,12 +76,17 @@ function archiveFileLinks(file, files) {
   const start = header + anchor.length;
   const nextSection = markdown.indexOf('\n## ', start);
   const end = nextSection < 0 ? markdown.length : nextSection;
+  const beforeTasks = markdown.slice(0, header).trim();
+  const afterTasks = markdown.slice(end).trim();
+  const project = indexLabel ? null : projectArchiveSummary(beforeTasks, afterTasks);
+  const taskLines = markdown.slice(start, end).trim();
+  const noLinkedTasks = !indexLabel && taskLines === '暂无关联任务。';
   const byPath = new Map(files.map(item => [item.path, item]));
   const links = new Map();
   const targetFolder = isProjectIndex ? '02-项目档案/' : '02-任务档案/';
   const titlePrefix = isProjectIndex ? /^项目\s+/u : /^任务\s+/u;
   let unavailableLinks = 0;
-  for (const line of markdown.slice(start, end).trim().split('\n')) {
+  for (const line of noLinkedTasks ? [] : taskLines.split('\n')) {
     const match = /^- \[.+\]\(\.\.\/((?:02-项目档案|02-任务档案)\/[\p{L}\p{N}._-]+\.md)\)(?: · (.+))?$/u.exec(line);
     const item = match?.[1].startsWith(targetFolder) && byPath.get(match[1]);
     if (!item || (!isProjectIndex && !match[2])) {
@@ -77,10 +95,12 @@ function archiveFileLinks(file, files) {
     }
     links.set(item.path, { path: item.path, title: item.title?.replace(titlePrefix, '') || item.path, status: match[2] });
   }
-  if (!links.size) return null;
+  if (!links.size && !project) return null;
   return {
     label: indexLabel ?? '关联任务',
-    summary: indexLabel ? '' : [markdown.slice(0, header).trim(), markdown.slice(end).trim()].filter(Boolean).join('\n\n'),
+    project,
+    noLinkedTasks,
+    summary: indexLabel || project ? '' : [beforeTasks, afterTasks].filter(Boolean).join('\n\n'),
     entries: [...links.values()],
     unavailableLinks,
   };
@@ -250,6 +270,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const showOriginal = pendingTargets.length === 0 || originalOpen;
   const fileLinks = useMemo(() => archiveFileLinks(file?.path === selectedPath ? file : null, archiveFiles),
     [file, selectedPath, archiveFiles]);
+  const projectSummary = fileLinks?.project;
   const observationLines = selectedPath === observationFile && file?.path === observationFile
     ? file.content.split(/\r?\n/u) : [];
   const observationRecords = observationLines.filter(line => /^- [^：]+：\d+(?: 次)?$/u.test(line));
@@ -418,8 +439,20 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
         onClick={event => onOpenTask(file.task, { path: file.path, sourcePaths: sourceFiles }, event.currentTarget)}>打开原任务</button>}
     {fileLinks || observationRecords.length > 0 ? <>
       {fileLinks && <>
+        {projectSummary && <section className="assignment-project-summary" aria-label="档案摘要">
+          <h3>{projectSummary.name}</h3>
+          {projectSummary.status ? <dl className="assignment-project-facts">
+            <div><dt>项目状态</dt><dd>{projectSummary.status}</dd></div>
+            {projectSummary.date && <div><dt>最近进展</dt><dd><time dateTime={projectSummary.date}>{projectSummary.date}</time></dd></div>}
+          </dl> : <p className="note">暂无已保存的进展。</p>}
+          {projectSummary.pendingGoals.length > 0 && <details>
+            <summary>待安排的目标 · {projectSummary.pendingGoals.length} 项</summary>
+            <ul>{projectSummary.pendingGoals.map(goal => <li key={goal}>{goal}</li>)}</ul>
+          </details>}
+        </section>}
         {fileLinks.summary && <pre tabIndex={0} aria-label="档案摘要">{fileLinks.summary}</pre>}
-        {renderArchiveLinks(fileLinks.entries.slice(0, 8), fileLinks.label)}
+        {fileLinks.entries.length > 0 && renderArchiveLinks(fileLinks.entries.slice(0, 8), fileLinks.label)}
+        {fileLinks.noLinkedTasks && <p className="empty">暂无关联任务。</p>}
         {fileLinks.unavailableLinks > 0 && <p className="note" role="status">
           有 {fileLinks.unavailableLinks} 项暂时无法从这里打开，可查看档案原文。
         </p>}

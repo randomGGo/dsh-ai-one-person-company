@@ -199,6 +199,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
               { path: '00-入口/03-项目索引.md', title: '工作台项目索引' },
               { path: '01-个人档案/03-使用习惯观察.md', title: '使用习惯观察' },
               { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' },
+              { path: '02-项目档案/empty-hash.md', title: '项目 暂无进展的合成项目' },
               { path: '02-任务档案/completed-hash.md', title: '任务 合成已完成任务 1' },
               { path: '02-任务档案/accepted-hash.md', title: '任务 合成已完成任务 2' },
               ...extraArchiveTasks], preference: window.genericPreference ?? '' };
@@ -220,9 +221,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             if (path === '02-任务档案/accepted-hash.md') return { path, content: '已验收的合成任务档案',
               task: { id: 'desk-completed-1', cardId: 'archived-card' } };
             if (path === '02-项目档案/opaque-hash.md') return { path, content: [
-              '# 项目 合成项目', '', '## 已保存进展', '', '- 业务状态：进行中', '', '## 关联任务', '',
+              '# 项目 合成项目', '', '来源：工作台中当前纳管的项目卡片。', '', '## 已保存进展', '',
+              '- 业务状态：等待输入', '- 最近进展日期：2026-11-27', '', '## 关联任务', '',
               ...extraArchiveTasks.map(item => '- [' + item.title + '](../' + item.path + ') · 已验收'),
               '- [desk-completed-1](../02-任务档案/accepted-hash.md) · 已验收', '',
+              '## 待安排的目标', '', '- 合成待安排目标 · 待选卡 · 目标编号 fixture-goal', '',
+            ].join('\\n') };
+            if (path === '02-项目档案/empty-hash.md') return { path, content: [
+              '# 项目 暂无进展的合成项目', '', '来源：工作台中当前纳管的项目卡片。', '',
+              '## 已保存进展', '', '【待确认】工作台尚无已保存的项目进展。', '',
+              '## 关联任务', '', '暂无关联任务。', '',
             ].join('\\n') };
             if (path === '00-入口/02-任务索引.md') return { path, content: [
               '# 工作台任务索引', '',
@@ -701,7 +709,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const projectEntry = desk.getByRole('list', { name: '项目索引', exact: true })
         .getByRole('button', { name: '合成项目', exact: true });
       await projectEntry.press('Enter');
-      await desk.getByLabel('档案摘要').getByText('业务状态：进行中', { exact: false }).waitFor();
+      const projectSummary = desk.getByRole('region', { name: '档案摘要', exact: true });
+      await projectSummary.getByRole('heading', { name: '合成项目', exact: true }).waitFor();
+      await projectSummary.getByText('项目状态', { exact: true }).waitFor();
+      await projectSummary.getByText('等待输入', { exact: true }).waitFor();
+      await projectSummary.getByText('2026-11-27', { exact: true }).waitFor();
+      const pendingProjectGoal = projectSummary.getByText(/合成待安排目标.*fixture-goal/u);
+      expect(await pendingProjectGoal.isVisible()).toBe(false);
+      await projectSummary.getByText('待安排的目标 · 1 项', { exact: true }).press('Enter');
+      await pendingProjectGoal.waitFor();
+      expect(await projectSummary.textContent()).not.toMatch(/##|工作台中当前纳管/u);
       const moreArchiveTasks = desk.getByText('查看其余 1 项', { exact: true });
       expect(await desk.getByRole('list', { name: '关联任务', exact: true }).getByRole('button').count()).toBe(8);
       expect(await moreArchiveTasks.evaluate(el => el.parentElement.open)).toBe(false);
@@ -729,6 +746,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '返回项目索引', exact: true }).press('Enter');
       await projectEntry.and(desk.locator(':focus')).waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/03-项目索引.md');
+      await archiveFiles.selectOption({ label: '项目 暂无进展的合成项目' });
+      await projectSummary.getByText('暂无已保存的进展。', { exact: true }).waitFor();
+      await desk.getByText('暂无关联任务。', { exact: true }).waitFor();
+      expect(await document.isVisible()).toBe(false);
+      await archiveOriginal.press('Enter');
+      await document.getByText(/【待确认】工作台尚无已保存的项目进展/u).waitFor();
       await archiveIndexes.getByRole('button', { name: '任务索引', exact: true }).press('Enter');
       await desk.getByRole('list', { name: '任务索引', exact: true })
         .getByRole('button', { name: /合成已完成任务 1\s+已完成/u }).press('Enter');
