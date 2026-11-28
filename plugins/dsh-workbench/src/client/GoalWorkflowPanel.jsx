@@ -518,6 +518,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         return next;
       });
       writeAssignment(key, { pending: false, error: null, draft: !confirmed && same ? pending.draft : null,
+        acceptanceAttempt: operation.advanceToAcceptance ? binding.attempt : null,
         feedback: operation.advanceToAcceptance ? `第 ${binding.attempt} 轮复核已通过。请核对成果并确认验收。`
           : operation.advanceToReview ? `第 ${binding.attempt} 轮成果已提交，等待复核。`
           : confirmed ? `已核对第 ${binding.attempt} 轮${label}回执。` : same ? '本次保存尚无回执。草稿已保留，可继续修改或提交。'
@@ -862,8 +863,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const ownerSaveProgress = assignmentProgress?.kind === 'owner-save' ? assignmentProgress : null;
         const canCheckOwnerSave = pendingOwnerSave && !ownerSaveProgress;
         const ownerSaveError = ownerSaveProgress ? null : ownerSave?.error;
+        const acceptancePromptApplies = !ownerSave?.acceptanceAttempt || unconfirmedDeliveries.some(item =>
+          item.stepId === step.id && item.attempt === ownerSave.acceptanceAttempt);
         const ownerSaveStatus = ownerSaveProgress?.label ?? (pendingOwnerSave
-          ? '保存结果尚未确认。草稿已保留，请先核对当前步骤。' : ownerSave?.feedback);
+          ? '保存结果尚未确认。草稿已保留，请先核对当前步骤。' : acceptancePromptApplies ? ownerSave?.feedback : null);
         const currentReview = currentWorkflowReview(step);
         const inspectAttemptFile = typeof adapter.inspectGoalWorkflowDeliveryFile === 'function'
           ? observation => adapter.inspectGoalWorkflowDeliveryFile({ handoffId: handoff.id, stepId: step.id, ...observation }) : undefined;

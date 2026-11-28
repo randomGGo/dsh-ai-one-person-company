@@ -1538,6 +1538,7 @@ it('leads confirmed Owner reviews to the current delivery for final acceptance',
       expect(await nextPlan.count() + await nextAcceptance.count()).toBe(0);
       await flow.getByRole('button', { name: '接受此版本', exact: true }).press('Enter');
       await flow.getByText('已确认第 3 轮交付', { exact: false }).waitFor();
+      expect(await flow.getByText('第 3 轮复核已通过。请核对成果并确认验收。', { exact: true }).count()).toBe(0);
       expect(await page.evaluate(() => window.fixture.accepted)).toEqual({
         handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64),
         ...(hasFile && { fileEvidence: { revision: 1, files: [{ path: 'delivery.txt', digest: '1'.repeat(64) }] } }),
