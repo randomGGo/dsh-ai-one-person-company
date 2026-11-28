@@ -20,9 +20,8 @@
 .workbench .notice-success { border-color: #477d70; color: #c6f2dc; background: #1a332c; }
 .workbench .workbench-first-use { flex: 0 0 auto; border-color: #304451; }
 .workbench .workbench-first-use > summary { cursor: pointer; font-weight: 650; }
-.workbench .workbench-first-use > :is(p, ol) { margin: 8px 0 0; line-height: 1.65; }
-.workbench .workbench-first-use > ol { padding-inline-start: 20px; }
-.workbench .workbench-first-use > button { margin-top: 6px; }
+.workbench :is(.workbench-first-use-start, .workbench-first-use-links) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+.workbench .workbench-first-use-start > p { margin: 0; line-height: 1.6; }
 .workbench :is(.workbench-feedback, .workspace-refresh-feedback, .workspace-scoped-read-feedback, .task-save-feedback, .agent-model-read-status):empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .workbench .task-save-feedback:empty { margin: 0; padding: 0; border: 0; }
 .workbench .workbench-grid { display: grid; flex: 1 1 auto; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; align-items: stretch; min-height: 360px; }

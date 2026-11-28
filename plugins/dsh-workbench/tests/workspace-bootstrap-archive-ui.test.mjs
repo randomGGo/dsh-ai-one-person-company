@@ -429,10 +429,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const guide = recovery.locator('details.workbench-first-use');
       const guideToggle = guide.locator('summary');
       expect(await guideToggle.textContent()).toBe('快速上手');
-      expect(await guide.getByText(/任务编号搜索并打开原任务/).isVisible()).toBe(false);
+      expect(await guide.getByRole('button', { name: '打开交办表单', exact: true }).count()).toBe(0);
       await guideToggle.press('Enter');
-      await guide.getByText(/「交付详情」会显示复核状态和下一位处理人/).waitFor();
-      await recovery.getByRole('button', { name: '可选：绑定或新建协作档案' }).waitFor();
+      await guide.getByText(/在「待办」查看进度和成果/).waitFor();
+      await guide.getByRole('button', { name: '绑定或新建协作档案', exact: true }).waitFor();
       expect(await guide.getByRole('button', { name: '按编号查找任务', exact: true }).count()).toBe(0);
       await guide.getByRole('button', { name: '前往 Agent 设置', exact: true }).press('Enter');
       const nav = recovery.getByRole('navigation', { name: '工作台主导航' });
@@ -441,7 +441,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
       await guideToggle.press('Enter');
       await guideToggle.press('Enter');
-      expect(await guide.getByRole('list').count()).toBe(0);
+      expect(await guide.getByRole('group', { name: '其他入口', exact: true }).count()).toBe(0);
       expect(await recovery.getByRole('alert').count()).toBe(0);
 
       const editor = recovery.getByRole('complementary', { name: '业务卡片详情' });
@@ -1032,6 +1032,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const tasks = firstGoal.getByRole('region', { name: '我的任务', exact: true });
       const filters = tasks.getByRole('group', { name: '筛选任务状态', exact: true });
       await tasks.getByText('交办后在这里跟进进度和验收成果。', { exact: true }).waitFor();
+      const nav = firstGoal.getByRole('navigation', { name: '工作台主导航' });
+      await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+      const guide = firstGoal.locator('details.workbench-first-use');
+      await guide.locator(':scope > summary').press('Enter');
+      const writeGoal = guide.getByRole('button', { name: '写一句目标', exact: true });
+      await writeGoal.waitFor();
+      expect(await writeGoal.evaluate(node => node.classList.contains('button-primary'))).toBe(true);
+      const others = guide.getByRole('group', { name: '其他入口', exact: true });
+      await others.getByRole('button', { name: '手动交办', exact: true }).waitFor();
+      expect(await guide.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      await writeGoal.press('Enter');
+      await goalInput.and(firstGoal.locator(':focus')).waitFor();
+      expect(await goalInput.inputValue()).toBe('');
       expect(await filters.count()).toBe(0);
       const shortcuts = firstGoal.getByRole('group', { name: '交办台快捷入口', exact: true });
       await shortcuts.getByRole('button', { name: '手动交办', exact: true }).waitFor();

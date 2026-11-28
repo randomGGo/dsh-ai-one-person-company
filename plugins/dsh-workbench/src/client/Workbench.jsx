@@ -4020,6 +4020,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     });
   };
 
+  const openManualHandoff = () => {
+    if (changeTab('todo')) openTodoComposer();
+  };
+
   const configureWorkflowAgent = (task, stepId) => {
     if (!changeTab('agentSettings')) return;
     setWorkflowAgentReturn({ adapter, task, stepId });
@@ -4516,23 +4520,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </div>}
     {activeTab === 'overview' && showOverview && !editingCard && !selectedCard && <details className="notice workbench-first-use">
       <summary>快速上手</summary>
-      {firstWorkspace && starterCardIds.size > 0 && <p>工作台已预置 {starterCardIds.size} 张卡片。</p>}
-      <ol>
-        <li>在「Agent 设置」新建或继续配置成员。已有合适的 Agent 可以直接选用。{' '}
-          <button type="button" className="text-link" onClick={() => openFirstUsePage('agentSettings')}>前往 Agent 设置</button>
-        </li>
-        <li>写目标，选择或新建业务卡片，选好负责人后点「保存交办」。详情会显示任务编号和「待启动」状态。{' '}
-          <button type="button" className="text-link" onClick={() => { if (changeTab('todo')) openTodoComposer(); }}>打开交办表单</button>
-        </li>
-        <li>回到「待办」，用任务编号搜索并打开原任务。有成果后，可查看执行结果。分步任务的「交付详情」会显示复核状态和下一位处理人。{' '}
-          {(todoHandoffs.length > 0 || workspace.unreadableHandoffs.length > 0) && <button type="button" className="text-link"
-            onClick={() => openFirstUsePage('todo', () => todoResultsRef.current?.closest('.todo-page')
-              ?.querySelector('.todo-toolbar input[type="search"]'))}>按编号查找任务</button>}
-        </li>
-      </ol>
-      {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>
-        {workspace.archiveBindingId ? '查看协作档案设置' : '可选：绑定或新建协作档案'}
-      </button>}
+      <div className="workbench-first-use-start">
+        {canSaveUnassignedTarget ? <button type="button" className="button button-primary"
+          onClick={() => openFirstUsePage('desk', () => deskGoalInput.current)}>写一句目标</button>
+          : <button type="button" className="button button-primary" onClick={openManualHandoff}>打开交办表单</button>}
+        <p>{canSaveUnassignedTarget ? '保存目标后确认卡片和分工。' : '选好卡片和负责人后保存。'}在「待办」查看进度和成果。</p>
+      </div>
+      <div className="workbench-first-use-links" role="group" aria-label="其他入口">
+        {canSaveUnassignedTarget && <button type="button" className="text-link" onClick={openManualHandoff}>手动交办</button>}
+        <button type="button" className="text-link" onClick={() => openFirstUsePage('agentSettings')}>前往 Agent 设置</button>
+        {(todoHandoffs.length > 0 || workspace.unreadableHandoffs.length > 0) && <button type="button" className="text-link"
+          onClick={() => openFirstUsePage('todo', () => todoResultsRef.current?.closest('.todo-page')
+            ?.querySelector('.todo-toolbar input[type="search"]'))}>按编号查找任务</button>}
+        {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>
+          {workspace.archiveBindingId ? '查看协作档案设置' : '绑定或新建协作档案'}
+        </button>}
+      </div>
     </details>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
     {!taskReadFromCardHistory && !taskReadFromArchivedCard && !taskReadFromArchivedAgent && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
@@ -4572,7 +4575,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} onViewReceipt={() => openDeskTarget(ceoSavedTargetId)} />}
         <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
           <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
-          <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('todo')) openTodoComposer(); }}>手动交办</button>
+          <button className="button" type="button" disabled={busy} onClick={openManualHandoff}>手动交办</button>
           {workspace.archiveWorkspaceCapability && <button className="button assignment-archive-shortcut" type="button" disabled={busy}
             onClick={openDeskArchiveShortcut}>
             {{ ready: '打开已绑定档案', unbound: '打开通用档案', unavailable: '检查已绑定档案',
