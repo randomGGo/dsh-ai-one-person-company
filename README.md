@@ -3,7 +3,7 @@
 <p align="center"><strong>在 DSH 里分派 Agent、跟进任务、验收交付</strong></p>
 
 <p align="center">
-  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.29">下载工作台</a> ·
+  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.30">下载工作台</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#看看怎么用">看看怎么用</a> ·
   <a href="#协作档案集成">协作档案</a> ·
@@ -18,7 +18,7 @@ AI一人公司是面向独立开发者和个人经营者的 [DeepSeek Harness（
 
 ### 安装工作台
 
-1. 从 [0.1.29 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.29)下载 `local-dsh-workbench-0.1.29.tgz`，保留文件原样。
+1. 从 [0.1.30 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.30)下载 `local-dsh-workbench-0.1.30.tgz`，保留文件原样。
 2. 打开 DSH 左侧的「插件管理」，选择「添加插件 → 安装第三方插件」，粘贴下载的 TGZ 文件完整路径，点击「安装」。安装后确认工作台已启用。
 3. 从 DSH 左侧栏打开「AI一人公司」。
 
@@ -78,12 +78,12 @@ flowchart TD
 
 ## 插件内更新
 
-如尚未安装更新协调插件，可从[发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.29)下载 `local-dsh-workbench-update-0.1.0.tgz`，在 DSH「插件管理」安装并启用。发行页里的 `ai-workbench-update.zip` 是更新包，可从工作台版本页下载。
+如尚未安装更新协调插件，可从[发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.30)下载 `local-dsh-workbench-update-0.1.0.tgz`，在 DSH「插件管理」安装并启用。发行页里的 `ai-workbench-update.zip` 是更新包，可从工作台版本页下载。
 
 1. 打开「工作台设置 → 版本与更新」，点击「检查更新」。有适用于当前版本的更新时，点击「下载更新」。
 2. 保存草稿并等工作台任务结束，再点击「升级到…」。升级成功后按页面提示刷新。
 
-如果在用 0.1.5，请先按照 [0.1.6 的更新说明](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6)升到 0.1.6。之后每次应用更新后回到版本页重新检查，依次升到 0.1.23、0.1.24、0.1.25、0.1.26、0.1.27、0.1.28 和 0.1.29。升级受阻时，打开「查看处理办法」。
+如果在用 0.1.5，请先按照 [0.1.6 的更新说明](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6)升到 0.1.6。之后每次应用更新后回到版本页重新检查，依次升到 0.1.23、0.1.24、0.1.25、0.1.26、0.1.27、0.1.28、0.1.29 和 0.1.30。升级受阻时，打开「查看处理办法」。
 
 旧版工作台的按钮可能显示为「检查版本」和「检查并下载更新包」。
 
