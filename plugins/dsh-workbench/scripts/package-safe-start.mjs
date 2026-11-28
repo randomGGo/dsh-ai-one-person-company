@@ -30,6 +30,7 @@ async function packageSafeStart(output) {
     'safe-start-launcher.mjs': result.outputFiles[0].contents,
     'safe-start-sqlite.py': fs.readFileSync(path.join(plugin, 'scripts/safe-start-sqlite.py')),
     'safe-start.bat': fs.readFileSync(path.join(plugin, 'scripts/AI一人公司（安全启动）.bat')),
+    'prepare-update.bat': fs.readFileSync(path.join(plugin, 'scripts/prepare-update.bat')),
     'safe-start.example.json': Buffer.from(`${JSON.stringify({
       dshExecutable: 'C:/Apps/DeepSeek Harness/DeepSeek Harness.exe',
       pluginRoot: 'D:/projects/ai-workbench/plugins/dsh-workbench',

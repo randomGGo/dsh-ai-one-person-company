@@ -128,7 +128,7 @@ it('reports a pending live update in the read-only preflight before inspecting t
   expect(fs.readFileSync(hold, 'utf8')).toBe(receipt);
 });
 
-it('prepares an exact official release while closed without installing assets or changing the working database', async () => {
+it.each(['explicit tag', 'automatic discovery'])('prepares a release by %s without installing or writing the working database', async (mode) => {
   const { layout, dist, stage, system, previous } = fixture();
   system.getUpdateCompatibility = () => '0.2.2-rc.5';
   for (const [name, bytes] of release('1.0.0', 'a'.repeat(40), '2026-11-28T00:00:00.000Z')) {
@@ -153,13 +153,22 @@ it('prepares an exact official release while closed without installing assets or
     assets: [{ id: 61, name: 'ai-workbench-update.zip', state: 'uploaded', size: archive.length, digest: archiveDigest, label }] };
   const wrong = { ...published, assets: [{ ...published.assets[0], label: label.replace('a'.repeat(40), 'd'.repeat(40)) }] };
   const endpoint = 'https://api.github.com/repos/randomGGo/dsh-ai-one-person-company/releases';
+  const discovery = mode === 'automatic discovery' ? ['/tags/v1.0.1', '?per_page=10', '?per_page=10&page=2'] : [];
+  const wrongBaselines = Array.from({ length: 10 }, (_, index) => {
+    const tagName = 'v3.0.' + (9 - index);
+    return { ...wrong, tag_name: tagName, html_url: releaseUrl.replace(tag, tagName) };
+  });
   let metadata = published;
+  let listed = [published];
   const request = vi.fn(async url => {
+    if (url === endpoint + '/tags/v1.0.1') return new Response(null, { status: 404 });
+    if (url === endpoint + '?per_page=10') return Response.json(wrongBaselines);
+    if (url === endpoint + '?per_page=10&page=2') return Response.json(listed);
     if (url === endpoint + '/tags/' + tag) return Response.json(metadata);
     if (url === endpoint + '/assets/61') return new Response(archive);
     throw new Error('Unexpected update request');
   });
-  const prepare = () => prepareReleaseUpdate({ layout, system, tag, fetchImpl: request });
+  const prepare = () => prepareReleaseUpdate({ layout, system, tag: discovery.length ? null : tag, fetchImpl: request });
   const state = path.join(layout.stateDir, 'update-state.json');
   system.listProcesses.mockResolvedValueOnce([42]);
   expect(await prepare()).toEqual({ status: 'already-running' });
@@ -173,7 +182,7 @@ it('prepares an exact official release while closed without installing assets or
 
   request.mockClear();
   expect(await prepare()).toEqual({ status: 'release-prepared', currentVersion: '1.0.0', version: '2.0.0', archiveDigest });
-  expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint + '/tags/' + tag, endpoint + '/assets/61']);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([...discovery, '/tags/' + tag, '/assets/61'].map(part => endpoint + part));
   const saved = fs.readFileSync(state);
   const selected = JSON.parse(saved).staged;
   expect(selected).toMatchObject({ archiveDigest, status: 'pending-safe-install',
@@ -183,7 +192,13 @@ it('prepares an exact official release while closed without installing assets or
   metadata = wrong;
   request.mockClear();
   await expect(prepare()).rejects.toThrow('update-release-baseline-mismatch');
-  expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint + '/tags/' + tag]);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([...discovery, '/tags/' + tag].map(part => endpoint + part));
+  if (discovery.length) {
+    listed = [wrong];
+    request.mockClear();
+    await expect(prepare()).rejects.toThrow('update-no-compatible-baseline');
+    expect(request.mock.calls.map(([url]) => url)).toEqual(discovery.map(part => endpoint + part));
+  }
   expect(fs.readFileSync(state)).toEqual(saved);
   for (const [name, bytes] of previous) expect(fs.readFileSync(path.join(dist, name))).toEqual(bytes);
   expect(system.startDsh).not.toHaveBeenCalled();

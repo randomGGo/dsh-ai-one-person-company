@@ -166,7 +166,6 @@ function createWindowsSystem(layout) {
 }
 
 const STATUS_TEXT = {
-  'release-prepared': '更新包已准备好。请重新打开 DSH，在工作台的「版本与更新」确认升级。',
   'safe-start-recovery-pending': '有一笔安全启动更新待恢复。请先使用原维护入口处理。',
   'preflight-ready': '本机环境和工作库预检通过。',
   'started-current': '已启动当前版本。',
@@ -183,6 +182,10 @@ const STATUS_TEXT = {
   'update-prepare-dsh-or-recovery-active': 'DSH 已重新打开，或有待恢复的更新。请处理后再准备更新包。',
   'update-prepare-environment-changed': '准备期间插件或更新状态有变化。请重新核对后再试。',
   'update-release-baseline-mismatch': '这个更新包不适用于当前安装的工作台版本。',
+  'update-no-compatible-baseline': '没有找到适用于当前安装的官方更新包。可在工作台版本页核对当前版本。',
+  'update-prepare-stable-channel-required': '请在工作台的「版本与更新」选择稳定版渠道，退出 DSH 后再试。',
+  'update-http-403': 'GitHub 暂时无法受理更新查询。请稍后重试。',
+  'update-http-429': '更新查询过于频繁。请稍后重试。',
 };
 
 export function prepareReleaseUpdate({ layout, system, tag, fetchImpl = globalThis.fetch }) {
@@ -245,16 +248,22 @@ async function main() {
   const checkOnly = args[0] === '--check';
   if (checkOnly) args.shift();
   const prepareRelease = args[0] === '--prepare-release';
+  const prepareNext = args[0] === '--prepare-next';
+  if (prepareNext) args.shift();
   const tag = prepareRelease ? args.splice(0, 2)[1] : null;
   if (prepareRelease && (checkOnly || !/^v\d+\.\d+\.\d+$/.test(tag ?? ''))) throw new Error('safe-start-release-tag-invalid');
+  if (prepareNext && checkOnly) throw new Error('safe-start-arguments-invalid');
   if (args.length > 1 || args[0]?.startsWith('--')) throw new Error('safe-start-arguments-invalid');
   const configFile = path.resolve(args[0] ?? fileURLToPath(new URL('./safe-start.local.json', import.meta.url)));
   requireFile(configFile, 8192);
   const layout = makeLayout(JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, '')));
   const system = createWindowsSystem(layout);
-  const result = prepareRelease ? await prepareReleaseUpdate({ layout, system, tag })
+  const result = (prepareRelease || prepareNext) ? await prepareReleaseUpdate({ layout, system, tag })
     : checkOnly ? await preflight(layout, system) : await runSafeStart({ layout, system });
-  process.stdout.write(`${STATUS_TEXT[result.status] ?? result.status}\n${JSON.stringify(result)}\n`);
+  const message = result.status === 'release-prepared'
+    ? `已为工作台 ${result.currentVersion} 准备好 ${result.version} 更新包。请重新打开 DSH，在「版本与更新」确认升级。`
+    : STATUS_TEXT[result.status] ?? result.status;
+  process.stdout.write(`${message}\n${JSON.stringify(result)}\n`);
   if (!['release-prepared', 'preflight-ready', 'started-current', 'installed-readback-accepted', 'assets-rolled-back'].includes(result.status) || result.reason) process.exitCode = 2;
 }
 

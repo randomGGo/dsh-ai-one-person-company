@@ -42,6 +42,12 @@ const crc32 = (bytes) => {
   return (crc ^ 0xffffffff) >>> 0;
 };
 const releaseApi = (pathPart) => `https://api.github.com/repos/${OWNER}/${REPO}/releases${pathPart}`;
+const firstReleasePage = `?per_page=${RELEASE_PAGE_SIZE}`;
+
+function nextPatchTag(version) {
+  const patch = /^(\d+\.\d+\.)(\d+)$/.exec(version);
+  return patch && `v${patch[1]}${BigInt(patch[2]) + 1n}`;
+}
 
 function transportError(error, signal) {
   const reason = signal.aborted ? signal.reason : error;
@@ -638,6 +644,42 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       && release.baseline.dshCompatibility === dshCompatibility;
   }
 
+  async function findCompatibleRelease(installedBuild, signal, responses, { stable = true, firstReleases } = {}) {
+    const channel = stable ? 'stable' : 'test';
+    for (let page = 1; page <= MAX_COMPATIBILITY_PAGES; page += 1) {
+      const query = page === 1 ? firstReleasePage : `${firstReleasePage}&page=${page}`;
+      const releases = page === 1 && firstReleases ? firstReleases : safeJson(await readResponseBytes(
+        await fetchReleaseMetadata(query, signal, responses), 1024 * 1024, signal));
+      if (!Array.isArray(releases)) throw new Error('update-release-invalid');
+      let compatible = null;
+      for (const candidate of releases.slice(0, RELEASE_PAGE_SIZE)) {
+        let checked;
+        try { checked = validateReleaseMetadata(candidate, channel); }
+        catch { continue; }
+        if (matchesInstalledBaseline(checked, installedBuild) && compareVersions(checked.version, currentVersion) > 0
+          && (!compatible || compareVersions(checked.version, compatible.version) > 0)) compatible = checked;
+      }
+      if (compatible) return { release: compatible, complete: false };
+      if (!stable || releases.length < RELEASE_PAGE_SIZE) return { release: null, complete: true };
+    }
+    return { release: null, complete: false };
+  }
+
+  async function findNextPublishedUpdate(installedBuild, signal, responses) {
+    // This old stable build has a published bridge across a gap in public versions.
+    const expectedTag = currentVersion === '0.1.6' ? 'v0.1.23' : nextPatchTag(currentVersion);
+    if (expectedTag) {
+      const adjacent = await readTaggedRelease(fetchImpl, expectedTag, 'stable', signal, responses).catch((error) => {
+        if (error.message === 'update-http-404' || error.message === 'update-release-asset-missing') return null;
+        throw error;
+      });
+      if (adjacent && matchesInstalledBaseline(adjacent, installedBuild)) return adjacent;
+    }
+    const { release } = await findCompatibleRelease(installedBuild, signal, responses);
+    if (!release) throw new Error('update-no-compatible-baseline');
+    return readTaggedRelease(fetchImpl, release.tag, 'stable', signal, responses);
+  }
+
   function rememberReleaseAsset(release) {
     state.knownReleaseAssets = [...(state.knownReleaseAssets ?? []).filter((item) => item.tag !== release.tag), {
       channel: state.channel, tag: release.tag, version: release.version, digest: release.asset.digest, releaseUrl: release.releaseUrl,
@@ -653,8 +695,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       await saveState();
       const releaseSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
       const stable = state.channel === 'stable';
-      const firstPage = `?per_page=${RELEASE_PAGE_SIZE}`;
-      const response = await fetchReleaseMetadata(stable ? '/latest' : firstPage, releaseSignal, responses);
+      const response = await fetchReleaseMetadata(stable ? '/latest' : firstReleasePage, releaseSignal, responses);
       if (response.status === 404) {
         if (!stable) throw new Error('update-release-source-unavailable');
         const list = await fetchReleaseMetadata('?per_page=1', releaseSignal, responses);
@@ -684,7 +725,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       }
       if (!found) throw candidateError ?? new Error('update-no-compatible-release-asset');
       const firstReleases = stable ? safeJson(await readResponseBytes(
-        await fetchReleaseMetadata(firstPage, releaseSignal, responses), 1024 * 1024, releaseSignal)) : candidates;
+        await fetchReleaseMetadata(firstReleasePage, releaseSignal, responses), 1024 * 1024, releaseSignal)) : candidates;
       if (!Array.isArray(firstReleases)) throw new Error('update-release-invalid');
       let latestPublishedVersion = found.version;
       for (const release of firstReleases) {
@@ -702,28 +743,11 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         }
         const applies = candidate => matchesInstalledBaseline(candidate, installedBuild);
         if (installedBuild && !applies(found)) {
-          let complete = false;
-          for (let page = 1; page <= MAX_COMPATIBILITY_PAGES; page += 1) {
-            const query = page === 1 ? firstPage : `${firstPage}&page=${page}`;
-            const recent = page === 1 ? firstReleases : safeJson(await readResponseBytes(
-              await fetchReleaseMetadata(query, releaseSignal, responses), 1024 * 1024, releaseSignal));
-            if (!Array.isArray(recent)) throw new Error('update-release-invalid');
-            let compatible = null;
-            for (const candidate of recent.slice(0, RELEASE_PAGE_SIZE)) {
-              let checked;
-              try { checked = validateReleaseMetadata(candidate, state.channel); }
-              catch { continue; }
-              if (applies(checked) && compareVersions(checked.version, currentVersion) > 0
-                && (!compatible || compareVersions(checked.version, compatible.version) > 0)) compatible = checked;
-            }
-            if (compatible) return compatible;
-            complete = !stable || recent.length < RELEASE_PAGE_SIZE;
-            if (complete) break;
-          }
+          const { release, complete } = await findCompatibleRelease(installedBuild, releaseSignal, responses, { stable, firstReleases });
+          if (release) return release;
           // A long release history can push the adjacent stable upgrade beyond the list window.
-          const currentPatch = !complete && /^(\d+\.\d+\.)(\d+)$/.exec(currentVersion);
-          if (currentPatch) {
-            const tag = `v${currentPatch[1]}${BigInt(currentPatch[2]) + 1n}`;
+          const tag = !complete && nextPatchTag(currentVersion);
+          if (tag) {
             const adjacent = await readTaggedRelease(fetchImpl, tag, 'stable', releaseSignal, responses).catch((error) => {
               if (error.message === 'update-http-404') return null;
               throw error;
@@ -834,14 +858,16 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     checkIfDue: () => runMetadataCheck(true),
     refreshMetadata: () => runMetadataCheck(false),
     async preparePublishedUpdate(tag, beforePublish) {
-      if (state.channel !== 'stable' || typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag) || !validVersion(tag.slice(1))
-        || compareVersions(tag.slice(1), currentVersion) <= 0) throw new Error('update-release-invalid');
+      if (state.channel !== 'stable') throw new Error('update-prepare-stable-channel-required');
+      if (tag !== null && (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag) || !validVersion(tag.slice(1))
+        || compareVersions(tag.slice(1), currentVersion) <= 0)) throw new Error('update-release-invalid');
       return runOperation('checking-source', async (signal, responses, setPhase) => {
         const attemptAt = new Date(now()).toISOString();
         const installedBuild = readVerifiedInstalledBuild();
         if (!installedBuild) throw new Error('update-current-build-unverified');
-        const releaseSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-        const release = await readTaggedRelease(fetchImpl, tag, 'stable', releaseSignal, responses);
+        const releaseSignal = AbortSignal.any([signal, AbortSignal.timeout(tag === null ? 30_000 : 10_000)]);
+        const release = tag === null ? await findNextPublishedUpdate(installedBuild, releaseSignal, responses)
+          : await readTaggedRelease(fetchImpl, tag, 'stable', releaseSignal, responses);
         if (!matchesInstalledBaseline(release, installedBuild)) throw new Error('update-release-baseline-mismatch');
         const { bytes, ...stageOptions } = await readReleaseArchive(release, signal, responses, setPhase);
         await stage(bytes, { kind: 'github', release, digest: release.asset.digest }, signal, { ...stageOptions, beforePublish });
