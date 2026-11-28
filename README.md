@@ -3,7 +3,7 @@
 <p align="center"><strong>在 DSH 里分派 Agent、跟进任务、验收交付</strong></p>
 
 <p align="center">
-  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/latest">最新发行</a> ·
+  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/latest">稳定版下载</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#看看怎么用">看看怎么用</a> ·
   <a href="#协作档案集成">协作档案</a> ·
@@ -14,14 +14,22 @@ AI一人公司是面向独立开发者和个人经营者的 [DeepSeek Harness（
 
 ## 快速上手
 
-**当前预览版适用于 Windows 桌面的 DSH `0.2.2-rc.5`。** 安装包见 [GitHub Releases](https://github.com/randomGGo/dsh-ai-one-person-company/releases/latest)。
+适用于 Windows 桌面的 [DSH 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5)。已经安装的用户可以直接看[插件内更新](#插件内更新)。
 
-1. 在 DSH 的「插件管理」中安装并启用发行页中的工作台 TGZ 安装包。
-2. 从左侧栏打开「AI一人公司」。在交办台写一个目标，例如「整理三条发布说明要点」，点「交给 CEO」。
-3. 从「我的任务」打开刚保存的目标，在待办确认项目归属与分工。也可以用「手动交办」直接选择卡片和负责人。
-4. 启动、跟进或验收都从原任务进入。关系画布可从交办台直接打开。
+### 安装工作台
 
-保存目标后，由你确认归属、分工及执行权限。已有安装可从「工作台设置 → 版本与更新」检查和下载。符合回退条件的版本可以在插件内应用。
+1. 从[最新稳定版](https://github.com/randomGGo/dsh-ai-one-person-company/releases/latest)下载 `local-dsh-workbench-<版本号>.tgz`，保留文件原样。
+2. 打开 DSH 左侧的「插件管理」，选择「添加插件 → 安装第三方插件」，粘贴下载的 TGZ 文件完整路径，点击「安装」。安装后确认工作台已启用。
+3. 从 DSH 左侧栏打开「AI一人公司」。
+
+### 保存第一条交办
+
+1. 在「交办台」写一句目标，例如「整理三条发布说明要点」，点击「交给 CEO」。
+2. 点击「继续安排任务」，选择要归属的业务卡片并保存关联。如果卡片没有负责人，先按页面提示设置负责人。
+3. 创建并打开交办，进入分工计划。填写任务标题和验收标准，例如「每条说明写清一个实际改进」，然后保存计划。
+4. 准备执行时选择执行人并派发，按子任务提示确认启动条件。同一任务可从交办台和待办找回。复核通过后，点「查看成果并验收」。
+
+「关系画布」和「手动交办」也可从交办台打开。首次使用可直接交办，个人档案可以稍后创建或导入。
 
 ## 工作台能做什么
 
@@ -70,7 +78,12 @@ flowchart TD
 
 ## 插件内更新
 
-安装并启用更新协调插件 `local-dsh-workbench-update-0.1.0.tgz` 后，打开「工作台设置 → 版本与更新」，点击「检查更新」。有新版本时，点击「下载更新」。保存草稿并等工作台任务结束，再点击「升级到…」。升级完成后按页面提示操作。升级受阻时，可以打开「查看处理办法」。
+如尚未安装更新协调插件，可从[发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/latest)下载 `local-dsh-workbench-update-0.1.0.tgz`，在 DSH「插件管理」安装并启用。发行页里的 `ai-workbench-update.zip` 是更新包，可从工作台版本页下载。
+
+1. 打开「工作台设置 → 版本与更新」，点击「检查更新」。有适用于当前版本的更新时，点击「下载更新」。
+2. 保存草稿并等工作台任务结束，再点击「升级到…」。升级成功后按页面提示刷新。
+
+升级受阻时，打开「查看处理办法」。如果在用 0.1.5，请先按照[0.1.6 的更新说明](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6)升到 0.1.6。
 
 旧版工作台的按钮可能显示为「检查版本」和「检查并下载更新包」。
 
