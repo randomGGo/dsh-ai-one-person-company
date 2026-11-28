@@ -599,7 +599,7 @@
   background: #513b24;
   color: #ffe4b7;
 }
-.workbench.command-workbench .workbench-command-header .workbench-head-actions { gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
+.workbench.command-workbench .workbench-command-header .workbench-head-actions { gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; max-width: 100%; }
 .workbench-release-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 100%; }
 .workbench :is(.workbench-refresh-action, .workspace-boot-retry, .agent-desktop-draft-actions .button)[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
 .workbench.command-workbench .workbench-head-actions .workbench-update-entry {
@@ -608,7 +608,12 @@
 .workbench.command-workbench .workbench-head-actions .workbench-update-entry.has-update {
   border-color: #52786f; color: #bde8d8; background: var(--wb-active-surface, #283a34);
 }
-.workbench-update-entry .workbench-update-version { font-weight: 500; }
+.workbench-latest-version {
+  padding-inline: 4px;
+  color: var(--wb-command-muted, #a4bac9);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .workbench.command-workbench .workbench-command-header .workbench-build-meta > summary {
   min-height: 32px;
   padding-inline: 7px;

@@ -94,7 +94,7 @@ function WorkbenchBuildMeta({ pageVisible, currentVersion }) {
   }, [open, pageVisible]);
   return <details className="workbench-build-meta" aria-label="工作台版本信息"
     onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary aria-label={`当前 ${currentVersion}，版本与执行说明`} title="版本与执行说明">当前 {currentVersion}</summary>
+    <summary aria-label={`当前版本 ${currentVersion}，版本与执行说明`} title="版本与执行说明">当前版本 {currentVersion}</summary>
     <div className="workbench-build-values">
       <span>版本 {pluginPackage.version}</span>
       <span>当前时间 <time dateTime={now.toISOString()}>{workbenchDateTime.format(now)}</time></span>
@@ -259,15 +259,18 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
   const state = discovery?.adapter === adapter ? discovery.state : null;
   const latestPublished = state?.latestPublished?.channel === state?.channel ? state?.latestPublished?.version : null;
   const fresh = state?.lastCheckOutcome === 'checked' && !state.releaseRetryAt;
-  const publishedLabel = state?.latestPublished?.source === 'notice' ? '发行公告'
-    : fresh ? (state.channel === 'test' ? '最新测试版' : '最新稳定版') : '上次查到';
+  const publishedLabel = state?.channel === 'test' ? '最新测试版' : '最新稳定版';
+  const publishedVersion = latestPublished
+    ? latestPublished + (state.latestPublished.source === 'notice' ? '（发行公告）' : fresh ? '' : '（上次查询）')
+    : discovery?.adapter === adapter ? '暂未查到'
+      : pageVisible && typeof adapter?.checkForUpdateMetadata === 'function' ? '查询中…' : '待查询';
   const newer = state?.newerReleasePublished === true || state?.updateAvailable === true;
   return <div className="workbench-release-actions" role="group" aria-label="版本与更新">
     <WorkbenchBuildMeta pageVisible={pageVisible} currentVersion={state?.currentVersion ?? pluginPackage.version} />
+    <span className="workbench-latest-version">{publishedLabel} {publishedVersion}</span>
     <button className={'button workbench-update-entry' + (newer ? ' has-update' : '')}
       type="button" disabled={disabled} onClick={() => onOpen(!newer && !(Date.parse(state?.releaseRetryAt) > Date.now()))}>
       {newer ? '查看更新' : '检查更新'}
-      {latestPublished && <span className="workbench-update-version"> · {publishedLabel} {latestPublished}</span>}
     </button>
   </div>;
 }
