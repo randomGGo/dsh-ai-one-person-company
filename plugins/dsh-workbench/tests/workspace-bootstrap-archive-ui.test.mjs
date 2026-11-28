@@ -191,8 +191,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             if (window.preferenceMode) throw new Error('synthetic lost response');
             return { saved: true, preference };
           },
-          previewGenericArchiveFile: async ({ path }) => ({ path, content: path === '00-入口/04-待归属目标.md'
-            ? window.genericArchivedGoals.join('\\n') : '合成通用档案' }),
+          previewGenericArchiveFile: async ({ path }) => {
+            if (window.previewFailurePath === path) throw new Error('synthetic file read failure');
+            return { path, content: path === '00-入口/04-待归属目标.md'
+              ? window.genericArchivedGoals.join('\\n') : '合成通用档案' };
+          },
           createPersonalArchive: async input => {
             window.createdArchive = input;
             window.binding = { root: '/fixture/personal', bindingId: 'fixture-binding', identityValid: true };
@@ -562,11 +565,23 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: /合成已完成任务 2\s+已完成$/u }).press('Enter');
       await desk.getByText(/成果验收.*已验收 2 \/ 2 项/u).and(desk.locator(':focus')).waitFor();
       await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await draftGoal.fill('查看档案时保留的目标');
       await desk.getByText('查看通用协作档案', { exact: true }).click();
       const archiveFiles = desk.getByRole('combobox', { name: '档案文件' });
       await archiveFiles.getByRole('option', { name: '项目 合成项目', exact: true }).waitFor({ state: 'attached' });
+      const document = desk.getByLabel('档案文件正文');
+      await document.getByText('较早的合成目标').waitFor();
+      expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
+      expect(await archiveFiles.locator('optgroup').evaluateAll(groups => groups.map(group => group.label))).toEqual(['入口与索引', '项目档案']);
+      expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
+      await desk.evaluate(() => { window.previewFailurePath = 'README.md'; });
       await archiveFiles.selectOption({ label: '通用协作档案' });
-      await desk.getByLabel('档案文件正文').getByText('合成通用档案').waitFor();
+      await desk.getByRole('alert').filter({ hasText: '暂时无法读取此文件。' }).waitFor();
+      expect(await archiveFiles.inputValue()).toBe('README.md');
+      await desk.evaluate(() => { window.previewFailurePath = ''; });
+      await desk.getByRole('button', { name: '重试读取文件', exact: true }).press('Enter');
+      await document.getByText('合成通用档案').waitFor();
+      await archiveFiles.and(desk.locator(':focus')).waitFor();
       const preference = desk.getByRole('textbox', { name: '希望 AI 以后怎么和你配合？', exact: true });
       const savePreference = desk.getByRole('button', { name: '确认保存偏好', exact: true });
       const checkPreference = desk.getByRole('button', { name: '核对保存结果', exact: true });
