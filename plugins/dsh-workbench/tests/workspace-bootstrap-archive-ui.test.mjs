@@ -186,6 +186,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             return { status: 'ready', files: [{ path: 'README.md', title: '通用协作档案' },
               { path: '00-入口/04-待归属目标.md', title: '待安排的目标' },
               { path: '00-入口/02-任务索引.md', title: '工作台任务索引' },
+              { path: '00-入口/03-项目索引.md', title: '工作台项目索引' },
               { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' },
               { path: '02-任务档案/completed-hash.md', title: '任务 合成已完成任务 1' },
               { path: '02-任务档案/accepted-hash.md', title: '任务 合成已完成任务 2' }], preference: window.genericPreference ?? '' };
@@ -211,6 +212,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
               '# 工作台任务索引', '',
               window.missingArchiveTask ? '- [原任务](../02-任务档案/missing.md) · 已验收'
                 : '- [desk-completed-0](../02-任务档案/completed-hash.md) · 已完成',
+            ].join('\\n') };
+            if (path === '00-入口/03-项目索引.md') return { path, content: [
+              '# 工作台项目索引', '', '- [合成项目](../02-项目档案/opaque-hash.md)',
             ].join('\\n') };
             return { path, content: path === '00-入口/04-待归属目标.md'
               ? window.genericArchivedGoals.join('\\n') : '合成通用档案' };
@@ -631,7 +635,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await archiveFiles.and(desk.locator(':focus')).waitFor();
       expect(await archiveFiles.inputValue()).toBe('02-任务档案/completed-hash.md');
       await document.getByText('已保存的合成任务档案', { exact: true }).waitFor();
-      await archiveFiles.selectOption({ label: '项目 合成项目' });
+      const archiveIndexes = desk.getByRole('group', { name: '常用档案', exact: true });
+      await archiveIndexes.getByRole('button', { name: '项目索引', exact: true }).press('Enter');
+      const projectEntry = desk.getByRole('list', { name: '项目索引', exact: true })
+        .getByRole('button', { name: '合成项目', exact: true });
+      await projectEntry.press('Enter');
       await desk.getByLabel('档案摘要').getByText('业务状态：进行中', { exact: false }).waitFor();
       const linkedTask = desk.getByRole('list', { name: '关联任务', exact: true })
         .getByRole('button', { name: /合成已完成任务 2\s+已验收/u });
@@ -652,7 +660,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '返回项目档案', exact: true }).press('Enter');
       await linkedTask.waitFor();
       expect(await archiveFiles.inputValue()).toBe('02-项目档案/opaque-hash.md');
-      await archiveFiles.selectOption({ label: '工作台任务索引' });
+      await desk.getByRole('button', { name: '返回项目索引', exact: true }).press('Enter');
+      await projectEntry.waitFor();
+      expect(await archiveFiles.inputValue()).toBe('00-入口/03-项目索引.md');
+      await archiveIndexes.getByRole('button', { name: '任务索引', exact: true }).press('Enter');
       await desk.getByRole('list', { name: '任务索引', exact: true })
         .getByRole('button', { name: /合成已完成任务 1\s+已完成/u }).press('Enter');
       await document.getByText('已保存的合成任务档案', { exact: true }).waitFor();

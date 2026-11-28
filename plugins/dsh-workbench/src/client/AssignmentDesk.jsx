@@ -33,6 +33,8 @@ const archiveFailureText = {
 };
 const pendingTargetFile = '00-入口/04-待归属目标.md';
 const taskIndexFile = '00-入口/02-任务索引.md';
+const projectIndexFile = '00-入口/03-项目索引.md';
+const archiveIndexLabels = new Map([[projectIndexFile, '项目索引'], [taskIndexFile, '任务索引']]);
 const archiveFileGroupNames = new Map([
   ['README.md', '入口与索引'],
   ['00-入口', '入口与索引'],
@@ -41,12 +43,13 @@ const archiveFileGroupNames = new Map([
   ['02-任务档案', '任务档案'],
 ]);
 
-function archiveTaskLinks(file, files) {
+function archiveFileLinks(file, files) {
   if (!file || !files) return null;
-  const isIndex = file.path === taskIndexFile;
-  if (!isIndex && !file.path.startsWith('02-项目档案/')) return null;
+  const indexLabel = archiveIndexLabels.get(file.path);
+  const isProjectIndex = file.path === projectIndexFile;
+  if (!indexLabel && !file.path.startsWith('02-项目档案/')) return null;
   const markdown = file.content.replace(/\r\n/gu, '\n');
-  const anchor = isIndex ? '\n\n' : '\n## 关联任务\n\n';
+  const anchor = indexLabel ? '\n\n' : '\n## 关联任务\n\n';
   const header = markdown.indexOf(anchor);
   if (header < 0) return null;
   const start = header + anchor.length;
@@ -54,16 +57,18 @@ function archiveTaskLinks(file, files) {
   const end = nextSection < 0 ? markdown.length : nextSection;
   const byPath = new Map(files.map(item => [item.path, item]));
   const links = new Map();
+  const targetFolder = isProjectIndex ? '02-项目档案/' : '02-任务档案/';
+  const titlePrefix = isProjectIndex ? /^项目\s+/u : /^任务\s+/u;
   for (const line of markdown.slice(start, end).trim().split('\n')) {
-    const match = /^- \[[^\]]+\]\(\.\.\/(02-任务档案\/[\p{L}\p{N}._-]+\.md)\) · (.+)$/u.exec(line);
-    const item = match && byPath.get(match[1]);
-    if (!item) return null;
-    links.set(item.path, { path: item.path, title: item.title?.replace(/^任务\s+/u, '') || item.path, status: match[2] });
+    const match = /^- \[.+\]\(\.\.\/((?:02-项目档案|02-任务档案)\/[\p{L}\p{N}._-]+\.md)\)(?: · (.+))?$/u.exec(line);
+    const item = match?.[1].startsWith(targetFolder) && byPath.get(match[1]);
+    if (!item || (!isProjectIndex && !match[2])) return null;
+    links.set(item.path, { path: item.path, title: item.title?.replace(titlePrefix, '') || item.path, status: match[2] });
   }
   return {
-    label: isIndex ? '任务索引' : '关联任务',
-    summary: isIndex ? '' : [markdown.slice(0, header).trim(), markdown.slice(end).trim()].filter(Boolean).join('\n\n'),
-    tasks: [...links.values()],
+    label: indexLabel ?? '关联任务',
+    summary: indexLabel ? '' : [markdown.slice(0, header).trim(), markdown.slice(end).trim()].filter(Boolean).join('\n\n'),
+    entries: [...links.values()],
   };
 }
 
@@ -140,7 +145,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const [expanded, setExpanded] = useState(Boolean(returnFile));
   const [snapshot, setSnapshot] = useState(null);
   const [selectedFile, setSelectedFile] = useState(returnFile?.path ?? null);
-  const [sourceFile, setSourceFile] = useState(returnFile?.sourcePath ?? null);
+  const [sourceFiles, setSourceFiles] = useState(returnFile?.sourcePaths ?? []);
   const [originalOpen, setOriginalOpen] = useState(false);
   const [file, setFile] = useState(null);
   const [issue, setIssue] = useState('');
@@ -165,9 +170,11 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const initialFile = archiveFiles?.find(item => item.path === pendingTargetFile)
     ?? archiveFiles?.find(item => item.path === 'README.md');
   const selectedPath = selectedFile ?? initialFile?.path ?? '';
+  const sourceFile = sourceFiles.at(-1);
+  const indexShortcuts = [...archiveIndexLabels].filter(([path]) => archiveFiles?.some(file => file.path === path));
   const pendingTargets = selectedPath === pendingTargetFile ? targets.filter(target => !target.handoffId) : [];
   const showOriginal = pendingTargets.length === 0 || originalOpen;
-  const taskLinks = useMemo(() => archiveTaskLinks(file?.path === selectedPath ? file : null, archiveFiles),
+  const fileLinks = useMemo(() => archiveFileLinks(file?.path === selectedPath ? file : null, archiveFiles),
     [file, selectedPath, archiveFiles]);
   const fileGroups = useMemo(() => {
     const groups = new Map([...archiveFileGroupNames.values(), '其他文件'].map(label => [label, []]));
@@ -283,21 +290,23 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     }
   }
 
-  function chooseFile(path, sourcePath = null) {
-    setOriginalOpen(false);
-    setPreviewIssue('');
-    setFile(null);
-    setSelectedFile(path);
-    setSourceFile(sourcePath);
+  function chooseFile(path, sourcePaths = []) {
+    if (path !== selectedPath) {
+      setOriginalOpen(false);
+      setPreviewIssue('');
+      setFile(null);
+      setSelectedFile(path);
+      setSourceFiles(sourcePaths);
+    }
     filePicker.current?.focus();
   }
 
-  const renderTaskLinks = (items, label) => <ul className="assignment-task-list" aria-label={label}>
-    {items.map(task => <li key={task.path}>
+  const renderArchiveLinks = (items, label) => <ul className="assignment-task-list" aria-label={label}>
+    {items.map(item => <li key={item.path}>
       <button type="button" className="assignment-task" disabled={busy}
-        onClick={() => chooseFile(task.path, selectedPath)}>
-        <span className="assignment-task-copy">{taskGoalPreview(task.title)}</span>
-        <span className="assignment-task-state">{task.status}</span>
+        onClick={() => chooseFile(item.path, [...sourceFiles, selectedPath])}>
+        <span className="assignment-task-copy">{taskGoalPreview(item.title)}</span>
+        {item.status && <span className="assignment-task-state">{item.status}</span>}
       </button>
     </li>)}
   </ul>;
@@ -309,17 +318,17 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
       setPreviewRetry(value => value + 1);
     }}>重试读取文件</button>}
     {selectedPath && !file && !previewIssue && <p role="status">正在读取档案文件…</p>}
-    {sourceFile && <button className="text-link" type="button" onClick={() => chooseFile(sourceFile)}>
-      {sourceFile === taskIndexFile ? '返回任务索引' : '返回项目档案'}</button>}
+    {sourceFile && <button className="text-link" type="button" onClick={() => chooseFile(sourceFile, sourceFiles.slice(0, -1))}>
+      返回{archiveIndexLabels.get(sourceFile) ?? '项目档案'}</button>}
     {file?.path === selectedPath && file.task && onOpenTask &&
       <button className="button" type="button" disabled={busy || pending}
-        onClick={event => onOpenTask(file.task, { path: file.path, sourcePath: sourceFile }, event.currentTarget)}>打开原任务</button>}
-    {taskLinks ? <>
-      {taskLinks.summary && <pre tabIndex={0} aria-label="档案摘要">{taskLinks.summary}</pre>}
-      {renderTaskLinks(taskLinks.tasks.slice(0, 8), taskLinks.label)}
-      {taskLinks.tasks.length > 8 && <details key={selectedPath + '-more'}>
-        <summary>查看其余 {taskLinks.tasks.length - 8} 个任务</summary>
-        {renderTaskLinks(taskLinks.tasks.slice(8), '其余任务')}
+        onClick={event => onOpenTask(file.task, { path: file.path, sourcePaths: sourceFiles }, event.currentTarget)}>打开原任务</button>}
+    {fileLinks ? <>
+      {fileLinks.summary && <pre tabIndex={0} aria-label="档案摘要">{fileLinks.summary}</pre>}
+      {renderArchiveLinks(fileLinks.entries.slice(0, 8), fileLinks.label)}
+      {fileLinks.entries.length > 8 && <details key={selectedPath + '-more'}>
+        <summary>查看其余 {fileLinks.entries.length - 8} 项</summary>
+        {renderArchiveLinks(fileLinks.entries.slice(8), '其余档案')}
       </details>}
       <details key={selectedPath + '-source'}>
         <summary>查看档案原文</summary>
@@ -352,6 +361,10 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
           {issue && <button className="button" type="button" onClick={() => setRetry(value => value + 1)}>重新检查</button>}
         </div> : <>
           <div className="assignment-file-list">
+            {indexShortcuts.length > 0 && <div className="button-row" role="group" aria-label="常用档案">
+              {indexShortcuts.map(([path, label]) => <button key={path} type="button" className="button"
+                aria-pressed={selectedPath === path} onClick={() => chooseFile(path)}>{label}</button>)}
+            </div>}
             <label>档案文件
               <select ref={filePicker} value={selectedPath} onChange={event => chooseFile(event.target.value)}>
                 <option value="">选择文件查看</option>
