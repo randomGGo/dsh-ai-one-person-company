@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 import { createGenericArchive } from '../src/host/generic-archive.mjs';
+import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
+import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
+import { WorkbenchStore } from '../src/host/store.mjs';
+import { createUnassignedTargetHandoffService } from '../src/host/unassigned-target-handoff.mjs';
 
 const temporary = [];
 
@@ -89,6 +94,58 @@ describe('generic collaboration archive', () => {
     expect(project).toContain('task-1');
     expect(await read('01-个人档案/03-使用习惯观察.md')).toContain('已保存的目标：3\n- 待安排的目标：2');
     expect(await read('01-个人档案/02-AI协作偏好.md')).toContain('尚未保存长期偏好');
+  });
+
+  it('refreshes the task and project archive from the saved workflow acceptance without copying results', async () => {
+    const { stateDir } = await fixture();
+    const store = new WorkbenchStore(stateDir);
+    try {
+      const archiveWorkspace = createArchiveWorkspace({ store, stateDir });
+      createUnassignedTargetHandoffService(store);
+      const projectName = '合成验收项目';
+      const provisional = store.saveCard({ title: '合成验收卡片', projectName });
+      const agent = await store.createAgent({ name: '合成负责人', description: '负责隔离样例交付', projectName });
+      const card = store.saveCard({ ...provisional, responsibleAgentId: agent.id });
+      const parent = store.createHandoff({ requestId: randomUUID(), goal: '回看手动交付的样例',
+        cardId: card.id, agentId: agent.id });
+      const goalWorkflow = createGoalWorkflowService(store);
+      const archive = createGenericArchive({ store, stateDir, archiveWorkspace, goalWorkflow });
+      const planned = goalWorkflow.update({ handoffId: parent.id, action: 'plan',
+        steps: [{ title: '整理清单', acceptance: '三项均可阅读' }] });
+      const stepId = planned.steps[0].id;
+      const input = { handoffId: parent.id, stepId };
+      goalWorkflow.update({ ...input, action: 'dispatch' });
+      goalWorkflow.update({ ...input, action: 'submit', summary: '只保留在工作台的样例成果' });
+      const reviewed = goalWorkflow.update({ ...input, action: 'review', decision: 'accept', note: '合成复核记录' });
+      const state = await archive.getState();
+      expect(state.status).toBe('ready');
+      const task = state.files.find(file => file.title === '任务 回看手动交付的样例').path;
+      const project = state.files.find(file => file.title === '项目 合成验收项目').path;
+      const index = '00-入口/02-任务索引.md';
+      const read = async file => (await archive.previewFile({ path: file })).content;
+      expect(await read(task)).toContain('任务状态：待你验收');
+      expect(await read(index)).toContain(`[${parent.id}](../${task}) · 待你验收`);
+      expect(await read(project)).toContain(`[${parent.id}](../${task}) · 待你验收`);
+
+      const attempt = reviewed.steps[0].attempts.at(-1);
+      goalWorkflow.recordDeliveryAcceptance({ ...input, attempt: attempt.attempt, resultDigest: attempt.resultDigest,
+        note: '只保留在工作台的验收小结' });
+      expect(store.getHandoff(parent.id).execution.status).toBe('pending');
+      await archive.getState();
+      const acceptedTask = await read(task);
+      expect(acceptedTask).toContain('任务状态：已验收');
+      expect(acceptedTask).toContain('验收进度：1 / 1 个步骤');
+      expect(acceptedTask).toContain('最近验收时间：');
+      expect(acceptedTask).not.toMatch(/只保留在工作台|等待启动|合成复核记录/);
+      expect(await read(index)).toContain(`[${parent.id}](../${task}) · 已验收`);
+      expect(await read(project)).toContain(`[${parent.id}](../${task}) · 已验收`);
+
+      goalWorkflow.update({ handoffId: parent.id, action: 'archive' });
+      await archive.getState();
+      expect(await read(task)).toContain('任务状态：已验收');
+    } finally {
+      store.close();
+    }
   });
 
   it('leaves an uncreated generic archive empty when a usable personal archive is bound', async () => {

@@ -48,7 +48,7 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
   const taskDeliverables = createTaskDeliverablesService({ store, resolveWorkspace: workspaceBindings.inspect,
     resolveEvidenceWorkspace: workspaceBindings.inspectEvidenceWorkspace });
   const archiveWorkspace = suppliedArchiveWorkspace ?? createArchiveWorkspace({ store, stateDir, discoveryRoots: [] });
-  const genericArchive = createGenericArchive({ store, stateDir, archiveWorkspace });
+  const genericArchive = createGenericArchive({ store, stateDir, archiveWorkspace, goalWorkflow });
   const referenceSuggestions = createReferenceSuggestions({ store, archiveWorkspace, isOwnerAction });
   const semanticSearch = createArchiveSemanticSearch({ store, archiveWorkspace, isOwnerAction });
   const localDocumentLibrary = createLocalDocumentLibrary({ stateDir, isOwnerAction,

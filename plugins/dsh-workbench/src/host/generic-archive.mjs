@@ -51,9 +51,21 @@ function readPreference(markdown) {
   return value === '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。' ? '' : value;
 }
 
-function markdownFiles({ handoffs, cards, progress, usage, unassigned, preference, now }) {
+function markdownFiles({ handoffs, cards, progress, usage, unassigned, preference, now,
+  pendingDeliveries, deliverySummaries, completedWorkflows }) {
   const files = new Map();
   const cardsById = new Map(cards.map(card => [card.id, card]));
+  const deliveriesByTask = new Map(deliverySummaries.map(item => [item.handoffId, item]));
+  const pendingByTask = new Set(pendingDeliveries.map(item => item.handoffId));
+  const completedTaskIds = new Set(completedWorkflows);
+  const taskStatus = (task) => {
+    if (pendingByTask.has(task.id)) return '待你验收';
+    const delivery = deliveriesByTask.get(task.id);
+    if (delivery) return delivery.acceptedSteps === delivery.totalSteps ? '已验收' : '部分已验收';
+    if (completedTaskIds.has(task.id)) return '工作流已结束';
+    return TASK_STATUS[task.execution?.status] ?? '【待确认】状态不可识别';
+  };
+  const taskLine = (task) => `- [${escapeCell(task.id)}](../02-任务档案/${idName(task.id)}.md) · ${taskStatus(task)}`;
   const pendingTargets = unassigned.filter(target => !target.handoffId);
   const pendingTargetLine = (target) => {
     const card = cardsById.get(target.cardId);
@@ -62,7 +74,7 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
     return `- ${summary(target.goal, 100)} · ${status}${project ? ` · ${escapeCell(project)}` : ''} · 目标编号 ${escapeCell(target.id)}`;
   };
   files.set('README.md', '# 通用协作档案\n\n本机工作台自动维护的协作副本。它与已绑定档案分开保存，可随时回看。\n\n- [待安排的目标](00-入口/04-待归属目标.md)\n- [任务索引](00-入口/02-任务索引.md)\n- [项目索引](00-入口/03-项目索引.md)\n- [使用习惯观察](01-个人档案/03-使用习惯观察.md)\n- [已确认的协作偏好](01-个人档案/02-AI协作偏好.md)\n');
-  files.set('00-入口/02-任务索引.md', `# 工作台任务索引\n\n${handoffs.length ? handoffs.map((item) => `- [${escapeCell(item.id)}](../02-任务档案/${idName(item.id)}.md) · ${TASK_STATUS[item.execution?.status] ?? '【待确认】状态不可识别'}`).join('\n') : '暂无已保存任务。'}\n`);
+  files.set('00-入口/02-任务索引.md', `# 工作台任务索引\n\n${handoffs.length ? handoffs.map(taskLine).join('\n') : '暂无已保存任务。'}\n`);
   const projects = [...new Set(cards.map((card) => text(card.projectName)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   files.set('00-入口/03-项目索引.md', `# 工作台项目索引\n\n${projects.length ? projects.map((name) => `- [${escapeCell(name)}](../02-项目档案/${idName(name)}.md)`).join('\n') : '暂无已纳管项目。'}\n`);
   files.set('00-入口/04-待归属目标.md', `# 待安排的目标\n\n${pendingTargets.length ? pendingTargets.map(pendingTargetLine).join('\n') : '目前没有待安排的目标。'}\n`);
@@ -78,9 +90,11 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
   for (const handoff of handoffs) {
     const rel = `02-任务档案/${idName(handoff.id)}.md`;
     const card = cardsById.get(handoff.cardId);
-    const status = TASK_STATUS[handoff.execution?.status] ?? '【待确认】状态不可识别';
+    const delivery = deliveriesByTask.get(handoff.id);
+    const acceptance = delivery ? `- 验收进度：${delivery.acceptedSteps} / ${delivery.totalSteps} 个步骤\n- 最近验收时间：${escapeCell(delivery.acceptedAt)}\n` : '';
+    const lookup = delivery || pendingByTask.has(handoff.id) ? '- 回看交付：在工作台「待办」搜索上面的任务编号。\n' : '';
     const taskSummary = summary(handoff.goal);
-    files.set(rel, `# 任务 ${summary(handoff.goal, 48) || escapeCell(handoff.id)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 执行状态：${status}\n- 状态来源：工作台任务库（只读投影）\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
+    files.set(rel, `# 任务 ${summary(handoff.goal, 48) || escapeCell(handoff.id)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 任务状态：${taskStatus(handoff)}\n${acceptance}${lookup}- 状态来源：工作台任务与验收记录\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
   }
   const progressByProject = new Map(progress.map((item) => [item.projectName, item]));
   for (const projectName of projects) {
@@ -92,12 +106,12 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
     files.set(rel, `# 项目 ${escapeCell(projectName)}\n\n来源：工作台中当前纳管的项目卡片。\n\n## 已保存进展\n\n${saved ? [
       `- 业务状态：${PROJECT_BUSINESS_STATUS_LABELS[saved.businessStatus] ?? '待核对'}`,
       saved.lastProgressDate ? `- 最近进展日期：${escapeCell(saved.lastProgressDate)}` : '',
-    ].filter(Boolean).join('\n') : '【待确认】工作台尚无已保存的项目进展。'}\n\n## 关联任务\n\n${relatedHandoffs.length ? relatedHandoffs.map((item) => `- [${escapeCell(item.id)}](../02-任务档案/${idName(item.id)}.md) · ${TASK_STATUS[item.execution?.status] ?? '【待确认】状态不可识别'}`).join('\n') : '暂无关联任务。'}\n${relatedTargets.length ? `\n## 待安排的目标\n\n${relatedTargets.map(pendingTargetLine).join('\n')}\n` : ''}`);
+    ].filter(Boolean).join('\n') : '【待确认】工作台尚无已保存的项目进展。'}\n\n## 关联任务\n\n${relatedHandoffs.length ? relatedHandoffs.map(taskLine).join('\n') : '暂无关联任务。'}\n${relatedTargets.length ? `\n## 待安排的目标\n\n${relatedTargets.map(pendingTargetLine).join('\n')}\n` : ''}`);
   }
   return files;
 }
 
-export function createGenericArchive({ store, stateDir, archiveWorkspace, now = () => new Date() } = {}) {
+export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWorkflow, now = () => new Date() } = {}) {
   if (!store || typeof store.listHandoffs !== 'function' || typeof store.listCards !== 'function'
     || typeof store.listProjectProgress !== 'function' || typeof stateDir !== 'string' || !path.isAbsolute(stateDir)
     || typeof archiveWorkspace?.getArchiveLocation !== 'function') throw new Error('generic-archive-dependencies-invalid');
@@ -220,7 +234,11 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, now = 
     ]);
     const ids = new Set(handoffs.map((item) => item.id));
     const validUsage = usage.filter((item) => ids.has(item.handoffId));
-    const generated = markdownFiles({ handoffs, cards, progress, usage: validUsage, unassigned, preference: '', now: now() });
+    const generated = markdownFiles({ handoffs, cards, progress, usage: validUsage, unassigned, preference: '', now: now(),
+      pendingDeliveries: goalWorkflow?.listPendingDeliveryAcceptances?.(handoffs) ?? [],
+      deliverySummaries: goalWorkflow?.listCompletedDeliverySummaries?.(handoffs) ?? [],
+      completedWorkflows: goalWorkflow?.listCompletedWorkflowHandoffIds?.(handoffs) ?? [],
+    });
     let preference = '';
     try { preference = readPreference((await safeReadMarkdown(dir, PREFERENCE_FILE)) ?? ''); }
     catch { throw new Error('generic-archive-read-failed'); }
