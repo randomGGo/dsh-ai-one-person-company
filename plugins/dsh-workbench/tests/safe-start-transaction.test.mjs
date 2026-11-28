@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { hash, pluginRootContract } from '../scripts/safe-start-layout.mjs';
 import { runSafeStart } from '../scripts/safe-start-transaction.mjs';
-import { PROCESS_SCAN, preflight, prepareReleaseUpdate } from '../scripts/safe-start-launcher.mjs';
+import { PROCESS_SCAN, preflight, prepareReleaseUpdate, runDirectSafeStart } from '../scripts/safe-start-launcher.mjs';
 import { encodeUpdateZip } from '../scripts/package-update.mjs';
 import { readLiveUpdateStatus, runLiveUpdate, waitForLiveUpdateRuntime } from '../scripts/live-update-transaction.mjs';
 import { verifyReleaseProvenance } from '../scripts/release-provenance.mjs';
@@ -204,6 +204,70 @@ it.each(['explicit tag', 'automatic discovery'])('prepares a release by %s witho
   expect(system.startDsh).not.toHaveBeenCalled();
   expect(system.inspectDatabase).not.toHaveBeenCalled();
   expect(system.backupDatabase).not.toHaveBeenCalled();
+});
+
+it.each(['successful startup', 'failed startup'])('verifies only the matching direct release asset and handles %s without staging', async (boot) => {
+  const { layout, system, stage, dist, previous } = fixture();
+  const state = path.join(layout.stateDir, 'update-state.json');
+  fs.unlinkSync(state);
+  const dshCompatibility = '0.2.2-rc.5';
+  system.getUpdateCompatibility = () => dshCompatibility;
+  const tag = 'v2.0.0';
+  const repository = 'randomGGo/dsh-ai-one-person-company';
+  const releaseUrl = 'https://github.com/' + repository + '/releases/tag/' + tag;
+  const manifest = { format: 'dsh-workbench-update', formatVersion: 1, package: { name: '@local/dsh-workbench', version: '2.0.0' },
+    channel: 'stable', dshCompatibility, source: { provider: 'github-releases', owner: 'randomGGo', repo: 'dsh-ai-one-person-company', tagName: tag, releaseUrl },
+    installPolicy: stage.manifest.installPolicy, assets: [...stage.files].slice(0, 3).map(([name, bytes]) => ({ path: name, bytes: bytes.length, sha256: hash(bytes) })) };
+  const zip = encodeUpdateZip({ ...Object.fromEntries(stage.files), 'update-manifest.json': Buffer.from(JSON.stringify(manifest)) });
+  const name = 'ai-workbench-update-from-1.0.0.zip';
+  const label = 'workbench-from:1.0.0/' + 'a'.repeat(40) + '/' + dshCompatibility;
+  const direct = { id: 61, name, label, state: 'uploaded', size: zip.length, digest: 'sha256:' + hash(zip) };
+  const adjacent = { ...direct, id: 60, name: 'ai-workbench-update.zip' };
+  const endpoint = 'https://api.github.com/repos/' + repository + '/releases';
+  const tagUrl = endpoint + '/tags/' + tag;
+  const directAssetUrl = endpoint + '/assets/61';
+  const downloadUrl = 'https://github.com/' + repository + '/releases/download/' + tag + '/' + name;
+  let servedAssets = [adjacent];
+  let delivered = zip;
+  const fetchImpl = vi.fn(async (url) => {
+    if (url === tagUrl) return Response.json({ draft: false, prerelease: false, tag_name: tag, html_url: releaseUrl, assets: servedAssets });
+    if (url === directAssetUrl) return Response.json({ name });
+    if (url === downloadUrl) return new Response(delivered);
+    throw new Error('unexpected request');
+  });
+  const upgrade = () => runDirectSafeStart({ layout, system, tag, fetchImpl });
+  expect(await upgrade()).toEqual({ status: 'direct-update-unavailable', reason: 'update-release-asset-missing' });
+  servedAssets = [adjacent, { ...direct, label: label.replace('a'.repeat(40), 'c'.repeat(40)) }];
+  expect(await upgrade()).toEqual({ status: 'direct-update-unavailable', reason: 'update-release-baseline-mismatch' });
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([tagUrl, tagUrl]);
+  expect(system.startDsh).not.toHaveBeenCalled();
+  servedAssets = [adjacent, direct];
+  delivered = Buffer.from(zip);
+  delivered[0] ^= 1;
+  expect(await upgrade()).toEqual({ status: 'direct-update-unavailable', reason: 'update-release-digest-mismatch' });
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+  delivered = zip;
+  fetchImpl.mockClear();
+  const installed = boot === 'successful startup';
+  system.startDsh.mockImplementationOnce(async () => {
+    if (!installed) throw new Error('synthetic-start-failure');
+    system.listProcesses.mockResolvedValue([42]);
+    return 42;
+  });
+  const result = await upgrade();
+  expect(result.status).toBe(installed ? 'installed-readback-accepted' : 'assets-rolled-back');
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([tagUrl, directAssetUrl, downloadUrl]);
+  expect(system.backupDatabase).toHaveBeenCalledTimes(1);
+  expect(fs.existsSync(state)).toBe(false);
+  const selected = installed ? stage.files : previous;
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(selected.get('index.mjs'));
+  const active = JSON.parse(fs.readFileSync(path.join(layout.stateDir, 'safe-start', 'active.json')));
+  expect(active.directRelease).toEqual({ tag, assetName: name, previousCommit: 'a'.repeat(40), nextCommit: 'b'.repeat(40) });
+  if (!installed) {
+    fetchImpl.mockClear();
+    expect(await upgrade()).toEqual({ status: 'direct-update-unavailable', reason: 'safe-start-candidate-previously-rolled-back' });
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([tagUrl]);
+  }
 });
 
 it('stops before native launch when the installed assets fail verification with an update staged', async () => {

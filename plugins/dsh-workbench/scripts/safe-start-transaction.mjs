@@ -100,10 +100,10 @@ export async function withUpdateLock(layout, run) {
   } finally { lock.close(); }
 }
 
-export function runSafeStart({ layout, system }) {
+export function runSafeStart({ layout, system, direct = false }) {
   return withUpdateLock(layout, (control) => {
     if (readLiveUpdateHold(layout.stateDir)) return { status: 'live-update-recovery-pending' };
-    return runLocked(layout, system, control);
+    return runLocked(layout, system, control, direct);
   });
 }
 
@@ -114,7 +114,7 @@ export function hasPendingSafeStart(control, pluginRoot) {
   return Boolean(journal && !TERMINAL.has(journal.phase));
 }
 
-async function runLocked(layout, system, control) {
+async function runLocked(layout, system, control, direct) {
   const journalFile = path.join(control, 'active.json');
   const previousRun = readJournal(journalFile, layout.pluginRoot);
   const recovering = previousRun && !TERMINAL.has(previousRun.phase);
@@ -214,10 +214,10 @@ async function runLocked(layout, system, control) {
     return { status: 'assets-rolled-back', pid, runId: journal.id, observedDataChange: terminal.observedDataChange };
   }
 
-  if (recovering) return rollback(previousRun);
+  if (recovering) return direct ? { status: 'safe-start-recovery-pending' } : rollback(previousRun);
 
   const statePath = path.join(layout.stateDir, 'update-state.json');
-  if (!exists(statePath)) return startCurrent();
+  if (!direct && !exists(statePath)) return startCurrent();
   let installed;
   let rootContractHash;
   try {
@@ -230,24 +230,26 @@ async function runLocked(layout, system, control) {
     verifyAssets(dist, installed.hashes);
     if (currentLayoutHash() !== rootContractHash) throw new Error('safe-start-plugin-layout-changed');
   });
+  const candidateUnavailable = (reason) => direct ? { status: 'direct-update-unavailable', reason } : startVerifiedCurrent(reason);
   let candidate;
   try {
     const rolledBackDigest = previousRun?.phase === 'rolled-back' ? previousRun.archiveDigest : undefined;
-    candidate = await system.readCandidate(installed.version, rolledBackDigest);
-    if (!candidate) return startVerifiedCurrent();
+    candidate = direct ? await system.readCandidate(installed.version, rolledBackDigest, installed.commit)
+      : await system.readCandidate(installed.version, rolledBackDigest);
+    if (!candidate) return candidateUnavailable(direct ? 'safe-start-candidate-previously-rolled-back' : null);
     if (rolledBackDigest && rolledBackDigest === candidate.archiveDigest) {
-      return startVerifiedCurrent('safe-start-candidate-previously-rolled-back');
+      return candidateUnavailable('safe-start-candidate-previously-rolled-back');
     }
-    if (!eligible(candidate, installed, rootContractHash)) return startVerifiedCurrent('safe-start-review-evidence-required');
+    if (!eligible(candidate, installed, rootContractHash)) return candidateUnavailable('safe-start-review-evidence-required');
   } catch (error) {
-    return startVerifiedCurrent(error.message);
+    return candidateUnavailable(error.message);
   }
 
   const bootConfigurationHash = await assertUpdateLayout(rootContractHash);
   await assertStopped();
   const before = await system.inspectDatabase();
   if (!cleanDatabase(before)) return { status: 'startup-gate-blocked', blockers: before?.blockers ?? [] };
-  if (before.schemaHash !== candidate.manifest.installPolicy.schemaHash) return startVerifiedCurrent('safe-start-database-schema-unmatched');
+  if (before.schemaHash !== candidate.manifest.installPolicy.schemaHash) return candidateUnavailable('safe-start-database-schema-unmatched');
 
   const id = randomUUID();
   ensureDirectory(runs);
@@ -264,6 +266,8 @@ async function runLocked(layout, system, control) {
   verifyAssets(paths.incoming, candidateAssets);
   const journal = { formatVersion: 1, id, phase: 'prepared', pluginRoot: layout.pluginRoot, rootContractHash, bootConfigurationHash,
     previousVersion: installed.version, nextVersion: candidate.manifest.package.version, archiveDigest: candidate.archiveDigest,
+    ...(direct ? { directRelease: { tag: candidate.manifest.source.tagName, assetName: candidate.releaseAssetName,
+      previousCommit: installed.commit, nextCommit: candidate.provenance.source.commit } } : {}),
     previousAssets: installed.hashes, candidateAssets, database: before, preparedAt: new Date().toISOString() };
   writeJson(path.join(paths.run, 'prepared.json'), journal);
   await assertUpdateLayout(rootContractHash, bootConfigurationHash);

@@ -17,4 +17,8 @@
 
 也可在维护包目录运行 `node safe-start-launcher.mjs --prepare-next`。维护者如需准备某个已知标签，可继续使用 `--prepare-release v0.1.23` 这类命令。准备期间若重新打开 DSH，请正常退出后重试。
 
+## 使用专用直升包
+
+发行页列出适用于当前安装的专用直升包时，可以在 DSH 正常退出后，从维护包目录运行 `node safe-start-launcher.mjs --upgrade-to vX.Y.Z`，把 `vX.Y.Z` 换成发行页的版本标签。执行这条命令即确认本次升级。入口会核对当前构建和发行包，备份工作库与插件，再启动 DSH 核对新版本。找不到匹配的直升包时可打开原 DSH 入口，继续按版本页处理。
+
 `safe-start-kit.json` 记录构建提交、依赖版本和各包内资产的 SHA-256。第三方许可证位于 `licenses`。

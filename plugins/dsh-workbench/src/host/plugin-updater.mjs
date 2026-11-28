@@ -125,10 +125,10 @@ function validatePublishedRelease(release, channel) {
   return { tag, version: tag.replace(/^v/, ''), releaseUrl: release.html_url };
 }
 
-function validateReleaseMetadata(release, channel) {
+function validateReleaseMetadata(release, channel, assetName = UPDATE_ASSET) {
   const published = validatePublishedRelease(release, channel);
   const assets = Array.isArray(release.assets) ? release.assets : [];
-  const matches = assets.filter((item) => item?.name === UPDATE_ASSET && item.state === 'uploaded');
+  const matches = assets.filter((item) => item?.name === assetName && item.state === 'uploaded');
   if (matches.length !== 1 || !Number.isSafeInteger(matches[0].size) || matches[0].size < 1 || matches[0].size > MAX_ARCHIVE_BYTES
     || !Number.isSafeInteger(matches[0].id)) throw new Error('update-release-asset-missing');
   const digest = matches[0].digest;
@@ -363,15 +363,71 @@ async function readMatchingStageArchive(inspected, digest, size) {
   return `sha256:${sha256(bytes)}` === digest ? bytes : null;
 }
 
-async function readTaggedRelease(fetchImpl, tag, channel, signal, responses) {
+async function readTaggedRelease(fetchImpl, tag, channel, signal, responses, assetName) {
   const response = await requestRelease(fetchImpl, releaseApi(`/tags/${encodeURIComponent(tag)}`), {
     signal, redirect: 'error', headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
   });
   responses?.add(response);
   if (response.url && new URL(response.url).hostname !== 'api.github.com') throw new Error('update-release-origin-mismatch');
-  const release = validateReleaseMetadata(safeJson(await readResponseBytes(response, 1024 * 1024, signal)), channel);
+  const release = validateReleaseMetadata(safeJson(await readResponseBytes(response, 1024 * 1024, signal)), channel, assetName);
   if (release.tag !== tag) throw new Error('update-release-metadata-mismatch');
   return release;
+}
+
+async function downloadReleaseArchive(fetchImpl, release, signal, responses) {
+  const url = releaseApi(`/assets/${release.asset.id}`);
+  const options = { headers: { accept: 'application/octet-stream', 'user-agent': 'ai-workbench-update-checker', 'x-github-api-version': '2022-11-28' }, signal };
+  let response = await requestRelease(fetchImpl, url, options);
+  responses.add(response);
+  if (response.ok && /^(application\/json|application\/vnd\.github\+json)\b/i.test(response.headers?.get('content-type') ?? '')) {
+    const download = `https://github.com/${RELEASE_REPOSITORY}/releases/download/${encodeURIComponent(release.tag)}/${release.asset.name}`;
+    response = await requestRelease(fetchImpl, download, options);
+    responses.add(response);
+  }
+  if (!response.ok) throw new Error(`update-http-${response.status}`);
+  const finalUrl = new URL(response.url || url);
+  if (finalUrl.protocol !== 'https:'
+    || !['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(finalUrl.hostname)) {
+    throw new Error('update-download-origin-mismatch');
+  }
+  const bytes = await readResponseBytes(response, MAX_ARCHIVE_BYTES, signal);
+  if (bytes.byteLength !== release.asset.size || `sha256:${sha256(bytes)}` !== release.asset.digest) throw new Error('update-release-digest-mismatch');
+  return bytes;
+}
+
+async function authenticatedCandidate(archive, release, { currentVersion, dshCompatibility, channel }, signal) {
+  const verified = await importZip(archive, { currentVersion, dshCompatibility, channel,
+    expectedSource: release, expectedDigest: release.asset.digest }, null, signal);
+  const provenance = verifyReleaseProvenanceBytes(verified.provenance, verified.provenanceSidecar, (name) => verified.files.get(name));
+  if (provenance.package?.name !== '@local/dsh-workbench' || provenance.package.version !== release.version || provenance.source?.dirty !== false
+    || !/^[a-f0-9]{40}$/.test(provenance.source?.commit ?? '')) throw new Error('update-provenance-mismatch');
+  const files = new Map([...verified.files].filter(([name]) => name !== 'update-manifest.json'));
+  return { manifest: verified.manifest, provenance, files, archiveDigest: release.asset.digest };
+}
+
+export async function readDirectPublishedUpdate({ tag, currentVersion, currentCommit, dshCompatibility, rolledBackDigest, fetchImpl = globalThis.fetch }) {
+  if (!validVersion(currentVersion) || !/^[a-f0-9]{40}$/.test(currentCommit ?? '') || !validVersion(dshCompatibility)
+    || !/^v\d+\.\d+\.\d+$/.test(tag ?? '') || !validVersion(tag.slice(1)) || compareVersions(tag.slice(1), currentVersion) <= 0) {
+    throw new Error('update-direct-target-invalid');
+  }
+  const responses = new Set();
+  try {
+    const assetName = `ai-workbench-update-from-${currentVersion}.zip`;
+    const release = await readTaggedRelease(fetchImpl, tag, 'stable', AbortSignal.timeout(10_000), responses, assetName);
+    const { baseline } = release;
+    if (baseline?.version !== currentVersion || baseline.commit !== currentCommit || baseline.dshCompatibility !== dshCompatibility) {
+      throw new Error('update-release-baseline-mismatch');
+    }
+    if (release.asset.digest === rolledBackDigest) return null;
+    const signal = AbortSignal.timeout(60_000);
+    const bytes = await downloadReleaseArchive(fetchImpl, release, signal, responses);
+    const candidate = await authenticatedCandidate(bytes, release, { currentVersion, dshCompatibility, channel: 'stable' }, signal);
+    return { ...candidate, releaseAssetName: release.asset.name };
+  } finally {
+    await Promise.allSettled([...responses].map(async (response) => {
+      if (response.body && !response.body.locked) await response.body.cancel();
+    }));
+  }
 }
 
 // The launcher may only use bytes unpacked from the archive re-authenticated in this call.
@@ -404,13 +460,7 @@ export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, 
   if (release.asset.digest !== staged.archiveDigest || release.asset.size !== archiveStat.size) throw new Error('update-release-digest-mismatch');
   const archive = await readPinnedFile(archivePath, archiveStat);
   if (archive.byteLength !== release.asset.size || `sha256:${sha256(archive)}` !== release.asset.digest) throw new Error('update-release-digest-mismatch');
-  const verified = await importZip(archive, { currentVersion, dshCompatibility, channel: staged.channel,
-    expectedSource: release, expectedDigest: release.asset.digest }, null, signal);
-  const provenance = verifyReleaseProvenanceBytes(verified.provenance, verified.provenanceSidecar, (name) => verified.files.get(name));
-  if (provenance.package?.name !== '@local/dsh-workbench' || provenance.package.version !== staged.version || provenance.source?.dirty !== false
-    || !/^[a-f0-9]{40}$/.test(provenance.source?.commit ?? '')) throw new Error('update-provenance-mismatch');
-  const files = new Map([...verified.files].filter(([name]) => name !== 'update-manifest.json'));
-  return { manifest: verified.manifest, provenance, files, archiveDigest: release.asset.digest };
+  return authenticatedCandidate(archive, release, { currentVersion, dshCompatibility, channel: staged.channel }, signal);
 }
 
 export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility, runningBuildTime = null, hostUrl = null, fetchImpl = globalThis.fetch, now = () => Date.now(), zipReader = null }) {
@@ -797,24 +847,8 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       if (!bytes) {
         signal.throwIfAborted();
         setPhase('downloading');
-        const downloadUrl = releaseApi(`/assets/${found.asset.id}`);
         const assetSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
-        const assetOptions = { headers: { accept: 'application/octet-stream', 'user-agent': 'ai-workbench-update-checker', 'x-github-api-version': '2022-11-28' }, signal: assetSignal };
-        let assetResponse = await requestRelease(fetchImpl, downloadUrl, assetOptions);
-        responses.add(assetResponse);
-        if (assetResponse.ok && /^(application\/json|application\/vnd\.github\+json)\b/i.test(assetResponse.headers?.get('content-type') ?? '')) {
-          const publicDownload = `https://github.com/${RELEASE_REPOSITORY}/releases/download/${encodeURIComponent(found.tag)}/${UPDATE_ASSET}`;
-          assetResponse = await requestRelease(fetchImpl, publicDownload, assetOptions);
-          responses.add(assetResponse);
-        }
-        if (!assetResponse.ok) throw new Error(`update-http-${assetResponse.status}`);
-        const finalUrl = new URL(assetResponse.url || downloadUrl);
-        if (finalUrl.protocol !== 'https:'
-          || !['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(finalUrl.hostname)) {
-          throw new Error('update-download-origin-mismatch');
-        }
-        bytes = await readResponseBytes(assetResponse, MAX_ARCHIVE_BYTES, assetSignal);
-        if (bytes.byteLength !== found.asset.size || sha256(bytes) !== found.asset.digest.slice('sha256:'.length)) throw new Error('update-release-digest-mismatch');
+        bytes = await downloadReleaseArchive(fetchImpl, found, assetSignal, responses);
       }
       setPhase('verifying');
       signal.throwIfAborted();

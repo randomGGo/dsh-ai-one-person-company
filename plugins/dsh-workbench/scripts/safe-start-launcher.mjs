@@ -9,7 +9,7 @@ import { parseDocument } from 'yaml';
 import { readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { readAsarEntry } from './asar-reader.mjs';
 import { boundPluginRootContract, hash, installedPluginAssets, requireDirectory, requireFile, samePath } from './safe-start-layout.mjs';
-import { createPluginUpdater, readAuthenticatedStagedUpdate } from '../src/host/plugin-updater.mjs';
+import { createPluginUpdater, readAuthenticatedStagedUpdate, readDirectPublishedUpdate } from '../src/host/plugin-updater.mjs';
 import { hasPendingSafeStart, runSafeStart, verifyAssets, withUpdateLock } from './safe-start-transaction.mjs';
 
 const exec = promisify(execFile);
@@ -184,6 +184,11 @@ const STATUS_TEXT = {
   'update-release-baseline-mismatch': '这个更新包不适用于当前安装的工作台版本。',
   'update-no-compatible-baseline': '没有找到适用于当前安装的官方更新包。可在工作台版本页核对当前版本。',
   'update-prepare-stable-channel-required': '请在工作台的「版本与更新」选择稳定版渠道，退出 DSH 后再试。',
+  'direct-update-unavailable': '直升已暂停。可以从原入口打开 DSH。',
+  'update-direct-target-invalid': '请选择高于当前安装版本的正式发行。',
+  'update-release-asset-missing': '这个发行没有适用于当前安装的直升包。',
+  'update-release-digest-mismatch': '直升包与发行记录不一致，请核对后再试。',
+  'safe-start-candidate-previously-rolled-back': '这个更新包已回退过。请等待新的更新包。',
   'update-http-403': 'GitHub 暂时无法受理更新查询。请稍后重试。',
   'update-http-429': '更新查询过于频繁。请稍后重试。',
 };
@@ -229,6 +234,13 @@ export function prepareReleaseUpdate({ layout, system, tag, fetchImpl = globalTh
   });
 }
 
+export function runDirectSafeStart({ layout, system, tag, fetchImpl = globalThis.fetch }) {
+  return runSafeStart({ layout, direct: true, system: { ...system,
+    readCandidate: (currentVersion, rolledBackDigest, currentCommit) => readDirectPublishedUpdate({ tag, currentVersion,
+      currentCommit, rolledBackDigest, dshCompatibility: system.getUpdateCompatibility(), fetchImpl }),
+  } });
+}
+
 export async function preflight(layout, system) {
   if ((await system.listProcesses()).length) return { status: 'already-running' };
   const rootContractHash = boundPluginRootContract(layout);
@@ -249,9 +261,10 @@ async function main() {
   if (checkOnly) args.shift();
   const prepareRelease = args[0] === '--prepare-release';
   const prepareNext = args[0] === '--prepare-next';
+  const direct = args[0] === '--upgrade-to';
   if (prepareNext) args.shift();
-  const tag = prepareRelease ? args.splice(0, 2)[1] : null;
-  if (prepareRelease && (checkOnly || !/^v\d+\.\d+\.\d+$/.test(tag ?? ''))) throw new Error('safe-start-release-tag-invalid');
+  const tag = prepareRelease || direct ? args.splice(0, 2)[1] : null;
+  if ((prepareRelease || direct) && (checkOnly || !/^v\d+\.\d+\.\d+$/.test(tag ?? ''))) throw new Error('safe-start-release-tag-invalid');
   if (prepareNext && checkOnly) throw new Error('safe-start-arguments-invalid');
   if (args.length > 1 || args[0]?.startsWith('--')) throw new Error('safe-start-arguments-invalid');
   const configFile = path.resolve(args[0] ?? fileURLToPath(new URL('./safe-start.local.json', import.meta.url)));
@@ -259,10 +272,13 @@ async function main() {
   const layout = makeLayout(JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, '')));
   const system = createWindowsSystem(layout);
   const result = (prepareRelease || prepareNext) ? await prepareReleaseUpdate({ layout, system, tag })
+    : direct ? await runDirectSafeStart({ layout, system, tag })
     : checkOnly ? await preflight(layout, system) : await runSafeStart({ layout, system });
   const message = result.status === 'release-prepared'
     ? `已为工作台 ${result.currentVersion} 准备好 ${result.version} 更新包。请重新打开 DSH，在「版本与更新」确认升级。`
-    : STATUS_TEXT[result.status] ?? result.status;
+    : result.status === 'direct-update-unavailable'
+      ? `${STATUS_TEXT[result.status]} ${STATUS_TEXT[result.reason] ?? result.reason}`
+      : STATUS_TEXT[result.status] ?? result.status;
   process.stdout.write(`${message}\n${JSON.stringify(result)}\n`);
   if (!['release-prepared', 'preflight-ready', 'started-current', 'installed-readback-accepted', 'assets-rolled-back'].includes(result.status) || result.reason) process.exitCode = 2;
 }
