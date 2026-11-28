@@ -145,8 +145,14 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const scopedHistory = (cardId, ids) => ({
         ...common, detailCardId: cardId, detailHandoffIds: ids, overviewHandoffs,
         handoffs: [task, ...largeHistory].filter((item) => ids.includes(item.id)),
+        ...(window.archiveScoped && { reviewRequests: window.archiveReviewStatus ? [{
+          id: 'archive-live-review', handoffId: 'desk-completed-0', status: window.archiveReviewStatus,
+          risk: window.archiveReviewStatus === 'pending_review' ? 'ordinary' : 'important',
+          resultSummary: '合成成果 1', rationale: '从最新任务详情读取的合成验收',
+          ...(window.archiveReviewStale && { resultBinding: 'stale' }),
+        }] : [] }),
       });
-      if (window.largeTodo) Object.assign(common, { taskDetailScopeCapability: true, taskHistoryBodyScopeCapability: true });
+      if (window.largeTodo || window.archiveScoped) Object.assign(common, { taskDetailScopeCapability: true, taskHistoryBodyScopeCapability: true });
       const reportReviews = [
         { id: 'independent', handoffId: 'another-task', resultSummary: '合成独立复核', status: 'pending_review', risk: 'ordinary' },
         { id: 'older', handoffId: task.id, resultSummary: '已失效的合成回执', status: 'accepted', risk: 'important', resultBinding: 'stale' },
@@ -275,9 +281,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             return deskWorkflow;
           } } : {}),
         } : {}),
-        ...(window.largeTodo ? {
+        ...(window.largeTodo || window.archiveScoped ? {
           getWorkspaceDetail: async (cardId) => scopedHistory(cardId, []),
-          getWorkspaceTaskHistory: async (cardId, ids) => scopedHistory(cardId, ids),
+          getWorkspaceTaskHistory: async (cardId, ids) => {
+            if (window.archiveScoped && window.failArchiveTaskRead) throw new Error('synthetic detail transport failure');
+            return scopedHistory(cardId, ids);
+          },
         } : {}),
         getModelTrialState: () => new Promise((resolve, reject) => window.modelTrialReads.push({ resolve, reject })),
         getWorkspaceOverview: async (revision) => {
@@ -902,6 +911,46 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '待办', exact: false }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByRole('textbox', { name: '交办目标' }).waitFor();
     } finally { await desk.close(); }
+    const archiveScope = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+    try {
+      archiveScope.setDefaultTimeout(3500);
+      await archiveScope.route('**/*', route => route.abort());
+      await archiveScope.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+      for (const file of ['workbench.css', 'interface.css', 'assignment-desk.css']) {
+        await archiveScope.addStyleTag({ content: fs.readFileSync(path.join(client, file), 'utf8') });
+      }
+      await archiveScope.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; window.archiveScoped = true; });
+      await archiveScope.addScriptTag({ content: bundle });
+      await archiveScope.evaluate(() => window.mount());
+      await archiveScope.getByText('查看通用协作档案', { exact: true }).press('Enter');
+      const fileSelect = archiveScope.getByRole('combobox', { name: '档案文件' });
+      await fileSelect.selectOption('02-任务档案/completed-hash.md');
+      const openOriginal = archiveScope.getByRole('button', { name: '打开原任务', exact: true });
+      const reviewSection = archiveScope.locator('#task-diagnostic-review-desk-completed-0');
+      const returnToDesk = archiveScope.getByRole('button', { name: '返回交办台', exact: true });
+      for (const [status, label] of [['pending_user', '待用户决策'], ['pending_review', '待独立复核'], ['accepted', '已记录接受']]) {
+        await archiveScope.evaluate(status => { window.archiveReviewStatus = status; }, status);
+        await openOriginal.press('Enter');
+        await reviewSection.and(archiveScope.locator(':focus')).waitFor();
+        await reviewSection.getByText(label, { exact: true }).waitFor();
+        await returnToDesk.press('Enter');
+        await fileSelect.and(archiveScope.locator(':focus')).waitFor();
+        expect(await fileSelect.inputValue()).toBe('02-任务档案/completed-hash.md');
+      }
+      await archiveScope.evaluate(() => { window.archiveReviewStale = true; });
+      await openOriginal.press('Enter');
+      await archiveScope.locator('details.task-deliverables[open] > summary').and(archiveScope.locator(':focus')).waitFor();
+      await returnToDesk.press('Enter');
+      await fileSelect.and(archiveScope.locator(':focus')).waitFor();
+      await archiveScope.evaluate(() => { window.failArchiveTaskRead = true; });
+      await openOriginal.press('Enter');
+      const readNotice = archiveScope.getByRole('region', { name: '任务详情读取', exact: true });
+      await readNotice.getByText('暂时无法读取原任务。可以重试，当前档案会保留。', { exact: true }).waitFor();
+      expect(await fileSelect.inputValue()).toBe('02-任务档案/completed-hash.md');
+      await archiveScope.evaluate(() => { window.failArchiveTaskRead = false; window.archiveReviewStale = false; });
+      await readNotice.getByRole('button', { name: '重试读取任务' }).press('Enter');
+      await reviewSection.and(archiveScope.locator(':focus')).waitFor();
+    } finally { await archiveScope.close(); }
     const firstGoal = await browser.newPage({ viewport: { width: 540, height: 660 }, serviceWorkers: 'block' });
     try {
       firstGoal.setDefaultTimeout(3500);

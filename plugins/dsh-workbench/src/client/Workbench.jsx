@@ -2757,24 +2757,34 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const fromDesk = options?.overviewTaskSource === 'desk';
     const fromCeoTaskSource = options?.overviewTaskSource === 'report' || options?.overviewTaskSource === 'patrol';
     options = { returnOrigin: captureDetailOrigin(options?.trigger), overviewTaskView: fromOverviewRow ? overviewView : undefined, ...options };
-    const open = (handoff, cards) => {
+    const open = (handoff, cards, detailWorkspace) => {
       let navigation = options;
       if (fromOverviewRow || fromDesk) {
-        const status = statusForCardTask(handoff);
-        if (fromDesk && deskPendingReviews.has(handoff.id)) {
+        const deliveryList = detailWorkspace?.pendingDeliveryAcceptances;
+        const workflowIds = detailWorkspace?.completedWorkflowHandoffIds;
+        const activeSteps = detailWorkspace?.activeWorkflowSteps;
+        const completed = workflowIds ? new Set(workflowIds) : completedWorkflowIds;
+        const steps = activeSteps ? new Map(activeSteps.map(step => [step.handoffId, step])) : activeWorkflowByTask;
+        const deliveryIds = deliveryList ? new Set(deliveryList.map(item => item.handoffId)) : pendingDeliveryIds;
+        const status = taskDisplayStatus(handoff, completed, deliveryIds, steps);
+        const review = fromDesk && (detailWorkspace?.reviewRequests ?? workspace.reviewRequests)
+          .find(item => item.handoffId === handoff.id && item.resultBinding !== 'stale');
+        if (review?.status === 'pending_user') {
           navigation = { ...options, openTaskSection: 'review' };
         } else if (status === 'awaiting_acceptance') {
-          const deliveries = (workspace.pendingDeliveryAcceptances ?? []).filter(item => item.handoffId === handoff.id);
+          const deliveries = (deliveryList ?? workspace.pendingDeliveryAcceptances ?? []).filter(item => item.handoffId === handoff.id);
           const delivery = deliveries.length === 1 ? deliveries[0] : null;
           navigation = { ...options, openTaskSection: 'workflow',
             deliveryAcceptance: delivery ? { stepId: delivery.stepId, attempt: delivery.attempt } : null };
         } else if (status === 'workflow_followup') {
-          navigation = { ...options, openTaskSection: 'workflow', workflowStepId: activeWorkflowByTask.get(handoff.id)?.stepId };
+          navigation = { ...options, openTaskSection: 'workflow', workflowStepId: steps.get(handoff.id)?.stepId };
         } else if (fromDesk && (options.openDeskDecision || canArrangeSavedAssignment(handoff))) {
           navigation = { ...options, openTaskSection: 'workflow' };
         } else if (fromDesk && status === 'completed') {
-          if (completedWorkflowIds.has(handoff.id)) {
+          if (completed.has(handoff.id)) {
             navigation = { ...options, openTaskSection: 'workflow' };
+          } else if (options.deskArchiveFile && review) {
+            navigation = { ...options, openTaskSection: 'review' };
           } else if (completedResultForHandoff(handoff)) {
             navigation = { ...options, openTaskSection: 'deliverables' };
           }
@@ -2809,8 +2819,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (sourceTaskAction && !todoActionMatchesTask(sourceTaskAction, task)) return sourceMismatch;
       return null;
     };
-    if (!hasPartialWorkspace && !expectedAgentId && expectedCardId === undefined && !bindingError(summary)) return open(summary);
-    if (!hasPartialWorkspace || (detailCardId !== undefined && workspace.detailCardId === detailCardId)) {
+    const readCurrentArchiveTask = Boolean(options.deskArchiveFile && canUseTaskScope);
+    if (!readCurrentArchiveTask && !hasPartialWorkspace && !expectedAgentId && expectedCardId === undefined && !bindingError(summary)) return open(summary);
+    if (!readCurrentArchiveTask && (!hasPartialWorkspace || (detailCardId !== undefined && workspace.detailCardId === detailCardId))) {
       const saved = workspace.handoffs.find((task) => task.id === summary.id
         && (!hasPartialWorkspace || task.cardId === workspace.detailCardId));
       if (saved && !bindingError(saved)) return open(saved);
@@ -2856,7 +2867,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!found) {
       const reason = readError ?? '当前任务详情不可用。';
       const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', cardMismatch, agentMismatch, sourceMismatch].includes(reason);
-      const message = !knownReason && (options.cardHistoryView || fromOverviewRow || fromCeoTaskSource
+      const message = !knownReason && options.deskArchiveFile ? '暂时无法读取原任务。可以重试，当前档案会保留。'
+        : !knownReason && (options.cardHistoryView || fromOverviewRow || fromCeoTaskSource
         || ['card-archive', 'agent-archive'].includes(options.overviewTaskSource)) ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
         : !knownReason && sourceTaskId ? '暂时无法读取关联任务。可以重试，当前详情会保留。' : reason;
       setTaskOpenFeedback({ ...attempt, status: 'failed', reason: message });
@@ -2864,7 +2876,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     setTaskOpenFeedback(null);
     const { handoff, detailWorkspace } = result;
-    const opened = open(handoff, detailWorkspace?.cards ?? workspace.cards);
+    const opened = open(handoff, detailWorkspace?.cards ?? workspace.cards, detailWorkspace);
     if (opened && detailWorkspace) setWorkspace((old) => workspaceWithDefaults({
       ...detailWorkspace, archiveBindingId: detailWorkspace.archiveBindingId ?? old.archiveBindingId,
     }));
