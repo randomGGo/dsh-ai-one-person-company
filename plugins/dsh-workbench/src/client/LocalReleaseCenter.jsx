@@ -463,9 +463,17 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   } else if (rejection?.reason === 'channel-mismatch') {
     shownUpdateMessage = `这个更新包属于${channelLabel(rejection.packageChannel)}，当前选择${channelLabel(visibleUpdateState.channel)}。可切换渠道后再导入。`;
   }
+  const latestPublished = visibleUpdateState?.latestPublished?.channel === visibleUpdateState?.channel
+    ? visibleUpdateState?.latestPublished?.version : null;
+  const latestLabel = visibleUpdateState?.channel === 'test' ? '最新测试版' : '最新稳定版';
+  const downloadNotice = showDownload && !redownload
+    ? latestPublished && checkedRelease.version !== latestPublished
+      ? `可先更新到 ${checkedRelease.version}。`
+      : `有新版本 ${checkedRelease.version} 可下载。`
+    : '';
   const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation]
     : packageFeedback?.source === 'online' ? shownUpdateMessage
-      : metadataNotice || (showDownload && !redownload ? `有新版本 ${checkedRelease.version} 可下载。` : '');
+      : metadataNotice || downloadNotice;
   const importNotice = importingPackage ? UPDATE_OPERATION_MESSAGES[updateOperation]
     : packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
   const previousUpdateNotice = !updateMessage && !packageFeedback && !primaryUpdateNotice && !updateBusy
@@ -488,7 +496,11 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     <header className="release-center-heading">
       <div><h2 id="workbench-release-heading" tabIndex={-1}>版本与更新</h2></div>
       <div className="release-version-actions">
-        <div className="release-version" aria-label="当前版本"><b>当前版本 {pluginPackage.version}</b></div>
+        <div className="release-version">
+          <b>当前安装 {visibleUpdateState?.currentVersion ?? pluginPackage.version}</b>
+          {updateAvailable && <span>{latestPublished && visibleUpdateState.lastCheckOutcome !== 'checked' ? '上次查到的' : ''}{latestLabel}
+            {' '}{latestPublished ?? '待检查'}</span>}
+        </div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
             <button ref={checkButton} className={showDownload || installAction || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {

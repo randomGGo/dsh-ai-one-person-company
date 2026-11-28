@@ -85,7 +85,7 @@ function compareVersions(left, right) {
 }
 
 function freshCheck() {
-  return { lastCheckAt: null, lastCheckAtBasis: null, lastCheckOutcome: null, latest: null };
+  return { lastCheckAt: null, lastCheckAtBasis: null, lastCheckOutcome: null, latest: null, latestPublished: null };
 }
 
 function freshState() {
@@ -102,16 +102,25 @@ function readCheck(value, channel, now) {
   const knownLatest = latest?.channel === channel && validVersion(latest.version)
     && typeof latest.tag === 'string' && latest.tag.replace(/^v/, '') === latest.version
     && ['up-to-date', 'available', 'downloaded-and-verified'].includes(latest.status);
+  const published = value?.latestPublished;
+  const knownPublished = published?.channel === channel && validVersion(published.version);
   return { lastCheckAt, lastCheckAtBasis: lastCheckAt ? value.lastCheckAtBasis === 'attempt-start' ? 'attempt-start' : 'legacy-recorded-time' : null,
-    lastCheckOutcome, latest: knownLatest ? latest : null };
+    lastCheckOutcome, latest: knownLatest ? latest : null,
+    latestPublished: knownPublished ? { version: published.version, channel } : null };
+}
+
+function validatePublishedRelease(release, channel) {
+  if (!release || release.draft === true || typeof release.tag_name !== 'string'
+    || !validVersion(release.tag_name.replace(/^v/, ''))) throw new Error('update-release-invalid');
+  if ((channel === 'stable' && release.prerelease === true) || (channel === 'test' && release.prerelease !== true)) throw new Error('update-channel-mismatch');
+  const tag = release.tag_name;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._+-]{0,100}$/.test(tag)) throw new Error('update-release-invalid');
+  if (release.html_url !== `https://github.com/${OWNER}/${REPO}/releases/tag/${encodeURIComponent(tag)}`) throw new Error('update-release-origin-mismatch');
+  return { tag, version: tag.replace(/^v/, ''), releaseUrl: release.html_url };
 }
 
 function validateReleaseMetadata(release, channel) {
-  if (!release || release.draft === true || !validVersion(release.tag_name?.replace(/^v/, ''))) throw new Error('update-release-invalid');
-  if ((channel === 'stable' && release.prerelease === true) || (channel === 'test' && release.prerelease !== true)) throw new Error('update-channel-mismatch');
-  const tag = release.tag_name;
-  if (typeof tag !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,100}$/.test(tag)) throw new Error('update-release-invalid');
-  if (release.html_url !== `https://github.com/${OWNER}/${REPO}/releases/tag/${encodeURIComponent(tag)}`) throw new Error('update-release-origin-mismatch');
+  const published = validatePublishedRelease(release, channel);
   const assets = Array.isArray(release.assets) ? release.assets : [];
   const matches = assets.filter((item) => item?.name === UPDATE_ASSET && item.state === 'uploaded');
   if (matches.length !== 1 || !Number.isSafeInteger(matches[0].size) || matches[0].size < 1 || matches[0].size > MAX_ARCHIVE_BYTES
@@ -123,10 +132,10 @@ function validateReleaseMetadata(release, channel) {
   if (typeof asset.label === 'string' && asset.label.startsWith(UPDATE_BASELINE_LABEL_PREFIX)) {
     const [version, commit, dshCompatibility, ...extra] = asset.label.slice(UPDATE_BASELINE_LABEL_PREFIX.length).split('/');
     if (extra.length || !validVersion(version) || !/^[a-f0-9]{40}$/.test(commit ?? '') || !validVersion(dshCompatibility)
-      || compareVersions(version, tag.replace(/^v/, '')) >= 0) throw new Error('update-release-baseline-invalid');
+      || compareVersions(version, published.version) >= 0) throw new Error('update-release-baseline-invalid');
     baseline = { version, commit, dshCompatibility };
   }
-  return { tag, version: tag.replace(/^v/, ''), asset, releaseUrl: release.html_url, baseline };
+  return { ...published, asset, baseline };
 }
 
 async function readResponseBytes(response, maxBytes, signal) {
@@ -453,8 +462,10 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     const updateAvailable = state.lastCheckOutcome === 'checked' && state.latest?.channel === state.channel
       && ['available', 'downloaded-and-verified'].includes(state.latest.status)
       && compareVersions(state.latest.version, currentVersion) > 0;
+    const newerReleasePublished = state.lastCheckOutcome === 'checked' && state.latestPublished?.channel === state.channel
+      && compareVersions(state.latestPublished.version, currentVersion) > 0;
     return { ...publicState, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
-      updateAvailable, stagedVersionRelation, importedPackageVerificationAvailable: true,
+      updateAvailable, newerReleasePublished, stagedVersionRelation, importedPackageVerificationAvailable: true,
       operationStatus: closed ? 'closed' : closing ? 'closing' : activeOperation?.kind ?? 'idle',
       operationPhase: !closing && !closed ? activeOperation?.phase ?? null : null,
       lastCheckDue: !state.lastCheckAt || now() - Date.parse(state.lastCheckAt) >= CHECK_INTERVAL_MS };
@@ -649,6 +660,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         if (list.status === 404) throw new Error('update-release-source-unavailable');
         if (!Array.isArray(safeJson(await readResponseBytes(list, 1024 * 1024, releaseSignal)))) throw new Error('update-release-invalid');
         state.latest = null;
+        state.latestPublished = null;
         state.message = 'update-no-stable-release';
         return;
       }
@@ -656,6 +668,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       const releases = safeJson(body);
       if (!stable && Array.isArray(releases) && releases.every((release) => release?.prerelease === false || release?.draft === true)) {
         state.latest = null;
+        state.latestPublished = null;
         state.message = 'update-no-test-release';
         return;
       }
@@ -669,6 +682,17 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         }
       }
       if (!found) throw candidateError ?? new Error('update-no-compatible-release-asset');
+      const firstReleases = stable ? safeJson(await readResponseBytes(
+        await fetchReleaseMetadata(firstPage, releaseSignal, responses), 1024 * 1024, releaseSignal)) : candidates;
+      if (!Array.isArray(firstReleases)) throw new Error('update-release-invalid');
+      let latestPublishedVersion = found.version;
+      for (const release of firstReleases) {
+        try {
+          const { version } = validatePublishedRelease(release, state.channel);
+          if (compareVersions(version, latestPublishedVersion) > 0) latestPublishedVersion = version;
+        } catch { /* Other channels and invalid public records do not supply the displayed version. */ }
+      }
+      state.latestPublished = { version: latestPublishedVersion, channel: state.channel };
       const upToDate = compareVersions(found.version, currentVersion) <= 0;
       if ((!upToDate && found.baseline) || (stable && upToDate)) {
         const installedBuild = readVerifiedInstalledBuild();
@@ -680,8 +704,8 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
           let complete = false;
           for (let page = 1; page <= MAX_COMPATIBILITY_PAGES; page += 1) {
             const query = page === 1 ? firstPage : `${firstPage}&page=${page}`;
-            const recent = stable ? safeJson(await readResponseBytes(
-              await fetchReleaseMetadata(query, releaseSignal, responses), 1024 * 1024, releaseSignal)) : candidates;
+            const recent = page === 1 ? firstReleases : safeJson(await readResponseBytes(
+              await fetchReleaseMetadata(query, releaseSignal, responses), 1024 * 1024, releaseSignal));
             if (!Array.isArray(recent)) throw new Error('update-release-invalid');
             let compatible = null;
             for (const candidate of recent.slice(0, RELEASE_PAGE_SIZE)) {
@@ -713,6 +737,11 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         }
       }
       if (upToDate) {
+        if (compareVersions(latestPublishedVersion, currentVersion) > 0) {
+          state.latest = null;
+          state.message = 'update-no-compatible-baseline';
+          return;
+        }
         state.latest = { version: found.version, tag: found.tag, channel: state.channel, status: 'up-to-date' };
         state.message = '当前版本暂无可用更新。';
         return;

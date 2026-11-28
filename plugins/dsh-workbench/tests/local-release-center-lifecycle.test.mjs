@@ -155,8 +155,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
         checks++;
         if (checks === 1) return new Promise((_, reject) => { failFirstCheck = reject; });
         if (checks <= 3) throw new Error(['update-http-403', 'update-network-unavailable'][checks - 2]);
-        if (checks === 4) return { ...initial, latest: null, lastCheckOutcome: 'checked', message: 'update-no-compatible-baseline' };
-        const latest = { ...states.get(name), lastCheckOutcome: 'checked', updateAvailable: true,
+        const latestPublished = { version: '0.1.5', channel: 'stable' };
+        if (checks === 4) return { ...initial, latest: null, latestPublished, lastCheckOutcome: 'checked', message: 'update-no-compatible-baseline' };
+        const latest = { ...states.get(name), lastCheckOutcome: 'checked', updateAvailable: true, latestPublished,
           latest: { channel: 'stable', status: 'available', version: checks === 5 ? '0.1.2' : '0.1.3' } };
         states.set(name, latest);
         return latest;
@@ -199,12 +200,15 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(page.locator('.release-metadata-feedback'), '无法连接 GitHub');
       await check.click();
       await expectText(releaseStatus, '暂未找到可从当前版本安装的更新。');
+      await expectText(page.locator('.release-version'), '当前安装 0.1.1');
+      await expectText(page.locator('.release-version'), '最新稳定版 0.1.5');
       const legacyHelp = page.getByRole('link', { name: '查看保留数据的升级办法', exact: true });
       expect(await legacyHelp.isVisible()).toBe(true);
       expect(await legacyHelp.getAttribute('href')).toBe('https://github.com/randomGGo/dsh-ai-one-person-company#旧版本保留数据升级');
       expect(await page.getByRole('button', { name: '下载更新', exact: true }).count()).toBe(0);
       await check.click();
-      await expectText(page.locator('.release-metadata-feedback'), '有新版本 0.1.2 可下载');
+      await expectText(page.locator('.release-metadata-feedback'), '可先更新到 0.1.2。');
+      await expectText(page.locator('.release-version'), '最新稳定版 0.1.5');
       expect(await legacyHelp.count()).toBe(0);
       expect(actionCalls.get(name) ?? 0).toBe(0);
       let finishDownload;
@@ -240,7 +244,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await releaseStatus.textContent()).toBe('');
       expect(await download.count()).toBe(0);
       expect(await check.evaluate(el => el === document.activeElement)).toBe(true);
-      expect(await page.locator('.release-version').textContent()).toContain(`当前版本 ${clientPackage.version}`);
+      expect(await page.locator('.release-version').textContent()).toContain(`当前安装 ${staged.currentVersion}`);
 
       await check.press('Enter');
       await page.getByRole('button', { name: '重新下载', exact: true }).waitFor();

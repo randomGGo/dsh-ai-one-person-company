@@ -246,23 +246,22 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
     request.result.then((state) => {
       if (!active || request.applied || attempt.current !== request) return;
       request.applied = true;
-      const version = state?.updateAvailable === true && typeof state?.latest?.version === 'string'
-        ? state.latest.version : null;
-      setDiscovery({ adapter, version });
+      setDiscovery({ adapter, state });
     });
     return () => { active = false; };
   }, [adapter, pageVisible]);
   useEffect(() => {
     if (observation?.adapter !== adapter) return;
-    const state = observation.state;
-    const version = state?.updateAvailable === true && typeof state?.latest?.version === 'string'
-      ? state.latest.version : null;
-    setDiscovery({ adapter, version });
+    setDiscovery(observation);
   }, [adapter, observation]);
-  const newer = discovery?.adapter === adapter ? discovery.version : null;
+  const state = discovery?.adapter === adapter ? discovery.state : null;
+  const latestPublished = state?.newerReleasePublished === true && state.latestPublished?.channel === state.channel
+    ? state.latestPublished.version : null;
+  const available = state?.updateAvailable === true && typeof state.latest?.version === 'string' ? state.latest.version : null;
+  const newer = latestPublished ?? available;
   return <button className={'button workbench-update-entry' + (newer ? ' has-update' : '')}
     type="button" disabled={disabled} onClick={() => onOpen(!newer)} aria-description={newer ? '新版本 ' + newer + '；打开版本与更新' : '打开版本与更新并检查版本'}>
-    {newer ? '有新版本' : '检查更新'}
+    {latestPublished ? '最新 ' + latestPublished : newer ? '有新版本' : '检查更新'}
   </button>;
 }
 

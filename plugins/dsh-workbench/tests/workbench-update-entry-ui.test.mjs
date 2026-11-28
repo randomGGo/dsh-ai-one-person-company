@@ -25,12 +25,14 @@ it('opens the update page through one stable affordance and only discovers metad
           if (result === 'failure') { current = { ...current, updateAvailable: false, lastCheckOutcome: 'failed' }; reject(new Error('offline')); return; }
           current = { ...current, updateAvailable: result === 'new', lastCheckOutcome: 'checked',
             latest: {version: result === 'new' ? '0.1.2' : '0.1.1', status: result === 'new' ? 'available' : 'up-to-date', channel: current.channel} };
+          current.latestPublished = {version: current.latest.version, channel: current.channel};
+          current.newerReleasePublished = result === 'new';
           resolve(current);
         };
       });
     };
     adapter.getUpdateState = async () => current;
-    adapter.setUpdateChannel = async ({channel}) => (current = { ...current, channel, updateAvailable: false, latest: null });
+    adapter.setUpdateChannel = async ({channel}) => (current = { ...current, channel, updateAvailable: false, latest: null, latestPublished: null, newerReleasePublished: false });
     adapter.checkForUpdates = async () => { window.updates.downloads += 1; return current; };
     if (window.fixtureMetadata) adapter.checkForUpdateMetadata = () => {
       window.updates.metadata += 1;
@@ -39,6 +41,8 @@ it('opens the update page through one stable affordance and only discovers metad
           if (result === 'failure') { reject(new Error('offline')); return; }
           current = { ...current, updateAvailable: result === 'new', lastCheckOutcome: 'checked',
             latest: { version: result === 'new' ? '0.1.2' : '0.1.1', status: result === 'new' ? 'available' : 'up-to-date', channel: current.channel } };
+          current.latestPublished = {version: current.latest.version, channel: current.channel};
+          current.newerReleasePublished = result === 'new';
           resolve(current);
         };
       });
@@ -73,7 +77,7 @@ it('opens the update page through one stable affordance and only discovers metad
         await expect.poll(reads).toEqual({ metadata: 1, forced: 0, downloads: 0 });
         await page.evaluate(value => window.finishMetadata(value), outcome);
       }
-      await expect.poll(() => entry.textContent()).toBe(outcome === 'new' ? '有新版本' : '检查更新');
+      await expect.poll(() => entry.textContent()).toBe(outcome === 'new' ? '最新 0.1.2' : '检查更新');
       expect(await entry.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await heading.isVisible()).toBe(false);
       await entry.press('Enter');
@@ -85,6 +89,7 @@ it('opens the update page through one stable affordance and only discovers metad
       expect(await page.getByRole('region', { name: '本机诊断信息' }).isVisible()).toBe(false);
       const outcomeStatus = page.locator('.release-metadata-feedback');
       if (outcome === 'new') {
+        expect(await page.locator('.release-version').textContent()).toContain('最新稳定版 0.1.2');
         await expect.poll(() => outcomeStatus.textContent()).toBe('有新版本 0.1.2 可下载。');
         expect(await page.getByText('有新版本 0.1.2 可下载。', { exact: true }).count()).toBe(1);
         expect(await page.getByText(/最近确认的发行版本/).count()).toBe(0);
@@ -116,7 +121,7 @@ it('opens the update page through one stable affordance and only discovers metad
       if (outcome !== 'unsupported') {
         await expect.poll(() => reads().then(calls => calls.forced)).toBe(outcome === 'new' ? 1 : 2);
         await page.evaluate(() => window.finishForced('new'));
-        await expect.poll(() => entry.textContent()).toBe('有新版本');
+        await expect.poll(() => entry.textContent()).toBe('最新 0.1.2');
         await expect.poll(() => outcomeStatus.textContent()).toContain('可下载');
       }
       const nav = page.getByRole('navigation', { name: '工作台主导航' });

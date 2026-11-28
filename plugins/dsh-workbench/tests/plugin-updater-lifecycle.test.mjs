@@ -192,6 +192,7 @@ describe('plugin updater operation lifecycle', () => {
     const calls = [];
     const updater = makeUpdater(stateDir, { fetchImpl: async (url, options) => {
       calls.push(url);
+      if (url.endsWith('?per_page=10')) return jsonResponse([releaseMetadata(archive)]);
       expect(url.endsWith('/releases/latest')).toBe(true);
       expect(new Headers(options.headers).get('accept')).toBe('application/vnd.github+json');
       onFetch();
@@ -208,11 +209,12 @@ describe('plugin updater operation lifecycle', () => {
         lastCheckOutcome: 'checked', staged: null, knownReleaseAssets: [],
       });
     }
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
     await updater.close();
     const reopened = makeUpdater(stateDir, { fetchImpl: async () => { throw new Error('fixture: must not call release again'); } });
-    await expect(reopened.checkIfDue()).resolves.toMatchObject({ updateAvailable: true, lastCheckDue: false });
+    await expect(reopened.checkIfDue()).resolves.toMatchObject({ updateAvailable: true, lastCheckDue: false,
+      latestPublished: { version: '0.1.0', channel: 'stable' }, newerReleasePublished: true });
     await reopened.close();
   });
 
@@ -230,6 +232,7 @@ describe('plugin updater operation lifecycle', () => {
     const response = Promise.withResolvers();
     const updater = makeUpdater(stateDir, { fetchImpl: async (url, options) => {
       calls.push(url);
+      if (url.endsWith('?per_page=10')) return jsonResponse([releaseMetadata(attachment, '0.1.1')]);
       expect(new URL(url).pathname.endsWith('/releases/latest')).toBe(true);
       expect(new Headers(options.headers).get('accept')).toBe('application/vnd.github+json');
       started.resolve();
@@ -248,7 +251,7 @@ describe('plugin updater operation lifecycle', () => {
       await expect(check).resolves.toMatchObject({ updateAvailable: true, latest: { version: '0.1.1', status: 'available' },
         lastCheckDue: false, lastCheckOutcome: 'checked', staged, lastRejection, knownReleaseAssets: [] });
     }
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
     await updater.close();
   });
@@ -260,19 +263,21 @@ describe('plugin updater operation lifecycle', () => {
     const fixtureFetch = async (url) => {
       calls.push(new URL(url).search);
       if (url.endsWith('/latest')) return jsonResponse(releaseMetadata(archive, '0.1.0'));
-      if (url.endsWith('?per_page=10')) return jsonResponse([releaseMetadata(archive, '0.1.0-rc.10')]);
+      if (url.endsWith('?per_page=10')) return jsonResponse([releaseMetadata(archive, '0.1.0-rc.10'), releaseMetadata(archive, '0.1.0')]);
       throw new Error('fixture: unexpected package request');
     };
     let updater = makeUpdater(stateDir, { currentVersion: '0.1.0-rc.2', fetchImpl: fixtureFetch });
     await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: true, latest: { version: '0.1.0' } });
-    await expect(updater.setChannel('test')).resolves.toMatchObject({ updateAvailable: false, latest: null, lastCheckDue: true });
-    await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: true, latest: { version: '0.1.0-rc.10' } });
+    await expect(updater.setChannel('test')).resolves.toMatchObject({ updateAvailable: false, latest: null, latestPublished: null, lastCheckDue: true });
+    await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: true, latest: { version: '0.1.0-rc.10' },
+      latestPublished: { version: '0.1.0-rc.10', channel: 'test' } });
     await updater.close();
     updater = makeUpdater(stateDir, { currentVersion: '0.1.0', fetchImpl: fixtureFetch });
     await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false, lastCheckDue: false });
-    await expect(updater.setChannel('stable')).resolves.toMatchObject({ updateAvailable: false, lastCheckDue: false });
+    await expect(updater.setChannel('stable')).resolves.toMatchObject({ updateAvailable: false, lastCheckDue: false,
+      latestPublished: { version: '0.1.0', channel: 'stable' }, newerReleasePublished: false });
     await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false });
-    expect(calls).toEqual(['', '?per_page=10']);
+    expect(calls).toEqual(['', '?per_page=10', '?per_page=10']);
     await updater.close();
   });
 
@@ -323,6 +328,7 @@ describe('plugin updater operation lifecycle', () => {
     const updater = makeUpdater(await makeStateDir(), { fetchImpl: async (url) => {
       urls.push(url);
       if (url.endsWith('/latest')) return jsonResponse(metadata);
+      if (url.endsWith('?per_page=10')) return jsonResponse([metadata]);
       if (url.endsWith('/assets/42')) return jsonResponse(metadata.assets[0]);
       return new Response(archive);
     } });
@@ -332,6 +338,7 @@ describe('plugin updater operation lifecycle', () => {
       });
       expect(urls).toEqual([
         `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`,
+        `https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=10`,
         `https://api.github.com/repos/${OWNER}/${REPO}/releases/assets/42`,
         `https://github.com/${OWNER}/${REPO}/releases/download/v0.1.0/ai-workbench-update.zip`,
       ]);

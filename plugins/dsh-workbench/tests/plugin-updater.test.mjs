@@ -200,6 +200,8 @@ try {
   let requestOffset = markedRequests.length;
   const pinnedMetadata = await pinned.refreshMetadata();
   assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10']);
+  assert.deepEqual(pinnedMetadata.latestPublished, { version: '1.0.0', channel: 'stable' });
+  assert.equal(pinnedMetadata.newerReleasePublished, true);
   assert.equal(pinnedMetadata.latest.version, '0.1.0');
   assert.equal(pinnedMetadata.staged, null);
 
@@ -241,12 +243,19 @@ try {
   assert.equal(exactStage.sourceVerification, 'github-release-metadata-and-asset-digest');
   await direct.close();
 
-  currentRecent = [currentLatest, newest, unlabeledHistory, newerWrongBuild, newerWrongDsh];
+  currentRecent = [currentLatest, { ...newest, assets: [] }, unlabeledHistory, newerWrongBuild, newerWrongDsh];
   requestOffset = markedRequests.length;
   const pinnedWithoutUpdate = await pinned.refreshMetadata();
   assert.deepEqual(markedRequests.slice(requestOffset), ['/latest', '?per_page=10']);
-  assert.equal(pinnedWithoutUpdate.latest.status, 'up-to-date');
-  assert.equal(pinnedWithoutUpdate.message, '当前版本暂无可用更新。');
+  assert.equal(pinnedWithoutUpdate.latest, null);
+  assert.deepEqual(pinnedWithoutUpdate.latestPublished, { version: '1.0.0', channel: 'stable' });
+  assert.equal(pinnedWithoutUpdate.newerReleasePublished, true);
+  assert.equal(pinnedWithoutUpdate.updateAvailable, false);
+  assert.equal(pinnedWithoutUpdate.message, 'update-no-compatible-baseline');
+  currentRecent = [currentLatest];
+  const pinnedCurrent = await pinned.refreshMetadata();
+  assert.equal(pinnedCurrent.latest.status, 'up-to-date');
+  assert.equal(pinnedCurrent.newerReleasePublished, false);
   await pinned.close();
 
   const verifierStateDir = path.join(root, 'verify-imported-state');
