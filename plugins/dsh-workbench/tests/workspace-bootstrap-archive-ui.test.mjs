@@ -207,7 +207,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           previewGenericArchiveFile: async ({ path }) => {
             window.genericPreviewPaths = [...(window.genericPreviewPaths ?? []), path];
             if (window.previewFailurePath === path) throw new Error('synthetic file read failure');
-            if (path === '01-个人档案/03-使用习惯观察.md') return { path, content: '手动交办成功保存：2 次' };
+            if (path === '01-个人档案/03-使用习惯观察.md') return { path, content: [
+              '# 使用习惯观察', '', '截至 2026-11-28，来源：本机工作台。', '', '- 手动交办成功保存：2 次', '- 已纳入的项目：1',
+            ].join('\\n') };
             if (path === '02-任务档案/completed-hash.md') return { path, content: '已保存的合成任务档案',
               task: { id: 'desk-completed-0', cardId: 'card' } };
             if (path === '02-任务档案/accepted-hash.md') return { path, content: '已验收的合成任务档案',
@@ -668,7 +670,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const archiveIndexes = desk.getByRole('group', { name: '常用档案', exact: true });
       await archiveIndexes.getByRole('button', { name: '使用记录', exact: true }).press('Enter');
       expect(await archiveFiles.inputValue()).toBe('01-个人档案/03-使用习惯观察.md');
-      await document.getByText('手动交办成功保存：2 次', { exact: true }).waitFor();
+      const usage = desk.getByRole('list', { name: '使用记录摘要', exact: true });
+      await usage.getByText('手动交办成功保存：2 次', { exact: true }).waitFor();
+      await usage.getByText('已纳入的项目：1', { exact: true }).waitFor();
+      expect(await document.isVisible()).toBe(false);
+      await archiveOriginal.press('Enter');
+      await document.getByText('- 手动交办成功保存：2 次', { exact: false }).waitFor();
       expect(await desk.evaluate(() => window.preferenceWrites ?? [])).toEqual([]);
       await archiveIndexes.getByRole('button', { name: '项目索引', exact: true }).press('Enter');
       const projectEntry = desk.getByRole('list', { name: '项目索引', exact: true })

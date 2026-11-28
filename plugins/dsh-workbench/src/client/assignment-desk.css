@@ -34,6 +34,13 @@
 .workbench .assignment-preference-disclosure { margin-block: .7rem; }
 .workbench .assignment-file-list, .workbench .assignment-preference, .workbench .assignment-archive-empty { margin-top: .7rem; }
 .workbench .assignment-file-list select { width: 100%; }
+.workbench .assignment-usage-records {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: .4rem .8rem;
+  padding: 0;
+  list-style: none;
+}
 .workbench .assignment-archive-targets { max-block-size: 18rem; overflow-y: auto; padding-inline: 3px; }
 .workbench .assignment-file-list pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workbench .assignment-preference textarea { width: 100%; box-sizing: border-box; }

@@ -242,6 +242,10 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const showOriginal = pendingTargets.length === 0 || originalOpen;
   const fileLinks = useMemo(() => archiveFileLinks(file?.path === selectedPath ? file : null, archiveFiles),
     [file, selectedPath, archiveFiles]);
+  const observationLines = selectedPath === observationFile && file?.path === observationFile
+    ? file.content.split(/\r?\n/u) : [];
+  const observationRecords = observationLines.filter(line => /^- [^：]+：\d+(?: 次)?$/u.test(line));
+  const observationSource = observationLines.find(line => /^截至 \d{4}-\d{2}-\d{2}，/u.test(line));
   const fileGroups = useMemo(() => {
     const groups = new Map([...archiveFileGroupNames.values(), '其他文件'].map(label => [label, []]));
     for (const item of archiveFiles ?? []) {
@@ -392,16 +396,24 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     {file?.path === selectedPath && file.task && onOpenTask &&
       <button className="button" type="button" disabled={busy || pending}
         onClick={event => onOpenTask(file.task, { path: file.path, sourcePaths: sourceFiles }, event.currentTarget)}>打开原任务</button>}
-    {fileLinks ? <>
-      {fileLinks.summary && <pre tabIndex={0} aria-label="档案摘要">{fileLinks.summary}</pre>}
-      {renderArchiveLinks(fileLinks.entries.slice(0, 8), fileLinks.label)}
-      {fileLinks.unavailableLinks > 0 && <p className="note" role="status">
-        有 {fileLinks.unavailableLinks} 项暂时无法从这里打开，可查看档案原文。
-      </p>}
-      {fileLinks.entries.length > 8 && <details key={selectedPath + '-more'}>
-        <summary>查看其余 {fileLinks.entries.length - 8} 项</summary>
-        {renderArchiveLinks(fileLinks.entries.slice(8), '其余档案')}
-      </details>}
+    {fileLinks || observationRecords.length > 0 ? <>
+      {fileLinks && <>
+        {fileLinks.summary && <pre tabIndex={0} aria-label="档案摘要">{fileLinks.summary}</pre>}
+        {renderArchiveLinks(fileLinks.entries.slice(0, 8), fileLinks.label)}
+        {fileLinks.unavailableLinks > 0 && <p className="note" role="status">
+          有 {fileLinks.unavailableLinks} 项暂时无法从这里打开，可查看档案原文。
+        </p>}
+        {fileLinks.entries.length > 8 && <details key={selectedPath + '-more'}>
+          <summary>查看其余 {fileLinks.entries.length - 8} 项</summary>
+          {renderArchiveLinks(fileLinks.entries.slice(8), '其余档案')}
+        </details>}
+      </>}
+      {observationRecords.length > 0 && <>
+        {observationSource && <p className="note">{observationSource}</p>}
+        <ul className="assignment-usage-records" aria-label="使用记录摘要">
+          {observationRecords.map(line => <li key={line}>{line.slice(2)}</li>)}
+        </ul>
+      </>}
       <details key={selectedPath + '-source'}>
         <summary>查看档案原文</summary>
         {originalFile}
