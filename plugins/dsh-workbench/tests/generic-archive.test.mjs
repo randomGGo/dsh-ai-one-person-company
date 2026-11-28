@@ -12,6 +12,7 @@ import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createUnassignedTargetHandoffService } from '../src/host/unassigned-target-handoff.mjs';
+import { completedWorkflowDeliverySummary, latestAcceptedWorkflowDelivery } from '../src/shared/workflow-delivery-acceptance.mjs';
 
 const temporary = [];
 
@@ -207,6 +208,7 @@ describe('generic collaboration archive', () => {
       expect(acceptedTask).toContain('任务状态：已验收');
       expect(acceptedTask).toContain('验收进度：1 / 1 个步骤');
       expect(acceptedTask).toContain('最近验收时间：');
+      expect(acceptedTask).toContain('回看交付：在交办台打开原任务');
       expect(acceptedTask).not.toMatch(/只保留在工作台|等待启动|合成复核记录/);
       await expectStatus('已验收');
 
@@ -216,6 +218,24 @@ describe('generic collaboration archive', () => {
     } finally {
       store.close();
     }
+  });
+
+  it('locates the most recent matching receipt across completed workflow steps', () => {
+    const resultDigest = 'a'.repeat(64);
+    const step = (id, attempt, acceptedAt, receiptDigest = resultDigest) => {
+      const review = { decision: 'accept' };
+      const result = { summary: id };
+      return { id, status: 'accepted', attempt, review, result,
+        attempts: [{ attempt, review, result, resultDigest, deliveryAcceptance: { acceptedAt, resultDigest: receiptDigest } }] };
+    };
+    const acceptedAt = '2026-11-28T02:00:00Z';
+    const workflow = { handoffId: 'task-1', status: 'complete', steps: [
+      step('latest', 2, acceptedAt),
+      step('older', 1, '2026-11-28T01:00:00Z'),
+      step('mismatched', 1, '2026-11-28T03:00:00Z', 'b'.repeat(64)),
+    ] };
+    expect(latestAcceptedWorkflowDelivery(workflow)).toEqual({ stepId: 'latest', attempt: 2, acceptedAt });
+    expect(completedWorkflowDeliverySummary(workflow)).toEqual({ handoffId: 'task-1', acceptedSteps: 2, totalSteps: 3, attempt: null, acceptedAt });
   });
 
   it('uses only the current ordinary-task review, without copying review or result content', async () => {

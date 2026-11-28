@@ -110,8 +110,8 @@ function markdownFiles({ handoffs, cards, agents, progress, usage, unassigned, p
     const delivery = deliveriesByTask.get(handoff.id);
     const acceptance = delivery ? `- 验收进度：${delivery.acceptedSteps} / ${delivery.totalSteps} 个步骤\n- 最近验收时间：${escapeCell(delivery.acceptedAt)}\n` : '';
     const lookup = delivery || pendingByTask.has(handoff.id) || reviewLabels.has(handoff.id)
-      ? '- 回看交付：在工作台「待办」搜索上面的任务编号。\n'
-      : activeStepLabels.has(handoff.id) ? '- 查看分工与进度：在工作台「待办」搜索上面的任务编号。\n' : '';
+      ? '- 回看交付：在交办台打开原任务，或到「待办」按任务编号查找。\n'
+      : activeStepLabels.has(handoff.id) ? '- 查看分工与进度：在交办台打开原任务，或到「待办」按任务编号查找。\n' : '';
     const taskSummary = summary(handoff.goal);
     files.set(rel, `# 任务 ${taskArchiveTitle(handoff)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 任务状态：${taskStatus(handoff)}\n${acceptance}${lookup}- 状态来源：工作台任务与验收记录\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
   }

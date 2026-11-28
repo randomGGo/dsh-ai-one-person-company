@@ -9,7 +9,7 @@ import { focusDeliveryAcceptance, WorkflowCheckScenario, WorkflowDeliveryDetail,
 import { WorkflowRunReproductionDraft, workflowRunReproductionFromDraft } from './WorkflowRunReproduction.jsx';
 import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
-import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { completedWorkflowDeliverySummary, latestAcceptedWorkflowDelivery, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { goalWorkflowOwnerSaveBinding, goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { openWorkflowSourceHandoff, workflowExecutionActivity, workflowParentLink } from './workspace-navigation.mjs';
 import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
@@ -353,10 +353,13 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       if (!busy) retryReadControl.current?.focus();
       return;
     }
-    const step = workflow?.steps.find(item => item.id === deliveryFocus.stepId);
+    const receiptTarget = deliveryFocus.latestReceipt ? latestAcceptedWorkflowDelivery(workflow) : deliveryFocus;
+    const step = receiptTarget && workflow?.steps.find(item => item.id === receiptTarget.stepId);
     if (workflow) onDeliveryRead(workflow);
-    if (!step || step.attempt !== deliveryFocus.attempt || !openDeliveryAcceptance(step.id)) {
-      if (!error) setDeliveryFocusMessage('该待终验步骤或轮次已变化，请核对当前工作流。');
+    if (!step || step.attempt !== receiptTarget.attempt || !openDeliveryAcceptance(step.id)) {
+      if (!error) setDeliveryFocusMessage(deliveryFocus.latestReceipt
+        ? '暂未找到可查看的验收回执。可在此核对当前分工与成果。'
+        : '该待终验步骤或轮次已变化，请核对当前工作流。');
       workflowRegion.current?.focus();
     }
     onDeliveryFocused(handoff.id, deliveryFocus);

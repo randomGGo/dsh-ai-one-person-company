@@ -2791,7 +2791,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           navigation = { ...options, openTaskSection: 'workflow' };
         } else if (fromDesk && status === 'completed') {
           if (completed.has(handoff.id)) {
-            navigation = { ...options, openTaskSection: 'workflow' };
+            const receipts = detailWorkspace?.completedWorkflowDeliverySummaries ?? workspace.completedWorkflowDeliverySummaries;
+            navigation = { ...options, openTaskSection: 'workflow',
+              deliveryAcceptance: options.deskArchiveFile && receipts?.some(item => item.handoffId === handoff.id) ? { latestReceipt: true } : null };
           } else if (options.deskArchiveFile && review) {
             navigation = { ...options, openTaskSection: 'review' };
           } else if (completedResultForHandoff(handoff)) {
