@@ -119,7 +119,7 @@ describe('task review evidence draft', () => {
       ...props, source: { ...props.source, id: 'other' }, review: null,
       step: { ...step, reviewAssignment: { ...step.reviewAssignment, attempt: 1 } },
     }));
-    expect(stale).toContain('负责人安排独立复核');
+    expect(stale).toContain('选择独立复核或自行复核');
     expect(stale).not.toContain('查看审核员的复核进度');
     expect(stale).not.toContain('打开执行任务的成果与差异');
   });

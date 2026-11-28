@@ -513,7 +513,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const [reviewLabel, reviewNext] = (currentReviewer && step.status === 'submitted'
     ? workflowReviewActivity(currentReviewer.status, agents.find(agent => agent.id === currentReviewer.reviewerAgentId)?.name || undefined) : null) ?? [];
   if (step.status === 'submitted') {
-    next = reviewNext ?? (currentReviewer || review ? '负责人核对复核记录与待核验项' : '负责人安排独立复核');
+    next = reviewNext ?? (currentReviewer || review ? '负责人核对复核记录与待核验项' : '选择独立复核或自行复核');
   }
   if (step.status === 'accepted') {
     next = canConfirm ? (filesReady ? '确认是否接受本轮成果'

@@ -386,7 +386,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     expect(await review.getByRole('combobox', { name: '独立复核人 · 步骤 1', exact: true }).count()).toBe(1);
     const step = review.locator('..');
     expect(await step.getByRole('heading', { name: /^步骤 1 · / }).count()).toBe(1);
-    const ownerReview = step.getByText('记录 Owner 人工复核', { exact: true });
+    const ownerReview = step.getByText('自行复核', { exact: true });
     const note = step.getByRole('textbox', { name: '复核说明', exact: true });
     expect(await note.isVisible()).toBe(false);
     expect(await ownerReview.evaluate(summary => summary.parentElement.previousElementSibling.getAttribute('aria-label')))
@@ -637,12 +637,17 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await saving.waitFor();
     await page.clock.fastForward(15_100);
     await reconcile.press('Enter');
-    const resultReceipt = panel.getByText('已核对第 1 轮结果提交回执。', { exact: true });
+    const ownerReview = panel.locator('.workflow-owner-review > summary');
+    await ownerReview.and(page.locator(':focus')).waitFor();
+    const resultReceipt = panel.getByText('第 1 轮成果已提交，等待复核。', { exact: true });
     await resultReceipt.waitFor();
     expect(await resultReceipt.evaluate((node, status) => node === status, saveStatus)).toBe(true);
     await parentRow.getByText('交付待复核', { exact: true }).waitFor();
-    await page.getByRole('region', { name: '当前任务进展' }).getByRole('button', { name: '查看待复核步骤', exact: true }).waitFor();
-    await panel.getByText('记录 Owner 人工复核', { exact: true }).press('Enter');
+    const reviewStep = page.getByRole('region', { name: '当前任务进展' }).getByRole('button', { name: '查看待复核步骤', exact: true });
+    await reviewStep.press('Enter');
+    await ownerReview.and(page.locator(':focus')).waitFor();
+    expect(await panel.locator('details.workflow-step-criteria').evaluate(details => details.open)).toBe(true);
+    await ownerReview.press('Enter');
     const note = panel.getByRole('textbox', { name: '复核说明' });
     const review = panel.getByRole('button', { name: '记录复核通过', exact: true });
     await note.fill('合成复核说明');
@@ -714,6 +719,7 @@ it('reconciles an uncertain collection create before opening the saved task or r
     await page.addScriptTag({ content: outputFiles[0].text });
     const create = page.getByRole('button', { name: '创建 CEO 结果收集任务', exact: true });
     await create.waitFor();
+    await page.getByText('CEO 已完成本次协调。目标仍在进行，请按下方步骤跟进交付和验收。', { exact: true }).waitFor();
     const workflow = page.getByRole('region', { name: '目标工作流', exact: true });
     await workflow.focus();
     await page.evaluate(() => window.renderResultStep({ stepId: 'step' }));
@@ -810,7 +816,10 @@ it('returns from workflow child tasks to the actual opener even when it was not 
           ? { ...retryReview, execution: { ...retryReview.execution, requestId: 'old-review-request' } } : retryReview)
           : tasks.find(item => item.id === id),
         inspectTaskDeliverables: async () => { window.fileInspectionReads++; throw new Error('Unexpected inspection'); },
-        getGoalWorkflow: async id => id === parent.id ? workflow : id === todoReview.id ? { ...workflow, handoffId: id } : id === child.id ? childWorkflow : null,
+        getGoalWorkflow: async id => id === parent.id ? workflow : id === todoReview.id ? { ...workflow, handoffId: id,
+          steps: window.todoReviewUnassigned ? workflow.steps.map(item => item.id === 'retry-review'
+            ? { ...item, reviewAssignment: null } : item) : workflow.steps,
+        } : id === child.id ? childWorkflow : null,
         getGoalWorkflowContinuation: async id => id === parent.id ? { status: 'unknown-result', decisions: [decision],
           dispatches: 1, maxDispatches: 2, modelRequests: 1, maxModelRequests: 3 } : null,
         listCardLinks: async () => ({ links: [] }),
@@ -846,7 +855,7 @@ it('returns from workflow child tasks to the actual opener even when it was not 
       await page.setViewportSize({ width, height: 690 });
       await page.evaluate(() => window.scrollTo(0, 0));
       await reviewFromTodo.press('Enter');
-      const target = page.getByRole('heading', { name: '步骤 5 · 再次复核', exact: true });
+      const target = page.getByRole('button', { name: '查看本次复核任务', exact: true });
       await target.and(page.locator(':focus')).waitFor();
       const positions = await backToTodo.evaluate(button => {
         const panel = button.closest('.detail-panel');
@@ -871,6 +880,12 @@ it('returns from workflow child tasks to the actual opener even when it was not 
       await reviewFromTodo.and(page.locator(':focus')).waitFor();
       expect(await reviewFromTodo.evaluate(button => [window.scrollY, button.closest('.workbench').scrollTop])).toEqual([0, 0]);
     }
+    await page.evaluate(() => { window.todoReviewUnassigned = true; });
+    await reviewFromTodo.press('Enter');
+    const unassignedReviewer = page.getByRole('combobox', { name: '独立复核人 · 步骤 5', exact: true });
+    await expectFocusInView(unassignedReviewer);
+    expect(await unassignedReviewer.inputValue()).toBe('');
+    await backToTodo.press('Enter');
     await hostLayout.evaluate(style => style.remove());
     await decisions.getByRole('button', { name: '查看根任务：合成父交付', exact: true }).press('Enter');
     const source = page.getByRole('region', { name: '目标工作流', exact: true });

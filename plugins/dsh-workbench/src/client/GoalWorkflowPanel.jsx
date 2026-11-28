@@ -77,6 +77,8 @@ function matchesTaskWorkflow(workflow, handoffId) {
   return workflow?.handoffId === handoffId && Array.isArray(workflow.steps);
 }
 
+const workflowReviewNext = '[data-workflow-reviewer]:not(:disabled), [data-workflow-action-focus="review"]:not(:disabled), .workflow-owner-review > summary';
+
 const workflowActionFeedback = {
   dispatch: { kind: 'dispatch', label: '正在派发子任务…' },
   'read-dispatch': { kind: 'dispatch', label: '正在核对派发状态…' },
@@ -237,14 +239,20 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     if (document.activeElement !== control && document.activeElement !== document.body) return;
     const area = stepId ? Array.from(workflowRegion.current?.querySelectorAll('[data-workflow-step]') ?? [])
       .find((element) => element.dataset.workflowStep === stepId) : workflowRegion.current;
-    const nextControl = area?.querySelector(`[data-workflow-action-focus="${kind}"]:not(:disabled)`);
+    const nextReview = actionActivity.advanceToReview ? area?.querySelector(workflowReviewNext) : null;
+    if (nextReview && onFocusDeliveryReceipt) {
+      const heading = area?.querySelector('.workflow-step-heading h5');
+      onFocusDeliveryReceipt(nextReview, heading, { withinTaskPane: true, keepTargetVisible: true });
+      return;
+    }
+    const nextControl = nextReview ?? area?.querySelector(`[data-workflow-action-focus="${kind}"]:not(:disabled)`);
     const manualResult = kind === 'owner-save' && nextControl?.closest('details.workflow-manual-result');
     if (manualResult) manualResult.open = true;
     const target = kind === 'owner-save' && !nextControl?.getClientRects().length
       ? area?.querySelector('.workflow-step-heading h5') ?? workflowRegion.current : nextControl ?? workflowRegion.current;
     target?.scrollIntoView({ block: 'center', inline: 'nearest' });
     target?.focus({ preventScroll: true });
-  }, [actionActivity, busy, scope]);
+  }, [actionActivity, busy, scope, onFocusDeliveryReceipt]);
   const retryWorkflow = (event) => {
     if (event.currentTarget === document.activeElement) workflowRegion.current?.focus({ preventScroll: true });
     setRetryRevision((revision) => revision + 1);
@@ -340,13 +348,14 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const step = Array.from(region.querySelectorAll('[data-workflow-step]'))
           .find(element => element.dataset.workflowStep === stepFocus.stepId);
         const heading = step?.querySelector('header > h5');
-        const pendingStep = workflow?.steps.find(item => item.id === stepFocus.stepId)?.status === 'planned';
-        const nextControl = pendingStep
+        const status = workflow?.steps.find(item => item.id === stepFocus.stepId)?.status;
+        const nextControl = status === 'planned'
           ? step?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)')
             ?? step?.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
-          : step?.querySelector('[data-workflow-child-start]:not(:disabled), [data-workflow-child-result]:not(:disabled)');
-        if (nextControl?.hasAttribute('data-workflow-child-result')) {
-          const criteria = step.querySelector('details.workflow-step-criteria');
+          : step?.querySelector(status === 'submitted' ? workflowReviewNext
+            : '[data-workflow-child-start]:not(:disabled), [data-workflow-child-result]:not(:disabled)');
+        if (status === 'submitted' || nextControl?.hasAttribute('data-workflow-child-result')) {
+          const criteria = step?.querySelector('details.workflow-step-criteria');
           if (criteria) criteria.open = true;
         }
         setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
@@ -488,6 +497,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       const confirmed = reviewing ? [attempt?.review, ...(attempt?.review?.history ?? [])].some(item => item?.ownerSaveId === id)
         : attempt?.submissionSaveId === id;
       if (!confirmed && !checking) throw new Error('goal-workflow-owner-save-unconfirmed');
+      operation.advanceToReview = !reviewing && confirmed && latest.status === 'active' && current?.status === 'submitted'
+        && current.attempt === binding.attempt && current.childHandoffId === binding.childHandoffId;
       const same = latest.status === 'active' && current?.status === pending.status && goalWorkflowOwnerSaveMatches(current, binding);
       if (confirmed || same) setDrafts(old => {
         const next = { ...old };
@@ -496,7 +507,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         return next;
       });
       writeAssignment(key, { pending: false, error: null, draft: !confirmed && same ? pending.draft : null,
-        feedback: confirmed ? `已核对第 ${binding.attempt} 轮${label}回执。` : same ? '本次保存尚无回执。草稿已保留，可继续修改或提交。'
+        feedback: operation.advanceToReview ? `第 ${binding.attempt} 轮成果已提交，等待复核。`
+          : confirmed ? `已核对第 ${binding.attempt} 轮${label}回执。` : same ? '本次保存尚无回执。草稿已保留，可继续修改或提交。'
           : '当前步骤已有变化。请核对最新轮次和记录。' });
       sequence.current += 1;
       setWorkflow(latest);
@@ -793,7 +805,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           </li>)}</ul>
         </details>}
       </div>
-      {workflow.status === 'active' && handoff.execution?.status === 'completed' && <p className="execution-isolation-note">当前 CEO / 协调回合已结束，目标工作流仍在进行；子任务必须逐项完成并手动创建结果收集任务，不会因回合结束而自动标记目标完成。</p>}
+      {workflow.status === 'active' && handoff.execution?.status === 'completed' && <p className="execution-isolation-note">CEO 已完成本次协调。目标仍在进行，请按下方步骤跟进交付和验收。</p>}
       <ol className="workflow-steps" role="list">{workflow.steps.map((step, index) => {
         const child = handoffs.find((item) => item.id === step.childHandoffId);
         const result = child ? completedResultForHandoff(child) : null;
@@ -1020,7 +1032,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             {!assignment && <section className="workflow-step-actions" aria-label={`独立复核 · 步骤 ${index + 1}`}>
               <h6>安排独立复核</h6>
               <div className="button-row">
-                <label>独立复核人<select aria-label={`独立复核人 · 步骤 ${index + 1}`}
+                <label>独立复核人<select data-workflow-reviewer={Boolean(resultDigest) && !ownerSaveBlocked || undefined}
+                  aria-label={`独立复核人 · 步骤 ${index + 1}`}
                   disabled={busy || Boolean(pendingReview) || !eligibleReviewers.length}
                   value={reviewerAgent?.id ?? ''} onChange={(event) => writeAssignment(reviewerKey, { agentId: event.target.value })}>
                   <option value="">选择与执行者不同的 Agent</option>{eligibleReviewers.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
@@ -1037,8 +1050,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             </section>}
             {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}
             <details key={reviewKey} className="workflow-owner-review">
-              <summary>记录 Owner 人工复核</summary>
-              <p>人工复核保存在本步骤。需要 Agent 独立意见时，请先创建独立复核任务。</p>
+              <summary>自行复核</summary>
+              <p>对照本轮成果和验收标准，记录复核结论。</p>
               {step.acceptanceItems?.length > 0 ? <fieldset className="workflow-review-checks"><legend>本轮逐项复核 · 第 {step.attempt} 轮</legend>{step.acceptanceItems.map((item) => {
                 const check = checkFor(item.id);
                 const observed = check.status === 'passed' || check.status === 'rework';
