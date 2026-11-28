@@ -35,6 +35,7 @@
 .workbench .assignment-preference-disclosure { margin-block: .7rem; }
 .workbench .assignment-file-list, .workbench .assignment-preference, .workbench .assignment-archive-empty { margin-top: .7rem; }
 .workbench .assignment-file-list select { width: 100%; }
+.workbench .assignment-archive-search { display: block; width: min(100%, 22rem); box-sizing: border-box; margin-block: .5rem; }
 .workbench .assignment-project-summary { display: grid; gap: .45rem; margin-block: .55rem; overflow-wrap: anywhere; }
 .workbench .assignment-project-summary :is(h3, p, ul, dl) { margin: 0; }
 .workbench .assignment-project-summary summary { cursor: pointer; }

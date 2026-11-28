@@ -42,6 +42,7 @@ const pendingTargetFile = '00-入口/04-待归属目标.md';
 const taskIndexFile = '00-入口/02-任务索引.md';
 const projectIndexFile = '00-入口/03-项目索引.md';
 const observationFile = '01-个人档案/03-使用习惯观察.md';
+const ARCHIVE_ENTRY_PAGE_SIZE = 8;
 const archiveIndexLabels = new Map([[projectIndexFile, '项目索引'], [taskIndexFile, '任务索引']]);
 const archiveFileGroupNames = new Map([
   ['README.md', '入口与索引'],
@@ -232,7 +233,8 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const [expanded, setExpanded] = useState(Boolean(returnFile));
   const [snapshot, setSnapshot] = useState(null);
   const [selectedFile, setSelectedFile] = useState(returnFile?.path ?? null);
-  const [sourceFiles, setSourceFiles] = useState(returnFile?.sourcePaths ?? []);
+  const [sourceFiles, setSourceFiles] = useState(returnFile?.sourceFiles ?? []);
+  const [archiveQuery, setArchiveQuery] = useState('');
   const [returnEntryPath, setReturnEntryPath] = useState(null);
   const [originalOpen, setOriginalOpen] = useState(Boolean(returnFile?.originalOpen));
   const [file, setFile] = useState(null);
@@ -271,6 +273,13 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const fileLinks = useMemo(() => archiveFileLinks(file?.path === selectedPath ? file : null, archiveFiles),
     [file, selectedPath, archiveFiles]);
   const projectSummary = fileLinks?.project;
+  const archiveEntryKind = selectedPath === projectIndexFile ? '项目' : '任务';
+  const archiveSearchTerms = archiveQuery.normalize('NFKC').trim().toLowerCase().split(/\s+/u).filter(Boolean);
+  const archiveEntries = fileLinks?.entries ?? [];
+  const filteredArchiveEntries = archiveSearchTerms.length ? archiveEntries.filter(item => {
+    const text = `${item.title} ${item.status ?? ''}`.normalize('NFKC').toLowerCase();
+    return archiveSearchTerms.every(term => text.includes(term));
+  }) : archiveEntries;
   const observationLines = selectedPath === observationFile && file?.path === observationFile
     ? file.content.split(/\r?\n/u) : [];
   const observationRecords = observationLines.filter(line => /^- [^：]+：\d+(?: 次)?$/u.test(line));
@@ -403,13 +412,14 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     }
   }
 
-  function chooseFile(path, sourcePaths = [], entryToRestore = null) {
+  function chooseFile(path, sources = [], { entryToRestore = null, query = '' } = {}) {
     if (path !== selectedPath) {
       setOriginalOpen(false);
       setPreviewIssue('');
       setFile(null);
       setSelectedFile(path);
-      setSourceFiles(sourcePaths);
+      setSourceFiles(sources);
+      setArchiveQuery(query);
       setReturnEntryPath(entryToRestore);
     }
     filePicker.current?.focus();
@@ -418,7 +428,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const renderArchiveLinks = (items, label) => <ul className="assignment-task-list" aria-label={label}>
     {items.map(item => <li key={item.path}>
       <button type="button" className="assignment-task" disabled={busy} ref={item.path === returnEntryPath ? returningEntry : null}
-        onClick={() => chooseFile(item.path, [...sourceFiles, selectedPath])}>
+        onClick={() => chooseFile(item.path, [...sourceFiles, { path: selectedPath, query: archiveQuery }])}>
         <span className="assignment-task-copy">{taskGoalPreview(item.title)}</span>
         {item.status && <span className="assignment-task-state">{item.status}</span>}
       </button>
@@ -432,11 +442,12 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
       setPreviewRetry(value => value + 1);
     }}>重试读取文件</button>}
     {selectedPath && !file && !previewIssue && <p role="status">正在读取档案文件…</p>}
-    {sourceFile && <button className="text-link" type="button" onClick={() => chooseFile(sourceFile, sourceFiles.slice(0, -1), selectedPath)}>
-      返回{archiveIndexLabels.get(sourceFile) ?? '项目档案'}</button>}
+    {sourceFile && <button className="text-link" type="button" onClick={() => chooseFile(sourceFile.path, sourceFiles.slice(0, -1),
+      { entryToRestore: selectedPath, query: sourceFile.query })}>
+      返回{archiveIndexLabels.get(sourceFile.path) ?? '项目档案'}</button>}
     {file?.path === selectedPath && file.task && onOpenTask &&
       <button className="button" type="button" disabled={busy || pending}
-        onClick={event => onOpenTask(file.task, { path: file.path, sourcePaths: sourceFiles }, event.currentTarget)}>打开原任务</button>}
+        onClick={event => onOpenTask(file.task, { path: file.path, sourceFiles }, event.currentTarget)}>打开原任务</button>}
     {fileLinks || observationRecords.length > 0 ? <>
       {fileLinks && <>
         {projectSummary && <section className="assignment-project-summary" aria-label="档案摘要">
@@ -451,14 +462,18 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
           </details>}
         </section>}
         {fileLinks.summary && <pre tabIndex={0} aria-label="档案摘要">{fileLinks.summary}</pre>}
-        {fileLinks.entries.length > 0 && renderArchiveLinks(fileLinks.entries.slice(0, 8), fileLinks.label)}
+        {(archiveEntries.length > ARCHIVE_ENTRY_PAGE_SIZE || archiveSearchTerms.length > 0) && <input type="search" className="assignment-archive-search"
+          aria-label={`搜索档案${archiveEntryKind}`} placeholder={archiveEntryKind === '项目' ? '按项目名称查找' : '按任务名称或状态查找'}
+          value={archiveQuery} onChange={event => setArchiveQuery(event.target.value)} />}
+        {filteredArchiveEntries.length > 0 && renderArchiveLinks(filteredArchiveEntries.slice(0, ARCHIVE_ENTRY_PAGE_SIZE), fileLinks.label)}
+        {archiveSearchTerms.length > 0 && filteredArchiveEntries.length === 0 && <p className="empty" role="status">没有匹配的{archiveEntryKind}。</p>}
         {fileLinks.noLinkedTasks && <p className="empty">暂无关联任务。</p>}
         {fileLinks.unavailableLinks > 0 && <p className="note" role="status">
           有 {fileLinks.unavailableLinks} 项暂时无法从这里打开，可查看档案原文。
         </p>}
-        {fileLinks.entries.length > 8 && <details key={selectedPath + '-more'} ref={moreArchiveEntries}>
-          <summary>查看其余 {fileLinks.entries.length - 8} 项</summary>
-          {renderArchiveLinks(fileLinks.entries.slice(8), '其余档案')}
+        {filteredArchiveEntries.length > ARCHIVE_ENTRY_PAGE_SIZE && <details key={selectedPath + '-more'} ref={moreArchiveEntries}>
+          <summary>查看其余 {filteredArchiveEntries.length - ARCHIVE_ENTRY_PAGE_SIZE} 项</summary>
+          {renderArchiveLinks(filteredArchiveEntries.slice(ARCHIVE_ENTRY_PAGE_SIZE), '其余档案')}
         </details>}
       </>}
       {observationRecords.length > 0 && <>
@@ -531,7 +546,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
                 {pendingTargets.map(target => <li key={target.id}>
                   <button className="assignment-task" type="button" disabled={busy} ref={returnFile?.targetId === target.id ? returningTarget : null}
                     aria-label={'继续安排：' + taskGoalPreview(target.goal)} aria-description={goalNextSteps.get(target.id)}
-                    onClick={() => onOpenTarget(target.id, { path: selectedPath, sourcePaths: sourceFiles, targetId: target.id, originalOpen })}>
+                    onClick={() => onOpenTarget(target.id, { path: selectedPath, sourceFiles, targetId: target.id, originalOpen })}>
                     <span className="assignment-task-copy">{taskGoalPreview(target.goal)}</span>
                     <span className="assignment-task-state">{goalNextSteps.get(target.id)}</span>
                   </button>
