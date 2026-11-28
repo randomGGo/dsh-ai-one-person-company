@@ -77,6 +77,8 @@ it('keeps tabbed task and archived task controls visible below the desktop heade
       })).toBe(true);
     };
 
+    await showHistory.press('Enter');
+    await detail.getByRole('button', { name: /^收起同卡交办记录/ }).and(page.locator(':focus')).waitFor();
     await doubleText();
     for (const size of [{ width: 1366, height: 768 }, { width: 940, height: 620 }]) {
       await page.setViewportSize(size);

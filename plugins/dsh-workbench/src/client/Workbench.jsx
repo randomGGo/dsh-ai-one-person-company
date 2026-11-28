@@ -551,6 +551,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const historyEntryRequests = useRef(new Map());
   const historyMergeEpoch = useRef(0);
   const [handoffHistoryPage, setHandoffHistoryPage] = useState(null);
+  const [taskHistoryExpanded, setTaskHistoryExpanded] = useState(false);
   const [focusedHistoryId, setFocusedHistoryId] = useState(null);
   const [handoffFocusRequest, setHandoffFocusRequest] = useState(null);
   const [workflowStepFocus, setWorkflowStepFocus] = useState(null);
@@ -573,7 +574,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const keepEditingCardRef = useRef(null);
   const handoffRefs = useRef(new Map());
   const nextHistoryFocus = useRef(null);
-  const taskHistoryHeadingRef = useRef(null);
+  const taskHistoryToggleRef = useRef(null);
   const overviewRef = useRef(null);
   const workbenchNav = useRef(null);
   // 自动结果刷新用的最新状态镜像：定时器只创建一次，读回时按当前状态合并，避免闭包拿到旧值。
@@ -1024,7 +1025,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
   }, [taskOpenFeedback]);
 
-  useEffect(() => { taskSectionOrigins.current = {}; }, [selectedHandoffId]);
+  useEffect(() => {
+    taskSectionOrigins.current = {};
+    setTaskHistoryExpanded(false);
+  }, [selectedHandoffId]);
 
   // 按当前任务的执行状态只读刷新。旧 Host 仍走原工作区入口。
   // 预览模式不连 Host，因此不建轮询。
@@ -5011,7 +5015,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>成果与验收</button>}
           {otherHistoryCount > 0 && <button className="button" type="button" onClick={(event) => {
             taskSectionOrigins.current.history = event.currentTarget;
-            revealTaskControl(taskHistoryHeadingRef.current, detailRef.current, 'start');
+            setTaskHistoryExpanded(true);
+            revealTaskControl(taskHistoryToggleRef.current, detailRef.current, 'start');
           }}>
             查看{historyLabel}（{otherHistoryCount} 条）
           </button>}
@@ -5195,7 +5200,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const currentProgress = workflowProgress ?? (activeStep ? describeTodoActivity(item, { activeStep }) : null);
             const taskStatus = currentProgress?.label ?? cardExecutionStatus(executionPhase, item);
             const hasFirstActions = Boolean(todoTaskHeading && selectedTask?.id === item.id);
-            const showHistoryHeading = otherHistoryCount > 0 && index === (currentTaskHistory[0]?.id === selectedHandoffId ? 1 : 0);
+            const showHistoryControls = otherHistoryCount > 0 && index === (currentTaskHistory[0]?.id === selectedHandoffId ? 1 : 0);
             const displayGoal = taskGoalText(item, attributionGoals);
             const goalPreview = taskGoalPreview(displayGoal);
             const historyRead = historyEntryReads.get(item.id);
@@ -5209,11 +5214,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               && (!detailMissing || (item.execution?.sessionId && item.execution?.requestId
                 && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === item.id)));
             return <React.Fragment key={item.id}>
-            {showHistoryHeading && <div className="task-history-header">
-              <h3 ref={taskHistoryHeadingRef} tabIndex={-1}>{historyLabel}</h3>
-              <button className="button" type="button" onClick={() => returnFromTaskSection('history')}>回到当前任务</button>
+            {showHistoryControls && <div className="task-history-actions">
+              <button ref={taskHistoryToggleRef} className="button" type="button" aria-expanded={taskHistoryExpanded}
+                onClick={() => setTaskHistoryExpanded(expanded => !expanded)}>
+                {taskHistoryExpanded ? '收起' : '展开'}{historyLabel}（{otherHistoryCount} 条）
+              </button>
+              {taskHistoryExpanded && <button className="button" type="button" onClick={() => {
+                setTaskHistoryExpanded(false);
+                returnFromTaskSection('history');
+              }}>回到当前任务</button>}
             </div>}
             <details className={`handoff-row${hasFirstActions ? ' current-task-record' : ' task-history-record'}`}
+            hidden={Boolean(todoTaskHeading && !hasFirstActions && !taskHistoryExpanded)}
             onFocus={() => setFocusedHistoryId(item.id)}
             onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryId(old => old === item.id ? null : old); }}
             onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) void openHistoryBody(item); }}
@@ -5460,7 +5472,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </details>
           </React.Fragment>;
           })}
-            {firstHiddenHistoryIndex >= 0 && <button className="button" type="button" onClick={loadMoreHandoffHistory}>
+            {firstHiddenHistoryIndex >= 0 && <button className="button" type="button"
+              hidden={Boolean(todoTaskHeading && !taskHistoryExpanded)} onClick={loadMoreHandoffHistory}>
               加载更多交办记录（剩余 {selectedHandoffs.length - visibleHistory.length} 条）
             </button>}
           </div>

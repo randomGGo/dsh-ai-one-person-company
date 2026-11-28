@@ -775,16 +775,22 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       await styles.evaluate(element => element.remove());
       await page.setViewportSize({ width: 1440, height: 1000 });
     }
-    const historyHeading = history.getByRole('heading', { name: '同卡交办记录', exact: true });
+    const otherGoal = history.getByText('卡片 A 同卡历史…', { exact: true });
+    expect(await otherGoal.isVisible()).toBe(false);
+    expect(await history.locator('.current-task-record > summary').isVisible()).toBe(true);
+    const historyToggle = history.getByRole('button', { name: /^(展开|收起)同卡交办记录（1 条）$/ });
     const historyShortcut = detail.getByRole('button', { name: '查看同卡交办记录（1 条）' });
     await historyShortcut.press('Enter');
-    await expect.poll(() => historyHeading.evaluate(element => document.activeElement === element)).toBe(true);
+    await expect.poll(() => historyToggle.evaluate(element => document.activeElement === element)).toBe(true);
+    expect(await historyToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(await otherGoal.isVisible()).toBe(true);
     await page.keyboard.press('Tab');
     const returnToCurrent = history.getByRole('button', { name: '回到当前任务' });
     expect(await returnToCurrent.evaluate(element => document.activeElement === element)).toBe(true);
     await returnToCurrent.press('Enter');
     expect(await historyShortcut.evaluate(element => document.activeElement === element)).toBe(true);
-    expect(await history.getByText('卡片 A 同卡历史…', { exact: true }).count()).toBe(1);
+    expect(await historyToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(await otherGoal.isVisible()).toBe(false);
     expect(await history.getByText('卡片 B 关联任务', { exact: true }).count()).toBe(0);
     const rows = history.locator('.handoff-row');
     expect(await rows.count()).toBe(2);
@@ -799,6 +805,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await localText.getByText('本机文本模型当前不可用。').waitFor();
     expect(await page.evaluate(() => window.localInfoReads)).toEqual(['a-one']);
     await localText.locator(':scope > summary').press('Enter');
+    await historyToggle.press('Enter');
+    expect(await historyToggle.getAttribute('aria-expanded')).toBe('true');
     const otherRow = rows.filter({ has: page.getByText('卡片 A 同卡历史…', { exact: true }) });
     if (bodyScope) {
       await page.evaluate(() => { window.hangNextHistoryEntry = true; });
@@ -908,6 +916,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await history.getByText('卡片 A 同卡历史').count()).toBe(0);
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
     const active = rows.filter({ has: page.getByText('卡片 B 活动任务', { exact: true }) });
+    expect(await active.isVisible()).toBe(false);
+    await history.getByRole('button', { name: /^展开同卡交办记录/ }).press('Enter');
     await active.locator(':scope > summary').press('Enter');
     const follow = active.getByRole('button', { name: '只读追读既有 Session' });
     await follow.waitFor();
@@ -1024,7 +1034,10 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await expect.poll(() => oldest.getByLabel('同项目任务').locator('option').count()).toBe(65);
     await oldestCompare.click();
     await expect.poll(() => oldest.getByLabel('同项目任务').count()).toBe(0);
-    await history.getByRole('button', { name: '加载更多交办记录（剩余 14 条）' }).press('Enter');
+    const moreHistory = history.getByText('加载更多交办记录（剩余 14 条）', { exact: true });
+    expect(await moreHistory.isVisible()).toBe(false);
+    await history.getByRole('button', { name: '展开同卡交办记录（64 条）', exact: true }).press('Enter');
+    await moreHistory.press('Enter');
     expect(await rows.count()).toBe(65);
     await expect.poll(() => page.evaluate(() => document.activeElement?.querySelector('b')?.textContent)).toBe('长列表历史 14');
     expect(await history.getByText('冻结说明 history-0', { exact: false }).isVisible()).toBe(true);

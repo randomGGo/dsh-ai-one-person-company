@@ -1045,23 +1045,14 @@
   padding-block: 10px;
   color: var(--wb-command-text);
 }
-.workbench.command-workbench .task-history-header {
+.workbench.command-workbench .task-history-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 6px 10px;
-  margin: 12px 0 2px;
+  margin-block: 4px 2px;
 }
-.workbench.command-workbench .task-history-header h3 {
-  margin: 0;
-  color: var(--wb-command-text);
-  font-size: 15px;
-}
-.workbench.command-workbench .task-history-header h3:focus-visible {
-  outline: 2px solid #b3e4cc;
-  outline-offset: 2px;
-}
+.workbench.command-workbench .detail-panel.wb-ui-surface .handoff-list > [hidden] { display: none; }
 .workbench.command-workbench .detail-panel.wb-ui-surface .task-history-record > summary > b {
   display: -webkit-box;
   -webkit-box-orient: vertical;
