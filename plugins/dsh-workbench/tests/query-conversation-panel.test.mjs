@@ -19,7 +19,7 @@ describe('query conversation panel', () => {
     expect(html).toContain('问题 1');
     expect(html).toContain('回答 1');
     expect(html).toContain('继续追问');
-    expect(html).toContain('同一 Native 授权');
+    expect(html).toContain('追问沿用当前问答的模型、授权范围、有效期和剩余次数');
   });
 
   it('does not offer follow-up for an unknown result', () => {
@@ -27,8 +27,7 @@ describe('query conversation panel', () => {
     const html = renderToStaticMarkup(React.createElement(QueryConversationPanel, {
       handoff: latest, turns: [latest], authorization: { status: 'active' }, busy: false, onSubmit: vi.fn(),
     }));
-    expect(html).not.toContain('加入同一线程');
-    expect(html).not.toContain('建立待授权追问');
+    expect(html).not.toContain('保存追问');
     expect(html).toContain('不会自动');
   });
 
@@ -41,7 +40,7 @@ describe('query conversation panel', () => {
     const html = renderToStaticMarkup(React.createElement(QueryConversationPanel, {
       handoff: latest, turns: [latest], authorization, busy: false, onSubmit: vi.fn(),
     }));
-    expect(html).toContain('建立待授权追问');
-    expect(html).toContain('明确核对并签发新的额度与期限');
+    expect(html).toContain('保存追问');
+    expect(html).toContain('开始回答前需要重新授权');
   });
 });

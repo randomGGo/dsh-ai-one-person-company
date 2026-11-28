@@ -462,10 +462,13 @@ it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread follow
   await page.getByRole('button', { name: '查看结果：上一轮合成问题' }).click();
   const panel = page.getByRole('region', { name: '同一问答线程' });
   const question = panel.getByRole('textbox', { name: '继续追问' });
+  await panel.getByText('本轮回答 · 上一轮合成回答', { exact: true }).waitFor();
+  expect(await panel.getByText('问答记录与上下文', { exact: true }).evaluate(summary => summary.parentElement.open)).toBe(false);
+  expect(await page.locator('details.current-task-record').evaluate(details => details.open)).toBe(false);
   const draft = '在原线程里怎么复核第二类金额？';
   await question.fill(draft);
   await page.clock.install();
-  await panel.getByRole('button', { name: '加入同一线程' }).press('Enter');
+  await panel.getByRole('button', { name: '保存追问', exact: true }).press('Enter');
   await expect.poll(() => page.evaluate(() => writes.followups.length)).toBe(1);
   await page.clock.runFor(15_001);
   await panel.getByRole('alert').filter({ hasText: '尚未确认追问是否保存' }).waitFor();
@@ -500,6 +503,7 @@ it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread follow
   }
   await page.getByRole('heading', { name: draft, exact: true }).waitFor();
   await page.getByRole('heading', { name: '同一问答线程 · 第 2 轮' }).waitFor();
+  expect(await page.getByRole('region', { name: '同一问答线程' }).getByRole('textbox', { name: '继续追问' }).count()).toBe(0);
   await page.getByRole('region', { name: '当前任务进展', exact: true }).getByText('待启动', { exact: true }).waitFor();
   expect(await page.evaluate(() => [writes.followups.length, writes.starts])).toEqual([mode === 'retry' ? 2 : 1, 0]);
 }, { questionRecovery: 'followup' }), 15000);

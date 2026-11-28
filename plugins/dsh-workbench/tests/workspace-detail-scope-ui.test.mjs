@@ -980,9 +980,13 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await history.count()).toBe(0);
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await list.locator('.workspace-task-row').filter({ hasText: '合成追问第 2 轮' }).getByRole('button', { name: '查看结果' }).click();
-    const thread = history.getByRole('region', { name: '同一问答线程' });
-    await thread.getByText('结果 query-one', { exact: false }).waitFor();
-    await thread.getByText('结果 query-two', { exact: false }).waitFor();
+    const thread = page.getByRole('region', { name: '同一问答线程' });
+    await thread.getByText('本轮回答 · 结果 query-two', { exact: true }).waitFor();
+    const conversationHistory = thread.locator('details.context-help');
+    expect(await conversationHistory.evaluate(details => details.open)).toBe(false);
+    await conversationHistory.getByText('问答记录与上下文', { exact: true }).press('Enter');
+    await conversationHistory.getByText('结果 query-one', { exact: false }).waitFor();
+    await conversationHistory.getByText('结果 query-two', { exact: false }).waitFor();
     if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([cardId, ids]) =>
       cardId === 'C' && ids.length === 1 && ids[0] === 'query-two'))).toBe(true);
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,

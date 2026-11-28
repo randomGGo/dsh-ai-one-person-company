@@ -33,7 +33,7 @@ import { TaskTelemetryPanel } from './TaskTelemetryPanel.jsx';
 import { TaskDiagnosticsPanel } from './TaskDiagnosticsPanel.jsx';
 import { TaskMemoryManifest } from './TaskMemoryManifest.jsx';
 import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
-import { TaskDeliverablesPanel } from './TaskDeliverablesPanel.jsx';
+import { TaskDeliverablesPanel, WorkflowResultPreview } from './TaskDeliverablesPanel.jsx';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
 import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
 import { hasReviewableTaskResult, matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
@@ -122,19 +122,13 @@ export function QueryConversationPanel({ handoff, turns, authorization, busy, on
   const knownComplete = latest?.execution?.status === 'completed' && Boolean(latest.execution.result?.summary);
   const canContinue = knownComplete && authorization?.status === 'active';
   const canPrepareRenewal = knownComplete && ['revoked', 'expired', 'exhausted'].includes(authorization?.status);
+  const answer = completedResultForHandoff(handoff)?.summary;
   return <section className="query-conversation-panel" aria-label="同一问答线程">
     <h4>同一问答线程 · 第 {handoff.snapshot.queryThread.turnNumber} 轮</h4>
-    <details className="context-help"><summary>上下文范围</summary><p>完整轮次记录保存在本地。模型上下文每次只载入最近 6 轮已完成问答摘要；更早轮次如有省略会明确标注，不代表无限记忆。</p></details>
-    <ol>{turns.map((turn) => <li key={turn.id}>
-      <p><b>问题：</b>{turn.goal}</p>
-      <p><b>状态：</b>{executionStatusText(turn.execution?.status ?? 'pending', turn)} · 会话 {turn.execution?.sessionId || '尚未创建'} · 请求 {turn.execution?.requestId || '尚未创建'}</p>
-      {turn.execution?.result?.summary && <p><b>回答摘要：</b>{turn.execution.result.summary}</p>}
-      {turn.execution?.status === 'failed' && <p role="note">该轮失败后不会自动重试。</p>}
-      {turn.execution?.status === 'cancelled' && <p role="note">该轮已取消，线程不再接受追问。</p>}
-      {turn.execution?.status === 'interrupted' && <p role="note">该轮结果需按原任务流程核对；不会通过追问自动重发。</p>}
-    </li>)}</ol>
-    {handoff.snapshot.queryHistoryOmitted > 0 && <p role="note">本轮模型输入省略了更早的 {handoff.snapshot.queryHistoryOmitted} 轮摘要；完整记录仍保存在上方。</p>}
-    {knownComplete && canPrepareRenewal && <p role="note">同一线程授权已{authorization.status === 'revoked' ? '撤回' : authorization.status === 'expired' ? '过期' : '用尽'}。可先建立同线程的待授权追问，再明确核对并签发新的额度与期限；不会自动执行或重置旧额度。</p>}
+    {answer && <WorkflowResultPreview text={answer} label="本轮回答" />}
+    {canPrepareRenewal && <p role="note">{authorization.status === 'revoked' ? '问答授权已撤回。'
+      : authorization.status === 'expired' ? '问答授权已过期。' : '问答授权的次数已用完。'}
+      可以先保存追问，开始回答前需要重新授权。</p>}
     {(canContinue || canPrepareRenewal || saveRecovery) && <div>
       <label>继续追问<textarea maxLength={500} value={saveRecovery?.attempt.input.goal ?? question}
         disabled={busy && !saveRecovery} readOnly={Boolean(saveRecovery)} onChange={(event) => setQuestion(event.target.value)} /></label>
@@ -146,7 +140,7 @@ export function QueryConversationPanel({ handoff, turns, authorization, busy, on
           onClick={event => {
             saveOrigin.current = event.currentTarget;
             onSubmit(question.trim());
-          }}>{canPrepareRenewal ? '建立待授权追问' : '加入同一线程'}</button>}
+          }}>保存追问</button>}
         {unconfirmed && onCheckSave && <button className="button button-primary" type="button" disabled={busy} ref={checkButton}
           onClick={event => { saveOrigin.current = event.currentTarget; onCheckSave(); }}>核对保存结果</button>}
         {unconfirmed && <button className={onCheckSave ? 'button' : 'button button-primary'} type="button" disabled={busy} ref={onCheckSave ? undefined : checkButton}
@@ -155,10 +149,23 @@ export function QueryConversationPanel({ handoff, turns, authorization, busy, on
           onClick={() => { setQuestion(''); onDiscard(); }}>放弃追问草稿</button>}
       </div>
       {unconfirmed && <small>放弃草稿后，先前请求仍可能已保存，可在待办按原问题搜索。</small>}
-      {!saveRecovery && <small>{canPrepareRenewal ? '只创建同一线程的待处理问题；执行前需查看并明确签发新的 Native 授权。历史轮次及旧额度保留。'
-        : '使用同一 Native 授权、模型路由、范围、到期时间和累计请求额度；新轮次不会获得业务工具、档案或其他任务权限。'}</small>}
+      {!saveRecovery && !canPrepareRenewal && <small>保存后进入下一轮，由你决定是否开始回答。</small>}
     </div>}
-    {latest?.execution?.status !== 'completed' && <p role="note">当前最新轮次未以已知完整结果完成；未知、取消、失败或中断状态不会自动继续或重发。</p>}
+    {latest?.execution?.status !== 'completed' && <p role="note">最新一轮暂无可追问的回答，系统不会自动重发。</p>}
+    <details className="context-help">
+      <summary>问答记录与上下文</summary>
+      <p>模型每次使用最近 6 轮已完成问答的摘要。完整轮次记录保存在本机。</p>
+      <p>授权有效时，追问沿用当前问答的模型、授权范围、有效期和剩余次数。</p>
+      {handoff.snapshot.queryHistoryOmitted > 0 && <p role="note">本轮模型输入省略了更早的 {handoff.snapshot.queryHistoryOmitted} 轮摘要。</p>}
+      <ol>{turns.map((turn) => <li key={turn.id}>
+        <p><b>问题：</b>{turn.goal}</p>
+        <p><b>状态：</b>{executionStatusText(turn.execution?.status ?? 'pending', turn)} · 会话 {turn.execution?.sessionId || '尚未创建'} · 请求 {turn.execution?.requestId || '尚未创建'}</p>
+        {turn.execution?.result?.summary && <p><b>回答摘要：</b>{turn.execution.result.summary}</p>}
+        {turn.execution?.status === 'failed' && <p role="note">该轮失败后不会自动重试。</p>}
+        {turn.execution?.status === 'cancelled' && <p role="note">该轮已取消，线程不再接受追问。</p>}
+        {turn.execution?.status === 'interrupted' && <p role="note">该轮结果需按原任务流程核对；不会通过追问自动重发。</p>}
+      </li>)}</ol>
+    </details>
   </section>;
 }
 
@@ -3462,10 +3469,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         throw new Error('追问回执与本次保存不一致。');
       }
       setWorkspace(old => ({ ...old, handoffs: mergeHandoff(old.handoffs, saved) }));
-      setOpenedHandoffDetailIds(old => new Set(old).add(saved.id));
       setQueryFollowupSave(parentId, null);
       showQuestionDetails(saved);
-      setMessage('追问已加入同一问答线程。');
+      setMessage('追问已保存。可查看下一轮的问答授权。');
     } catch (error) {
       if (source !== currentSaveAdapter.current) return;
       if (!checking && messageOf(error) === 'query-thread-parent-changed') {
@@ -3485,6 +3491,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const input = { threadId, goal: question, expectedParentHandoffId: handoff.id, requestId: globalThis.crypto.randomUUID() };
       await readOrSaveQueryFollowup({ adapter, input, cardId: handoff.cardId, agentId: handoff.agentId, turnNumber: turnNumber + 1 }, 'saving');
     });
+  };
+
+  const renderQueryConversation = (handoff) => {
+    if (handoff.snapshot?.purpose !== 'query' || !handoff.snapshot.queryThread) return null;
+    const turns = taskHistory.filter((turn) => turn.cardId === handoff.cardId
+      && turn.snapshot?.queryThread?.threadId === handoff.snapshot.queryThread.threadId)
+      .sort((left, right) => left.snapshot.queryThread.turnNumber - right.snapshot.queryThread.turnNumber);
+    const pending = queryFollowupSaves.get(handoff.id);
+    const saveRecovery = pending?.attempt.adapter === adapter ? pending : null;
+    if (turns.at(-1)?.id !== handoff.id && !saveRecovery) return null;
+    const authorization = (workspace.nativeTextAuthorizations ?? []).find((value) => value.handoffId === handoff.id);
+    return <QueryConversationPanel key={handoff.id} handoff={handoff} turns={turns} authorization={authorization}
+      saveRecovery={saveRecovery} onDiscard={() => setQueryFollowupSave(handoff.id, null)}
+      onCheckSave={saveRecovery && typeof adapter.getHandoffCreateReceipt === 'function'
+        ? () => run(() => readOrSaveQueryFollowup(saveRecovery.attempt, 'checking')) : undefined}
+      onRetrySave={saveRecovery ? () => run(() => readOrSaveQueryFollowup(saveRecovery.attempt, 'retrying')) : undefined}
+      busy={busy || preview} onSubmit={(question) => createQueryFollowup(handoff, question)} />;
   };
 
   const refreshGoalWorkflowWorkspace = async (requiredHandoffId, signal) => {
@@ -4321,6 +4344,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTaskDecision = selectedTask && pendingWorkflowDecisions(workspace.workflowDecisions ?? [])
     .find((decision) => workflowDecisionAppliesToTask(decision, selectedTask));
   const selectedTaskResult = completedResultForHandoff(selectedTask);
+  const selectedQueryConversation = todoTaskHeading && selectedQuestion ? renderQueryConversation(selectedTask) : null;
   const workflowProgressFor = (handoff) => {
     const deliveries = (workspace.pendingDeliveryAcceptances ?? []).filter((delivery) => delivery.handoffId === handoff.id);
     const workflowRoot = deliveries.length > 0 || completedWorkflowIds.has(handoff.id);
@@ -5115,7 +5139,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={(event) => focusTaskShortcut('failure', event.currentTarget)}>查看故障记录</button>}
             {checkAuthorization && <button className="button" type="button" onClick={(event) => focusTaskShortcut('authorization', event.currentTarget)}>{selectedQuestion ? '查看问答授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
             {checkSession && <button className="button" type="button" onClick={(event) => focusTaskShortcut('session', event.currentTarget)}>核对会话与权限</button>}
-            {selectedTaskResult && !selectedWorkflow?.activity && <button className="button" type="button" onClick={(event) => focusTaskShortcut('deliverables', event.currentTarget)}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
+            {selectedTaskResult && !selectedQueryConversation && !selectedWorkflow?.activity && <button className="button" type="button" onClick={(event) => focusTaskShortcut('deliverables', event.currentTarget)}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
             {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
               onClick={() => focusTaskSection('review')}>{selectedTaskReviewAction}</button>}
             {hasWorkflowReceipt && <button className="button button-primary" type="button"
@@ -5126,6 +5150,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               ?? (arrangeSelectedAssignment ? '安排分工' : canSetDeliveryPlan ? '查看分工计划' : '查看任务进度与成果')}</button>}
           </>}
         </section>}
+        {selectedQueryConversation}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"
             onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>
@@ -5522,21 +5547,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   {result.metrics.length === 0 ? <p>本次没有回写指标</p> : result.metrics.map((metric) => <p key={metric.id}>{metric.name}：{metric.value == null ? '暂无数据' : `${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`} · {metric.period || '未返回统计期间'}</p>)}
                 </div>;
               })()}
-              {item.snapshot?.purpose === 'query' && item.snapshot.queryThread && (() => {
-                const threadTurns = taskHistory.filter((turn) => turn.cardId === item.cardId
-                  && turn.snapshot?.queryThread?.threadId === item.snapshot.queryThread.threadId)
-                  .sort((left, right) => left.snapshot.queryThread.turnNumber - right.snapshot.queryThread.turnNumber);
-                const pending = queryFollowupSaves.get(item.id);
-                const saveRecovery = pending?.attempt.adapter === adapter ? pending : null;
-                if (threadTurns.at(-1)?.id !== item.id && !saveRecovery) return null;
-                const authorization = (workspace.nativeTextAuthorizations ?? []).find((value) => value.handoffId === item.id);
-                return <QueryConversationPanel handoff={item} turns={threadTurns} authorization={authorization}
-                  saveRecovery={saveRecovery} onDiscard={() => setQueryFollowupSave(item.id, null)}
-                  onCheckSave={saveRecovery && typeof adapter.getHandoffCreateReceipt === 'function'
-                    ? () => run(() => readOrSaveQueryFollowup(saveRecovery.attempt, 'checking')) : undefined}
-                  onRetrySave={saveRecovery ? () => run(() => readOrSaveQueryFollowup(saveRecovery.attempt, 'retrying')) : undefined}
-                  busy={busy || preview} onSubmit={(question) => createQueryFollowup(item, question)} />;
-              })()}
+              {!hasFirstActions && renderQueryConversation(item)}
               {item.snapshot?.purpose === 'query' ? <p className="execution-isolation-note">{item.snapshot.card ? '直接回答只使用这张卡片的冻结说明与指标，以及下方另行明确授权的档案片段；' : '无卡查询只使用本问题及冻结岗位配置，不读卡片、指标或档案；'}不会写入指标、派发子任务或调用业务工具。撤回授权只阻止后续请求，不会撤销已发生的动作。</p>
                 : <ExecutionPermissionPanel handoff={item} allowNewPermissions={!workflowProgress} requests={workspace.executionPermissionRequests ?? []} preflight={executionPreflights[item.id] ?? null} busy={busy} formatDate={formatDate}
                   onSubmit={createExecutionPermissionRequest} onChooseRoot={chooseExecutionProjectRoot} onPreviewApproval={previewExecutionPermissionApproval} onApprove={approveExecutionPermissionRequest}

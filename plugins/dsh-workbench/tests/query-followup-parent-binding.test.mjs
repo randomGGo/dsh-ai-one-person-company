@@ -6,8 +6,9 @@ import { queryFollowupInput } from '../src/client/schemas.mjs';
 function storeFor({ latestHandoffId, existing = null }) {
   const latestQuery = vi.fn(() => ({ handoff_id: latestHandoffId }));
   const db = { prepare(sql) {
-    if (sql.includes('FROM workbench_query_threads')) return { get: () => ({ thread_id: 'thread-1', status: 'open', native_authorization_id: 'auth-1' }) };
+    if (sql.includes('FROM workbench_query_threads')) return { get: () => ({ thread_id: 'thread-1', root_handoff_id: 'root-1', status: 'open', native_authorization_id: 'auth-1' }) };
     if (sql.includes('LEFT JOIN workbench_query_turns')) return { get: () => existing };
+    if (sql === 'SELECT card_id FROM workbench_handoffs WHERE id=?') return { get: () => ({ card_id: null }) };
     if (sql.includes('FROM workbench_query_turns')) return { get: latestQuery };
     throw new Error(`unexpected-query:${sql}`);
   } };
