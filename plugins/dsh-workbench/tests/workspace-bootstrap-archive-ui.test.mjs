@@ -943,6 +943,12 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
       await desk.getByRole('heading', { name: '创建个人协作档案' }).waitFor();
       await desk.getByRole('heading', { name: '通过 AI 对话整理' }).and(desk.locator(':focus')).waitFor();
+      const copyPrompt = desk.getByRole('button', { name: '复制建档提示词', exact: true });
+      const preview = desk.getByRole('button', { name: '核对草稿', exact: true });
+      expect(await copyPrompt.evaluate(node => node.classList.contains('button-primary'))).toBe(true);
+      expect(await preview.isEnabled()).toBe(false);
+      expect(await desk.getByRole('button', { name: '改为逐项填写' }).count()).toBe(0);
+      await desk.getByText('其他建档方式', { exact: true }).press('Enter');
       await desk.getByRole('button', { name: '改为逐项填写' }).press('Enter');
       for (let step = 0; step < 6; step++) await desk.getByRole('button', { name: '跳过', exact: true }).click();
       await desk.getByText('预览将创建的文件（13 项）', { exact: true }).waitFor();
@@ -951,20 +957,31 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '改用 AI 对话' }).press('Enter');
       await desk.evaluate(() => {
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-          writeText: async (value) => { window.copiedPrompt = value; throw new Error('fixture copy unavailable'); },
+          writeText: async (value) => {
+            window.copiedPrompt = value;
+            if (window.clipboardUnavailable) throw new Error('fixture copy unavailable');
+          },
         } });
       });
-      await desk.getByRole('button', { name: '复制建档提示词' }).press('Enter');
+      await copyPrompt.press('Enter');
+      await desk.getByRole('status').filter({ hasText: '已复制，发到你选用的 AI 会话即可开始。' }).waitFor();
+      await desk.evaluate(() => { window.clipboardUnavailable = true; });
+      await copyPrompt.press('Enter');
       const copyField = desk.getByRole('textbox', { name: '建档提示词' });
       await copyField.and(desk.locator(':focus')).waitFor();
       expect(await copyField.evaluate(field => field.selectionStart === 0 && field.selectionEnd === field.value.length)).toBe(true);
       expect(await desk.evaluate(() => window.copiedPrompt)).toContain('一次问一个最有用的问题');
+      expect(await desk.evaluate(() => window.copiedPrompt)).toContain('旧记录与近况冲突时，先问我以哪份信息为准。');
       expect(await desk.evaluate(() => window.copiedPrompt)).not.toContain('合成任务：整理工作台发布说明');
       const paste = desk.getByRole('textbox', { name: '粘贴 AI 生成的草稿' });
-      const preview = desk.getByRole('button', { name: '核对草稿' });
       await paste.fill('{"goal":"字段不足"}');
+      expect(await preview.evaluate(node => node.classList.contains('button-primary'))).toBe(true);
+      expect(await copyPrompt.evaluate(node => node.classList.contains('button-primary'))).toBe(false);
       await preview.press('Enter');
-      await desk.getByRole('alert').filter({ hasText: /没有找到可用草稿/ }).waitFor();
+      await desk.getByRole('alert').filter({ hasText: '请按建档提示词的格式重发草稿，只输出一个 JSON 对象。' }).waitFor();
+      await paste.and(desk.locator(':focus')).waitFor();
+      expect(await paste.getAttribute('aria-invalid')).toBe('true');
+      expect(await paste.inputValue()).toBe('{"goal":"字段不足"}');
       const archiveDraft = { background: '合成背景', preference: '用中文报告', goal: '整理合成安装指南',
         status: '已有第 1 版\n待核对安装步骤', bounds: '', project: '合成项目' };
       await paste.fill('```json\n' + JSON.stringify(archiveDraft) + '\n```');

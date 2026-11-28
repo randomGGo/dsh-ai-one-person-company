@@ -46,10 +46,12 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
   const question = personalArchiveQuestions[step];
   const heading = useRef(null);
   const promptCopy = useRef(null);
+  const pasteInput = useRef(null);
   const closeButton = useRef(null);
   const closeChoice = useRef(null);
   const saving = useRef(false);
   const reviewing = draft !== null;
+  const hasPastedDraft = Boolean(paste.trim());
 
   useEffect(() => { heading.current?.focus(); }, [mode, reviewing]);
   useEffect(() => { if (closing) closeChoice.current?.focus(); }, [closing]);
@@ -57,7 +59,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
   const copyPrompt = async () => {
     try {
       await navigator.clipboard.writeText(personalArchivePrompt);
-      setCopyStatus('提示词已复制。');
+      setCopyStatus('已复制，发到你选用的 AI 会话即可开始。');
     } catch {
       const field = promptCopy.current;
       if (!field) return;
@@ -72,7 +74,8 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
     event.preventDefault();
     const next = parsePersonalArchiveDraft(paste, { forReview: true });
     if (!next) {
-      setError('没有找到可用草稿。请复制 AI 生成的完整草稿。如果仍无法打开，可请 AI 按提示词的格式重发。');
+      setError('无法打开草稿。回到刚才的 AI 会话，发送「请按建档提示词的格式重发草稿，只输出一个 JSON 对象。」然后粘贴完整回复。');
+      pasteInput.current?.focus();
       return;
     }
     setError('');
@@ -124,21 +127,26 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
       </div>
     </div> : !draft && mode === 'prompt' ? <form className="personal-intake-prompt" onSubmit={previewDraft}>
       <h3 ref={heading} tabIndex={-1}>通过 AI 对话整理</h3>
-      <p>把提示词发到你选用的 AI 对话，聊完请它生成草稿。把草稿粘到下方，确认前可修改。</p>
+      <p>把提示词发到你选用的 AI 会话。聊完后，在会话里说「生成草稿」，再把完整回复粘贴回来。</p>
       <div className="button-row">
-        <button className="button" type="button" onClick={copyPrompt}>复制建档提示词</button>
+        <button className={hasPastedDraft ? 'button' : 'button button-primary'} type="button" onClick={copyPrompt}>复制建档提示词</button>
         {copyStatus && <span role="status">{copyStatus}</span>}
       </div>
       <details className="personal-intake-prompt-preview">
         <summary>查看提示词</summary>
         <textarea ref={promptCopy} value={personalArchivePrompt} readOnly rows={8} aria-label="建档提示词" />
       </details>
-      <label>粘贴 AI 生成的草稿<textarea rows={5} value={paste} maxLength={personalArchivePasteLimit}
+      <label>粘贴 AI 生成的草稿<textarea ref={pasteInput} rows={5} value={paste} maxLength={personalArchivePasteLimit}
+        aria-invalid={error ? true : undefined} aria-describedby={error ? 'personal-intake-draft-error' : undefined}
         placeholder="粘贴 AI 给出的整段草稿" onChange={(event) => { setPaste(event.target.value); setError(''); }} /></label>
+      {error && <p id="personal-intake-draft-error" className="notice notice-error personal-intake-error" role="alert">{error}</p>}
       <div className="personal-intake-actions">
-        <button className="button" type="button" onClick={() => { setError(''); setMode('guided'); }}>改为逐项填写</button>
-        <button className="button button-primary" type="submit" disabled={!paste.trim()}>核对草稿</button>
+        <button className={hasPastedDraft ? 'button button-primary' : 'button'} type="submit" disabled={!hasPastedDraft}>核对草稿</button>
       </div>
+      <details className="personal-intake-prompt-preview">
+        <summary>其他建档方式</summary>
+        <button className="text-link" type="button" onClick={() => { setError(''); setMode('guided'); }}>改为逐项填写</button>
+      </details>
     </form> : !draft ? <div className="personal-intake-question">
       <h3 ref={heading} tabIndex={-1}>逐项填写</h3>
       <p className="personal-intake-progress">问题 {step + 1} / {personalArchiveQuestions.length}</p>
@@ -170,7 +178,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
         <button className="button button-primary" type="button" disabled={busy || !normalizedDraft} onClick={confirm}>{busy ? '正在创建…' : '确认新建并绑定'}</button>
       </div>
     </div>}
-    {!closing && error && <p className="notice notice-error personal-intake-error" role="alert">{error}</p>}
+    {!closing && error && reviewing && <p className="notice notice-error personal-intake-error" role="alert">{error}</p>}
   </section>;
 }
 
