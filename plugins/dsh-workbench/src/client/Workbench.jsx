@@ -2750,7 +2750,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const fromCard = overviewTaskSource === 'card';
     const origin = fromCard && !matchesOverviewCardTask(returnOrigin?.element, task.id, task.cardId) ? null : returnOrigin;
     return restoreDetailOrigin(origin, () => {
-      if (overviewTaskSource === 'report' || overviewTaskSource === 'patrol') {
+      if (overviewTaskSource === 'desk') {
+        deskTasksHeading.current?.focus();
+      } else if (overviewTaskSource === 'report' || overviewTaskSource === 'patrol') {
         focusCeoTaskSource(overviewTaskSource);
       } else if (overviewTaskSource === 'card-archive') {
         (overviewListPane.current?.querySelector('.overview-card-archives > summary') ?? overviewListControl.current)?.focus();
@@ -2892,7 +2894,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const reason = readError ?? '当前任务详情不可用。';
       const knownReason = ['读取超过 15 秒', '当前任务详情不可用。', '任务所属卡片与当前历史记录不一致。', cardMismatch, agentMismatch, sourceMismatch].includes(reason);
       const message = !knownReason && options.deskArchiveFile ? '暂时无法读取原任务。可以重试，当前档案会保留。'
-        : !knownReason && (options.cardHistoryView || fromOverviewRow || fromCeoTaskSource
+        : !knownReason && (options.cardHistoryView || fromOverviewRow || fromDesk || fromCeoTaskSource
         || ['card-archive', 'agent-archive'].includes(options.overviewTaskSource)) ? '暂时无法读取这条交办。可以在此重试，当前筛选会保留。'
         : !knownReason && sourceTaskId ? '暂时无法读取关联任务。可以重试，当前详情会保留。' : reason;
       setTaskOpenFeedback({ ...attempt, status: 'failed', reason: message });
@@ -4470,6 +4472,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </div>
       </>}
   </section>;
+  const deskRowReadFeedback = activeTab === 'desk' && showOverview && !deskPersonalOpen
+    && taskOpenFeedback?.options.overviewTaskSource === 'desk' && !taskOpenFeedback.options.deskArchiveFile
+    ? { taskId: taskOpenFeedback.summary.id, content: taskReadNotice } : null;
   const overviewRowFeedback = activeTab === 'overview' && showOverview && taskOpenFeedback?.options.overviewTaskView === overviewView
     ? { source: taskOpenFeedback.options.overviewReturnShortcut ? 'overview-return' : taskOpenFeedback.options.overviewTaskSource,
       taskId: taskOpenFeedback.summary.id, cardId: taskOpenFeedback.summary.cardId, content: taskReadNotice }
@@ -4538,7 +4543,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </div>
     </details>}
     <div className={`workbench-feedback${error ? ' notice notice-error' : message ? ' notice notice-success' : ''}`} role="status">{error || message}</div>
-    {!taskReadFromCardHistory && !taskReadFromArchivedCard && !taskReadFromArchivedAgent && !taskReadFromDetail && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
+    {!taskReadFromCardHistory && !taskReadFromArchivedCard && !taskReadFromArchivedAgent && !taskReadFromDetail && !deskRowReadFeedback && !overviewRowFeedback && !ceoReadFeedback && !todoReviewReadFeedback && !todoRowReadFeedback && taskReadNotice}
     {workspace.unreadableHandoffs.length > 0 && <details className="notice notice-error">
       <summary>{workspace.unreadableHandoffs.length} 条任务记录无法读取</summary>
       <p>原记录仍保留。以下任务的详情暂不可用。</p>
@@ -4590,7 +4595,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             if (!keepReturnedTask) setDeskReturnHandoffId(null);
             if (group !== deskFilter) setDeskTaskLimit(undefined);
             setDeskFilter(group);
-          }} visibleLimit={deskTaskLimit} onShowMore={setDeskTaskLimit} headingRef={deskTasksHeading} busy={busy} returnHandoffId={deskReturnHandoffId}
+          }} visibleLimit={deskTaskLimit} onShowMore={setDeskTaskLimit} headingRef={deskTasksHeading} busy={busy} returnHandoffId={deskReturnHandoffId} readFeedback={deskRowReadFeedback}
           onOpenTarget={target => openDeskTarget(target.id)} onViewCompleted={viewCompletedDeskTasks} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />

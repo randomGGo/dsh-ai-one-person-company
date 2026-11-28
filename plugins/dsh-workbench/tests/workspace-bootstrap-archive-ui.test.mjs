@@ -300,6 +300,10 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         ...(window.largeTodo || window.archiveScoped ? {
           getWorkspaceDetail: async (cardId) => scopedHistory(cardId, []),
           getWorkspaceTaskHistory: async (cardId, ids) => {
+            if (window.holdDeskTaskRead) {
+              window.holdDeskTaskRead = false;
+              await new Promise(resolve => { window.finishDeskTaskRead = resolve; });
+            }
             if (window.archiveScoped && window.failArchiveTaskRead) throw new Error('synthetic detail transport failure');
             return scopedHistory(cardId, ids);
           },
@@ -985,6 +989,33 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         const name = button.querySelector('span');
         return name.scrollWidth > name.clientWidth && button.getBoundingClientRect().right <= window.innerWidth;
       })).toBe(true);
+      await archiveScope.setViewportSize({ width: 540, height: 620 });
+      const draft = archiveScope.getByRole('textbox', { name: '交办目标' });
+      await draft.fill('查看详情时保留的目标草稿');
+      const deskTaskList = archiveScope.getByRole('region', { name: '我的任务', exact: true });
+      await deskTaskList.getByRole('button', { name: /^已完成 \d+/u }).press('Enter');
+      const deskTask = archiveScope.getByRole('button', { name: /^合成已完成任务 8\s+已完成$/u });
+      const rowNotice = deskTaskList.getByRole('listitem').filter({ has: deskTask }).getByRole('region', { name: '任务详情读取' });
+      await archiveScope.evaluate(() => { window.holdDeskTaskRead = true; });
+      await deskTask.press('Enter');
+      await archiveScope.getByRole('region', { name: '任务详情读取' }).waitFor();
+      await rowNotice.getByRole('status').filter({ hasText: /正在读取任务详情/u }).waitFor();
+      const stopRead = rowNotice.getByRole('button', { name: '停止等待读取' });
+      await stopRead.and(archiveScope.locator(':focus')).press('Enter');
+      await deskTask.and(archiveScope.locator(':focus')).waitFor();
+      await archiveScope.evaluate(() => { window.finishDeskTaskRead(); window.failArchiveTaskRead = true; });
+      await deskTask.press('Enter');
+      await rowNotice.getByText('暂时无法读取这条交办。可以在此重试，当前筛选会保留。', { exact: true }).waitFor();
+      const retryRead = rowNotice.getByRole('button', { name: '重试读取任务' });
+      await retryRead.and(archiveScope.locator(':focus')).waitFor();
+      expect(await rowNotice.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
+      expect(await draft.inputValue()).toBe('查看详情时保留的目标草稿');
+      await archiveScope.evaluate(() => { window.failArchiveTaskRead = false; });
+      await retryRead.press('Enter');
+      await archiveScope.getByRole('heading', { name: '合成已完成任务 8', exact: true }).waitFor();
+      await archiveScope.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await deskTask.and(archiveScope.locator(':focus')).waitFor();
+      expect(await draft.inputValue()).toBe('查看详情时保留的目标草稿');
       await archiveScope.getByText('查看通用协作档案', { exact: true }).press('Enter');
       const fileSelect = archiveScope.getByRole('combobox', { name: '档案文件' });
       await fileSelect.selectOption('02-任务档案/completed-hash.md');

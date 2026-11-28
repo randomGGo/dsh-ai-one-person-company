@@ -30,6 +30,7 @@
 .workbench .assignment-task-copy small { color: var(--workbench-muted, #9fb4c5); }
 .workbench .assignment-task-state { flex: 0 1 auto; max-inline-size: 42%; color: #b8d4de; font-size: .82rem; text-align: end; }
 .workbench .assignment-task-arrow { margin-inline-start: .35rem; }
+.workbench .assignment-tasks .task-read-notice { margin-block: .3rem .6rem; overflow-wrap: anywhere; }
 .workbench :is(.assignment-generic, .assignment-preference-disclosure) > summary { cursor: pointer; }
 .workbench .assignment-preference-disclosure { margin-block: .7rem; }
 .workbench .assignment-file-list, .workbench .assignment-preference, .workbench .assignment-archive-empty { margin-top: .7rem; }

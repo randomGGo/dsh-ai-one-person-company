@@ -109,7 +109,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId }) {
+export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId, readFeedback }) {
   const taskList = useRef(null);
   const nextTaskIndex = useRef(null);
   const focusedReturn = useRef(null);
@@ -163,6 +163,7 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
   const displayed = visible.slice(0, visibleLimit);
   if (returnedGroup === group && !displayed.includes(returnedTask)) displayed.push(returnedTask);
   const remaining = visible.length - displayed.length;
+  const feedbackRow = readFeedback && displayed.find(row => row.handoff?.id === readFeedback.taskId);
   useEffect(() => {
     if (!returnHandoffId || focusedReturn.current === returnHandoffId || busy) return;
     if (returnedGroup && returnedGroup !== group) {
@@ -189,9 +190,11 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
           <span className="assignment-task-copy">{taskGoalPreview(row.goal)}{row.detail && <small>{row.detail}</small>}</span>
           <span className="assignment-task-state">{row.status}<span className="assignment-task-arrow" aria-hidden="true">›</span></span>
         </button>
+        {row === feedbackRow && readFeedback.content}
       </li>)}
     </ul> : <p className="empty">{rows.length === 0 ? '交办后在这里跟进进度和验收成果。'
       : `当前没有${group === 'attention' ? '需要你处理的' : group === 'running' ? '进行中的' : '已完成的'}任务。`}</p>}
+    {!feedbackRow && readFeedback?.content}
     {remaining > 0 && <p className="note">{group === 'done'
       ? <button className="text-link" type="button" disabled={busy} onClick={onViewCompleted}>去待办查看全部</button>
       : <button className="text-link" type="button" disabled={busy} onClick={() => {
