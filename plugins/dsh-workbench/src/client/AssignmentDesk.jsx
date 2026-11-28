@@ -213,6 +213,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const [snapshot, setSnapshot] = useState(null);
   const [selectedFile, setSelectedFile] = useState(returnFile?.path ?? null);
   const [sourceFiles, setSourceFiles] = useState(returnFile?.sourcePaths ?? []);
+  const [returnEntryPath, setReturnEntryPath] = useState(null);
   const [originalOpen, setOriginalOpen] = useState(Boolean(returnFile?.originalOpen));
   const [file, setFile] = useState(null);
   const [issue, setIssue] = useState('');
@@ -227,6 +228,8 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const waiting = useRef(false);
   const archiveRead = useRef(null);
   const returningTarget = useRef(null);
+  const returningEntry = useRef(null);
+  const moreArchiveEntries = useRef(null);
   const filePicker = useRef(null);
   const preferenceInput = useRef(null);
   const checkPreferenceButton = useRef(null);
@@ -307,6 +310,17 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     if (snapshot || issue) onReturnFileShown();
   }, [returnFile, snapshot, issue, onReturnFileShown]);
 
+  useEffect(() => {
+    if (!returnEntryPath || !expanded || file?.path !== selectedPath || busy) return;
+    const entry = returningEntry.current;
+    if (entry && entry.ownerDocument.activeElement === filePicker.current) {
+      const more = moreArchiveEntries.current;
+      if (more?.contains(entry)) more.open = true;
+      entry.focus();
+    }
+    setReturnEntryPath(null);
+  }, [returnEntryPath, expanded, file, selectedPath, busy]);
+
   function movePreferenceFocus(from, target) {
     requestAnimationFrame(() => {
       const doc = from?.ownerDocument;
@@ -368,20 +382,21 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     }
   }
 
-  function chooseFile(path, sourcePaths = []) {
+  function chooseFile(path, sourcePaths = [], entryToRestore = null) {
     if (path !== selectedPath) {
       setOriginalOpen(false);
       setPreviewIssue('');
       setFile(null);
       setSelectedFile(path);
       setSourceFiles(sourcePaths);
+      setReturnEntryPath(entryToRestore);
     }
     filePicker.current?.focus();
   }
 
   const renderArchiveLinks = (items, label) => <ul className="assignment-task-list" aria-label={label}>
     {items.map(item => <li key={item.path}>
-      <button type="button" className="assignment-task" disabled={busy}
+      <button type="button" className="assignment-task" disabled={busy} ref={item.path === returnEntryPath ? returningEntry : null}
         onClick={() => chooseFile(item.path, [...sourceFiles, selectedPath])}>
         <span className="assignment-task-copy">{taskGoalPreview(item.title)}</span>
         {item.status && <span className="assignment-task-state">{item.status}</span>}
@@ -396,7 +411,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
       setPreviewRetry(value => value + 1);
     }}>重试读取文件</button>}
     {selectedPath && !file && !previewIssue && <p role="status">正在读取档案文件…</p>}
-    {sourceFile && <button className="text-link" type="button" onClick={() => chooseFile(sourceFile, sourceFiles.slice(0, -1))}>
+    {sourceFile && <button className="text-link" type="button" onClick={() => chooseFile(sourceFile, sourceFiles.slice(0, -1), selectedPath)}>
       返回{archiveIndexLabels.get(sourceFile) ?? '项目档案'}</button>}
     {file?.path === selectedPath && file.task && onOpenTask &&
       <button className="button" type="button" disabled={busy || pending}
@@ -408,7 +423,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
         {fileLinks.unavailableLinks > 0 && <p className="note" role="status">
           有 {fileLinks.unavailableLinks} 项暂时无法从这里打开，可查看档案原文。
         </p>}
-        {fileLinks.entries.length > 8 && <details key={selectedPath + '-more'}>
+        {fileLinks.entries.length > 8 && <details key={selectedPath + '-more'} ref={moreArchiveEntries}>
           <summary>查看其余 {fileLinks.entries.length - 8} 项</summary>
           {renderArchiveLinks(fileLinks.entries.slice(8), '其余档案')}
         </details>}

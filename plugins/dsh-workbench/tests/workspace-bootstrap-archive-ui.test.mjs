@@ -184,6 +184,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       window.reads = { full: 0, archive: 0, sources: [] };
       window.todoReads = { overview: [], detail: [], fullRefresh: [] };
       window.modelTrialReads = [];
+      const extraArchiveTasks = window.longArchiveList ? Array.from({ length: 8 }, (_, index) => ({
+        path: '02-任务档案/history-' + index + '.md', title: '任务 合成历史任务 ' + (index + 1),
+      })) : [];
       const adapters = ['first', 'second'].map(name => ({
         ...(window.assignmentDesk ? {
           getGenericArchiveState: async () => {
@@ -197,7 +200,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
               { path: '01-个人档案/03-使用习惯观察.md', title: '使用习惯观察' },
               { path: '02-项目档案/opaque-hash.md', title: '项目 合成项目' },
               { path: '02-任务档案/completed-hash.md', title: '任务 合成已完成任务 1' },
-              { path: '02-任务档案/accepted-hash.md', title: '任务 合成已完成任务 2' }], preference: window.genericPreference ?? '' };
+              { path: '02-任务档案/accepted-hash.md', title: '任务 合成已完成任务 2' },
+              ...extraArchiveTasks], preference: window.genericPreference ?? '' };
           },
           saveGenericArchivePreference: async ({ preference }) => {
             window.preferenceWrites = [...(window.preferenceWrites ?? []), preference];
@@ -217,6 +221,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
               task: { id: 'desk-completed-1', cardId: 'archived-card' } };
             if (path === '02-项目档案/opaque-hash.md') return { path, content: [
               '# 项目 合成项目', '', '## 已保存进展', '', '- 业务状态：进行中', '', '## 关联任务', '',
+              ...extraArchiveTasks.map(item => '- [' + item.title + '](../' + item.path + ') · 已验收'),
               '- [desk-completed-1](../02-任务档案/accepted-hash.md) · 已验收', '',
             ].join('\\n') };
             if (path === '00-入口/02-任务索引.md') return { path, content: [
@@ -523,7 +528,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       for (const file of ['workbench.css', 'interface.css', 'assignment-desk.css', 'archive-personal-intake.css']) {
         await desk.addStyleTag({ content: fs.readFileSync(path.join(client, file), 'utf8') });
       }
-      await desk.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; });
+      await desk.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; window.longArchiveList = true; });
       await desk.addScriptTag({ content: bundle });
       await desk.evaluate(() => window.mount());
       await desk.getByRole('button', { name: '交办台', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
@@ -697,7 +702,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         .getByRole('button', { name: '合成项目', exact: true });
       await projectEntry.press('Enter');
       await desk.getByLabel('档案摘要').getByText('业务状态：进行中', { exact: false }).waitFor();
-      const linkedTask = desk.getByRole('list', { name: '关联任务', exact: true })
+      const moreArchiveTasks = desk.getByText('查看其余 1 项', { exact: true });
+      expect(await desk.getByRole('list', { name: '关联任务', exact: true }).getByRole('button').count()).toBe(8);
+      expect(await moreArchiveTasks.evaluate(el => el.parentElement.open)).toBe(false);
+      await moreArchiveTasks.press('Enter');
+      const linkedTask = desk.getByRole('list', { name: '其余档案', exact: true })
         .getByRole('button', { name: /合成已完成任务 2\s+已验收/u });
       await linkedTask.waitFor();
       expect(await document.isVisible()).toBe(false);
@@ -714,10 +723,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await document.getByText('已验收的合成任务档案', { exact: true }).waitFor();
       expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
       await desk.getByRole('button', { name: '返回项目档案', exact: true }).press('Enter');
-      await linkedTask.waitFor();
+      await linkedTask.and(desk.locator(':focus')).waitFor();
+      expect(await moreArchiveTasks.evaluate(el => el.parentElement.open)).toBe(true);
       expect(await archiveFiles.inputValue()).toBe('02-项目档案/opaque-hash.md');
       await desk.getByRole('button', { name: '返回项目索引', exact: true }).press('Enter');
-      await projectEntry.waitFor();
+      await projectEntry.and(desk.locator(':focus')).waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/03-项目索引.md');
       await archiveIndexes.getByRole('button', { name: '任务索引', exact: true }).press('Enter');
       await desk.getByRole('list', { name: '任务索引', exact: true })
