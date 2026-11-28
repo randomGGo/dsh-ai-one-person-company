@@ -2500,7 +2500,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       : filter === 'followUp' ? '没有待跟进的执行任务' : '此状态暂无任务';
   if (focusedGoal) return <section className="workspace-page todo-page wb-ui-surface" aria-label="安排当前任务">
     <PageHeading title="安排当前任务" actions={<div className="button-row">
-      <button className="button" type="button" disabled={focusedGoal.busy} onClick={focusedGoal.onReturn}>返回交办台</button>
+      <button className="button" type="button" disabled={focusedGoal.busy} onClick={focusedGoal.onReturn}>{focusedGoal.returnLabel ?? '返回交办台'}</button>
       <button className="text-link" type="button" disabled={focusedGoal.busy} onClick={focusedGoal.onViewAll}>查看全部待办</button>
     </div>} />
     {pendingGoals}

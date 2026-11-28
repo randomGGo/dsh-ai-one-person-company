@@ -166,7 +166,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const [snapshot, setSnapshot] = useState(null);
   const [selectedFile, setSelectedFile] = useState(returnFile?.path ?? null);
   const [sourceFiles, setSourceFiles] = useState(returnFile?.sourcePaths ?? []);
-  const [originalOpen, setOriginalOpen] = useState(false);
+  const [originalOpen, setOriginalOpen] = useState(Boolean(returnFile?.originalOpen));
   const [file, setFile] = useState(null);
   const [issue, setIssue] = useState('');
   const [previewIssue, setPreviewIssue] = useState('');
@@ -179,6 +179,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const waiting = useRef(false);
   const archiveRead = useRef(null);
   const archiveDisclosure = useRef(null);
+  const returningTarget = useRef(null);
   const filePicker = useRef(null);
   const preferenceInput = useRef(null);
   const checkPreferenceButton = useRef(null);
@@ -243,9 +244,12 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
 
   useEffect(() => {
     if (!returnFile || !archiveDisclosure.current) return;
+    if (returnFile.targetId && !snapshot && !issue) return;
     const summary = archiveDisclosure.current;
     const active = summary.ownerDocument.activeElement;
-    if (active === summary || active === summary.ownerDocument.body) (filePicker.current ?? summary).focus();
+    if (active === summary || active === summary.ownerDocument.body) {
+      (returningTarget.current ?? filePicker.current ?? summary).focus();
+    }
     if (snapshot || issue) onReturnFileShown();
   }, [returnFile, snapshot, issue, onReturnFileShown]);
 
@@ -399,8 +403,9 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
             {pendingTargets.length ? <>
               <ul className="assignment-task-list assignment-archive-targets" aria-label="待安排的目标">
                 {pendingTargets.map(target => <li key={target.id}>
-                  <button className="assignment-task" type="button" disabled={busy}
-                    aria-label={'继续安排：' + taskGoalPreview(target.goal)} onClick={() => onOpenTarget(target.id)}>
+                  <button className="assignment-task" type="button" disabled={busy} ref={returnFile?.targetId === target.id ? returningTarget : null}
+                    aria-label={'继续安排：' + taskGoalPreview(target.goal)}
+                    onClick={() => onOpenTarget(target.id, { path: selectedPath, sourcePaths: sourceFiles, targetId: target.id, originalOpen })}>
                     <span className="assignment-task-copy">{taskGoalPreview(target.goal)}</span>
                     <span className="assignment-task-state">{target.cardId ? '待创建交办' : '待选卡片'}</span>
                   </button>
