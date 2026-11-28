@@ -21,7 +21,7 @@ const statuses = {
   completed: ['done', '已完成'],
 };
 const workflowStatuses = {
-  planned: ['attention', '待确认分工'],
+  planned: ['attention', '步骤待派发'],
   dispatched: ['running', '子任务已分配'],
   submitted: ['attention', '待复核'],
   rework: ['attention', '待返工'],

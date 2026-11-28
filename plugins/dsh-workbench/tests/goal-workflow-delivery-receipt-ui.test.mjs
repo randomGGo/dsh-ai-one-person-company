@@ -270,7 +270,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await savePlan.press('Enter');
     await page.getByRole('alert').filter({ hasText: '合成保存回执失联' }).waitFor();
     await readPlan.press('Enter');
-    await page.getByText('状态：进行中', { exact: true }).waitFor();
+    await page.getByText('状态：待派发', { exact: true }).waitFor();
     await page.getByRole('status').filter({ hasText: '已找到保存的计划。可继续选择执行人。' }).waitFor();
     expect(await page.getByText('查看保留的计划草稿').count()).toBe(0);
     const writes = await page.evaluate(() => window.planWrites);
@@ -287,6 +287,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await savedStep.getByRole('combobox', { name: /手动派发执行人/u }).selectOption('executor');
     await savedStep.getByRole('button', { name: '派发子任务', exact: true }).press('Enter');
     await savedStep.getByText('已派发', { exact: true }).waitFor();
+    await page.getByText('状态：进行中', { exact: true }).waitFor();
     expect(await page.getByText('已找到保存的计划。可继续选择执行人。', { exact: true }).count()).toBe(0);
 
     await page.evaluate(() => window.openWorkflow('externally-planned'));

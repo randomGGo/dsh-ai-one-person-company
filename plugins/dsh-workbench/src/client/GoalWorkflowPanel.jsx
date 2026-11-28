@@ -187,6 +187,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     [adapter, handoff.id, handoff.execution?.sessionId, handoff.execution?.requestId, refreshToken, deliveryFocusRevision, retryRevision]);
   const currentRead = workflowRead?.scope === scope ? workflowRead : null;
   const workflow = currentRead?.workflow ?? null;
+  const waitingForDispatch = workflow?.status === 'active' && workflow.steps.length > 0 && workflow.steps.every(step => step.status === 'planned');
   const planStatus = planSave?.scope === scope ? planSave : null;
   const planLocked = Boolean(planDraft?.needsReadback || ['saving', 'checking'].includes(planStatus?.phase));
   const reworkStepKey = JSON.stringify(workflow?.steps.map(step => step.id) ?? []);
@@ -339,13 +340,18 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const step = Array.from(region.querySelectorAll('[data-workflow-step]'))
           .find(element => element.dataset.workflowStep === stepFocus.stepId);
         const heading = step?.querySelector('header > h5');
+        const pendingStep = workflow?.steps.find(item => item.id === stepFocus.stepId)?.status === 'planned';
+        const dispatchControl = pendingStep && (
+          step?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)')
+          ?? step?.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
+        );
         setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
-        if (heading) onFocusDeliveryReceipt?.(heading, undefined, { withinTaskPane: true });
+        if (dispatchControl || heading) onFocusDeliveryReceipt?.(dispatchControl || heading, undefined, { withinTaskPane: true });
       }
       onStepFocused?.(stepFocus);
     });
     return () => cancelAnimationFrame(frame);
-  }, [stepFocus, loading, readError, onFocusDeliveryReceipt, onStepFocused]);
+  }, [stepFocus, loading, readError, workflow, onFocusDeliveryReceipt, onStepFocused]);
   const changeDraft = (id, field, value) => setDrafts((old) => ({ ...old, [id]: { ...(old[id] ?? {}), [field]: value } }));
   const act = async (input, focusControl) => {
     const archiving = input.action === 'archive' || input.action === 'read-archive';
@@ -650,7 +656,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     <h4>分工与验收</h4>
     {stepFocusMessage && <p role="status">{stepFocusMessage}</p>}
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
-    {planStatus?.phase === 'complete' && workflow?.status === 'active' && workflow.steps.every(step => step.status === 'planned')
+    {planStatus?.phase === 'complete' && waitingForDispatch
       && <p role="status">{planStatus.message}</p>}
     {workflow && planDraft && <details className="workflow-suggestion">
       <summary>查看保留的计划草稿</summary>
@@ -768,7 +774,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     </div> : <>
       <div className="workflow-status-summary">
         <p aria-live="polite" data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>
-          状态：{archiveUnconfirmed ? '归档结果待核对' : workflow.status === 'complete' ? completedStatus : statusText(workflow.status)}
+          状态：{archiveUnconfirmed ? '归档结果待核对' : workflow.status === 'complete' ? completedStatus
+            : waitingForDispatch ? '待派发' : statusText(workflow.status)}
           {!archiveUnconfirmed && pendingCount > 0 && ` · ${pendingCount} 个步骤待终验`}
           {workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}
         </p>

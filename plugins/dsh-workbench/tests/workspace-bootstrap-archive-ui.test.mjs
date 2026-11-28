@@ -153,6 +153,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       ];
       if (window.reportReviews) common.reviewRequests = reportReviews;
       const deskOwner = { id: 'desk-owner', name: '合成负责人', status: 'enabled', projectName: null };
+      let deskWorkflow = null;
       if (window.assignmentDesk) Object.assign(common, {
         cards: window.noDeskCards ? [] : [card, { ...card, id: 'other-desk-card', projectName: '另一合成项目' },
           { ...card, id: 'owned-desk-card', projectName: '已有负责人的合成项目', responsibleAgentId: deskOwner.id }],
@@ -162,6 +163,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         unassignedTargetHandoffCapability: true,
         goalWorkflowCapability: true,
         goalWorkflowToolsCapability: true,
+        ...(window.noDeskCards ? { pendingDeliveryAcceptances: [] } : {}),
         activeWorkflowSteps: followups.map(({ handoffId, status, executionProgress, reviewProgress }) => ({
           handoffId, status, executionProgress, reviewProgress, stepId: 'current-step', title: '检查合成结果', attempt: 2,
         })),
@@ -241,7 +243,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             largeHistory.push(saved);
             return saved;
           },
-          getGoalWorkflow: async () => null,
+          getGoalWorkflow: async (id) => deskWorkflow?.handoffId === id ? deskWorkflow : null,
+          ...(window.noDeskCards ? { updateGoalWorkflow: async (input) => {
+            if (input.action !== 'plan' || input.handoffId !== 'guided-task') throw new Error('fixture accepts only plan saving');
+            const steps = input.steps.map((step, index) => ({ ...step, id: 'saved-step-' + index, status: 'planned', attempt: 0,
+              acceptanceItems: [{ id: 'criterion-' + index, criterion: step.acceptance }] }));
+            deskWorkflow = { handoffId: input.handoffId, status: 'active', acceptanceMode: 'itemized', steps };
+            const first = steps[0];
+            common.activeWorkflowSteps = [{ handoffId: input.handoffId, stepId: first.id, title: first.title, status: first.status, attempt: 0 }];
+            return deskWorkflow;
+          } } : {}),
         } : {}),
         ...(window.largeTodo ? {
           getWorkspaceDetail: async (cardId) => scopedHistory(cardId, []),
@@ -873,7 +884,25 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstGoal.getByRole('region', { name: '当前任务进展' }).getByRole('status').filter({ hasText: '待安排分工' }).waitFor();
       await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       await openPlan.and(firstGoal.locator(':focus')).waitFor();
+      await openPlan.press('Enter');
+      await firstGoal.getByRole('textbox', { name: '任务标题', exact: true }).fill('编写交付清单');
+      await acceptance.fill('清单包含交付物名称和验收方式');
+      await firstGoal.getByRole('button', { name: '保存工作流计划', exact: true }).press('Enter');
+      const workflow = firstGoal.getByRole('region', { name: '目标工作流', exact: true });
+      await workflow.getByText('状态：待派发', { exact: true }).waitFor();
+      await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+      const planned = firstGoal.getByRole('region', { name: '任务筛选结果' }).getByRole('button', { name: `查看待派发步骤：${goal}`, exact: true });
+      await planned.press('Enter');
+      const assignee = workflow.getByRole('combobox', { name: '手动派发执行人 · 步骤 1', exact: true });
+      await assignee.and(firstGoal.locator(':focus')).waitFor();
+      await workflow.getByText('清单包含交付物名称和验收方式', { exact: true }).first().waitFor();
+      expect(await assignee.inputValue()).toBe('');
+      expect(await workflow.getByRole('button', { name: '派发子任务', exact: true }).isEnabled()).toBe(false);
+      await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       await firstGoalNav.getByRole('button', { name: '交办台', exact: true }).press('Enter');
+      await tasks.getByRole('button', { name: `${goal} 步骤待派发`, exact: true }).press('Enter');
+      await assignee.and(firstGoal.locator(':focus')).waitFor();
+      await firstGoal.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       const newGoalDraft = firstGoal.getByRole('textbox', { name: '交办目标', exact: true });
       await newGoalDraft.fill('导入前已写好的交办草稿');
       await firstGoal.getByRole('button', { name: '稍后再说', exact: true }).press('Enter');
