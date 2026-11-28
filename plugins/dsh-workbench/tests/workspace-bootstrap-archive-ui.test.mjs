@@ -154,7 +154,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       if (window.reportReviews) common.reviewRequests = reportReviews;
       const deskOwner = { id: 'desk-owner', name: '合成负责人', status: 'enabled', projectName: null };
       if (window.assignmentDesk) Object.assign(common, {
-        cards: window.noDeskCards ? [] : [card, { ...card, id: 'other-desk-card', projectName: '另一合成项目' }],
+        cards: window.noDeskCards ? [] : [card, { ...card, id: 'other-desk-card', projectName: '另一合成项目' },
+          { ...card, id: 'owned-desk-card', projectName: '已有负责人的合成项目', responsibleAgentId: deskOwner.id }],
         agents: [deskOwner],
         unassignedTargets: window.noDeskCards ? [] : [{ id: 'desk-old-target', goal: '较早的合成目标', status: 'pending_attribution',
           attributionHandoffId: attributionHandoffIds[0], attributionHandoffIds }],
@@ -613,6 +614,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await guided.getByRole('searchbox', { name: '筛选卡片选项' }).fill('另一合成项目');
       await guided.getByText('找到 1 张可选卡片', { exact: true }).waitFor();
       await cardSelect.selectOption('other-desk-card');
+      await guided.getByRole('status').filter({ hasText: '所选卡片还没有负责人。确认卡片后可以设置。' }).waitFor();
       expect(await desk.evaluate(() => window.targetAssociation)).toBeUndefined();
       await guided.getByRole('button', { name: '确认业务卡片', exact: true }).press('Enter');
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
@@ -627,8 +629,28 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByText('目标已保存。可以核对归属并继续安排。', { exact: true }).waitFor();
       await desk.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
-      expect(await guided.getByRole('combobox', { name: /核对已匹配归属/u }).inputValue()).toBe('card');
+      const matchedCardSelect = guided.getByRole('combobox', { name: /核对已匹配归属/u });
+      expect(await matchedCardSelect.inputValue()).toBe('card');
       expect(await guided.getByRole('button', { name: '确认业务卡片', exact: true }).count()).toBe(0);
+      await guided.getByRole('searchbox', { name: '筛选卡片选项' }).fill('已有负责人的合成项目');
+      await matchedCardSelect.selectOption('owned-desk-card');
+      await guided.getByRole('status').filter({ hasText: '所选卡片的负责人是「合成负责人」。确认卡片后可以创建交办。' }).waitFor();
+      await guided.getByRole('button', { name: '清除卡片筛选', exact: true }).press('Enter');
+      await matchedCardSelect.selectOption('card');
+      expect(await guided.getByRole('button', { name: '取消修改', exact: true }).count()).toBe(0);
+      await matchedCardSelect.selectOption({ label: '暂不关联业务卡片' });
+      await guided.getByRole('status').filter({ hasText: '取消关联后，目标会保留，可以稍后重新选卡。' }).waitFor();
+      const clearAssociation = guided.getByRole('button', { name: '确认取消关联', exact: true });
+      await guided.getByRole('button', { name: '保留原关联', exact: true }).press('Enter');
+      await matchedCardSelect.and(desk.locator(':focus')).waitFor();
+      expect(await matchedCardSelect.inputValue()).toBe('card');
+      expect(await desk.evaluate(() => window.targetAssociation.cardId)).toBe('other-desk-card');
+      await matchedCardSelect.selectOption({ label: '暂不关联业务卡片' });
+      await clearAssociation.press('Enter');
+      await matchedCardSelect.and(desk.locator(':focus')).waitFor();
+      expect(await matchedCardSelect.inputValue()).toBe('');
+      expect(await desk.evaluate(() => window.targetAssociation)).toMatchObject({ cardId: null, expectedCardId: 'card' });
+      expect(await guided.locator('.unassigned-target-goal').innerText()).toBe('核对已匹配归属');
       await guided.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await input.fill('帮我生成协作档案');
       await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
