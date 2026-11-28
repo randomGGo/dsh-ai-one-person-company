@@ -674,11 +674,14 @@ it('reconciles an uncertain collection create before opening the saved task or r
       import { createRoot } from 'react-dom/client';
       import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
       const handoff = { id: 'parent', cardId: 'fixture-card', execution: { status: 'completed' }, snapshot: { card: {} } };
-      const child = { id: 'child', cardId: handoff.cardId, execution: { status: 'completed', result: { summary: '合成结果' } } };
-      const step = { id: 'step', title: '合成步骤', acceptance: '可核对', status: 'dispatched', attempt: 2, childHandoffId: child.id, attempts: [] };
+      const child = { id: 'child', cardId: handoff.cardId, agentId: 'fixture-executor',
+        execution: { status: 'completed', requestId: 'result-request', sessionId: 'result-session', result: { summary: '合成结果' } } };
+      const step = { id: 'step', title: '合成步骤', acceptance: '可核对', status: 'dispatched', attempt: 2,
+        childHandoffId: child.id, assigneeId: child.agentId, attempts: [{ attempt: 2, childHandoffId: child.id, assigneeId: child.agentId }] };
       const collectionAssignment = { handoffId: 'collection', coordinatorAgentId: 'fixture-ceo', status: 'pending', attempt: 2 };
       window.collectionWrites = [];
       window.collectionOpens = [];
+      window.resultWrites = [];
       const adapter = {
         async getGoalWorkflow() {
           if (window.collectionRead === 'offline') throw new Error('fixture read failed');
@@ -689,8 +692,14 @@ it('reconciles an uncertain collection create before opening the saved task or r
           return new Promise(() => {});
         },
       };
-      createRoot(document.getElementById('root')).render(<GoalWorkflowPanel adapter={adapter} handoff={handoff} agents={[]} handoffs={[child]} workspaceBindingVersions={{}}
-        onViewHandoff={(task, { expectedCardId, expectedAgentId, trigger }) => window.collectionOpens.push([task.id, expectedCardId, expectedAgentId, trigger.textContent])} />);
+      const root = createRoot(document.getElementById('root'));
+      window.renderResultStep = stepFocus => root.render(<GoalWorkflowPanel adapter={adapter} handoff={handoff} agents={[]} handoffs={[child]} workspaceBindingVersions={{}}
+        stepFocus={stepFocus} onFocusDeliveryReceipt={target => target.focus()}
+        onAction={input => window.resultWrites.push(input)}
+        onViewHandoff={(task, { expectedCardId, expectedAgentId, trigger, openDeliverables, sourceTaskAction }) => openDeliverables
+          ? window.resultOpen = { id: task.id, expectedCardId, expectedAgentId, sourceTaskAction }
+          : window.collectionOpens.push([task.id, expectedCardId, expectedAgentId, trigger.textContent])} />);
+      window.renderResultStep(null);
     `, resolveDir: client, loader: 'jsx' }, bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
     define: { 'process.env.NODE_ENV': '"test"' },
   });
@@ -704,6 +713,20 @@ it('reconciles an uncertain collection create before opening the saved task or r
     await page.setContent('<!doctype html><main class="workbench"><div id="root"></div></main>');
     await page.addScriptTag({ content: outputFiles[0].text });
     const create = page.getByRole('button', { name: '创建 CEO 结果收集任务', exact: true });
+    await create.waitFor();
+    const workflow = page.getByRole('region', { name: '目标工作流', exact: true });
+    await workflow.focus();
+    await page.evaluate(() => window.renderResultStep({ stepId: 'step' }));
+    const resultActions = workflow.getByRole('region', { name: '本轮成果 · 步骤 1', exact: true });
+    const viewResult = resultActions.getByRole('button', { name: '查看本轮成果', exact: true });
+    await viewResult.and(page.locator(':focus')).press('Enter');
+    expect(await workflow.locator('.workflow-step-criteria').getAttribute('open')).not.toBeNull();
+    expect(await page.evaluate(() => ({ open: window.resultOpen, writes: window.resultWrites }))).toEqual({
+      open: { id: 'child', expectedCardId: 'fixture-card', expectedAgentId: 'fixture-executor',
+        sourceTaskAction: { handoffId: 'child', requestId: 'result-request', sessionId: 'result-session' } },
+      writes: [],
+    });
+    expect(await resultActions.getByRole('button', { name: '提交原成果供复核', exact: true }).isEnabled()).toBe(true);
     const check = page.getByRole('button', { name: '核对收集任务', exact: true });
     const unconfirmed = page.getByText('上次创建结果尚未确认，请先核对当前步骤。', { exact: true });
     const open = page.getByRole('button', { name: '读取收集任务详情', exact: true });

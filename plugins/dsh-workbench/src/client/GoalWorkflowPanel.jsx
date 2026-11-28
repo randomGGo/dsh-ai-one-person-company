@@ -344,7 +344,11 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const nextControl = pendingStep
           ? step?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)')
             ?? step?.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
-          : step?.querySelector('[data-workflow-child-start]:not(:disabled)');
+          : step?.querySelector('[data-workflow-child-start]:not(:disabled), [data-workflow-child-result]:not(:disabled)');
+        if (nextControl?.hasAttribute('data-workflow-child-result')) {
+          const criteria = step.querySelector('details.workflow-step-criteria');
+          if (criteria) criteria.open = true;
+        }
         setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
         if (heading) onFocusDeliveryReceipt?.(nextControl || heading, heading, { withinTaskPane: true, keepTargetVisible: Boolean(nextControl) });
       }
@@ -862,6 +866,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const executionProgress = workflowExecutionProgress(step, handoff, child);
         const executionActivity = executionProgress && workflowExecutionActivity(executionProgress.status);
         const childNeedsStart = executionProgress?.status === 'pending';
+        const verifiedResult = executionProgress?.status === 'completed' && result;
+        const submitOriginal = result && <button className={verifiedResult ? 'button button-primary' : 'button'}
+          type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || Boolean(collectionProgress)}
+          onClick={event => submitResult(event, { action: 'submit' })}>{verifiedResult ? '提交原成果供复核' : '读取原成果并提交复核'}</button>;
         return <li key={step.id} data-workflow-step={step.id}>
           <header className="workflow-step-heading">
             <h5 tabIndex={-1}><span>步骤 {index + 1} · </span><span>{step.title}</span></h5>
@@ -911,12 +919,23 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           {step.status === 'dispatched' && <div>
             {executionActivity ? <p className="note">{executionActivity[1]}。</p>
               : !result && <p className="note">打开子任务可看进度。如果任务尚未开始，请先在子任务里查看启动方式。</p>}
-            {step.childHandoffId && step.assigneeId && <button className={childNeedsStart ? 'button button-primary' : 'button'}
+            {!verifiedResult && step.childHandoffId && step.assigneeId && <button className={childNeedsStart ? 'button button-primary' : 'button'}
               type="button" disabled={busy} data-workflow-action-focus="dispatch" data-workflow-child-start={childNeedsStart || undefined}
               onClick={event => onViewHandoff({ id: step.childHandoffId, cardId: handoff.cardId },
                 { preserveSameCardDraft: true, expectedAgentId: step.assigneeId, trigger: event.currentTarget })}>{childNeedsStart
                 ? '查看子任务启动条件' : child?.agentId === step.assigneeId && child.cardId === handoff.cardId
                   ? '查看已派发子任务' : '读取子任务详情'}</button>}
+            {verifiedResult && <section className="workflow-step-actions" aria-label={`本轮成果 · 步骤 ${index + 1}`}>
+              <div className="button-row">
+                <button className="button" type="button" disabled={busy} data-workflow-child-result data-workflow-action-focus="dispatch"
+                  onClick={event => onViewHandoff({ id: child.id, cardId: handoff.cardId }, {
+                    preserveSameCardDraft: true, expectedCardId: handoff.cardId, expectedAgentId: step.assigneeId, openDeliverables: true,
+                    sourceTaskAction: { handoffId: child.id, requestId: child.execution.requestId, sessionId: child.execution.sessionId },
+                    trigger: event.currentTarget,
+                  })}>查看本轮成果</button>
+                {submitOriginal}
+              </div>
+            </section>}
             {child && adapter.previewAssignedTaskControl && <details className="assigned-task-control-panel">
               <summary>员工在授权范围内启动此子任务</summary>
               <p>需先为父任务和子任务分别签发当前有效的 Native 授权，并为子任务选择新会话或有效的历史共享会话。这里仅授权员工最多入队一次；不启动计划、不增加模型额度，也不把父任务权限转给子任务。</p>
@@ -947,15 +966,14 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                   onClick={event => reconcileCollector(step, event.currentTarget, true)}>核对收集任务</button>
                 {!collectionProgress && <p role="status">上次创建结果尚未确认，请先核对当前步骤。</p>}
               </> : <>
-                <button className="button button-primary" type="button" data-workflow-action-focus="collection"
+                <button className={verifiedResult ? 'button' : 'button button-primary'} type="button" data-workflow-action-focus="collection"
                   disabled={busy || handoff.execution?.status !== 'completed' || typeof adapter.createGoalWorkflowCollectionHandoff !== 'function'}
                   onClick={event => reconcileCollector(step, event.currentTarget)}>创建 CEO 结果收集任务</button>
                 {collectionDraft?.verifiedMissing && <p role="status">本轮尚未关联收集任务，可以创建。</p>}
               </>}
               {collectionProgress && <p role="status">{collectionProgress.label}</p>}
             </div>}
-            {result ? <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || Boolean(collectionProgress)}
-              onClick={event => submitResult(event, { action: 'submit' })}>读取原成果并提交复核</button> : <details key={resultDraftKey} className="workflow-manual-result"
+            {result ? !verifiedResult && submitOriginal : <details key={resultDraftKey} className="workflow-manual-result"
               open={canSubmitRecoveredFiles || ownerSave?.draftKey === resultDraftKey || undefined}>
               <summary>手动提交成果{draft.summary?.trim() && <small> · 有草稿</small>}</summary>
               <label>成果说明<textarea disabled={ownerSaveBlocked} maxLength={4000} rows={3} value={draft.summary ?? ''} onChange={(event) => changeDraft(resultDraftKey, 'summary', event.target.value)} placeholder="填写已收到的成果" /></label>
