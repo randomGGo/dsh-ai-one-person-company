@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 
-const css = ['workbench.css', 'interface.css'].map(file =>
+const css = ['workbench.css', 'interface.css', 'assignment-desk.css'].map(file =>
   readFileSync(new URL(`../src/client/${file}`, import.meta.url), 'utf8')).join('\n');
 
 it('keeps task and review reads in their source rows and retries only the selected task', async () => {
@@ -22,6 +22,9 @@ it('keeps task and review reads in their source rows and retries only the select
     fixture.getWorkspace().then(base => {
       const full = { ...base,
         handoffs: base.handoffs.filter(task => [decisionTask, deliveryTask, failedTask].includes(task.id)),
+        unassignedTargets: Array.from({ length: 9 }, (_, index) => ({
+          id: 'fixture-unassigned-' + index, goal: '待安排的目标 ' + index, status: 'pending_attribution', cardId: null,
+        })),
         reviewRequests: [{ id: 'review-fixture', handoffId: decisionTask, status: 'pending_user', risk: 'important' }],
         pendingDeliveryAcceptances: [{ handoffId: deliveryTask, stepId: 'synthetic-delivery', stepTitle: '合成交付', attempt: 2 }],
         todoOverviewCapability: true,
@@ -29,6 +32,7 @@ it('keeps task and review reads in their source rows and retries only the select
       const overview = { ...full, handoffs: [], overviewHandoffs: full.handoffs.map(({ snapshot, requestId, ...task }) => task) };
       const blockWrite = () => { ++window.writes; throw new Error('unexpected write'); };
       createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
+        getGenericArchiveState: async () => ({ status: 'ready', files: [] }),
         getWorkspaceOverview: async () => overview, getWorkspace: async () => full,
         getHandoff: id => new Promise((resolve, reject) => window.reads.push({ id,
           fail: () => reject(new Error('synthetic disconnect')),
@@ -128,6 +132,22 @@ it('keeps task and review reads in their source rows and retries only the select
     await page.getByRole('button', { name: '返回 CEO 日报' }).press('Enter');
     await review.and(page.locator(':focus')).waitFor();
     expect(await notice.count()).toBe(0);
+
+    await page.getByRole('button', { name: '交办台', exact: true }).press('Enter');
+    const deskTasks = page.getByRole('region', { name: '我的任务' });
+    const deskReview = deskTasks.getByRole('button', { name: /核对本期播放量.*待你验收/u });
+    const deskDelivery = deskTasks.getByRole('button', { name: /复核内容互动记录.*待你验收/u });
+    await deskReview.waitFor();
+    await deskDelivery.waitFor();
+    expect(await deskTasks.getByRole('listitem').count()).toBe(8);
+    expect(await deskTasks.getByRole('listitem').nth(0).innerText()).toContain('核对本期播放量');
+    expect(await deskTasks.getByRole('listitem').nth(1).innerText()).toContain('复核内容互动记录');
+    expect(await deskTasks.getByRole('listitem').nth(2).innerText()).toContain('待安排的目标');
+    await deskTasks.getByRole('button', { name: '去待办查看全部' }).waitFor();
+    await deskReview.press('Enter');
+    await page.locator('#task-diagnostic-review-fixture-handoff-completed:focus').waitFor();
+    await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+    await deskReview.and(page.locator(':focus')).waitFor();
     expect(await page.evaluate(() => window.reads.map(read => read.id))).toEqual([
       'fixture-handoff-completed', 'fixture-handoff-completed-user-review',
       'fixture-handoff-failed', 'fixture-handoff-failed', 'fixture-handoff-failed',

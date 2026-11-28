@@ -1598,7 +1598,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setActiveTab(section === 'desk' ? 'desk' : section === 'agent-archive' ? 'agentSettings' : 'overview');
     if (section === 'desk') {
       setDeskTargetId(null);
-      restoreDetailOrigin(location, () => deskTasksHeading.current?.focus());
+      restoreDetailOrigin(location, () => {
+        const id = location?.element.dataset.deskHandoffId;
+        const heading = deskTasksHeading.current;
+        const row = id && heading?.closest('.assignment-tasks')?.querySelector(`[data-desk-handoff-id="${CSS.escape(id)}"]:enabled`);
+        (row || heading)?.focus();
+      });
     } else if (section === 'project' || section === 'card') {
       const project = section === 'project';
       const sameTask = task && matchesOverviewCardTask(location?.element, task.taskId, task.cardId);
@@ -2744,7 +2749,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       let navigation = options;
       if (fromOverviewRow || fromDesk) {
         const status = statusForCardTask(handoff);
-        if (status === 'awaiting_acceptance') {
+        if (fromDesk && deskPendingReviews.has(handoff.id)) {
+          navigation = { ...options, openTaskSection: 'review' };
+        } else if (status === 'awaiting_acceptance') {
           const deliveries = (workspace.pendingDeliveryAcceptances ?? []).filter(item => item.handoffId === handoff.id);
           const delivery = deliveries.length === 1 ? deliveries[0] : null;
           navigation = { ...options, openTaskSection: 'workflow',
@@ -3892,8 +3899,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   [todoHandoffs, attributionHistory, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask]);
   const deskWorkflowDecisions = useMemo(() => new Set(pendingWorkflowDecisions(workspace.workflowDecisions).map(item => item.rootHandoffId)),
     [workspace.workflowDecisions]);
-  const deskDecisions = useMemo(() => new Set([...deskWorkflowDecisions,
-    ...pendingUserDecisionRequests(workspace.reviewRequests).map(item => item.handoffId)]), [deskWorkflowDecisions, workspace.reviewRequests]);
+  const deskPendingReviews = useMemo(() => new Set(pendingUserDecisionRequests(workspace.reviewRequests).map(item => item.handoffId)),
+    [workspace.reviewRequests]);
   const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab)
     && !(activeTab === 'agentSettings' && graphAgentJourney && !graphAgentJourney.showCard);
   const returnFromGraphAgent = () => {
@@ -4494,7 +4501,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
             <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
         </div>
-        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsDecision={deskDecisions} canArrangeSavedAssignment={canArrangeSavedAssignment}
+        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsWorkflowDecision={deskWorkflowDecisions} pendingReviews={deskPendingReviews} canArrangeSavedAssignment={canArrangeSavedAssignment}
           group={deskFilter} onGroupChange={setDeskFilter} headingRef={deskTasksHeading} busy={busy}
           onOpenTarget={target => openDeskTarget(target.id)} onViewAll={viewAllDeskTasks} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),

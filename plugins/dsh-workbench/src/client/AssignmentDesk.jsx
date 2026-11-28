@@ -55,15 +55,16 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, attributionGoals, statusForTask, activeWorkflowByTask, needsDecision, canArrangeSavedAssignment, group, onGroupChange, onOpenTask, onOpenTarget, onViewAll, busy, headingRef }) {
+export function AssignmentTasks({ handoffs, targets, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, pendingReviews, canArrangeSavedAssignment, group, onGroupChange, onOpenTask, onOpenTarget, onViewAll, busy, headingRef }) {
   const rows = [...targets.filter(target => !target.handoffId).map(target => ({
     key: 'target:' + target.id, goal: target.goal, group: 'attention', status: target.cardId ? '待创建任务' : '待选业务卡片', target,
   })), ...handoffs.flatMap(handoff => {
     if (attributionGoals.has(handoff.id)) return [];
+    if (pendingReviews.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '待你验收', priority: 1, handoff }];
+    if (needsWorkflowDecision.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '需要你决定', priority: 1, handoff }];
     const taskStatus = statusForTask(handoff);
     const activeStep = taskStatus === 'workflow_followup' ? activeWorkflowByTask?.get(handoff.id) : null;
     const status = canArrangeSavedAssignment?.(handoff) ? ['attention', '待安排分工'] : workflowStatuses[activeStep?.status] || statuses[taskStatus];
-    if (needsDecision.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '需要你决定', handoff }];
     if (!status) return [];
     const reviewStatus = activeStep?.status === 'submitted' ? activeStep.reviewProgress?.status : null;
     const executionStatus = activeStep?.status === 'dispatched' ? activeStep.executionProgress?.status : null;
@@ -73,9 +74,9 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
       return [{ key: handoff.id, goal: handoff.goal, group: inProgress ? 'running' : 'attention', status: activity.label,
         detail: [activity.reason && taskGoalPreview(activity.reason), activity.responsible].filter(Boolean).join(' · '), handoff }];
     }
-    return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], handoff }];
+    return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], priority: taskStatus === 'awaiting_acceptance' ? 1 : 0, handoff }];
   })];
-  const visible = rows.filter(row => row.group === group);
+  const visible = rows.filter(row => row.group === group).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   return <section className="assignment-tasks wb-ui-surface" aria-labelledby="assignment-tasks-title">
     <div className="assignment-section-title"><h2 id="assignment-tasks-title" tabIndex={-1} ref={headingRef}>我的任务</h2></div>
     {rows.length > 0 && <div role="group" aria-label="筛选任务状态" className="assignment-filters">
@@ -87,7 +88,7 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
     </div>}
     {visible.length ? <ul className="assignment-task-list">
       {visible.slice(0, 8).map(row => <li key={row.key}>
-        <button type="button" className="assignment-task" disabled={busy}
+        <button type="button" className="assignment-task" data-desk-handoff-id={row.handoff?.id} disabled={busy}
           onClick={(event) => row.target ? onOpenTarget(row.target, event.currentTarget) : onOpenTask(row.handoff, event.currentTarget)}>
           <span className="assignment-task-copy">{taskGoalPreview(row.goal)}{row.detail && <small>{row.detail}</small>}</span>
           <span className="assignment-task-state">{row.status}</span>
