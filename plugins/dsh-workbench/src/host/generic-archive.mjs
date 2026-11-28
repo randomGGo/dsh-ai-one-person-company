@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { validPersonalArchiveInput } from '../shared/personal-archive.mjs';
 import { PROJECT_BUSINESS_STATUS_LABELS } from '../shared/project-progress.mjs';
+import { activeWorkflowStepLabel } from '../shared/workflow-activity.mjs';
 
 const ROOT_NAME = 'generic-collaboration-archive';
 const USAGE_FILE = 'usage.json';
@@ -15,6 +16,9 @@ const SOURCE_LABELS = Object.freeze({ manual: '手动交办', ceo: 'CEO 交办' 
 const TASK_STATUS = Object.freeze({
   pending: '等待启动', queued: '排队中', queued_paused: '队列已暂停', starting: '启动中', running: '执行中',
   completed: '已完成', failed: '执行失败', cancelled: '已取消', interrupted: '已中断',
+});
+const REVIEW_STATUS = Object.freeze({
+  pending_review: '待独立复核', pending_user: '待你验收', accepted: '已验收', rejected: '验收未通过',
 });
 
 function text(value) {
@@ -54,18 +58,22 @@ function readPreference(markdown) {
 }
 
 function markdownFiles({ handoffs, cards, progress, usage, unassigned, preference, now,
-  pendingDeliveries, deliverySummaries, completedWorkflows }) {
+  pendingDeliveries, deliverySummaries, completedWorkflows, activeSteps, reviewRequests }) {
   const files = new Map();
   const cardsById = new Map(cards.map(card => [card.id, card]));
   const deliveriesByTask = new Map(deliverySummaries.map(item => [item.handoffId, item]));
   const pendingByTask = new Set(pendingDeliveries.map(item => item.handoffId));
   const completedTaskIds = new Set(completedWorkflows);
+  const activeStepLabels = new Map(activeSteps.map(step => [step.handoffId, activeWorkflowStepLabel(step)]));
+  const reviewLabels = new Map(reviewRequests.filter(review => review.resultBinding !== 'stale')
+    .map(review => [review.handoffId, REVIEW_STATUS[review.status]]));
   const taskStatus = (task) => {
     if (pendingByTask.has(task.id)) return '待你验收';
     const delivery = deliveriesByTask.get(task.id);
     if (delivery) return delivery.acceptedSteps === delivery.totalSteps ? '已验收' : '部分已验收';
     if (completedTaskIds.has(task.id)) return '工作流已结束';
-    return TASK_STATUS[task.execution?.status] ?? '【待确认】状态不可识别';
+    return activeStepLabels.get(task.id) ?? reviewLabels.get(task.id)
+      ?? TASK_STATUS[task.execution?.status] ?? '【待确认】状态不可识别';
   };
   const taskLine = (task) => `- [${escapeCell(task.id)}](../${taskArchivePath(task.id)}) · ${taskStatus(task)}`;
   const pendingTargets = unassigned.filter(target => !target.handoffId);
@@ -94,7 +102,9 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
     const card = cardsById.get(handoff.cardId);
     const delivery = deliveriesByTask.get(handoff.id);
     const acceptance = delivery ? `- 验收进度：${delivery.acceptedSteps} / ${delivery.totalSteps} 个步骤\n- 最近验收时间：${escapeCell(delivery.acceptedAt)}\n` : '';
-    const lookup = delivery || pendingByTask.has(handoff.id) ? '- 回看交付：在工作台「待办」搜索上面的任务编号。\n' : '';
+    const lookup = delivery || pendingByTask.has(handoff.id) || reviewLabels.has(handoff.id)
+      ? '- 回看交付：在工作台「待办」搜索上面的任务编号。\n'
+      : activeStepLabels.has(handoff.id) ? '- 查看分工与进度：在工作台「待办」搜索上面的任务编号。\n' : '';
     const taskSummary = summary(handoff.goal);
     files.set(rel, `# 任务 ${summary(handoff.goal, 48) || escapeCell(handoff.id)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 任务状态：${taskStatus(handoff)}\n${acceptance}${lookup}- 状态来源：工作台任务与验收记录\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
   }
@@ -240,6 +250,8 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
       pendingDeliveries: goalWorkflow?.listPendingDeliveryAcceptances?.(handoffs) ?? [],
       deliverySummaries: goalWorkflow?.listCompletedDeliverySummaries?.(handoffs) ?? [],
       completedWorkflows: goalWorkflow?.listCompletedWorkflowHandoffIds?.(handoffs) ?? [],
+      activeSteps: goalWorkflow?.listActiveWorkflowSteps?.(handoffs) ?? [],
+      reviewRequests: store.listReviewRequests?.({ handoffIds: [...ids], summary: true }) ?? [],
     });
     let preference = '';
     try { preference = readPreference((await safeReadMarkdown(dir, PREFERENCE_FILE)) ?? ''); }

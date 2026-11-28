@@ -117,20 +117,35 @@ describe('generic collaboration archive', () => {
       const archive = createGenericArchive({ store, stateDir, archiveWorkspace, goalWorkflow });
       const planned = goalWorkflow.update({ handoffId: parent.id, action: 'plan',
         steps: [{ title: '整理清单', acceptance: '三项均可阅读' }] });
-      const stepId = planned.steps[0].id;
-      const input = { handoffId: parent.id, stepId };
-      goalWorkflow.update({ ...input, action: 'dispatch' });
-      goalWorkflow.update({ ...input, action: 'submit', summary: '只保留在工作台的样例成果' });
-      const reviewed = goalWorkflow.update({ ...input, action: 'review', decision: 'accept', note: '合成复核记录' });
       const state = await archive.getState();
       expect(state.status).toBe('ready');
       const task = state.files.find(file => file.title === '任务 回看手动交付的样例').path;
       const project = state.files.find(file => file.title === '项目 合成验收项目').path;
       const index = '00-入口/02-任务索引.md';
       const read = async file => (await archive.previewFile({ path: file })).content;
-      expect(await read(task)).toContain('任务状态：待你验收');
-      expect(await read(index)).toContain(`[${parent.id}](../${task}) · 待你验收`);
-      expect(await read(project)).toContain(`[${parent.id}](../${task}) · 待你验收`);
+      const expectStatus = async (status) => {
+        expect(await read(task)).toContain(`任务状态：${status}`);
+        expect(await read(index)).toContain(`[${parent.id}](../${task}) · ${status}`);
+        expect(await read(project)).toContain(`[${parent.id}](../${task}) · ${status}`);
+      };
+      await expectStatus('步骤待派发');
+      expect(await read(task)).toContain('查看分工与进度：');
+      const stepId = planned.steps[0].id;
+      const input = { handoffId: parent.id, stepId };
+      goalWorkflow.update({ ...input, action: 'dispatch' });
+      await archive.getState();
+      await expectStatus('子任务待启动');
+      goalWorkflow.update({ ...input, action: 'submit', summary: '只保留在工作台的样例成果' });
+      await archive.getState();
+      await expectStatus('交付待复核');
+      goalWorkflow.update({ ...input, action: 'review', decision: 'rework', note: '只保留在工作台的返工要求' });
+      await archive.getState();
+      await expectStatus('步骤待返工');
+      goalWorkflow.update({ ...input, action: 'dispatch' });
+      goalWorkflow.update({ ...input, action: 'submit', summary: '只保留在工作台的返工成果' });
+      const reviewed = goalWorkflow.update({ ...input, action: 'review', decision: 'accept', note: '合成复核记录' });
+      await archive.getState();
+      await expectStatus('待你验收');
 
       const attempt = reviewed.steps[0].attempts.at(-1);
       goalWorkflow.recordDeliveryAcceptance({ ...input, attempt: attempt.attempt, resultDigest: attempt.resultDigest,
@@ -142,12 +157,62 @@ describe('generic collaboration archive', () => {
       expect(acceptedTask).toContain('验收进度：1 / 1 个步骤');
       expect(acceptedTask).toContain('最近验收时间：');
       expect(acceptedTask).not.toMatch(/只保留在工作台|等待启动|合成复核记录/);
-      expect(await read(index)).toContain(`[${parent.id}](../${task}) · 已验收`);
-      expect(await read(project)).toContain(`[${parent.id}](../${task}) · 已验收`);
+      await expectStatus('已验收');
 
       goalWorkflow.update({ handoffId: parent.id, action: 'archive' });
       await archive.getState();
       expect(await read(task)).toContain('任务状态：已验收');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('uses only the current ordinary-task review, without copying review or result content', async () => {
+    const { stateDir } = await fixture();
+    const store = new WorkbenchStore(stateDir, { syntheticExecutionIsolation: () => true });
+    try {
+      const archiveWorkspace = createArchiveWorkspace({ store, stateDir });
+      createUnassignedTargetHandoffService(store);
+      const card = store.saveCard({ title: '普通验收卡片', projectName: '普通验收项目' });
+      const agent = await store.createAgent({ name: '合成执行人', projectName: card.projectName });
+      const handoff = store.createHandoff({ requestId: randomUUID(), goal: '整理样例清单', cardId: card.id, agentId: agent.id });
+      const sessionId = `session-${randomUUID()}`;
+      store.claimHandoffExecution(handoff.id, `request-${randomUUID()}`);
+      store.setHandoffSession(handoff.id, sessionId);
+      store.markHandoffRunning(handoff.id);
+      store.completeHandoffExecution(handoff.id, sessionId, { summary: '仅工作台可见的初稿', metrics: [] });
+      const archive = createGenericArchive({ store, stateDir, archiveWorkspace });
+      const refresh = async (status, expectedLookup = false) => {
+        const state = await archive.getState();
+        expect(state.status).toBe('ready');
+        const task = state.files.find(file => file.title === '任务 整理样例清单').path;
+        const project = state.files.find(file => file.title === '项目 普通验收项目').path;
+        const read = async file => (await archive.previewFile({ path: file })).content;
+        const content = await read(task);
+        expect(content).toContain(`任务状态：${status}\n`);
+        expect(content.includes('回看交付：')).toBe(expectedLookup);
+        expect(content).not.toContain('仅工作台');
+        expect(await read('00-入口/02-任务索引.md')).toContain(`[${handoff.id}](../${task}) · ${status}`);
+        expect(await read(project)).toContain(`[${handoff.id}](../${task}) · ${status}`);
+      };
+      await refresh('已完成');
+      const request = store.createReviewRequest({ handoffId: handoff.id, risk: 'ordinary',
+        rationale: '仅工作台可见的复核原因', authorizationRef: '仅工作台可见的授权参考' });
+      await refresh('待独立复核', true);
+      store.createReviewRequest({ handoffId: handoff.id, risk: 'important', escalateRequestId: request.id, rationale: '仅工作台可见的验收原因' });
+      await refresh('待你验收', true);
+      store.decideReviewRequest({ id: request.id, decision: 'accept', reason: '仅工作台可见的验收确认' });
+      await refresh('已验收', true);
+
+      store.db.prepare('UPDATE workbench_handoffs SET execution_result_json=? WHERE id=?')
+        .run(JSON.stringify({ summary: '仅工作台可见的第二稿', metrics: [] }), handoff.id);
+      expect(store.listReviewRequests()[0].resultBinding).toBe('stale');
+      await refresh('已完成');
+      const replacement = store.createReviewRequest({ handoffId: handoff.id, risk: 'important', rationale: '仅工作台可见的重提原因',
+        expectedResultDigest: store.readReviewableResult(handoff.id).resultDigest });
+      await refresh('待你验收', true);
+      store.decideReviewRequest({ id: replacement.id, decision: 'reject', reason: '仅工作台可见的退回说明' });
+      await refresh('验收未通过', true);
     } finally {
       store.close();
     }

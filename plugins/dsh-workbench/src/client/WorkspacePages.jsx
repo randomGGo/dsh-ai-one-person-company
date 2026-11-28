@@ -2368,12 +2368,17 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const updateSearch = onSearchStateChange ?? setLocalSearchState;
   const setFilter = (next) => updateSearch((old) => ({ ...old, filter: next }));
   const searchControl = useRef(null);
+  const restoreFocusAfterSearchClear = useRef(false);
   const setQuery = (next) => {
+    restoreFocusAfterSearchClear.current = !next && Boolean(query);
     updateSearch((old) => ({ ...old, query: next }));
-    if (!next && !hasReadableTasks && !hasUnreadableTasks) requestAnimationFrame(() => {
-      if (!searchControl.current && document.activeElement === document.body) composerTriggerRef?.current?.focus();
-    });
   };
+  useLayoutEffect(() => {
+    if (query || !restoreFocusAfterSearchClear.current) return;
+    restoreFocusAfterSearchClear.current = false;
+    const composer = composerTriggerRef?.current;
+    if (composer && !searchControl.current && composer.ownerDocument.activeElement === composer.ownerDocument.body) composer.focus();
+  }, [query, composerTriggerRef]);
   const { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
     activeCount, failedCount, queuedCount, activityById, waitingCount } = useMemo(() => {
     const pendingUserDecisions = pendingUserDecisionRequests(reviewRequests);
