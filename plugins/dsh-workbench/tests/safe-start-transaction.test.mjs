@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { hash, pluginRootContract } from '../scripts/safe-start-layout.mjs';
 import { runSafeStart } from '../scripts/safe-start-transaction.mjs';
-import { PROCESS_SCAN, preflight, prepareReleaseUpdate, runDirectSafeStart } from '../scripts/safe-start-launcher.mjs';
+import { formatSafeStartMessage, PROCESS_SCAN, preflight, prepareReleaseUpdate, runDirectSafeStart } from '../scripts/safe-start-launcher.mjs';
 import { encodeUpdateZip } from '../scripts/package-update.mjs';
 import { readLiveUpdateStatus, runLiveUpdate, waitForLiveUpdateRuntime } from '../scripts/live-update-transaction.mjs';
 import { verifyReleaseProvenance } from '../scripts/release-provenance.mjs';
@@ -204,6 +204,29 @@ it.each(['explicit tag', 'automatic discovery'])('prepares a release by %s witho
   expect(system.startDsh).not.toHaveBeenCalled();
   expect(system.inspectDatabase).not.toHaveBeenCalled();
   expect(system.backupDatabase).not.toHaveBeenCalled();
+});
+
+it('preserves the retry deadline and leaves the local records alone when a direct upgrade is rate limited', async () => {
+  const { layout, system, dist, previous } = fixture();
+  system.getUpdateCompatibility = () => '0.2.2-rc.5';
+  const currentTime = Date.parse('2026-11-29T01:00:00Z');
+  const retryAt = '2026-11-29T01:05:00.000Z';
+  vi.spyOn(Date, 'now').mockReturnValue(currentTime);
+  const fetchImpl = vi.fn(async () => new Response('{}', { status: 403, headers: {
+    'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Date.parse(retryAt) / 1000), 'retry-after': '90',
+  } }));
+  const result = await runDirectSafeStart({ layout, system, tag: 'v2.0.0', fetchImpl });
+  expect(result).toEqual({ status: 'direct-update-unavailable', reason: 'update-release-rate-limited', releaseRetryAt: retryAt });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(formatSafeStartMessage(result)).toContain(`${new Date(retryAt).toLocaleString('zh-CN')} 后可重试。`);
+  expect(formatSafeStartMessage(result)).toContain('可先从原入口打开 DSH，重试前再正常退出。');
+  fetchImpl.mockResolvedValueOnce(new Response('{}', { status: 429 }));
+  expect(await runDirectSafeStart({ layout, system, tag: 'v2.0.0', fetchImpl })).toMatchObject({
+    reason: 'update-release-rate-limited', releaseRetryAt: new Date(currentTime + 60_000).toISOString(),
+  });
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+  expect(system.startDsh).not.toHaveBeenCalled();
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
 });
 
 it.each(['successful startup', 'failed startup'])('verifies only the matching direct release asset and handles %s without staging', async (boot) => {

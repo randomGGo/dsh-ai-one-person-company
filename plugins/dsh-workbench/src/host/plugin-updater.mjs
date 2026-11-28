@@ -160,6 +160,12 @@ function releaseResponseError(response) {
   return new Error(`update-http-${status ?? 'failed'}`);
 }
 
+function nextReleaseRetryAt(error, currentTime) {
+  const retryTimes = [currentTime + error.retrySeconds * 1000, error.resetSeconds * 1000]
+    .filter(time => time > currentTime && time <= 8.64e15);
+  return new Date(retryTimes.length ? Math.max(...retryTimes) : currentTime + 60_000).toISOString();
+}
+
 async function readResponseBytes(response, maxBytes, signal) {
   if (signal.aborted) throw transportError(signal.reason, signal);
   if (!response?.ok) throw releaseResponseError(response);
@@ -438,6 +444,9 @@ export async function readDirectPublishedUpdate({ tag, currentVersion, currentCo
     const bytes = await downloadReleaseArchive(fetchImpl, release, signal, responses);
     const candidate = await authenticatedCandidate(bytes, release, { currentVersion, dshCompatibility, channel: 'stable' }, signal);
     return { ...candidate, releaseAssetName: release.asset.name };
+  } catch (error) {
+    if (error?.message === 'update-release-rate-limited') error.releaseRetryAt = nextReleaseRetryAt(error, Date.now());
+    throw error;
   } finally {
     await Promise.allSettled([...responses].map(async (response) => {
       if (response.body && !response.body.locked) await response.body.cancel();
@@ -596,10 +605,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
             : new Error('update-operation-failed', { cause: error });
         state.message = failure.message;
         if (failure.message === 'update-release-rate-limited') {
-          const currentTime = now();
-          const retryTimes = [currentTime + failure.retrySeconds * 1000, failure.resetSeconds * 1000]
-            .filter(time => time > currentTime && time <= 8.64e15);
-          state.releaseRetryAt = new Date(retryTimes.length ? Math.max(...retryTimes) : currentTime + 60_000).toISOString();
+          state.releaseRetryAt = nextReleaseRetryAt(failure, now());
           if (kind === 'checking' && state.channel === 'stable') {
             await refreshStableVersionNotice(entry.controller.signal, entry.responses).catch(() => {});
           }

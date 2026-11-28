@@ -194,6 +194,21 @@ const STATUS_TEXT = {
   'update-release-rate-limited': 'GitHub 暂时限制更新查询。请稍后重试。',
 };
 
+export function formatSafeStartMessage(result) {
+  if (result.status === 'release-prepared') {
+    return `已为工作台 ${result.currentVersion} 准备好 ${result.version} 更新包。请重新打开 DSH，在「版本与更新」确认升级。`;
+  }
+  if (result.status === 'direct-update-unavailable') {
+    if (result.reason === 'update-release-rate-limited') {
+      const time = Date.parse(result.releaseRetryAt);
+      const retry = Number.isFinite(time) ? `${new Date(time).toLocaleString('zh-CN')} 后可重试。` : '请稍后重试。';
+      return `GitHub 暂时限制更新查询。直升停在查询阶段。${retry}可先从原入口打开 DSH，重试前再正常退出。`;
+    }
+    return `${STATUS_TEXT[result.status]} ${STATUS_TEXT[result.reason] ?? result.reason}`;
+  }
+  return STATUS_TEXT[result.status] ?? result.status;
+}
+
 export function prepareReleaseUpdate({ layout, system, tag, fetchImpl = globalThis.fetch }) {
   return withUpdateLock(layout, async (control) => {
     const blockedStatus = async () => {
@@ -275,12 +290,7 @@ async function main() {
   const result = (prepareRelease || prepareNext) ? await prepareReleaseUpdate({ layout, system, tag })
     : direct ? await runDirectSafeStart({ layout, system, tag })
     : checkOnly ? await preflight(layout, system) : await runSafeStart({ layout, system });
-  const message = result.status === 'release-prepared'
-    ? `已为工作台 ${result.currentVersion} 准备好 ${result.version} 更新包。请重新打开 DSH，在「版本与更新」确认升级。`
-    : result.status === 'direct-update-unavailable'
-      ? `${STATUS_TEXT[result.status]} ${STATUS_TEXT[result.reason] ?? result.reason}`
-      : STATUS_TEXT[result.status] ?? result.status;
-  process.stdout.write(`${message}\n${JSON.stringify(result)}\n`);
+  process.stdout.write(`${formatSafeStartMessage(result)}\n${JSON.stringify(result)}\n`);
   if (!['release-prepared', 'preflight-ready', 'started-current', 'installed-readback-accepted', 'assets-rolled-back'].includes(result.status) || result.reason) process.exitCode = 2;
 }
 

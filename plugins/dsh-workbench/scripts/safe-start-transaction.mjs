@@ -230,7 +230,9 @@ async function runLocked(layout, system, control, direct) {
     verifyAssets(dist, installed.hashes);
     if (currentLayoutHash() !== rootContractHash) throw new Error('safe-start-plugin-layout-changed');
   });
-  const candidateUnavailable = (reason) => direct ? { status: 'direct-update-unavailable', reason } : startVerifiedCurrent(reason);
+  const candidateUnavailable = (reason, releaseRetryAt) => direct
+    ? { status: 'direct-update-unavailable', reason, ...(releaseRetryAt && { releaseRetryAt }) }
+    : startVerifiedCurrent(reason);
   let candidate;
   try {
     const rolledBackDigest = previousRun?.phase === 'rolled-back' ? previousRun.archiveDigest : undefined;
@@ -242,7 +244,7 @@ async function runLocked(layout, system, control, direct) {
     }
     if (!eligible(candidate, installed, rootContractHash)) return candidateUnavailable('safe-start-review-evidence-required');
   } catch (error) {
-    return candidateUnavailable(error.message);
+    return candidateUnavailable(error.message, error.releaseRetryAt);
   }
 
   const bootConfigurationHash = await assertUpdateLayout(rootContractHash);
