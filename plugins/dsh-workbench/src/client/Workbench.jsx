@@ -880,19 +880,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     const readArchiveBindingId = async () => {
       let bindingId = null;
+      let root = null;
       let unavailable = false;
       let status = 'loaded';
       try {
         if (!next.projectPilotCapability && typeof adapter.getArchiveLocation === 'function') {
           const location = await readWithDeadline(() => adapter.getArchiveLocation());
           bindingId = location?.bindingId ?? null;
-          unavailable = Boolean(location?.root && (location.identityValid === false || location.accessDenied === true));
+          root = location?.root ?? null;
+          unavailable = Boolean(root && (location.identityValid === false || location.accessDenied === true));
         }
       } catch (reason) {
         status = reason?.name === 'TimeoutError' ? 'timeout' : 'failed';
       }
       const current = deferArchiveWhile ? deferArchiveWhile() : isCurrent();
-      if (current && archiveSequence === archiveBindingSequence.current) setArchiveBindingRead({ adapter, status, unavailable });
+      if (current && archiveSequence === archiveBindingSequence.current) setArchiveBindingRead({ adapter, status, bindingId, root, unavailable });
       return bindingId;
     };
     if (archiveSequence === archiveBindingSequence.current) setArchiveBindingRead({ adapter, status: 'loading' });
@@ -1136,6 +1138,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const deskArchiveState = archiveBindingStatus === 'loaded'
     ? archiveBindingRead?.unavailable ? 'unavailable' : archiveBindingId ? 'ready' : 'unbound'
     : archiveBindingStatus === 'loading' ? 'loading' : 'failed';
+  const deskArchiveFolder = deskArchiveState === 'ready' && archiveBindingRead.bindingId === archiveBindingId
+    && typeof archiveBindingRead.root === 'string' ? archiveBindingRead.root.split(/[\\/]/u).filter(Boolean).at(-1) : null;
   const archiveSourceStatus = archiveBindingId ? archiveSourceRead?.status ?? 'loading'
     : { loading: 'checking', failed: 'bindingFailed', timeout: 'bindingTimeout', loaded: 'unbound' }[archiveBindingStatus];
   const archiveSources = archiveSourceRead?.items ?? [];
@@ -4065,7 +4069,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     closeDeskArchive();
     if (result?.bindingId) {
       archiveBindingSequence.current += 1;
-      setArchiveBindingRead({ adapter, status: 'loaded', unavailable: false });
+      setArchiveBindingRead({ adapter, status: 'loaded', bindingId: result.bindingId, root: result.root, unavailable: false });
       setWorkspace(old => ({ ...old, archiveBindingId: result.bindingId }));
       setDeskProjectsAwaitingSync(hasProjects && typeof adapter.syncArchiveCards === 'function' ? result.bindingId : null);
       setMessage('协作档案已新建并绑定。');
@@ -4527,8 +4531,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
           <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
           <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('todo')) openTodoComposer(); }}>手动交办</button>
-          {workspace.archiveWorkspaceCapability && <button className="button" type="button" disabled={busy}
-            onClick={() => openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location')}>协作档案</button>}
+          {workspace.archiveWorkspaceCapability && <button className="button assignment-archive-shortcut" type="button" disabled={busy}
+            onClick={() => openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location')}>
+            {deskArchiveState === 'ready' ? '打开已绑定档案' : deskArchiveState === 'unavailable' ? '检查已绑定档案' : '协作档案'}
+            {deskArchiveFolder && <span title={deskArchiveFolder}> · {deskArchiveFolder}</span>}
+          </button>}
           {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
             <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
         </div>
@@ -4730,9 +4737,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
         executionSaveStatus={scheduleSave?.adapter === adapter ? scheduleSave.status : undefined} onRefreshExecutionSettings={refreshWorkbench}
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}
-        onExecutionLimitDraftChange={value => setScheduleDraft(value === null ? null : { adapter, value })} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId, unavailable) => {
+        onExecutionLimitDraftChange={value => setScheduleDraft(value === null ? null : { adapter, value })} archiveWorkspaceCapability={workspace.archiveWorkspaceCapability === true} onArchiveBindingChanged={(bindingId, unavailable, root) => {
           archiveBindingSequence.current += 1;
-          setArchiveBindingRead({ adapter, status: 'loaded', unavailable });
+          setArchiveBindingRead({ adapter, status: 'loaded', bindingId, root, unavailable });
           setWorkspace((old) => ({ ...old, archiveBindingId: bindingId ?? null }));
         }} onArchiveCardsSynced={reloadAfterArchiveSync} canSyncArchiveCards={!hasUnsavedDraft} archiveOpenRequest={archiveOpenRequest} onArchiveOpenRequestHandled={archiveOpenRequestHandled} onArchivePathDirtyChange={setArchivePathDirty} onArchivePassageSaved={() => setArchivePassageRevision((revision) => revision + 1)} cards={workspace.cards}
         archiveReturn={archiveSourceOrigin ? { label: archiveSourceOrigin.task ? '返回原任务'

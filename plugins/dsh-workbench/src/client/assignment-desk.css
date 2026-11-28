@@ -16,6 +16,8 @@
   padding-top: .7rem;
 }
 .workbench .assignment-shortcuts { display: flex; flex-wrap: wrap; gap: .45rem; }
+.workbench .assignment-archive-shortcut { display: inline-flex; max-inline-size: 100%; min-inline-size: 0; }
+.workbench .assignment-archive-shortcut > span { max-inline-size: 14rem; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workbench .assignment-filters { display: flex; flex-wrap: wrap; gap: .45rem; margin: .65rem 0; }
 .workbench .assignment-filters .button[aria-pressed='true'] { border-color: #69b1aa; font-weight: 650; }
 .workbench .assignment-task-list { list-style: none; padding: 0; margin: 0; }

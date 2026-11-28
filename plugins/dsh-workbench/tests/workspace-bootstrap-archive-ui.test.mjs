@@ -894,6 +894,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }],
       });
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
+      await desk.getByRole('button', { name: '打开已绑定档案 · personal', exact: true }).waitFor();
       await desk.getByRole('button', { name: '去同步项目', exact: true }).press('Enter');
       await desk.getByRole('button', { name: '同步到总览', exact: true }).and(desk.locator(':focus')).press('Enter');
       await desk.getByRole('status').filter({ hasText: '已同步到总览。新增 1 张卡片' }).waitFor();
@@ -925,9 +926,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       for (const file of ['workbench.css', 'interface.css', 'assignment-desk.css']) {
         await archiveScope.addStyleTag({ content: fs.readFileSync(path.join(client, file), 'utf8') });
       }
-      await archiveScope.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; window.archiveScoped = true; });
+      await archiveScope.evaluate(() => {
+        window.assignmentDesk = true; window.compactTodo = true; window.archiveScoped = true;
+        window.binding = { root: 'D:\\样例目录\\' + '已有协作档案'.repeat(8), bindingId: 'existing-archive', identityValid: true };
+      });
       await archiveScope.addScriptTag({ content: bundle });
       await archiveScope.evaluate(() => window.mount());
+      const longArchiveName = '已有协作档案'.repeat(8);
+      const existingArchive = archiveScope.getByRole('button', { name: '打开已绑定档案 · ' + longArchiveName, exact: true });
+      await existingArchive.waitFor();
+      expect(await existingArchive.evaluate(button => {
+        const name = button.querySelector('span');
+        return name.scrollWidth > name.clientWidth && button.getBoundingClientRect().right <= window.innerWidth;
+      })).toBe(true);
       await archiveScope.getByText('查看通用协作档案', { exact: true }).press('Enter');
       const fileSelect = archiveScope.getByRole('combobox', { name: '档案文件' });
       await fileSelect.selectOption('02-任务档案/completed-hash.md');
@@ -1116,13 +1127,24 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         { root: '/fixture/imported', options: { movedArchive: false, switchArchive: false } },
       ]);
       expect(await firstGoal.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
+      const openBoundArchive = firstGoal.getByRole('button', { name: '打开已绑定档案 · imported', exact: true });
+      await openBoundArchive.waitFor();
+      await firstGoal.getByText('查看通用协作档案', { exact: true }).waitFor();
+      await openBoundArchive.press('Enter');
+      await firstGoal.getByRole('heading', { name: '协作档案', exact: true }).and(firstGoal.locator(':focus')).waitFor();
+      await firstGoal.getByText('/fixture/imported', { exact: true }).first().waitFor();
+      await backToDesk.press('Enter');
+      await newGoalDraft.and(firstGoal.locator(':focus')).waitFor();
+      expect(await newGoalDraft.inputValue()).toBe('导入前已写好的交办草稿');
       await firstGoal.evaluate(() => {
         window.binding = { ...window.binding, identityValid: false, unavailableReason: 'missing' };
       });
-      await firstGoal.getByRole('button', { name: '协作档案', exact: true }).press('Enter');
+      await openBoundArchive.press('Enter');
       await firstGoal.getByRole('alert').filter({ hasText: '找不到原档案目录' }).waitFor();
       await backToDesk.press('Enter');
       await firstGoal.getByText(/原档案暂时无法读取/u).waitFor();
+      await firstGoal.getByRole('button', { name: '检查已绑定档案', exact: true }).waitFor();
+      expect(await openBoundArchive.count()).toBe(0);
       await newGoalDraft.and(firstGoal.locator(':focus')).waitFor();
     } finally { await firstGoal.close(); }
     const refreshPage = await browser.newPage({ viewport: { width: 720, height: 500 }, serviceWorkers: 'block' });

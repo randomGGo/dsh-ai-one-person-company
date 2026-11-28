@@ -123,9 +123,10 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const publishBinding = (found) => {
     const id = found.bindingId ?? null;
     const unavailable = Boolean(found.root && (found.identityValid === false || found.accessDenied === true));
-    if (lastBinding.current?.id === id && lastBinding.current?.unavailable === unavailable) return;
-    lastBinding.current = { id, unavailable };
-    onBindingChanged(id, unavailable);
+    const root = found.root ?? null;
+    if (lastBinding.current?.id === id && lastBinding.current?.unavailable === unavailable && lastBinding.current?.root === root) return;
+    lastBinding.current = { id, unavailable, root };
+    onBindingChanged(id, unavailable, root);
   };
 
   useLayoutEffect(() => { onPathDirtyChange?.(pathDirty); }, [onPathDirtyChange, pathDirty]);
