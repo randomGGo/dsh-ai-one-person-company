@@ -245,7 +245,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
             return saved;
           },
           getGoalWorkflow: async (id) => deskWorkflow?.handoffId === id ? deskWorkflow : null,
-          ...(window.noDeskCards ? { updateGoalWorkflow: async (input) => {
+          ...(window.noDeskCards ? { getNativeTextAuthorization: async () => null, updateGoalWorkflow: async (input) => {
             if (input.action !== 'plan' || input.handoffId !== 'guided-task') throw new Error('fixture accepts only plan saving');
             const steps = input.steps.map((step, index) => ({ ...step, id: 'saved-step-' + index, status: 'planned', attempt: 0,
               acceptanceItems: [{ id: 'criterion-' + index, criterion: step.acceptance }] }));
@@ -913,6 +913,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await planned.press('Enter');
       const assignee = workflow.getByRole('combobox', { name: '手动派发执行人 · 步骤 1', exact: true });
       await assignee.and(firstGoal.locator(':focus')).waitFor();
+      const taskRecord = firstGoal.locator('details.current-task-record');
+      expect(await taskRecord.getByText('暂不可启动：', { exact: true }).count()).toBe(0);
+      expect(await taskRecord.getByText(/受控 Native 任务需先签发未过期授权/u).count()).toBe(0);
+      await firstGoal.getByRole('region', { name: '当前任务进展' })
+        .getByText(/核对步骤的验收标准，选好执行人后派发/u).waitFor();
       await expect.poll(() => assignee.evaluate(control => {
         const panel = control.closest('.detail-panel');
         const step = control.closest('[data-workflow-step]');
@@ -928,7 +933,17 @@ it('renders the overview and loads Todo before optional archive metadata, discar
           assignee: isInView(control) };
       })).toEqual({ heading: true, criterion: true, assignee: true });
       expect(await assignee.inputValue()).toBe('');
-      expect(await workflow.getByRole('button', { name: '派发子任务', exact: true }).isEnabled()).toBe(false);
+      const dispatch = workflow.getByRole('button', { name: '派发子任务', exact: true });
+      expect(await dispatch.isEnabled()).toBe(false);
+      await assignee.selectOption('desk-owner');
+      expect(await dispatch.isEnabled()).toBe(true);
+      await assignee.selectOption('');
+      const coordination = firstGoal.getByRole('button', { name: '查看协调任务授权', exact: true });
+      await coordination.press('Enter');
+      await taskRecord.locator('details.native-text-authorization-panel[open] > summary')
+        .filter({ hasText: '未授权' }).and(firstGoal.locator(':focus')).waitFor();
+      await taskRecord.getByRole('button', { name: '从授权回到任务概况', exact: true }).press('Enter');
+      await coordination.and(firstGoal.locator(':focus')).waitFor();
       await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       await firstGoal.setViewportSize({ width: 540, height: 660 });
       await firstGoalNav.getByRole('button', { name: '交办台', exact: true }).press('Enter');

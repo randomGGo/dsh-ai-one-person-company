@@ -484,6 +484,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await openAuthorization.press('Enter', { timeout: 1500 });
     await authSummary.filter({ hasText: '未授权' }).waitFor();
     expect(await authSummary.evaluate(el => el.parentElement.open && document.activeElement === el)).toBe(true);
+    await page.getByText('暂不可启动：', { exact: true }).waitFor();
     const sessionSettings = page.getByText('会话设置', { exact: true });
     const sessionHint = page.getByText('要选择新建或复用会话，请先完成执行授权。', { exact: true });
     await sessionSettings.waitFor();
