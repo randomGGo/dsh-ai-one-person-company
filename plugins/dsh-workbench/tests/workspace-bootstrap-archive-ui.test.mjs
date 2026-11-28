@@ -1314,9 +1314,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await savedGoalInArchive.press('Enter');
       await createPlan.and(firstGoal.locator(':focus')).press('Enter');
       await firstGoal.getByRole('heading', { name: goal, exact: true }).waitFor();
-      await firstGoal.getByRole('textbox', { name: '任务标题', exact: true }).and(firstGoal.locator(':focus')).waitFor();
+      const firstStepTitle = firstGoal.getByRole('textbox', { name: '任务标题', exact: true });
+      await firstStepTitle.and(firstGoal.locator(':focus')).waitFor();
+      expect(await firstStepTitle.inputValue()).toBe(goal);
+      await firstGoal.getByText('第一步已沿用交办目标。确认标题并填写验收标准，保存后可选人派发。', { exact: true }).waitFor();
       expect(await firstGoal.evaluate(() => window.guidedCreates)).toEqual(['desk-target-0']);
       const acceptance = firstGoal.getByRole('textbox', { name: '验收标准', exact: true });
+      expect(await acceptance.inputValue()).toBe('');
       await expect.poll(() => acceptance.evaluate(field => {
         const bounds = field.getBoundingClientRect();
         const panel = field.closest('.detail-panel');

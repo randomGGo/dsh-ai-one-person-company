@@ -5480,6 +5480,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                     ? () => openTeamProposal(teamWorkflow, item.goal) : undefined} />;
               })()}
               {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
+                useGoalAsPlanTitle={workspace.unassignedTargets.some(target => target.handoffId === item.id)}
                 workspaceBindingAvailable={workspace.taskWorkspaceBindingCapability === true}
                 issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
                 decisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={busy} onAction={runGoalWorkflowAction} onViewHandoff={viewOverviewHandoff}

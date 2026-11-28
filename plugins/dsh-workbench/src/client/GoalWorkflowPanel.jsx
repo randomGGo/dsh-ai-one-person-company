@@ -128,7 +128,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   </details>;
 }
 
-export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, useGoalAsPlanTitle, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
   onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, onConfigureStepAgent, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
@@ -137,7 +137,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const taskPlanDrafts = planDrafts ?? localPlanDrafts;
   const [, repaintPlanDraft] = useState(0);
   const planDraft = taskPlanDrafts.get(handoff.id);
-  const steps = planDraft?.steps ?? [emptyGoalWorkflowStepDraft()];
+  const originalGoal = useGoalAsPlanTitle ? handoff.goal?.trim() : '';
+  const suggestedTitle = originalGoal && originalGoal.length <= 200 && !/[\r\n]/u.test(originalGoal) ? originalGoal : '';
+  const steps = planDraft?.steps ?? [{ ...emptyGoalWorkflowStepDraft(), title: suggestedTitle }];
   const writePlanDraft = (draft) => {
     if (draft) taskPlanDrafts.set(handoff.id, draft);
     else taskPlanDrafts.delete(handoff.id);
@@ -678,7 +680,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     void runPlanOperation(event.currentTarget, 'saving');
   };
   const executionKindLabel = (kind) => ({ local_text: '本机文本', archive_read: '读取档案', file_write: '写入文件', external_send: '外部发送', publish: '发布', terminal: '终端命令', spend: '资金操作', change_permissions: '修改权限', change_direction: '变更方向' })[kind] ?? kind;
-  const hasStepInput = steps.length > 1 || steps.some((step) => step.title.trim() || step.acceptance.trim() || step.requiredFilesText.trim()
+  const hasStepInput = steps.length > 1 || steps.some((step) => (step.title.trim() && step.title !== suggestedTitle) || step.acceptance.trim() || step.requiredFilesText.trim()
     || step.executionKind !== 'local_text' || step.scenariosEnabled || Object.keys(step.scenarioDrafts).length > 0);
   const discardPlan = planDraft && (!planLocked || workflow) && <div className="button-row">
     {discardPlanTask === handoff.id ? <>
@@ -729,7 +731,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       <p role="alert">{currentRead.timedOut ? '读取工作流超时。可重试当前任务。' : `工作流读取失败：${readError}`}</p>
       <button ref={retryReadControl} className="button" type="button" disabled={busy} onClick={retryWorkflow}>重新读取工作流</button>
     </div> : !workflow ? <>
-      <p>写下每一步要交付的内容和验收标准。保存计划后，再选择执行人并确认派发。</p>
+      <p>{suggestedTitle && !planDraft ? '第一步已沿用交办目标。确认标题并填写验收标准，保存后可选人派发。'
+        : '写下每一步要交付的内容和验收标准。保存计划后，再选择执行人并确认派发。'}</p>
       {planDraft && <p className="note">草稿会在本次打开工作台期间保留，可以切换任务后回来继续。</p>}
       {suggestionUnavailable && <p role="status">模板建议暂不可用，可以手动填写计划。</p>}
       {suggestion?.kind && <div className="workflow-suggestion"><p>已有{suggestion.kind === 'video' ? '视频制作' : '软件实现'}模板建议；载入后仍是未保存草稿。</p>{suggestion.agentIds?.length > 0 && <small>匹配的项目 Agent：{suggestion.agentIds.map((id) => agents.find((agent) => agent.id === id)?.name ?? id).join('、')}</small>}<button className="button" type="button" disabled={busy || planLocked || hasStepInput} onClick={() => setSteps(suggestion.steps.map(goalWorkflowStepDraft))}>载入模板建议</button>{hasStepInput && <small>当前已输入内容保留；清空后才可载入模板。</small>}</div>}
