@@ -1,5 +1,6 @@
 .archive-personal-intake { display: grid; gap: 16px; max-height: 100%; overflow: auto; padding: 20px; }
 .archive-personal-intake header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.workbench .archive-personal-intake.wb-ui-surface header > .button { flex-shrink: 0; align-self: start; white-space: nowrap; }
 .archive-personal-intake header h2, .archive-personal-intake h3 { margin: 0 0 8px; }
 .archive-personal-intake header p, .personal-intake-review > p, .personal-intake-prompt > p,
 .personal-intake-close-choice > p { margin: 0; color: var(--ui-muted); }

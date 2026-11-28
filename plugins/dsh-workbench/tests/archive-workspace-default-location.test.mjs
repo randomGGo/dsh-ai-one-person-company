@@ -287,15 +287,23 @@ describe('default archive initialization', () => {
     }
   });
 
-  it('rejects a duplicate project name or an unresolvable assignment before preview', () => {
+  it('opens repairable draft issues for review while still rejecting them at save', () => {
     const work = { name: '样例 A', status: '', scope: '', nextStep: '' };
     const task = { name: '样例任务', goal: '', status: '', nextStep: '', projectIndex: 1 };
     const input = { background: '', preference: '', bounds: '', projects: [work], tasks: [task] };
     expect(parsePersonalArchiveDraft(JSON.stringify(input))).toEqual(input);
-    expect(parsePersonalArchiveDraft(JSON.stringify({ ...input, projects: [work, { ...work, name: '样例 ａ' }] }))).toBeNull();
-    expect(parsePersonalArchiveDraft(JSON.stringify({ ...input, tasks: [{ ...task, projectIndex: 2 }] }))).toBeNull();
-    expect(parsePersonalArchiveDraft(JSON.stringify({ ...input, projects: [] }))).toBeNull();
-    expect(parsePersonalArchiveDraft(JSON.stringify({ ...input, tasks: [{ ...task, path: '../陌生目录' }] }))).toBeNull();
+    for (const incomplete of [
+      { ...input, projects: [work, { ...work, name: '样例 ａ' }] },
+      { ...input, tasks: [{ ...task, name: '', projectIndex: 2 }] },
+      { ...input, projects: [] },
+      { ...input, projects: [{ ...work, name: '' }] },
+    ]) {
+      const json = JSON.stringify(incomplete);
+      expect(parsePersonalArchiveDraft(json)).toBeNull();
+      expect(parsePersonalArchiveDraft(json, { forReview: true })).toEqual(incomplete);
+    }
+    const unexpected = { ...input, tasks: [{ ...task, path: '../陌生目录' }] };
+    expect(parsePersonalArchiveDraft(JSON.stringify(unexpected), { forReview: true })).toBeNull();
   });
 
   it('protects an existing binding and an occupied destination', async () => {

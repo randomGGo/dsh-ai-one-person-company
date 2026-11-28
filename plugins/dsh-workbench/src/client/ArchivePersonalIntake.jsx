@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { advancePersonalArchive, buildPersonalArchiveFiles, isProjectArchiveDraft, normalizePersonalArchiveInput,
+import { advancePersonalArchive, buildPersonalArchiveFiles, isProjectArchiveDraft, normalizePersonalArchiveInput, personalArchiveEntryIssues,
   parsePersonalArchiveDraft, personalArchiveFieldLimit, personalArchivePasteLimit, personalArchivePrompt,
   personalArchiveQuestions } from '../shared/personal-archive.mjs';
 import './archive-personal-intake.css';
@@ -11,6 +11,7 @@ const reviewLabels = {
 };
 const fileSections = { '00-入口': '入口与索引', '01-个人档案': '个人档案', '02-任务档案': '任务档案',
   '03-通用规则': '通用规则', '04-项目档案': '项目档案' };
+const projectNameIssues = { missing: '填写项目名称。', duplicate: '项目名称重复，请改成不同的名称。' };
 
 function ArchiveFilePreviews({ files, grouped }) {
   const rows = Object.entries(files);
@@ -68,7 +69,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
 
   const previewDraft = (event) => {
     event.preventDefault();
-    const next = parsePersonalArchiveDraft(paste);
+    const next = parsePersonalArchiveDraft(paste, { forReview: true });
     if (!next) {
       setError('没有找到可用草稿。请复制 AI 生成的完整草稿。如果仍无法打开，可请 AI 按提示词的格式重发。');
       return;
@@ -150,13 +151,13 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
     </div> : <div className="personal-intake-review">
       <h3 ref={heading} tabIndex={-1}>核对并修改内容</h3>
       <p>确认后，插件会在本机创建并绑定个人档案。可留空缺少依据的内容。</p>
+      {!files && <p className="notice notice-error" role="alert">请处理项目或任务中的提示，再确认建档。</p>}
       <div className="personal-intake-review-fields">
         {personalArchiveQuestions.filter(({ key }) => Object.hasOwn(draft, key)).map(({ key }) => <label key={key}>{reviewLabels[key]}
           <textarea maxLength={personalArchiveFieldLimit} rows={2} disabled={busy} value={draft[key]}
             onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))} /></label>)}
       </div>
       {projectDraft && <ProjectArchiveReview draft={draft} onChange={setDraft} busy={busy} />}
-      {!files && <p className="notice notice-error" role="alert">请填写名称，确保项目名称各不相同，再确认建档。</p>}
       {files && <ArchiveFilePreviews files={files} grouped={projectDraft} />}
       <div className="personal-intake-actions">
         <button className="button" type="button" disabled={busy} onClick={() => {
@@ -173,6 +174,7 @@ export function ArchivePersonalIntake({ adapter, onClose, onSaved }) {
 }
 
 function ProjectArchiveReview({ draft, onChange, busy }) {
+  const issues = personalArchiveEntryIssues(draft);
   const detailFields = [['status', '当前进展'], ['nextStep', '下一步'], ['decisions', '已确认决定'], ['evidence', '已发生的操作与证据']];
   const groups = [
     { key: 'projects', label: '项目', fields: [['scope', '目标与范围'], ...detailFields] },
@@ -182,23 +184,35 @@ function ProjectArchiveReview({ draft, onChange, busy }) {
     [group]: current[group].map((item, position) => position === index ? { ...item, [key]: value } : item),
   }));
 
-  return groups.filter(({ key }) => draft[key].length).map(({ key, label, fields }) => <details key={key} className="personal-intake-group">
-    <summary>{label}（{draft[key].length}）</summary>
-    {draft[key].map((item, index) => <details className="personal-intake-file" key={index}>
-      <summary>{item.name.trim() || `未命名${label}`}{key === 'tasks' &&
-        ` · ${draft.projects[(item.projectIndex ?? 0) - 1]?.name.trim() || '独立或归属待确认'}`}</summary>
-      <div className="personal-intake-review-fields personal-intake-item-fields">
-        <label>{label}名称<input value={item.name} disabled={busy} maxLength={100}
-          onChange={event => update(key, index, 'name', event.target.value)} /></label>
-        {key === 'tasks' && <label>所属项目<select value={item.projectIndex ?? ''} disabled={busy}
-          onChange={event => update(key, index, 'projectIndex', event.target.value ? Number(event.target.value) : null)}>
-          <option value="">独立或归属待确认</option>
-          {draft.projects.map((project, position) => <option key={position} value={position + 1}>{project.name.trim() || '未命名项目'}</option>)}
-        </select></label>}
-        {fields.map(([field, caption]) => <label key={field}>{caption}
-          <textarea rows={2} value={item[field] ?? ''} maxLength={personalArchiveFieldLimit} disabled={busy}
-            onChange={event => update(key, index, field, event.target.value)} /></label>)}
-      </div>
-    </details>)}
-  </details>);
+  return groups.filter(({ key }) => draft[key].length).map(({ key, label, fields }) => {
+    const tasks = key === 'tasks';
+    const needsReview = tasks ? issues.tasks.some(issue => issue.missingName || issue.invalidProject) : issues.projects.some(Boolean);
+    return <details key={key} className="personal-intake-group">
+      <summary>{label}（{draft[key].length}）{needsReview && <small> · 待核对</small>}</summary>
+      {draft[key].map((item, index) => {
+        const invalidProject = tasks && issues.tasks[index].invalidProject;
+        const nameIssue = tasks ? issues.tasks[index].missingName && '填写任务名称。' : projectNameIssues[issues.projects[index]];
+        const project = tasks ? draft.projects[(item.projectIndex ?? 0) - 1] : undefined;
+        const projectName = invalidProject ? '项目归属待修正'
+          : project ? project.name.trim() || '未命名项目' : '独立或归属待确认';
+        return <details className="personal-intake-file" key={index}>
+          <summary>{item.name.trim() || `未命名${label}`}{tasks && ` · ${projectName}`}
+            {nameIssue && <small> · 名称待修正</small>}</summary>
+          <div className="personal-intake-review-fields personal-intake-item-fields">
+            <label>{label}名称<input value={item.name} disabled={busy} maxLength={100} aria-invalid={Boolean(nameIssue) || undefined}
+              onChange={event => update(key, index, 'name', event.target.value)} />{nameIssue && <small>{nameIssue}</small>}</label>
+            {tasks && <label>所属项目<select value={item.projectIndex ?? ''} disabled={busy} aria-invalid={invalidProject || undefined}
+              onChange={event => update(key, index, 'projectIndex', event.target.value ? Number(event.target.value) : null)}>
+              {invalidProject && <option value={item.projectIndex} disabled>草稿中的项目编号无对应项目</option>}
+              <option value="">独立或归属待确认</option>
+              {draft.projects.map((value, position) => <option key={position} value={position + 1}>{value.name.trim() || '未命名项目'}</option>)}
+            </select>{invalidProject && <small>请选择所属项目，或设为独立任务。</small>}</label>}
+            {fields.map(([field, caption]) => <label key={field}>{caption}
+              <textarea rows={2} value={item[field] ?? ''} maxLength={personalArchiveFieldLimit} disabled={busy}
+                onChange={event => update(key, index, field, event.target.value)} /></label>)}
+          </div>
+        </details>;
+      })}
+    </details>;
+  });
 }

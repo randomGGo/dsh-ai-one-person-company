@@ -26,25 +26,37 @@ function validArchiveEntry(item, details, task) {
   const textFields = [details, 'status', 'nextStep'];
   const required = ['name', ...textFields, ...(task ? ['projectIndex'] : [])];
   const optional = ['decisions', 'evidence'];
-  return hasFields(item, required, optional) && archiveText(item.name) && Boolean(item.name.trim())
+  return hasFields(item, required, optional) && archiveText(item.name)
     && item.name.trim().length <= 100 && !/[\r\n]/u.test(item.name)
     && textFields.every(key => archiveText(item[key]))
     && optional.every(key => !Object.hasOwn(item, key) || archiveText(item[key]));
 }
 
-export function validPersonalArchiveInput(input, { allowPartial = false } = {}) {
+export function personalArchiveEntryIssues({ projects, tasks }) {
+  const projectNames = projects.map(({ name }) => name.trim().normalize('NFKC').toLowerCase());
+  return {
+    projects: projectNames.map(name => !name ? 'missing' : projectNames.indexOf(name) !== projectNames.lastIndexOf(name) ? 'duplicate' : ''),
+    tasks: tasks.map(({ name, projectIndex }) => ({
+      missingName: !name.trim(),
+      invalidProject: projectIndex !== null && (projectIndex < 1 || projectIndex > projects.length),
+    })),
+  };
+}
+
+export function validPersonalArchiveInput(input, { allowPartial = false, forReview = false } = {}) {
   if (!isProjectArchiveDraft(input)) {
     return hasFields(input, allowPartial ? [] : personalArchiveFields, allowPartial ? personalArchiveFields : [])
       && Reflect.ownKeys(input).every(key => input[key] === null || (allowPartial && input[key] === undefined) || archiveText(input[key]));
   }
   const { projects, tasks, background, preference, bounds } = input;
-  return hasFields(input, ['background', 'preference', 'bounds', 'projects', 'tasks'])
+  const validStructure = hasFields(input, ['background', 'preference', 'bounds', 'projects', 'tasks'])
     && [background, preference, bounds].every(archiveText)
     && projects.length <= projectLimit && Array.isArray(tasks) && tasks.length <= taskLimit
     && [...projects].every(project => validArchiveEntry(project, 'scope', false))
-    && new Set(projects.map(({ name }) => name.trim().normalize('NFKC').toLowerCase())).size === projects.length
-    && [...tasks].every(task => validArchiveEntry(task, 'goal', true) && (task.projectIndex === null
-      || Number.isInteger(task.projectIndex) && task.projectIndex >= 1 && task.projectIndex <= projects.length));
+    && [...tasks].every(task => validArchiveEntry(task, 'goal', true) && (task.projectIndex === null || Number.isInteger(task.projectIndex)));
+  if (!validStructure || forReview) return validStructure;
+  const issues = personalArchiveEntryIssues(input);
+  return !issues.projects.some(Boolean) && !issues.tasks.some(issue => issue.missingName || issue.invalidProject);
 }
 
 export function normalizePersonalArchiveInput(input, options) {
@@ -79,7 +91,7 @@ export const personalArchivePrompt = `你是我的协作档案整理助手。通
   "tasks": [{"name":"任务名称","goal":"需要交付的结果和已明确的验收要求","status":"任务本身的进展","nextStep":"已确认的任务下一步","decisions":"任务决定","evidence":"任务执行及证据","projectIndex":1}]
 }`;
 
-export function parsePersonalArchiveDraft(raw) {
+export function parsePersonalArchiveDraft(raw, options) {
   if (raw.length > personalArchivePasteLimit) return null;
   const content = raw.trim();
   const enclosed = /^```(?:json)?[\t ]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(content);
@@ -91,7 +103,7 @@ export function parsePersonalArchiveDraft(raw) {
   } catch {
     return null;
   }
-  return normalizePersonalArchiveInput(draft);
+  return normalizePersonalArchiveInput(draft, options);
 }
 
 const text = (input, key) => input[key]?.trim() || '（待补充）';

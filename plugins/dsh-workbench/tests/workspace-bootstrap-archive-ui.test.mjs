@@ -680,19 +680,37 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         { name: '安装项目', scope: '安装说明', status: '初稿完整', nextStep: '检查' },
         { name: '运营项目', scope: '简化发布', status: '', nextStep: '' },
       ], tasks: [{ name: '合成任务', goal: '流程验证', status: '', nextStep: '', projectIndex: 1 }] };
-      await paste.fill(JSON.stringify(multiDraft));
+      await paste.fill(JSON.stringify({ ...multiDraft,
+        projects: [multiDraft.projects[0], { ...multiDraft.projects[1], name: multiDraft.projects[0].name }],
+        tasks: [{ ...multiDraft.tasks[0], name: '', projectIndex: 3 }],
+      }));
       await preview.press('Enter');
-      await desk.getByText('任务（1）', { exact: true }).press('Enter');
-      const task = desk.locator('details.personal-intake-file').filter({ has: desk.getByText('合成任务 · 安装项目', { exact: true }) });
+      await desk.getByText('请处理项目或任务中的提示，再确认建档。', { exact: true }).waitFor();
+      const create = desk.getByRole('button', { name: '确认新建并绑定' });
+      expect(await create.isEnabled()).toBe(false);
+      expect(await desk.getByText(/^预览将创建的文件/).count()).toBe(0);
+      const projectsToFix = desk.locator('.personal-intake-group > summary').filter({ hasText: /^项目（2）.*待核对/u });
+      await projectsToFix.press('Enter');
+      const projectToRename = projectsToFix.locator('..').locator('details.personal-intake-file').nth(1);
+      await projectToRename.locator('summary').press('Enter');
+      await projectToRename.getByText('项目名称重复，请改成不同的名称。', { exact: true }).waitFor();
+      await projectToRename.getByRole('textbox', { name: /^项目名称/u }).fill('运营项目');
+
+      const tasksToFix = desk.locator('.personal-intake-group > summary').filter({ hasText: /^任务（1）.*待核对/u });
+      await tasksToFix.press('Enter');
+      const task = desk.locator('details.personal-intake-file').filter({ has: desk.getByText(/项目归属待修正/u) });
       await task.locator('summary').press('Enter');
-      await task.getByRole('combobox', { name: '所属项目' }).selectOption({ label: '运营项目' });
+      await task.getByText('填写任务名称。', { exact: true }).waitFor();
+      await task.getByRole('textbox', { name: /^任务名称/u }).fill('合成任务');
+      expect(await create.isEnabled()).toBe(false);
+      await task.getByRole('combobox', { name: /^所属项目/u }).selectOption({ label: '运营项目' });
       await desk.getByText('合成任务 · 运营项目', { exact: true }).waitFor();
       await desk.getByText(/^预览将创建的文件/).press('Enter');
       await desk.getByText(/^项目档案（\d+ 项）$/u).press('Enter');
       await desk.getByText('04-项目档案/项目-02-运营项目/00-项目入口.md', { exact: true }).press('Enter');
       await desk.getByText(/## 关联任务\s+- \[合成任务\]/u).waitFor();
       expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
-      await desk.getByRole('button', { name: '确认新建并绑定' }).click();
+      await create.click();
       await desk.getByText('协作档案已新建并绑定。', { exact: true }).waitFor();
       await input.and(desk.locator(':focus')).waitFor();
       expect(await desk.evaluate(() => window.createdArchive)).toEqual({ ...multiDraft, tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }] });
