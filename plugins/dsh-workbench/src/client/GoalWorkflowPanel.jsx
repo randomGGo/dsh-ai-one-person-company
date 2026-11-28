@@ -233,7 +233,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   useEffect(() => {
     if (!actionActivity?.finished || busy) return;
     setActionActivity(null);
-    if (actionActivity.scope !== scope) return;
+    if (actionActivity.scope !== scope || actionActivity.advanceToAcceptance) return;
     const { control, stepId, kind } = actionActivity;
     const document = control.ownerDocument;
     if (document.activeElement !== control && document.activeElement !== document.body) return;
@@ -497,8 +497,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       const confirmed = reviewing ? [attempt?.review, ...(attempt?.review?.history ?? [])].some(item => item?.ownerSaveId === id)
         : attempt?.submissionSaveId === id;
       if (!confirmed && !checking) throw new Error('goal-workflow-owner-save-unconfirmed');
-      operation.advanceToReview = !reviewing && confirmed && latest.status === 'active' && current?.status === 'submitted'
-        && current.attempt === binding.attempt && current.childHandoffId === binding.childHandoffId;
+      const sameAttempt = current?.attempt === binding.attempt && current?.childHandoffId === binding.childHandoffId;
+      operation.advanceToReview = !reviewing && confirmed && sameAttempt && latest.status === 'active' && current?.status === 'submitted';
+      operation.advanceToAcceptance = reviewing && pending.input.decision === 'accept' && sameAttempt
+        && attempt?.review?.ownerSaveId === id && attempt.resultDigest === binding.resultDigest
+        && typeof adapter.recordGoalWorkflowDeliveryAcceptance === 'function'
+        && pendingWorkflowDeliveryAcceptances(latest).some(item => item.stepId === step.id && item.attempt === binding.attempt);
       const same = latest.status === 'active' && current?.status === pending.status && goalWorkflowOwnerSaveMatches(current, binding);
       if (confirmed || same) setDrafts(old => {
         const next = { ...old };
@@ -507,10 +511,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         return next;
       });
       writeAssignment(key, { pending: false, error: null, draft: !confirmed && same ? pending.draft : null,
-        feedback: operation.advanceToReview ? `第 ${binding.attempt} 轮成果已提交，等待复核。`
+        feedback: operation.advanceToAcceptance ? `第 ${binding.attempt} 轮复核已通过。请核对成果并确认验收。`
+          : operation.advanceToReview ? `第 ${binding.attempt} 轮成果已提交，等待复核。`
           : confirmed ? `已核对第 ${binding.attempt} 轮${label}回执。` : same ? '本次保存尚无回执。草稿已保留，可继续修改或提交。'
           : '当前步骤已有变化。请核对最新轮次和记录。' });
       sequence.current += 1;
+      if (operation.advanceToAcceptance) deliveryActionFocus.current = { scope, stepId: step.id, control };
       setWorkflow(latest);
       onDeliveryRead?.(latest);
     } catch (reason) {

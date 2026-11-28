@@ -1109,6 +1109,10 @@ async function withWorkflowDeliveryFixture(run) {
               runEvidence: { status: 'not_run' } }],
             history: [{ attempt: 2, resultDigest: secondResult, decision: 'pending_verification', checks: [priorReport] }] } } : {}) };
         const reviewScenario = acceptanceScenario?.startsWith('review-');
+        const ownerReviewScenario = acceptanceScenario?.startsWith('review-owner-');
+        if (ownerReviewScenario && !crypto.randomUUID) {
+          Object.defineProperty(crypto, 'randomUUID', { value: () => '3bd3b44a-18cf-4ee4-8f03-000000000001' });
+        }
         const dispatchScenario = acceptanceScenario?.startsWith('dispatch-');
         const reworkScenario = acceptanceScenario?.startsWith('rework-link-');
         const acceptedNavigation = acceptanceScenario === 'accepted-navigation';
@@ -1117,9 +1121,9 @@ async function withWorkflowDeliveryFixture(run) {
         const hasTwoFiles = hasHistoricalFiles || hasAcceptedOriginals || acceptanceScenario === 'two-file-acceptance';
         if (hasAcceptedOriginals) Object.assign(review, { attempt: 3, resultDigest: attempt.resultDigest,
           checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: acceptedReport, status: 'passed' } }] });
-        const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file', 'no-file-preview'].includes(acceptanceScenario);
+        const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file', 'no-file-preview', 'review-owner-files'].includes(acceptanceScenario);
         const child = { ...task, id: 'fixture-child', goal: '合成交付文件', ...(dispatchScenario ? { execution: { status: 'pending' } } : {}) };
-        if (skippedRunScenario || hasAcceptedOriginals) attempt.childHandoffId = child.id;
+        if (ownerReviewScenario || skippedRunScenario || hasAcceptedOriginals) attempt.childHandoffId = child.id;
         const reviewer = { ...agent, id: 'fixture-reviewer', name: '合成复核者' };
         const reviewTask = { ...task, id: 'fixture-review-task', requestId: 'fixture-review-request', agentId: reviewer.id,
           goal: '本轮合成复核任务', execution: { status: 'pending' }, snapshot: { ...task.snapshot, agent: reviewer } };
@@ -1299,7 +1303,10 @@ async function withWorkflowDeliveryFixture(run) {
             const deliveryAcceptance = { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: input.resultDigest,
               note: otherWindow ? '另一个窗口已登记的小结' : input.note,
               ...(input.fileEvidence ? { fileEvidence: input.fileEvidence } : {}) };
-            savedWorkflow = { ...workflow, steps: [{ ...step, attempts: [first, second, { ...attempt, deliveryAcceptance }] }] };
+            const base = ownerReviewScenario ? savedWorkflow : workflow;
+            const currentStep = ownerReviewScenario ? base.steps[0] : step;
+            savedWorkflow = { ...base, steps: [{ ...currentStep, attempts: [first, second,
+              { ...currentStep.attempts.at(-1), deliveryAcceptance }] }] };
             if (otherWindow) throw new Error('goal-workflow-delivery-acceptance-already-recorded');
             if (acceptanceScenario === 'held-save') {
               const captured = savedWorkflow;
@@ -1310,6 +1317,15 @@ async function withWorkflowDeliveryFixture(run) {
             return savedWorkflow;
           },
           updateGoalWorkflow: async (input) => {
+            if (input.action === 'review' && ownerReviewScenario) {
+              window.reviewWrites.push(input);
+              const ownerReview = { decision: input.decision, note: input.note, ownerSaveId: input.ownerSave.id,
+                reviewedAt: '2026-11-20T00:00:00.000Z', reviewedBy: { source: 'owner' } };
+              savedWorkflow = { ...workflow, status: 'complete', steps: [{ ...submitted, status: 'accepted', review: ownerReview,
+                attempts: [first, second, { ...attempt, review: ownerReview }] }] };
+              if (acceptanceScenario === 'review-owner-lost') throw new Error('fixture lost reply after recording review');
+              return savedWorkflow;
+            }
             if (input.action === 'dispatch') {
               window.dispatchWrites.push(input);
               if (acceptanceScenario === 'dispatch-not-saved') throw new Error('fixture dispatch not saved');
@@ -1480,6 +1496,46 @@ const expectFocusInView = target => expect.poll(() => target.evaluate(element =>
   return element === document.activeElement
     && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
 })).toBe(true);
+
+it('leads confirmed Owner reviews to the current delivery for final acceptance', () =>
+  withWorkflowDeliveryFixture(async ({ openTodo, applyWorkspaceStyles }) => {
+    for (const scenario of ['review-owner-files', 'review-owner-lost']) {
+      const hasFile = scenario === 'review-owner-files';
+      const page = await openTodo(scenario, hasFile ? 940 : 1200);
+      await applyWorkspaceStyles(page);
+      await page.getByLabel('其他状态').selectOption('recent');
+      await page.getByRole('region', { name: '任务筛选结果' })
+        .getByRole('button', { name: '查看任务：合成交付任务', exact: true }).press('Enter');
+      await page.locator('.current-task-record > summary').press('Enter');
+      const flow = page.getByRole('region', { name: '目标工作流' });
+      await flow.getByText('自行复核', { exact: true }).press('Enter');
+      await flow.getByRole('textbox', { name: '复核说明' }).fill('已按本轮验收标准核对。');
+      await flow.getByRole('button', { name: '记录复核通过', exact: true }).press('Enter');
+      const acceptance = '#workflow-delivery-acceptance-fixture-step';
+      if (!hasFile) {
+        expect(await flow.locator(acceptance).count()).toBe(0);
+        const recheck = flow.getByRole('button', { name: '核对保存结果', exact: true });
+        await expect.poll(() => recheck.isEnabled()).toBe(true);
+        await recheck.press('Enter');
+      }
+      await flow.getByText('第 3 轮复核已通过。请核对成果并确认验收。', { exact: true }).waitFor();
+      await expectFocusInView(flow.locator(hasFile ? acceptance + '-files' : acceptance + '[open] > summary'));
+      expect(await page.evaluate(() => ({ reviews: window.reviewWrites.length, accepts: window.deliveryWrites(), reads: window.fixture.inspected })))
+        .toEqual({ reviews: 1, accepts: 0, reads: [] });
+      if (hasFile) {
+        await flow.getByRole('button', { name: '预览此文件：delivery.txt' }).press('Enter');
+        await flow.getByText('合成交付文件 v1', { exact: true }).waitFor();
+        await flow.getByRole('button', { name: '继续终验', exact: true }).press('Enter');
+      }
+      await flow.getByRole('button', { name: '接受此版本', exact: true }).press('Enter');
+      await flow.getByText('已确认第 3 轮交付', { exact: false }).waitFor();
+      expect(await page.evaluate(() => window.fixture.accepted)).toEqual({
+        handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64),
+        ...(hasFile && { fileEvidence: { revision: 1, files: [{ path: 'delivery.txt', digest: '1'.repeat(64) }] } }),
+      });
+      await page.close();
+    }
+  }), 20_000);
 
 async function reopenFixtureWorkflow(page, action) {
   await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
