@@ -892,13 +892,28 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await workflow.getByText('状态：待派发', { exact: true }).waitFor();
       await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       const planned = firstGoal.getByRole('region', { name: '任务筛选结果' }).getByRole('button', { name: `查看待派发步骤：${goal}`, exact: true });
+      await firstGoal.setViewportSize({ width: 1160, height: 690 });
       await planned.press('Enter');
       const assignee = workflow.getByRole('combobox', { name: '手动派发执行人 · 步骤 1', exact: true });
       await assignee.and(firstGoal.locator(':focus')).waitFor();
-      await workflow.getByText('清单包含交付物名称和验收方式', { exact: true }).first().waitFor();
+      await expect.poll(() => assignee.evaluate(control => {
+        const panel = control.closest('.detail-panel');
+        const step = control.closest('[data-workflow-step]');
+        const header = panel.querySelector(':scope > .todo-sticky-detail-head');
+        const panelRect = panel.getBoundingClientRect();
+        const top = Math.max(0, panelRect.top, header?.getBoundingClientRect().bottom ?? 0);
+        const bottom = Math.min(innerHeight, panelRect.bottom);
+        const isInView = element => {
+          const { top: start, bottom: end } = element.getBoundingClientRect();
+          return start >= top && end <= bottom;
+        };
+        return { heading: isInView(step.querySelector('h5')), criterion: isInView(step.querySelector('.workflow-step-criteria p')),
+          assignee: isInView(control) };
+      })).toEqual({ heading: true, criterion: true, assignee: true });
       expect(await assignee.inputValue()).toBe('');
       expect(await workflow.getByRole('button', { name: '派发子任务', exact: true }).isEnabled()).toBe(false);
       await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+      await firstGoal.setViewportSize({ width: 540, height: 660 });
       await firstGoalNav.getByRole('button', { name: '交办台', exact: true }).press('Enter');
       await tasks.getByRole('button', { name: `${goal} 步骤待派发`, exact: true }).press('Enter');
       await assignee.and(firstGoal.locator(':focus')).waitFor();

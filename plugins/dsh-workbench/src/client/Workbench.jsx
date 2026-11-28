@@ -299,12 +299,20 @@ function keepCeoKeyboardFocusVisible({ target, currentTarget: support }) {
   afterKeyboardFocusScroll(target, () => clearStickyCeoToolbar(target, support));
 }
 
-function revealTaskControl(target, panel, block, anchor = target, { withinTaskPane = false } = {}) {
+function revealTaskControl(target, panel, block, anchor = target, { withinTaskPane = false, keepTargetVisible = false } = {}) {
   if (!target || !anchor) return;
   const scrollInTaskPane = withinTaskPane && panel?.parentElement?.classList.contains('todo-task-route')
     && panel.contains(anchor) && panel.scrollHeight > panel.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(panel).overflowY);
-  anchor.scrollIntoView({ block, inline: 'nearest', behavior: 'instant', container: scrollInTaskPane ? 'nearest' : 'all' });
+  const scrollOptions = { inline: 'nearest', behavior: 'instant', container: scrollInTaskPane ? 'nearest' : 'all' };
+  anchor.scrollIntoView({ ...scrollOptions, block });
   clearStickyTaskHeader(anchor, panel);
+  if (keepTargetVisible && target !== anchor) {
+    const visibleBottom = Math.min(target.ownerDocument.documentElement.clientHeight, panel?.getBoundingClientRect().bottom ?? Infinity);
+    if (target.getBoundingClientRect().bottom > visibleBottom) {
+      target.scrollIntoView({ ...scrollOptions, block: 'center' });
+      clearStickyTaskHeader(target, panel);
+    }
+  }
   target.focus({ preventScroll: true });
 }
 

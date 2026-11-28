@@ -346,7 +346,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           ?? step?.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
         );
         setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
-        if (dispatchControl || heading) onFocusDeliveryReceipt?.(dispatchControl || heading, undefined, { withinTaskPane: true });
+        if (heading) onFocusDeliveryReceipt?.(dispatchControl || heading, heading, { withinTaskPane: true, keepTargetVisible: Boolean(dispatchControl) });
       }
       onStepFocused?.(stepFocus);
     });
