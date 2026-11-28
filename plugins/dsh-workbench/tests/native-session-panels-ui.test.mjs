@@ -484,6 +484,18 @@ it('keeps the workbench start button disabled until the current authorization ch
     await openAuthorization.press('Enter', { timeout: 1500 });
     await authSummary.filter({ hasText: '未授权' }).waitFor();
     expect(await authSummary.evaluate(el => el.parentElement.open && document.activeElement === el)).toBe(true);
+    const sessionSettings = page.getByText('会话设置', { exact: true });
+    const sessionHint = page.getByText('要选择新建或复用会话，请先完成执行授权。', { exact: true });
+    await sessionSettings.waitFor();
+    expect(await sessionHint.isVisible()).toBe(false);
+    await sessionSettings.press('Enter');
+    await sessionHint.waitFor();
+    await sessionSettings.press('Enter');
+    expect(await page.evaluate(() => [window.nativeStarts, window.savedNativeChoices])).toEqual([[], []]);
+    await page.evaluate(() => { window.failNativeChoiceRead = true; });
+    await refresh.click();
+    await page.getByText('暂时无法读取会话选择状态。', { exact: true }).waitFor();
+    await page.evaluate(() => { window.failNativeChoiceRead = false; });
     expect(await start.count()).toBe(0);
     expect(await progress.getByText('查看启动条件和授权', { exact: true }).count()).toBe(0);
     await page.getByRole('button', { name: '从授权回到任务概况' }).press('Enter');

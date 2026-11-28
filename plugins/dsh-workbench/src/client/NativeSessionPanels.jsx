@@ -243,6 +243,12 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
       {message && <p role="status">{message}</p>}
     </details>;
   }
+  if (handoff.execution?.status === 'pending' && !authorization && !manualFileSession && !grant && !selected && !message) {
+    return <details id={`task-diagnostic-session-${handoff.id}`} className="team-workflow-details managed-session-choice">
+      <summary>会话设置</summary>
+      <p>要选择新建或复用会话，请先完成执行授权。</p>
+    </details>;
+  }
   return <section id={`task-diagnostic-session-${handoff.id}`} className="managed-session-choice execution-isolation-note" aria-label="受管会话选择">
     <div className={onReturnToOverview ? 'task-evidence-heading' : undefined}>
       <h3 tabIndex={-1}>本任务使用哪个受管 Session</h3>
