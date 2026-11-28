@@ -237,6 +237,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     const area = stepId ? Array.from(workflowRegion.current?.querySelectorAll('[data-workflow-step]') ?? [])
       .find((element) => element.dataset.workflowStep === stepId) : workflowRegion.current;
     const nextControl = area?.querySelector(`[data-workflow-action-focus="${kind}"]:not(:disabled)`);
+    const manualResult = kind === 'owner-save' && nextControl?.closest('details.workflow-manual-result');
+    if (manualResult) manualResult.open = true;
     const target = kind === 'owner-save' && !nextControl?.getClientRects().length
       ? area?.querySelector('.workflow-step-heading h5') ?? workflowRegion.current : nextControl ?? workflowRegion.current;
     target?.scrollIntoView({ block: 'center', inline: 'nearest' });
@@ -943,8 +945,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               {collectionProgress && <p role="status">{collectionProgress.label}</p>}
             </div>}
             {result ? <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || Boolean(collectionProgress)}
-              onClick={event => submitResult(event, { action: 'submit' })}>Owner 读取原始结果并提交</button> : <>
-              <label>Owner 手动提交结果<textarea disabled={ownerSaveBlocked} maxLength={4000} rows={3} value={draft.summary ?? ''} onChange={(event) => changeDraft(resultDraftKey, 'summary', event.target.value)} placeholder="填写实际收到的交付结果" /></label>
+              onClick={event => submitResult(event, { action: 'submit' })}>读取原成果并提交复核</button> : <details key={resultDraftKey} className="workflow-manual-result"
+              open={canSubmitRecoveredFiles || ownerSave?.draftKey === resultDraftKey || undefined}>
+              <summary>手动提交成果{draft.summary?.trim() && <small> · 有草稿</small>}</summary>
+              <label>成果说明<textarea disabled={ownerSaveBlocked} maxLength={4000} rows={3} value={draft.summary ?? ''} onChange={(event) => changeDraft(resultDraftKey, 'summary', event.target.value)} placeholder="填写已收到的成果" /></label>
               {canSubmitRecoveredFiles ? <>
                 <p>撤回原授权后，提交返工文件并为执行任务绑定原 Git 工作区。把必交文件和本轮运行报告一并列入绑定范围。提交后仍需独立审核。</p>
                 <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || !draft.summary?.trim()} onClick={event => submitResult(event, {
@@ -954,7 +958,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               <button className="button" type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || !draft.summary?.trim()} onClick={event => submitResult(event, {
                 action: 'submit', summary: draft.summary.trim(),
               })}>提交结果供复核</button>
-            </>}
+            </details>}
           </div>}
           {step.status !== 'planned' && <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
             source={child} agents={agents} statusText={statusText} busy={busy}
