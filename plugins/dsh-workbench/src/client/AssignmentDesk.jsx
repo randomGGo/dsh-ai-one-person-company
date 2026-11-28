@@ -202,7 +202,7 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
 }
 
 export function AssignmentArchive({ adapter, archiveState, revision, visible, targets, goalNextSteps, onOpenTarget, onOpenTask,
-  returnFile, onReturnFileShown, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
+  archiveDisclosure, returnFile, onReturnFileShown, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
   const [expanded, setExpanded] = useState(Boolean(returnFile));
   const [snapshot, setSnapshot] = useState(null);
   const [selectedFile, setSelectedFile] = useState(returnFile?.path ?? null);
@@ -220,7 +220,6 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const [previewRetry, setPreviewRetry] = useState(0);
   const waiting = useRef(false);
   const archiveRead = useRef(null);
-  const archiveDisclosure = useRef(null);
   const returningTarget = useRef(null);
   const filePicker = useRef(null);
   const preferenceInput = useRef(null);

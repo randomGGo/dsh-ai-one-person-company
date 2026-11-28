@@ -611,6 +611,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [deskProjectsAwaitingSync, setDeskProjectsAwaitingSync] = useState(null);
   const deskGoalInput = useRef(null);
   const deskArchiveReturnFocus = useRef(false);
+  const deskGenericArchiveDisclosure = useRef(null);
   const deskTasksHeading = useRef(null);
   useEffect(() => {
     const input = deskGoalInput.current;
@@ -4069,6 +4070,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setArchiveOpenRequest({ key: globalThis.crypto.randomUUID(), openSettings: action });
     return true;
   };
+  const openDeskArchiveShortcut = () => {
+    const summary = deskGenericArchiveDisclosure.current;
+    if (deskArchiveState === 'unbound' && summary) {
+      summary.parentElement.open = true;
+      revealTaskControl(summary, null, 'start');
+      return;
+    }
+    openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location');
+  };
   const closeDeskArchive = () => {
     deskArchiveReturnFocus.current = true;
     setDeskPersonalOpen(false);
@@ -4540,8 +4550,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
           <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('todo')) openTodoComposer(); }}>手动交办</button>
           {workspace.archiveWorkspaceCapability && <button className="button assignment-archive-shortcut" type="button" disabled={busy}
-            onClick={() => openDeskArchiveSettings(deskArchiveState === 'ready' ? 'browse' : 'location')}>
-            {deskArchiveState === 'ready' ? '打开已绑定档案' : deskArchiveState === 'unavailable' ? '检查已绑定档案' : '协作档案'}
+            onClick={openDeskArchiveShortcut}>
+            {{ ready: '打开已绑定档案', unbound: '打开通用档案', unavailable: '检查已绑定档案',
+              failed: '检查档案状态', loading: '协作档案设置' }[deskArchiveState]}
             {deskArchiveFolder && <span title={deskArchiveFolder}> · {deskArchiveFolder}</span>}
           </button>}
           {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
@@ -4558,6 +4569,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           })} />
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={`${workspace.workspaceRevision ?? ''}:${deskArchiveGoalRevision}`} visible={pageVisible}
           targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} onOpenTarget={openDeskTarget}
+          archiveDisclosure={deskGenericArchiveDisclosure}
           returnFile={deskArchiveReturnFile} onReturnFileShown={() => setDeskArchiveReturnFile(null)}
           onOpenTask={(task, file, trigger) => viewOverviewHandoff(task, {
             trigger, expectedCardId: task.cardId, overviewTaskSource: 'desk', deskArchiveFile: file,

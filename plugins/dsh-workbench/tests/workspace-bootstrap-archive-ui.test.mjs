@@ -624,7 +624,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByText(/成果验收.*已验收 2 \/ 2 项/u).and(desk.locator(':focus')).waitFor();
       await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await draftGoal.fill('查看档案时保留的目标');
-      await desk.getByText('查看通用协作档案', { exact: true }).click();
+      const archiveShortcut = desk.getByRole('group', { name: '交办台快捷入口', exact: true })
+        .getByRole('button', { name: '打开通用档案', exact: true });
+      await archiveShortcut.press('Enter');
+      const genericSummary = desk.getByText('查看通用协作档案', { exact: true });
+      await genericSummary.and(desk.locator(':focus')).waitFor();
+      expect(await genericSummary.evaluate(element => element.parentElement.open)).toBe(true);
+      expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
       const archiveFiles = desk.getByRole('combobox', { name: '档案文件' });
       await archiveFiles.getByRole('option', { name: '项目 合成项目', exact: true }).waitFor({ state: 'attached' });
       const pendingInArchive = desk.getByRole('list', { name: '待安排的目标', exact: true });
