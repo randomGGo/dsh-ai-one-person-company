@@ -145,7 +145,10 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     await workflow.getByRole('button', { name: /^查看协调结果：合成日报事件 9/u }).waitFor();
     const stepButton = workflow.getByRole('button', { name: /^查看待复核步骤：合成日报事件 9/u });
     await stepButton.press('Enter');
-    await page.getByRole('heading', { name: /第九条的交付步骤/u }).and(page.locator(':focus')).waitFor();
+    const reviewStep = page.locator('[data-workflow-step]').filter({ has: page.getByRole('heading', { name: /第九条的交付步骤/u }) });
+    const reviewControl = reviewStep.getByText('自行复核', { exact: true }).and(page.locator(':focus'));
+    await reviewControl.waitFor();
+    await reviewStep.getByText('核对合成交付', { exact: true }).waitFor();
     await page.getByRole('button', { name: '返回 CEO 日报', exact: true }).press('Enter');
     await stepButton.and(page.locator(':focus')).waitFor();
     expect(await date.inputValue()).toBe(selectedDate);
@@ -168,7 +171,7 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     await view.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
     const projectWorkflow = page.locator('.overview-project-list').getByRole('button', { name: /^查看工作流：合成日报事件 9/u });
     await projectWorkflow.press('Enter');
-    await page.getByRole('heading', { name: /第九条的交付步骤/u }).and(page.locator(':focus')).waitFor();
+    await reviewControl.waitFor();
     await page.getByRole('button', { name: '返回业务卡', exact: true }).press('Enter');
     await projectWorkflow.and(page.locator(':focus')).waitFor();
     const projects = page.locator('.overview-project-list');
@@ -181,7 +184,7 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     await projects.getByRole('button', { name: /待跟进交办/u }).press('Enter');
     const cycleWorkflow = projects.locator('.overview-project-cycle').getByRole('button', { name: /^查看工作流：合成日报事件 9/u });
     await cycleWorkflow.press('Enter');
-    await page.getByRole('heading', { name: /第九条的交付步骤/u }).and(page.locator(':focus')).waitFor();
+    await reviewControl.waitFor();
     await page.getByRole('button', { name: '返回项目周期', exact: true }).press('Enter');
     await cycleWorkflow.and(page.locator(':focus')).waitFor();
   } finally { await browser.close(); }

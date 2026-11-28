@@ -462,7 +462,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
 }
 
 export function WorkflowDeliveryDetail({ step, review, source, agents, statusText, onViewDeliverables, onViewWorkspace, onAccept, onPreviewFile,
-  onPreviewHistoricalFile, onRefresh, onFocusReceipt, acceptanceNote = '', onAcceptanceNoteChange, busy = false }) {
+  onPreviewHistoricalFile, onRefresh, onFocusReceipt, acceptanceNote = '', onAcceptanceNoteChange, nextDeliveryAction, busy = false }) {
   const [fileObservations, setFileObservations] = useState(() => new Map());
   const acceptanceRef = useRef(null);
   const openAcceptance = () => focusDeliveryAcceptance(acceptanceRef.current, onFocusReceipt);
@@ -545,6 +545,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       files={files} filesReady={filesReady} fileTargetId={fileTargetId} previewUnavailable={previewUnavailable}
       busy={busy} onAccept={onAccept} onRefresh={onRefresh}
       note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} acceptanceRef={acceptanceRef} onOpenAcceptance={openAcceptance} />
+    {accepted && nextDeliveryAction}
     {accepted && <HistoricalRequiredFiles attempt={attempt} acceptance onPreview={onPreviewHistoricalFile}
       files={acceptedFiles.filter(file => requiredFiles.includes(file.path)).map(file => file.path)} />}
   </section>;

@@ -1136,6 +1136,9 @@ async function withWorkflowDeliveryFixture(run) {
           ...(hasDeliveryFile ? { childHandoffId: child.id, requiredFiles: hasTwoFiles ? ['delivery.txt', 'report.txt'] : ['delivery.txt'] } : {}) };
         const another = { ...step, id: 'other-step', title: '核对另一份成果', attempt: 1,
           attempts: [{ ...attempt, attempt: 1, resultDigest: 'c'.repeat(64) }] };
+        const followup = acceptanceScenario === 'review-owner-next-plan'
+          ? [{ id: 'next-plan', title: '整理复核记录', acceptance: '交出核对清单', attempt: 0, status: 'planned' }]
+          : acceptanceScenario === 'review-owner-next-acceptance' ? [another] : [];
         const isMultiple = acceptanceScenario === 'multiple';
         const alreadyAccepted = { ...step, attempts: [first, second, { ...attempt,
           deliveryAcceptance: { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: attempt.resultDigest, note: '其他窗口已接受',
@@ -1144,7 +1147,7 @@ async function withWorkflowDeliveryFixture(run) {
         const submitted = { ...step, status: 'submitted', assigneeId: agent.id, childHandoffId: child.id, review: null };
         const rework = { ...step, status: 'rework', attempt: 2, assigneeId: agent.id, attempts: [first, second] };
         const workflow = dispatchScenario ? { status: 'active', handoffId: task.id, steps: [rework] }
-          : reviewScenario ? { status: 'active', handoffId: task.id, steps: [submitted] } : { status: 'complete', handoffId: task.id,
+          : reviewScenario ? { status: 'active', handoffId: task.id, steps: [submitted, ...followup] } : { status: 'complete', handoffId: task.id,
           steps: isMultiple ? [step, another] : [acceptanceScenario === 'already-accepted' || hasAcceptedOriginals ? alreadyAccepted : step] };
         const pending = (reviewScenario || dispatchScenario || acceptedNavigation ? [] : [step, ...(isMultiple ? [another] : [])]).map(item => ({
           handoffId: task.id, stepId:item.id, stepTitle: item.title,
@@ -1306,7 +1309,7 @@ async function withWorkflowDeliveryFixture(run) {
             const base = ownerReviewScenario ? savedWorkflow : workflow;
             const currentStep = ownerReviewScenario ? base.steps[0] : step;
             savedWorkflow = { ...base, steps: [{ ...currentStep, attempts: [first, second,
-              { ...currentStep.attempts.at(-1), deliveryAcceptance }] }] };
+              { ...currentStep.attempts.at(-1), deliveryAcceptance }] }, ...base.steps.slice(1)] };
             if (otherWindow) throw new Error('goal-workflow-delivery-acceptance-already-recorded');
             if (acceptanceScenario === 'held-save') {
               const captured = savedWorkflow;
@@ -1321,8 +1324,9 @@ async function withWorkflowDeliveryFixture(run) {
               window.reviewWrites.push(input);
               const ownerReview = { decision: input.decision, note: input.note, ownerSaveId: input.ownerSave.id,
                 reviewedAt: '2026-11-20T00:00:00.000Z', reviewedBy: { source: 'owner' } };
-              savedWorkflow = { ...workflow, status: 'complete', steps: [{ ...submitted, status: 'accepted', review: ownerReview,
-                attempts: [first, second, { ...attempt, review: ownerReview }] }] };
+              savedWorkflow = { ...workflow, status: followup.some(step => step.status === 'planned') ? 'active' : 'complete',
+                steps: [{ ...submitted, status: 'accepted', review: ownerReview,
+                  attempts: [first, second, { ...attempt, review: ownerReview }] }, ...followup] };
               if (acceptanceScenario === 'review-owner-lost') throw new Error('fixture lost reply after recording review');
               return savedWorkflow;
             }
@@ -1499,9 +1503,11 @@ const expectFocusInView = target => expect.poll(() => target.evaluate(element =>
 
 it('leads confirmed Owner reviews to the current delivery for final acceptance', () =>
   withWorkflowDeliveryFixture(async ({ openTodo, applyWorkspaceStyles }) => {
-    for (const scenario of ['review-owner-files', 'review-owner-lost']) {
+    for (const scenario of ['review-owner-files', 'review-owner-lost', 'review-owner-next-plan', 'review-owner-next-acceptance']) {
       const hasFile = scenario === 'review-owner-files';
-      const page = await openTodo(scenario, hasFile ? 940 : 1200);
+      const hasNextPlan = scenario === 'review-owner-next-plan';
+      const hasNextAcceptance = scenario === 'review-owner-next-acceptance';
+      const page = await openTodo(scenario, hasFile || hasNextPlan ? 940 : 1200);
       await applyWorkspaceStyles(page);
       await page.getByLabel('其他状态').selectOption('recent');
       await page.getByRole('region', { name: '任务筛选结果' })
@@ -1512,7 +1518,7 @@ it('leads confirmed Owner reviews to the current delivery for final acceptance',
       await flow.getByRole('textbox', { name: '复核说明' }).fill('已按本轮验收标准核对。');
       await flow.getByRole('button', { name: '记录复核通过', exact: true }).press('Enter');
       const acceptance = '#workflow-delivery-acceptance-fixture-step';
-      if (!hasFile) {
+      if (scenario === 'review-owner-lost') {
         expect(await flow.locator(acceptance).count()).toBe(0);
         const recheck = flow.getByRole('button', { name: '核对保存结果', exact: true });
         await expect.poll(() => recheck.isEnabled()).toBe(true);
@@ -1527,12 +1533,27 @@ it('leads confirmed Owner reviews to the current delivery for final acceptance',
         await flow.getByText('合成交付文件 v1', { exact: true }).waitFor();
         await flow.getByRole('button', { name: '继续终验', exact: true }).press('Enter');
       }
+      const nextPlan = flow.getByRole('button', { name: /安排下一步/ });
+      const nextAcceptance = flow.getByRole('button', { name: /验收下一项/ });
+      expect(await nextPlan.count() + await nextAcceptance.count()).toBe(0);
       await flow.getByRole('button', { name: '接受此版本', exact: true }).press('Enter');
       await flow.getByText('已确认第 3 轮交付', { exact: false }).waitFor();
       expect(await page.evaluate(() => window.fixture.accepted)).toEqual({
         handoffId: 'fixture-task', stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64),
         ...(hasFile && { fileEvidence: { revision: 1, files: [{ path: 'delivery.txt', digest: '1'.repeat(64) }] } }),
       });
+      if (hasNextPlan) {
+        await nextPlan.press('Enter', { timeout: 2000 });
+        await expectFocusInView(flow.getByRole('combobox', { name: '手动派发执行人 · 步骤 2' }));
+        expect(await flow.getByText('交出核对清单', { exact: true }).isVisible()).toBe(true);
+      } else if (hasNextAcceptance) {
+        await nextAcceptance.press('Enter', { timeout: 2000 });
+        await expectFocusInView(flow.locator('#workflow-delivery-acceptance-other-step[open] > summary'));
+      } else {
+        expect(await nextPlan.count() + await nextAcceptance.count()).toBe(0);
+      }
+      expect(await page.evaluate(() => ({ accepts: window.deliveryWrites(), dispatches: window.dispatchWrites.length })))
+        .toEqual({ accepts: 1, dispatches: 0 });
       await page.close();
     }
   }), 20_000);

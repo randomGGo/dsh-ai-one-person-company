@@ -12,7 +12,7 @@ import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evide
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { goalWorkflowOwnerSaveBinding, goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { openWorkflowSourceHandoff, workflowExecutionActivity, workflowParentLink } from './workspace-navigation.mjs';
-import { workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
+import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
@@ -317,6 +317,27 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     const target = document.getElementById(deliveryAcceptanceId(stepId));
     return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target, onFocusDeliveryReceipt));
   };
+  const focusWorkflowStep = (stepId) => {
+    const step = Array.from(workflowRegion.current?.querySelectorAll('[data-workflow-step]') ?? [])
+      .find(element => element.dataset.workflowStep === stepId);
+    const heading = step?.querySelector('header > h5');
+    if (!heading) return false;
+    const status = workflow?.steps.find(item => item.id === stepId)?.status;
+    const nextControl = status === 'planned'
+      ? step.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)')
+        ?? step.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
+      : step.querySelector(status === 'submitted' ? workflowReviewNext
+        : '[data-workflow-child-start]:not(:disabled), [data-workflow-child-result]:not(:disabled)');
+    if (status === 'submitted' || nextControl?.hasAttribute('data-workflow-child-result')) {
+      const criteria = step.querySelector('details.workflow-step-criteria');
+      if (criteria) criteria.open = true;
+    }
+    if (onFocusDeliveryReceipt) onFocusDeliveryReceipt(nextControl || heading, heading, {
+      withinTaskPane: true, keepTargetVisible: Boolean(nextControl),
+    });
+    else (nextControl || heading).focus();
+    return true;
+  };
   useEffect(() => {
     const pending = deliveryActionFocus.current;
     if (!pending) return;
@@ -345,21 +366,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     const frame = requestAnimationFrame(() => {
       const region = workflowRegion.current;
       if (region && region.ownerDocument.activeElement === region) {
-        const step = Array.from(region.querySelectorAll('[data-workflow-step]'))
-          .find(element => element.dataset.workflowStep === stepFocus.stepId);
-        const heading = step?.querySelector('header > h5');
-        const status = workflow?.steps.find(item => item.id === stepFocus.stepId)?.status;
-        const nextControl = status === 'planned'
-          ? step?.querySelector('[data-workflow-dispatch-assignee]:not(:disabled)')
-            ?? step?.querySelector('[data-workflow-action-focus="dispatch"]:not(:disabled)')
-          : step?.querySelector(status === 'submitted' ? workflowReviewNext
-            : '[data-workflow-child-start]:not(:disabled), [data-workflow-child-result]:not(:disabled)');
-        if (status === 'submitted' || nextControl?.hasAttribute('data-workflow-child-result')) {
-          const criteria = step?.querySelector('details.workflow-step-criteria');
-          if (criteria) criteria.open = true;
-        }
-        setStepFocusMessage(heading ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
-        if (heading) onFocusDeliveryReceipt?.(nextControl || heading, heading, { withinTaskPane: true, keepTargetVisible: Boolean(nextControl) });
+        setStepFocusMessage(focusWorkflowStep(stepFocus.stepId) ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
       }
       onStepFocused?.(stepFocus);
     });
@@ -666,6 +673,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const archiveProgress = actionActivity?.scope === scope && actionActivity.kind === 'archive' && !actionActivity.finished;
   const canAcceptDelivery = !archiveUnconfirmed && workflow?.status !== 'archived' && typeof adapter.recordGoalWorkflowDeliveryAcceptance === 'function';
   const unconfirmedDeliveries = pendingWorkflowDeliveryAcceptances(workflow);
+  const nextAcceptance = canAcceptDelivery ? unconfirmedDeliveries[0] : null;
+  const activeStep = nextAcceptance ? null : activeWorkflowStep(workflow);
+  const nextDeliveryAction = nextAcceptance ? <button className="button button-primary" type="button" disabled={busy}
+    onClick={() => openDeliveryAcceptance(nextAcceptance.stepId)}>验收下一项 · {nextAcceptance.stepTitle}</button>
+    : activeStep?.status === 'planned' && <button className="button button-primary" type="button" disabled={busy}
+      onClick={() => focusWorkflowStep(activeStep.stepId)}>安排下一步 · {activeStep.title}</button>;
   const completedDelivery = workflow?.status === 'complete' ? completedWorkflowDeliverySummary(workflow) : null;
   const completedStatus = completedDelivery && completedDelivery.acceptedSteps === completedDelivery.totalSteps
     ? '已全部终验' : '步骤复核已完成';
@@ -1008,6 +1021,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           </div>}
           {step.status !== 'planned' && <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
             source={child} agents={agents} statusText={statusText} busy={busy}
+            nextDeliveryAction={nextDeliveryAction}
             onPreviewFile={step.result && resultDigest && child && inspectAttemptFile
               ? (file, logDigest) => inspectAttemptFile({ attempt: step.attempt, resultDigest, file, ...(logDigest ? { logDigest } : {}) })
               : undefined}
