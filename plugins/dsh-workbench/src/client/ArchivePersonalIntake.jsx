@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { advancePersonalArchive, buildPersonalArchiveFiles, isProjectArchiveDraft, normalizePersonalArchiveInput, personalArchiveEntryIssues,
   parsePersonalArchiveDraft, personalArchiveFieldLimit, personalArchivePasteLimit, personalArchivePrompt,
   personalArchiveQuestions } from '../shared/personal-archive.mjs';
+import { personalArchiveProjectDetails, personalArchiveTaskDetails } from '../shared/personal-archive-projects.mjs';
 import './archive-personal-intake.css';
 
 const blank = () => Object.fromEntries(personalArchiveQuestions.map(({ key }) => [key, '']));
@@ -177,14 +178,16 @@ function ProjectArchiveReview({ draft, onChange, busy }) {
   const issues = personalArchiveEntryIssues(draft);
   const detailFields = [['status', '当前进展'], ['nextStep', '下一步'], ['decisions', '已确认决定'], ['evidence', '已发生的操作与证据']];
   const groups = [
-    { key: 'projects', label: '项目', fields: [['scope', '目标与范围'], ...detailFields] },
-    { key: 'tasks', label: '任务', fields: [['goal', '任务目标'], ...detailFields] },
+    { key: 'projects', label: '项目', fields: [['scope', '目标与范围'], ...detailFields], extraLabel: '验收、技术与发布',
+      extraFields: Object.entries(personalArchiveProjectDetails).map(([key, detail]) => [key, detail.label]) },
+    { key: 'tasks', label: '任务', fields: [['goal', '任务目标'], ...detailFields], extraLabel: '验收、资料与待确认',
+      extraFields: Object.entries(personalArchiveTaskDetails) },
   ];
   const update = (group, index, key, value) => onChange(current => ({ ...current,
     [group]: current[group].map((item, position) => position === index ? { ...item, [key]: value } : item),
   }));
 
-  return groups.filter(({ key }) => draft[key].length).map(({ key, label, fields }) => {
+  return groups.filter(({ key }) => draft[key].length).map(({ key, label, fields, extraLabel, extraFields }) => {
     const tasks = key === 'tasks';
     const needsReview = tasks ? issues.tasks.some(issue => issue.missingName || issue.invalidProject) : issues.projects.some(Boolean);
     return <details key={key} className="personal-intake-group">
@@ -195,6 +198,9 @@ function ProjectArchiveReview({ draft, onChange, busy }) {
         const project = tasks ? draft.projects[(item.projectIndex ?? 0) - 1] : undefined;
         const projectName = invalidProject ? '项目归属待修正'
           : project ? project.name.trim() || '未命名项目' : '独立或归属待确认';
+        const editField = ([field, caption]) => <label key={field}>{caption}
+          <textarea rows={2} value={item[field] ?? ''} maxLength={personalArchiveFieldLimit} disabled={busy}
+            onChange={event => update(key, index, field, event.target.value)} /></label>;
         return <details className="personal-intake-file" key={index}>
           <summary>{item.name.trim() || `未命名${label}`}{tasks && ` · ${projectName}`}
             {nameIssue && <small> · 名称待修正</small>}</summary>
@@ -207,10 +213,12 @@ function ProjectArchiveReview({ draft, onChange, busy }) {
               <option value="">独立或归属待确认</option>
               {draft.projects.map((value, position) => <option key={position} value={position + 1}>{value.name.trim() || '未命名项目'}</option>)}
             </select>{invalidProject && <small>请选择所属项目，或设为独立任务。</small>}</label>}
-            {fields.map(([field, caption]) => <label key={field}>{caption}
-              <textarea rows={2} value={item[field] ?? ''} maxLength={personalArchiveFieldLimit} disabled={busy}
-                onChange={event => update(key, index, field, event.target.value)} /></label>)}
+            {fields.map(editField)}
           </div>
+          <details className="personal-intake-group">
+            <summary>{extraLabel}{extraFields.some(([field]) => item[field]?.trim()) && <small> · 已填写</small>}</summary>
+            <div className="personal-intake-review-fields personal-intake-item-fields">{extraFields.map(editField)}</div>
+          </details>
         </details>;
       })}
     </details>;

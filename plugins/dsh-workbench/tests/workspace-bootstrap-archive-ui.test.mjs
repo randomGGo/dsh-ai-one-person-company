@@ -678,8 +678,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('button', { name: '返回粘贴草稿' }).press('Enter');
       const multiDraft = { background: '合成背景', preference: '用中文报告', bounds: '仅合成测试', projects: [
         { name: '安装项目', scope: '安装说明', status: '初稿完整', nextStep: '检查' },
-        { name: '运营项目', scope: '简化发布', status: '', nextStep: '' },
-      ], tasks: [{ name: '合成任务', goal: '流程验证', status: '', nextStep: '', projectIndex: 1 }] };
+        { name: '运营项目', scope: '简化发布', status: '', nextStep: '', acceptance: '列出发布步骤' },
+      ], tasks: [{ name: '合成任务', goal: '流程验证', status: '', nextStep: '', projectIndex: 1, materials: '上一版说明' }] };
       await paste.fill(JSON.stringify({ ...multiDraft,
         projects: [multiDraft.projects[0], { ...multiDraft.projects[1], name: multiDraft.projects[0].name }],
         tasks: [{ ...multiDraft.tasks[0], name: '', projectIndex: 3 }],
@@ -689,17 +689,20 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const create = desk.getByRole('button', { name: '确认新建并绑定' });
       expect(await create.isEnabled()).toBe(false);
       expect(await desk.getByText(/^预览将创建的文件/).count()).toBe(0);
-      const projectsToFix = desk.locator('.personal-intake-group > summary').filter({ hasText: /^项目（2）.*待核对/u });
+      const projectsToFix = desk.locator('.personal-intake-group > summary').filter({ hasText: /^项目（2）/u });
+      expect(await projectsToFix.innerText()).toContain('待核对');
       await projectsToFix.press('Enter');
       const projectToRename = projectsToFix.locator('..').locator('details.personal-intake-file').nth(1);
-      await projectToRename.locator('summary').press('Enter');
+      await projectToRename.locator(':scope > summary').press('Enter');
       await projectToRename.getByText('项目名称重复，请改成不同的名称。', { exact: true }).waitFor();
       await projectToRename.getByRole('textbox', { name: /^项目名称/u }).fill('运营项目');
+      await projectToRename.getByText(/验收、技术与发布.*已填写/u).press('Enter');
+      await projectToRename.getByRole('textbox', { name: '需求与验收' }).fill('读者能按三步完成发布');
 
       const tasksToFix = desk.locator('.personal-intake-group > summary').filter({ hasText: /^任务（1）.*待核对/u });
       await tasksToFix.press('Enter');
       const task = desk.locator('details.personal-intake-file').filter({ has: desk.getByText(/项目归属待修正/u) });
-      await task.locator('summary').press('Enter');
+      await task.locator(':scope > summary').press('Enter');
       await task.getByText('填写任务名称。', { exact: true }).waitFor();
       await task.getByRole('textbox', { name: /^任务名称/u }).fill('合成任务');
       expect(await create.isEnabled()).toBe(false);
@@ -709,11 +712,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByText(/^项目档案（\d+ 项）$/u).press('Enter');
       await desk.getByText('04-项目档案/项目-02-运营项目/00-项目入口.md', { exact: true }).press('Enter');
       await desk.getByText(/## 关联任务\s+- \[合成任务\]/u).waitFor();
+      await desk.getByText('04-项目档案/项目-02-运营项目/04-需求与验收.md', { exact: true }).press('Enter');
+      await desk.getByText(/# 需求与验收\s+读者能按三步完成发布/u).waitFor();
       expect(await desk.evaluate(() => window.createdArchive)).toBeUndefined();
       await create.click();
       await desk.getByText('协作档案已新建并绑定。', { exact: true }).waitFor();
       await input.and(desk.locator(':focus')).waitFor();
-      expect(await desk.evaluate(() => window.createdArchive)).toEqual({ ...multiDraft, tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }] });
+      expect(await desk.evaluate(() => window.createdArchive)).toEqual({ ...multiDraft,
+        projects: [multiDraft.projects[0], { ...multiDraft.projects[1], acceptance: '读者能按三步完成发布' }],
+        tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }],
+      });
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
       await desk.getByRole('button', { name: '去同步项目', exact: true }).press('Enter');
       await desk.getByRole('button', { name: '同步到总览', exact: true }).and(desk.locator(':focus')).press('Enter');

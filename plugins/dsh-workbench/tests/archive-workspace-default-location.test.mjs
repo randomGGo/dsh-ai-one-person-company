@@ -198,15 +198,17 @@ describe('default archive initialization', () => {
   it('binds separate projects and tasks with readable sources and verified cross-references', async () => {
     const { adapter, base } = await fixture({ withDocuments: true });
     const draft = { background: '合成背景', preference: '先给结论', bounds: '只使用合成资料', projects: [
-      { name: '../发布[一期]', scope: '只支持桌面', status: '候选已打包', nextStep: '进行安装检查', decisions: '发布仅限桌面', evidence: '已生成候选 123' },
-      { name: '内容项目', scope: '帮助文档', status: '已核对术语', nextStep: '撰写首篇说明' },
+      { name: '../发布[一期]', scope: '只支持桌面', status: '候选已打包', nextStep: '进行安装检查', decisions: '发布仅限桌面', evidence: '已生成候选 123',
+        acceptance: '首装后能保存一条交办', deployment: '已核实适用 Windows 桌面宿主', verification: '隔离安装已检查，正式发布待确认' },
+      { name: '内容项目', scope: '帮助文档', status: '已核对术语', nextStep: '撰写首篇说明', deployment: '  ' },
     ], tasks: [
-      { name: '检查', goal: '核对安装步骤', status: '下载已核对', nextStep: '核对首次启动', projectIndex: 1, evidence: '已读回本机样例' },
+      { name: '检查', goal: '核对安装步骤', status: '下载已核对', nextStep: '核对首次启动', projectIndex: 1, evidence: '已读回本机样例',
+        acceptance: '三步均可按说明完成', materials: '上一版安装说明', constraints: '只检查桌面宿主', openQuestions: '默认安装路径待核对' },
       { name: '检查', goal: '核对说明用词', status: '第 1 版已读', nextStep: '确认名词', projectIndex: 2, decisions: '采用原名称' },
       { name: '独立事项', goal: '整理参考列表', status: '', nextStep: '', projectIndex: null },
     ] };
     const parsed = parsePersonalArchiveDraft(JSON.stringify(draft));
-    expect(parsed).toEqual(draft);
+    expect(parsed).toEqual({ ...draft, projects: [draft.projects[0], { ...draft.projects[1], deployment: '' }] });
     const first = '04-项目档案/项目-01-发布-一期';
     const second = '04-项目档案/项目-02-内容项目';
     const firstTask = '02-任务档案/任务-01-检查';
@@ -228,7 +230,16 @@ describe('default archive initialization', () => {
     expect(await read(`${second}/00-项目入口.md`)).toContain(`../../${secondTask}/00-任务入口.md`);
     expect(await read(`${first}/02-项目当前状态.md`)).toContain('进行安装检查');
     expect(await read(`${first}/03-项目决定记录.md`)).toContain('发布仅限桌面');
+    expect(await read(`${first}/04-需求与验收.md`)).toContain('首装后能保存一条交办');
+    expect(await read(`${first}/05-技术与部署.md`)).toContain('已核实适用 Windows 桌面宿主');
+    expect(await read(`${first}/06-测试与发布.md`)).toContain('正式发布待确认');
+    expect(await read(`${first}/00-项目入口.md`)).toContain('[测试与发布](06-测试与发布.md)');
+    expect(Object.keys(generated).filter(file => file.startsWith(`${second}/`))).toHaveLength(4);
     expect(await read(`${first}/07-执行记录/01-建档前执行记录.md`)).toContain('已生成候选 123');
+    expect(await read(`${firstTask}/01-任务背景与目标.md`)).toContain('## 完成标准\n\n三步均可按说明完成');
+    expect(await read(`${firstTask}/01-任务背景与目标.md`)).toContain('## 已有资料\n\n上一版安装说明');
+    expect(await read(`${firstTask}/01-任务背景与目标.md`)).toContain('## 限制与要求\n\n只检查桌面宿主');
+    expect(await read(`${firstTask}/02-当前状态.md`)).toContain('## 待确认项\n\n默认安装路径待核对');
     expect(await read(`${firstTask}/04-执行记录.md`)).toContain('已读回本机样例');
     expect(await read(`${secondTask}/03-已确认决定.md`)).toContain('采用原名称');
     expect(await read('02-任务档案/任务-03-独立事项/00-任务入口.md')).toContain('所属项目：独立或待确认');

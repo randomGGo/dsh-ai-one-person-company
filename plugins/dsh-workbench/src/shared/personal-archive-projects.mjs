@@ -1,5 +1,14 @@
 const rootPaths = { project: '04-项目档案', task: '02-任务档案' };
+export const personalArchiveProjectDetails = {
+  acceptance: { label: '需求与验收', file: '04-需求与验收.md' },
+  deployment: { label: '技术与部署', file: '05-技术与部署.md' },
+  verification: { label: '测试与发布', file: '06-测试与发布.md' },
+};
+export const personalArchiveTaskDetails = {
+  acceptance: '完成标准', materials: '已有资料', constraints: '限制与要求', openQuestions: '待确认项',
+};
 const formatHeading = (label, text) => `## ${label}\n\n${text.trim() || '待确认。'}\n\n`;
+const optionalHeading = (label, text) => text?.trim() ? formatHeading(label, text) : '';
 const numberedFolder = (label, name, index) => {
   const number = String(index + 1).padStart(2, '0');
   const words = name.normalize('NFKC').match(/[\p{L}\p{N}]+/gu);
@@ -31,7 +40,14 @@ export function addProjectArchiveFiles(files, { projects, tasks }) {
     const taskLinks = listLinks(taskEntries.filter(task => task.projectIndex === index + 1), `../../${rootPaths.task}/`);
     const evidence = project.evidence?.trim();
     const evidencePath = '07-执行记录/01-建档前执行记录.md';
-    files[`${folder}/${project.entry}`] = `# ${escapeLabel(project.name)}\n\n- [项目目标与范围](01-项目目标与范围.md)\n- [项目当前状态](02-项目当前状态.md)\n- [项目决定记录](03-项目决定记录.md)\n${evidence ? `- [项目执行记录](${evidencePath})\n` : ''}${taskLinks ? `\n## 关联任务\n\n${taskLinks}` : ''}`;
+    const detailLinks = [];
+    for (const [key, { label, file }] of Object.entries(personalArchiveProjectDetails)) {
+      const content = project[key]?.trim();
+      if (!content) continue;
+      files[`${folder}/${file}`] = `# ${label}\n\n${content}\n`;
+      detailLinks.push(`- ${link(label, file)}\n`);
+    }
+    files[`${folder}/${project.entry}`] = `# ${escapeLabel(project.name)}\n\n- [项目目标与范围](01-项目目标与范围.md)\n- [项目当前状态](02-项目当前状态.md)\n- [项目决定记录](03-项目决定记录.md)\n${detailLinks.join('')}${evidence ? `- [项目执行记录](${evidencePath})\n` : ''}${taskLinks ? `\n## 关联任务\n\n${taskLinks}` : ''}`;
     files[`${folder}/01-项目目标与范围.md`] = `# 项目目标与范围\n\n${project.scope.trim() || '待确认。'}\n`;
     files[`${folder}/02-项目当前状态.md`] = `# 项目当前状态\n\n${formatHeading('已知进展或阻塞', project.status)}${formatHeading('下一步', project.nextStep)}`;
     files[`${folder}/03-项目决定记录.md`] = `# 项目决定记录\n\n${project.decisions?.trim() || '当前未登记已确认决定。后续记录用户确认的决定、适用范围和来源。'}\n`;
@@ -43,8 +59,10 @@ export function addProjectArchiveFiles(files, { projects, tasks }) {
     const project = projectEntries[(task.projectIndex ?? 0) - 1];
     const projectLine = project ? `所属项目：${link(project.name, `../../${rootPaths.project}/${project.folder}/${project.entry}`)}` : '所属项目：独立或待确认。';
     files[`${folder}/${task.entry}`] = `# ${escapeLabel(task.name)}\n\n${projectLine}\n\n- [任务背景与目标](01-任务背景与目标.md)\n- [任务当前状态](02-当前状态.md)\n- [已确认决定](03-已确认决定.md)\n- [执行记录](04-执行记录.md)\n`;
-    files[`${folder}/01-任务背景与目标.md`] = `# 任务背景与目标\n\n${task.goal.trim() || '待确认。'}\n`;
-    files[`${folder}/02-当前状态.md`] = `# 当前状态\n\n${formatHeading('已知进展或阻塞', task.status)}${formatHeading('下一步', task.nextStep)}`;
+    const { openQuestions, ...goalFields } = personalArchiveTaskDetails;
+    const goalDetails = Object.entries(goalFields).map(([key, label]) => optionalHeading(label, task[key])).join('');
+    files[`${folder}/01-任务背景与目标.md`] = `# 任务背景与目标\n\n${task.goal.trim() || '待确认。'}\n${goalDetails ? `\n${goalDetails}` : ''}`;
+    files[`${folder}/02-当前状态.md`] = `# 当前状态\n\n${formatHeading('已知进展或阻塞', task.status)}${formatHeading('下一步', task.nextStep)}${optionalHeading(openQuestions, task.openQuestions)}`;
     files[`${folder}/03-已确认决定.md`] = `# 已确认决定\n\n${task.decisions?.trim() || '当前未登记已确认决定。后续按任务范围记录明确决定及来源。'}\n`;
     files[`${folder}/04-执行记录.md`] = `# 执行记录\n\n${task.evidence?.trim() || '档案已建立，尚无可核实的执行记录。'}\n`;
   }
