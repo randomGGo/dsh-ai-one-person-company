@@ -27,9 +27,11 @@ async function fixture({ binding = { root: null, identityValid: true } } = {}) {
   await fs.mkdir(stateDir);
   const handoffs = [{ id: 'task-1', goal: '合成目标 C:\\synthetic\\private', cardId: 'card-1', createdAt: '2026-11-27T00:00:00.000Z', execution: { status: 'completed', error: 'C:\\synthetic\\private' } }];
   const cards = [{ id: 'card-1', projectName: '合成项目' }];
+  const agents = [];
   const progress = [{ projectName: '合成项目', businessStatus: 'paused', lastProgressDate: '2026-11-26', lastProgressNote: '合成进展', statusReason: '' }];
   const targets = [{ id: 'target-1', status: 'pending_attribution', goal: '待归属长目标，不复制全文' }];
   const store = {
+    org: { listAgents: () => agents },
     listHandoffs: () => handoffs,
     listCards: () => cards,
     listProjectProgress: () => progress,
@@ -41,7 +43,7 @@ async function fixture({ binding = { root: null, identityValid: true } } = {}) {
     getArchiveLocation: async () => currentBinding,
     createPersonalArchive: vi.fn(async () => ({ root: path.join(base, 'personal'), created: true, bindingId: 'personal-fixture' })),
   };
-  return { base, stateDir, store, handoffs, targets, currentBinding, archiveWorkspace, service: createGenericArchive({ store, stateDir, archiveWorkspace }) };
+  return { base, stateDir, store, cards, agents, handoffs, targets, currentBinding, archiveWorkspace, service: createGenericArchive({ store, stateDir, archiveWorkspace }) };
 }
 
 describe('generic collaboration archive', () => {
@@ -115,7 +117,7 @@ describe('generic collaboration archive', () => {
   });
 
   it('projects saved targets into the correct task and project stages without listing created tasks twice', async () => {
-    const { service, targets } = await fixture();
+    const { service, cards, agents, targets } = await fixture();
     const pendingFile = '00-入口/04-待归属目标.md';
     const state = await service.getState();
     expect(state.files.find(file => file.path === pendingFile)?.title).toBe('待安排的目标');
@@ -130,14 +132,22 @@ describe('generic collaboration archive', () => {
     targets.push({ id: 'target-3', status: 'pending_attribution', goal: '整理记录 密码：synthetic-example-token' });
     await service.getState();
     const pending = await read(pendingFile);
-    expect(pending).toContain('待创建任务 · 合成项目');
+    expect(pending).toContain('待设置负责人 · 合成项目');
     expect(pending).toContain('待选业务卡片');
     expect(pending).toContain('密码：[已省略]');
     expect(pending).not.toMatch(/target-2|synthetic-example-token|associated|pending_attribution/u);
     const project = await read(projectFile);
-    expect(project).toContain('target-1');
+    expect(project).toContain('待设置负责人 · 合成项目 · 目标编号 target-1');
     expect(project).not.toMatch(/target-2|target-3/u);
     expect(project).toContain('task-1');
+    cards[0].responsibleAgentId = 'owner-1';
+    agents.push({ id: 'owner-1', status: 'enabled', projectName: '其他项目' });
+    await service.getState();
+    expect(await read(pendingFile)).toContain('待更换负责人 · 合成项目');
+    agents[0].projectName = '合成项目';
+    await service.getState();
+    expect(await read(pendingFile)).toContain('待创建交办 · 合成项目');
+    expect(await read(projectFile)).toContain('待创建交办 · 合成项目 · 目标编号 target-1');
     expect(await read('01-个人档案/03-使用习惯观察.md')).toContain('已保存的目标：3\n- 待安排的目标：2');
     expect(await read('01-个人档案/02-AI协作偏好.md')).toContain('尚未保存长期偏好');
   });

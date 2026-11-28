@@ -5,8 +5,10 @@ import { canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
 import { workflowExecutionActivity, workflowReviewActivity, workflowStepActions } from '../shared/workflow-activity.mjs';
+import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 
 export { activeWorkflowStepLabel, workflowExecutionActivity, workflowReviewActivity } from '../shared/workflow-activity.mjs';
+export { canAssignCardAgent };
 
 const OVERVIEW_VIEW_PREFERENCE = 'dsh-workbench-overview-view-v1';
 const OVERVIEW_VIEWS = new Set(['graph', 'list', 'projects']);
@@ -84,10 +86,6 @@ export function taskSearchMatchExcerpt(text, needle) {
   const end = Math.min(text.length, offset + 58);
   const excerpt = text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, '').replace(/\s+/gu, ' ').trim();
   return `${start ? '…' : ''}${excerpt}${end < text.length ? '…' : ''}`;
-}
-
-export function canAssignCardAgent(agent, projectName) {
-  return agent?.status === 'enabled' && (agent.projectName == null || agent.projectName === (projectName || null));
 }
 
 export function describeCardAssignee(card, agent) {

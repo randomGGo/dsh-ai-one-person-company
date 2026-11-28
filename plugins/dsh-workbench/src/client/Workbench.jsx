@@ -25,6 +25,7 @@ import { CardRunHistory } from './CardRunHistory.jsx';
 import { GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
 import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -344,6 +345,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const assignmentDeskEnabled = typeof adapter.getGenericArchiveState === 'function';
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   const cardContexts = useMemo(() => cardSelectionContexts(workspace.cards, { showProject: true }), [workspace.cards]);
+  const deskGoalNextSteps = useMemo(() => {
+    const cards = new Map(workspace.cards.map(card => [card.id, card]));
+    const agents = new Map(workspace.agents.map(agent => [agent.id, agent]));
+    return new Map(workspace.unassignedTargets.filter(target => !target.handoffId)
+      .map(target => [target.id, savedGoalNextStep(target, cards, agents)]));
+  }, [workspace.cards, workspace.agents, workspace.unassignedTargets]);
   const cardLabel = (card) => [card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ');
   // UI-only notes; never written to disk or shared across workspace adapters/bindings.
   const acceptanceDrafts = useMemo(() => new Map(), [adapter, workspace.archiveBindingId]);
@@ -4525,7 +4532,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
             <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
         </div>
-        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsWorkflowDecision={deskWorkflowDecisions} pendingReviews={deskPendingReviews} canArrangeSavedAssignment={canArrangeSavedAssignment}
+        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} needsWorkflowDecision={deskWorkflowDecisions} pendingReviews={deskPendingReviews} canArrangeSavedAssignment={canArrangeSavedAssignment}
           group={deskFilter} onGroupChange={group => {
             if (group !== deskFilter) setDeskTaskLimit(undefined);
             setDeskFilter(group);
@@ -4534,7 +4541,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={`${workspace.workspaceRevision ?? ''}:${deskArchiveGoalRevision}`} visible={pageVisible}
-          targets={workspace.unassignedTargets} onOpenTarget={openDeskTarget}
+          targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} onOpenTarget={openDeskTarget}
           returnFile={deskArchiveReturnFile} onReturnFileShown={() => setDeskArchiveReturnFile(null)}
           onOpenTask={(task, file, trigger) => viewOverviewHandoff(task, {
             trigger, expectedCardId: task.cardId, overviewTaskSource: 'desk', deskArchiveFile: file,

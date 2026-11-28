@@ -985,6 +985,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstGoal.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
       await firstGoal.getByText('目标已保存。可以继续为这项任务新建业务卡片。', { exact: true }).waitFor();
       await filters.getByRole('button', { name: '待我处理 1', exact: true }).waitFor();
+      await tasks.getByRole('button', { name: `${goal} 待新建业务卡片`, exact: true }).waitFor();
       await filters.getByRole('button', { name: '进行中 0', exact: true }).press('Enter');
       await tasks.getByText('当前没有进行中的任务。', { exact: true }).waitFor();
       await firstGoal.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
@@ -1001,10 +1002,21 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await firstGoal.evaluate(() => window.targetAssociation)).toBeUndefined();
       await confirm.press('Enter');
       await guided.getByRole('status').filter({ hasText: '已选好业务卡片。请先确认卡片负责人。' }).waitFor();
+      await guided.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      await filters.getByRole('button', { name: '待我处理 1', exact: true }).press('Enter');
+      await tasks.getByRole('button', { name: `${goal} 待设置负责人`, exact: true }).waitFor();
+      await firstGoal.getByText('查看通用协作档案', { exact: true }).press('Enter');
+      const savedGoalInArchive = firstGoal.getByRole('button', { name: `继续安排：${goal}`, exact: true });
+      await savedGoalInArchive.getByText('待设置负责人', { exact: true }).waitFor();
+      await savedGoalInArchive.press('Enter');
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
       const ownerEditor = firstGoal.getByRole('region', { name: '卡片编辑' });
       await ownerEditor.getByLabel('负责 Agent').selectOption('desk-owner');
       await ownerEditor.getByRole('button', { name: '保存负责人并返回交办', exact: true }).press('Enter');
+      await guided.getByRole('button', { name: '创建交办', exact: true }).and(firstGoal.locator(':focus')).waitFor();
+      await guided.getByRole('button', { name: '返回协作档案', exact: true }).press('Enter');
+      await savedGoalInArchive.getByText('待创建交办', { exact: true }).waitFor();
+      await savedGoalInArchive.press('Enter');
       await guided.getByRole('button', { name: '创建交办', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
       await guided.getByRole('button', { name: '打开任务并安排分工', exact: true }).and(firstGoal.locator(':focus')).press('Enter');
       await firstGoal.getByRole('heading', { name: goal, exact: true }).waitFor();
@@ -1016,7 +1028,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         return bounds.bottom <= Math.min(innerHeight, panel.getBoundingClientRect().bottom);
       })).toBe(true);
       await firstGoal.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
-      await firstGoal.getByRole('heading', { name: '我的任务', exact: true }).waitFor();
+      await firstGoal.getByRole('combobox', { name: '档案文件', exact: true }).and(firstGoal.locator(':focus')).waitFor();
       await filters.getByRole('button', { name: '待我处理 1', exact: true }).press('Enter');
       await tasks.getByRole('button', { name: `${goal} 待安排分工`, exact: true }).press('Enter');
       await firstGoal.getByRole('textbox', { name: '任务标题', exact: true }).and(firstGoal.locator(':focus')).waitFor();

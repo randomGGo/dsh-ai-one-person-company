@@ -102,7 +102,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, pendingReviews, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef }) {
+export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, needsWorkflowDecision, pendingReviews, canArrangeSavedAssignment, group, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef }) {
   const taskList = useRef(null);
   const nextTaskIndex = useRef(null);
   useEffect(() => {
@@ -111,7 +111,7 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
     nextTaskIndex.current = null;
   }, [visibleLimit]);
   const rows = [...targets.filter(target => !target.handoffId).map(target => ({
-    key: 'target:' + target.id, goal: target.goal, group: 'attention', status: target.cardId ? '待创建任务' : '待选业务卡片', target,
+    key: 'target:' + target.id, goal: target.goal, group: 'attention', status: goalNextSteps.get(target.id), target,
   })), ...handoffs.flatMap(handoff => {
     if (attributionGoals.has(handoff.id)) return [];
     if (pendingReviews.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '待你验收', priority: 1, handoff }];
@@ -160,7 +160,7 @@ export function AssignmentTasks({ handoffs, targets, attributionGoals, statusFor
   </section>;
 }
 
-export function AssignmentArchive({ adapter, archiveState, revision, visible, targets, onOpenTarget, onOpenTask,
+export function AssignmentArchive({ adapter, archiveState, revision, visible, targets, goalNextSteps, onOpenTarget, onOpenTask,
   returnFile, onReturnFileShown, onSettings, onCreate, onDismiss, noticeDismissed, busy }) {
   const [expanded, setExpanded] = useState(Boolean(returnFile));
   const [snapshot, setSnapshot] = useState(null);
@@ -404,10 +404,10 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
               <ul className="assignment-task-list assignment-archive-targets" aria-label="待安排的目标">
                 {pendingTargets.map(target => <li key={target.id}>
                   <button className="assignment-task" type="button" disabled={busy} ref={returnFile?.targetId === target.id ? returningTarget : null}
-                    aria-label={'继续安排：' + taskGoalPreview(target.goal)}
+                    aria-label={'继续安排：' + taskGoalPreview(target.goal)} aria-description={goalNextSteps.get(target.id)}
                     onClick={() => onOpenTarget(target.id, { path: selectedPath, sourcePaths: sourceFiles, targetId: target.id, originalOpen })}>
                     <span className="assignment-task-copy">{taskGoalPreview(target.goal)}</span>
-                    <span className="assignment-task-state">{target.cardId ? '待创建交办' : '待选卡片'}</span>
+                    <span className="assignment-task-state">{goalNextSteps.get(target.id)}</span>
                   </button>
                 </li>)}
               </ul>

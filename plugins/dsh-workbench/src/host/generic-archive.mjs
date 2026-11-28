@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { validPersonalArchiveInput } from '../shared/personal-archive.mjs';
 import { PROJECT_BUSINESS_STATUS_LABELS } from '../shared/project-progress.mjs';
 import { activeWorkflowStepLabel } from '../shared/workflow-activity.mjs';
+import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 
 const ROOT_NAME = 'generic-collaboration-archive';
 const USAGE_FILE = 'usage.json';
@@ -62,10 +63,11 @@ function readPreference(markdown) {
   return value === '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。' ? '' : value;
 }
 
-function markdownFiles({ handoffs, cards, progress, usage, unassigned, preference, now,
+function markdownFiles({ handoffs, cards, agents, progress, usage, unassigned, preference, now,
   pendingDeliveries, deliverySummaries, completedWorkflows, activeSteps, reviewRequests }) {
   const files = new Map();
   const cardsById = new Map(cards.map(card => [card.id, card]));
+  const agentsById = new Map(agents.map(agent => [agent.id, agent]));
   const deliveriesByTask = new Map(deliverySummaries.map(item => [item.handoffId, item]));
   const pendingByTask = new Set(pendingDeliveries.map(item => item.handoffId));
   const completedTaskIds = new Set(completedWorkflows);
@@ -84,7 +86,7 @@ function markdownFiles({ handoffs, cards, progress, usage, unassigned, preferenc
   const pendingTargets = unassigned.filter(target => !target.handoffId);
   const pendingTargetLine = (target) => {
     const card = cardsById.get(target.cardId);
-    const status = card ? '待创建任务' : target.cardId ? '待核对业务卡片' : '待选业务卡片';
+    const status = savedGoalNextStep(target, cardsById, agentsById);
     const project = text(card?.projectName);
     return `- ${summary(target.goal, 100)} · ${status}${project ? ` · ${escapeCell(project)}` : ''} · 目标编号 ${escapeCell(target.id)}`;
   };
@@ -244,16 +246,17 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
   }
 
   async function syncFiles(dir) {
-    const [handoffs, cards, progress, usage, unassigned] = await Promise.all([
+    const [handoffs, cards, agents, progress, usage, unassigned] = await Promise.all([
       Promise.resolve().then(() => store.listHandoffs({ includeNativeUsage: false })),
       Promise.resolve().then(() => store.listCards()),
+      Promise.resolve().then(() => store.org?.listAgents?.() ?? []),
       Promise.resolve().then(() => store.listProjectProgress()),
       readUsage(dir),
       Promise.resolve().then(() => typeof store.listUnassignedTargets === 'function' ? store.listUnassignedTargets({ includeHandoffIds: true }) : []),
     ]);
     const ids = new Set(handoffs.map((item) => item.id));
     const validUsage = usage.filter((item) => ids.has(item.handoffId));
-    const generated = markdownFiles({ handoffs, cards, progress, usage: validUsage, unassigned, preference: '', now: now(),
+    const generated = markdownFiles({ handoffs, cards, agents, progress, usage: validUsage, unassigned, preference: '', now: now(),
       pendingDeliveries: goalWorkflow?.listPendingDeliveryAcceptances?.(handoffs) ?? [],
       deliverySummaries: goalWorkflow?.listCompletedDeliverySummaries?.(handoffs) ?? [],
       completedWorkflows: goalWorkflow?.listCompletedWorkflowHandoffIds?.(handoffs) ?? [],
