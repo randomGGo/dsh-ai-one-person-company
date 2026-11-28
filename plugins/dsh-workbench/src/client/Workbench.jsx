@@ -5451,7 +5451,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </div>}
               {item.snapshot?.purpose === 'query' && item.execution?.status === 'pending' && !canFollowSession && typeof adapter.refreshHandoff === 'function'
                 && <button className="button" disabled={busy || preview} onClick={() => refreshHandoff(item)} type="button">{sessionReadback?.action ?? '刷新问答状态'}</button>}
-              {isTask && !workflowProgress && showDirectStartGuidance && <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>}
+              {isTask && !workflowProgress && showDirectStartGuidance
+                && (isProjectPilotHandoff(item) || executionPhase === 'pending' && isUnstartedHandoffExecution(item))
+                && <small>{isProjectPilotHandoff(item) ? '本任务只保存由冻结卡片内容生成的合成结果，不创建 DSH Session。' : '受控 Native 任务需先签发未过期授权并等待模型、工具和请求校验就绪；项目文件仅在批准文件能力并绑定 DSH 工作区及权限后可用，终端和联网不随文件授权启用。'}</small>}
             </div>;
             })())}
           </details>

@@ -71,6 +71,7 @@ it('distinguishes current review stages in the assignment desk and opens the mat
       await row.press('Enter');
       const review = page.locator(`#task-diagnostic-review-${id}`);
       await review.and(page.locator(':focus')).waitFor();
+      await expect.poll(() => page.getByText(/受控 Native 任务需先签发未过期授权/u).count()).toBe(0);
       expect(await review.getByRole('button', { name: '提交验收请求', exact: true }).isDisabled()).toBe(true);
       if (id === 'desk-new') {
         const full = review.getByText(/合成正文末尾$/u);
