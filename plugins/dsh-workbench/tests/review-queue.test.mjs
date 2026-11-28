@@ -420,7 +420,8 @@ it('keeps the CEO daily report action and date ahead of optional scheduling', ()
   expect(markup).toMatch(/<details class="daily-report-current"><summary>定时巡查设置/);
   expect(markup.indexOf('日报日期')).toBeLessThan(markup.indexOf('立即巡查'));
   expect(markup.indexOf('日报日期')).toBeLessThan(markup.indexOf('定时巡查设置'));
-  expect(markup).toContain('当前工作台不会自动创建 schedule');
+  expect(markup).toContain('开启后会创建 DSH 定时提醒');
+  expect(markup).toContain('创建并启用巡查 Schedule');
   expect(markup).toContain('打开 CEO 分析任务');
   expect(markup).not.toContain('创建 CEO 分析任务');
 });

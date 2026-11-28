@@ -19,12 +19,12 @@ describe('workbench review request UI and preview contract', () => {
           queueWaitMs: { average: 12.4, max: 20 }, streamSlotHeldMs: { average: 42, max: 55 } }],
         unattributed: { count: 2, queued: 0, active: 0 } }, lastQueueWaitMs: 20, lastStreamSlotHeldMs: 55 },
     }));
-    expect(markup).toContain('最近 100 次受管请求');
+    expect(markup).toContain('统计最近 100 次请求的已记录时长');
     expect(markup).toContain('verified-provider/frozen-model');
     expect(markup).toContain('完成 1、拒绝 0、取消 1、失败 1');
-    expect(markup).toContain('排队均值/最长 12 / 20 ms');
-    expect(markup).toContain('渠道未知或未覆盖：样本 2');
-    expect(markup).toContain('不代表模型生成时间或费用');
+    expect(markup).toContain('平均 / 最长等待 12 / 20 毫秒');
+    expect(markup).toContain('未能识别渠道的请求 2 次');
+    expect(markup).toContain('模型生成耗时和费用另计');
   });
 
   it('creates one ordinary request bound to the completed result and never simulates reviewer acceptance', async () => {
@@ -69,6 +69,16 @@ describe('workbench review request UI and preview contract', () => {
     const pendingUser = await adapter.createReviewRequest({ handoffId: 'fixture-handoff-completed-user-review', risk: 'important', rationale: '需要用户验收', authorizationRef: null });
     const handoff = workspace.handoffs.find((item) => item.id === 'fixture-handoff-completed');
     const panelProps = { handoff, reviewRequests: [pendingReview], busy: false, preview: true, formatDate: dateLabel, onCreate() {}, onDecide() {}, onDraftDirtyChange() {} };
+    const awaitingResult = { ...handoff, execution: { status: 'pending' } };
+    const emptyMarkup = renderToStaticMarkup(React.createElement(HandoffReviewPanel, {
+      ...panelProps, handoff: awaitingResult, reviewRequests: [],
+    }));
+    expect(emptyMarkup).toBe('');
+    const historicalMarkup = renderToStaticMarkup(React.createElement(HandoffReviewPanel, {
+      ...panelProps, handoff: awaitingResult,
+    }));
+    expect(historicalMarkup).toContain('历史状态：');
+    expect(historicalMarkup).not.toContain('提交验收请求');
     const reviewMarkup = renderToStaticMarkup(React.createElement(HandoffReviewPanel, panelProps));
     expect(reviewMarkup).toContain('待独立复核');
     expect(reviewMarkup).toContain('复制绑定字段');

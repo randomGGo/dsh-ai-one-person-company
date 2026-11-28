@@ -1833,6 +1833,9 @@ export function HandoffReviewPanel({
     } finally { setReadingResult(false); }
   };
   useEffect(() => () => onDraftDirtyChange(false), [handoff.id]);
+  const hasReviewActivity = needsResultRead || readingResult || pendingSubmission || submissionPhase || submissionMessage
+    || pendingDecision || decisionPhase || decisionMessage;
+  if (execution.status !== "completed" && handoffRequests.length === 0 && !hasReviewActivity) return null;
   return <section ref={reviewRegion} id={`task-diagnostic-review-${handoff.id}`} tabIndex={-1} className="review-request-panel" aria-label="结果复核与用户决策">
   <div className="review-request-heading">
     <h4>结果复核与用户决策</h4>
@@ -1973,7 +1976,8 @@ export function HandoffReviewPanel({
         {(rationale || authorizationRef || risk !== "ordinary") && <button className="button" disabled={submissionBlocked} type="button" onClick={() => { cancelDraft(); setSubmissionMessage(""); }}>取消草稿</button>}
       </div>}
     </form>}
-  </> : !handoffRequests.length && allowNewRequest && <p className="review-request-note">只有已有完成结果和执行会话的任务可提交验收请求。</p>}
+  </> : execution.status === "completed" && !handoffRequests.length && allowNewRequest
+    && <p className="review-request-note">当前缺少可用于验收的成果或会话。请先在任务进展中核对执行结果。</p>}
   {preview && <small className="review-preview-note">合成预览：只模拟验收记录，不执行任务或授予权限。</small>}
 </section>;
 }
