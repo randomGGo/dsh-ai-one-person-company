@@ -35,7 +35,30 @@ const fixture = `
     window.archiveSelectedCard = () => cards.splice(cards.findIndex(item => item.id === 'healthy'), 1);
   }
   adapter.getWorkspace = async () => structuredClone({...await base, cards, agents, handoffs, unassignedTargets: targets, nativeTextAuthorizations, teamProposalAgents: [inactive],
+    ...(window.guidedOwnerFixture ? { unassignedTargetHandoffCapability: true } : {}),
     cardArchiveCapability: Boolean(window.cardArchiveFixture)});
+  if (window.guidedOwnerFixture) {
+    adapter.persistentPreview = true;
+    adapter.getGenericArchiveState = async () => ({ status: 'unavailable' });
+    adapter.saveUnassignedTarget = async input => {
+      const saved = { ...input, id: 'first-target', status: 'pending_attribution', cardId: null, createdAt: '2026-11-25T01:00:00Z' };
+      targets.push(saved);
+      return structuredClone(saved);
+    };
+    adapter.updateUnassignedTargetCard = async ({ targetId, cardId, expectedCardId }) => {
+      const target = targets.find(item => item.id === targetId);
+      if (target.cardId !== expectedCardId) throw Error('合成关联已变化');
+      target.cardId = cardId;
+      return structuredClone(target);
+    };
+    adapter.createUnassignedTargetHandoff = async ({ targetId }) => {
+      const target = targets.find(item => item.id === targetId);
+      const card = cards.find(item => item.id === target.cardId);
+      const saved = await adapter.createHandoff({ cardId: card.id, agentId: card.responsibleAgentId, goal: target.goal });
+      target.handoffId = saved.id;
+      return saved;
+    };
+  }
   if (window.cardArchiveFixture) {
     adapter.sharedBridge = true;
     writes.archives = [];
@@ -189,7 +212,7 @@ beforeAll(async () => {
   })).outputFiles[0].text;
 });
 
-async function withWorkbench(test, { firstUse = false, targetRecovery = false, questionRecovery = false, cardArchive = false, staleCard = false } = {}) {
+async function withWorkbench(test, { firstUse = false, targetRecovery = false, questionRecovery = false, cardArchive = false, staleCard = false, guidedOwner = false } = {}) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
     args: ['--host-resolver-rules=MAP * ~NOTFOUND', '--no-proxy-server', '--disable-background-networking'] });
   let context;
@@ -204,13 +227,14 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false, q
       : route.abort());
     await page.goto('https://workbench.test/');
     await page.addStyleTag({ content: styles });
-    await page.evaluate(({ firstUse, targetRecovery, questionRecovery, cardArchive, staleCard }) => {
+    await page.evaluate(({ firstUse, targetRecovery, questionRecovery, cardArchive, staleCard, guidedOwner }) => {
       window.firstUseFixture = firstUse;
       window.targetRecoveryFixture = targetRecovery;
       window.questionRecoveryFixture = questionRecovery;
       window.cardArchiveFixture = cardArchive;
       window.staleCardFixture = staleCard;
-    }, { firstUse, targetRecovery, questionRecovery, cardArchive, staleCard });
+      window.guidedOwnerFixture = guidedOwner;
+    }, { firstUse, targetRecovery, questionRecovery, cardArchive, staleCard, guidedOwner });
     await page.addScriptTag({ content: bundle });
     await test(page);
     expect(errors).toEqual([]);
@@ -689,6 +713,53 @@ it.each(['normal', 'receipt', 'retry', 'discarded'])('keeps the new card owner i
     writes.cards[0].projectName, writes.handoffs[0].cardId === writes.cards[0].id, writes.handoffs[0].agentId, writes.starts]))
     .toEqual([1, 1, '首用订单项目', true, 'created', 0]);
 }, { firstUse: true }), 12_000);
+
+it.each([false, true])('adds the missing owner from the assignment desk with lost receipt %s', lostReceipt => withWorkbench(async page => {
+  const goal = '为合成新品整理上架说明';
+  await page.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
+  await page.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
+  const guided = page.getByRole('region', { name: '安排当前任务' });
+  await guided.getByRole('button', { name: '新建业务卡片', exact: true }).press('Enter');
+  const editor = page.getByRole('region', { name: '卡片编辑' });
+  const title = editor.getByLabel('卡片标题');
+  const owner = editor.locator('[data-card-editor-owner]');
+  await title.fill('合成新品工作卡');
+  await editor.getByLabel('归属项目').fill('上架说明项目');
+  expect(await owner.locator('option').allTextContents()).toEqual(['暂不指定']);
+  const addOwner = editor.getByRole('button', { name: '新增负责人', exact: true });
+  await addOwner.press('Enter');
+  const name = editor.getByLabel('名称', { exact: true });
+  await checkFocus(name);
+  await editor.getByText('新增的 Agent 可用于所有项目。', { exact: true }).waitFor();
+  await editor.locator('.guided-card-settings > summary').press('Enter');
+  expect(await name.isVisible()).toBe(false);
+  await addOwner.press('Enter');
+  await checkFocus(name);
+  await name.fill('合成上架负责人');
+  await page.evaluate(fail => { window.loseAgentReceipt = fail; }, lostReceipt);
+  const saveAgent = editor.getByRole('button', { name: '保存并设为负责 Agent', exact: true });
+  await saveAgent.press('Enter');
+  if (lostReceipt) {
+    const check = page.getByRole('button', { name: '只刷新保存结果', exact: true });
+    await check.waitFor();
+    expect(await saveAgent.isDisabled()).toBe(true);
+    await check.press('Enter');
+  }
+  await checkFocus(owner);
+  expect(await owner.inputValue()).toBe('created');
+  expect(await title.inputValue()).toBe('合成新品工作卡');
+  expect(await page.evaluate(() => [writes.agents.map(agent => agent.projectName), writes.cards.length, writes.handoffs.length, writes.starts]))
+    .toEqual([[null], 0, 0, 0]);
+  await editor.getByRole('button', { name: '保存卡片', exact: true }).press('Enter');
+  const confirm = guided.getByRole('button', { name: '确认业务卡片', exact: true });
+  await checkFocus(confirm);
+  await confirm.press('Enter');
+  await guided.getByRole('button', { name: '创建交办', exact: true }).press('Enter');
+  await guided.getByRole('button', { name: '打开任务', exact: true }).waitFor();
+  expect(await page.evaluate(() => [writes.cards[0].responsibleAgentId, writes.handoffs[0].agentId, writes.handoffs[0].goal, writes.starts]))
+    .toEqual(['created', 'created', goal, 0]);
+}, { firstUse: true, guidedOwner: true }), 12_000);
 
 it('finds every unavailable owner in the card list and goes straight to reassignment from the card', () => withWorkbench(async page => {
   await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
