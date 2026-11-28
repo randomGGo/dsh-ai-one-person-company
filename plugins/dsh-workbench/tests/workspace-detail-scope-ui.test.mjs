@@ -477,7 +477,7 @@ it('slows parked-only reads while still checking expiry, window focus and resume
     expect((await reads()).at(-1)).toEqual({ previousRevision: '2:null', workspaceRevision: '2:null' });
     expect(await readCount()).toBe(9);
 
-    const version = page.getByLabel('版本与执行说明', { exact: true });
+    const version = page.getByLabel(/^当前 .+，版本与执行说明$/);
     const time = page.locator('.workbench-build-meta time').first();
     await version.click();
     await page.clock.runFor(1);

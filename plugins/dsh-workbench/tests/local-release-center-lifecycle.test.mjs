@@ -204,6 +204,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expectText(page.locator('.release-version'), '最新稳定版 0.1.5');
       const legacyHelp = page.getByRole('link', { name: '查看保留数据的升级办法', exact: true });
       expect(await legacyHelp.isVisible()).toBe(true);
+      expect(await page.locator('.release-version-actions').getByRole('link', { name: '查看保留数据的升级办法' }).count()).toBe(1);
       expect(await legacyHelp.getAttribute('href')).toBe('https://github.com/randomGGo/dsh-ai-one-person-company#旧版本保留数据升级');
       expect(await page.getByRole('button', { name: '下载更新', exact: true }).count()).toBe(0);
       await check.click();

@@ -503,14 +503,14 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         </div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>
-            <button ref={checkButton} className={showDownload || installAction || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            <button ref={checkButton} className={showDownload || installAction || canVerifyImportedPackage || showLegacyUpgradeHelp ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) checkVersion();
             }}>检查更新</button>
             {showDownload && <button ref={attachDownloadButton} className={redownload || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
             }}>{redownload ? '重新下载' : '下载更新'}</button>}
           </> : <>
-            <button ref={checkButton} className={installAction || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
+            <button ref={checkButton} className={installAction || canVerifyImportedPackage || showLegacyUpgradeHelp ? 'button' : 'button button-primary'} type="button" aria-disabled={updateControlsDisabled} onClick={() => {
               if (!updateControlsDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
             }}>检查并下载更新</button>
           </>}
@@ -519,6 +519,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
               expectedArchiveDigest: `sha256:${staged.receipt.zipSha256}`,
             }), 'checking-source');
           }}>核对更新包来源</button>}
+          {showLegacyUpgradeHelp && <a className="button button-primary" href={`https://github.com/${RELEASE_REPOSITORY}#旧版本保留数据升级`}
+            target="_blank" rel="noreferrer">查看保留数据的升级办法</a>}
         </div>}
       </div>
       <p className="release-metadata-feedback release-live-message" role="status">{primaryUpdateNotice}</p>
@@ -529,8 +531,6 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         {hostBuildMismatch && <p role="alert">页面和插件版本不同。更新结束后请刷新页面。</p>}
         {previousUpdateNotice && <p className="release-previous-result"><b>上次更新记录</b> · {previousUpdateNotice}</p>}
         <p className="release-update-status release-live-message" role="status">{updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
-        {showLegacyUpgradeHelp && <p><a className="text-link" href={`https://github.com/${RELEASE_REPOSITORY}#旧版本保留数据升级`}
-          target="_blank" rel="noreferrer">查看保留数据的升级办法</a></p>}
         {checkedRelease && metadataUnconfirmed && <p>上次查到的版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
         {updateOperation !== 'idle' && !importingPackage && !preparingDownload && !metadataNotice && <p className="release-update-status release-live-message" role="status">
           {UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在获取更新状态…' : '暂时无法确认更新状态。')}

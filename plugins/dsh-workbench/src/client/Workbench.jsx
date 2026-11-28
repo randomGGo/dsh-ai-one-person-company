@@ -82,7 +82,7 @@ const workbenchDateTime = new Intl.DateTimeFormat('zh-CN', {
 
 const pageIsVisible = () => globalThis.document?.visibilityState !== 'hidden';
 
-function WorkbenchBuildMeta({ pageVisible }) {
+function WorkbenchBuildMeta({ pageVisible, currentVersion }) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const builtAt = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBENCH_BUILT_AT__;
@@ -94,7 +94,7 @@ function WorkbenchBuildMeta({ pageVisible }) {
   }, [open, pageVisible]);
   return <details className="workbench-build-meta" aria-label="工作台版本信息"
     onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary aria-label="版本与执行说明" title="版本与执行说明">v{pluginPackage.version}</summary>
+    <summary aria-label={`当前 ${currentVersion}，版本与执行说明`} title="版本与执行说明">当前 {currentVersion}</summary>
     <div className="workbench-build-values">
       <span>版本 {pluginPackage.version}</span>
       <span>当前时间 <time dateTime={now.toISOString()}>{workbenchDateTime.format(now)}</time></span>
@@ -256,15 +256,17 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
     setDiscovery(observation);
   }, [adapter, observation]);
   const state = discovery?.adapter === adapter ? discovery.state : null;
-  const latestPublished = state?.newerReleasePublished === true && state.latestPublished?.channel === state.channel
-    ? state.latestPublished.version : null;
-  const available = state?.updateAvailable === true && typeof state.latest?.version === 'string' ? state.latest.version : null;
-  const newer = latestPublished ?? available;
-  return <button className={'button workbench-update-entry' + (newer ? ' has-update' : '')}
-    type="button" disabled={disabled} onClick={() => onOpen(!newer)}>
-    {newer ? '查看更新' : '检查更新'}
-    {latestPublished && <span className="workbench-update-version"> · {state.channel === 'test' ? '测试版' : '最新'} {latestPublished}</span>}
-  </button>;
+  const latestPublished = state?.lastCheckOutcome === 'checked' && state.latestPublished?.channel === state.channel
+    ? state.latestPublished?.version : null;
+  const newer = state?.newerReleasePublished === true || state?.updateAvailable === true;
+  return <div className="workbench-release-actions" role="group" aria-label="版本与更新">
+    <WorkbenchBuildMeta pageVisible={pageVisible} currentVersion={state?.currentVersion ?? pluginPackage.version} />
+    <button className={'button workbench-update-entry' + (newer ? ' has-update' : '')}
+      type="button" disabled={disabled} onClick={() => onOpen(!newer)}>
+      {newer ? '查看更新' : '检查更新'}
+      {latestPublished && <span className="workbench-update-version"> · {state.channel === 'test' ? '最新测试版' : '最新稳定版'} {latestPublished}</span>}
+    </button>
+  </div>;
 }
 
 const taskReviewLabels = { pending_review: '待独立复核', pending_user: '待你决定', accepted: '已记录接受', rejected: '已记录驳回' };
@@ -4463,7 +4465,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined}
           onClick={() => { if (!refreshBlocked) void refreshWorkbench(); }}>刷新工作台</button>}
         {activeTab === 'overview' && <button ref={overviewCreateButton} className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
-        <WorkbenchBuildMeta pageVisible={pageVisible} />
         <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
       </div>
     </header>

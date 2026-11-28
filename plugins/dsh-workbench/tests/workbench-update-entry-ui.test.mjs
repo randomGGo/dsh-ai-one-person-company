@@ -66,6 +66,7 @@ it('opens the update page through one stable affordance and only discovers metad
       await page.addStyleTag({ content: css });
       await page.addScriptTag({ content: bundle });
       const entry = page.locator('.workbench-update-entry');
+      const currentVersion = page.locator('.workbench-build-meta > summary');
       const reads = () => page.evaluate(() => window.updates);
       await entry.waitFor();
       expect(await entry.count()).toBe(1);
@@ -73,6 +74,7 @@ it('opens the update page through one stable affordance and only discovers metad
       expect(gap).toBeGreaterThanOrEqual(0);
       expect(gap).toBeLessThanOrEqual(16);
       expect(await entry.textContent()).toBe('检查更新');
+      expect(await currentVersion.textContent()).toMatch(/^当前 0\.1\./);
       const heading = page.getByRole('heading', { name: '版本与更新', exact: true });
       expect(await heading.isVisible()).toBe(false);
       await entry.focus();
@@ -80,7 +82,9 @@ it('opens the update page through one stable affordance and only discovers metad
         await expect.poll(reads).toEqual({ metadata: 1, forced: 0, downloads: 0 });
         await page.evaluate(value => window.finishMetadata(value), outcome);
       }
-      await expect.poll(() => entry.textContent()).toBe(discoveredUpdate ? `查看更新 · 最新 ${publishedVersion}` : '检查更新');
+      await expect.poll(() => entry.textContent()).toBe(discoveredUpdate ? `查看更新 · 最新稳定版 ${publishedVersion}`
+        : outcome === 'current' ? '检查更新 · 最新稳定版 0.1.1' : '检查更新');
+      if (discoveredUpdate || outcome === 'current') expect(await currentVersion.textContent()).toBe('当前 0.1.1');
       expect(await entry.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await heading.isVisible()).toBe(false);
       await entry.press('Enter');
@@ -127,7 +131,7 @@ it('opens the update page through one stable affordance and only discovers metad
       if (outcome !== 'unsupported') {
         await expect.poll(() => reads().then(calls => calls.forced)).toBe(discoveredUpdate ? 1 : 2);
         await page.evaluate(() => window.finishForced('new'));
-        await expect.poll(() => entry.textContent()).toBe(discoveredUpdate ? '查看更新 · 测试版 0.1.2' : '查看更新 · 最新 0.1.2');
+        await expect.poll(() => entry.textContent()).toBe(discoveredUpdate ? '查看更新 · 最新测试版 0.1.2' : '查看更新 · 最新稳定版 0.1.2');
         await expect.poll(() => outcomeStatus.textContent()).toContain('可下载');
       }
       const nav = page.getByRole('navigation', { name: '工作台主导航' });
