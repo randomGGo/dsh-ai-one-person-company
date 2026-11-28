@@ -34,6 +34,7 @@ const REASON_TEXT = {
   'live-update-required-bundle-not-selected': '工作台或更新协调插件尚未启用。请到插件管理检查。',
   'update-release-digest-mismatch': '发行包的 SHA-256 与已下载的包不同。请重新检查并下载。',
   'update-http-403': '发行源拒绝访问，暂时无法核对更新包。请稍后重新检查。',
+  'update-release-rate-limited': 'GitHub 暂时限制更新查询。请稍后重新核对更新包。',
   'update-http-404': '暂时无法访问发行信息或更新包。请重新检查更新。',
   'update-network-timeout': '重新核验发行来源时连接超时。请检查网络后再试。',
   'update-network-unavailable': '暂时无法重新核验 GitHub 发行来源。请检查网络后再试。',

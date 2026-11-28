@@ -303,8 +303,53 @@ describe('plugin updater operation lifecycle', () => {
   });
 
   it.each([
+    [403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(START / 1000 + 150) }, 150],
+    [429, { 'retry-after': '90' }, 90],
+    [429, {}, 60],
+  ])('preserves the last published version and waits for the release source after HTTP %s', async (status, headers, seconds) => {
+    const stateDir = await makeStateDir();
+    const metadata = releaseMetadata(Buffer.from('fixture'));
+    const latestPublished = { version: '0.1.0', channel: 'stable' };
+    const releaseRetryAt = new Date(START + seconds * 1000).toISOString();
+    let time = START;
+    let limited = false;
+    const calls = [];
+    const options = { now: () => time, fetchImpl: async (url) => {
+      calls.push(url);
+      if (limited) return new Response('{}', { status, headers });
+      return jsonResponse(url.endsWith('/latest') ? metadata : [metadata]);
+    } };
+    const updater = makeUpdater(stateDir, options);
+    await expect(updater.refreshMetadata()).resolves.toMatchObject({ latestPublished, updateAvailable: true });
+    limited = true;
+    await expect(updater.refreshMetadata()).rejects.toThrow('update-release-rate-limited');
+    expect(updater.getState()).toMatchObject({
+      latestPublished, releaseRetryAt, updateAvailable: false, newerReleasePublished: false, lastCheckOutcome: 'failed',
+    });
+    await updater.close();
+
+    const reopened = makeUpdater(stateDir, options);
+    try {
+      await expect(reopened.checkIfDue()).resolves.toMatchObject({ releaseRetryAt, latestPublished, updateAvailable: false });
+      await expect(reopened.refreshMetadata()).rejects.toThrow('update-release-rate-limited');
+      await expect(reopened.checkNow()).rejects.toThrow('update-release-rate-limited');
+      await reopened.setChannel('test');
+      await expect(reopened.refreshMetadata()).rejects.toThrow('update-release-rate-limited');
+      expect(calls).toHaveLength(3);
+      await reopened.setChannel('stable');
+      time += seconds * 1000;
+      limited = false;
+      await expect(reopened.refreshMetadata()).resolves.toMatchObject({ latestPublished, updateAvailable: true, releaseRetryAt: null });
+      expect(calls).toHaveLength(5);
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it.each([
     [() => { throw new TypeError('fixture connection failure'); }, 'update-network-unavailable'],
     [() => { throw new DOMException('fixture timeout', 'TimeoutError'); }, 'update-network-timeout'],
+    [() => new Response('{}', { status: 403 }), 'update-http-403'],
     [() => jsonResponse({ ...releaseMetadata(Buffer.from('fixture')), assets: [] }), 'update-release-asset-missing'],
     [() => {
       const release = releaseMetadata(Buffer.from('fixture'));

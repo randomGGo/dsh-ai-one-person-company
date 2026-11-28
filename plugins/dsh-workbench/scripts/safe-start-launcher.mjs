@@ -191,6 +191,7 @@ const STATUS_TEXT = {
   'safe-start-candidate-previously-rolled-back': '这个更新包已回退过。请等待新的更新包。',
   'update-http-403': 'GitHub 暂时无法受理更新查询。请稍后重试。',
   'update-http-429': '更新查询过于频繁。请稍后重试。',
+  'update-release-rate-limited': 'GitHub 暂时限制更新查询。请稍后重试。',
 };
 
 export function prepareReleaseUpdate({ layout, system, tag, fetchImpl = globalThis.fetch }) {

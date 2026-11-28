@@ -95,7 +95,8 @@ function freshCheck() {
 }
 
 function freshState() {
-  return { schemaVersion: 1, channel: 'stable', ...freshCheck(), channelChecks: {}, staged: null, lastRejection: null, knownReleaseAssets: [], message: '尚未检查发行源。' };
+  return { schemaVersion: 1, channel: 'stable', ...freshCheck(), releaseRetryAt: null,
+    channelChecks: {}, staged: null, lastRejection: null, knownReleaseAssets: [], message: '尚未检查发行源。' };
 }
 
 function readCheck(value, channel, now) {
@@ -144,9 +145,22 @@ function validateReleaseMetadata(release, channel, assetName = UPDATE_ASSET) {
   return { ...published, asset, baseline };
 }
 
+function releaseResponseError(response) {
+  const status = response?.status;
+  const retryAfter = response?.headers?.get?.('retry-after');
+  const exhausted = response?.headers?.get?.('x-ratelimit-remaining') === '0';
+  if (status === 429 || (status === 403 && (exhausted || /^\d+$/u.test(retryAfter ?? '')))) {
+    return Object.assign(new Error('update-release-rate-limited'), {
+      retrySeconds: /^\d+$/u.test(retryAfter ?? '') ? Number(retryAfter) : 0,
+      resetSeconds: exhausted ? Number(response.headers.get('x-ratelimit-reset')) : 0,
+    });
+  }
+  return new Error(`update-http-${status ?? 'failed'}`);
+}
+
 async function readResponseBytes(response, maxBytes, signal) {
   if (signal.aborted) throw transportError(signal.reason, signal);
-  if (!response?.ok) throw new Error(`update-http-${response?.status ?? 'failed'}`);
+  if (!response?.ok) throw releaseResponseError(response);
   const length = Number(response.headers?.get?.('content-length'));
   if (Number.isFinite(length) && length > maxBytes) throw new Error('update-download-too-large');
   if (response.body?.getReader) {
@@ -384,7 +398,6 @@ async function downloadReleaseArchive(fetchImpl, release, signal, responses) {
     response = await requestRelease(fetchImpl, download, options);
     responses.add(response);
   }
-  if (!response.ok) throw new Error(`update-http-${response.status}`);
   const finalUrl = new URL(response.url || url);
   if (finalUrl.protocol !== 'https:'
     || !['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(finalUrl.hostname)) {
@@ -493,7 +506,9 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         ? '离线包摘要与本地缓存的 Release 摘要匹配，包内完整性和兼容性检查通过；缓存记录未重新认证，来源仍未经认证，禁止自动安装。'
         : loaded.message ?? freshState().message;
       const interrupted = loaded.lastCheckOutcome === 'checking';
-      state = { ...freshState(), ...loaded, ...check, staged, channelChecks,
+      const releaseRetryAt = typeof loaded.releaseRetryAt === 'string' && Date.parse(loaded.releaseRetryAt) > loadedAt
+        ? loaded.releaseRetryAt : null;
+      state = { ...freshState(), ...loaded, ...check, staged, channelChecks, releaseRetryAt,
         message: interrupted ? `上次检查未完成；自动检查仍按上次尝试开始时间计算。${message === CHECKING_MESSAGE ? '' : ` 先前记录：${message}`}` : message,
         knownReleaseAssets: knownReleaseAssets.slice(-10) };
     }
@@ -511,20 +526,25 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     }
   }
 
+  function activeReleaseRetryAt() {
+    return Date.parse(state.releaseRetryAt) > now() ? state.releaseRetryAt : null;
+  }
+
   function getState() {
     const versionOrder = validVersion(state.staged?.version) ? compareVersions(state.staged.version, currentVersion) : NaN;
     const stagedVersionRelation = versionOrder < 0 ? 'older' : versionOrder > 0 ? 'newer' : versionOrder === 0 ? 'same' : null;
     const { channelChecks: _, ...publicState } = state;
-    const updateAvailable = state.lastCheckOutcome === 'checked' && state.latest?.channel === state.channel
+    const releaseRetryAt = activeReleaseRetryAt();
+    const updateAvailable = !releaseRetryAt && state.lastCheckOutcome === 'checked' && state.latest?.channel === state.channel
       && ['available', 'downloaded-and-verified'].includes(state.latest.status)
       && compareVersions(state.latest.version, currentVersion) > 0;
-    const newerReleasePublished = state.lastCheckOutcome === 'checked' && state.latestPublished?.channel === state.channel
+    const newerReleasePublished = !releaseRetryAt && state.lastCheckOutcome === 'checked' && state.latestPublished?.channel === state.channel
       && compareVersions(state.latestPublished.version, currentVersion) > 0;
     return { ...publicState, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
-      updateAvailable, newerReleasePublished, stagedVersionRelation, importedPackageVerificationAvailable: true,
+      releaseRetryAt, updateAvailable, newerReleasePublished, stagedVersionRelation, importedPackageVerificationAvailable: true,
       operationStatus: closed ? 'closed' : closing ? 'closing' : activeOperation?.kind ?? 'idle',
       operationPhase: !closing && !closed ? activeOperation?.phase ?? null : null,
-      lastCheckDue: !state.lastCheckAt || now() - Date.parse(state.lastCheckAt) >= CHECK_INTERVAL_MS };
+      lastCheckDue: !releaseRetryAt && (!state.lastCheckAt || now() - Date.parse(state.lastCheckAt) >= CHECK_INTERVAL_MS) };
   }
 
   function getPackageEvidence() {
@@ -542,6 +562,8 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
   function runOperation(kind, operation, { metadataOnly = false, persistFailure = true } = {}) {
     assertOpen();
     if (activeOperation) throw new Error('update-operation-in-progress');
+    const checksRelease = kind === 'checking' || kind === 'checking-source';
+    if (checksRelease && activeReleaseRetryAt()) throw new Error('update-release-rate-limited');
     if (!metadataOnly) state.lastRejection = null;
     const entry = { kind, metadataOnly, controller: new AbortController(), promise: null, responses: new Set() };
     activeOperation = entry;
@@ -549,12 +571,19 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       try {
         await operation(entry.controller.signal, entry.responses, (phase) => { entry.phase = phase; });
         if (kind === 'checking') state.lastCheckOutcome = 'checked';
+        if (checksRelease) state.releaseRetryAt = null;
         await saveState();
       } catch (error) {
         const failure = entry.controller.signal.aborted ? new Error('update-operation-cancelled')
           : /^[a-z0-9-]+(?::[a-z0-9._]+)?$/i.test(error?.message ?? '') && error.message.startsWith('update-') ? error
             : new Error('update-operation-failed', { cause: error });
         state.message = failure.message;
+        if (failure.message === 'update-release-rate-limited') {
+          const currentTime = now();
+          const retryTimes = [currentTime + failure.retrySeconds * 1000, failure.resetSeconds * 1000]
+            .filter(time => time > currentTime && time <= 8.64e15);
+          state.releaseRetryAt = new Date(retryTimes.length ? Math.max(...retryTimes) : currentTime + 60_000).toISOString();
+        }
         if (!metadataOnly) state.lastRejection = failure?.rejection ?? null;
         if (kind === 'checking') state.lastCheckOutcome = entry.controller.signal.aborted ? 'cancelled' : 'failed';
         if (persistFailure) await saveState().catch(() => {});

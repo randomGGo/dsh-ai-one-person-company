@@ -444,6 +444,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     'update-http-403': '发行源拒绝访问，无法确认更新。请稍后重试。',
     'update-http-404': '发行源或更新包暂不可访问，无法确认更新。',
     'update-http-429': 'GitHub API 请求次数已达上限，请稍后重试。',
+    'update-release-rate-limited': 'GitHub 暂时限制更新查询。可稍后重试。',
     'update-http-500': 'GitHub 服务暂时不可用，请稍后重试。',
     'update-network-timeout': '连接 GitHub 或下载超时。请检查网络后重试。',
     'update-network-unavailable': '无法连接 GitHub 或下载中断。请检查网络后重试。',
@@ -471,9 +472,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       ? `可先更新到 ${checkedRelease.version}。`
       : `有新版本 ${checkedRelease.version} 可下载。`
     : '';
+  const retryTime = Date.parse(visibleUpdateState?.releaseRetryAt);
+  const rateLimitNotice = retryTime > Date.now() ? `GitHub 暂时限制更新查询。${new Date(retryTime).toLocaleString()} 后可重试。` : '';
   const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation]
-    : packageFeedback?.source === 'online' ? shownUpdateMessage
-      : metadataNotice || downloadNotice;
+    : rateLimitNotice || (packageFeedback?.source === 'online' ? shownUpdateMessage : metadataNotice || downloadNotice);
   const importNotice = importingPackage ? UPDATE_OPERATION_MESSAGES[updateOperation]
     : packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
   const previousUpdateNotice = !updateMessage && !packageFeedback && !primaryUpdateNotice && !updateBusy
@@ -498,7 +500,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       <div className="release-version-actions">
         <div className="release-version">
           <b>当前安装 {visibleUpdateState?.currentVersion ?? pluginPackage.version}</b>
-          {updateAvailable && <span>{latestPublished && visibleUpdateState.lastCheckOutcome !== 'checked' ? '上次查到的' : ''}{latestLabel}
+          {updateAvailable && <span>{latestPublished && (visibleUpdateState.lastCheckOutcome !== 'checked' || rateLimitNotice) ? '上次查到的' : ''}{latestLabel}
             {' '}{latestPublished ?? '待检查'}</span>}
         </div>
         {updateAvailable && <div className="release-check-primary">
@@ -521,6 +523,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           }}>核对更新包来源</button>}
           {showLegacyUpgradeHelp && <a className="button button-primary" href={`https://github.com/${RELEASE_REPOSITORY}#旧版本保留数据升级`}
             target="_blank" rel="noreferrer">查看保留数据的升级办法</a>}
+          {rateLimitNotice && <a className="button" href={`https://github.com/${RELEASE_REPOSITORY}/releases`}
+            target="_blank" rel="noreferrer">查看发行记录</a>}
         </div>}
       </div>
       <p className="release-metadata-feedback release-live-message" role="status">{primaryUpdateNotice}</p>

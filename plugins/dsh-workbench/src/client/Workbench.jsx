@@ -240,7 +240,8 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
     if (attempt.current?.adapter !== adapter) {
       attempt.current = {
         adapter,
-        result: Promise.resolve().then(() => adapter.checkForUpdateMetadata()).catch(() => null),
+        result: Promise.resolve().then(() => adapter.checkForUpdateMetadata())
+          .catch(() => readWithDeadline(() => adapter.getUpdateState?.())).catch(() => null),
       };
     }
     const request = attempt.current;
@@ -256,15 +257,16 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
     setDiscovery(observation);
   }, [adapter, observation]);
   const state = discovery?.adapter === adapter ? discovery.state : null;
-  const latestPublished = state?.lastCheckOutcome === 'checked' && state.latestPublished?.channel === state.channel
-    ? state.latestPublished?.version : null;
+  const latestPublished = state?.latestPublished?.channel === state?.channel ? state?.latestPublished?.version : null;
+  const fresh = state?.lastCheckOutcome === 'checked' && !state.releaseRetryAt;
+  const publishedLabel = fresh ? (state.channel === 'test' ? '最新测试版' : '最新稳定版') : '上次查到';
   const newer = state?.newerReleasePublished === true || state?.updateAvailable === true;
   return <div className="workbench-release-actions" role="group" aria-label="版本与更新">
     <WorkbenchBuildMeta pageVisible={pageVisible} currentVersion={state?.currentVersion ?? pluginPackage.version} />
     <button className={'button workbench-update-entry' + (newer ? ' has-update' : '')}
-      type="button" disabled={disabled} onClick={() => onOpen(!newer)}>
+      type="button" disabled={disabled} onClick={() => onOpen(!newer && !(Date.parse(state?.releaseRetryAt) > Date.now()))}>
       {newer ? '查看更新' : '检查更新'}
-      {latestPublished && <span className="workbench-update-version"> · {state.channel === 'test' ? '最新测试版' : '最新稳定版'} {latestPublished}</span>}
+      {latestPublished && <span className="workbench-update-version"> · {publishedLabel} {latestPublished}</span>}
     </button>
   </div>;
 }
