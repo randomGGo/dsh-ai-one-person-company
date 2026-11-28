@@ -400,6 +400,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     for (const task of workspace.handoffs) byId.set(task.id, task);
     return [...byId.values()];
   }, [hasOverviewHandoffs, overviewHandoffs, workspace.handoffs]);
+  const hasSearchableTasks = todoHandoffs.length > 0 || workspace.unreadableHandoffs.length > 0;
   const attributionGoals = useMemo(() => {
     const goals = new Map();
     for (const target of workspace.unassignedTargets) {
@@ -548,7 +549,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const archivedHandoffRef = useRef(null);
   const archivedHandoffOriginRef = useRef(null);
   const todoResultsRef = useRef(null);
-  const focusDeskTaskResults = useRef(false);
+  const todoEntryFocus = useRef(null);
   const [todoSearchState, setTodoSearchState] = useState({ filter: 'followUp', query: '' });
   const [selectedArchiveSources, setSelectedArchiveSources] = useState(null);
   const [archiveBindingRead, setArchiveBindingRead] = useState(null);
@@ -866,11 +867,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [editingAgentId]);
 
   useEffect(() => {
-    if (activeTab !== 'todo') { focusDeskTaskResults.current = false; return; }
-    if (!focusDeskTaskResults.current || !todoResultsRef.current) return;
-    focusDeskTaskResults.current = false;
-    revealTaskControl(todoResultsRef.current, null, 'nearest');
-  }, [activeTab, needsFullWorkspace, canUseTodoOverview, deskTargetId]);
+    if (activeTab !== 'todo') { todoEntryFocus.current = null; return; }
+    if (!todoEntryFocus.current) return;
+    const results = todoResultsRef.current;
+    const target = todoEntryFocus.current === 'search' ? results?.closest('.todo-page')
+      ?.querySelector('.todo-toolbar input[type="search"]') : results;
+    if (!target) return;
+    todoEntryFocus.current = null;
+    revealTaskControl(target, null, 'nearest');
+  }, [activeTab, needsFullWorkspace, canUseTodoOverview, deskTargetId, todoHandoffs.length, workspace.unreadableHandoffs.length]);
 
   useEffect(() => {
     if (!ceoSavedTargetId) return;
@@ -4100,6 +4105,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     });
   };
 
+  const openTodoSearch = () => {
+    if (!changeTab('todo')) return;
+    todoEntryFocus.current = 'search';
+    setTodoSearchState(old => ({ ...old, filter: 'all' }));
+  };
+
   const openManualHandoff = () => {
     if (changeTab('todo')) openTodoComposer();
   };
@@ -4236,7 +4247,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
   const viewCompletedDeskTasks = () => {
     if (!changeTab('todo')) return;
-    focusDeskTaskResults.current = true;
+    todoEntryFocus.current = 'results';
     setTodoSearchState({ filter: 'completed', query: '' });
   };
   const openTeamProposal = (workflow, goal) => {
@@ -4638,9 +4649,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       <div className="workbench-first-use-links" role="group" aria-label="其他入口">
         {canSaveUnassignedTarget && <button type="button" className="text-link" onClick={openManualHandoff}>手动交办</button>}
         <button type="button" className="text-link" onClick={() => openFirstUsePage('agentSettings')}>前往 Agent 设置</button>
-        {(todoHandoffs.length > 0 || workspace.unreadableHandoffs.length > 0) && <button type="button" className="text-link"
-          onClick={() => openFirstUsePage('todo', () => todoResultsRef.current?.closest('.todo-page')
-            ?.querySelector('.todo-toolbar input[type="search"]'))}>按编号查找任务</button>}
+        {hasSearchableTasks && <button type="button" className="text-link"
+          onClick={openTodoSearch}>按编号查找任务</button>}
         {workspace.archiveWorkspaceCapability && <button type="button" className="text-link" onClick={openAgentArchiveSettings}>
           {workspace.archiveBindingId ? '查看协作档案设置' : '绑定或新建协作档案'}
         </button>}
@@ -4708,7 +4718,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             setDeskFilter(group);
             setDeskTaskLimit(limit);
           }} headingRef={deskTasksHeading} busy={busy} returnHandoffId={deskReturnHandoffId} readFeedback={deskRowReadFeedback}
-          onOpenTarget={target => openDeskTarget(target.id)} onViewCompleted={viewCompletedDeskTasks} onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
+          onOpenTarget={target => openDeskTarget(target.id)} onViewCompleted={viewCompletedDeskTasks}
+          onFindTasks={hasSearchableTasks ? openTodoSearch : undefined}
+          onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={`${workspace.workspaceRevision ?? ''}:${deskArchiveGoalRevision}`} visible={pageVisible}
@@ -4939,7 +4951,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             });
           },
           onViewAll: () => {
-            focusDeskTaskResults.current = true;
+            todoEntryFocus.current = 'results';
             setTodoSearchState({ filter: 'all', query: '' });
             setDeskTarget(null);
           },

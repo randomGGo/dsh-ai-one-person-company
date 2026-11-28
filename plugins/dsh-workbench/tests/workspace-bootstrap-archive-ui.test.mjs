@@ -650,6 +650,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await todoAttribution.getByRole('button', { name: '打开任务：CEO 判断归属 · 较早的合成目标', exact: true }).waitFor();
       await taskSearch.fill('上一次搜索留下的条件');
       await deskTab.press('Enter');
+      const findTask = deskTasks.getByRole('button', { name: '查找任务', exact: true });
+      await findTask.press('Enter');
+      await taskSearch.and(desk.locator(':focus')).waitFor();
+      expect(await taskSearch.inputValue()).toBe('上一次搜索留下的条件');
+      expect(await desk.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^全部任务/u }).getAttribute('aria-pressed')).toBe('true');
+      await taskSearch.fill('任务编号：desk-completed-9');
+      await todoAttribution.getByText('合成已完成任务 10', { exact: true }).waitFor();
+      expect(await todoAttribution.locator('article.workspace-task-row').count()).toBe(1);
+      await deskTab.press('Enter');
+      expect(await draftGoal.inputValue()).toBe('尚未交办的样例草稿');
       await desk.getByRole('button', { name: '已完成 10', exact: true }).press('Enter');
       await desk.getByRole('button', { name: '去待办查看全部' }).press('Enter');
       const todoResults = desk.getByRole('region', { name: '任务筛选结果' });

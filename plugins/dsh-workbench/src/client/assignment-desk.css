@@ -16,6 +16,7 @@
   padding-top: .7rem;
 }
 .workbench .assignment-shortcuts { display: flex; flex-wrap: wrap; gap: .45rem; }
+.workbench .assignment-section-title { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .2rem .75rem; }
 .workbench .assignment-archive-shortcut { display: inline-flex; max-inline-size: 100%; min-inline-size: 0; }
 .workbench .assignment-archive-shortcut > span { max-inline-size: 14rem; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workbench .assignment-filters { display: flex; flex-wrap: wrap; gap: .45rem; margin: .65rem 0; }

@@ -141,7 +141,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, selectedGroup, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, busy, headingRef, returnHandoffId, readFeedback }) {
+export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, selectedGroup, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, onFindTasks, busy, headingRef, returnHandoffId, readFeedback }) {
   const taskList = useRef(null);
   const nextTaskIndex = useRef(null);
   const focusedReturn = useRef(null);
@@ -210,7 +210,10 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
     focusedReturn.current = returnHandoffId;
   }, [returnHandoffId, returnedGroup, group, busy, headingRef, onGroupChange]);
   return <section className="assignment-tasks wb-ui-surface" aria-labelledby="assignment-tasks-title">
-    <div className="assignment-section-title"><h2 id="assignment-tasks-title" tabIndex={-1} ref={headingRef}>我的任务</h2></div>
+    <div className="assignment-section-title">
+      <h2 id="assignment-tasks-title" tabIndex={-1} ref={headingRef}>我的任务</h2>
+      {onFindTasks && <button className="text-link" type="button" disabled={busy} onClick={onFindTasks}>查找任务</button>}
+    </div>
     {rows.length > 0 && <div role="group" aria-label="筛选任务状态" className="assignment-filters">
       {Object.entries(taskGroups).map(([id, label]) => (
         <button type="button" key={id} className="button" aria-pressed={group === id} onClick={() => onGroupChange(id)}>
