@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
 import { createDesktopProduct } from '../src/host/desktop-product.mjs';
+import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { buildPersonalArchiveFiles } from '../src/shared/personal-archive.mjs';
 
@@ -109,6 +110,7 @@ describe('archive structure check', () => {
     const store = new WorkbenchStore(stateDir);
     let product;
     try {
+      ensureDefaultOrganization(store);
       product = await createDesktopProduct({ store, stateDir });
       const { bindingId } = await product.invokeOwnerAction('bindArchiveLocation', [root, { movedArchive: false, switchArchive: false }]);
       await expect(Promise.resolve().then(() => product.actions.checkArchiveStructure(bindingId))).rejects.toThrow('archive-structure-owner-required');
