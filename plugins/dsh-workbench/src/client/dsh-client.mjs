@@ -46,6 +46,7 @@ export async function apply(ctx) {
       const callPage = (method, ...args) => withHost((hostInstanceId) =>
         callRemote(() => scope.remote.workbench[workbenchPageEndpoint(method)](...args, hostInstanceId)));
       const productAction = (method, ...args) => callPage('invokeProductAction', { method, args }).then(({ value }) => value);
+      const navigation = scope.get('uiWorkspace');
       const addClientReadDeadline = (metadata, requestStartedAt) => {
         const grant = metadata?.grant;
         if (!grant || !Number.isFinite(grant.remainingMs) || grant.remainingMs < 0) return metadata;
@@ -115,6 +116,25 @@ export async function apply(ctx) {
         acknowledgePersonalArchiveCreateReceipt: (requestId) => productAction('acknowledgePersonalArchiveCreateReceipt', requestId),
         getTaskHistoryEntry: (handoffId) => productAction('getTaskHistoryEntry', handoffId),
         getUpdateState: readUpdateState,
+        openVersionQueryConversation: typeof navigation?.openSession === 'function' ? async (recovery) => {
+          const signal = scope.layout.beginNavigation();
+          let sessionId;
+          try {
+            ({ sessionId } = await productAction('createVersionQueryConversation', ...(recovery ? [recovery] : [])));
+            if (signal.aborted) return;
+            await productAction('enableVersionQueryConversation', sessionId);
+          } catch (error) {
+            if (signal.aborted) return;
+            if (sessionId) throw new Error('version-query-enable-failed', { cause: error });
+            throw error;
+          }
+          if (signal.aborted) return;
+          navigation.openSession(sessionId);
+          const binding = scope.get('sessions')?.binding(sessionId);
+          if (binding) scope.get('conversation')?.input?.requestDraftInitialization(binding, {
+            prompt: '请查询 AI 一人公司版本和可用更新。', whenDraftExists: 'keep',
+          });
+        } : undefined,
         liveUpdate,
         getReleasePackageEvidence: () => callRemote(() => scope.remote.workbench.getReleasePackageEvidence()),
         setUpdateChannel: (input) => callPage('setUpdateChannel', input),

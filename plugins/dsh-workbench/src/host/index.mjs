@@ -19,6 +19,7 @@ import { createDshModelTrialTransport } from './dsh-model-trial-transport.mjs';
 import pluginPackage from '../../package.json' with { type: 'json' };
 import releaseNotes from '../release/current.json' with { type: 'json' };
 import { createPluginUpdater } from './plugin-updater.mjs';
+import { createVersionQueryConversation } from './version-query-conversation.mjs';
 import { createUpdateMaintenance, hasEnabledWorkbenchAutomation } from './update-maintenance.mjs';
 import { readLiveUpdateHold } from '../shared/live-update-hold.mjs';
 import { publishSafeStartHealth } from './safe-start-health.mjs';
@@ -283,8 +284,14 @@ export async function apply(ctx) {
     recoveredReworkRunner=createRecoveredReworkExecutionRunner(executorOptions);
     product.attachRecoveredReworkRunner(recoveredReworkRunner);
     product.attachExecutor?.(executor);
+    const versionConversation = typeof NativeToolExecutor === 'function'
+      ? createVersionQueryConversation({ ctx, stateDir, defineTool: toolsRuntime.defineTool,
+        workspaceDirectory: homePaths.dshHomePath('AI 一人公司版本查询'),
+        hasNativeToolScope, hasNativeToolInvocation,
+        readUpdateState: () => ({ ...updater.getState(), maintenance: maintenance.status() }) })
+      : null;
     const Service = createWorkbenchRemoteService(protocol);
-    service = new Service(ctx, store, executor, product, updater, runningBuildTime, maintenance);
+    service = new Service(ctx, store, executor, product, updater, runningBuildTime, maintenance, versionConversation);
     try {
       scheduleInjection = ctx.inject(['schedule'], ({ schedule }) => {
         product?.setDshScheduleService?.(schedule);

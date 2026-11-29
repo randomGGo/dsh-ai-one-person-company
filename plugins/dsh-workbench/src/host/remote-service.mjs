@@ -81,7 +81,7 @@ function executionConcurrencyValue(input) {
 export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
   const methodInitializers = [];
   class WorkbenchRemoteService extends TypertRemoteService {
-    constructor(ctx, store, executor, product, updater = null, runningBuildTime = null, maintenance = null) {
+    constructor(ctx, store, executor, product, updater = null, runningBuildTime = null, maintenance = null, versionConversation = null) {
       super(ctx, 'workbenchController', { namespace: 'workbench' });
       this.store = store;
       this.executor = executor;
@@ -89,6 +89,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       this.updater = updater;
       this.hostInstanceId = runningBuildTime ? randomUUID() : null;
       this.maintenance = maintenance;
+      this.versionConversation = versionConversation;
       this.sharedWorkspace = false;
       this.workspaceRefresh = null;
       this.overviewWorkspaceRefresh = null;
@@ -523,6 +524,21 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
 
     async invokeProductAction(input, hostInstanceId) {
       return this.withPage(hostInstanceId, async () => {
+        if (input?.method === 'createVersionQueryConversation') {
+          if (!this.versionConversation) throw new Error('version-conversation-runtime-unavailable');
+          if (!Array.isArray(input.args)
+            || (input.args.length !== 0 && !(input.args.length === 1 && ['archive', 'workspace'].includes(input.args[0])))) {
+            throw new Error('invalid-version-conversation-request');
+          }
+          return { value: await this.versionConversation.create(input.args[0]) };
+        }
+        if (input?.method === 'enableVersionQueryConversation') {
+          if (!this.versionConversation) throw new Error('version-conversation-runtime-unavailable');
+          if (!Array.isArray(input.args) || input.args.length !== 1 || typeof input.args[0] !== 'string') {
+            throw new Error('invalid-version-conversation-request');
+          }
+          return { value: this.versionConversation.enable(input.args[0]) };
+        }
         if (input.method === 'getWorkspaceOverview') {
           if (!Array.isArray(input.args) || input.args.length > 1) {
             throw new Error('invalid-workspace-revision');

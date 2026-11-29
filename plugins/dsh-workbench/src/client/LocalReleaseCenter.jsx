@@ -28,6 +28,13 @@ const UPDATE_OPERATION_MESSAGES = {
   closing: '更新服务正在关闭。请重新打开工作台后再试。',
   closed: '更新服务已关闭。请重新打开工作台后再试。',
 };
+const VERSION_CONVERSATION_ISSUES = {
+  'version-conversation-archived': ['原查询会话已归档。恢复后会打开同一个会话。', '取消归档并打开', 'archive'],
+  'version-conversation-workspace-removed': ['查询工作区已从 DSH 移除。恢复后仍可查看原会话。', '恢复工作区并打开', 'workspace'],
+  'version-conversation-directory-unavailable': ['请确认「AI 一人公司版本查询」文件夹可访问且为空，再重试。'],
+  'version-conversation-runtime-unavailable': ['当前 DSH 暂时无法打开版本查询会话。可以在此页查看版本。'],
+  'version-query-enable-failed': ['暂时无法启用版本查询，请重试。'],
+};
 
 function savedReadRelease() {
   try { return window.localStorage.getItem(readStateKey); } catch { return null; }
@@ -46,6 +53,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
   const [readReleaseId, setReadReleaseId] = useState(savedReadRelease);
   const [noticeOpen, setNoticeOpen] = useState(false);
+  const [openingVersionConversation, setOpeningVersionConversation] = useState(false);
+  const [versionConversationIssue, setVersionConversationIssue] = useState('');
+  const [conversationMessage, conversationAction, conversationRecovery] = versionConversationIssue
+    ? Object.hasOwn(VERSION_CONVERSATION_ISSUES, versionConversationIssue)
+      ? VERSION_CONVERSATION_ISSUES[versionConversationIssue] : ['暂时无法打开版本查询会话，请重试。']
+    : [];
   const [updateState, setUpdateState] = useState(null);
   const [updateStateAdapter, setUpdateStateAdapter] = useState(adapter);
   const [updateMessage, setUpdateMessage] = useState('');
@@ -553,6 +566,19 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       </div>
       <p className="release-metadata-feedback release-live-message" role="status">{primaryUpdateNotice}</p>
     </header>
+
+    {adapter.openVersionQueryConversation && <details className="release-options">
+      <summary>在会话中查询版本</summary>
+      <p>打开会话后，可以发送预填的问题。每次读取版本都需要你确认。</p>
+      <button type="button" className="button" disabled={openingVersionConversation} onClick={async () => {
+        setOpeningVersionConversation(true);
+        setVersionConversationIssue('');
+        try { await adapter.openVersionQueryConversation(conversationRecovery); }
+        catch (error) { setVersionConversationIssue(error?.message || 'unavailable'); }
+        finally { setOpeningVersionConversation(false); }
+      }}>{openingVersionConversation ? '正在打开…' : conversationAction || '打开版本查询会话'}</button>
+      {conversationMessage && <p role="alert">{conversationMessage}</p>}
+    </details>}
 
     <section className="release-update" aria-label="插件更新">
       {updateAvailable ? <>
