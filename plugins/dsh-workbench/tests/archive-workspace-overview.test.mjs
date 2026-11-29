@@ -60,6 +60,76 @@ async function fixture({ directoryPicker = null } = {}) {
 }
 
 describe('archive workspace overview and safe preview', () => {
+  it('previews archive connection, cancels without syncing, and refreshes a stale plan', async () => {
+    const { outputFiles } = await build({
+      stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
+        const names = ['getArchiveLocation','getArchiveOverview','listArchiveEntries','listCardArchiveLinks','previewArchiveEntry',
+          'searchArchiveEntries','bindArchiveLocation','syncArchiveCards','previewArchiveConnection','checkArchiveStructure'];
+        const adapter = Object.fromEntries(names.map(method => [method, (...args) => window.archiveFixture(method, args)]));
+        createRoot(document.getElementById('root')).render(<ArchiveWorkspace adapter={adapter} />);
+      ` },
+      bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+      define: { 'process.env.NODE_ENV': '"test"' },
+    });
+    const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+      headless: true, args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+    const calls = [];
+    try {
+      const page = await browser.newPage({ viewport: { width: 720, height: 690 } });
+      page.setDefaultTimeout(4000);
+      await page.route('**/*', route => route.abort());
+      let syncAttempts = 0;
+      await page.exposeFunction('archiveFixture', async (method, args) => {
+        calls.push({ method, args });
+        if (method === 'getArchiveLocation') return { root: 'C:/synthetic/archive', bindingId: 'synthetic-binding', identityValid: true };
+        if (method === 'getArchiveOverview') return { sections: [], suggestedLocation: null, directoryPickerAvailable: false };
+        if (method === 'listArchiveEntries') return [];
+        if (method === 'listCardArchiveLinks') return [];
+        if (method === 'previewArchiveConnection') return {
+          digest: 'synthetic-plan-digest', sections: [{ label: '项目档案', relativePath: '02-项目档案' }],
+          projects: [{ name: '合成项目', relativePaths: ['02-项目档案/合成项目'], sources: [
+            { relativePath: '02-项目档案/合成项目/00-项目入口.md', label: '项目入口' },
+            { relativePath: '02-项目档案/合成项目/02-当前状态.md', label: '当前状态' },
+          ], blocked: false }],
+          issues: [{ path: '02-项目档案/合成项目', message: '入口文件有两份', code: 'duplicate-role' }],
+        };
+        if (method === 'syncArchiveCards') {
+          syncAttempts += 1;
+          if (syncAttempts === 1) throw new Error('archive-connection-plan-changed');
+          return { created: 1, matched: 0, skipped: 0 };
+        }
+        if (method === 'checkArchiveStructure') return { issues: [], incomplete: false };
+        throw new Error('unexpected fixture operation');
+      });
+      await page.setContent('<html lang="zh"><main id="root"></main></html>');
+      await page.addScriptTag({ content: outputFiles[0].text });
+      const preview = page.getByRole('button', { name: '预览接入', exact: true });
+      await preview.waitFor();
+      await preview.click();
+      const plan = page.getByRole('region', { name: '档案接入预览' });
+      await plan.getByText('接入预览', { exact: true }).waitFor();
+      expect(await plan.getByText('入口文件有两份').count()).toBe(1);
+      await plan.getByRole('button', { name: '取消', exact: true }).click();
+      expect(await page.getByRole('region', { name: '档案接入预览' }).count()).toBe(0);
+      expect(calls.filter(({ method }) => method === 'syncArchiveCards')).toHaveLength(0);
+
+      await preview.click();
+      await page.getByRole('region', { name: '档案接入预览' }).getByRole('button', { name: '确认接入' }).click();
+      await page.getByRole('alert').filter({ hasText: '档案结构或来源已变化，请重新预览后再确认接入。' }).waitFor();
+      expect(await page.getByRole('region', { name: '档案接入预览' }).count()).toBe(0);
+      expect(calls.filter(({ method }) => method === 'previewArchiveConnection')).toHaveLength(2);
+
+      await preview.click();
+      await page.getByRole('region', { name: '档案接入预览' }).getByRole('button', { name: '确认接入' }).click();
+      await page.getByRole('status').filter({ hasText: '已同步到总览。新增 1 张卡片，关联 0 张。' }).waitFor();
+      expect(calls.filter(({ method }) => method === 'syncArchiveCards').map(({ args }) => args))
+        .toEqual([['synthetic-binding', 'synthetic-plan-digest'], ['synthetic-binding', 'synthetic-plan-digest']]);
+    } finally { await browser.close(); }
+  });
+
   it('uses the OS home directory when a non-Windows USERPROFILE is absent', () => {
     const syntheticHome = path.join(os.tmpdir(), 'synthetic-home');
     const documents = nonWindowsDocumentsDir('', syntheticHome);

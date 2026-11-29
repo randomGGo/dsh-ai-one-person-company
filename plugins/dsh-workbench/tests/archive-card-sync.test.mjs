@@ -45,6 +45,37 @@ async function setup() {
 }
 
 describe('archive card sync', () => {
+  it('previews a bound archive without writes and confirms only the current source mapping', async () => {
+    const { adapter, root, store } = await setup();
+    const { bindingId } = await adapter.getArchiveLocation();
+    const project = '02-项目档案/项目甲';
+    const originalStatus = path.join(root, project, '02-计划与当前状态/当前状态.md');
+    const original = await fs.readFile(originalStatus);
+    const entriesBefore = store.db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_sources').get().count;
+    await expect(adapter.previewArchiveConnection('other-binding')).rejects.toThrow('archive-sync-binding-changed');
+    const plan = await adapter.previewArchiveConnection(bindingId);
+    expect(plan.sections).toEqual(expect.arrayContaining([{ label: '个人档案', relativePath: '01-个人档案' }]));
+    expect(plan.projects.find(item => item.name === '项目甲')).toMatchObject({ blocked: false,
+      sources: expect.arrayContaining([{ relativePath: `${project}/02-计划与当前状态/当前状态.md`, label: '当前状态' }]) });
+    expect(store.db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_sources').get().count).toBe(entriesBefore);
+    await fs.writeFile(path.join(root, project, '03-项目决定记录.md'), '# 合成决定');
+    await expect(adapter.syncArchiveCards(bindingId, { expectedDigest: plan.digest })).rejects.toThrow('archive-connection-plan-changed');
+    expect(store.db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_sources').get().count).toBe(entriesBefore);
+    const current = await adapter.previewArchiveConnection(bindingId);
+    expect(current.digest).not.toBe(plan.digest);
+    await expect(adapter.syncArchiveCards(bindingId, { expectedDigest: current.digest })).resolves.toMatchObject({ created: 6, skipped: 0 });
+    const card = store.db.prepare("SELECT id FROM workbench_cards WHERE project_name='项目甲' AND responsible_agent_id='dsh-workbench-default-org-v1-project-manager'").get();
+    expect(await adapter.listArchiveCardSources(card.id)).toContainEqual({ relativePath: `${project}/03-项目决定记录.md`, label: '决策台账' });
+    expect(await fs.readFile(originalStatus)).toEqual(original);
+    expect(store.db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_links').get().count).toBe(0);
+    await fs.writeFile(path.join(root, project, '02-当前状态.md'), '# 第二份合成状态');
+    const conflicted = await adapter.previewArchiveConnection(bindingId);
+    expect(conflicted.projects.find(item => item.name === '项目甲').blocked).toBe(true);
+    expect(conflicted.issues.filter(item => item.code === 'duplicate-role')).toHaveLength(2);
+    await expect(adapter.syncArchiveCards(bindingId, { expectedDigest: conflicted.digest })).resolves.toMatchObject({ created: 0, skipped: 1 });
+    expect(await adapter.listArchiveCardSources(card.id)).toContainEqual({ relativePath: `${project}/02-计划与当前状态/当前状态.md`, label: '当前状态' });
+  });
+
   it('explicitly syncs archive categories and real project folders idempotently', async () => {
     const { adapter, store } = await setup();
     const first = await adapter.syncArchiveCards();
@@ -104,9 +135,9 @@ describe('archive card sync', () => {
     await fs.writeFile(path.join(legacyPersonal, '00-项目入口.md'), '# 旧版个人项目｜项目入口');
     await fs.writeFile(path.join(unrecognized, '草稿.md'), '# 不是项目入口');
     const first = await adapter.syncArchiveCards();
-    expect(first).toEqual({ created: 10, matched: 2, skipped: 0 });
+    expect(first).toEqual({ created: 12, matched: 2, skipped: 0 });
     const second = await adapter.syncArchiveCards();
-    expect(second).toEqual({ created: 0, matched: 12, skipped: 0 });
+    expect(second).toEqual({ created: 0, matched: 14, skipped: 0 });
 
     const projectCards = store.db.prepare(`SELECT id,title,project_name FROM workbench_cards
       WHERE responsible_agent_id='dsh-workbench-default-org-v1-project-manager' AND deleted_at IS NULL`).all();
@@ -138,7 +169,14 @@ describe('archive card sync', () => {
     await fs.mkdir(duplicate, { recursive: true });
     await fs.writeFile(path.join(duplicate, '00-项目入口.md'), '# 项目甲');
     await fs.writeFile(path.join(duplicate, '02-项目当前状态.md'), '不同档案的合成状态');
-    await expect(adapter.syncArchiveCards()).resolves.toEqual({ created: 0, matched: 7, skipped: 1, ambiguousProjectNames: ['项目甲'] });
+    const { bindingId } = await adapter.getArchiveLocation();
+    const preview = await adapter.previewArchiveConnection(bindingId);
+    expect(preview.projects.find(item => item.name === '项目甲')).toMatchObject({
+      blocked: true, relativePaths: ['02-项目档案/项目甲', '04-项目档案/项目-01-项目甲'],
+    });
+    await expect(adapter.syncArchiveCards(bindingId, { expectedDigest: preview.digest })).resolves.toEqual({
+      created: 1, matched: 7, skipped: 1, ambiguousProjectNames: ['项目甲'],
+    });
     expect(await adapter.listArchiveCardSources(card.id)).toEqual(original);
   });
 
@@ -241,7 +279,10 @@ describe('archive card sync', () => {
     });
     try {
       await api.call('bindArchiveLocation', [root]);
-      await expect(api.call('syncArchiveCards', [])).resolves.toMatchObject({ created: 3, matched: 1, skipped: 0 });
+      const { bindingId } = await api.call('getArchiveLocation', []);
+      await expect(api.call('syncArchiveCards', [])).rejects.toThrow('archive-connection-preview-required');
+      const { digest } = await api.call('previewArchiveConnection', [bindingId]);
+      await expect(api.call('syncArchiveCards', [bindingId, digest])).resolves.toMatchObject({ created: 3, matched: 1, skipped: 0 });
       const workspace = await api.call('getWorkspace', []);
       const card = workspace.cards.find((item) => item.projectName === '项目甲' && item.responsibleAgentId === 'dsh-workbench-default-org-v1-project-manager');
       await expect(api.call('listArchiveCardSources', [card.id])).resolves.toEqual([{ relativePath: '02-项目档案/项目甲', label: '项目甲' }]);

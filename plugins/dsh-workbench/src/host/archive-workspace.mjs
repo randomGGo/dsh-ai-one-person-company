@@ -9,6 +9,7 @@ import { ACTIVE_PROJECT_NAME, BOUND_ARCHIVE_CARD_DESCRIPTION, DEFAULT_ARCHIVE_CA
 import { archiveDocumentLines, validArchiveLineRange } from '../shared/archive-passage.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 import { archiveStarterTemplates } from './archive-starter-templates.mjs';
+import { resolveProjectArchiveRoles } from './archive-intake-roles.mjs';
 import { buildPersonalArchiveFiles, normalizePersonalArchiveInput } from '../shared/personal-archive.mjs';
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.avif']);
@@ -912,12 +913,36 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         return { relativePath: rel, text: buffer.subarray(0, bytesRead).toString('utf8'), truncated: false };
       } finally { await opened.handle.close(); }
     },
-    async syncArchiveCards(expectedBindingId = null) { return serializeMutation(async () => {
+    async previewArchiveConnection(expectedBindingId) {
+      if (typeof expectedBindingId !== 'string' || !expectedBindingId) throw new Error('archive-binding-invalid');
+      return this.syncArchiveCards(expectedBindingId, { preview: true });
+    },
+    async syncArchiveCards(expectedBindingId = null, { preview = false, expectedDigest = null } = {}) { return serializeMutation(async () => {
       const bound = await requireRoot();
       if (expectedBindingId !== null && bound.bindingId !== expectedBindingId) throw new Error('archive-sync-binding-changed');
       const definitions = [];
+      const issues = [];
+      const projects = [];
+      const pendingProjects = new Map();
       const projectIdentity = name => name.normalize('NFKC').toLowerCase();
       const ambiguousProjects = new Map();
+      const listBoundDirectory = async (relativePath) => listEntries(bound.root, relativePath, { requireDirectory: true });
+      const addProject = (projectName, relativePaths, definition, conflicts) => {
+        const identity = projectIdentity(projectName);
+        const prior = pendingProjects.get(identity);
+        if (prior) {
+          prior.relativePaths.push(...relativePaths);
+          prior.blocked = true;
+          ambiguousProjects.set(identity, prior.name);
+          issues.push({ code: 'duplicate-project', path: relativePaths[0],
+            message: `同名项目「${prior.name}」也出现在 ${prior.relativePaths[0]}。请核对两处来源。` });
+          return;
+        }
+        const project = { name: projectName, relativePaths, sources: definition.sources, blocked: conflicts };
+        pendingProjects.set(identity, project);
+        projects.push(project);
+        definitions.push(definition);
+      };
       const eligibleAgent = (id) => {
         const agent = db.prepare('SELECT status,project_name FROM agents WHERE id=?').get(id);
         return !!agent && agent.status === 'enabled' && agent.project_name == null;
@@ -926,7 +951,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       const projectReady = eligibleAgent(PROJECT_MANAGER_ID);
       if (archiveReady) {
         const archiveSections = [];
-        for (const section of ARCHIVE_SECTIONS) {
+        for (const section of ARCHIVE_OVERVIEW_SECTIONS) {
           try {
             const stat = await fs.lstat(path.join(bound.root, section.relativePath), { bigint: true });
             if (stat.isDirectory() && !stat.isSymbolicLink()) {
@@ -947,7 +972,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         catch (error) { if (error.code !== 'ENOENT') throw error; }
         const indexedSummaries = new Map();
         try {
-          const index = await this.readArchiveDocument('02-项目档案/README.md');
+          const index = await this.readArchiveDocument('02-项目档案/README.md', null, bound.bindingId);
           for (const line of index.text.split(/\r?\n/)) {
             const match = line.match(/^\s*[-*]\s+\[([^\]]+)\]\(([^)]+)\)\s*[:：-]\s*(.+?)\s*$/);
             if (!match) continue;
@@ -963,7 +988,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         const mappedProjectDirs = new Set();
         const isActiveProjectAlias = (name) => name === ACTIVE_PROJECT_NAME || LEGACY_ACTIVE_PROJECT_NAMES.includes(name);
         for (const dir of projectDirs) {
-          if (/^(?:未来项目|项目导航|项目索引|项目目录)$/u.test(dir.name)) continue;
+          if (/^(?:未来项目|项目导航|项目索引|项目目录|00-跨项目现状)$/u.test(dir.name)) continue;
           const projectName = isActiveProjectAlias(dir.name) ? ACTIVE_PROJECT_NAME : dir.name;
           if (mappedProjectDirs.has(projectName)) continue;
           mappedProjectDirs.add(projectName);
@@ -971,30 +996,37 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
             ? projectDirs.filter((item) => isActiveProjectAlias(item.name))
             : [dir];
           const sources = [];
-          let hasProjectDocuments = false;
+          const mappedRoles = [];
+          const roleIssues = [];
           for (const physicalDir of physicalDirs) {
             const entries = await listEntries(bound.root, physicalDir.relativePath);
             const usable = entries.filter((entry) => entry.type !== 'directory' && !entry.restricted);
-            const readme = usable.find((entry) => entry.name.toLocaleLowerCase() === 'readme.md');
-            const entryDoc = usable.find((entry) => entry.name.toLocaleLowerCase() === '00-项目入口.md');
-            const nestedStatusPath = `${physicalDir.relativePath}/02-计划与当前状态/当前状态.md`;
-            let hasNestedStatus = false;
-            try { hasNestedStatus = (await listEntries(bound.root, `${physicalDir.relativePath}/02-计划与当前状态`)).some((entry) => entry.name === '当前状态.md' && entry.type === 'markdown'); }
-            catch (error) { if (error.code !== 'ENOENT') throw error; }
-            hasProjectDocuments ||= Boolean(entryDoc || readme || hasNestedStatus);
-            if (!usable.length && !hasNestedStatus) continue;
+            const mapping = await resolveProjectArchiveRoles(physicalDir.relativePath, entries, listBoundDirectory);
+            roleIssues.push(...mapping.issues);
+            mappedRoles.push(...mapping.sources);
+            if (!usable.length && !mapping.sources.length) continue;
             sources.push({ relativePath: physicalDir.relativePath, label: projectName });
-            if (entryDoc) sources.push({ relativePath: entryDoc.relativePath, label: '项目入口' });
-            if (readme) sources.push({ relativePath: readme.relativePath, label: '项目说明' });
-            if (hasNestedStatus) sources.push({ relativePath: nestedStatusPath, label: '当前状态' });
           }
-          if (!sources.length) continue;
+          if (!sources.length) { issues.push(...roleIssues); continue; }
+          for (const [role, fallbackPath, label] of [
+            ['status', '02-计划与当前状态/当前状态.md', '当前状态'],
+            ['decisions', '03-决策台账/决策台账.md', '决策台账'],
+          ]) {
+            const candidates = mappedRoles.filter(item => item.role === role);
+            if (candidates.length > 1) roleIssues.push({ code: 'duplicate-role', path: sources[0].relativePath,
+              message: `${label}有多个候选：${candidates.map(item => item.relativePath).join('、')}。` });
+            if (physicalDirs.length > 1 && candidates.length === 0) issues.push({ code: 'missing-role',
+              path: `${sources[0].relativePath}/${fallbackPath}`, message: `未找到“${label}”文件。` });
+          }
+          issues.push(...roleIssues.filter(issue => physicalDirs.length === 1 || issue.code !== 'missing-role'));
+          sources.push(...mappedRoles.map(({ relativePath, label }) => ({ relativePath, label })));
+          const hasProjectDocuments = mappedRoles.some(item => item.role === 'entry' || item.role === 'status');
           const description = indexedSummaries.get(projectName) ?? physicalDirs.map((item) => indexedSummaries.get(item.name)).find(Boolean)
             ?? (hasProjectDocuments ? `${projectName}项目档案。` : '项目入口和当前状态待补。');
-          definitions.push({ kind: 'project', key: `project:${projectName}`, agentId: PROJECT_MANAGER_ID, title: projectName, projectName, description, defaultId: projectName === ACTIVE_PROJECT_NAME ? DEFAULT_WORKBENCH_CARD_ID : null, sources });
+          addProject(projectName, physicalDirs.map(item => item.relativePath),
+            { kind: 'project', key: `project:${projectName}`, agentId: PROJECT_MANAGER_ID, title: projectName, projectName, description, defaultId: projectName === ACTIVE_PROJECT_NAME ? DEFAULT_WORKBENCH_CARD_ID : null, sources },
+            roleIssues.some(issue => issue.code === 'duplicate-role'));
         }
-        const existingProjectNames = new Map(definitions.filter(item => item.kind === 'project')
-          .map(item => [projectIdentity(item.projectName), item.projectName]));
         const personalProjectDirs = await listEntries(bound.root, '04-项目档案');
         for (const dir of personalProjectDirs) {
           if (dir.type !== 'directory' || dir.restricted) continue;
@@ -1004,7 +1036,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
           if (!entry) continue;
           let name = dir.name;
           if (/^(?:当前项目|项目-\d{2}(?:-.+)?)$/u.test(name)) {
-            const document = await this.readArchiveDocument(entry.relativePath);
+            const document = await this.readArchiveDocument(entry.relativePath, null, bound.bindingId);
             const heading = /^# ([^\r\n]+)/u.exec(document.text)?.[1];
             const title = name === '当前项目' ? heading?.replace(/\s*[｜|]\s*项目入口\s*$/u, '') : heading;
             const displayed = title?.replace(/\\([\\`*_{}\[\]()<>!|])/gu, '$1').trim();
@@ -1012,31 +1044,31 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
             name = displayed;
           }
           const projectName = isActiveProjectAlias(name) ? ACTIVE_PROJECT_NAME : name;
-          const identity = projectIdentity(projectName);
-          if (existingProjectNames.has(identity)) {
-            ambiguousProjects.set(identity, existingProjectNames.get(identity));
-            continue;
-          }
-          existingProjectNames.set(identity, projectName);
-          const sources = [{ relativePath: dir.relativePath, label: projectName }, { relativePath: entry.relativePath, label: '项目入口' }];
-          for (const [fileName, label] of [['01-项目目标与范围.md', '项目目标与范围'], ['02-项目当前状态.md', '当前状态']]) {
-            const file = documents.find(doc => doc.name.toLowerCase() === fileName);
-            if (file) sources.push({ relativePath: file.relativePath, label });
-          }
-          definitions.push({ kind: 'project', key: `project:${projectName}`, agentId: PROJECT_MANAGER_ID, title: projectName, projectName,
-            description: '查看项目入口、目标与当前状态。', defaultId: projectName === ACTIVE_PROJECT_NAME ? DEFAULT_WORKBENCH_CARD_ID : null, sources });
+          const mapping = await resolveProjectArchiveRoles(dir.relativePath, entries, listBoundDirectory);
+          issues.push(...mapping.issues);
+          const sources = [{ relativePath: dir.relativePath, label: projectName },
+            ...mapping.sources.map(({ relativePath, label }) => ({ relativePath, label }))];
+          addProject(projectName, [dir.relativePath], { kind: 'project', key: `project:${projectName}`, agentId: PROJECT_MANAGER_ID, title: projectName, projectName,
+            description: '查看项目入口、目标与当前状态。', defaultId: projectName === ACTIVE_PROJECT_NAME ? DEFAULT_WORKBENCH_CARD_ID : null, sources },
+            mapping.issues.some(issue => issue.code === 'duplicate-role'));
         }
       }
       const afterScan = await requireRoot();
       if (afterScan.bindingId !== bound.bindingId || afterScan.identity.dev !== bound.identity.dev || afterScan.identity.ino !== bound.identity.ino) throw new Error('archive-binding-changed-during-sync');
+      if (preview || expectedDigest !== null) {
+        const sections = definitions.find(item => item.key === 'archive:default')?.sources ?? [];
+        const digest = createHash('sha256').update(JSON.stringify([bound.bindingId, definitions, projects, issues]), 'utf8').digest('hex');
+        if (preview) return { digest, sections, projects, issues };
+        if (expectedDigest !== digest) throw new Error('archive-connection-plan-changed');
+      }
       return store.transaction(() => {
         if (readLocation.get()?.binding_id !== bound.bindingId) throw new Error('archive-binding-changed-during-sync');
         let created = 0;
         let matched = 0;
-        let skipped = ambiguousProjects.size;
+        let skipped = projects.filter(project => project.blocked).length;
         const at = new Date().toISOString();
         for (const definition of definitions) {
-          if (definition.kind === 'project' && ambiguousProjects.has(projectIdentity(definition.projectName))) continue;
+          if (definition.kind === 'project' && pendingProjects.get(projectIdentity(definition.projectName))?.blocked) continue;
           let card = null;
           const legacyKeys = definition.kind === 'project' && definition.projectName === ACTIVE_PROJECT_NAME
             ? LEGACY_ACTIVE_PROJECT_NAMES.map((name) => db.prepare('SELECT card_id FROM archive_workspace_sync_keys WHERE stable_key=?').get(`project:${name}`)).filter(Boolean)

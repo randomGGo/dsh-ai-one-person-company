@@ -40,6 +40,7 @@ function archiveError(cause) {
     'archive-reference-binding-changed': '档案位置已变化。请刷新档案目录，再选择要关联的文件。',
     'archive-sync-binding-changed': '当前档案已切换。请核对目录后再同步。',
     'archive-binding-changed-during-sync': '同步时档案已切换。请核对目录后重试。',
+    'archive-connection-preview-required': '请先预览本次接入，再确认同步。',
     'archive-content-search-restricted': '受限档案区域不能搜索正文。',
     'archive-search-options-invalid': '正文搜索范围无效，请重新选择目录后重试。',
     'archive-folder-picker-failed': '目录选择器未能打开，请使用绝对路径输入。',
@@ -143,6 +144,8 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const [syncMessage, setSyncMessage] = useState('');
   const [syncError, setSyncError] = useState('');
   const [syncRefreshError, setSyncRefreshError] = useState('');
+  const [connectionPlan, setConnectionPlan] = useState(null);
+  const [connectionPlanError, setConnectionPlanError] = useState('');
   const lastBinding = useRef(null);
   const bindingRef = useRef(null);
   const archiveHeadingRef = useRef(null);
@@ -163,6 +166,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const overviewSequence = useRef(0);
   const previewSequence = useRef(0);
   const searchSequence = useRef(0);
+  const connectionPlanSequence = useRef(0);
   const linkRefreshControl = useRef(null);
   const openRequestKeyRef = useRef(null);
   openRequestKeyRef.current = openRequest?.key ?? null;
@@ -184,6 +188,9 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     const unavailable = Boolean(found.root && (found.identityValid === false || found.accessDenied === true));
     const root = found.root ?? null;
     if (lastBinding.current?.id === id && lastBinding.current?.unavailable === unavailable && lastBinding.current?.root === root) return;
+    connectionPlanSequence.current += 1;
+    setConnectionPlan(null);
+    setConnectionPlanError('');
     lastBinding.current = { id, unavailable, root };
     onBindingChanged(id, unavailable, root);
   };
@@ -350,7 +357,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     void openSource(openRequest);
   }, [openRequest?.key, location?.bindingId]);
 
-  const syncCards = async (bindingId, alreadyBusy = false) => {
+  const syncCards = async (bindingId, alreadyBusy = false, planDigest = undefined) => {
     if (typeof adapter.syncArchiveCards !== 'function' || (!alreadyBusy && busy)) return;
     if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再同步到总览。'); return; }
     if (!alreadyBusy) setBusy(true);
@@ -358,17 +365,64 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     setSyncError('');
     setSyncRefreshError('');
     try {
-      const result = await adapter.syncArchiveCards(bindingId);
+      const result = await adapter.syncArchiveCards(bindingId, ...(planDigest ? [planDigest] : []));
       const collisions = result.ambiguousProjectNames ?? [];
       setSyncMessage(`已同步到总览。新增 ${result.created ?? 0} 张卡片，关联 ${result.matched ?? 0} 张。`
         + (result.skipped ? `有 ${result.skipped} 项未同步。` : '')
         + (collisions.length ? `请核对同名项目「${collisions.slice(0, 3).join('」「')}」${collisions.length > 3 ? `等 ${collisions.length} 项` : ''}。` : ''));
       try { await onCardsSynced(); }
       catch { setSyncRefreshError('卡片已同步，请刷新总览查看。'); }
+      return true;
     } catch (cause) {
-      setSyncError(archiveError(cause));
+      if (cause?.message === 'archive-connection-plan-changed') {
+        setSyncError('');
+        setConnectionPlan(null);
+        setConnectionPlanError('档案结构或来源已变化，请重新预览后再确认接入。');
+      } else setSyncError(archiveError(cause));
+      return false;
     } finally {
       if (!alreadyBusy) setBusy(false);
+    }
+  };
+
+  const previewArchiveConnection = async () => {
+    if (busy || loadingEntries || !location?.bindingId || typeof adapter.previewArchiveConnection !== 'function') return;
+    if (!canSyncArchiveCards) { setConnectionPlanError('请先保存或放弃工作台草稿，再预览接入。'); return; }
+    const sequence = ++connectionPlanSequence.current;
+    const bindingId = location.bindingId;
+    setBusy(true);
+    setSyncMessage('');
+    setSyncError('');
+    setConnectionPlanError('');
+    setConnectionPlan(null);
+    try {
+      const plan = await readWithDeadline(() => adapter.previewArchiveConnection(bindingId));
+      if (sequence !== connectionPlanSequence.current || bindingRef.current !== bindingId) return;
+      if (!plan || typeof plan.digest !== 'string' || !Array.isArray(plan.projects)
+        || !Array.isArray(plan.sections) || !Array.isArray(plan.issues)) throw new Error('archive-connection-preview-incomplete');
+      setConnectionPlan({ ...plan, bindingId });
+    } catch (cause) {
+      if (sequence === connectionPlanSequence.current && bindingRef.current === bindingId) {
+        setConnectionPlanError(cause?.name === 'TimeoutError' ? '接入预览超时，请重试。' : archiveError(cause));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmArchiveConnection = async () => {
+    if (busy || !connectionPlan || !canSyncArchiveCards || connectionPlan.bindingId !== bindingRef.current) return;
+    const plan = connectionPlan;
+    const sequence = connectionPlanSequence.current;
+    setBusy(true);
+    setConnectionPlanError('');
+    setSyncMessage('');
+    setSyncError('');
+    try {
+      const synced = await syncCards(plan.bindingId, true, plan.digest);
+      if (synced && sequence === connectionPlanSequence.current && bindingRef.current === plan.bindingId) setConnectionPlan(null);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -385,6 +439,10 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
   const matchArchiveCards = async () => {
     if (busy || loadingEntries) return;
     if (!canSyncArchiveCards) { setSyncMessage('请先保存或放弃工作台草稿，再同步到总览。'); return; }
+    if (typeof adapter.previewArchiveConnection === 'function') {
+      await previewArchiveConnection();
+      return;
+    }
     setBusy(true);
     setBindingMessage('');
     setSyncMessage('');
@@ -412,7 +470,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     setPathDraft(observed.root);
     setBindingMessage(readable ? attempt.message ?? '已核对，当前使用的是所选档案。'
       : '已核对所选档案的绑定。目录暂时无法完整读取。');
-    if (readable && autoSync && canSyncArchiveCards) await syncCards(observed.bindingId, true);
+    if (readable && autoSync && canSyncArchiveCards && typeof adapter.previewArchiveConnection !== 'function') await syncCards(observed.bindingId, true);
     else if (readable && !canSyncArchiveCards) setSyncMessage('保存或放弃工作台草稿后，可以同步到总览。');
   };
 
@@ -690,7 +748,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
           <button className="button button-primary" type="button" aria-disabled={busy || loadingEntries || Boolean(readNotice)} onClick={rereadArchive}>刷新档案</button>
           {typeof adapter.syncArchiveCards === 'function' && <button ref={syncProjectsButton} className="button" type="button"
             disabled={busy || loadingEntries || accessDenied || Boolean(readNotice) || pathDirty || !canSyncArchiveCards}
-            onClick={() => void matchArchiveCards()}>同步到总览</button>}
+            onClick={() => void matchArchiveCards()}>{typeof adapter.previewArchiveConnection === 'function' ? '预览接入' : '同步到总览'}</button>}
         </>}
       </div>
     </header>
@@ -703,6 +761,39 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     {syncMessage && <p className="notice notice-success" role="status">{syncMessage}</p>}
     {syncError && <p className="notice notice-error" role="alert">无法同步卡片。{syncError}</p>}
     {syncRefreshError && <p className="notice notice-error" role="alert">{syncRefreshError}</p>}
+    {connectionPlanError && <p className="notice notice-error" role="alert">{connectionPlanError}</p>}
+    {connectionPlan && <section className="archive-import-panel" aria-label="档案接入预览">
+      <h3>接入预览</h3>
+      <p role="status">将登记 {connectionPlan.sections.length} 个档案分类，识别 {connectionPlan.projects.length} 个项目。此处仅展示来源位置和角色。</p>
+      {connectionPlan.sections.length > 0 && <ul className="archive-current-path">
+        {connectionPlan.sections.map((section) => <li key={section.relativePath}><b>{section.label}</b> <code>{section.relativePath}</code></li>)}
+      </ul>}
+      {connectionPlan.projects.length > 0 && <details>
+        <summary>查看项目及来源角色</summary>
+        <ul className="archive-current-path">
+          {connectionPlan.projects.map((project) => <li key={project.name}>
+            <b>{project.name}</b>{project.blocked && <span> · 有来源冲突，暂不接入</span>}
+            <ul>{project.sources.map((source) => <li key={source.relativePath}>{source.label} <code>{source.relativePath}</code></li>)}</ul>
+          </li>)}
+        </ul>
+      </details>}
+      {connectionPlan.issues.length > 0 && <div className="notice">
+        <p>有 {connectionPlan.issues.length} 处需要核对。</p>
+        <ul className="archive-current-path">{connectionPlan.issues.map((issue) =>
+          <li key={JSON.stringify([issue.path, issue.code, issue.message])}><code>{issue.path || '档案根目录'}</code> · {issue.message}</li>)}</ul>
+      </div>}
+      <div className="archive-setting-actions">
+        <button className="button button-primary" type="button" disabled={!active || busy || loadingEntries || accessDenied
+          || Boolean(readNotice) || pathDirty || !canSyncArchiveCards
+          || (connectionPlan.sections.length === 0 && !connectionPlan.projects.some((project) => !project.blocked))}
+          onClick={() => void confirmArchiveConnection()}>确认接入</button>
+        <button className="button" type="button" disabled={busy} onClick={() => {
+          connectionPlanSequence.current += 1;
+          setConnectionPlan(null);
+          setConnectionPlanError('');
+        }}>取消</button>
+      </div>
+    </section>}
     {loadingEntries && <p className="archive-loading" role="status">{directoryReadPhase === 'location' ? '正在检查档案位置…' : '正在读取目录…'}{slowDirectoryRead && ' 本机读取耗时较长，可先处理其他事项。'}</p>}
     {readNotice && (!bindingCheck || bindingCheck.observed) && <div className="notice notice-error">
       <p id={directoryErrorId} role="alert">{readNotice}</p>

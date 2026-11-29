@@ -138,7 +138,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
           'listAgentSessionUsages',
           'getArchiveLocation', 'getArchiveOverview', 'createArchiveLocation', 'bindArchiveLocation',
           'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry',
-          'syncArchiveCards', 'listCardArchiveLinks', 'listArchiveCardSources', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages']
+          'previewArchiveConnection', 'syncArchiveCards', 'listCardArchiveLinks', 'listArchiveCardSources', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages']
           .map((method) => [method, (...args) => {
             const action = this.product.actions?.[method];
             if (typeof action !== 'function') throw new Error('unknown-browser-bridge-method');
@@ -516,7 +516,8 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         'getTaskDelegationBudget', 'issueTaskDelegationBudget', 'revokeTaskDelegationBudget', 'prepareCeoScheduleIntake',
         'getNativeTextAuthorizationPreview', 'issueNativeTextAuthorization', 'getNativeTextAuthorization', 'revokeNativeTextAuthorization',
         'createCeoSchedule', 'disableCeoSchedule', 'configureCeoLifecyclePatrol', 'getSemanticSearchStatus', 'configureSemanticSearchModel', 'indexSemanticDocuments', 'searchSemanticDocuments', 'cancelSemanticOperation',
-        'getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace', 'inspectTaskDeliverables', 'cardArchivePassages'].includes(method)) {
+        'getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace', 'inspectTaskDeliverables',
+        'cardArchivePassages', 'previewArchiveConnection', 'syncArchiveCards'].includes(method)) {
         return this.product.invokeOwnerAction(method, args);
       }
       return this.browserBridgeMethods.get(method)(...args);

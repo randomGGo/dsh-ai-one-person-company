@@ -370,6 +370,7 @@ export async function apply(ctx) {
         getArchiveLocation: () => productAction('getArchiveLocation'),
         getArchiveOverview: () => productAction('getArchiveOverview'),
         checkArchiveStructure: (bindingId) => productAction('checkArchiveStructure', bindingId),
+        previewArchiveConnection: (bindingId) => productAction('previewArchiveConnection', bindingId),
         createArchiveLocation: () => productAction('createArchiveLocation'),
         bindArchiveLocation: (input, options) => productAction('bindArchiveLocation', input, options),
         chooseArchiveDirectory: () => productAction('chooseArchiveDirectory'),
@@ -386,7 +387,7 @@ export async function apply(ctx) {
           ? productAction('saveCardArchiveLink', cardId, relativePath, bindingId) : productAction('saveCardArchiveLink', cardId, relativePath),
         removeCardArchiveLink: (cardId, relativePath, bindingId) => bindingId
           ? productAction('removeCardArchiveLink', cardId, relativePath, bindingId) : productAction('removeCardArchiveLink', cardId, relativePath),
-        syncArchiveCards: (bindingId) => bindingId ? productAction('syncArchiveCards', bindingId) : productAction('syncArchiveCards'),
+        syncArchiveCards: (bindingId, digest) => productAction('syncArchiveCards', bindingId, digest),
         listArchiveCardSources: (cardId, bindingId) => bindingId
           ? productAction('listArchiveCardSources', cardId, bindingId) : productAction('listArchiveCardSources', cardId),
         getImportedDocumentLibrary: () => productAction('getImportedDocumentLibrary'),

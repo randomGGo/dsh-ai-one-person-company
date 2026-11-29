@@ -167,6 +167,11 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
       if (args.length !== 1) invalid('check-archive-structure');
       return archiveRead(() => archiveWorkspace.checkArchiveStructure(requiredString(args[0], 120, 'archive-binding')));
     },
+    previewArchiveConnection: (args) => {
+      if (isOwnerAction?.() !== true) throw new Error('archive-connection-owner-required');
+      if (args.length !== 1) invalid('preview-archive-connection');
+      return archiveRead(() => archiveWorkspace.previewArchiveConnection(requiredString(args[0], 120, 'archive-binding')));
+    },
     createArchiveLocation: (args) => { if (args.length) invalid('create-archive-location'); return archiveWorkspace.createArchiveLocation(); },
     chooseArchiveDirectory: (args) => { if (args.length) invalid('choose-archive-directory'); return archiveWorkspace.chooseArchiveDirectory(); },
     bindArchiveLocation: (args) => {
@@ -212,8 +217,11 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
       return archiveWorkspace.removeCardArchiveLink(requiredString(args[0], 80, 'card-id'), requiredString(args[1], 1024, 'archive-path'), bindingId);
     },
     syncArchiveCards: (args) => {
-      if (args.length > 1) invalid('sync-archive-cards');
-      return archiveWorkspace.syncArchiveCards(args.length ? requiredString(args[0], 80, 'archive-binding-id') : null);
+      if (isOwnerAction?.() !== true) throw new Error('archive-connection-owner-required');
+      if (args.length !== 2) throw new Error('archive-connection-preview-required');
+      const digest = requiredString(args[1], 64, 'archive-connection-digest');
+      if (!/^[a-f0-9]{64}$/.test(digest)) invalid('archive-connection-digest');
+      return archiveRead(() => archiveWorkspace.syncArchiveCards(requiredString(args[0], 120, 'archive-binding'), { expectedDigest: digest }));
     },
     listArchiveCardSources: (args) => {
       if (args.length < 1 || args.length > 2) invalid('list-archive-card-sources');

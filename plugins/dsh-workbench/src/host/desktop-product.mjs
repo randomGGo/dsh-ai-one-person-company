@@ -2344,7 +2344,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['getSemanticSearchStatus', 'configureSemanticSearchModel', 'indexSemanticDocuments', 'searchSemanticDocuments', 'cancelSemanticOperation']) ownerMethods.add(method);
       for (const method of ['getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace']) ownerMethods.add(method);
       ownerMethods.add('cardArchivePassages');
-      ownerMethods.add('checkArchiveStructure');
+      for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');

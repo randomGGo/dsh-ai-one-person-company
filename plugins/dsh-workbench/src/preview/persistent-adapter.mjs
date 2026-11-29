@@ -4,7 +4,7 @@ export function createPersistentPreviewAdapter(fixtureAdapter) {
     'createAgent', 'updateAgent', 'deleteAgent', 'saveProjectProgress', 'createHandoff', 'getHandoffCreateReceipt', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'addCardLink', 'removeCardLink',
     'createReviewRequest', 'decideReviewRequest', 'createExecutionPermissionRequest',
     'createAssistantTask', 'generateAssistantProfile', 'getArchiveLocation', 'getArchiveOverview', 'createArchiveLocation', 'bindArchiveLocation',
-    'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry', 'readArchiveDocument', 'listCardArchiveLinks', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages', 'chooseArchiveDirectory', 'syncArchiveCards', 'listArchiveCardSources',
+    'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry', 'readArchiveDocument', 'listCardArchiveLinks', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages', 'chooseArchiveDirectory', 'previewArchiveConnection', 'syncArchiveCards', 'listArchiveCardSources',
     'checkTaskReadScope',
     'getAssistantModelInfo',
     'runPreviewArchiveSummarySample',

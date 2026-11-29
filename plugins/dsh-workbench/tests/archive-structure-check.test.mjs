@@ -115,6 +115,11 @@ describe('archive structure check', () => {
       const { bindingId } = await product.invokeOwnerAction('bindArchiveLocation', [root, { movedArchive: false, switchArchive: false }]);
       await expect(Promise.resolve().then(() => product.actions.checkArchiveStructure(bindingId))).rejects.toThrow('archive-structure-owner-required');
       await expect(product.invokeOwnerAction('checkArchiveStructure', [bindingId])).resolves.toEqual({ issues: [], incomplete: false });
+      await expect(Promise.resolve().then(() => product.actions.previewArchiveConnection(bindingId))).rejects.toThrow('archive-connection-owner-required');
+      await expect(Promise.resolve().then(() => product.invokeOwnerAction('syncArchiveCards', [bindingId]))).rejects.toThrow('archive-connection-preview-required');
+      const { digest } = await product.invokeOwnerAction('previewArchiveConnection', [bindingId]);
+      await expect(Promise.resolve().then(() => product.actions.syncArchiveCards(bindingId, digest))).rejects.toThrow('archive-connection-owner-required');
+      await expect(product.invokeOwnerAction('syncArchiveCards', [bindingId, digest])).resolves.toMatchObject({ skipped: 0 });
     } finally {
       try { await product?.close(); } finally { store.close(); }
     }

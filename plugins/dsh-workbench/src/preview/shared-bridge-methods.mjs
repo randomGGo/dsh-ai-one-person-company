@@ -16,6 +16,6 @@ export const SHARED_BRIDGE_METHODS = Object.freeze([
   'getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace', 'inspectTaskDeliverables',
   'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'cancelQueuedHandoff',
   'getArchiveLocation', 'getArchiveOverview', 'createArchiveLocation', 'bindArchiveLocation',
-  'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry', 'syncArchiveCards',
+  'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry', 'previewArchiveConnection', 'syncArchiveCards',
   'listCardArchiveLinks', 'listArchiveCardSources', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages',
 ]);

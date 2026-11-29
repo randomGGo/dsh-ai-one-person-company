@@ -404,7 +404,12 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
     if (method === 'createAssistantTask') return assistant.createTask(args[0] ?? {});
     if (method === 'generateAssistantProfile') return assistant.generate(args[0] ?? {});
     if (method === 'getAssistantModelInfo') return { ...assistant.modelInfo(), modelConfigError };
-    if (['getArchiveLocation', 'getArchiveOverview', 'createArchiveLocation', 'bindArchiveLocation', 'chooseArchiveDirectory', 'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry', 'readArchiveDocument', 'listCardArchiveLinks', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages', 'syncArchiveCards', 'listArchiveCardSources'].includes(method)) {
+    if (method === 'syncArchiveCards') {
+      if (!archiveWorkspace || args.length !== 2 || typeof args[0] !== 'string' || !args[0]
+        || typeof args[1] !== 'string' || !/^[a-f0-9]{64}$/.test(args[1])) throw new Error('archive-connection-preview-required');
+      return archiveWorkspace.syncArchiveCards(args[0], { expectedDigest: args[1] });
+    }
+    if (['getArchiveLocation', 'getArchiveOverview', 'createArchiveLocation', 'bindArchiveLocation', 'chooseArchiveDirectory', 'listArchiveEntries', 'searchArchiveEntries', 'previewArchiveEntry', 'readArchiveDocument', 'listCardArchiveLinks', 'saveCardArchiveLink', 'removeCardArchiveLink', 'cardArchivePassages', 'previewArchiveConnection', 'listArchiveCardSources'].includes(method)) {
       if (!archiveWorkspace || typeof archiveWorkspace[method] !== 'function') throw new Error('archive-workspace-unavailable');
       return archiveWorkspace[method](...args);
     }
