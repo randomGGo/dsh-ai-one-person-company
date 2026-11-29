@@ -51,6 +51,19 @@ describe('actionable update notice controller', () => {
     expect(controller.getSnapshot()).toBeNull();
   });
 
+  it('publishes automatic discovery state to the workbench and actionable notice together', () => {
+    const controller = createActionableUpdateNoticeController();
+    const listener = vi.fn();
+    const state = { ...stableUpdate, lastNoticeCheckedAt: '2026-11-29T00:00:00.000Z' };
+    controller.subscribeDiscovery(listener);
+
+    controller.observeAutomatic(state, 1234);
+
+    expect(controller.getDiscoverySnapshot()).toMatchObject({ state, sequence: 1, startedAt: 1234 });
+    expect(listener).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot()).toEqual({ channel: 'stable', version: '0.1.67' });
+  });
+
   it('accepts only version metadata for the active channel in an actionable state', () => {
     const controller = createActionableUpdateNoticeController();
     controller.observe({ ...stableUpdate, latest: { ...stableUpdate.latest, channel: 'test' } });

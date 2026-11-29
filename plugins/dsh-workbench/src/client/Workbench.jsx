@@ -238,7 +238,7 @@ export function openAgentSettings(agent, startDraft, setActiveTab) {
   return true;
 }
 
-function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observation }) {
+function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observation, automaticDiscovery = false }) {
   const attempt = useRef(null);
   const latestObservation = useRef(null);
   const [discovery, setDiscovery] = useState(null);
@@ -248,7 +248,7 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
     setDiscovery(observation);
   }, [adapter, observation]);
   useEffect(() => {
-    if (!pageVisible || typeof adapter?.checkForUpdateMetadata !== 'function') return;
+    if (automaticDiscovery || !pageVisible || typeof adapter?.checkForUpdateMetadata !== 'function') return;
     let active = true;
     let subscribed;
     const check = () => {
@@ -275,7 +275,7 @@ function WorkbenchUpdateAction({ adapter, pageVisible, disabled, onOpen, observa
       active = false;
       window.removeEventListener('focus', check);
     };
-  }, [adapter, pageVisible]);
+  }, [adapter, automaticDiscovery, pageVisible]);
   const state = discovery?.adapter === adapter ? discovery.state : null;
   const latestPublished = state?.latestPublished?.channel === state?.channel ? state?.latestPublished?.version : null;
   const fresh = state?.lastCheckOutcome === 'checked' && !state.releaseRetryAt;
@@ -370,7 +370,7 @@ function readCardDetail(read, apply) {
   };
 }
 
-export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage }) {
+export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage, releaseDiscovery = null, automaticDiscovery = false }) {
   const assignmentDeskEnabled = typeof adapter.getGenericArchiveState === 'function';
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   const cardContexts = useMemo(() => cardSelectionContexts(workspace.cards, { showProject: true }), [workspace.cards]);
@@ -656,6 +656,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const observeReleaseState = useCallback((state) => {
     if (typeof state?.updateAvailable === 'boolean') setReleaseObservation({ adapter, state });
   }, [adapter]);
+  useEffect(() => {
+    if (releaseDiscovery?.state) observeReleaseState(releaseDiscovery.state);
+  }, [observeReleaseState, releaseDiscovery]);
   useEffect(() => {
     if (activeTab !== 'todo') setModelTrialOpen(false);
   }, [activeTab]);
@@ -4638,7 +4641,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           title={hasUnsavedDraft ? '请先保存或放弃草稿' : archivePathDirty ? '请先保存或恢复档案位置' : undefined}
           onClick={() => { if (!refreshBlocked) void refreshWorkbench(); }}>刷新工作台</button>}
         {activeTab === 'overview' && <button ref={overviewCreateButton} className="button button-primary" disabled={busy || !showOverview} onClick={addCard} type="button">{firstWorkspace ? '创建第一张业务卡片' : '新建业务卡片'}</button>}
-        <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} />
+        <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} automaticDiscovery={automaticDiscovery} />
       </div>
     </header>
     {(workspaceBootPending || workspaceBootError) && <div className={workspaceBootError ? 'notice notice-error' : 'notice'}>
@@ -4922,7 +4925,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         onGetAgentProfileVersion={typeof adapter.getAgentProfileVersion === 'function' && (preview || workspace.companyRolesCapability === true) ? getAgentProfileVersion : undefined}
       />}
       {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection} releaseOpenRequest={settingsReleaseOpenRequest}
-        onReleaseOpenRequestHandled={() => setSettingsReleaseOpenRequest(false)} onReleaseUpdateState={observeReleaseState}
+        onReleaseOpenRequestHandled={() => setSettingsReleaseOpenRequest(false)} onReleaseUpdateState={observeReleaseState} releaseDiscovery={releaseDiscovery} globalUpdateDiscovery={automaticDiscovery}
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
         executionSaveStatus={scheduleSave?.adapter === adapter ? scheduleSave.status : undefined} onRefreshExecutionSettings={refreshWorkbench}
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}

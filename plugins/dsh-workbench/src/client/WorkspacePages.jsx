@@ -842,7 +842,7 @@ export function DailyReport({ handoffs, cards, displayGoals, reviewRequests = []
   </details>{!reportExpanded && readFeedback?.content}</>;
 }
 
-export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, executionSaveStatus, onRefreshExecutionSettings, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState, archiveReturn }) {
+export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, executionSaveStatus, onRefreshExecutionSettings, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState, releaseDiscovery, globalUpdateDiscovery = false, archiveReturn }) {
   const [section, setSection] = useState(() => releaseOpenRequest ? 'release' : archiveOpenRequest ? 'archive' : rememberedSection?.current ?? 'archive');
   const [releaseMetadataRequest, requestReleaseMetadata] = useState(0);
   const content = useRef(null);
@@ -889,7 +889,7 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
           </section>}
       </div>
       <div className="desktop-settings-panel" id="ai-workspace-release" hidden={section !== 'release'} aria-labelledby="ai-workspace-tab-release">
-        <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} onUpdateState={onReleaseUpdateState} metadataRequest={releaseMetadataRequest} />
+        <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} onUpdateState={onReleaseUpdateState} metadataRequest={releaseMetadataRequest} releaseDiscovery={releaseDiscovery} globalUpdateDiscovery={globalUpdateDiscovery} />
       </div>
       <div className="desktop-settings-panel" id="ai-workspace-execution" hidden={section !== 'execution'} aria-labelledby="ai-workspace-tab-execution">
         <ExecutionConcurrencySettings adapter={adapter} busy={busy} settings={executionSettings} draftValue={executionLimitDraft}

@@ -50,7 +50,7 @@ function confirmedRelease(state) {
 const readUpdateState = (adapter, controller) => readWithDeadline(() => adapter.getUpdateState(), controller);
 const updateStateReadError = (error) => error?.name === 'TimeoutError' ? '获取更新状态超时。' : '暂时无法获取更新状态。';
 
-export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState, metadataRequest = 0 }) {
+export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState, metadataRequest = 0, releaseDiscovery = null, globalUpdateDiscovery = false }) {
   const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
   const [readReleaseId, setReadReleaseId] = useState(savedReadRelease);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -90,6 +90,9 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const [retryRevision, setRetryRevision] = useState(0);
   const updateGeneration = useRef(0);
   const updateReadSequence = useRef(0);
+  const ownUpdateOperationStartedAt = useRef(0);
+  const ownUpdateOperationSettledAt = useRef(0);
+  const appliedDiscoverySequence = useRef(0);
   const updateStateRefreshRef = useRef(null);
   const adapterRef = useRef(adapter);
   const activeRef = useRef(active);
@@ -159,6 +162,21 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     setUpdateStateAdapter(requestAdapter);
     setUpdateStateLoading(false);
   };
+
+  useEffect(() => {
+    const state = releaseDiscovery?.state;
+    if (!active || !globalUpdateDiscovery || !state || !Number.isSafeInteger(releaseDiscovery.sequence)
+      || releaseDiscovery.sequence <= appliedDiscoverySequence.current
+      || releaseDiscovery.startedAt <= ownUpdateOperationStartedAt.current
+      || releaseDiscovery.startedAt <= ownUpdateOperationSettledAt.current
+      || updateBusy || updateStateRefreshing || metadataInFlight.current
+      || BLOCKING_UPDATE_STATUSES.has(visibleUpdateState?.operationStatus)) return;
+    appliedDiscoverySequence.current = releaseDiscovery.sequence;
+    acceptUpdateState(adapter, state);
+    setMetadataUnconfirmed(false);
+    setMetadataNotice('');
+    setUpdateMessage('');
+  }, [active, adapter, globalUpdateDiscovery, releaseDiscovery, updateBusy, updateStateRefreshing, visibleUpdateState?.operationStatus]);
 
   useEffect(() => {
     const generation = ++updateGeneration.current;
@@ -258,6 +276,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     const generation = updateGeneration.current;
     const isCurrent = () => activeRef.current && generation === updateGeneration.current && adapterRef.current === requestAdapter;
     if (!active || !updateAvailable || updateStateRefreshRef.current) return;
+    ownUpdateOperationStartedAt.current = Date.now();
     const requestSequence = ++updateReadSequence.current;
     const requestToken = new AbortController();
     updateStateRefreshRef.current = requestToken;
@@ -279,6 +298,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       setUpdateReadMessage(`${updateStateReadError(error)}${visibleUpdateState ? ' 页面仍显示上次状态。' : ''} 请稍后再试。`);
       if (WORKING_UPDATE_STATUSES.has(visibleUpdateState?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
     } finally {
+      ownUpdateOperationSettledAt.current = Date.now();
       if (updateStateRefreshRef.current === requestToken) {
         updateStateRefreshRef.current = null;
         if (isCurrent()) {
@@ -298,6 +318,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       if (isOnlinePackageAction) setPackageFeedback({ source: 'online', message });
       else setUpdateMessage(message);
     };
+    ownUpdateOperationStartedAt.current = Date.now();
     updateReadSequence.current += 1;
     setUpdateBusy(true);
     setPendingUpdateOperation(operationStatus);
@@ -341,6 +362,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         } catch { /* Keep the original action failure visible. */ }
       }
     } finally {
+      ownUpdateOperationSettledAt.current = Date.now();
       if (isCurrent()) {
         if (metadataOnly) setUpdateStateLoading(false);
         setUpdateBusy(false);
@@ -381,6 +403,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     event.target.value = '';
     if (!file || updateControlsDisabled) return;
     setMetadataNotice('');
+    ownUpdateOperationStartedAt.current = Date.now();
     const showImportResult = (message) => setPackageFeedback({ source: 'offline', message });
     if (!file.name.toLowerCase().endsWith('.zip') || file.size < 1 || file.size > 32 * 1024 * 1024) {
       showImportResult('离线包必须是 ZIP 文件，且不超过 32 MiB。');
@@ -415,6 +438,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         if (WORKING_UPDATE_STATUSES.has(current?.operationStatus)) setUpdatePollRevision((revision) => revision + 1);
       } catch { /* Keep the original package failure visible. */ }
     } finally {
+      ownUpdateOperationSettledAt.current = Date.now();
       if (isCurrent()) {
         setUpdateBusy(false);
         setPendingUpdateOperation(null);
@@ -495,6 +519,14 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     ? visibleUpdateState?.latestPublished?.version : null;
   const fromReleaseNotice = latestPublished && visibleUpdateState.latestPublished.source === 'notice';
   const latestLabel = visibleUpdateState?.channel === 'test' ? '最新测试版' : '最新稳定版';
+  const noticeCheckedAt = typeof visibleUpdateState?.lastNoticeCheckedAt === 'string'
+    && Number.isFinite(Date.parse(visibleUpdateState.lastNoticeCheckedAt)) ? visibleUpdateState.lastNoticeCheckedAt : null;
+  const fullCheckAt = typeof visibleUpdateState?.lastCheckAt === 'string'
+    && Number.isFinite(Date.parse(visibleUpdateState.lastCheckAt)) ? visibleUpdateState.lastCheckAt : null;
+  const useNoticeCheckTime = noticeCheckedAt && (!fullCheckAt || Date.parse(noticeCheckedAt) > Date.parse(fullCheckAt));
+  const checkedAt = useNoticeCheckTime ? noticeCheckedAt : fullCheckAt;
+  const checkedAtLabel = useNoticeCheckTime ? '上次稳定版公告检查' : '最近完整检查';
+  const formattedCheckedAt = checkedAt ? new Date(checkedAt).toLocaleString() : null;
   const downloadNotice = showDownload && !redownload && checkedRelease
     ? latestPublished && checkedRelease.version !== latestPublished
       ? `可先更新到 ${checkedRelease.version}。`
@@ -541,6 +573,10 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           <b>当前安装 {visibleUpdateState?.currentVersion ?? pluginPackage.version}</b>
           {updateAvailable && <span>{latestPublished && !fromReleaseNotice && (visibleUpdateState.lastCheckOutcome !== 'checked' || rateLimitNotice) ? '上次查到的' : ''}{latestLabel}
             {' '}{latestPublished ?? '待检查'}{fromReleaseNotice && '（发行公告）'}</span>}
+          {checkedAtLabel && formattedCheckedAt && <small>{checkedAtLabel} {formattedCheckedAt}</small>}
+          {globalUpdateDiscovery && <small>自动检查稳定版发行公告：每 5 分钟（窗口可见时）</small>}
+          {checkedRelease && latestPublished && checkedRelease.version !== latestPublished && visibleUpdateState.updateAvailable === true
+            && <small>可先更新到 {checkedRelease.version}</small>}
         </div>
         {updateAvailable && <div className="release-check-primary">
           {canCheckVersion ? <>

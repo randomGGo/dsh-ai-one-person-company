@@ -23,6 +23,15 @@ export const inject = ['remote', 'slots', 'layout', 'locale'];
 const clientBuildTime = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBENCH_BUILT_AT__;
 const UPDATE_NOTICE_EVENT = 'dsh-workbench:open-release-center';
 
+function WorkbenchWithReleaseDiscovery({ adapter, updateNotice }) {
+  const releaseDiscovery = React.useSyncExternalStore(
+    updateNotice.subscribeDiscovery,
+    updateNotice.getDiscoverySnapshot,
+    updateNotice.getDiscoverySnapshot,
+  );
+  return React.createElement(Workbench, { adapter, releaseDiscovery, automaticDiscovery: true });
+}
+
 export async function apply(ctx) {
   const unmountRemote = await ctx.remote.$mount(TYPERT_REMOTE);
   const style = document.createElement('style');
@@ -80,22 +89,38 @@ export async function apply(ctx) {
       if (active) updateNotice.observe(state);
       return state;
     };
-    let active = true;
-    let pendingRead = null;
-    const refreshNotice = () => {
-      if (!active || pendingRead) return pendingRead;
-      pendingRead = readUpdateState().then(observeUpdateState).catch(() => null).finally(() => { pendingRead = null; });
+    const discoverUpdate = async () => {
+      if (!active || document.visibilityState === 'hidden' || pendingRead) return pendingRead;
+      const startedAt = Date.now();
+      pendingRead = readUpdateState().then((state) => {
+        if (!active || document.visibilityState === 'hidden' || typeof state?.hostInstanceId !== 'string') return null;
+        return callRemote(() => scope.remote.workbench[workbenchPageEndpoint('checkForUpdateMetadata')](state.hostInstanceId));
+      }).then((state) => {
+        if (active && state) {
+          hasSuccessfulDiscovery = true;
+          startupRetries.forEach(clearTimeout);
+          updateNotice.observeAutomatic(state, startedAt);
+        }
+        return state;
+      }).catch(() => null).finally(() => { pendingRead = null; });
       return pendingRead;
     };
-    const timers = [1200, 3500, 8000].map((delay) => setTimeout(refreshNotice, delay));
-    void refreshNotice();
-    const onVisibility = () => { if (document.visibilityState === 'visible') void refreshNotice(); };
-    window.addEventListener('focus', refreshNotice);
+    let active = true;
+    let pendingRead = null;
+    let hasSuccessfulDiscovery = false;
+    void discoverUpdate();
+    const timer = setInterval(discoverUpdate, 5 * 60 * 1000);
+    const startupRetries = [1200, 3500, 8000].map((delay) => setTimeout(() => {
+      if (active && !hasSuccessfulDiscovery) void discoverUpdate();
+    }, delay));
+    const onVisibility = () => { if (document.visibilityState === 'visible') void discoverUpdate(); };
+    window.addEventListener('focus', discoverUpdate);
     document.addEventListener('visibilitychange', onVisibility);
     stopUpdateObservation = () => {
       active = false;
-      timers.forEach(clearTimeout);
-      window.removeEventListener('focus', refreshNotice);
+      clearInterval(timer);
+      startupRetries.forEach(clearTimeout);
+      window.removeEventListener('focus', discoverUpdate);
       document.removeEventListener('visibilitychange', onVisibility);
     };
     const liveUpdate = {
@@ -465,7 +490,7 @@ export async function apply(ctx) {
         refreshHandoff: (id) => callPage('refreshHandoff', id),
         getHandoff: (id) => callPage('getHandoff', id),
       };
-      return React.createElement(Workbench, { adapter });
+      return React.createElement(WorkbenchWithReleaseDiscovery, { adapter, updateNotice });
     }
   });
 

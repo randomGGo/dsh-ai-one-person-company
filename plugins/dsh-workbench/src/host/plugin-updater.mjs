@@ -25,6 +25,8 @@ const ENTRY_LIMITS = {
 };
 const STATE_FILE = 'update-state.json';
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const STABLE_NOTICE_INTERVAL_MS = 60 * 1000;
+const NOTICE_ONLY = Symbol('notice-only');
 const CHECKING_MESSAGE = '正在检查所选渠道的更新。';
 const RELEASE_PAGE_SIZE = 10;
 const MAX_COMPATIBILITY_PAGES = 5;
@@ -504,6 +506,9 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
   let closing = false;
   let closed = false;
   let closePromise = null;
+  let stableNoticeCheckedAt = null;
+  let lastNoticeCheckedAt = null;
+  let fullCheckGeneration = 0;
   let state = freshState();
   try {
     const loaded = JSON.parse(fs.readFileSync(statePath, 'utf8'));
@@ -548,18 +553,28 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     return Date.parse(state.releaseRetryAt) > now() ? state.releaseRetryAt : null;
   }
 
+  const stableNoticeDue = () => stableNoticeCheckedAt === null || now() - stableNoticeCheckedAt >= STABLE_NOTICE_INTERVAL_MS;
+
   async function refreshStableVersionNotice(signal, responses) {
+    if (!stableNoticeDue()) return null;
+    stableNoticeCheckedAt = now();
     const noticeSignal = AbortSignal.any([signal, AbortSignal.timeout(3_000)]);
     const response = await requestRelease(fetchImpl, STABLE_VERSION_NOTICE, {
       redirect: 'error', headers: { accept: 'application/json' }, signal: noticeSignal,
     });
     responses.add(response);
-    if (response.url && response.url !== STABLE_VERSION_NOTICE) return;
+    if (response.url && response.url !== STABLE_VERSION_NOTICE) return null;
     const { version } = safeJson(await readResponseBytes(response, 1024, noticeSignal)) ?? {};
-    if (!validVersion(version) || version.includes('-')
-      || (state.latestPublished && compareVersions(version, state.latestPublished.version) <= 0)) return;
+    if (!validVersion(version) || version.includes('-')) return null;
+    const checkedAt = new Date(now()).toISOString();
+    if (compareVersions(version, currentVersion) <= 0) return { needsValidation: false, checkedAt };
+    const known = state.latestPublished;
+    const comparison = known ? compareVersions(version, known.version) : 1;
+    const needsValidation = !known || comparison > 0 || (comparison === 0 && known.source === 'notice');
+    if (known && comparison <= 0) return { needsValidation, checkedAt };
     // The notice is for display. It never supplies an asset, digest, or a compatible update.
     state.latestPublished = { version, channel: 'stable', source: 'notice' };
+    return { needsValidation, checkedAt };
   }
 
   function getState() {
@@ -576,6 +591,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     return { ...publicState, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
       downloadProgress: !closing && activeOperation?.phase === 'downloading' ? downloadProgress : null,
       releaseRetryAt, updateAvailable, newerReleasePublished, stagedVersionRelation, importedPackageVerificationAvailable: true,
+      lastNoticeCheckedAt: state.channel === 'stable' ? lastNoticeCheckedAt : null,
       operationStatus: closed ? 'closed' : closing ? 'closing' : activeOperation?.kind ?? 'idle',
       operationPhase: !closing && !closed ? activeOperation?.phase ?? null : null,
       lastCheckDue: !releaseRetryAt && (!state.lastCheckAt || now() - Date.parse(state.lastCheckAt) >= CHECK_INTERVAL_MS) };
@@ -593,21 +609,26 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     if (closing || closed) throw new Error('update-updater-closed');
   }
 
-  function runOperation(kind, operation, { metadataOnly = false, persistFailure = true } = {}) {
+  function runOperation(kind, operation, { metadataOnly = false, noticeProbeOnly = false, persistFailure = true } = {}) {
     assertOpen();
+    if (!metadataOnly && activeOperation?.noticeProbeOnly) {
+      return activeOperation.promise.catch(() => {}).then(() => runOperation(kind, operation, { persistFailure }));
+    }
     if (activeOperation) throw new Error('update-operation-in-progress');
     const checksRelease = kind === 'checking' || kind === 'checking-source';
     if (checksRelease && activeReleaseRetryAt()) throw new Error('update-release-rate-limited');
     if (!metadataOnly) state.lastRejection = null;
-    const entry = { kind, metadataOnly, controller: new AbortController(), promise: null, responses: new Set() };
+    const entry = { kind, metadataOnly, noticeProbeOnly, controller: new AbortController(), promise: null, responses: new Set() };
     downloadProgress = null;
     activeOperation = entry;
     entry.promise = (async () => {
       try {
-        await operation(entry.controller.signal, entry.responses, (phase) => { entry.phase = phase; });
-        if (kind === 'checking') state.lastCheckOutcome = 'checked';
-        if (checksRelease) state.releaseRetryAt = null;
-        await saveState();
+        const outcome = await operation(entry.controller.signal, entry.responses, (phase) => { entry.phase = phase; });
+        if (outcome !== NOTICE_ONLY) {
+          if (kind === 'checking') state.lastCheckOutcome = 'checked';
+          if (checksRelease) state.releaseRetryAt = null;
+          await saveState();
+        }
       } catch (error) {
         const failure = entry.controller.signal.aborted ? new Error('update-operation-cancelled')
           : /^[a-z0-9-]+(?::[a-z0-9._]+)?$/i.test(error?.message ?? '') && error.message.startsWith('update-') ? error
@@ -890,6 +911,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
   }
 
   async function checkMetadata(signal, responses) {
+    fullCheckGeneration += 1;
     const found = await findNewRelease(signal, responses);
     if (!found) return;
     signal.throwIfAborted();
@@ -937,9 +959,29 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
 
   async function runMetadataCheck(onlyIfDue) {
     assertOpen();
-    if (activeOperation?.metadataOnly) return activeOperation.promise;
+    if (activeOperation?.metadataOnly) {
+      if (!onlyIfDue && activeOperation.noticeProbeOnly) {
+        const checkGeneration = fullCheckGeneration;
+        await activeOperation.promise;
+        if (fullCheckGeneration !== checkGeneration) return getState();
+        return runMetadataCheck(false);
+      }
+      return activeOperation.promise;
+    }
     if (activeOperation) throw new Error('update-operation-in-progress');
-    if (onlyIfDue && !getState().lastCheckDue) return getState();
+    if (onlyIfDue && !getState().lastCheckDue) {
+      if (state.channel !== 'stable' || activeReleaseRetryAt() || !stableNoticeDue()) return getState();
+      let noticeCheckedAt = null;
+      await runOperation('checking', async (signal, responses) => {
+        let notice = null;
+        try { notice = await refreshStableVersionNotice(signal, responses); } catch { /* A notice failure does not invalidate a recent API result. */ }
+        noticeCheckedAt = notice?.checkedAt ?? null;
+        if (!notice?.needsValidation) return NOTICE_ONLY;
+        await checkMetadata(signal, responses);
+      }, { metadataOnly: true, noticeProbeOnly: true });
+      if (noticeCheckedAt && !closing && !closed) lastNoticeCheckedAt = noticeCheckedAt;
+      return getState();
+    }
     return runOperation('checking', checkMetadata, { metadataOnly: true });
   }
 

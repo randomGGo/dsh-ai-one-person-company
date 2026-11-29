@@ -182,6 +182,74 @@ afterEach(async () => {
 });
 
 describe('plugin updater operation lifecycle', () => {
+  it('validates a new stable notice during the daily cache window and suppresses duplicate probes', async () => {
+    const stateDir = await makeStateDir();
+    let time = START;
+    let announcedVersion = '0.1.68';
+    let officialVersion = '0.1.68';
+    const archive = Buffer.from('synthetic metadata only');
+    const calls = [];
+    await fs.writeFile(path.join(stateDir, 'update-state.json'), JSON.stringify({
+      schemaVersion: 1, channel: 'stable', latest: { version: '0.1.68', tag: 'v0.1.68', channel: 'stable', status: 'up-to-date' },
+      latestPublished: { version: '0.1.68', channel: 'stable' },
+      lastCheckAt: new Date(START - 5_000).toISOString(), lastCheckAtBasis: 'attempt-start', lastCheckOutcome: 'checked',
+    }));
+    const updater = makeUpdater(stateDir, { currentVersion: '0.1.68', now: () => time, fetchImpl: async (url) => {
+      calls.push(url);
+      if (url === `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/updates/stable.json`) {
+        return jsonResponse({ version: announcedVersion });
+      }
+      if (url.endsWith('/releases/latest')) return jsonResponse(releaseMetadata(archive, officialVersion));
+      if (url.endsWith('/releases?per_page=10')) return jsonResponse([releaseMetadata(archive, officialVersion)]);
+      throw new Error(`fixture: unexpected URL ${url}`);
+    } });
+    try {
+      await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false, lastCheckDue: false,
+        latestPublished: { version: '0.1.68', channel: 'stable' }, lastNoticeCheckedAt: new Date(START).toISOString() });
+      await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false });
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(await fs.readFile(path.join(stateDir, 'update-state.json'), 'utf8'))).toMatchObject({
+        lastCheckAt: new Date(START - 5_000).toISOString(), lastCheckOutcome: 'checked',
+      });
+      expect(JSON.parse(await fs.readFile(path.join(stateDir, 'update-state.json'), 'utf8'))).not.toHaveProperty('lastNoticeCheckedAt');
+
+      time += 60_000;
+      announcedVersion = '0.1.69';
+      await expect(updater.checkIfDue()).resolves.toMatchObject({
+        updateAvailable: false, lastCheckDue: false, latest: { version: '0.1.68', status: 'up-to-date' },
+        latestPublished: { version: '0.1.68', channel: 'stable' },
+      });
+      expect(calls).toHaveLength(4);
+
+      time += 60_000;
+      officialVersion = '0.1.69';
+      await expect(updater.checkIfDue()).resolves.toMatchObject({
+        updateAvailable: true, lastCheckDue: false, latest: { version: '0.1.69', status: 'available' },
+        latestPublished: { version: '0.1.69', channel: 'stable' }, lastNoticeCheckedAt: new Date(time).toISOString(),
+        staged: null, knownReleaseAssets: [],
+      });
+      await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: true });
+      expect(calls).toEqual([
+        `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/updates/stable.json`,
+        `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/updates/stable.json`,
+        `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`,
+        `https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=10`,
+        `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/updates/stable.json`,
+        `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`,
+        `https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=10`,
+      ]);
+      expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
+
+      time += 60_000;
+      const discovery = updater.checkIfDue();
+      const switchChannel = updater.setChannel('test');
+      await expect(discovery).resolves.toMatchObject({ channel: 'stable', updateAvailable: true });
+      await expect(switchChannel).resolves.toMatchObject({ channel: 'test', lastNoticeCheckedAt: null });
+    } finally {
+      await updater.close();
+    }
+  });
+
   it('joins duplicate automatic checks, persists the 24-hour cooldown and never downloads or stages', async () => {
     const stateDir = await makeStateDir();
     const archive = encodeUpdateZip(releaseFiles('0.1.0'));
@@ -239,7 +307,7 @@ describe('plugin updater operation lifecycle', () => {
       return response.promise;
     } });
     await expect(updater.checkIfDue()).resolves.toMatchObject({ lastCheckDue: false });
-    expect(calls).toEqual([]);
+    expect(calls).toEqual([`https://raw.githubusercontent.com/${OWNER}/${REPO}/main/updates/stable.json`]);
     const refresh = updater.refreshMetadata();
     await started.promise;
     const duplicate = updater.refreshMetadata();
@@ -251,7 +319,7 @@ describe('plugin updater operation lifecycle', () => {
       await expect(check).resolves.toMatchObject({ updateAvailable: true, latest: { version: '0.1.1', status: 'available' },
         lastCheckDue: false, lastCheckOutcome: 'checked', staged, lastRejection, knownReleaseAssets: [] });
     }
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
     expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
     await updater.close();
   });
@@ -262,6 +330,7 @@ describe('plugin updater operation lifecycle', () => {
     const calls = [];
     const fixtureFetch = async (url) => {
       calls.push(new URL(url).search);
+      if (url.startsWith('https://raw.githubusercontent.com/')) return jsonResponse({ version: '0.1.0' });
       if (url.endsWith('/latest')) return jsonResponse(releaseMetadata(archive, '0.1.0'));
       if (url.endsWith('?per_page=10')) return jsonResponse([releaseMetadata(archive, '0.1.0-rc.10'), releaseMetadata(archive, '0.1.0')]);
       throw new Error('fixture: unexpected package request');
@@ -277,7 +346,7 @@ describe('plugin updater operation lifecycle', () => {
     await expect(updater.setChannel('stable')).resolves.toMatchObject({ updateAvailable: false, lastCheckDue: false,
       latestPublished: { version: '0.1.0', channel: 'stable' }, newerReleasePublished: false });
     await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false });
-    expect(calls).toEqual(['', '?per_page=10', '?per_page=10']);
+    expect(calls).toEqual(['', '?per_page=10', '?per_page=10', '']);
     await updater.close();
   });
 
@@ -297,7 +366,7 @@ describe('plugin updater operation lifecycle', () => {
     } });
     await expect(updater.checkIfDue()).rejects.toThrow('update-network-unavailable');
     await expect(updater.checkIfDue()).resolves.toMatchObject({ updateAvailable: false, staged, lastRejection, lastCheckOutcome: 'failed' });
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(await fs.readdir(stateDir)).toEqual(['update-state.json']);
     await updater.close();
   });
@@ -529,7 +598,7 @@ describe('plugin updater operation lifecycle', () => {
     expect(legacyUpdater.getState().lastCheckAt).toBe(legacyTimestamp);
     expect(legacyUpdater.getState().lastCheckAtBasis).toBe('legacy-recorded-time');
     expect((await legacyUpdater.checkIfDue()).lastCheckDue).toBe(false);
-    expect(legacyFetchCount).toBe(0);
+    expect(legacyFetchCount).toBe(1);
   });
 
   it('serializes channel persistence and closes the admission gate while changing channel', async () => {
@@ -620,9 +689,9 @@ describe('plugin updater operation lifecycle', () => {
     expect(JSON.parse(await fs.readFile(persistedStatePath, 'utf8')).lastCheckAt)
       .toBe(new Date(START).toISOString());
     expect((await second.checkIfDue()).lastCheckDue).toBe(false);
-    expect(secondCalls).toEqual([]);
+    expect(secondCalls).toEqual([`https://raw.githubusercontent.com/${OWNER}/${REPO}/main/updates/stable.json`]);
     await expect(second.checkNow()).rejects.toThrow('update-release-source-unavailable');
-    expect(secondCalls.map((url) => new URL(url).search)).toEqual(['', '?per_page=1']);
+    expect(secondCalls.map((url) => new URL(url).search)).toEqual(['', '', '?per_page=1']);
   });
 
   it('waits for an unconsumed error response body cancellation before close settles', async () => {

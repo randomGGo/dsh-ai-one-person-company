@@ -12,9 +12,21 @@ function actionableUpdate(state) {
 
 export function createActionableUpdateNoticeController() {
   let notice = null;
+  let discovery = null;
+  let discoverySequence = 0;
   const notified = new Set();
   const listeners = new Set();
+  const discoveryListeners = new Set();
   const publish = () => listeners.forEach((listener) => listener());
+  const publishDiscovery = () => discoveryListeners.forEach((listener) => listener());
+  const observeState = (state) => {
+    const update = actionableUpdate(state);
+    const key = update && `${update.channel}:${update.version}`;
+    if (!key || notified.has(key)) return;
+    notified.add(key);
+    notice = update;
+    publish();
+  };
 
   return {
     getSnapshot: () => notice,
@@ -22,13 +34,16 @@ export function createActionableUpdateNoticeController() {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    observe(state) {
-      const update = actionableUpdate(state);
-      const key = update && `${update.channel}:${update.version}`;
-      if (!key || notified.has(key)) return;
-      notified.add(key);
-      notice = update;
-      publish();
+    getDiscoverySnapshot: () => discovery,
+    subscribeDiscovery(listener) {
+      discoveryListeners.add(listener);
+      return () => discoveryListeners.delete(listener);
+    },
+    observe: observeState,
+    observeAutomatic(state, startedAt = Date.now()) {
+      discovery = { state, sequence: ++discoverySequence, startedAt };
+      publishDiscovery();
+      observeState(state);
     },
     dismiss() {
       if (!notice) return;
