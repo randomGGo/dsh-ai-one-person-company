@@ -23,13 +23,15 @@ import { createCeoScheduleIntake } from './ceo-schedule-intake.mjs';
 import { createCeoLifecyclePatrol } from './ceo-lifecycle-patrol.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createArchiveWorkspace } from './archive-workspace.mjs';
+import { createArchiveHealth } from './archive-health.mjs';
+import { scanArchiveHealth } from './archive-health-scan.mjs';
 import { createArchiveMaintenanceService } from './archive-maintenance.mjs';
 import { createArchiveInboxService } from './archive-inbox.mjs';
 import { createNativeArchiveMaintenanceWriter } from './native-archive-writer.mjs';
 import { createCooperativeArchiveMaintenanceWriter } from './cooperative-archive-writer.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createExecutionPlatformPreflightService } from './execution-platform-preflight.mjs';
-import { DEFAULT_ARCHIVE_AGENT_ID } from '../shared/default-organization.mjs';
+import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_ARCHIVE_CARD_ID } from '../shared/default-organization.mjs';
 import { createArchiveGovernanceTools } from './archive-governance-tools.mjs';
 import { createTaskDelegationBudgetService } from './task-delegation-budget.mjs';
 import { createTaskScopedAccess } from './task-scoped-access.mjs';
@@ -727,6 +729,42 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   let executionProjectDirectoryPicker = null;
   let executionProjectPickerActive = false;
   const archiveIdentity = new AsyncLocalStorage();
+  const archiveHealth = createArchiveHealth({
+    store, archiveWorkspace,
+    scan: (bindingId) => scanArchiveHealth(archiveWorkspace, bindingId),
+    dispatch: ({ issues, requestId, onCreated }) => {
+      const card = store.getCard(DEFAULT_ARCHIVE_CARD_ID);
+      if (!card || card.archivedAt || card.responsibleAgentId !== DEFAULT_ARCHIVE_AGENT_ID
+        || !store.getEnabledAgentProfile(DEFAULT_ARCHIVE_AGENT_ID)) return null;
+      const samples = [...new Set(issues.map(issue => issue.path || '档案根目录'))].slice(0, 3)
+        .map(item => item.replace(/[\r\n\t]/gu, ' ').slice(0, 70));
+      const handoff = store.createHandoff({ requestId, cardId: card.id, agentId: DEFAULT_ARCHIVE_AGENT_ID,
+        requireCardAssignee: true,
+        goal: `复核档案体检新增的 ${issues.length} 处提示。位置包括 ${samples.join('、')}。请由用户先在协作档案的体检报告核对范围，再按本次授权处理。` },
+      (created) => onCreated(created.id));
+      return { handoffId: handoff.id };
+    },
+  });
+  const ownerArchiveHealth = (action) => (...args) => {
+    if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) {
+      throw new Error('archive-health-owner-required');
+    }
+    return action(args);
+  };
+  const archiveHealthActions = {
+    getArchiveHealthState: ownerArchiveHealth((args) => {
+      if (args.length) throw new Error('archive-health-input-invalid');
+      return archiveHealth.getState();
+    }),
+    setArchiveHealthPolicy: ownerArchiveHealth((args) => {
+      if (args.length !== 1 || !hasExactKeys(args[0], ['bindingId', 'enabled'])) throw new Error('archive-health-input-invalid');
+      return archiveHealth.configure(args[0]);
+    }),
+    runArchiveHealthCheck: ownerArchiveHealth((args) => {
+      if (args.length !== 1) throw new Error('archive-health-input-invalid');
+      return archiveHealth.run(args[0]);
+    }),
+  };
   const staffingTemplates = createStaffingTemplateProposals({ store, isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL, previewTemplate: input => agentTemplates.previewAgentTemplate(input) });
   const agentTemplates = createAgentTemplateService({ db: store.db, getSkills: () => store.org.listSkillCatalog(),
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
@@ -2075,7 +2113,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2230,6 +2268,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     ceoControlledPatrol,
     hasPendingAutomation: () => ceoLifecyclePatrol.isChecking() || extensionProduct.hasPendingScheduledObservation(),
     startCeoLifecyclePatrol: () => ceoLifecyclePatrol.start(),
+    startArchiveHealth: () => archiveHealth.start(),
     stopCeoLifecyclePatrol: () => ceoLifecyclePatrol.stop(),
     listCeoControlledPatrolState: () => archiveIdentity.run({ kind: 'owner', actorId: LOCAL_OWNER_PRINCIPAL }, () => {
       const schedule = ceoScheduleAdapter.getState();
@@ -2345,6 +2384,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['getTaskWorkspaceBinding', 'inspectTaskWorkspaceBinding', 'previewTaskWorkspaceBinding', 'bindTaskWorkspace']) ownerMethods.add(method);
       ownerMethods.add('cardArchivePassages');
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
+      for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');
@@ -2371,6 +2411,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       executionProjectRootSelections.clear();
       executionProjectDirectoryPicker = null;
       archiveWorkspace.setDirectoryPicker(null);
+      await closePart(() => archiveHealth.close());
       await closePart(() => ceoLifecyclePatrol.dispose());
       await closePart(() => ceoScheduleIntake.dispose());
       await closePart(() => extensionProduct.close?.());

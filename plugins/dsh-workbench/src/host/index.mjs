@@ -352,6 +352,7 @@ export async function apply(ctx) {
     });
     product.setModelRequestStatusProvider?.(() => llmRequestScheduler?.diagnostics?.() ?? null);
     await product.startCeoLifecyclePatrol?.();
+    product.startArchiveHealth?.();
     try {
       browserBridge = await startBrowserBridge({ stateDir, dispatch: (method, args) => service.invokeBrowserBridge(method, args) });
       service.sharedWorkspace = browserBridge.enabled;
