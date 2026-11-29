@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { LISTED_ONLY_TOP_DIRS, normalizeRelPath } from '../../../../src/main/archive/guard.ts';
 
-const TABLE = 'workbench_archive_batches';
+const BATCHES = 'workbench_archive_batches';
 const MAX_CHANGES = 12;
 const MAX_PREVIEW_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 256 * 1024;
@@ -47,13 +47,15 @@ function normalizeChanges(changes) {
   });
 }
 
-export function createArchiveBatch({ store, archiveWorkspace, writer, available = process.platform === 'win32', now = Date.now }) {
+export function createArchiveBatch({ store, archiveWorkspace, writer, schema = 'main', available = process.platform === 'win32', now = Date.now }) {
+  if (!['main', 'archive_governance'].includes(schema)) throw new Error('archive-batch-schema-invalid');
   const db = store.db;
+  const TABLE = `${schema}.${BATCHES}`;
   db.exec(`CREATE TABLE IF NOT EXISTS ${TABLE} (
     id TEXT PRIMARY KEY, binding_id TEXT NOT NULL, digest TEXT NOT NULL, status TEXT NOT NULL,
     steps TEXT NOT NULL, error TEXT, started_at TEXT NOT NULL, updated_at TEXT NOT NULL
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS workbench_archive_batches_binding ON ${TABLE}(binding_id, updated_at);`);
+  CREATE INDEX IF NOT EXISTS ${schema}.workbench_archive_batches_binding ON ${BATCHES}(binding_id, updated_at);`);
   const ownsReferences = db.prepare(`SELECT 1 FROM archive_workspace_card_links WHERE rel_path=? COLLATE NOCASE
     UNION ALL SELECT 1 FROM archive_workspace_card_passages WHERE rel_path=? COLLATE NOCASE AND binding_id=?
     UNION ALL SELECT 1 FROM archive_workspace_card_sources WHERE relative_path=? COLLATE NOCASE AND binding_id=? LIMIT 1`);

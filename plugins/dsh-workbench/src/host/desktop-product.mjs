@@ -730,8 +730,20 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   let executionProjectDirectoryPicker = null;
   let executionProjectPickerActive = false;
   const archiveIdentity = new AsyncLocalStorage();
+  const archiveStatePath = path.join(stateDir, 'archive-governance.sqlite3');
+  const attachedArchive = store.db.prepare('PRAGMA database_list').all().find(({ name }) => name === 'archive_governance');
+  if (attachedArchive && path.resolve(attachedArchive.file) !== archiveStatePath) throw new Error('archive-governance-database-conflict');
+  if (!attachedArchive) {
+    const existing = await fs.lstat(archiveStatePath).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (existing && (!existing.isFile() || existing.isSymbolicLink() || existing.nlink !== 1)) throw new Error('archive-governance-database-invalid');
+    // Keep the stable update coordinator's main database schema and existing work records unchanged.
+    store.db.prepare('ATTACH DATABASE ? AS archive_governance').run(archiveStatePath);
+  }
   const archiveHealth = createArchiveHealth({
-    store, archiveWorkspace,
+    store, archiveWorkspace, schema: 'archive_governance',
     scan: (bindingId) => archiveWorkspace.withArchiveMutation(() => {
       if (archiveBatch.hasPending(bindingId)) throw new Error('archive-health-archive-busy');
       return scanArchiveHealth(archiveWorkspace, bindingId);
@@ -790,7 +802,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   const resolveEmployeeIdentity = () => archiveIdentity.getStore() ?? null;
   const archiveInbox = createArchiveInboxService({ store, resolveEmployeeIdentity });
   const archiveWriter = createNativeArchiveMaintenanceWriter({ store, archiveWorkspace });
-  const archiveBatch = createArchiveBatch({ store, archiveWorkspace, writer: archiveWriter });
+  const archiveBatch = createArchiveBatch({ store, archiveWorkspace, writer: archiveWriter, schema: 'archive_governance' });
   const ownerArchiveBatch = (action) => (...args) => {
     if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) {
       throw new Error('archive-batch-owner-required');

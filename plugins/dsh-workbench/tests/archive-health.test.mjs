@@ -8,13 +8,14 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const finding = { code: 'missing-file', path: '02-项目档案/示例/当前状态.md', message: '缺少状态文件' };
 
-function fixture({ bindingId = 'sample-a', scan = vi.fn(async () => ({ issues: [] })), dispatch = vi.fn(() => null), now = () => Date.parse('2026-11-29T00:00:00.000Z') } = {}) {
+function fixture({ bindingId = 'sample-a', schema = 'main', scan = vi.fn(async () => ({ issues: [] })), dispatch = vi.fn(() => null), now = () => Date.parse('2026-11-29T00:00:00.000Z') } = {}) {
   const db = new DatabaseSync(':memory:');
   databases.push(db);
+  if (schema === 'archive_governance') db.exec("ATTACH DATABASE ':memory:' AS archive_governance");
   const store = { db, transaction: WorkbenchStore.prototype.transaction };
   let location = { bindingId, identityValid: true, accessDenied: false };
   const archiveWorkspace = { getArchiveLocation: vi.fn(async () => location) };
-  const service = createArchiveHealth({ store, archiveWorkspace, scan, dispatch, now });
+  const service = createArchiveHealth({ store, archiveWorkspace, scan, dispatch, now, schema });
   return { db, store, service, scan, dispatch, archiveWorkspace, setLocation(value) { location = value; } };
 }
 
@@ -161,5 +162,42 @@ describe('routine archive health', () => {
     expect(dispatch).toHaveBeenCalledTimes(2);
     expect(dispatch.mock.calls[0][0].requestId).toBe(dispatch.mock.calls[1][0].requestId);
     expect(await f.service.getState()).toMatchObject({ error: null, issues: [{ handoffId: 'archive-task-2' }] });
+  });
+
+  it('stores routine health in the attached archive_governance schema and durably links its pending handoff', async () => {
+    let f;
+    const dispatch = vi.fn(({ onCreated }) => {
+      f.store.transaction(() => {
+        f.db.prepare(`INSERT INTO pending_handoffs(id,status) VALUES('sample-pending-task','pending')`).run();
+        onCreated('sample-pending-task');
+      });
+      return { handoffId: 'sample-pending-task' };
+    });
+    f = fixture({ schema: 'archive_governance', scan: vi.fn(async () => ({ issues: [finding] })), dispatch });
+    f.db.exec('CREATE TABLE pending_handoffs(id TEXT PRIMARY KEY,status TEXT NOT NULL) STRICT');
+    await f.service.configure({ bindingId: 'sample-a', enabled: true });
+    await f.service.run('sample-a');
+
+    const mainTables = f.db.prepare(`SELECT name FROM main.sqlite_master WHERE type='table' AND name GLOB 'workbench_archive_health*'`).all();
+    expect(mainTables).toEqual([]);
+    expect(f.db.prepare(`SELECT name FROM archive_governance.sqlite_master WHERE type='table' AND name GLOB 'workbench_archive_health*' ORDER BY name`).all())
+      .toEqual([{ name: 'workbench_archive_health_findings' }, { name: 'workbench_archive_health_state' }]);
+    expect(f.db.prepare(`SELECT handoff_id AS handoffId FROM archive_governance.workbench_archive_health_findings WHERE status='open'`).get())
+      .toEqual({ handoffId: 'sample-pending-task' });
+    expect(f.db.prepare(`SELECT status FROM main.pending_handoffs WHERE id='sample-pending-task'`).get()).toEqual({ status: 'pending' });
+
+    const restarted = createArchiveHealth({ store: f.store, archiveWorkspace: f.archiveWorkspace, schema: 'archive_governance',
+      scan: vi.fn(async () => ({ issues: [] })), dispatch: vi.fn(() => null) });
+    expect(await restarted.getState()).toMatchObject({ enabled: true, issues: [{ handoffId: 'sample-pending-task' }] });
+    await restarted.close();
+  });
+
+  it('rejects an arbitrary SQL schema name before creating tables', () => {
+    const db = new DatabaseSync(':memory:');
+    databases.push(db);
+    const store = { db, transaction: WorkbenchStore.prototype.transaction };
+    expect(() => createArchiveHealth({ store, archiveWorkspace: { getArchiveLocation() {} }, scan() {}, dispatch() {}, schema: 'main;DROP TABLE x' }))
+      .toThrow('archive-health-schema-invalid');
+    expect(db.prepare(`SELECT name FROM main.sqlite_master WHERE type='table'`).all()).toEqual([]);
   });
 });

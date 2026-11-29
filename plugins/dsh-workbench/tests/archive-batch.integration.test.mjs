@@ -58,6 +58,9 @@ describe.runIf(process.platform === 'win32')('archive batch transactions on the 
   it('previews collisions and rejects stale or cross-binding plans before writing, applies a mixed batch and restores originals', async () => {
     const f = await fixture(true);
     const { bindingId } = f;
+    expect(f.store.db.prepare("SELECT name FROM main.sqlite_schema WHERE name LIKE 'workbench_archive_health_%' OR name LIKE 'workbench_archive_batches%'").all()).toEqual([]);
+    expect(f.store.db.prepare("SELECT name FROM archive_governance.sqlite_schema WHERE type='table' ORDER BY name").all()
+      .map(({ name }) => name)).toEqual(['workbench_archive_batches', 'workbench_archive_health_findings', 'workbench_archive_health_state']);
     await expect(Promise.resolve().then(() => f.product.actions.previewArchiveBatch({ bindingId, changes })))
       .rejects.toThrow('archive-batch-owner-required');
     await expect(f.owner('previewArchiveBatch', { bindingId: 'wrong-binding', changes })).rejects.toThrow('archive-batch-binding-changed');
@@ -82,6 +85,7 @@ describe.runIf(process.platform === 'win32')('archive batch transactions on the 
     expect(await f.read('项目/决定.md')).toBe(changes[2].content);
     const reopened = await f.owner('getArchiveBatchState', bindingId);
     expect(reopened.batches[0]).toMatchObject({ id: receipt.id, status: 'applied' });
+    expect(f.store.db.prepare('SELECT status FROM archive_governance.workbench_archive_batches WHERE id=?').get(receipt.id)?.status).toBe('applied');
     expect(JSON.stringify(reopened)).not.toContain('已核对的新状态');
     expect((await f.owner('recoverArchiveBatch', { bindingId, batchId: receipt.id })).status).toBe('restored');
     expect(await f.read('旧位置/说明.md')).toBe('# 旧档原文\n');

@@ -30,12 +30,15 @@ function normalizeIssue(bindingId, issue) {
   return { id: digest(JSON.stringify([bindingId, code, path, message])), code, path, message };
 }
 
-export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, now = Date.now } = {}) {
+export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, now = Date.now, schema = 'main' } = {}) {
   if (!store?.db || typeof store.transaction !== 'function' || typeof archiveWorkspace?.getArchiveLocation !== 'function'
     || typeof scan !== 'function' || typeof dispatch !== 'function' || typeof now !== 'function') {
     throw new Error('archive-health-dependencies-invalid');
   }
-  store.db.exec(`CREATE TABLE IF NOT EXISTS ${STATE} (
+  if (schema !== 'main' && schema !== 'archive_governance') throw new Error('archive-health-schema-invalid');
+  const stateTable = `${schema}.${STATE}`;
+  const findingsTable = `${schema}.${FINDINGS}`;
+  store.db.exec(`CREATE TABLE IF NOT EXISTS ${stateTable} (
     binding_id TEXT PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
     status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','running','passed','issues','incomplete','failed')),
@@ -44,7 +47,7 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
     error TEXT,
     updated_at TEXT NOT NULL
   ) STRICT;
-  CREATE TABLE IF NOT EXISTS ${FINDINGS} (
+  CREATE TABLE IF NOT EXISTS ${findingsTable} (
     id TEXT PRIMARY KEY,
     binding_id TEXT NOT NULL,
     code TEXT NOT NULL,
@@ -57,7 +60,7 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
     last_seen_at TEXT NOT NULL,
     resolved_at TEXT
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS workbench_archive_health_findings_open
+  CREATE INDEX IF NOT EXISTS ${schema}.workbench_archive_health_findings_open
     ON ${FINDINGS}(binding_id,status,handoff_id);`);
 
   let closed = false;
@@ -65,8 +68,8 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
   let inFlight = null;
   let inFlightBinding = null;
 
-  const stateRow = (bindingId) => store.db.prepare(`SELECT * FROM ${STATE} WHERE binding_id=?`).get(bindingId);
-  const ensureState = (bindingId, at = iso(now())) => store.db.prepare(`INSERT INTO ${STATE}
+  const stateRow = (bindingId) => store.db.prepare(`SELECT * FROM ${stateTable} WHERE binding_id=?`).get(bindingId);
+  const ensureState = (bindingId, at = iso(now())) => store.db.prepare(`INSERT INTO ${stateTable}
     (binding_id,enabled,status,last_checked_at,next_check_at,error,updated_at) VALUES(?,0,'idle',NULL,NULL,NULL,?) ON CONFLICT(binding_id) DO NOTHING`).run(bindingId, at);
   const activeLocation = async (bindingId) => {
     const location = await archiveWorkspace.getArchiveLocation();
@@ -76,7 +79,7 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
     return location;
   };
   const publicState = (bindingId, row, includeRunning = true) => {
-    const findings = bindingId ? store.db.prepare(`SELECT id,code,path,message,handoff_id AS handoffId FROM ${FINDINGS}
+    const findings = bindingId ? store.db.prepare(`SELECT id,code,path,message,handoff_id AS handoffId FROM ${findingsTable}
       WHERE binding_id=? AND status='open' ORDER BY first_seen_at,id`).all(bindingId) : [];
     return {
       bindingId: bindingId ?? null,
@@ -117,7 +120,7 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
       const code = safeError(error);
       store.transaction(() => {
         ensureState(bindingId, checkedAt);
-        store.db.prepare(`UPDATE ${STATE} SET status='failed',last_checked_at=?,next_check_at=?,error=?,updated_at=? WHERE binding_id=?`)
+        store.db.prepare(`UPDATE ${stateTable} SET status='failed',last_checked_at=?,next_check_at=?,error=?,updated_at=? WHERE binding_id=?`)
           .run(checkedAt, stateRow(bindingId)?.enabled === 1 ? iso(now() + HOUR) : null, code, checkedAt, bindingId);
       });
       return publicState(bindingId, stateRow(bindingId), false);
@@ -131,23 +134,23 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
     store.transaction(() => {
       ensureState(bindingId, checkedAt);
       for (const issue of result.issues) {
-        store.db.prepare(`INSERT INTO ${FINDINGS}
+        store.db.prepare(`INSERT INTO ${findingsTable}
           (id,binding_id,code,path,message,status,handoff_id,dispatch_request_id,first_seen_at,last_seen_at,resolved_at)
           VALUES(?,?,?,?,?,'open',NULL,NULL,?,?,NULL)
           ON CONFLICT(id) DO UPDATE SET code=excluded.code,path=excluded.path,message=excluded.message,status='open',last_seen_at=excluded.last_seen_at,resolved_at=NULL`)
           .run(issue.id, bindingId, issue.code, issue.path, issue.message, checkedAt, checkedAt);
       }
       if (complete) {
-        const existing = store.db.prepare(`SELECT id FROM ${FINDINGS} WHERE binding_id=? AND status='open'`).all(bindingId);
+        const existing = store.db.prepare(`SELECT id FROM ${findingsTable} WHERE binding_id=? AND status='open'`).all(bindingId);
         for (const item of existing) if (!currentIds.has(item.id)) {
-          store.db.prepare(`UPDATE ${FINDINGS} SET status='resolved',resolved_at=? WHERE id=?`).run(checkedAt, item.id);
+          store.db.prepare(`UPDATE ${findingsTable} SET status='resolved',resolved_at=? WHERE id=?`).run(checkedAt, item.id);
         }
       }
       const status = result.incomplete === true ? 'incomplete' : result.issues.length ? 'issues' : 'passed';
       const next = iso(now() + (complete ? DAY : HOUR));
-      store.db.prepare(`UPDATE ${STATE} SET status=?,last_checked_at=?,next_check_at=?,error=NULL,updated_at=? WHERE binding_id=?`)
+      store.db.prepare(`UPDATE ${stateTable} SET status=?,last_checked_at=?,next_check_at=?,error=NULL,updated_at=? WHERE binding_id=?`)
         .run(status, checkedAt, stateRow(bindingId)?.enabled === 1 ? next : null, checkedAt, bindingId);
-      openRows = store.db.prepare(`SELECT id,code,path,message FROM ${FINDINGS}
+      openRows = store.db.prepare(`SELECT id,code,path,message FROM ${findingsTable}
         WHERE binding_id=? AND status='open' AND handoff_id IS NULL ORDER BY first_seen_at,id`).all(bindingId);
     });
 
@@ -162,10 +165,10 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
             throw new Error('archive-health-dispatch-transaction-invalid');
           }
           callbackHandoffId = handoffId;
-          for (const item of openRows) store.db.prepare(`UPDATE ${FINDINGS} SET handoff_id=?,dispatch_request_id=?
+          for (const item of openRows) store.db.prepare(`UPDATE ${findingsTable} SET handoff_id=?,dispatch_request_id=?
             WHERE id=? AND binding_id=? AND status='open' AND handoff_id IS NULL`)
             .run(handoffId, requestId, item.id, bindingId);
-          store.db.prepare(`UPDATE ${STATE} SET error=NULL,updated_at=? WHERE binding_id=?`).run(iso(now()), bindingId);
+          store.db.prepare(`UPDATE ${stateTable} SET error=NULL,updated_at=? WHERE binding_id=?`).run(iso(now()), bindingId);
         };
         const receipt = dispatch({ bindingId, issueIds, issues: openRows, requestId, onCreated });
         if (receipt && typeof receipt.then === 'function') throw new Error('archive-health-dispatch-must-be-synchronous');
@@ -176,13 +179,13 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
           throw new Error('archive-health-dispatch-receipt-invalid');
         } else {
           const retriedAt = iso(now());
-          store.transaction(() => store.db.prepare(`UPDATE ${STATE} SET next_check_at=?,error='archive-agent-unavailable',updated_at=? WHERE binding_id=?`)
+          store.transaction(() => store.db.prepare(`UPDATE ${stateTable} SET next_check_at=?,error='archive-agent-unavailable',updated_at=? WHERE binding_id=?`)
             .run(iso(now() + HOUR), retriedAt, bindingId));
         }
       } catch (error) {
         if (!closed && await bindingStillCurrent(bindingId)) {
           const failedAt = iso(now());
-          store.transaction(() => store.db.prepare(`UPDATE ${STATE} SET next_check_at=?,error=?,updated_at=? WHERE binding_id=?`)
+          store.transaction(() => store.db.prepare(`UPDATE ${stateTable} SET next_check_at=?,error=?,updated_at=? WHERE binding_id=?`)
             .run(iso(now() + HOUR), safeError(error), failedAt, bindingId));
         }
       }
@@ -212,7 +215,7 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
       const at = iso(now());
       store.transaction(() => {
         ensureState(bindingId, at);
-        store.db.prepare(`UPDATE ${STATE} SET enabled=?,next_check_at=?,error=NULL,updated_at=? WHERE binding_id=?`)
+        store.db.prepare(`UPDATE ${stateTable} SET enabled=?,next_check_at=?,error=NULL,updated_at=? WHERE binding_id=?`)
           .run(enabled ? 1 : 0, enabled ? at : null, at, bindingId);
       });
       return publicState(bindingId, stateRow(bindingId));
