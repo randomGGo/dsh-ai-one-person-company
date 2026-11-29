@@ -394,8 +394,12 @@ try {
   let downloadArchive = testArchive;
   let releaseFirstAsset;
   let firstAssetRequested;
+  let releaseSecondChunk;
+  let secondChunkRequested;
   const firstAsset = new Promise((resolve) => { releaseFirstAsset = resolve; });
   const firstAssetRequest = new Promise((resolve) => { firstAssetRequested = resolve; });
+  const secondChunk = new Promise((resolve) => { releaseSecondChunk = resolve; });
+  const secondChunkRequest = new Promise((resolve) => { secondChunkRequested = resolve; });
   let assetHeld = true;
   const online = makeUpdater(path.join(root, 'online-state'), {
     now: () => now,
@@ -411,7 +415,20 @@ try {
       if (url.endsWith('/releases?per_page=10')) return response(200, [release]);
       if (url.endsWith('/releases/assets/42')) {
         if (assetHeld) { assetHeld = false; firstAssetRequested(); await firstAsset; }
-        return response(200, downloadArchive);
+        let sent = false;
+        return new Response(new ReadableStream({
+          async pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(downloadArchive.subarray(0, Math.floor(downloadArchive.length / 2)));
+              secondChunkRequested();
+              return;
+            }
+            await secondChunk;
+            controller.enqueue(downloadArchive.subarray(Math.floor(downloadArchive.length / 2)));
+            controller.close();
+          },
+        }), { headers: { 'content-length': String(downloadArchive.length) } });
       }
       throw new Error(`unexpected-url:${url}`);
     },
@@ -428,8 +445,17 @@ try {
     assert.equal(online.getState().operationStatus, 'checking');
     assert.equal(online.getState().operationPhase, 'downloading');
   } finally { releaseFirstAsset(); }
+  await secondChunkRequest;
+  for (let attempt = 0; attempt < 20 && !online.getState().downloadProgress; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.deepEqual(online.getState().downloadProgress, {
+    receivedBytes: Math.floor(testArchive.length / 2), totalBytes: testArchive.length,
+  });
+  releaseSecondChunk();
   const staged = await onlineCheck;
   assert.equal(staged.operationPhase, null);
+  assert.equal(staged.downloadProgress, null);
   assert.equal(requestedUrls.includes('https://api.github.com/repos/randomGGo/dsh-ai-one-person-company/releases?per_page=10'), true);
   assert.equal(staged.staged.version, '0.2.0-rc.1');
   assert.equal(staged.staged.sourceVerification, 'github-release-metadata-and-asset-digest');
@@ -487,6 +513,7 @@ try {
   await assert.rejects(readAuthenticatedStagedUpdate(stageInput), /update-release-digest-mismatch/);
   downloadArchive = changedArchive;
   await assert.rejects(online.checkNow(), /update-release-digest-mismatch/);
+  assert.equal(online.getState().downloadProgress, null);
   assert.equal(downloads(), 2);
   assert.deepEqual(fs.readFileSync(retained), changedArchive);
   downloadArchive = testArchive;

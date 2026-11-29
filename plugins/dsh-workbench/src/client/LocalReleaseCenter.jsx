@@ -3,6 +3,7 @@ import pluginPackage from '../../package.json';
 import releaseNotes from '../release/current.json';
 import { ReleasePackageEvidence } from './ReleasePackageEvidence.jsx';
 import { LiveUpdateControls } from './LiveUpdateControls.jsx';
+import { UpdateProgress } from './UpdateProgress.jsx';
 import { diagnosticEnvironment, SupportDiagnostic, updateDiagnostic } from './SupportDiagnostic.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 import { RELEASE_REPOSITORY } from '../shared/release-source.mjs';
@@ -130,6 +131,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const updateOperation = observedOperation === 'closing' || observedOperation === 'closed'
     ? observedOperation : observedOperation === 'checking' && ['downloading', 'verifying'].includes(visibleUpdateState.operationPhase)
       ? visibleUpdateState.operationPhase : updateBusy && pendingUpdateOperation ? pendingUpdateOperation : observedOperation;
+  const operationInProgress = WORKING_UPDATE_STATUSES.has(updateOperation)
+    || ['preparing-download', 'downloading', 'verifying'].includes(updateOperation);
   const showDownload = preparingDownload
     || (!metadataUnconfirmed && visibleUpdateState?.updateAvailable === true && checkedRelease?.status === 'available');
   const redownload = Boolean(liveCandidate && checkedRelease?.version === liveCandidate.version);
@@ -492,7 +495,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     ? visibleUpdateState?.latestPublished?.version : null;
   const fromReleaseNotice = latestPublished && visibleUpdateState.latestPublished.source === 'notice';
   const latestLabel = visibleUpdateState?.channel === 'test' ? '最新测试版' : '最新稳定版';
-  const downloadNotice = showDownload && !redownload
+  const downloadNotice = showDownload && !redownload && checkedRelease
     ? latestPublished && checkedRelease.version !== latestPublished
       ? `可先更新到 ${checkedRelease.version}。`
       : `有新版本 ${checkedRelease.version} 可下载。`
@@ -502,12 +505,12 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const showReleaseNoticeLink = Boolean(rateLimitNotice && fromReleaseNotice);
   const retryReadyNotice = !waitingToRetry && Number.isFinite(retryTime) && !updateBusy
     ? (canVerifyImportedPackage ? '现在可以核对已导入更新包的来源。' : '现在可以重新检查更新。') : '';
-  const primaryUpdateNotice = preparingDownload ? UPDATE_OPERATION_MESSAGES[updateOperation]
+  const primaryUpdateNotice = operationInProgress ? ''
     : rateLimitNotice || retryReadyNotice || (packageFeedback?.source === 'online' ? shownUpdateMessage : metadataNotice || downloadNotice);
-  const importNotice = importingPackage ? UPDATE_OPERATION_MESSAGES[updateOperation]
-    : packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
+  const importNotice = packageFeedback?.source === 'offline' ? shownUpdateMessage : '';
   const previousUpdateNotice = !updateMessage && !packageFeedback && !primaryUpdateNotice && !updateBusy
     && !WORKING_UPDATE_STATUSES.has(observedOperation) ? shownUpdateMessage : '';
+  const upToDate = previousUpdateNotice && rawUpdateMessage === '当前已是该渠道最新版本。';
   const installAction = Boolean(liveCandidate && adapter.liveUpdate);
   const showOfflineFallback = Number.isFinite(retryTime) && !installAction && typeof adapter.importOfflineUpdatePackage === 'function';
   const importControl = <>
@@ -567,34 +570,23 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
       <p className="release-metadata-feedback release-live-message" role="status">{primaryUpdateNotice}</p>
     </header>
 
-    {adapter.openVersionQueryConversation && <details className="release-options">
-      <summary>在会话中查询版本</summary>
-      <p>打开会话后，可以发送预填的问题。每次读取版本都需要你确认。</p>
-      <button type="button" className="button" disabled={openingVersionConversation} onClick={async () => {
-        setOpeningVersionConversation(true);
-        setVersionConversationIssue('');
-        try { await adapter.openVersionQueryConversation(conversationRecovery); }
-        catch (error) { setVersionConversationIssue(error?.message || 'unavailable'); }
-        finally { setOpeningVersionConversation(false); }
-      }}>{openingVersionConversation ? '正在打开…' : conversationAction || '打开版本查询会话'}</button>
-      {conversationMessage && <p role="alert">{conversationMessage}</p>}
-    </details>}
-
     <section className="release-update" aria-label="插件更新">
       {updateAvailable ? <>
         {hostBuildMismatch && <p role="alert">页面和插件版本不同。更新结束后请刷新页面。</p>}
+        {operationInProgress && <UpdateProgress message={UPDATE_OPERATION_MESSAGES[updateOperation]}
+          download={updateOperation === 'downloading' ? visibleUpdateState?.downloadProgress : null} />}
         {showOfflineFallback && <div className="release-update-download-actions">
           <p>已有适用于当前版本的 ZIP 时，可以先导入。核对来源后才能安装。</p>
           {importControl}
         </div>}
-        {previousUpdateNotice && <p className="release-previous-result"><b>上次更新记录</b> · {previousUpdateNotice}</p>}
-        <p className="release-update-status release-live-message" role="status">{updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
+        {previousUpdateNotice && <p className="release-previous-result">{upToDate ? '当前已是最新版本。' : <><b>上次更新记录</b> · {previousUpdateNotice}</>}</p>}
+        <p className="release-update-status release-live-message" role="status">{!operationInProgress && updateMessage && !primaryUpdateNotice && !importNotice ? shownUpdateMessage : ''}</p>
         {checkedRelease && metadataUnconfirmed && <p>上次查到的版本 {checkedRelease.version}（{channelLabel(checkedRelease.channel)}）</p>}
-        {updateOperation !== 'idle' && !importingPackage && !preparingDownload && !metadataNotice && <p className="release-update-status release-live-message" role="status">
+        {!operationInProgress && updateOperation !== 'idle' && !metadataNotice && <p className="release-update-status release-live-message" role="status">
           {UPDATE_OPERATION_MESSAGES[updateOperation] ?? (updateStateLoading ? '正在获取更新状态…' : '暂时无法确认更新状态。')}
         </p>}
-        {staged && <div className="release-update-stage-summary" role="status">
-          <b>{retainedStage ? '本机保留的更新包' : liveCandidate ? '已下载' : '本机更新包'} {staged.version}（{channelLabel(staged.channel)}）</b>
+        {staged && !retainedStage && <div className="release-update-stage-summary" role="status">
+          <b>{liveCandidate ? '已下载' : '本机更新包'} {staged.version}（{channelLabel(staged.channel)}）</b>
           {incompatibleDsh && <span>需要 DSH {stagedDsh}，当前更新器要求 DSH {visibleUpdateState.dshCompatibility}。</span>}
           {!liveCandidate && !incompatibleDsh && <span>{stagedUsage(staged, visibleUpdateState)}</span>}
         </div>}
@@ -612,29 +604,38 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
               </label>
               {!showOfflineFallback && <div className="release-update-download-actions">{importControl}</div>}
             </div>
-            <p>运行中的插件 {visibleUpdateState?.currentVersion ?? '暂未获取'} · 适用 DSH {releaseNotes.dshCompatibility}</p>
-            <details><summary>更新来源</summary><p>更新发布在 {visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases。</p></details>
-            {(builtAt || visibleUpdateState?.runningBuildTime) && <details className="release-build-details">
-              <summary>构建时间与兼容性</summary>
-              <p>客户端：{builtAt || '未知'} · 宿主：{visibleUpdateState?.runningBuildTime || '未知'}</p>
-              <p>宿主更新包要求 DSH {visibleUpdateState?.dshCompatibility ?? '未记录'}</p>
-            </details>}
             <div className="release-update-readback">
-              {updateOperation === 'idle' && <p className="release-update-status">没有正在进行的更新。</p>}
               <small>{checkStartLabel}</small>
               <button className="button" type="button" aria-disabled={updateStateRefreshing} onClick={refreshUpdateState}>刷新本机状态</button>
               <p className="release-update-status release-action-feedback release-live-message" role="status">{updateReadMessage}</p>
             </div>
-            {staged && <div className="release-update-stage">
-              {stagedDsh && <span>包要求 DSH {stagedDsh}{incompatibleDsh ? `，当前更新器要求 DSH ${visibleUpdateState.dshCompatibility}。此包与当前 DSH 要求不匹配。` : ''}</span>}
-              <span>{staged.sourceVerification === 'github-release-metadata-and-asset-digest'
-                ? '在线获取时已比对固定 GitHub Release 与附件 SHA-256。'
-                : ['local-cached-release-digest-match-not-reauthenticated', 'previous-github-api-release-digest-match'].includes(staged.sourceVerification)
-                  ? '离线 ZIP 通过包内校验，摘要匹配缓存记录，发行来源待核对。'
-                  : staged.sourceVerification === 'unsigned-source-claim-only' ? '离线 ZIP 通过包内校验，发行来源待核对。' : '旧记录未提供可确认的发行来源。'}</span>
-              <span>{stagedUsage(staged, visibleUpdateState)}</span>
-            </div>}
-            {active && typeof adapter.getReleasePackageEvidence === 'function' && <ReleasePackageEvidence adapter={adapter} staged={staged} />}
+            <details className="release-options release-technical-details"><summary>更新包与构建</summary>
+              <p>更新来源：{visibleUpdateState?.releaseRepository ?? RELEASE_REPOSITORY} 的 GitHub Releases。适用 DSH {visibleUpdateState?.dshCompatibility ?? releaseNotes.dshCompatibility}。</p>
+              {(builtAt || visibleUpdateState?.runningBuildTime) && <p>客户端构建：{builtAt || '未知'} · 宿主构建：{visibleUpdateState?.runningBuildTime || '未知'}</p>}
+              {staged && <div className="release-update-stage">
+                {retainedStage && <b className="release-update-stage-summary">本机保留的更新包 {staged.version}（{channelLabel(staged.channel)}）</b>}
+                {stagedDsh && <span>包要求 DSH {stagedDsh}{incompatibleDsh ? `，当前更新器要求 DSH ${visibleUpdateState.dshCompatibility}。此包与当前 DSH 要求不匹配。` : ''}</span>}
+                <span>{staged.sourceVerification === 'github-release-metadata-and-asset-digest'
+                  ? '在线获取时已比对固定 GitHub Release 与附件 SHA-256。'
+                  : ['local-cached-release-digest-match-not-reauthenticated', 'previous-github-api-release-digest-match'].includes(staged.sourceVerification)
+                    ? '离线 ZIP 通过包内校验，摘要匹配缓存记录，发行来源待核对。'
+                    : staged.sourceVerification === 'unsigned-source-claim-only' ? '离线 ZIP 通过包内校验，发行来源待核对。' : '旧记录未提供可确认的发行来源。'}</span>
+                <span>{stagedUsage(staged, visibleUpdateState)}</span>
+              </div>}
+              {active && typeof adapter.getReleasePackageEvidence === 'function' && <ReleasePackageEvidence adapter={adapter} staged={staged} />}
+            </details>
+            {adapter.openVersionQueryConversation && <details className="release-options">
+              <summary>在会话中查询版本</summary>
+              <p>打开会话后，可以发送预填的问题。每次读取版本都需要你确认。</p>
+              <button type="button" className="button" disabled={openingVersionConversation} onClick={async () => {
+                setOpeningVersionConversation(true);
+                setVersionConversationIssue('');
+                try { await adapter.openVersionQueryConversation(conversationRecovery); }
+                catch (error) { setVersionConversationIssue(error?.message || 'unavailable'); }
+                finally { setOpeningVersionConversation(false); }
+              }}>{openingVersionConversation ? '正在打开…' : conversationAction || '打开版本查询会话'}</button>
+              {conversationMessage && <p role="alert">{conversationMessage}</p>}
+            </details>}
             <div className="release-guides"><details ref={recoveryGuide}>
               <summary>更新受阻与回退指引</summary><ol>{releaseNotes.rollbackSteps.map((item) => <li key={item}>{item}</li>)}</ol>
             </details></div>

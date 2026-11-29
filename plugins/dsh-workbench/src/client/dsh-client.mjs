@@ -8,8 +8,10 @@ import releaseCenterCss from './release-center.css';
 import ceoControlledPatrolCss from './CeoControlledPatrolPanel.css';
 import assignmentDeskCss from './assignment-desk.css';
 import archivePersonalIntakeCss from './archive-personal-intake.css';
+import updateToastCss from './update-toast.css';
 import { TYPERT_REMOTE } from './remote.mjs';
 import { callRemote } from './actions.mjs';
+import { createActionableUpdateNoticeController } from './update-toast.mjs';
 import { Workbench } from './Workbench.jsx';
 import { WorkbenchBuildGate } from './WorkbenchBuildGate.jsx';
 import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
@@ -17,17 +19,85 @@ import { PANEL_ID } from '../shared/contracts.mjs';
 import { ACTIVE_PROJECT_NAME } from '../shared/default-organization.mjs';
 import { createDouyinProductActionAdapter } from './douyin-product-action-adapter.mjs';
 
-export const inject = ['remote', 'slots', 'layout'];
+export const inject = ['remote', 'slots', 'layout', 'locale'];
 const clientBuildTime = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBENCH_BUILT_AT__;
+const UPDATE_NOTICE_EVENT = 'dsh-workbench:open-release-center';
 
 export async function apply(ctx) {
   const unmountRemote = await ctx.remote.$mount(TYPERT_REMOTE);
   const style = document.createElement('style');
   style.dataset.dshWorkbench = '';
-  style.textContent = [workbenchCss, archiveWorkspaceCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss, cardRunHistoryCss, assignmentDeskCss, archivePersonalIntakeCss].join('\n');
+  style.textContent = [workbenchCss, archiveWorkspaceCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss, cardRunHistoryCss, assignmentDeskCss, archivePersonalIntakeCss, updateToastCss].join('\n');
   document.head.append(style);
-  const panelFiber = ctx.inject(['remote.workbench', 'remote.workbenchUpdate'], (scope) => {
+  ctx.effect(() => ctx.locale.register('dsh-workbench.update-notice', {
+    en: { title: 'AI Workbench update available', stable: 'Stable version', test: 'Test version', open: 'View update', dismiss: 'Dismiss update reminder' },
+    zh: { title: 'AI 一人公司有可用更新', stable: '可更新至稳定版', test: '可更新至测试版', open: '查看更新', dismiss: '关闭更新提醒' },
+  }), 'dsh-workbench: update notice translations');
+  let stopUpdateObservation = () => {};
+  const panelFiber = ctx.inject(['remote.workbench', 'remote.workbenchUpdate', 'slots', 'layout', 'locale'], (scope) => {
     const readUpdateState = () => callRemote(() => scope.remote.workbench.getUpdateState());
+    const updateNotice = createActionableUpdateNoticeController();
+    const t = scope.locale.bind('dsh-workbench.update-notice');
+    let pendingReleaseOpen = false;
+    scope.slots.inject('shell.overlay', () => scope.slots.register({
+      name: 'shell.overlay', id: 'dsh-workbench-update-notice', order: 60,
+    }, UpdateNotice));
+    function UpdateNotice() {
+      const notice = React.useSyncExternalStore(updateNotice.subscribe, updateNotice.getSnapshot, updateNotice.getSnapshot);
+      if (!notice) return null;
+      const openReleaseCenter = () => {
+        pendingReleaseOpen = true;
+        try {
+          scope.layout.selectPanel(PANEL_ID);
+        } catch {
+          pendingReleaseOpen = false;
+          return;
+        }
+        updateNotice.dismiss();
+        window.dispatchEvent(new CustomEvent(UPDATE_NOTICE_EVENT));
+      };
+      return React.createElement('aside', {
+        className: 'dsh-workbench-update-toast',
+        'data-workbench-update-toast': '',
+        role: 'status',
+        'aria-live': 'polite',
+        'aria-label': t('title'),
+      }, React.createElement('div', { className: 'dsh-workbench-update-toast-copy' },
+        React.createElement('strong', null, t('title')),
+        React.createElement('span', null, `${t(notice.channel)} ${notice.version}`),
+      ), React.createElement('button', {
+        className: 'dsh-workbench-update-toast-dismiss',
+        type: 'button',
+        'aria-label': t('dismiss'),
+        onClick: () => updateNotice.dismiss(),
+      }, '×'), React.createElement('button', {
+        className: 'button dsh-workbench-update-toast-open',
+        type: 'button',
+        onClick: openReleaseCenter,
+      }, t('open')));
+    }
+    const observeUpdateState = (state) => {
+      if (active) updateNotice.observe(state);
+      return state;
+    };
+    let active = true;
+    let pendingRead = null;
+    const refreshNotice = () => {
+      if (!active || pendingRead) return pendingRead;
+      pendingRead = readUpdateState().then(observeUpdateState).catch(() => null).finally(() => { pendingRead = null; });
+      return pendingRead;
+    };
+    const timers = [1200, 3500, 8000].map((delay) => setTimeout(refreshNotice, delay));
+    void refreshNotice();
+    const onVisibility = () => { if (document.visibilityState === 'visible') void refreshNotice(); };
+    window.addEventListener('focus', refreshNotice);
+    document.addEventListener('visibilitychange', onVisibility);
+    stopUpdateObservation = () => {
+      active = false;
+      timers.forEach(clearTimeout);
+      window.removeEventListener('focus', refreshNotice);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
     const liveUpdate = {
       getStatus: () => callRemote(() => scope.remote.workbenchUpdate.getStatus()),
       applyStagedUpdate: (digest) => callRemote(() => scope.remote.workbenchUpdate.applyStagedUpdate(digest)),
@@ -115,7 +185,12 @@ export async function apply(ctx) {
         getPersonalArchiveCreateReceipt: (...args) => productAction('getPersonalArchiveCreateReceipt', ...args),
         acknowledgePersonalArchiveCreateReceipt: (requestId) => productAction('acknowledgePersonalArchiveCreateReceipt', requestId),
         getTaskHistoryEntry: (handoffId) => productAction('getTaskHistoryEntry', handoffId),
-        getUpdateState: readUpdateState,
+        getUpdateState: () => readUpdateState().then(observeUpdateState),
+        takeReleaseOpenRequest: () => {
+          const requested = pendingReleaseOpen;
+          pendingReleaseOpen = false;
+          return requested;
+        },
         openVersionQueryConversation: typeof navigation?.openSession === 'function' ? async (recovery) => {
           const signal = scope.layout.beginNavigation();
           let sessionId;
@@ -138,8 +213,8 @@ export async function apply(ctx) {
         liveUpdate,
         getReleasePackageEvidence: () => callRemote(() => scope.remote.workbench.getReleasePackageEvidence()),
         setUpdateChannel: (input) => callPage('setUpdateChannel', input),
-        checkForUpdateMetadata: () => callPage('checkForUpdateMetadata'),
-        refreshUpdateMetadata: () => callPage('refreshUpdateMetadata'),
+        checkForUpdateMetadata: () => callPage('checkForUpdateMetadata').then(observeUpdateState),
+        refreshUpdateMetadata: () => callPage('refreshUpdateMetadata').then(observeUpdateState),
         checkForUpdates: () => callPage('checkForUpdates'),
         verifyImportedUpdatePackage: (input) => callPage('verifyImportedUpdatePackage', input),
         importOfflineUpdatePackage: (input) => callPage('importOfflineUpdatePackage', input),
@@ -395,6 +470,7 @@ export async function apply(ctx) {
   });
 
   ctx.effect(() => async () => {
+    stopUpdateObservation();
     await panelFiber.dispose();
     await unmountRemote();
     style.remove();

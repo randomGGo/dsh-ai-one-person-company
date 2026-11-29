@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { UpdateProgress } from './UpdateProgress.jsx';
 
 const POLL_DELAY = 1000;
 const POLL_LIMIT = 45;
@@ -132,10 +133,11 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
 
   const controls = <div className={`release-update-stage release-install-action${workspaceCheckFailed ? ' is-blocked' : ''}`}>
     {workspaceCheckFailed && <b>升级暂缓</b>}
-    {inProgress || outcomeMessage || recovery || readProblem ? <span role="status">
+    {inProgress && !readProblem ? <UpdateProgress message={STATUS_TEXT.running} />
+      : outcomeMessage || recovery || readProblem ? <span role="status">
       {readProblem === 'connection' ? '暂时无法连接更新服务。请在插件管理中确认更新协调插件已启用，再刷新升级状态。'
         : readProblem === 'result' ? '暂时无法确认升级结果。请刷新升级状态。'
-        : inProgress ? STATUS_TEXT.running : outcomeMessage || '有一项升级尚未完成，可恢复工作台。'}
+        : outcomeMessage || '有一项升级尚未完成，可恢复工作台。'}
     </span> : <span>升级期间工作台会短暂停止操作。请先保存其他窗口里的草稿。</span>}
     <div className="release-update-actions">
       {workspaceCheckFailed && onOpenRecoveryGuide && <button className="button button-primary" type="button" onClick={onOpenRecoveryGuide}>查看处理办法</button>}

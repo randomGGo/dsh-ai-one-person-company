@@ -4142,6 +4142,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setArchiveOpenRequest(null);
     setSettingsReleaseOpenRequest(checkMetadata ? 'check' : 'open');
   };
+  const openReleaseFromShell = useRef(null);
+  openReleaseFromShell.current = () => {
+    if (adapter.takeReleaseOpenRequest?.()) openReleaseCenter(false);
+  };
+  useEffect(() => {
+    if (typeof adapter.takeReleaseOpenRequest !== 'function') return;
+    const open = () => openReleaseFromShell.current();
+    window.addEventListener('dsh-workbench:open-release-center', open);
+    open();
+    return () => window.removeEventListener('dsh-workbench:open-release-center', open);
+  }, [adapter]);
   const openArchiveSource = (relativePath, passage = null, expectedBindingId = passage?.bindingId ?? null, { task = null, sourceKind = null, cardReturnSelector = null } = {}) => {
     if (hasUnsavedDraft) { setError('当前有未保存草稿；保存或放弃后再查看档案来源'); return; }
     setArchiveSourceOrigin(task ? { task } : cardReturnSelector && selectedCard

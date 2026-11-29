@@ -166,7 +166,7 @@ function nextReleaseRetryAt(error, currentTime) {
   return new Date(retryTimes.length ? Math.max(...retryTimes) : currentTime + 60_000).toISOString();
 }
 
-async function readResponseBytes(response, maxBytes, signal) {
+async function readResponseBytes(response, maxBytes, signal, onProgress = null) {
   if (signal.aborted) throw transportError(signal.reason, signal);
   if (!response?.ok) throw releaseResponseError(response);
   const length = Number(response.headers?.get?.('content-length'));
@@ -190,6 +190,7 @@ async function readResponseBytes(response, maxBytes, signal) {
           throw new Error('update-download-too-large');
         }
         chunks.push(Buffer.from(value));
+        onProgress?.(size);
       }
     } finally {
       signal.removeEventListener('abort', cancel);
@@ -396,7 +397,7 @@ async function readTaggedRelease(fetchImpl, tag, channel, signal, responses, ass
   return release;
 }
 
-async function downloadReleaseArchive(fetchImpl, release, signal, responses) {
+async function downloadReleaseArchive(fetchImpl, release, signal, responses, onProgress = null) {
   const url = releaseApi(`/assets/${release.asset.id}`);
   const options = { headers: { accept: 'application/octet-stream', 'user-agent': 'ai-workbench-update-checker', 'x-github-api-version': '2022-11-28' }, signal };
   let response = await requestRelease(fetchImpl, url, options);
@@ -411,7 +412,12 @@ async function downloadReleaseArchive(fetchImpl, release, signal, responses) {
     || !['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(finalUrl.hostname)) {
     throw new Error('update-download-origin-mismatch');
   }
-  const bytes = await readResponseBytes(response, MAX_ARCHIVE_BYTES, signal);
+  const rawSize = response.headers?.get?.('content-length');
+  const encoding = response.headers?.get?.('content-encoding');
+  const totalBytes = (!encoding || encoding === 'identity') && (rawSize == null || Number(rawSize) === release.asset.size)
+    ? release.asset.size : null;
+  const bytes = await readResponseBytes(response, MAX_ARCHIVE_BYTES, signal,
+    onProgress ? (receivedBytes) => onProgress({ receivedBytes, totalBytes }) : null);
   if (bytes.byteLength !== release.asset.size || `sha256:${sha256(bytes)}` !== release.asset.digest) throw new Error('update-release-digest-mismatch');
   return bytes;
 }
@@ -494,6 +500,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
   const root = path.join(stateDir, 'update-staging');
   const statePath = path.join(stateDir, STATE_FILE);
   let activeOperation = null;
+  let downloadProgress = null;
   let closing = false;
   let closed = false;
   let closePromise = null;
@@ -567,6 +574,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     const newerReleasePublished = publishedDiscovered && state.latestPublished?.channel === state.channel
       && compareVersions(state.latestPublished.version, currentVersion) > 0;
     return { ...publicState, currentVersion, runningBuildTime, dshCompatibility, releaseRepository: RELEASE_REPOSITORY, autoInstall: false,
+      downloadProgress: !closing && activeOperation?.phase === 'downloading' ? downloadProgress : null,
       releaseRetryAt, updateAvailable, newerReleasePublished, stagedVersionRelation, importedPackageVerificationAvailable: true,
       operationStatus: closed ? 'closed' : closing ? 'closing' : activeOperation?.kind ?? 'idle',
       operationPhase: !closing && !closed ? activeOperation?.phase ?? null : null,
@@ -592,6 +600,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     if (checksRelease && activeReleaseRetryAt()) throw new Error('update-release-rate-limited');
     if (!metadataOnly) state.lastRejection = null;
     const entry = { kind, metadataOnly, controller: new AbortController(), promise: null, responses: new Set() };
+    downloadProgress = null;
     activeOperation = entry;
     entry.promise = (async () => {
       try {
@@ -615,6 +624,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         if (persistFailure) await saveState().catch(() => {});
         throw failure;
       } finally {
+        downloadProgress = null;
         entry.controller.abort(new Error('update-operation-finished'));
         await Promise.allSettled([...entry.responses].map(async (response) => {
           if (response.body && !response.body.locked) await response.body.cancel();
@@ -903,7 +913,11 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         signal.throwIfAborted();
         setPhase('downloading');
         const assetSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
-        bytes = await downloadReleaseArchive(fetchImpl, found, assetSignal, responses);
+        bytes = await downloadReleaseArchive(fetchImpl, found, assetSignal, responses, (progress) => {
+          if (activeOperation?.phase === 'downloading' && !assetSignal.aborted) {
+            downloadProgress = progress.receivedBytes <= found.asset.size ? progress : null;
+          }
+        });
       }
       setPhase('verifying');
       signal.throwIfAborted();

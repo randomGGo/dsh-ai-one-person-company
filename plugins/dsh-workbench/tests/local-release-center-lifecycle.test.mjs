@@ -125,7 +125,7 @@ async function createHarness(adapterStates, held = new Map(), failures = new Set
 }
 
 async function openReleaseOptions(page) {
-  const options = page.locator('.release-options');
+  const options = page.locator('.release-update > details.release-options');
   if (await options.count() && await options.getAttribute('open') === null) {
     await options.getByText('高级选项与诊断', { exact: true }).click();
   }
@@ -182,7 +182,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(checks).toBe(0);
       await page.evaluate(() => { window.initialReleaseStatus = document.querySelector('.release-metadata-feedback'); });
       await check.press('Enter');
-      await expectText(releaseStatus, '正在检查更新…');
+      const checkingProgress = page.getByRole('progressbar', { name: '正在检查更新…' });
+      await checkingProgress.waitFor();
+      expect(await checkingProgress.getAttribute('value')).toBeNull();
       expect(await check.isDisabled()).toBe(true);
       expect(await check.evaluate(el => el === document.activeElement)).toBe(true);
       expect(await releaseStatus.evaluate(el => el === window.initialReleaseStatus)).toBe(true);
@@ -221,16 +223,20 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await download.isEnabled()).toBe(false);
       expect(await download.evaluate(el => el === document.activeElement)).toBe(true);
       await page.keyboard.press('Enter');
-      await expectText(releaseStatus, '正在准备下载…');
+      await page.getByRole('progressbar', { name: '正在准备下载…' }).waitFor();
       const working = { ...states.get(name), operationStatus: 'checking', message: '正在检查所选渠道的更新。' };
-      states.set(name, { ...working, operationPhase: 'downloading' });
+      states.set(name, { ...working, operationPhase: 'downloading', downloadProgress: { receivedBytes: 36, totalBytes: 100 } });
       await page.clock.runFor(1500);
-      await expectText(releaseStatus, '正在下载更新…');
+      const downloadProgress = page.getByRole('progressbar', { name: '正在下载更新…' });
+      await downloadProgress.waitFor();
+      expect(await downloadProgress.getAttribute('value')).toBe('36');
       expect(await download.isEnabled()).toBe(false);
       expect(await page.locator('.release-update').textContent()).not.toContain(working.message);
       states.set(name, { ...working, operationPhase: 'verifying' });
       await page.clock.runFor(1500);
-      await expectText(releaseStatus, '正在检查下载的文件…');
+      const verifyingProgress = page.getByRole('progressbar', { name: '正在检查下载的文件…' });
+      await verifyingProgress.waitFor();
+      expect(await verifyingProgress.getAttribute('value')).toBeNull();
       const staged = { ...states.get(name), operationStatus: 'idle', operationPhase: null,
         staged: { version: '0.1.3', channel: 'stable', status: 'pending-safe-install',
           sourceVerification: 'github-release-metadata-and-asset-digest', archiveDigest: `sha256:${'0'.repeat(64)}`,
@@ -241,6 +247,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       states.set(name, staged);
       finishDownload(staged);
       await expectText(page.locator('.release-update-stage-summary'), '已下载 0.1.3');
+      expect(await page.getByRole('progressbar').count()).toBe(0);
       expect(await page.getByText(staged.message, { exact: true }).count()).toBe(0);
       expect(await releaseStatus.textContent()).toBe('');
       expect(await download.count()).toBe(0);
@@ -309,11 +316,12 @@ describe('LocalReleaseCenter update lifecycle', () => {
         }
         return status;
       });
+      let finishInstall;
       await page.exposeFunction('applyLiveUpdate', (value) => {
         updates.push(value);
         status = { status: 'running', recoveryRequired: false };
         dropUpgradeStatus = true;
-        return status;
+        return new Promise((resolve) => { finishInstall = resolve; });
       });
       await page.evaluate((key) => {
         const adapter = window.makeReleaseAdapter(key);
@@ -332,6 +340,10 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await button.evaluate((element) => { element.click(); element.click(); });
       await expect.poll(() => updates).toEqual([digest]);
       await expect.poll(() => button.isDisabled()).toBe(true);
+      const installing = page.getByRole('progressbar', { name: '正在升级，工作台将短暂不可用。' });
+      await installing.waitFor();
+      expect(await installing.getAttribute('value')).toBeNull();
+      finishInstall(status);
       await expectText(page.locator('.release-update-stage [role="status"]'), '暂时无法确认升级结果');
       status = { status: 'accepted', recoveryRequired: false };
       await page.getByRole('button', { name: '刷新 DSH 页面' }).waitFor({ timeout: 3500 });
@@ -608,7 +620,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
         adapter.getReleasePackageEvidence = () => window.readFixtureReleaseEvidence();
         window.mountReleaseCenter(adapter);
       });
-      await expectText(page.locator('.release-update'), '运行中的插件 1.0.0');
+      await expectText(page.locator('.release-version'), '当前安装 1.0.0');
       await expectText(page.locator('.release-update'), '本机更新包 1.1.0（稳定版）');
       await expectText(page.locator('.release-update'), '版本 1.2.0 需要 DSH 0.3.0');
       const notice = page.getByRole('region', { name: '当前更新说明' });
@@ -629,6 +641,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await diagnostics.getByLabel('脱敏诊断预览').isVisible()).toBe(true);
       expect(evidenceReads).toBe(0);
       await openReleaseOptions(page);
+      await page.getByText('更新包与构建', { exact: true }).click();
       await page.getByRole('button', { name: '核对构建清单' }).click();
       const packageEvidence = page.getByLabel('更新包与文件检查');
       await expectText(packageEvidence.getByRole('status'), '工作库结构已变化，自动回退已停止');
@@ -853,7 +866,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await file.setInputFiles({
         name: 'damaged.zip', mimeType: 'application/zip', buffer: Buffer.from('fixture'),
       });
-      await expectText(importActions.getByRole('status'), '正在导入并校验离线更新包。');
+      await page.getByRole('progressbar', { name: '正在导入并校验离线更新包。' }).waitFor();
       await expect.poll(() => page.evaluate(() => window.importCalls)).toBe(1);
       expect(await file.isDisabled()).toBe(true);
       expect(await file.evaluate(el => el === document.activeElement)).toBe(true);
@@ -936,7 +949,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await expect.poll(() => check.isDisabled(), { timeout: 4000 }).toBe(false);
       expect(await channel.isDisabled()).toBe(false);
       expect(await offlineImport.isDisabled()).toBe(false);
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
 
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('closing')));
       await expectText(page.locator('.release-update'), '更新服务正在关闭');
@@ -963,11 +976,11 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('old')));
       await expect.poll(() => calls.get('old')).toBe(1);
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('new')));
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       resolveOld({ operationStatus: 'checking', channel: 'stable', message: 'late-old-state' });
       await page.waitForTimeout(50);
       expect(await page.locator('.release-update').textContent()).not.toContain('late-old-state');
-      expect(await page.locator('.release-update').textContent()).toContain('运行中的插件 2.0.0');
+      await expectText(page.locator('.release-version'), '当前安装 2.0.0');
 
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('unmount')));
       await expectText(page.locator('.release-update'), '正在检查更新…');
@@ -1026,7 +1039,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
 
       states.set('capped', { operationStatus: 'idle', channel: 'stable' });
       await refresh.click();
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       expect(await check.isDisabled()).toBe(false);
       expect(actionCalls.get('capped') ?? 0).toBe(0);
 
@@ -1042,7 +1055,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await check.isDisabled()).toBe(true);
       resolveCheckAction({ operationStatus: 'idle', channel: 'stable' });
       await expect.poll(() => check.isDisabled()).toBe(false);
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
 
       states.set('capped', { operationStatus: 'checking', channel: 'stable' });
       await refresh.click();
@@ -1058,7 +1071,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await page.locator('.release-update').textContent()).not.toContain('late-state-while-hidden');
       states.set('capped', { operationStatus: 'idle', channel: 'stable' });
       await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('capped'), true));
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       expect(calls.get('capped')).toBe(46);
       expect(await check.isDisabled()).toBe(false);
 
@@ -1076,7 +1089,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
 
       states.set('failed', { operationStatus: 'idle', channel: 'stable' });
       await refresh.click();
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       expect(await check.isDisabled()).toBe(false);
       expect(actionCalls.get('failed') ?? 0).toBe(0);
 
@@ -1121,7 +1134,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       resolveManual({ operationStatus: 'idle', channel: 'stable' });
       resolvePoll({ operationStatus: 'checking', channel: 'stable', message: 'stale-poll-result' });
       await page.evaluate(() => Promise.resolve());
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       await expectText(page.locator('.release-update-readback'), '本机更新状态已刷新。');
       expect(await refresh.evaluate(el => el === document.activeElement)).toBe(true);
       expect(calls.get('race')).toBe(3);
@@ -1137,10 +1150,10 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await refresh.click();
       await expect.poll(() => calls.get('race')).toBe(4);
       resolveAction({ operationStatus: 'idle', channel: 'stable' });
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       resolveReadDuringAction({ operationStatus: 'checking', channel: 'stable', message: 'stale-read-after-action' });
       await page.evaluate(() => Promise.resolve());
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       expect(await check.isDisabled()).toBe(false);
       expect(actionCalls.get('race')).toBe(1);
       expect(await page.locator('.release-update').textContent()).not.toContain('stale-read-after-action');
@@ -1230,9 +1243,9 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await refresh.isDisabled()).toBe(false);
       states.set(name, idle);
       await refresh.press('Enter');
-      await expectText(localStatus, '没有正在进行的更新');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       finishPoll({ operationStatus: 'closed', message: 'late-poll-read' });
-      await expectText(localStatus, '没有正在进行的更新');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       expect(await page.locator('.release-center').textContent()).not.toContain('late-poll-read');
       expect(actionCalls.get(name) ?? 0).toBe(0);
     } finally {
@@ -1256,13 +1269,13 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await check.isDisabled()).toBe(true);
 
       await refresh.click();
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       await expect.poll(() => calls.get('initial')).toBe(2);
       expect(await check.isDisabled()).toBe(false);
 
       resolveInitial({ operationStatus: 'checking', channel: 'stable', message: 'late-initial-state' });
       await page.evaluate(() => Promise.resolve());
-      await expectText(page.locator('.release-update'), '没有正在进行的更新。');
+      await expect.poll(() => page.getByRole('progressbar').count()).toBe(0);
       expect(await check.isDisabled()).toBe(false);
       expect(await page.locator('.release-update').textContent()).not.toContain('late-initial-state');
 
@@ -1278,7 +1291,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       expect(await page.locator('.release-update').textContent()).not.toContain('正在获取更新状态…');
       resolveInitialAfterFailure({ operationStatus: 'checking', message: 'late-initial-after-read-error' });
       await page.evaluate(() => Promise.resolve());
-      expect(await page.locator('.release-update').textContent()).toContain('没有正在进行的更新。');
+      expect(await page.getByRole('progressbar').count()).toBe(0);
       expect(await page.locator('.release-update').textContent()).not.toContain('late-initial-after-read-error');
     } finally {
       await context.close();
