@@ -3,6 +3,7 @@ import './archive-workspace.css';
 import { OfflineSemanticSearchPanel } from './OfflineSemanticSearchPanel.jsx';
 import { ArchiveMarkdownPreview } from './ArchiveMarkdownPreview.jsx';
 import { ArchiveHealthPanel } from './ArchiveHealthPanel.jsx';
+import { ArchiveBatchPanel } from './ArchiveBatchPanel.jsx';
 import { LocalDocumentLibraryPanel } from './LocalDocumentLibraryPanel.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
 import { ArchiveReferenceRemoval } from './ArchiveReferenceRemoval.jsx';
@@ -40,6 +41,7 @@ function archiveError(cause) {
     'archive-binding-changed-during-preview': '预览期间档案绑定已变化，请核对档案位置。',
     'archive-reference-binding-changed': '档案位置已变化。请刷新档案目录，再选择要关联的文件。',
     'archive-sync-binding-changed': '当前档案已切换。请核对目录后再同步。',
+    'archive-batch-recovery-required': '当前档案有未处理完的批次。请先核对并恢复，再切换档案位置。',
     'archive-binding-changed-during-sync': '同步时档案已切换。请核对目录后重试。',
     'archive-connection-preview-required': '请先预览本次接入，再确认同步。',
     'archive-content-search-restricted': '受限档案区域不能搜索正文。',
@@ -960,6 +962,10 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     {active && location?.bindingId && location.identityValid === true && !accessDenied
       && typeof adapter.getArchiveHealthState === 'function'
       && <ArchiveHealthPanel key={location.bindingId} adapter={adapter} bindingId={location.bindingId}
+        disabled={busy || loadingEntries || pathDirty || Boolean(readNotice)} />}
+    {active && location?.bindingId && location.identityValid === true && !accessDenied
+      && typeof adapter.getArchiveBatchState === 'function'
+      && <ArchiveBatchPanel key={location.bindingId} adapter={adapter} bindingId={location.bindingId}
         disabled={busy || loadingEntries || pathDirty || Boolean(readNotice)} />}
     {location?.identityValid && typeof adapter.getSemanticSearchStatus === 'function' && <OfflineSemanticSearchPanel key={location.bindingId} adapter={adapter} selectedPath={selected?.relativePath} onOpen={(hit) => openSource({ relativePath: hit.relativePath, passage: hit.passage, expectedBindingId: hit.bindingId, key: openRequestKeyRef.current })} onDraftDirtyChange={setSemanticDraftDirty} />}
     {typeof adapter.getImportedDocumentLibrary === 'function' && <details className="archive-import-panel" aria-label="本机资料导入" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) setImportLibraryOpened(true); }}>

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { normalizeRelPath, LISTED_ONLY_TOP_DIRS } from '../../../../src/main/archive/guard.ts';
@@ -30,7 +30,7 @@ public static class NativeArchiveMaintenanceWriter {
   [StructLayout(LayoutKind.Sequential)] struct IO_STATUS_BLOCK { public IntPtr Status; public UIntPtr Information; }
   [StructLayout(LayoutKind.Sequential)] struct RENAME_HEADER { public uint Flags; public IntPtr RootDirectory; public uint FileNameLength; }
   sealed class Meta { public ulong Dev, Ino; public uint Links, Attr; public bool Directory, Reparse; }
-  sealed class Request { public string Action, Root, Relative, RootDev, RootIno, FileDev, FileIno, Tx, Binding, Baseline, Proposal, Content; }
+  sealed class Request { public string Action, Root, Relative, TargetRelative, RootDev, RootIno, FileDev, FileIno, Tx, Binding, Baseline, Proposal, Content; }
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateFileW(string p,uint a,uint s,IntPtr sec,uint c,uint f,IntPtr t);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(IntPtr h,out BY_HANDLE_FILE_INFORMATION i);
@@ -110,8 +110,24 @@ public static class NativeArchiveMaintenanceWriter {
     } catch(Exception e) { Console.WriteLine("FAIL|"+e.Message);return 30; }
     finally { Close(ref stage);Close(ref backup);Close(ref target);Close(ref journal);CloseDirs(ref dirs);CloseDirs(ref rootChain); }
   }
+  static int Move(Request r) {
+    IntPtr root=IntPtr.Zero,sourceParent=IntPtr.Zero,targetParent=IntPtr.Zero,source=IntPtr.Zero;IntPtr[] rootChain=null,sourceDirs=null,targetDirs=null;
+    string[] sourceParts=Components(r.Relative),targetParts=Components(r.TargetRelative);string sourceLeaf=sourceParts[sourceParts.Length-1],targetLeaf=targetParts[targetParts.Length-1];
+    try {
+      root=OpenRoot(r.Root,out rootChain);Match(ReadMeta(root),r.RootDev,r.RootIno,true);
+      sourceParent=OpenParent(root,sourceParts,out sourceDirs);targetParent=OpenParent(root,targetParts,out targetDirs);
+      int s=OpenRelative(sourceParent,sourceLeaf,false,false,true,true,out source);if(s<0||!Good(source))throw new Exception("move-source-open-failed");
+      Meta original=ReadMeta(source);Match(original,r.FileDev,r.FileIno,false);if(original.Links!=1||(original.Attr&(ATTR_ENCRYPTED|ATTR_READONLY|ATTR_SYSTEM))!=0)throw new Exception("move-source-type-denied");VerifyHash(source,r.Baseline);
+      if(RenameNoReplace(source,targetParent,targetLeaf)<0)throw new Exception("move-target-conflict");
+      VerifyHash(source,r.Baseline);Meta moved=ReadMeta(source);if(moved.Dev!=original.Dev||moved.Ino!=original.Ino||moved.Links!=1||moved.Directory||moved.Reparse)throw new Exception("move-source-identity-changed");
+      IntPtr sourceAgain=IntPtr.Zero;try { int missing=OpenRelative(sourceParent,sourceLeaf,false,false,false,true,out sourceAgain);if(missing>=0&&Good(sourceAgain))throw new Exception("move-source-still-present");if(missing!=STATUS_OBJECT_NAME_NOT_FOUND&&missing!=STATUS_OBJECT_PATH_NOT_FOUND)throw new Exception("move-source-readback-failed"); }
+      finally { Close(ref sourceAgain); }
+      Console.WriteLine("OK|move|"+r.Baseline);return 0;
+    } catch(Exception e) { Console.WriteLine("FAIL|"+e.Message);return 50; }
+    finally { Close(ref source);CloseDirs(ref targetDirs);CloseDirs(ref sourceDirs);CloseDirs(ref rootChain); }
+  }
   public static int Run(string raw) {
-    try { string[] x=ReadRequest(raw);if(x.Length!=12)throw new Exception("request-shape-invalid-"+x.Length);Request r=new Request{Action=x[0],Root=x[1],Relative=x[2],RootDev=x[3],RootIno=x[4],FileDev=x[5],FileIno=x[6],Tx=x[7],Binding=x[8],Baseline=x[9],Proposal=x[10],Content=x[11]};if(r.Action=="write")return Write(r);if(r.Action=="recover")return Recover(r);throw new Exception("operation-invalid"); }
+    try { string[] x=ReadRequest(raw);if(x.Length!=12)throw new Exception("request-shape-invalid-"+x.Length);Request r=new Request{Action=x[0],Root=x[1],Relative=x[2],RootDev=x[3],RootIno=x[4],FileDev=x[5],FileIno=x[6],Tx=x[7],Binding=x[8],Baseline=x[9],Proposal=x[10],Content=x[11],TargetRelative=x[11]};if(r.Action=="write")return Write(r);if(r.Action=="recover")return Recover(r);if(r.Action=="move")return Move(r);throw new Exception("operation-invalid"); }
     catch(Exception e){Console.WriteLine("FAIL|"+e.Message);return 40;}
   }
 }
@@ -195,10 +211,17 @@ async function run({ action, store, archiveWorkspace, request, env }) {
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) throw new Error('archive-native-writer-target-invalid');
     fileDev = String(stat.dev); fileIno = String(stat.ino);
   }
+  if (action === 'move') {
+    const source = path.join(location.root, ...parts);
+    const stat = await fs.lstat(source, { bigint: true });
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) throw new Error('archive-native-writer-target-invalid');
+    fileDev = String(stat.dev); fileIno = String(stat.ino);
+  }
   if (action === 'write' && !validDigest(request.proposalDigest)) throw new Error('archive-native-writer-input-invalid');
   const input = [action, location.root, relativePath, location.rootDev, location.rootIno,
     fileDev, fileIno, request.proposalId, request.bindingId,
-    request.expectedDigest, request.proposalDigest, action === 'write' ? Buffer.from(request.content, 'utf8').toString('base64') : ''];
+    request.expectedDigest, request.proposalDigest,
+    action === 'write' ? Buffer.from(request.content, 'utf8').toString('base64') : action === 'move' ? request.targetPath : ''];
   await invokeNative({ input, env });
   const current = await checkedLocation(store, archiveWorkspace, request.bindingId);
   if (current.rootDev !== location.rootDev || current.rootIno !== location.rootIno) throw new Error('archive-native-writer-binding-changed');
@@ -206,6 +229,8 @@ async function run({ action, store, archiveWorkspace, request, env }) {
     bindingId: request.bindingId, relativePath,
     baselineDigest: request.expectedDigest, proposalDigest: request.proposalDigest,
   };
+  if (action === 'move') return { bindingId: request.bindingId, sourcePath: relativePath,
+    targetPath: request.targetPath, digest: request.expectedDigest };
   return { recovered: true, relativePath, bindingId: request.bindingId, baselineDigest: request.expectedDigest };
 }
 
@@ -222,6 +247,16 @@ export function createNativeArchiveMaintenanceWriter({ store, archiveWorkspace, 
     const relativePath = exactPath(input.relativePath);
     return run({ action: 'recover', store, archiveWorkspace, request: { ...input, relativePath, expectedDigest: input.baselineDigest }, env });
   };
+  writer.move = async (input) => {
+    if (!input || typeof input.bindingId !== 'string' || !input.bindingId || typeof input.sourcePath !== 'string'
+      || typeof input.targetPath !== 'string' || !validDigest(input.expectedDigest)) throw new Error('archive-native-writer-move-input-invalid');
+    const sourcePath = movePath(input.sourcePath), targetPath = movePath(input.targetPath);
+    if (sourcePath.toLocaleLowerCase('en-US') === targetPath.toLocaleLowerCase('en-US')) throw new Error('archive-native-writer-move-path-equal');
+    return run({ action: 'move', store, archiveWorkspace, request: {
+      proposalId: randomUUID(), bindingId: input.bindingId, relativePath: sourcePath, targetPath,
+      expectedDigest: input.expectedDigest, proposalDigest: input.expectedDigest,
+    }, env });
+  };
   return writer;
 }
 
@@ -229,5 +264,12 @@ function exactPath(value) {
   let relativePath;
   try { relativePath = normalizeRelPath(value); } catch { throw new Error('archive-native-writer-path-invalid'); }
   if (relativePath !== value || !/\.md$/i.test(relativePath) || LISTED_ONLY_TOP_DIRS.has(relativePath.split('/')[0])) throw new Error('archive-native-writer-path-denied');
+  return relativePath;
+}
+
+function movePath(value) {
+  const relativePath = exactPath(value);
+  if (relativePath.split('/').some((part) => part.startsWith('.') || part.endsWith(' ') || part.endsWith('.') || /[<>:"|?*\x00-\x1f]/.test(part)
+    || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(part))) throw new Error('archive-native-writer-path-denied');
   return relativePath;
 }

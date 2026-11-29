@@ -318,6 +318,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
   if (!locationColumns.has('binding_id')) db.exec("ALTER TABLE archive_workspace_location ADD COLUMN binding_id TEXT NOT NULL DEFAULT ''");
 
   let mutationQueue = Promise.resolve();
+  let assertBindingChangeAllowed = () => {};
   const serializeMutation = (operation) => {
     const result = mutationQueue.then(operation, operation);
     mutationQueue = result.catch(() => {});
@@ -349,6 +350,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
     const current = db.prepare('SELECT root,root_dev,root_ino,binding_id FROM archive_workspace_location WHERE id=1').get();
     if (requireUnbound && current) throw new Error('archive-personal-existing-binding');
     const unchanged = current && path.resolve(current.root) === root && String(stat.dev) === current.root_dev && String(stat.ino) === current.root_ino;
+    if (current?.binding_id && !unchanged) assertBindingChangeAllowed(current.binding_id);
     const bindingId = unchanged && current.binding_id ? current.binding_id : randomUUID();
     if (beforeBind) await beforeBind(bindingId);
     const conflict = requireUnbound ? 'DO NOTHING'
@@ -401,6 +403,8 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
   };
 
   return {
+    withArchiveMutation: serializeMutation,
+    setBindingChangeGuard(guard) { assertBindingChangeAllowed = guard; },
     async getArchiveLocation() {
       const row = readLocation.get();
       let identityValid = !row;

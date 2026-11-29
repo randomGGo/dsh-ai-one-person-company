@@ -4,6 +4,7 @@ import interfaceCss from './interface.css';
 import desktopSettingsCss from './desktop-settings.css';
 import cardRunHistoryCss from './card-run-history.css';
 import archiveWorkspaceCss from './archive-workspace.css';
+import archiveBatchCss from './archive-batch-panel.css';
 import releaseCenterCss from './release-center.css';
 import ceoControlledPatrolCss from './CeoControlledPatrolPanel.css';
 import assignmentDeskCss from './assignment-desk.css';
@@ -36,7 +37,7 @@ export async function apply(ctx) {
   const unmountRemote = await ctx.remote.$mount(TYPERT_REMOTE);
   const style = document.createElement('style');
   style.dataset.dshWorkbench = '';
-  style.textContent = [workbenchCss, archiveWorkspaceCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss, cardRunHistoryCss, assignmentDeskCss, archivePersonalIntakeCss, updateToastCss].join('\n');
+  style.textContent = [workbenchCss, archiveWorkspaceCss, archiveBatchCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss, cardRunHistoryCss, assignmentDeskCss, archivePersonalIntakeCss, updateToastCss].join('\n');
   document.head.append(style);
   ctx.effect(() => ctx.locale.register('dsh-workbench.update-notice', {
     en: { title: 'AI Workbench update available', stable: 'Stable version', test: 'Test version', open: 'View update', dismiss: 'Dismiss update reminder' },
@@ -374,6 +375,10 @@ export async function apply(ctx) {
         getArchiveHealthState: () => productAction('getArchiveHealthState'),
         setArchiveHealthPolicy: (input) => productAction('setArchiveHealthPolicy', input),
         runArchiveHealthCheck: (bindingId) => productAction('runArchiveHealthCheck', bindingId),
+        getArchiveBatchState: (bindingId) => productAction('getArchiveBatchState', bindingId),
+        previewArchiveBatch: (input) => productAction('previewArchiveBatch', input),
+        applyArchiveBatch: (input) => productAction('applyArchiveBatch', input),
+        recoverArchiveBatch: (input) => productAction('recoverArchiveBatch', input),
         createArchiveLocation: () => productAction('createArchiveLocation'),
         bindArchiveLocation: (input, options) => productAction('bindArchiveLocation', input, options),
         chooseArchiveDirectory: () => productAction('chooseArchiveDirectory'),

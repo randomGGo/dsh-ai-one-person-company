@@ -21,6 +21,7 @@ function errorText(error) {
   if (code === 'archive-health-binding-stale') return '档案位置已变化，请重新打开该档案的体检报告。';
   if (code === 'archive-agent-unavailable') return '档案 Agent 或档案卡片暂不可用。恢复后可重试分派。';
   if (code === 'archive-health-check-running') return '已有体检正在运行，请稍后刷新报告。';
+  if (code === 'archive-health-archive-busy') return '档案正在批量处理或等待恢复。完成后可重试体检。';
   return '检查未完成，请核对档案位置和读取权限后重试。';
 }
 

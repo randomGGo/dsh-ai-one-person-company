@@ -11,6 +11,7 @@ const BASELINE = '# Synthetic document\nOriginal fixture only.\n';
 const PROPOSAL = '# Synthetic document\nReviewed fixture update.\n';
 const BINDING_ID = 'temporary-archive-binding';
 const digest = (value) => createHash('sha256').update(value, 'utf8').digest('hex');
+const describeWindows = process.platform === 'win32' ? describe : describe.skip;
 
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-archive-writer-'));
@@ -78,4 +79,55 @@ describe('native archive maintenance writer', () => {
     })).rejects.toThrow('archive-native-writer-path-invalid');
     expect(await fs.readFile(f.target, 'utf8')).toBe(BASELINE);
   });
+});
+
+describeWindows('native archive move writer', () => {
+  it('moves within the pinned archive without changing content or file identity, and reverses through the same primitive', async () => {
+    const f = await fixture();
+    const targetPath = '02-Project/Synthetic/renamed.md';
+    const target = path.join(f.root, ...targetPath.split('/'));
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    const before = await fs.stat(f.target, { bigint: true });
+    const moved = await f.writer.move({ bindingId: BINDING_ID, sourcePath: f.relativePath, targetPath, expectedDigest: digest(BASELINE) });
+    expect(moved).toMatchObject({ bindingId: BINDING_ID, sourcePath: f.relativePath, targetPath, digest: digest(BASELINE) });
+    const after = await fs.stat(target, { bigint: true });
+    expect(`${after.dev}:${after.ino}`).toBe(`${before.dev}:${before.ino}`);
+    expect(await fs.readFile(target, 'utf8')).toBe(BASELINE);
+    await expect(fs.lstat(f.target)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    await f.writer.move({ bindingId: BINDING_ID, sourcePath: targetPath, targetPath: f.relativePath, expectedDigest: digest(BASELINE) });
+    const restored = await fs.stat(f.target, { bigint: true });
+    expect(`${restored.dev}:${restored.ino}`).toBe(`${before.dev}:${before.ino}`);
+    expect(await fs.readFile(f.target, 'utf8')).toBe(BASELINE);
+    await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+  }, 20_000);
+
+  it('refuses an existing destination without changing either file', async () => {
+    const f = await fixture();
+    const target = path.join(path.dirname(f.target), 'occupied.md');
+    await fs.writeFile(target, 'destination stays unchanged', 'utf8');
+    await expect(f.writer.move({ bindingId: BINDING_ID, sourcePath: f.relativePath,
+      targetPath: '02-Project/Synthetic/occupied.md', expectedDigest: digest(BASELINE) }))
+      .rejects.toThrow('archive-native-writer-move-target-conflict');
+    expect(await fs.readFile(f.target, 'utf8')).toBe(BASELINE);
+    expect(await fs.readFile(target, 'utf8')).toBe('destination stays unchanged');
+  }, 20_000);
+
+  it('rejects wrong binding, unsafe/equal paths, and stale source digest before moving', async () => {
+    const f = await fixture();
+    const targetPath = '02-Project/Synthetic/renamed.md';
+    await expect(f.writer.move({ bindingId: 'wrong-binding', sourcePath: f.relativePath, targetPath, expectedDigest: digest(BASELINE) }))
+      .rejects.toThrow('archive-native-writer-binding-changed');
+    await expect(f.writer.move({ bindingId: BINDING_ID, sourcePath: f.relativePath, targetPath: '../renamed.md', expectedDigest: digest(BASELINE) }))
+      .rejects.toThrow('archive-native-writer-path-invalid');
+    await expect(f.writer.move({ bindingId: BINDING_ID, sourcePath: f.relativePath, targetPath: '02-Project/.private/renamed.md', expectedDigest: digest(BASELINE) }))
+      .rejects.toThrow('archive-native-writer-path-denied');
+    await expect(f.writer.move({ bindingId: BINDING_ID, sourcePath: f.relativePath, targetPath: f.relativePath.toUpperCase(), expectedDigest: digest(BASELINE) }))
+      .rejects.toThrow('archive-native-writer-move-path-equal');
+    await fs.writeFile(f.target, 'changed outside proposal', 'utf8');
+    await expect(f.writer.move({ bindingId: BINDING_ID, sourcePath: f.relativePath, targetPath, expectedDigest: digest(BASELINE) }))
+      .rejects.toThrow('archive-native-writer-digest-conflict');
+    expect(await fs.readFile(f.target, 'utf8')).toBe('changed outside proposal');
+    await expect(fs.lstat(path.join(f.root, ...targetPath.split('/')))).rejects.toMatchObject({ code: 'ENOENT' });
+  }, 20_000);
 });

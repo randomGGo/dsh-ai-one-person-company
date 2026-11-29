@@ -25,6 +25,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createArchiveWorkspace } from './archive-workspace.mjs';
 import { createArchiveHealth } from './archive-health.mjs';
 import { scanArchiveHealth } from './archive-health-scan.mjs';
+import { createArchiveBatch } from './archive-batch.mjs';
 import { createArchiveMaintenanceService } from './archive-maintenance.mjs';
 import { createArchiveInboxService } from './archive-inbox.mjs';
 import { createNativeArchiveMaintenanceWriter } from './native-archive-writer.mjs';
@@ -731,7 +732,10 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   const archiveIdentity = new AsyncLocalStorage();
   const archiveHealth = createArchiveHealth({
     store, archiveWorkspace,
-    scan: (bindingId) => scanArchiveHealth(archiveWorkspace, bindingId),
+    scan: (bindingId) => archiveWorkspace.withArchiveMutation(() => {
+      if (archiveBatch.hasPending(bindingId)) throw new Error('archive-health-archive-busy');
+      return scanArchiveHealth(archiveWorkspace, bindingId);
+    }),
     dispatch: ({ issues, requestId, onCreated }) => {
       const card = store.getCard(DEFAULT_ARCHIVE_CARD_ID);
       if (!card || card.archivedAt || card.responsibleAgentId !== DEFAULT_ARCHIVE_AGENT_ID
@@ -786,6 +790,20 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   const resolveEmployeeIdentity = () => archiveIdentity.getStore() ?? null;
   const archiveInbox = createArchiveInboxService({ store, resolveEmployeeIdentity });
   const archiveWriter = createNativeArchiveMaintenanceWriter({ store, archiveWorkspace });
+  const archiveBatch = createArchiveBatch({ store, archiveWorkspace, writer: archiveWriter });
+  const ownerArchiveBatch = (action) => (...args) => {
+    if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) {
+      throw new Error('archive-batch-owner-required');
+    }
+    if (args.length !== 1) throw new Error('archive-batch-input-invalid');
+    return action(args[0]);
+  };
+  const archiveBatchActions = {
+    getArchiveBatchState: ownerArchiveBatch(archiveBatch.getState),
+    previewArchiveBatch: ownerArchiveBatch(archiveBatch.preview),
+    applyArchiveBatch: ownerArchiveBatch(archiveBatch.apply),
+    recoverArchiveBatch: ownerArchiveBatch(archiveBatch.recover),
+  };
   store.db.exec(`CREATE TABLE IF NOT EXISTS workbench_session_history_read_grants (
     grant_id TEXT PRIMARY KEY, event_id TEXT NOT NULL, archive_task_id TEXT NOT NULL, archive_employee_id TEXT NOT NULL,
     archive_session_id TEXT NOT NULL, target_employee_id TEXT NOT NULL, target_task_id TEXT NOT NULL,
@@ -2113,7 +2131,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2385,6 +2403,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       ownerMethods.add('cardArchivePassages');
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
+      for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');
@@ -2412,6 +2431,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       executionProjectDirectoryPicker = null;
       archiveWorkspace.setDirectoryPicker(null);
       await closePart(() => archiveHealth.close());
+      await closePart(() => archiveBatch.close());
       await closePart(() => ceoLifecyclePatrol.dispose());
       await closePart(() => ceoScheduleIntake.dispose());
       await closePart(() => extensionProduct.close?.());
