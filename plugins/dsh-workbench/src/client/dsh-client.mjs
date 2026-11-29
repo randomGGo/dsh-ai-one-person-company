@@ -269,6 +269,7 @@ export async function apply(ctx) {
         setCardArchived: (input) => productAction('setCardArchived', input),
         getArchiveLocation: () => productAction('getArchiveLocation'),
         getArchiveOverview: () => productAction('getArchiveOverview'),
+        checkArchiveStructure: (bindingId) => productAction('checkArchiveStructure', bindingId),
         createArchiveLocation: () => productAction('createArchiveLocation'),
         bindArchiveLocation: (input, options) => productAction('bindArchiveLocation', input, options),
         chooseArchiveDirectory: () => productAction('chooseArchiveDirectory'),

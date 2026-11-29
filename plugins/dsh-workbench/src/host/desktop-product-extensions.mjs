@@ -162,6 +162,11 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
     cancelSemanticOperation: (args) => { if (args.length > 1) invalid('semantic-cancel'); return semanticSearch.cancelCurrentOwnerOperation(args[0]); },
     getArchiveLocation: (args) => { if (args.length) invalid('get-archive-location'); return archiveWorkspace.getArchiveLocation(); },
     getArchiveOverview: (args) => { if (args.length) invalid('get-archive-overview'); return archiveRead(() => archiveWorkspace.getArchiveOverview()); },
+    checkArchiveStructure: (args) => {
+      if (isOwnerAction?.() !== true) throw new Error('archive-structure-owner-required');
+      if (args.length !== 1) invalid('check-archive-structure');
+      return archiveRead(() => archiveWorkspace.checkArchiveStructure(requiredString(args[0], 120, 'archive-binding')));
+    },
     createArchiveLocation: (args) => { if (args.length) invalid('create-archive-location'); return archiveWorkspace.createArchiveLocation(); },
     chooseArchiveDirectory: (args) => { if (args.length) invalid('choose-archive-directory'); return archiveWorkspace.chooseArchiveDirectory(); },
     bindArchiveLocation: (args) => {

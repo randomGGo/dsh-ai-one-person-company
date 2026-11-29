@@ -63,6 +63,56 @@ function archivePathKey(root) {
   return normalized.replace(/\/+/gu, '/').replace(/\/$/u, '');
 }
 
+function ArchiveStructureCheck({ adapter, bindingId, disabled }) {
+  const request = useRef(null);
+  const [result, setResult] = useState(null);
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+  }, [adapter, bindingId]);
+
+  async function check() {
+    if (request.current && !request.current.signal.aborted) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setResult({ phase: 'checking' });
+    try {
+      const report = await readWithDeadline(() => adapter.checkArchiveStructure(bindingId), controller);
+      if (!controller.signal.aborted) setResult({ phase: 'checked', report });
+    } catch (cause) {
+      if (request.current === controller && (!controller.signal.aborted || cause?.name === 'TimeoutError')) {
+        const message = cause?.name === 'TimeoutError' ? '检查超时，请重试。' : archiveError(cause);
+        setResult({ phase: 'failed', message });
+      }
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  const report = result?.report;
+  return <details className="archive-import-panel" aria-label="档案结构检查">
+    <summary><span>档案结构检查</span></summary>
+    <div className="archive-settings-body">
+      <p className="archive-current-path">核对档案入口和项目所需文件。检查只读取目录和文件名。</p>
+      <div className="archive-setting-actions">
+        <button className="button" type="button" disabled={disabled || result?.phase === 'checking'} onClick={check}>
+          {result?.phase === 'checking' ? '正在检查结构…' : result ? '重新检查结构' : '检查结构'}
+        </button>
+      </div>
+      {result?.phase === 'checking' && <p role="status">正在检查档案入口和项目目录…</p>}
+      {result?.phase === 'failed' && <p className="notice notice-error" role="alert">{result.message}</p>}
+      {report && <>
+        <p role="status">{report.issues.length ? `发现 ${report.issues.length} 处需核对的结构。`
+          : report.incomplete ? '已检查的部分未发现结构问题。' : '档案入口和项目结构检查通过。'}</p>
+        {report.incomplete && <p className="archive-truncated">部分目录未能检查，结果仅覆盖已检查的部分。</p>}
+        {report.issues.length > 0 && <ul className="archive-current-path">
+          {report.issues.map(({ path, message }) => <li key={JSON.stringify([path, message])}><code>{path || '档案根目录'}</code> · {message}</li>)}
+        </ul>}
+      </>}
+    </div>
+  </details>;
+}
+
 export function ArchiveWorkspace({ active = true, adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved, archiveReturn }) {
   const [location, setLocation] = useState(null);
   const [overview, setOverview] = useState({ suggestedLocation: null, sections: [] });
@@ -811,6 +861,10 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         {!location.defaultLocation && <small className="archive-default-path">默认文档位置不可用，可手动输入绝对路径。</small>}
       </div>
     </details>}
+    {active && location?.bindingId && location.identityValid === true && !accessDenied
+      && typeof adapter.checkArchiveStructure === 'function'
+      && <ArchiveStructureCheck key={`${location.bindingId}:${location.root}`} adapter={adapter} bindingId={location.bindingId}
+        disabled={busy || loadingEntries || pathDirty || Boolean(readNotice)} />}
     {location?.identityValid && typeof adapter.getSemanticSearchStatus === 'function' && <OfflineSemanticSearchPanel key={location.bindingId} adapter={adapter} selectedPath={selected?.relativePath} onOpen={(hit) => openSource({ relativePath: hit.relativePath, passage: hit.passage, expectedBindingId: hit.bindingId, key: openRequestKeyRef.current })} onDraftDirtyChange={setSemanticDraftDirty} />}
     {typeof adapter.getImportedDocumentLibrary === 'function' && <details className="archive-import-panel" aria-label="本机资料导入" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open) setImportLibraryOpened(true); }}>
       <summary><span>本机资料库</span><small>导入、预览与检索</small></summary>

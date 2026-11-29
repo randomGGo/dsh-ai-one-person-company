@@ -130,7 +130,7 @@ describe('archive workspace overview and safe preview', () => {
         import { createRoot } from 'react-dom/client';
         import { ArchiveWorkspace } from './ArchiveWorkspace.jsx';
         const adapter = Object.fromEntries(['getArchiveLocation', 'getArchiveOverview', 'listArchiveEntries', 'listCardArchiveLinks',
-          'previewArchiveEntry', 'searchArchiveEntries', 'bindArchiveLocation', 'syncArchiveCards'].map(method => [method, (...args) => window.archiveFixture(method, args)]));
+          'previewArchiveEntry', 'searchArchiveEntries', 'bindArchiveLocation', 'syncArchiveCards', 'checkArchiveStructure'].map(method => [method, (...args) => window.archiveFixture(method, args)]));
         createRoot(document.getElementById('root')).render(<ArchiveWorkspace adapter={adapter}
           cards={[{ id: 'card-synthetic', title: '合成卡片' }]} />);
       ` },
@@ -148,14 +148,17 @@ describe('archive workspace overview and safe preview', () => {
       let releaseRead;
       const searchCalls = [];
       const previewCalls = [];
+      const structureChecks = [];
       await page.exposeFunction('archiveFixture', (method, args) => {
         if (method === 'searchArchiveEntries') searchCalls.push(args);
         if (method === 'previewArchiveEntry') previewCalls.push(args);
+        if (method === 'checkArchiveStructure') structureChecks.push(args);
         if (method === holdRead) {
           holdRead = null;
           return new Promise((resolve) => { releaseRead = resolve; });
         }
         if (method === 'syncArchiveCards') { syncs++; return { created: 2, matched: 1, skipped: 1, ambiguousProjectNames: ['合成同名项目'] }; }
+        if (method === 'checkArchiveStructure') return { issues: [], incomplete: false };
         if (!['getArchiveLocation', 'getArchiveOverview', 'listArchiveEntries', 'listCardArchiveLinks',
           'previewArchiveEntry', 'searchArchiveEntries', 'bindArchiveLocation'].includes(method)) throw Error('Unexpected fixture operation');
         return adapter[method](...args);
@@ -186,6 +189,22 @@ describe('archive workspace overview and safe preview', () => {
       releaseRead({ root: null, bindingId: null, sections: [] });
       await page.clock.runFor(100);
       expect(await entryFolder.count()).toBe(1);
+
+      const structure = page.getByLabel('档案结构检查', { exact: true });
+      await structure.locator('summary').press('Enter');
+      expect(structureChecks).toEqual([]);
+      holdRead = 'checkArchiveStructure';
+      await structure.getByRole('button', { name: '检查结构', exact: true }).press('Enter');
+      await structure.getByRole('status').getByText('正在检查档案入口和项目目录…').waitFor();
+      await page.clock.runFor(15_000);
+      await structure.getByRole('alert').getByText('检查超时，请重试。').waitFor();
+      await structure.getByRole('button', { name: '重新检查结构' }).press('Enter');
+      await structure.getByRole('status').getByText('档案入口和项目结构检查通过。').waitFor();
+      releaseRead({ issues: [{ path: '旧结果', message: '不得覆盖重试结果' }], incomplete: true });
+      await page.clock.runFor(100);
+      expect(await structure.getByText('旧结果').count()).toBe(0);
+      expect(structureChecks).toEqual([[originalBinding.bindingId], [originalBinding.bindingId]]);
+      await structure.locator('summary').press('Enter');
 
       holdRead = 'listArchiveEntries';
       await entryFolder.press('Enter');

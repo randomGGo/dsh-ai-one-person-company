@@ -620,6 +620,73 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       if (current.bindingId !== before.bindingId || current.identity.dev !== before.identity.dev || current.identity.ino !== before.identity.ino) throw new Error('archive-root-identity-changed');
       return out;
     },
+    async checkArchiveStructure(expectedBindingId) {
+      if (typeof expectedBindingId !== 'string' || !expectedBindingId || expectedBindingId.length > 120) throw new Error('archive-binding-invalid');
+      const before = await requireRoot();
+      if (before.bindingId !== expectedBindingId) throw new Error('archive-binding-changed-before-read');
+      const issues = [];
+      let incomplete = false;
+      const addIssue = (relativePath, message) => {
+        if (issues.length >= 100) { incomplete = true; return; }
+        issues.push({ path: relativePath, message });
+      };
+      const rootEntries = await this.listArchiveEntries('', expectedBindingId);
+      const rootDirs = new Set(rootEntries.filter((entry) => entry.type === 'directory').map((entry) => entry.name));
+      if (rootDirs.has('00-入口')) {
+        const entries = await this.listArchiveEntries('00-入口', expectedBindingId);
+        const names = new Set(entries.filter((entry) => entry.type === 'markdown').map((entry) => entry.name.toLowerCase()));
+        if (!['00-开始这里.md', 'readme.md', '00-协作档案入口.md'].some((name) => names.has(name))) {
+          addIssue('00-入口/00-开始这里.md', '缺少可识别的档案入口文件。');
+        }
+      } else if (!rootEntries.some((entry) => entry.type === 'markdown' && entry.name.toLowerCase() === 'readme.md')) {
+        addIssue('00-入口/00-开始这里.md', '缺少可识别的档案入口文件。');
+      }
+
+      const layouts = [
+        { name: '02-项目档案', kind: 'legacy' },
+        { name: '04-项目档案', kind: 'personal' },
+      ].filter(({ name }) => rootDirs.has(name));
+      if (!layouts.length) addIssue('02-项目档案', '未找到旧版或新版项目档案目录。');
+      const maxProjects = 50;
+      let checkedProjects = 0;
+      for (const layout of layouts) {
+        const folders = (await this.listArchiveEntries(layout.name, expectedBindingId)).filter((entry) => entry.type === 'directory');
+        const projects = folders.filter((entry) => !/^(?:未来项目|项目导航|项目索引|项目目录|00-跨项目现状)$/u.test(entry.name));
+        if (checkedProjects + projects.length > maxProjects) incomplete = true;
+        for (const project of projects.slice(0, Math.max(0, maxProjects - checkedProjects))) {
+          checkedProjects += 1;
+          const entries = await this.listArchiveEntries(project.relativePath, expectedBindingId);
+          const files = new Set(entries.filter((entry) => entry.type === 'markdown').map((entry) => entry.name.toLowerCase()));
+          const base = project.relativePath;
+          // The original personal-archive template stored a task alongside projects.
+          if (layout.kind === 'personal' && project.name === '当前任务' && files.has('00-任务入口.md') && !files.has('00-项目入口.md')) continue;
+          if (layout.kind === 'legacy') {
+            if (!files.has('00-项目入口.md') && !files.has('readme.md')) addIssue(`${base}/00-项目入口.md`, '缺少项目入口文件。');
+            const statusDir = entries.some((entry) => entry.type === 'directory' && entry.name === '02-计划与当前状态');
+            let nestedStatus = false;
+            if (statusDir) nestedStatus = (await this.listArchiveEntries(`${base}/02-计划与当前状态`, expectedBindingId))
+              .some((entry) => entry.type === 'markdown' && entry.name === '当前状态.md');
+            if (!files.has('02-项目当前状态.md') && !files.has('02-当前状态.md') && !nestedStatus) {
+              addIssue(`${base}/02-计划与当前状态/当前状态.md`, '缺少当前状态文件。');
+            }
+            const decisionDir = entries.some((entry) => entry.type === 'directory' && entry.name === '03-决策台账');
+            let nestedDecision = false;
+            if (decisionDir) nestedDecision = (await this.listArchiveEntries(`${base}/03-决策台账`, expectedBindingId))
+              .some((entry) => entry.type === 'markdown' && entry.name === '决策台账.md');
+            if (!files.has('03-项目决定记录.md') && !files.has('03-已确认决定.md') && !nestedDecision) {
+              addIssue(`${base}/03-决策台账/决策台账.md`, '缺少决定记录文件。');
+            }
+          } else {
+            if (!files.has('00-项目入口.md')) addIssue(`${base}/00-项目入口.md`, '缺少项目入口文件。');
+            if (!files.has('02-项目当前状态.md') && !files.has('02-当前状态.md')) addIssue(`${base}/02-项目当前状态.md`, '缺少当前状态文件。');
+            if (!files.has('03-项目决定记录.md') && !files.has('03-已确认决定.md')) addIssue(`${base}/03-项目决定记录.md`, '缺少决定记录文件。');
+          }
+        }
+      }
+      const after = await requireRoot();
+      if (after.bindingId !== before.bindingId || after.identity.dev !== before.identity.dev || after.identity.ino !== before.identity.ino) throw new Error('archive-root-identity-changed');
+      return { issues, incomplete };
+    },
     async searchArchiveEntries(query, options) {
       if (typeof query !== 'string' || !query.trim() || query.length > 120) throw new Error('archive-search-query-invalid');
       const before = await requireRoot();
