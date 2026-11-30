@@ -122,11 +122,11 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
   onChange, onSave, onCheck, onViewReceipt }) {
   return <section className="assignment-intake" aria-label="给 CEO 交办目标">
     <h2>今天想推进什么？</h2>
-    <p>写一句你想要的结果，保存后可以继续安排分工。</p>
+    <p>写下你想要的结果，保存后可以请 CEO 帮你安排。</p>
     <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="assignment-composer">
       <label>交办目标
         <textarea ref={goalInput} rows={3} value={goal} maxLength={500} disabled={busy}
-          placeholder="例如：整理一份安装指南，写完请另一位 Agent 检查。" onChange={(event) => onChange(event.target.value)} />
+          placeholder="例如：整理一份安装指南，写完请另一位成员检查。" onChange={(event) => onChange(event.target.value)} />
       </label>
       <div className="button-row assignment-composer-actions">
         <button className={savedId ? 'button' : 'button button-primary'} type="submit" ref={saveButton} disabled={busy || !goal.trim()}>交给 CEO</button>

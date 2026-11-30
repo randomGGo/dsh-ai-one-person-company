@@ -574,7 +574,9 @@
 }
 .workbench.command-workbench .workbench-command-header .workbench-tabs {
   gap: 4px;
+  flex-wrap: wrap;
   max-width: 100%;
+  overflow: visible;
   padding: 2px;
 }
 .workbench.command-workbench .workbench-command-header .workbench-tab {
@@ -594,6 +596,23 @@
   background: #1d2a38;
   box-shadow: none;
 }
+.workbench .workbench-management { position: relative; min-width: 0; }
+.workbench .workbench-management > summary { cursor: pointer; list-style: none; }
+.workbench .workbench-management > summary::-webkit-details-marker { display: none; }
+.workbench .workbench-management-links {
+  position: absolute;
+  z-index: 6;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 0;
+  display: grid;
+  min-width: 8rem;
+  padding: 4px;
+  border: 1px solid #435365;
+  border-radius: 8px;
+  background: #18212b;
+  box-shadow: 0 6px 16px #0006;
+}
+.workbench .workbench-management-links > button { justify-content: flex-start; }
 .workbench.command-workbench .workbench-command-header .tab-badge {
   min-width: 19px;
   padding-inline: 4px;

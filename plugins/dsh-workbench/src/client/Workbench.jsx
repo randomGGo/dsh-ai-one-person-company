@@ -889,6 +889,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (activeTab !== 'todo') return;
     const target = document.getElementById(`unassigned-target-${ceoSavedTargetId}`);
     const next = target?.querySelector('[data-unassigned-target-next="handoff"]:not(:disabled)')
+      ?? target?.querySelector('.unassigned-ceo-next button:not(:disabled)')
       ?? (deskTargetId && target?.querySelector('[data-unassigned-target-next="new-card"]:not(:disabled)'))
       ?? target?.querySelector('select:not(:disabled)') ?? target?.querySelector('.unassigned-target-goal');
     if (!next) return;
@@ -4070,7 +4071,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (tabId !== 'todo') {
       setArchivedHandoff(null);
       setDeskTarget(null);
-      if (activeTab === 'todo') setComposerOpen(false);
+      if (activeTab === 'todo') {
+        setComposerOpen(false);
+        if (todoSearchState.filter === 'acceptanceDesk') setTodoSearchState({ filter: 'followUp', query: '' });
+      }
     }
     setDeskReturnHandoffId(null);
     setActiveTab(tabId);
@@ -4112,6 +4116,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (!changeTab('todo')) return;
     todoEntryFocus.current = 'search';
     setTodoSearchState(old => ({ ...old, filter: 'all' }));
+  };
+
+  const openTaskQueue = (filter) => {
+    if (activeTab === 'todo') {
+      if (busyRef.current) return;
+      if (hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再切换任务列表。'); return; }
+      if (selectedCard || editingCard || selectedHandoffId || archivedHandoff) closeDetails({ restoreFocus: false });
+      setComposerOpen(false);
+      setDeskTarget(null);
+    } else if (!changeTab('todo')) return;
+    setTodoSearchState({ filter, query: '' });
   };
 
   const openManualHandoff = () => {
@@ -4357,8 +4372,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const todoDetailActive = todoSplit && Boolean(archivedTodoDetail || !needsFullWorkspace && selectedHandoffId && showTaskDetail && showCardDetail);
   const goalsToArrange = workspace.unassignedTargets?.filter(item => !item.handoffId).length ?? 0;
   const savedDeskTarget = activeTab === 'desk' && workspace.unassignedTargets.find(item => item.id === ceoSavedTargetId);
-  const savedDeskMessage = savedDeskTarget?.cardId ? '目标已保存。可以核对归属并继续安排。'
-    : workspace.cards.length ? '目标已保存。接下来确认这项任务放在哪张卡片下。' : '目标已保存。可以继续为这项任务新建业务卡片。';
+  const savedDeskMessage = savedDeskTarget?.attributionHandoffId
+    ? '目标已保存，可以请 CEO 协助安排。' : '目标已保存，可以继续安排。';
   const todoTaskGoal = todoDetailActive && selectedHandoffId && !archivedTodoDetail
     ? taskGoalText(selectedHandoffs.find(item => item.id === selectedHandoffId), attributionGoals) : null;
   const todoTaskHeading = todoTaskGoal ? taskGoalPreview(todoTaskGoal) : null;
@@ -4618,6 +4633,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     <label>卡片分组<input disabled={recordEditingLocked} maxLength={80} list="workbench-card-groups" value={draft.groupName || ''} onChange={(event) => setDraft({ ...draft, groupName: event.target.value })} placeholder="可留空" /><datalist id="workbench-card-groups">{[...new Set(workspace.cards.map((card) => card.groupName).filter(Boolean))].map((name) => <option key={name} value={name} />)}</datalist></label>
     <label className="wide-field">资料说明 / 指标口径<textarea disabled={recordEditingLocked} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label>
   </>;
+  const navigationBusy = busy || workspaceBootPending || Boolean(workspaceBootError);
+  const acceptanceQueue = activeTab === 'todo' && !guidedTarget && !composerOpen && todoSearchState.filter === 'acceptanceDesk';
+  const managementActive = ['overview', 'agentSettings', 'aiWork', DEV_ACCEPTANCE_TAB.id].includes(activeTab);
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -4629,10 +4647,35 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <h1>{ACTIVE_PROJECT_NAME}</h1>
       </div>
       <nav ref={workbenchNav} className="workbench-nav wb-ui-surface" aria-label="工作台主导航">
-        <div className="workbench-tabs">{[...(assignmentDeskEnabled ? [{ id: 'desk', label: '交办台' }] : []), ...WORKSPACE_TABS, ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map((tab) => <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={busy || workspaceBootPending || Boolean(workspaceBootError)} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>
-          <span className="workbench-tab-label">{tab.label}</span>
-          {tab.id === 'todo' && pendingCount > 0 && <span className="tab-badge" aria-label={`${pendingCount} 项待处理`}>{pendingCount}</span>}
-        </button>)}</div>
+        <div className="workbench-tabs">
+          {assignmentDeskEnabled && <button className={`workbench-tab ${activeTab === 'desk' ? 'is-active' : ''}`} type="button"
+            disabled={navigationBusy} aria-current={activeTab === 'desk' ? 'page' : undefined} onClick={() => changeTab('desk')}>交办</button>}
+          <button className={`workbench-tab ${activeTab === 'todo' && !acceptanceQueue ? 'is-active' : ''}`} type="button"
+            disabled={navigationBusy} aria-current={activeTab === 'todo' && !acceptanceQueue ? 'page' : undefined} onClick={() => openTaskQueue('followUp')}>
+            任务{pendingCount > 0 && <span className="tab-badge" aria-label={`${pendingCount} 项待处理`}>{pendingCount}</span>}
+          </button>
+          <button className={`workbench-tab ${acceptanceQueue ? 'is-active' : ''}`} type="button" disabled={navigationBusy}
+            aria-current={acceptanceQueue ? 'page' : undefined} onClick={() => openTaskQueue('acceptanceDesk')}>验收</button>
+          <details className="workbench-management" onBlur={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }} onKeyDown={event => {
+            if (event.key !== 'Escape' || !event.currentTarget.open) return;
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector('summary')?.focus();
+          }}>
+            <summary className={`workbench-tab ${managementActive ? 'is-active' : ''}`} aria-current={managementActive ? 'page' : undefined}>管理<span aria-hidden="true">⌄</span></summary>
+            <div className="workbench-management-links">
+              {[...WORKSPACE_TABS.filter(tab => tab.id !== 'todo'), ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map(tab =>
+                <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={navigationBusy}
+                  onClick={event => {
+                    if (!changeTab(tab.id)) return;
+                    const menu = event.currentTarget.closest('details');
+                    menu.open = false;
+                    menu.querySelector('summary')?.focus();
+                  }}>{tab.id === 'overview' ? '项目总览' : tab.label}</button>)}
+            </div>
+          </details>
+        </div>
       </nav>
       <div className="workbench-head-actions">
         {preview && !adapter.persistentPreview && <span className="command-preview-label" title="刷新后重置，不读取正式资料。">合成预览</span>}
@@ -4706,18 +4749,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           saveButton={ceoGoalSaveButton} checkButton={ceoGoalCheckButton} receiptButton={ceoGoalReceiptButton}
           onChange={value => { setCeoGoal(value); setCeoGoalSaveFeedback(null); setCeoSavedTargetId(null); }}
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} onViewReceipt={() => openDeskTarget(ceoSavedTargetId)} />}
-        <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
-          <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
-          <button className="button" type="button" disabled={busy} onClick={openManualHandoff}>手动交办</button>
-          {workspace.archiveWorkspaceCapability && <button className="button assignment-archive-shortcut" type="button" disabled={busy}
-            onClick={openDeskArchiveShortcut}>
-            {{ ready: '打开已绑定档案', unbound: '打开通用档案', unavailable: '检查已绑定档案',
-              failed: '检查档案状态', loading: '协作档案设置' }[deskArchiveState]}
-            {deskArchiveFolder && <span title={deskArchiveFolder}> · {deskArchiveFolder}</span>}
-          </button>}
-          {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
-            <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
-        </div>
         {recoveredDeskArchive && <div className="assignment-archive assignment-archive-hint wb-ui-surface">
           <span role="status">已找回上次建档结果。协作档案已保存并绑定。</span>
           <button className="text-link" type="button"
@@ -4737,6 +4768,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />
+        <details className="assignment-utilities">
+          <summary>更多操作</summary>
+          <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
+            <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
+            <button className="button" type="button" disabled={busy} onClick={openManualHandoff}>手动交办</button>
+            {workspace.archiveWorkspaceCapability && <button className="button assignment-archive-shortcut" type="button" disabled={busy}
+              onClick={openDeskArchiveShortcut}>
+              {{ ready: '打开已绑定档案', unbound: '打开通用档案', unavailable: '检查已绑定档案',
+                failed: '检查档案状态', loading: '协作档案设置' }[deskArchiveState]}
+              {deskArchiveFolder && <span title={deskArchiveFolder}> · {deskArchiveFolder}</span>}
+            </button>}
+            {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
+              <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
+          </div>
+        </details>
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={`${workspace.workspaceRevision ?? ''}:${deskArchiveGoalRevision}`} visible={pageVisible}
           targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} onOpenTarget={openDeskTarget}
           archiveDisclosure={deskGenericArchiveDisclosure}
@@ -4980,7 +5026,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <summary><b>{guidedTarget ? '任务归属' : '安排已保存的目标'}</b>{!guidedTarget && goalsToArrange > 0 && <small> · {goalsToArrange} 项待安排</small>}</summary>
           {!guidedTarget && <p className="note">选择一张业务卡片，把目标交给卡片负责人。创建交办后可以安排分工，任务仍需单独启动。</p>}
           {!guidedTarget && !workspace.cards.length && typeof adapter.saveCard === 'function' && <button className="button" type="button" disabled={todoBusy} onClick={addCard}>新建业务卡片</button>}
-          {workspace.cards.length > 1 && <HandoffCardSearch query={unassignedCardQuery} onQueryChange={setUnassignedCardQuery}
+          {!guidedTarget && workspace.cards.length > 1 && <HandoffCardSearch query={unassignedCardQuery} onQueryChange={setUnassignedCardQuery}
             matchCount={unassignedCardMatches.length} disabled={todoBusy} />}
           <ul>{(guidedTarget ? [guidedTarget] : workspace.unassignedTargets).map((item) => {
           const cardDraft = unassignedTargetCardDrafts[item.id];
@@ -5007,27 +5053,32 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const arrangeLinkedTask = guidedTarget && canArrangeSavedAssignment(linkedHandoff);
           const createAndOpenPlan = guidedTarget && deliveryPlanningAvailable ? deskTarget : null;
           const attributionHandoff = item.attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === item.attributionHandoffId) : null;
+          const attributionPending = (attributionHandoff?.execution?.status ?? 'pending') === 'pending';
           const targetBusy = todoBusy || Boolean(guidedTarget && editingCard);
           const noCards = guidedTarget && !workspace.cards.length && !item.cardId && !item.handoffId;
+          const canRequestAttribution = workspace.goalWorkflowToolsCapability === true && typeof adapter.createUnassignedTargetAttributionHandoff === 'function';
+          const prioritizeCeo = Boolean(guidedTarget && !item.cardId && !item.handoffId
+            && (item.attributionHandoffId ? attributionHandoff : canRequestAttribution));
           const attributionCopy = (item.attributionQuestion || item.attributionHandoffId) ? <>
             {item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}
-            {item.attributionHandoffId && <small>CEO 判断归属 · {attributionHandoff ? executionStatusText(attributionHandoff.execution?.status) : `任务编号 ${item.attributionHandoffId}`}</small>}
+            {item.attributionHandoffId && <small>{prioritizeCeo ? 'CEO 安排' : 'CEO 判断归属'} · {attributionHandoff
+              ? prioritizeCeo && attributionPending ? '待你确认启动' : executionStatusText(attributionHandoff.execution?.status)
+              : `任务编号 ${item.attributionHandoffId}`}</small>}
           </> : null;
           const attributionAction = item.attributionHandoffId
-            ? attributionHandoff ? <button className="button" type="button" data-unassigned-target-next="attribution" disabled={targetBusy}
+            ? attributionHandoff ? <button className={prioritizeCeo ? 'button button-primary' : 'button'} type="button" data-unassigned-target-next="attribution" disabled={targetBusy}
               onClick={(event) => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
-                overviewTaskSource: guidedTarget ? 'desk' : undefined, deskArchiveFile: guidedTarget ? deskTarget.archiveFile : null })}>打开 CEO 归属任务</button>
+                overviewTaskSource: guidedTarget ? 'desk' : undefined, deskArchiveFile: guidedTarget ? deskTarget.archiveFile : null })}>
+              {prioritizeCeo ? attributionPending ? '请 CEO 安排' : '查看 CEO 安排' : '打开 CEO 归属任务'}</button>
               : <small>暂时无法读取 CEO 归属任务。可刷新工作台后再试。</small>
-            : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className="button" type="button" aria-disabled={targetBusy || undefined}
+            : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className={prioritizeCeo ? 'button button-primary' : 'button'} type="button" aria-disabled={targetBusy || undefined}
               disabled={typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'}
-              onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>{guidedTarget ? '请 CEO 判断归属' : '创建 CEO 归属任务'}</button>;
-          const foldAttribution = guidedTarget && (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
+              onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>{guidedTarget ? '请 CEO 安排' : '创建 CEO 归属任务'}</button>;
+          const foldAttribution = guidedTarget && !prioritizeCeo && (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
           const nextStep = item.handoffId ? (arrangeLinkedTask ? '打开任务安排分工。' : '打开任务查看进度。') : noCards ? '先建一张业务卡片，把这项任务归到卡片下。'
             : targetCard && !targetAssigned ? '先为这张卡片设置负责人。'
               : targetAssigned ? '可以创建任务并安排分工。' : '选择这项任务所属的业务卡片。';
-          return <li key={item.id} id={`unassigned-target-${item.id}`}><div className="unassigned-target-copy"><strong className="unassigned-target-goal" tabIndex={-1}>{item.goal}</strong>{(item.cardId || !guidedTarget) && <small className="unassigned-target-status">{item.cardId ? `${cardChangePending ? '当前关联：' : ''}${targetCardLabel}${targetAssigned ? ` · 负责人 ${targetAgent.name}` : ''}` : '请选择这项任务所属的业务卡片'}</small>}{guidedTarget && !cardChangePending && !feedback?.message && <small>{nextStep}</small>}{item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}{workflow && <TeamWorkflowDetails workflow={workflow}
-            onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
-              ? () => openTeamProposal(workflow, item.goal) : undefined} />}{!foldAttribution && attributionCopy}{item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}</div><div className="unassigned-target-controls">
+          const cardControls = <div className="unassigned-target-controls">
             {guidedTarget && !item.cardId && !item.handoffId && typeof adapter.saveCard === 'function' && <button className={noCards ? 'button button-primary' : 'button'} type="button"
               data-unassigned-target-next={noCards ? 'new-card' : undefined} disabled={targetBusy} onClick={addCard}>新建业务卡片</button>}
             {!noCards && <HandoffCardSelect cards={workspace.cards} matches={unassignedCardMatches} value={selectedCardId}
@@ -5049,7 +5100,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[item.id]; return next; });
               setUnassignedTargetFeedback((old) => old?.targetId === item.id ? null : old);
             }}>{clearingCard ? '保留原关联' : '取消修改'}</button>}
-            {!foldAttribution && attributionAction}
+            {!foldAttribution && !prioritizeCeo && attributionAction}
             {workspace.unassignedTargetHandoffCapability === true && (item.handoffId ? linkedHandoff ? <button className="button button-primary" type="button" data-unassigned-target-next="handoff" disabled={targetBusy}
               onClick={(event) => viewOverviewHandoff(linkedHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
                 overviewTaskSource: guidedTarget ? 'desk' : undefined, deskArchiveFile: guidedTarget ? deskTarget.archiveFile : null,
@@ -5061,7 +5112,28 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 title={targetAssigned ? '' : '请先保存卡片选择，并确认卡片有负责人'}
                 onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'handoff', createAndOpenPlan); }}>
                 {createAndOpenPlan ? '创建交办并打开分工' : '创建交办'}</button>)}
+          </div>;
+          const cardSearch = guidedTarget && workspace.cards.length > 1 && <HandoffCardSearch query={unassignedCardQuery}
+            onQueryChange={setUnassignedCardQuery} matchCount={unassignedCardMatches.length} disabled={todoBusy} />;
+          return <li key={item.id} id={`unassigned-target-${item.id}`}>
+          <div className="unassigned-target-copy">
+            <strong className="unassigned-target-goal" tabIndex={-1}>{item.goal}</strong>
+            {(item.cardId || !guidedTarget) && <small className="unassigned-target-status">{item.cardId ? `${cardChangePending ? '当前关联：' : ''}${targetCardLabel}${targetAssigned ? ` · 负责人 ${targetAgent.name}` : ''}` : '请选择这项任务所属的业务卡片'}</small>}
+            {guidedTarget && !prioritizeCeo && !cardChangePending && !feedback?.message && <small>{nextStep}</small>}
+            {item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}
+            {workflow && <TeamWorkflowDetails workflow={workflow} onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
+              ? () => openTeamProposal(workflow, item.goal) : undefined} />}
+            {!foldAttribution && attributionCopy}
+            {item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}
           </div>
+          {prioritizeCeo ? <>
+            <div className="unassigned-ceo-next">{attributionAction}</div>
+            <details className="unassigned-manual-choice">
+              <summary>我自己选项目</summary>
+              {cardSearch}
+              {cardControls}
+            </details>
+          </> : <>{cardSearch}{cardControls}</>}
           <p className="notice notice-error unassigned-target-feedback task-save-feedback" role="alert">{feedback?.error}</p>
           <p className="note unassigned-target-feedback task-save-feedback" role="status" aria-atomic="true">{feedback?.message ?? (guidedTarget && cardChangePending ? pendingCardHint : '')}</p>
           {foldAttribution && <details className="unassigned-attribution-disclosure">

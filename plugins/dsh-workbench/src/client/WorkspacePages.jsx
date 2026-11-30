@@ -2370,6 +2370,7 @@ function TodoUnreadableResult({ tasks, cards, displayGoals, unreadableCount, onR
 export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
+  const showingAcceptance = filter === 'acceptanceDesk';
   const hasReadableTasks = handoffs.length > 0;
   const hasUnreadableTasks = unreadableHandoffs.length > 0;
   const updateSearch = onSearchStateChange ?? setLocalSearchState;
@@ -2505,6 +2506,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       : numberLookup.value ? '此工作台找不到该任务编号' : '任务编号格式无效'
     : hasMatchesOutsideFilter ? '当前筛选没有匹配的任务' : query.trim() ? '没有匹配的任务'
       : filter === 'followUp' ? '没有待跟进的执行任务' : '此状态暂无任务';
+  const visibleDecisionCount = showingAcceptance ? pendingUserDecisions.length + pendingDeliveryAcceptances.length : decisionCount;
   if (focusedGoal) return <section className="workspace-page todo-page wb-ui-surface" aria-label="安排当前任务">
     <PageHeading title="安排当前任务" actions={<div className="button-row">
       <button className="button" type="button" disabled={focusedGoal.busy} onClick={focusedGoal.onReturn}>{focusedGoal.returnLabel ?? '返回交办台'}</button>
@@ -2513,11 +2515,13 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     {pendingGoals}
   </section>;
   return <section className="workspace-page todo-page wb-ui-surface">
-    <PageHeading title="待办" actions={onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
+    <PageHeading title={showingAcceptance ? '成果验收' : '待办'} actions={!showingAcceptance && onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
     {!reviewFeedbackOnRow && reviewReadFeedback?.content}
-    <section className="daily-review-queues" hidden={decisionCount === 0} aria-label={decisionHeading}>
-      {decisionCount > 0 && <details className="todo-priority" open>
-      <summary><b>{decisionHeading}</b> <small>{decisionCount} 项</small></summary>
+    <section className="daily-review-queues" hidden={visibleDecisionCount === 0 && !showingAcceptance} aria-label={showingAcceptance ? '待验收成果' : decisionHeading}
+      ref={showingAcceptance ? resultsRef : undefined} tabIndex={showingAcceptance ? -1 : undefined}>
+      {showingAcceptance && visibleDecisionCount === 0 && <p className="workspace-empty"><b>暂无待验收成果</b></p>}
+      {visibleDecisionCount > 0 && <details className="todo-priority" key={showingAcceptance ? 'acceptance' : 'decisions'} open>
+      <summary><b>{showingAcceptance ? '待你验收' : decisionHeading}</b> <small>{visibleDecisionCount} 项</small></summary>
       <div className="todo-priority-items">
       {pendingDeliveryAcceptances.length > 0 && <section>
         <h4>待用户终验</h4>
@@ -2560,7 +2564,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
           {reviewReadFeedback?.key === readKey && reviewReadFeedback.content}
         </article>;
       })}</section>}
-      {pendingGoalWorkflowDecisions.length > 0 && <section><h4>工作流决策</h4>{pendingGoalWorkflowDecisions.map((decision) => {
+      {!showingAcceptance && pendingGoalWorkflowDecisions.length > 0 && <section><h4>工作流决策</h4>{pendingGoalWorkflowDecisions.map((decision) => {
         const handoff = rootHandoffForWorkflowDecision(decision, handoffs);
         const card = handoff ? cardById.get(handoff.cardId) : null;
         const { nextAction: action, label } = describeTodoActivity(handoff ?? { id: decision.rootHandoffId }, { decision });
@@ -2597,6 +2601,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       </div>
       </details>}
     </section>
+    {!showingAcceptance && <>
     {primaryComposer}
     {pendingGoals}
     <section className="todo-task-queue" aria-label="任务跟进">
@@ -2692,6 +2697,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     </details>}
       </div>
     </details>
+    </>}
   </section>;
 }
 
