@@ -198,6 +198,7 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
         window.grantReads = 0;
         window.previewReads = 0;
         window.authorizationWrites = 0;
+        window.issuedAuthorizations = [];
         window.authorizationUpdates = [];
         const activeGrant = { handoffId: handoff.id, authorizationId: 'fixture-grant', status: 'active',
           expiresAt: Date.now() + 180_000, provider: 'fixture', model: 'current' };
@@ -216,9 +217,19 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
             if (++window.previewReads === 1) return new Promise(resolve => {
               window.releaseOldPreview = () => resolve({ provider: 'fixture', model: 'stale' });
             });
-            return Promise.resolve({ provider: 'fixture', model: 'current', snapshotDigest: 'fixture-revised' });
+            return Promise.resolve({ provider: 'fixture', model: 'current', snapshotDigest: 'fixture-revised',
+              previewDigestWithoutArchive: 'text-only', previewDigestWithArchive: 'archive-only',
+              previewDigestWithoutArchiveWithDshFileTools: 'file-only', previewDigestWithArchiveWithDshFileTools: 'files-and-archive',
+              dshFileToolsAvailable: true, archiveExcerptsAvailable: true,
+              archiveDocumentPreview: { documents: [{ relativePath: 'fixture/allowed.md' }] } });
           },
-          async issueNativeTextAuthorization() { ++window.authorizationWrites; },
+          async issueNativeTextAuthorization(input) {
+            ++window.authorizationWrites;
+            window.issuedAuthorizations.push(input);
+            returnedGrant = { ...activeGrant, expiresAt: input.expiresAt, maxModelRequests: input.maxModelRequests,
+              allowArchiveExcerpts: input.allowArchiveExcerpts, allowDshFileTools: input.allowDshFileTools };
+            return returnedGrant;
+          },
           async revokeNativeTextAuthorization() {
             ++window.authorizationWrites;
             returnedGrant = { ...activeGrant, status: 'revoked' };
@@ -259,7 +270,7 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
     await summary.press('Enter');
     await page.getByRole('status').filter({ hasText: '正在读取授权状态…' }).waitFor();
     expect(await summary.textContent()).not.toContain('未授权');
-    const preview = page.getByRole('button', { name: '查看冻结授权摘要' });
+    const preview = page.getByRole('button', { name: '查看本次授权范围', exact: true });
     expect(await preview.isDisabled()).toBe(true);
     await page.clock.fastForward(15_100);
     await page.getByRole('alert').filter({ hasText: '读取授权状态超过 15 秒，请重试。' }).waitFor();
@@ -271,12 +282,12 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
     expect(await summary.evaluate(el => document.activeElement === el)).toBe(true);
     await page.evaluate(() => window.releaseOldGrant());
     await preview.press('Enter');
-    await page.getByRole('status').filter({ hasText: '正在读取冻结授权摘要…' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '正在读取本次授权范围…' }).waitFor();
     await preview.press('Enter');
     expect(await page.evaluate(() => window.previewReads)).toBe(1);
     await page.clock.fastForward(15_100);
-    await page.getByRole('alert').filter({ hasText: '读取冻结授权摘要超过 15 秒，请重试。' }).waitFor();
-    const retryPreview = page.getByRole('button', { name: '重试读取冻结授权摘要' });
+    await page.getByRole('alert').filter({ hasText: '读取本次授权范围超过 15 秒，请重试。' }).waitFor();
+    const retryPreview = page.getByRole('button', { name: '重试读取本次授权范围' });
     expect(await retryPreview.evaluate(el => document.activeElement === el)).toBe(true);
     await retryPreview.press('Enter');
     await page.getByText('fixture/current', { exact: true }).waitFor();
@@ -332,6 +343,38 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
     await page.getByRole('alert').filter({ hasText: '当前授权已失效' }).waitFor();
     expect(await renew.isEnabled()).toBe(true);
     expect(await page.evaluate(() => window.authorizationWrites)).toBe(2);
+
+    await page.evaluate(() => window.mountRevocation('extra-permissions', 'revoked'));
+    await summary.filter({ hasText: '已撤回' }).waitFor();
+    await summary.press('Enter');
+    await preview.press('Enter');
+    const limits = page.locator('.native-authorization-limits');
+    const maxRequests = limits.getByLabel('模型请求次数上限');
+    const validHours = limits.getByLabel('有效期（小时）');
+    expect(await maxRequests.inputValue()).toBe('1');
+    expect(await validHours.inputValue()).toBe('1');
+    await page.getByText('项目文件 · 未选。档案片段 · 未选。', { exact: true }).waitFor();
+    const extraPermissions = page.getByText('文件与档案权限', { exact: true });
+    const filePermission = page.getByRole('checkbox', { name: /^允许本任务在随后/u });
+    const archivePermission = page.getByRole('checkbox', { name: /^允许读取此任务已关联/u });
+    expect(await filePermission.isVisible()).toBe(false);
+    await extraPermissions.press('Enter');
+    await filePermission.check();
+    await archivePermission.check();
+    await page.getByText('fixture/allowed.md', { exact: true }).waitFor();
+    await extraPermissions.press('Enter');
+    await page.getByText('项目文件 · 已选工作区内读写文本。档案片段 · 已选读取关联片段。', { exact: true }).waitFor();
+    expect(await page.evaluate(() => window.issuedAuthorizations)).toEqual([]);
+    await maxRequests.fill('3');
+    await validHours.fill('2');
+    await page.getByRole('button', { name: '明确授权此任务', exact: true }).press('Enter');
+    await summary.filter({ hasText: '已授权' }).waitFor();
+    const issued = await page.evaluate(() => window.issuedAuthorizations);
+    expect(issued).toEqual([expect.objectContaining({ handoffId: 'fixture-authorization',
+      expectedPreviewDigest: 'files-and-archive', maxModelRequests: 3, allowArchiveExcerpts: true, allowDshFileTools: true })]);
+    const issuedDuration = issued[0].expiresAt - await page.evaluate(() => Date.now());
+    expect(issuedDuration).toBeGreaterThan(7_190_000);
+    expect(issuedDuration).toBeLessThanOrEqual(7_200_000);
   } finally {
     await browser.close();
   }

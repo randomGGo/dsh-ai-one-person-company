@@ -92,6 +92,12 @@
 .workbench .native-text-authorization-panel label.context-governance-confirm { display: flex; min-width: 0; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
 .workbench .native-text-authorization-panel label.context-governance-confirm input[type="checkbox"] { box-sizing: border-box; flex: 0 0 16px; width: 16px; min-width: 16px; max-width: 16px; height: 16px; margin: 2px 0 0; padding: 0; }
 .workbench .native-text-authorization-panel code { overflow-wrap: anywhere; word-break: break-word; }
+.workbench .native-authorization-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 8px 12px;
+}
+.workbench .native-authorization-limits > label { min-width: 0; }
 .workbench .workflow-status-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .workbench .workflow-status-summary ul { padding-inline-start: 20px; }
 .workbench .goal-workflow > .workflow-steps { display: grid; gap: 12px; margin: 12px 0; padding: 0; list-style: none; }
