@@ -677,9 +677,12 @@ describe('workbench bootstrap and archive navigation', () => {
       expect(await proposal.getByRole('textbox', { name: '软件目标 / 需求', exact: true }).inputValue()).toBe(goal);
       const returnLabel = { 'blocked step': '返回原步骤', 'saved goal': '返回任务安排', 'task detail': '返回原任务' }[origin];
       const returnControl = page.getByRole('button', { name: returnLabel, exact: true });
-      await proposal.getByRole('button', { name: '准备成员草稿：软件开发', exact: true }).press('Enter');
+      const role = origin === 'task detail' ? '技术复核' : '软件开发';
+      const agentName = `合成项目${role}补岗`;
+      await proposal.getByRole('button', { name: '准备成员草稿：软件开发', exact: true }).waitFor();
+      await proposal.getByRole('button', { name: `准备成员草稿：${role}`, exact: true }).press('Enter');
       const editor = page.getByRole('region', { name: '新增 Agent', exact: true });
-      await editor.getByRole('textbox', { name: '名称', exact: true }).and(page.locator(':focus')).fill('合成项目开发补岗');
+      await editor.getByRole('textbox', { name: '名称', exact: true }).and(page.locator(':focus')).fill(agentName);
       expect(await page.evaluate(() => window.staffingCreates ?? [])).toEqual([]);
       await returnControl.press('Enter');
       await page.getByText(/请先保存或放弃 Agent 草稿/u).waitFor();
@@ -687,13 +690,14 @@ describe('workbench bootstrap and archive navigation', () => {
       await page.getByText('成员已保存。', { exact: true }).waitFor();
       const writes = await page.evaluate(() => window.staffingCreates);
       expect(writes).toHaveLength(1);
-      expect(writes[0]).toMatchObject({ name: '合成项目开发补岗', projectName: '已有负责人的合成项目', archiveGrants: [], cardIds: [] });
+      expect(writes[0]).toMatchObject({ name: agentName, projectName: '已有负责人的合成项目', archiveGrants: [], cardIds: [] });
+      expect(writes[0].instructions).toMatch(new RegExp(`^<!-- dsh-team-preset:software-build:${role} -->`, 'u'));
       await returnControl.press('Enter');
       if (origin === 'blocked step') {
         const executor = workflow.getByRole('combobox', { name: '手动派发执行人 · 步骤 1', exact: true });
         await executor.and(page.locator(':focus')).waitFor();
         expect(await executor.inputValue()).toBe('');
-        expect(await executor.getByRole('option', { name: '合成项目开发补岗', exact: true }).count()).toBe(1);
+        expect(await executor.getByRole('option', { name: agentName, exact: true }).count()).toBe(1);
       } else if (origin === 'saved goal') {
         await arrangement.getByText(goal, { exact: true }).waitFor();
         expect(await project.inputValue()).toBe('owned-desk-card');
@@ -852,10 +856,10 @@ describe('workbench bootstrap and archive navigation', () => {
       expect(await deskTasks.getByText('合成内部归属指令', { exact: true }).count()).toBe(0);
       await originalTarget.press('Enter');
       const targetArrangement = desk.getByRole('region', { name: '安排当前任务', exact: true });
-      const openAttribution = targetArrangement.getByRole('button', { name: '请 CEO 安排', exact: true });
+      const openAttribution = targetArrangement.getByRole('button', { name: '请 CEO 判断项目归属', exact: true });
       const originalCard = targetArrangement.getByRole('combobox', { name: /较早的合成目标/u });
       await openAttribution.waitFor();
-      await targetArrangement.getByText('先判断目标该归到哪张业务卡片。', { exact: true }).waitFor();
+      await targetArrangement.getByText('打开归属任务，核对本次授权后再启动。', { exact: true }).waitFor();
       await targetArrangement.getByText('我自己选项目', { exact: true }).press('Enter');
       await originalCard.selectOption('owned-desk-card');
       expect(await openAttribution.count()).toBe(0);
@@ -966,7 +970,7 @@ describe('workbench bootstrap and archive navigation', () => {
       expect(await desk.evaluate(() => window.genericPreviewPaths ?? [])).toEqual([]);
       await resumeArchivedGoal.press('Enter');
       const archivedAssignment = desk.getByRole('region', { name: '安排当前任务', exact: true });
-      await archivedAssignment.getByRole('button', { name: '请 CEO 安排', exact: true }).and(desk.locator(':focus')).waitFor();
+      await archivedAssignment.getByRole('button', { name: '请 CEO 判断项目归属', exact: true }).and(desk.locator(':focus')).waitFor();
       await archivedAssignment.getByRole('button', { name: '返回协作档案', exact: true }).press('Enter');
       await resumeArchivedGoal.and(desk.locator(':focus')).waitFor();
       expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
@@ -976,7 +980,7 @@ describe('workbench bootstrap and archive navigation', () => {
       await document.getByText('较早的合成目标').waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
       await resumeArchivedGoal.press('Enter');
-      await archivedAssignment.getByRole('button', { name: '请 CEO 安排', exact: true }).press('Enter');
+      await archivedAssignment.getByRole('button', { name: '请 CEO 判断项目归属', exact: true }).press('Enter');
       await desk.getByRole('heading', { name: 'CEO 判断归属 · 较早的合成目标', exact: true }).waitFor();
       await desk.getByRole('button', { name: '返回协作档案', exact: true }).press('Enter');
       await resumeArchivedGoal.and(desk.locator(':focus')).waitFor();
@@ -1194,7 +1198,7 @@ describe('workbench bootstrap and archive navigation', () => {
       const cardSelect = guided.getByRole('combobox', { name: /整理工作台发布说明/u });
       expect(await desk.getByRole('searchbox', { name: '搜索任务', exact: true }).count()).toBe(0);
       expect(await guided.getByText('较早的合成目标', { exact: true }).count()).toBe(0);
-      const requestAttribution = guided.getByRole('button', { name: '请 CEO 安排', exact: true });
+      const requestAttribution = guided.getByRole('button', { name: '请 CEO 判断项目归属', exact: true });
       await requestAttribution.and(desk.locator(':focus')).waitFor();
       await guided.getByText('我自己选项目', { exact: true }).press('Enter');
       await guided.getByRole('searchbox', { name: '筛选卡片选项' }).fill('另一合成项目');

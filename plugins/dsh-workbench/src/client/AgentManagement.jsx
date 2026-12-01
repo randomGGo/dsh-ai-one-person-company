@@ -746,7 +746,7 @@ function PresetVersionChanges({ profile, previous }) {
 
 function TeamProposalBuilder({ agents, proposalAgents, busy, projectNames, templateId, setTemplateId, projectName, setProjectName, goal, setGoal, draftNotice, setDraftNotice, onStartCreate }) {
   const proposal = teamProposalForTemplate(templateId, projectName, goal, proposalAgents);
-  const nextRole = proposal?.roles.find((role) => role.canCreate);
+  const missingRoles = proposal?.roles.some((role) => role.canCreate);
   const projectManager = agents.find((agent) => agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID && agent.status === 'enabled')
     ?? agents.find((agent) => agent.roleLabel === '项目管理' && agent.projectName == null && agent.status === 'enabled');
   const beginDraft = (role) => {
@@ -758,39 +758,49 @@ function TeamProposalBuilder({ agents, proposalAgents, busy, projectNames, templ
       deliverables: role.guide.deliverable,
       instructions: role.instruction,
     });
-    setDraftNotice(opened === false ? '当前有未保存编辑，岗位草稿尚未打开。' : `已打开「${role.roleLabel}」草稿；保存后才会新增成员。`);
+    setDraftNotice(opened === false ? '请先处理当前未保存的编辑。' : `已打开「${role.roleLabel}」草稿。保存后才会新增成员。`);
   };
   return <section className="hr-team-proposal" aria-label="人事团队模板与缺岗提案">
-    <div><h4>按模板补充项目岗位</h4><p>按项目和已保存 Agent 标出在岗与缺岗；每次生成一名草稿，保存后才加入团队。</p></div>
-    <details className="agent-management-info"><summary>识别与权限说明</summary><p>仅按岗位标签、模板标记或标准岗位名识别，不推断自定义名称。这里不改权限，也不启动任务。</p></details>
-    <label>团队模板<select disabled={busy} value={templateId} onChange={(event) => { setTemplateId(event.target.value); setDraftNotice(''); }}>
-      <option value="software-build">软件开发</option>
-      <option value="video-script-storyboard">脚本与分镜</option>
-      <option value="video-existing-footage-edit">用已有素材剪成片</option>
-    </select></label>
-    <label>归属项目<input disabled={busy} list="hr-team-project-names" maxLength={80} value={projectName} placeholder="选择现有项目或填写新项目" onChange={(event) => { setProjectName(event.target.value); setDraftNotice(''); }} /></label>
-    <datalist id="hr-team-project-names">{projectNames.map((name) => <option key={name} value={name} />)}</datalist>
-    {templateId === 'software-build' && <label>软件目标 / 需求<textarea disabled={busy} rows={2} maxLength={500} value={goal} placeholder="例如：预约系统需要登录和支付；据此匹配后端、前端等岗位" onChange={(event) => { setGoal(event.target.value); setDraftNotice(''); }} /></label>}
+    <div><h4>按模板补充项目岗位</h4><p>从下方缺岗中选择一个岗位。成员草稿保存后才加入团队。</p></div>
+    <div className="hr-team-proposal-fields">
+      <label>团队模板<select disabled={busy} value={templateId} onChange={(event) => { setTemplateId(event.target.value); setDraftNotice(''); }}>
+        <option value="software-build">软件开发</option>
+        <option value="video-script-storyboard">脚本与分镜</option>
+        <option value="video-existing-footage-edit">用已有素材剪成片</option>
+      </select></label>
+      <label>归属项目<input disabled={busy} list="hr-team-project-names" maxLength={80} value={projectName} placeholder="选择现有项目或填写新项目" onChange={(event) => { setProjectName(event.target.value); setDraftNotice(''); }} /></label>
+      <datalist id="hr-team-project-names">{projectNames.map((name) => <option key={name} value={name} />)}</datalist>
+      {templateId === 'software-build' && <label className="hr-team-proposal-goal">软件目标 / 需求<textarea disabled={busy} rows={2} maxLength={500} value={goal} placeholder="例如：预约系统需要登录和支付" onChange={(event) => { setGoal(event.target.value); setDraftNotice(''); }} /></label>}
+    </div>
     {proposal ? <>
-      {projectManager ? <p><b>默认上级：</b>{projectManager.name}（可在草稿中调整）。</p> : <p className="note">未找到可用的项目管理 Agent；暂不能从此处补岗。</p>}
-      <p><b>输入：</b>{proposal.workflow.input}</p><p><b>交付：</b>{proposal.workflow.output}</p><p><b>交接与验收：</b>{proposal.workflow.acceptance}</p>
+      {missingRoles && (projectManager ? <p><b>默认上级</b> {projectManager.name}（可在草稿中调整）</p>
+        : <p className="note">需要一名可用的项目管理 Agent 才能从此处补岗。</p>)}
       <ul className="hr-team-proposal-roles">{proposal.roles.map((role) => <li key={role.key}>
-        <b>{role.roleLabel}</b> · {role.description}<br />
-        <small>{role.candidates.length ? role.candidates.map(candidate => `${candidate.status === 'enabled' ? '已在岗' : candidate.status === 'disabled' ? '已停用' : '不可用'}：${candidate.name}`).join('、')
-          : '缺岗，可创建草稿（本项目暂无匹配成员）'}</small><br />
-        {role.existing && role.existing.status !== 'enabled' && <small>先在 Agent 列表确认现有成员状态。<br /></small>}
-        <small>{role.permissionNote}</small>
-        <details><summary>岗位职责 · 版本 {role.guide.version}</summary>
+        <div className="hr-team-role-header">
+          <div className="hr-team-role-status"><b>{role.roleLabel}</b>
+            <small>{role.candidates.length ? role.candidates.map(candidate => `${candidate.status === 'enabled' ? '已在岗' : candidate.status === 'disabled' ? '已停用' : '不可用'}：${candidate.name}`).join('、')
+              : '缺岗 · 本项目暂无匹配成员'}</small>
+            {role.existing && role.existing.status !== 'enabled' && <small>先在 Agent 列表确认现有成员状态。</small>}
+          </div>
+          {role.canCreate && projectManager && <button className="button" type="button" disabled={busy}
+            aria-label={`准备成员草稿：${role.roleLabel}`} onClick={() => beginDraft(role)}>准备成员草稿</button>}
+        </div>
+        <details className="agent-management-info"><summary>职责与权限</summary>
+          <p>{role.description}</p>
           <p>接收 {role.guide.input}</p><p>交付 {role.guide.deliverable}</p>
           <p>审核 {role.guide.review}</p><p>交用户决定 {role.guide.escalation}</p>
-          <small>参考 {role.guide.source}</small>
+          <small>{role.permissionNote}</small><br />
+          <small>岗位版本 {role.guide.version} · 参考 {role.guide.source}</small>
         </details>
       </li>)}</ul>
-      {nextRole && projectManager ? <button className="button button-primary" type="button" disabled={busy} onClick={() => beginDraft(nextRole)}>准备成员草稿：{nextRole.roleLabel}</button>
-        : nextRole ? <p className="note">缺少项目管理 Agent，暂不能创建岗位草稿。</p>
-          : proposal.roles.some((role) => !role.canCreate && role.existing?.status !== 'enabled') ? <p className="note">模板岗位均有配置，但包含停用或不可用成员；请先在 Agent 列表中处理后再组队。</p>
-            : <p className="note">模板岗位均已有人在岗。</p>}
+      {!missingRoles && (proposal.roles.some((role) => role.existing?.status !== 'enabled')
+        ? <p className="note">模板岗位均有配置，但包含停用或不可用成员。请先在 Agent 列表中处理。</p>
+        : <p className="note">模板岗位均已有人在岗。</p>)}
       {draftNotice && <p role="status">{draftNotice}</p>}
+      <details className="agent-management-info"><summary>交接、验收与岗位匹配依据</summary>
+        <p><b>输入</b> {proposal.workflow.input}</p><p><b>交付</b> {proposal.workflow.output}</p><p><b>验收</b> {proposal.workflow.acceptance}</p>
+        <p>按项目内的岗位标签、模板标记和标准岗位名称匹配。任务启动和权限由各自的授权流程处理。</p>
+      </details>
     </> : <p className="note">先填写项目名称，再查看岗位提案。</p>}
   </section>;
 }

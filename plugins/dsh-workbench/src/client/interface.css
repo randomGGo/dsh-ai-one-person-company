@@ -878,6 +878,21 @@
 .workbench .agent-organization-catalog > .agent-organization-catalog-editor { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); }
 .workbench .agent-organization-catalog-editor :is(input:not([type="checkbox"], [type="radio"]), textarea, select) { box-sizing: border-box; max-inline-size: 100%; min-inline-size: 0; }
 .workbench .agent-organization-catalog-editor .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
+.workbench .hr-team-proposal { display: grid; gap: 10px; margin-top: 8px; }
+.workbench .hr-team-proposal > div > :is(h4, p), .workbench .hr-team-proposal > p { margin: 0; }
+.workbench .hr-team-proposal-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 8px 12px;
+}
+.workbench .hr-team-proposal-fields label { min-width: 0; }
+.workbench .hr-team-proposal-fields :is(input, select, textarea) { box-sizing: border-box; width: 100%; }
+.workbench .hr-team-proposal-goal { grid-column: 1 / -1; }
+.workbench .hr-team-proposal-roles { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.workbench .hr-team-proposal-roles > li { padding: 7px 9px; border: 1px solid var(--ui-border); border-radius: 8px; }
+.workbench .hr-team-role-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.workbench .hr-team-role-status { display: grid; flex: 1 1 11rem; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.workbench .hr-team-proposal-roles details { margin-top: 4px; }
 .workbench .agent-creation-assistant :is(.agent-assistant-actions, .agent-assistant-model-info) {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px;
 }

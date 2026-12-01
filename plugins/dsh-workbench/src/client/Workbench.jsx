@@ -5144,7 +5144,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const emphasizeCeo = prioritizeCeo && !cardChangePending;
           const attributionCopy = (item.attributionQuestion || attributionHandoffId) ? <>
             {item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}
-            {attributionHandoffId && <small>{needsProject ? 'CEO 安排' : 'CEO 判断归属'} · {attributionHandoff
+            {attributionHandoffId && <small>CEO 归属判断 · {attributionHandoff
               ? needsProject && attributionPending ? '待你确认启动' : executionStatusText(attributionHandoff.execution?.status)
               : `任务编号 ${attributionHandoffId}`}</small>}
           </> : null;
@@ -5153,11 +5153,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               onClick={(event) => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
                 overviewTaskSource: 'desk', deskArchiveFile: deskTarget.archiveFile,
                 deskReturnGoal: !deskTarget.archiveFile ? deskTarget : null })}>
-              {needsProject ? attributionPending ? '请 CEO 安排' : '查看 CEO 安排' : '打开 CEO 归属任务'}</button>
+              {needsProject ? attributionPending ? '请 CEO 判断项目归属' : '查看 CEO 归属进度' : '打开 CEO 归属任务'}</button>
               : <small>暂时无法读取 CEO 归属任务。可刷新工作台后再试。</small>
             : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className={emphasizeCeo ? 'button button-primary' : 'button'} type="button" aria-disabled={targetBusy || undefined}
               disabled={typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'}
-              onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>请 CEO 安排</button>;
+              onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>请 CEO 判断项目归属</button>;
           const foldAttribution = (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
           const nextStep = item.handoffId ? (arrangeLinkedTask ? '打开任务安排分工。' : '打开任务查看进度。') : noCards ? '新建业务卡片后，就能为这项任务安排分工。'
             : targetCard && !targetAssigned ? '先为这张卡片设置负责人。'
@@ -5211,7 +5211,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </div>
           {prioritizeCeo ? <>
             {!foldAttribution && <div className="unassigned-ceo-next">
-              {attributionAction}<p className="note">先判断目标该归到哪张业务卡片。</p>
+              {attributionAction}{attributionPending && <p className="note">打开归属任务，核对本次授权后再启动。</p>}
             </div>}
             <details className="unassigned-manual-choice" open={cardDraft ? true : undefined}>
               <summary>我自己选项目</summary>

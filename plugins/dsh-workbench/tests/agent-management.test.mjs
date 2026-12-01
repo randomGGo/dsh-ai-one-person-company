@@ -248,8 +248,9 @@ describe('Agent management permission status', () => {
     }));
     expect(markup).toContain('人事团队模板与缺岗提案');
     expect(markup).toContain('已在岗：软件开发 Agent');
-    expect(markup).toContain('缺岗，可创建草稿');
+    expect(markup).toContain('缺岗 · 本项目暂无匹配成员');
     expect(markup).toContain('准备成员草稿：技术复核');
+    expect(markup).not.toContain('准备成员草稿：软件开发');
     expect(markup).toContain('本提案不授予权限');
     expect(markup).toContain('保存后才加入团队');
   });
@@ -267,6 +268,7 @@ describe('Agent management permission status', () => {
       onSelectCard() {}, onDraftChange() {}, onStartCreate() {}, onStartEdit() {}, onCancel() {}, onSave() {},
     }));
     expect(markup).toContain('已停用：Review');
+    expect(markup).not.toContain('准备成员草稿：技术复核');
     expect(markup).toContain('模板岗位均有配置，但包含停用或不可用成员');
     expect(markup).not.toContain('模板岗位均已有人在岗');
   });
