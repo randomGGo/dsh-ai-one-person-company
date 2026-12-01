@@ -27,7 +27,7 @@ export function workflowReviewActivity(status, reviewer = '独立复核人') {
 }
 
 export const workflowStepActions = {
-  planned: ['步骤待派发', '核对步骤的验收标准，选好执行人后派发。', '查看待派发步骤'],
+  planned: ['步骤待派发', '核对验收标准和执行人，再派发这一步。', '查看待派发步骤'],
   dispatched: ['步骤已派发', '打开步骤查看执行任务和交付进度', '查看已派发步骤'],
   submitted: ['交付待复核', '查看本轮成果并选择复核方式', '查看待复核步骤'],
   rework: ['步骤待返工', '打开步骤查看退回意见和返工要求', '查看待返工步骤'],

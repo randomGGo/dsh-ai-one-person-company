@@ -2128,19 +2128,24 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await firstGoal.getByRole('button', { name: '保存工作流计划', exact: true }).press('Enter');
       const workflow = firstGoal.getByRole('region', { name: '目标工作流', exact: true });
       await workflow.getByText('状态：待派发', { exact: true }).waitFor();
+      const dispatchControls = workflow.getByRole('region', { name: '手动派发 · 步骤 1', exact: true });
+      const dispatch = dispatchControls.getByRole('button', { name: '派发子任务', exact: true });
+      await dispatch.and(firstGoal.locator(':focus')).waitFor();
+      await dispatchControls.getByText('执行人 · 合成负责人', { exact: true }).waitFor();
+      expect(await dispatchControls.getByRole('combobox').count()).toBe(0);
+      expect(await firstGoal.evaluate(() => typeof window.finishDeskChild)).toBe('undefined');
       expect(await firstGoal.getByRole('region', { name: '成果与验收', exact: true }).count()).toBe(0);
       await firstGoal.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       const planned = firstGoal.getByRole('region', { name: '任务筛选结果' }).getByRole('button', { name: `查看待派发步骤：${goal}`, exact: true });
       await firstGoal.setViewportSize({ width: 1160, height: 690 });
       await planned.press('Enter');
-      const assignee = workflow.getByRole('combobox', { name: '手动派发执行人 · 步骤 1', exact: true });
-      await assignee.and(firstGoal.locator(':focus')).waitFor();
+      await dispatch.and(firstGoal.locator(':focus')).waitFor();
       const taskRecord = firstGoal.locator('details.current-task-record');
       expect(await taskRecord.getByText('暂不可启动：', { exact: true }).count()).toBe(0);
       expect(await taskRecord.getByText(/受控 Native 任务需先签发未过期授权/u).count()).toBe(0);
       await firstGoal.getByRole('region', { name: '当前任务进展' })
-        .getByText(/核对步骤的验收标准，选好执行人后派发/u).waitFor();
-      await expect.poll(() => assignee.evaluate(control => {
+        .getByText(/核对验收标准和执行人，再派发这一步/u).waitFor();
+      await expect.poll(() => dispatch.evaluate(control => {
         const panel = control.closest('.detail-panel');
         const step = control.closest('[data-workflow-step]');
         const header = panel.querySelector(':scope > .todo-sticky-detail-head');
@@ -2152,14 +2157,9 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
           return start >= top && end <= bottom;
         };
         return { heading: isInView(step.querySelector('h5')), criterion: isInView(step.querySelector('.workflow-step-criteria p')),
-          assignee: isInView(control) };
-      })).toEqual({ heading: true, criterion: true, assignee: true });
-      expect(await assignee.inputValue()).toBe('');
-      const dispatch = workflow.getByRole('button', { name: '派发子任务', exact: true });
-      expect(await dispatch.isEnabled()).toBe(false);
-      await assignee.selectOption('desk-owner');
+          dispatch: isInView(control) };
+      })).toEqual({ heading: true, criterion: true, dispatch: true });
       expect(await dispatch.isEnabled()).toBe(true);
-      await assignee.selectOption('');
       const refreshRoster = firstGoal.getByRole('button', { name: '刷新工作台', exact: true });
       await firstGoal.evaluate(() => window.setDeskOwnerStatus('retired'));
       await refreshRoster.press('Enter');
@@ -2177,9 +2177,9 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await refreshRoster.press('Enter');
       await firstGoal.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
       await returnToStep.press('Enter');
-      await assignee.and(firstGoal.locator(':focus')).waitFor();
-      expect(await assignee.inputValue()).toBe('');
-      expect(await dispatch.isEnabled()).toBe(false);
+      await dispatch.and(firstGoal.locator(':focus')).waitFor();
+      await dispatchControls.getByText('执行人 · 合成负责人', { exact: true }).waitFor();
+      expect(await firstGoal.evaluate(() => typeof window.finishDeskChild)).toBe('undefined');
       const coordination = firstGoal.getByRole('button', { name: '查看协调任务授权', exact: true });
       await coordination.press('Enter');
       await taskRecord.locator('details.native-text-authorization-panel[open] > summary')
@@ -2191,7 +2191,7 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await firstGoalNav.getByRole('button', { name: '交办', exact: true }).press('Enter');
       const deskPlanned = tasks.getByRole('button', { name: `${goal} 编写交付清单 步骤待派发`, exact: true });
       await deskPlanned.press('Enter');
-      await assignee.and(firstGoal.locator(':focus')).waitFor();
+      await dispatch.and(firstGoal.locator(':focus')).waitFor();
       await firstGoal.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       const newGoalDraft = firstGoal.getByRole('textbox', { name: '交办目标', exact: true });
       await newGoalDraft.fill('导入前已写好的交办草稿');
@@ -2267,7 +2267,6 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await firstGoal.setViewportSize({ width: 1160, height: 690 });
       await firstGoalNav.getByRole('button', { name: /^任务/u }).press('Enter');
       await planned.press('Enter');
-      await assignee.selectOption('desk-owner');
       await dispatch.press('Enter');
       const childStart = workflow.getByRole('button', { name: '查看子任务启动条件', exact: true });
       await childStart.and(firstGoal.locator(':focus')).press('Enter');
