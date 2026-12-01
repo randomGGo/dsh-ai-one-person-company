@@ -1168,6 +1168,7 @@ async function withWorkflowDeliveryFixture(run) {
           : acceptanceScenario === 'dispatch-lost' ? [task, historyChild] : [task];
         const common = { cards: [card], agents: reviewScenario || acceptanceScenario === 'dispatch-not-saved' ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
           pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
+          archiveWorkspaceCapability: fromArchive === true,
           taskWorkspaceBindingCapability: acceptanceScenario === 'unbound-file',
           completedWorkflowHandoffIds: !acceptanceScenario || acceptedNavigation ? [task.id] : [],
           ...(acceptedNavigation && { completedWorkflowDeliverySummaries: [{ handoffId: task.id,
@@ -2275,8 +2276,10 @@ it('opens current acceptance choices from a generic archive task', () =>
     for (const scenario of ['archive-multiple-choose', 'archive-multiple-one-left']) {
       const page = await openTodo(scenario, 760);
       await applyWorkspaceStyles(page);
-      await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '交办台', exact: true }).click();
-      await page.getByText('查看通用协作档案', { exact: true }).click();
+      await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '交办', exact: true }).press('Enter');
+      await page.getByText('更多操作', { exact: true }).press('Enter');
+      await page.getByRole('group', { name: '交办台快捷入口', exact: true })
+        .getByRole('button', { name: '打开通用档案', exact: true }).press('Enter');
       await page.getByRole('button', { name: '打开原任务', exact: true }).click();
       const otherAcceptance = page.locator('#workflow-delivery-acceptance-other-step[open] > summary');
       if (scenario === 'archive-multiple-choose') {

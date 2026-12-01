@@ -2256,18 +2256,36 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await workflow.getByText('第 1 轮复核已通过。请核对成果并确认验收。', { exact: true }).waitFor();
       expect(await firstGoal.evaluate(() => window.deskAccepted)).toBeUndefined();
 
+      const taskTab = firstGoalNav.getByRole('button', { name: /^任务/u });
       const acceptanceTab = firstGoalNav.getByRole('button', { name: '验收', exact: true });
+      await taskTab.press('Enter');
+      const search = firstGoal.getByRole('searchbox', { name: '搜索任务', exact: true });
+      const taskFilter = firstGoal.getByRole('combobox', { name: '其他状态', exact: true });
+      await taskFilter.selectOption('completed');
+      await search.fill('与这次交付无关的关键词');
       await acceptanceTab.press('Enter');
       const awaitingAcceptance = firstGoal.getByRole('region', { name: '待验收成果', exact: true })
         .getByRole('button', { name: new RegExp('^查看待终验任务：' + goal, 'u') });
+      await awaitingAcceptance.press('Enter');
+      await firstGoal.getByRole('button', { name: '返回验收', exact: true }).press('Enter');
+      await awaitingAcceptance.and(firstGoal.locator(':focus')).waitFor();
+      await taskTab.press('Enter');
+      expect(await search.inputValue()).toBe('与这次交付无关的关键词');
+      expect(await taskFilter.inputValue()).toBe('completed');
+      await firstGoalNav.getByRole('button', { name: '交办', exact: true }).press('Enter');
+      await taskTab.press('Enter');
+      expect(await search.inputValue()).toBe('与这次交付无关的关键词');
+      expect(await taskFilter.inputValue()).toBe('completed');
+      await acceptanceTab.press('Enter');
       await awaitingAcceptance.press('Enter');
       await workflow.getByRole('button', { name: '接受此版本', exact: true }).press('Enter');
       await workflow.getByRole('region', { name: '终验回执', exact: true }).getByText(/已确认第 1 轮交付/u).waitFor();
       expect(await firstGoal.evaluate(() => window.deskAccepted)).toMatchObject({
         handoffId: 'guided-task', stepId: 'saved-step-0', attempt: 1, resultDigest: 'a'.repeat(64),
       });
-      await acceptanceTab.press('Enter');
+      await firstGoal.getByRole('button', { name: '返回验收', exact: true }).press('Enter');
       await firstGoal.getByText('暂无待验收成果', { exact: true }).waitFor();
+      await firstGoal.getByRole('region', { name: '待验收成果', exact: true }).and(firstGoal.locator(':focus')).waitFor();
     } finally { await firstGoal.close(); }
   } finally { await browser.close(); }
 }, 30_000);

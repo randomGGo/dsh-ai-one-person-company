@@ -551,6 +551,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const todoResultsRef = useRef(null);
   const todoEntryFocus = useRef(null);
   const [todoSearchState, setTodoSearchState] = useState({ filter: 'followUp', query: '' });
+  const [taskAcceptanceOpen, setTaskAcceptanceOpen] = useState(false);
   const [selectedArchiveSources, setSelectedArchiveSources] = useState(null);
   const [archiveBindingRead, setArchiveBindingRead] = useState(null);
   const [recoveredArchive, setRecoveredArchive] = useState(null);
@@ -4088,7 +4089,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setDeskTarget(null);
       if (activeTab === 'todo') {
         setComposerOpen(false);
-        if (todoSearchState.filter === 'acceptanceDesk') setTodoSearchState({ filter: 'followUp', query: '' });
+        setTaskAcceptanceOpen(false);
       }
     }
     setDeskReturnHandoffId(null);
@@ -4129,6 +4130,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const openTodoSearch = () => {
     if (!changeTab('todo')) return;
+    setTaskAcceptanceOpen(false);
     todoEntryFocus.current = 'search';
     setTodoSearchState(old => ({ ...old, filter: 'all' }));
   };
@@ -4143,11 +4145,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const openTaskQueue = (filter) => {
+  const openTaskQueue = (acceptance) => {
     if (!prepareTaskNavigation()) return;
     setDeskTarget(null);
-    if (filter === 'followUp') setSavedTargetsOpen(true);
-    setTodoSearchState({ filter, query: '' });
+    setTaskAcceptanceOpen(acceptance);
+    if (!acceptance) setSavedTargetsOpen(true);
   };
 
   const openManualHandoff = () => {
@@ -4690,7 +4692,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     <label className="wide-field">资料说明 / 指标口径<textarea disabled={recordEditingLocked} maxLength={4000} rows={3} value={draft.description || ''} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="账号说明、统计口径或后续 Agent 所需资料" /></label>
   </>;
   const navigationBusy = busy || workspaceBootPending || Boolean(workspaceBootError);
-  const acceptanceQueue = activeTab === 'todo' && !guidedTarget && !composerOpen && todoSearchState.filter === 'acceptanceDesk';
+  const acceptanceQueue = activeTab === 'todo' && !guidedTarget && !composerOpen && taskAcceptanceOpen;
   const managementActive = ['overview', 'agentSettings', 'aiWork', DEV_ACCEPTANCE_TAB.id].includes(activeTab);
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
@@ -4707,11 +4709,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {assignmentDeskEnabled && <button className={`workbench-tab ${activeTab === 'desk' ? 'is-active' : ''}`} type="button"
             disabled={navigationBusy} aria-current={activeTab === 'desk' ? 'page' : undefined} onClick={() => changeTab('desk')}>交办</button>}
           <button className={`workbench-tab ${activeTab === 'todo' && !acceptanceQueue ? 'is-active' : ''}`} type="button"
-            disabled={navigationBusy} aria-current={activeTab === 'todo' && !acceptanceQueue ? 'page' : undefined} onClick={() => openTaskQueue('followUp')}>
+            disabled={navigationBusy} aria-current={activeTab === 'todo' && !acceptanceQueue ? 'page' : undefined} onClick={() => openTaskQueue(false)}>
             任务{pendingCount > 0 && <span className="tab-badge" aria-label={`${pendingCount} 项待处理`}>{pendingCount}</span>}
           </button>
           <button className={`workbench-tab ${acceptanceQueue ? 'is-active' : ''}`} type="button" disabled={navigationBusy}
-            aria-current={acceptanceQueue ? 'page' : undefined} onClick={() => openTaskQueue('acceptanceDesk')}>验收</button>
+            aria-current={acceptanceQueue ? 'page' : undefined} onClick={() => openTaskQueue(true)}>验收</button>
           <details className="workbench-management" onBlur={event => {
             if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }} onKeyDown={event => {
@@ -5046,7 +5048,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         modelTrialProps={{ records: workspace.modelTrialPreparations ?? [], transportDiagnostics: workspace.modelTrialTransportDiagnostics ?? [], draft: modelTrialDraft, onDraftChange: setModelTrialDraft, busy, onPrepare: prepareModelTrial, modelTrialRunAvailable: false, modelTrialReconcileAvailable: false, attempts: workspace.modelTrialAttempts ?? [], uncertainPreparationIds: uncertainModelTrialIds, onRunPrepared: runPreparedModelTrial, onRecheck: recheckModelTrial, onReconcile: reconcileModelTrialAttempt }}
         longTermContractProps={{ draft: workspace.longTermServiceContractDraft ?? null, concurrencyAvailable: workspace.longTermServiceContractDraftConcurrencyAvailable === true, busy, onSave: saveLongTermModelContractDraft, preparations: workspace.modelTrialPreparations ?? [], attempts: workspace.modelTrialAttempts ?? [], confirmations: workspace.modelTrialConditionConfirmations ?? [], onConfirmPreparation: confirmModelTrialConditions, onRevokeConfirmation: revokeModelTrialConditionConfirmation }}
       />}
-      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState} onSearchStateChange={setTodoSearchState}
+      {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState}
+        showingAcceptance={acceptanceQueue} onSearchStateChange={setTodoSearchState}
         displayGoals={attributionGoals} canArrangeSavedAssignment={canArrangeSavedAssignment} attributionHistory={attributionHistory} savedGoalAttribution={savedGoalAttribution}
         resultSummaryRevision={workspace.overviewHandoffsRevision} readResultSummaries={adapter.getOverviewResultSummaries}
         onRefreshWorkspace={refreshWorkbench} refreshBlocked={refreshBlocked} executionQueueWait={workspace.executionQueueWait}
@@ -5281,7 +5284,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {todoTaskHeading && selectedTask && <TaskNumberControl key={selectedTask.id} id={selectedTask.id} />}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">
             {canReturnToCardHistory ? (cardHistoryReturnCard ? '返回卡片运行历史' : cardHistoryFallbackLabel)
-              : overviewTaskOrigin ? overviewTaskReturnLabel : todoTaskHeading ? '返回待办' : '关闭详情'}
+              : overviewTaskOrigin ? overviewTaskReturnLabel : acceptanceQueue ? '返回验收' : todoTaskHeading ? '返回待办' : '关闭详情'}
           </button>
         </div>}</div>
         {taskReadFromDetail && taskReadNotice}
@@ -5807,7 +5810,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           : cardArchiveAvailable ? '历史交办详情' : '已删除卡片的历史交办详情'}
         onFocusCapture={keepTaskKeyboardFocusVisible}>
       <div className="section-title todo-sticky-detail-head"><div><p className="eyebrow">历史交办</p><h2 tabIndex={-1}>{taskGoalPreview(archivedTaskGoal)}</h2></div>
-        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>{overviewTaskOrigin ? overviewTaskReturnLabel : archivedFromCardHistory ? cardHistoryFallbackLabel : '返回任务列表'}</button></div>
+        <div className="task-detail-navigation"><TaskNumberControl key={archivedHandoff.id} id={archivedHandoff.id} /><button className="button" type="button" onClick={returnFromArchivedHandoff}>{overviewTaskOrigin ? overviewTaskReturnLabel : archivedFromCardHistory ? cardHistoryFallbackLabel : acceptanceQueue ? '返回验收' : '返回任务列表'}</button></div>
       </div>
       <p className="status-pill">{archivedWorkflow?.activity?.label ?? executionStatus(archivedHandoff.execution?.status ?? 'pending', archivedHandoff)} · {formatDate(archivedHandoff.createdAt)}</p>
       {taskGoalPreview(archivedTaskGoal) !== archivedTaskGoal && <FullTaskGoal key={archivedHandoff.id} goal={archivedTaskGoal} />}
