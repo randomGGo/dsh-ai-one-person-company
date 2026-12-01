@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { cardsForSearch, agentBranchIds, attributionHistoryIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, saveOverviewView, rootHandoffForWorkflowDecision, taskGoalPreview, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
+import { cardsForSearch, agentBranchIds, attributionHistoryIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, savedGoalAttributionIds, saveOverviewView, rootHandoffForWorkflowDecision, taskGoalPreview, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
 import { AiWorkspacePage, TodoPage } from '../src/client/WorkspacePages.jsx';
 import { ArchiveWorkspace } from '../src/client/ArchiveWorkspace.jsx';
 
@@ -255,6 +255,32 @@ describe('workspace navigation data views', () => {
       .toMatchObject({ label: '步骤待派发', nextAction: { stepId: 'step-1' } });
     expect(describeTodoActivity({ ...handoff, execution: { status: 'running' } }, planning))
       .toMatchObject({ label: '正在执行' });
+  });
+
+  it('groups only idle CEO helpers with their saved goals while keeping them searchable', () => {
+    const id = '3200f547-cb6f-438f-a2fb-a1f352c27e3b';
+    const goal = 'CEO 判断归属 · 样例安装指南';
+    const handoffs = [
+      { id, goal, execution: { status: 'pending' } },
+      { id: 'protected', goal: '需要决定的归属', execution: { status: 'pending' } },
+      { id: 'attempted', goal: '已尝试启动的归属', execution: { status: 'pending', requestId: 'original-request' } },
+      { id: 'parked', goal: '名额暂停的归属', execution: { status: 'pending', slotPark: {} } },
+      { id: 'running', goal: '进行中的归属', execution: { status: 'running' } },
+    ];
+    const targets = [{ attributionHandoffId: id, attributionHandoffIds: ['protected', 'attempted', 'parked', 'running'] }];
+    const savedGoalAttribution = savedGoalAttributionIds(handoffs, targets, new Set(['protected']));
+    expect([...savedGoalAttribution]).toEqual([id]);
+    const render = (filter, query = '') => renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs, cards: [], savedGoalAttribution, pendingGoals: React.createElement('span', null, '已保存目标'),
+      searchState: { filter, query }, onViewHandoff() {}, executionStatus: String, formatDate: String,
+    }));
+    expect(render('followUp')).toContain('已保存目标');
+    expect(render('all')).not.toContain(goal);
+    expect(render('all')).toContain('进行中的归属');
+    expect(render('followUp')).toContain('需要决定的归属');
+    expect(render('recent')).not.toContain(goal);
+    expect(render('followUp', '样例安装指南')).toContain(goal);
+    expect(render('followUp', id)).toContain(goal);
   });
 
   it('keeps resolved, unstarted attribution records searchable outside default follow-up', () => {

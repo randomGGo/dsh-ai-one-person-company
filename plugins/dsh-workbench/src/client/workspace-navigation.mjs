@@ -434,15 +434,21 @@ export function todoCount(handoffs, completedWorkflowIds, pendingDeliveryIds, ac
   return handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask))).length;
 }
 
-export function attributionHistoryIds(handoffs, targets, cards, idsToKeep) {
-  const cardIds = new Set(cards.map(card => card.id));
-  const related = new Set(targets.filter(target => cardIds.has(target.cardId))
-    .flatMap(target => [...(target.attributionHandoffIds ?? []), target.attributionHandoffId]));
+function idleAttributionIds(handoffs, targets, idsToKeep) {
+  const related = new Set(targets.flatMap(target => [...(target.attributionHandoffIds ?? []), target.attributionHandoffId]));
   return new Set(handoffs.filter(task => related.has(task.id) && !idsToKeep.has(task.id)
     && task.execution?.status === 'pending' && !task.execution.queue && !task.execution.slotPark
     && isUnstartedHandoffExecution(task)).map(task => task.id));
 }
 
+export function attributionHistoryIds(handoffs, targets, cards, idsToKeep) {
+  const cardIds = new Set(cards.map(card => card.id));
+  return idleAttributionIds(handoffs, targets.filter(target => cardIds.has(target.cardId)), idsToKeep);
+}
+
+export function savedGoalAttributionIds(handoffs, targets, idsToKeep) {
+  return idleAttributionIds(handoffs, targets.filter(target => !target.cardId && !target.handoffId), idsToKeep);
+}
 export function pendingUserDecisionRequests(reviewRequests = []) {
   const pending = reviewRequests.filter((item) => item.status === 'pending_user' && item.resultBinding !== 'stale');
   const byHandoff = new Map();

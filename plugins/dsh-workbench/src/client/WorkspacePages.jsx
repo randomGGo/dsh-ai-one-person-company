@@ -2367,11 +2367,13 @@ function TodoUnreadableResult({ tasks, cards, displayGoals, unreadableCount, onR
   </div>;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, savedGoalAttribution, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = searchState ?? localSearchState;
   const showingAcceptance = filter === 'acceptanceDesk';
   const hasReadableTasks = handoffs.length > 0;
+  const taskList = useMemo(() => savedGoalAttribution?.size ? handoffs.filter(task => !savedGoalAttribution.has(task.id)) : handoffs,
+    [handoffs, savedGoalAttribution]);
   const hasUnreadableTasks = unreadableHandoffs.length > 0;
   const updateSearch = onSearchStateChange ?? setLocalSearchState;
   const setFilter = (next) => updateSearch((old) => ({ ...old, filter: next }));
@@ -2416,7 +2418,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       if (!prior || (request.createdAt ?? '') > (prior.createdAt ?? '')) permissionByTask.set(request.handoffId, request);
     }
     const deliveryByTask = groupPendingDeliveries(pendingDeliveryAcceptances);
-    const currentHandoffs = attributionHistory?.size ? handoffs.filter(task => !attributionHistory.has(task.id)) : handoffs;
+    const currentHandoffs = attributionHistory?.size ? taskList.filter(task => !attributionHistory.has(task.id)) : taskList;
     const allGroups = tasksForGroups(currentHandoffs, TASK_GROUPS, completedWorkflowIds, deliveryByTask, activeWorkflowByTask, reviewByTask);
     if (attributionHistory?.size) allGroups.push({ id: 'attribution-history', label: '归属判断记录', statuses: [],
       items: handoffs.filter(task => attributionHistory.has(task.id)) });
@@ -2430,16 +2432,16 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       completedDelivery: completedDeliveryByTask?.get(item.id), activeStep: activeWorkflowByTask?.get(item.id), executionQueueWait,
       arrangeSavedAssignment: canArrangeSavedAssignment?.(item), attributionHistory: attributionHistory?.has(item.id),
     })]));
-    const waitingCount = [...activityById.values()].filter(activity => activity.waiting).length;
+    const waitingCount = taskList.filter(task => activityById.get(task.id)?.waiting).length;
     return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
       activeCount, failedCount, queuedCount, activityById, waitingCount };
-  }, [handoffs, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, executionQueueWait, canArrangeSavedAssignment, attributionHistory]);
+  }, [handoffs, taskList, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, executionQueueWait, canArrangeSavedAssignment, attributionHistory]);
   const decisionHeading = pendingGoalWorkflowDecisions.some((decision) => decision.needsBindingReview === true)
     ? '需要你处理' : '需要你决定';
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const showRecentTasks = filter === 'recent';
-  const recentTasks = useMemo(() => showRecentTasks ? recentTodoTasks(handoffs) : undefined, [handoffs, showRecentTasks]);
-  const recentCount = Math.min(RECENT_TODO_LIMIT, handoffs.length);
+  const recentTasks = useMemo(() => showRecentTasks ? recentTodoTasks(taskList) : undefined, [taskList, showRecentTasks]);
+  const recentCount = Math.min(RECENT_TODO_LIMIT, taskList.length);
   const allTasksControl = useRef(null);
   const modelTrialSummary = useRef(null);
   const quickFilters = [
@@ -2447,7 +2449,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     { id: 'failed', label: '失败', count: failedCount },
     { id: 'active', label: '正在执行', count: activeCount },
     { id: 'queued', label: '系统排队', count: queuedCount },
-    { id: 'all', label: '全部任务', count: handoffs.length },
+    { id: 'all', label: '全部任务', count: taskList.length },
   ];
   const isQuickFilter = quickFilters.some(({ id }) => id === filter);
   const numberLookup = parseTaskNumberQuery(query);
@@ -2478,14 +2480,16 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const matchesTask = useMemo(() => hasKeyword ? createTodoSearchMatcher(cards, fullSummaries, displayGoals) : null,
     [hasKeyword, cards, handoffs, fullSummaries, displayGoals]);
   const allMatches = useMemo(() => hasKeyword
-    ? filterTodoGroups(handoffs, cards, 'all', query, activityById, allGroups, undefined, matchesTask)
-    : null, [hasKeyword, handoffs, cards, query, activityById, allGroups, matchesTask]);
+    ? filterTodoGroups(handoffs, cards, 'all', query, activityById, savedGoalAttribution?.size
+      ? [...allGroups, { id: 'saved-goal-attribution', label: '已保存目标的安排记录', statuses: [], items: handoffs.filter(task => savedGoalAttribution.has(task.id)) }]
+      : allGroups, undefined, matchesTask)
+    : null, [hasKeyword, handoffs, cards, query, activityById, allGroups, matchesTask, savedGoalAttribution]);
   const filterByStatus = allMatches && filter !== 'recent' && filter !== 'waiting';
   const filteredGroups = filterByStatus
     ? filter === 'all' ? allMatches : filterTodoGroups(handoffs, cards, filter, '', activityById, allMatches)
-    : filterTodoGroups(handoffs, cards, filter, query, activityById, allGroups, recentTasks, matchesTask);
+    : filterTodoGroups(numberLookup ? handoffs : taskList, cards, filter, query, activityById, allGroups, recentTasks, matchesTask);
   const groups = filter === 'followUp' && allMatches
-    ? [...filteredGroups, ...allMatches.filter(group => group.id === 'attribution-history')]
+    ? [...filteredGroups, ...allMatches.filter(group => ['attribution-history', 'saved-goal-attribution'].includes(group.id))]
     : filteredGroups;
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   const unreadableMatches = numberLookup?.value

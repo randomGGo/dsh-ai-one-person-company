@@ -118,8 +118,8 @@ function archiveFileLinks(file, files) {
   };
 }
 
-export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, savedMessage, saveButton, checkButton, receiptButton,
-  onChange, onSave, onCheck, onViewReceipt }) {
+export function AssignmentGoal({ goal, goalInput, busy, feedback, saveButton, checkButton,
+  onChange, onSave, onCheck }) {
   return <section className="assignment-intake" aria-label="给 CEO 交办目标">
     <h2>今天想推进什么？</h2>
     <p>写下你想要的结果，保存后可以请 CEO 帮你安排。</p>
@@ -129,12 +129,11 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, savedId, saved
           placeholder="例如：整理一份安装指南，写完请另一位成员检查。" onChange={(event) => onChange(event.target.value)} />
       </label>
       <div className="button-row assignment-composer-actions">
-        <button className={savedId ? 'button' : 'button button-primary'} type="submit" ref={saveButton} disabled={busy || !goal.trim()}>交给 CEO</button>
-        {savedId && <button className="button button-primary" type="button" ref={receiptButton} disabled={busy} onClick={onViewReceipt}>继续安排任务</button>}
+        <button className="button button-primary" type="submit" ref={saveButton} disabled={busy || !goal.trim()}>交给 CEO</button>
         {feedback?.canCheck && <button ref={checkButton} className="button" type="button" disabled={busy} onClick={onCheck}>核对本次保存</button>}
       </div>
-      {(feedback?.saving || feedback?.checking || savedId) && <p className="task-save-feedback" role="status">
-        {feedback?.saving ? '正在保存目标…' : feedback?.checking ? '正在核对本次保存…' : savedMessage}
+      {(feedback?.saving || feedback?.checking) && <p className="task-save-feedback" role="status">
+        {feedback.saving ? '正在保存目标…' : '正在核对本次保存…'}
       </p>}
       {feedback?.error && <p className="notice notice-error task-save-feedback" role="alert">{feedback.error}</p>}
     </form>
