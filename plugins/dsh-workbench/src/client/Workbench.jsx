@@ -761,7 +761,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const cardOwnerIssueId = useId();
   const archivedFromCardHistory = Boolean(archivedHandoff && cardHistoryOrigin?.cardId === archivedHandoff.cardId);
   const cardHistoryFallbackLabel = cardHistoryOrigin?.tab === 'agentSettings' ? '返回 Agent 名册' : '返回卡片列表';
-  const overviewTaskReturnLabel = overviewTaskOrigin?.deskReturnGoalId ? '返回任务安排' : overviewTaskOrigin?.deskArchiveFile
+  const overviewTaskReturnLabel = overviewTaskOrigin?.deskReturnGoal ? '返回任务安排' : overviewTaskOrigin?.deskArchiveFile
     ? overviewTaskOrigin.deskArchiveFile.restoreTaskAction ? '返回任务档案' : '返回协作档案'
     : { patrol: '返回巡查记录', project: '返回项目周期', card: '返回业务卡',
     'card-archive': '返回已归档卡片', 'agent-archive': '返回已归档成员', desk: '返回交办台' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
@@ -1681,10 +1681,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const returnToOverviewTaskSource = () => {
     if (!overviewTaskOrigin) return false;
-    const { section, location, fallback, task, deskArchiveFile, deskHandoffId, deskReturnGoalId } = overviewTaskOrigin;
+    const { section, location, fallback, task, deskArchiveFile, deskHandoffId, deskReturnGoal } = overviewTaskOrigin;
     setOverviewTaskOrigin(null);
-    if (deskReturnGoalId && workspace.unassignedTargets.some(target => target.id === deskReturnGoalId)) {
-      showDeskTarget(deskReturnGoalId);
+    if (deskReturnGoal && workspace.unassignedTargets.some(target => target.id === deskReturnGoal.id)) {
+      showDeskTarget(deskReturnGoal.id, null, deskReturnGoal.fromTaskList);
       return true;
     }
     setActiveTab(section === 'desk' ? 'desk' : section === 'agent-archive' ? 'agentSettings' : 'overview');
@@ -2630,6 +2630,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (focused === document.body || composerRef.current?.contains(focused)) {
         unassignedTargetFocus.current = { targetId: target.id, action: 'saved' };
       }
+      setSavedTargetsOpen(true);
       setHandoffSave(null);
       setGoal(''); setTemporaryAssignmentDraft({ cardId: null, agentId: '', reason: '' }); requestId.current = null;
       setMessage(status);
@@ -2905,7 +2906,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         if (task && !options.overviewReturnShortcut) setOverviewTaskReturn(null);
         setOverviewTaskOrigin({ section: options.overviewTaskSource, location: options.returnOrigin, fallback: options.overviewTaskFallback,
           task, deskArchiveFile: options.deskArchiveFile, deskHandoffId: fromDesk ? handoff.id : null,
-          deskReturnGoalId: options.deskReturnGoalId });
+          deskReturnGoal: options.deskReturnGoal });
       }
       else if (opened && options.returnOrigin?.element.closest('.todo-page')) setOverviewTaskOrigin(null);
       return opened;
@@ -4043,7 +4044,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     [todoHandoffs, workspace.unassignedTargets, workspace.cards, attributionTasksWithActions]);
   const savedGoalAttribution = useMemo(() => savedGoalAttributionIds(todoHandoffs, workspace.unassignedTargets, attributionTasksWithActions),
     [todoHandoffs, workspace.unassignedTargets, attributionTasksWithActions]);
-  const goalsToArrange = workspace.unassignedTargets.filter(item => !item.handoffId).length;
+  const pendingTargetRows = workspace.unassignedTargets.filter(item => !item.handoffId);
+  const goalsToArrange = pendingTargetRows.length;
   const pendingCount = useMemo(() => goalsToArrange + todoBadgeCount(
     todoHandoffs.filter(task => !attributionHistory.has(task.id) && !savedGoalAttribution.has(task.id)),
     workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask),
@@ -4131,14 +4133,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setTodoSearchState(old => ({ ...old, filter: 'all' }));
   };
 
+  const prepareTaskNavigation = () => {
+    if (activeTab !== 'todo') return changeTab('todo');
+    if (busyRef.current) return false;
+    if (hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再切换任务视图。'); return false; }
+    if (selectedCard || editingCard || selectedHandoffId || archivedHandoff) closeDetails({ restoreFocus: false });
+    setOverviewTaskOrigin(null);
+    setComposerOpen(false);
+    return true;
+  };
+
   const openTaskQueue = (filter) => {
-    if (activeTab === 'todo') {
-      if (busyRef.current) return;
-      if (hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再切换任务列表。'); return; }
-      if (selectedCard || editingCard || selectedHandoffId || archivedHandoff) closeDetails({ restoreFocus: false });
-      setComposerOpen(false);
-      setDeskTarget(null);
-    } else if (!changeTab('todo')) return;
+    if (!prepareTaskNavigation()) return;
+    setDeskTarget(null);
     if (filter === 'followUp') setSavedTargetsOpen(true);
     setTodoSearchState({ filter, query: '' });
   };
@@ -4282,15 +4289,35 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     void saveCeoGoal();
   };
-  const showDeskTarget = (targetId, archiveFile = null) => {
+  const showDeskTarget = (targetId, archiveFile = null, fromTaskList = false) => {
     setActiveTab('todo');
     setUnassignedCardQuery('');
-    setDeskTarget({ id: targetId, archiveFile });
+    setDeskTarget({ id: targetId, archiveFile, fromTaskList });
     setCeoSavedTargetId(targetId);
   };
   const openDeskTarget = (targetId, archiveFile = null) => {
     if (changeTab('todo')) showDeskTarget(targetId, archiveFile);
   };
+  const openGoalFromTaskList = (targetId) => {
+    if (prepareTaskNavigation()) showDeskTarget(targetId, null, true);
+  };
+  const returnToTaskGoalList = (targetId) => {
+    setDeskTarget(null);
+    setSavedTargetsOpen(true);
+    requestAnimationFrame(() => {
+      const row = document.getElementById(`unassigned-target-${targetId}`);
+      const disclosure = row?.closest('details');
+      if (disclosure) disclosure.open = true;
+      (row?.querySelector('.unassigned-target-goal') ?? todoResultsRef.current)?.focus();
+    });
+  };
+  const renderTaskGoalRow = (item) => <li key={item.id} id={`unassigned-target-${item.id}`}>
+    <button className="unassigned-target-goal saved-goal-row" type="button" disabled={todoBusy || editingCard}
+      onClick={() => openGoalFromTaskList(item.id)}>
+      <strong>{item.goal}</strong>
+      <span>{item.handoffId ? '查看安排' : '继续安排'}</span>
+    </button>
+  </li>;
   const viewCompletedDeskTasks = () => {
     if (!changeTab('todo')) return;
     todoEntryFocus.current = 'results';
@@ -5010,8 +5037,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         reviewReadFeedback={todoReviewReadFeedback} taskReadFeedback={todoRowReadFeedback}
         focusedGoal={guidedTarget && {
           busy: todoBusy || editingCard,
-          returnLabel: deskTarget.archiveFile ? '返回协作档案' : '返回交办台',
+          returnLabel: deskTarget.fromTaskList ? '返回任务列表' : deskTarget.archiveFile ? '返回协作档案' : '返回交办台',
           onReturn: () => {
+            if (deskTarget.fromTaskList) {
+              returnToTaskGoalList(guidedTarget.id);
+              return;
+            }
             if (!changeTab('desk')) return;
             if (deskTarget.archiveFile) {
               setDeskArchiveReturnFile(deskTarget.archiveFile);
@@ -5023,26 +5054,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               (row || heading)?.focus();
             });
           },
-          onViewAll: () => {
+          onViewAll: !deskTarget.fromTaskList ? () => {
             todoEntryFocus.current = 'results';
             setSavedTargetsOpen(true);
             setTodoSearchState({ filter: 'all', query: '' });
             setDeskTarget(null);
-          },
+          } : undefined,
         }}
-        pendingGoals={(workspace.unassignedTargets ?? []).length > 0 && <section className={guidedTarget ? 'unassigned-targets' : 'unassigned-targets todo-unassigned-targets'} aria-label="目标归属记录">
-          <details open={Boolean(guidedTarget) || savedTargetsOpen && !todoDetailActive}
-            onToggle={(event) => {
-              if (event.target === event.currentTarget && !guidedTarget && !todoDetailActive) {
-                setSavedTargetsOpen(event.currentTarget.open);
-              }
-            }}>
-          <summary><b>{guidedTarget ? '任务归属' : '安排已保存的目标'}</b>{!guidedTarget && goalsToArrange > 0 && <small> · {goalsToArrange} 项待安排</small>}</summary>
-          {!guidedTarget && <p className="note">可以请 CEO 安排，也可以自己选项目。执行前仍需确认启动。</p>}
-          {!guidedTarget && !workspace.cards.length && typeof adapter.saveCard === 'function' && <button className="button" type="button" disabled={todoBusy} onClick={addCard}>新建业务卡片</button>}
-          {!guidedTarget && workspace.cards.length > 1 && <HandoffCardSearch query={unassignedCardQuery} onQueryChange={setUnassignedCardQuery}
-            matchCount={unassignedCardMatches.length} disabled={todoBusy} />}
-          <ul>{(guidedTarget ? [guidedTarget] : workspace.unassignedTargets).map((item) => {
+        pendingGoals={guidedTarget ? <section className="unassigned-targets" aria-label="目标归属记录">
+          <ul>{(() => {
+          const item = guidedTarget;
           const cardDraft = unassignedTargetCardDrafts[item.id];
           const feedback = unassignedTargetFeedback?.targetId === item.id ? unassignedTargetFeedback : null;
           const savedCardId = item.cardId ?? null;
@@ -5055,7 +5076,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const clearingCard = cardChangePending && !selectedCardId;
           const selectedCard = cardChangePending ? workspace.cards.find((card) => card.id === selectedCardId) : targetCard;
           const selectedCardUnavailable = Boolean(selectedCardId && !selectedCard);
-          const selectedAssignee = guidedTarget && cardChangePending && selectedCard
+          const selectedAssignee = cardChangePending && selectedCard
             ? describeCardAssignee(selectedCard, workspace.agents.find((agent) => agent.id === selectedCard.responsibleAgentId)) : null;
           const pendingCardHint = item.handoffId ? '这次修改只会更新已保存目标的关联。'
             : clearingCard ? '取消关联后，目标会保留，可以稍后重新选卡。'
@@ -5064,15 +5085,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   : selectedAssignee ? '所选卡片的负责人不可用。确认卡片后可以更换负责人。' : '';
           const workflow = teamWorkflowForGoal(item.goal, targetCard?.projectName, staffingRoster);
           const linkedHandoff = item.handoffId ? todoHandoffs.find((handoff) => handoff.id === item.handoffId) : null;
-          const arrangeLinkedTask = guidedTarget && canArrangeSavedAssignment(linkedHandoff);
-          const createAndOpenPlan = guidedTarget && deliveryPlanningAvailable ? deskTarget : null;
+          const arrangeLinkedTask = canArrangeSavedAssignment(linkedHandoff);
+          const createAndOpenPlan = deliveryPlanningAvailable ? deskTarget : null;
           const attributionHandoffId = item.attributionHandoffId ?? item.attributionHandoffIds?.[0];
           const attributionHandoff = attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === attributionHandoffId) : null;
           const attributionPending = (attributionHandoff?.execution?.status ?? 'pending') === 'pending';
-          const targetBusy = todoBusy || Boolean(guidedTarget && editingCard);
-          const noCards = guidedTarget && !workspace.cards.length && !item.cardId && !item.handoffId;
+          const targetBusy = todoBusy || editingCard;
+          const noCards = !workspace.cards.length && !item.cardId && !item.handoffId;
           const canRequestAttribution = workspace.goalWorkflowToolsCapability === true && typeof adapter.createUnassignedTargetAttributionHandoff === 'function';
-          const prioritizeCeo = Boolean(guidedTarget && !item.cardId && !item.handoffId
+          const prioritizeCeo = Boolean(!item.cardId && !item.handoffId
             && (attributionHandoffId ? attributionHandoff : canRequestAttribution));
           const attributionCopy = (item.attributionQuestion || attributionHandoffId) ? <>
             {item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}
@@ -5083,19 +5104,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const attributionAction = attributionHandoffId
             ? attributionHandoff ? <button className={prioritizeCeo ? 'button button-primary' : 'button'} type="button" data-unassigned-target-next="attribution" disabled={targetBusy}
               onClick={(event) => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
-                overviewTaskSource: guidedTarget ? 'desk' : undefined, deskArchiveFile: guidedTarget ? deskTarget.archiveFile : null,
-                deskReturnGoalId: guidedTarget && !deskTarget.archiveFile ? item.id : null })}>
+                overviewTaskSource: 'desk', deskArchiveFile: deskTarget.archiveFile,
+                deskReturnGoal: !deskTarget.archiveFile ? deskTarget : null })}>
               {prioritizeCeo ? attributionPending ? '请 CEO 安排' : '查看 CEO 安排' : '打开 CEO 归属任务'}</button>
               : <small>暂时无法读取 CEO 归属任务。可刷新工作台后再试。</small>
             : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className={prioritizeCeo ? 'button button-primary' : 'button'} type="button" aria-disabled={targetBusy || undefined}
               disabled={typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'}
-              onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>{guidedTarget ? '请 CEO 安排' : '创建 CEO 归属任务'}</button>;
-          const foldAttribution = guidedTarget && !prioritizeCeo && (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
+              onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>请 CEO 安排</button>;
+          const foldAttribution = !prioritizeCeo && (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
           const nextStep = item.handoffId ? (arrangeLinkedTask ? '打开任务安排分工。' : '打开任务查看进度。') : noCards ? '先建一张业务卡片，把这项任务归到卡片下。'
             : targetCard && !targetAssigned ? '先为这张卡片设置负责人。'
               : targetAssigned ? '可以创建任务并安排分工。' : '选择这项任务所属的业务卡片。';
           const cardControls = <div className="unassigned-target-controls">
-            {guidedTarget && !item.cardId && !item.handoffId && typeof adapter.saveCard === 'function' && <button className={noCards ? 'button button-primary' : 'button'} type="button"
+            {!item.cardId && !item.handoffId && typeof adapter.saveCard === 'function' && <button className={noCards ? 'button button-primary' : 'button'} type="button"
               data-unassigned-target-next={noCards ? 'new-card' : undefined} disabled={targetBusy} onClick={addCard}>新建业务卡片</button>}
             {!noCards && <HandoffCardSelect cards={workspace.cards} matches={unassignedCardMatches} value={selectedCardId}
               label={`关联业务卡片：${item.goal}`} placeholder={savedCardId ? '暂不关联业务卡片' : '选择业务卡片'} optionLabel={cardLabel} disabled={targetBusy} onChange={(value) => {
@@ -5108,9 +5129,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 });
                 setUnassignedTargetFeedback((old) => old?.targetId === item.id ? null : old);
               }} />}
-            {(!guidedTarget || cardChangePending) && <button className={cardChangePending ? 'button button-primary' : 'button'} type="button" data-unassigned-target-next="confirm-card"
-              aria-disabled={targetBusy || undefined} disabled={!cardChangePending || selectedCardUnavailable}
-              onClick={(event) => { if (!targetBusy) saveUnassignedTargetCard(item, event.currentTarget); }}>{clearingCard ? '确认取消关联' : guidedTarget ? '确认业务卡片' : '保存关联'}</button>}
+            {cardChangePending && <button className="button button-primary" type="button" data-unassigned-target-next="confirm-card"
+              aria-disabled={targetBusy || undefined} disabled={selectedCardUnavailable}
+              onClick={(event) => { if (!targetBusy) saveUnassignedTargetCard(item, event.currentTarget); }}>{clearingCard ? '确认取消关联' : '确认业务卡片'}</button>}
             {cardDraft && <button className="button" type="button" disabled={targetBusy} onClick={(event) => {
               revealTaskControl(event.currentTarget.closest('li')?.querySelector('select'), null, 'nearest');
               setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[item.id]; return next; });
@@ -5119,23 +5140,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {!foldAttribution && !prioritizeCeo && attributionAction}
             {workspace.unassignedTargetHandoffCapability === true && (item.handoffId ? linkedHandoff ? <button className="button button-primary" type="button" data-unassigned-target-next="handoff" disabled={targetBusy}
               onClick={(event) => viewOverviewHandoff(linkedHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
-                overviewTaskSource: guidedTarget ? 'desk' : undefined, deskArchiveFile: guidedTarget ? deskTarget.archiveFile : null,
+                overviewTaskSource: 'desk', deskArchiveFile: deskTarget.archiveFile,
                 openTaskSection: arrangeLinkedTask ? 'workflow' : undefined })}>
-              {arrangeLinkedTask ? '打开任务并安排分工' : guidedTarget ? '打开任务' : '打开交办'}</button> : <span>暂时无法读取已创建的任务，刷新工作台后再试。</span>
+              {arrangeLinkedTask ? '打开任务并安排分工' : '打开任务'}</button> : <span>暂时无法读取已创建的任务，刷新工作台后再试。</span>
               : targetCard && !targetAssigned && !cardChangePending && typeof adapter.saveCard === 'function' ? <button className="button button-primary" type="button" data-unassigned-target-next="handoff"
                 disabled={targetBusy} onClick={() => openCardSettings(targetCard, { assignmentOnly: true })}>设置卡片负责人</button>
-              : (!guidedTarget || targetAssigned && !cardChangePending) && <button className={targetAssigned && !cardChangePending ? 'button button-primary' : 'button'} type="button" data-unassigned-target-next="handoff" aria-disabled={targetBusy || undefined} disabled={!targetAssigned || cardChangePending}
-                title={targetAssigned ? '' : '请先保存卡片选择，并确认卡片有负责人'}
+              : targetAssigned && !cardChangePending && <button className="button button-primary" type="button" data-unassigned-target-next="handoff" aria-disabled={targetBusy || undefined}
                 onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'handoff', createAndOpenPlan); }}>
                 {createAndOpenPlan ? '创建交办并打开分工' : '创建交办'}</button>)}
           </div>;
-          const cardSearch = guidedTarget && workspace.cards.length > 1 && <HandoffCardSearch query={unassignedCardQuery}
+          const cardSearch = workspace.cards.length > 1 && <HandoffCardSearch query={unassignedCardQuery}
             onQueryChange={setUnassignedCardQuery} matchCount={unassignedCardMatches.length} disabled={todoBusy} />;
           return <li key={item.id} id={`unassigned-target-${item.id}`}>
           <div className="unassigned-target-copy">
             <strong className="unassigned-target-goal" tabIndex={-1}>{item.goal}</strong>
-            {(item.cardId || !guidedTarget) && <small className="unassigned-target-status">{item.cardId ? `${cardChangePending ? '当前关联：' : ''}${targetCardLabel}${targetAssigned ? ` · 负责人 ${targetAgent.name}` : ''}` : '请选择这项任务所属的业务卡片'}</small>}
-            {guidedTarget && !prioritizeCeo && !cardChangePending && !feedback?.message && <small>{nextStep}</small>}
+            {item.cardId && <small className="unassigned-target-status">{cardChangePending ? '当前关联：' : ''}{targetCardLabel}{targetAssigned ? ` · 负责人 ${targetAgent.name}` : ''}</small>}
+            {!prioritizeCeo && !cardChangePending && !feedback?.message && <small>{nextStep}</small>}
             {item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}
             {workflow && <TeamWorkflowDetails workflow={workflow} onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
               ? () => openTeamProposal(workflow, item.goal) : undefined} />}
@@ -5144,21 +5164,32 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </div>
           {prioritizeCeo ? <>
             <div className="unassigned-ceo-next">{attributionAction}</div>
-            <details className="unassigned-manual-choice">
+            <details className="unassigned-manual-choice" open={cardDraft ? true : undefined}>
               <summary>我自己选项目</summary>
               {cardSearch}
               {cardControls}
             </details>
           </> : <>{cardSearch}{cardControls}</>}
           <p className="notice notice-error unassigned-target-feedback task-save-feedback" role="alert">{feedback?.error}</p>
-          <p className="note unassigned-target-feedback task-save-feedback" role="status" aria-atomic="true">{feedback?.message ?? (guidedTarget && cardChangePending ? pendingCardHint : '')}</p>
+          <p className="note unassigned-target-feedback task-save-feedback" role="status" aria-atomic="true">{feedback?.message ?? (cardChangePending ? pendingCardHint : '')}</p>
           {foldAttribution && <details className="unassigned-attribution-disclosure">
             <summary>CEO 归属判断</summary>
             {attributionCopy && <div className="unassigned-target-copy">{attributionCopy}</div>}
             {attributionAction}
           </details>}
           </li>;
-        })}</ul></details></section>}
+        })()}</ul></section> : workspace.unassignedTargets.length > 0 && <section className="unassigned-targets todo-unassigned-targets" aria-label="目标归属记录">
+          {goalsToArrange > 0 && <details open={savedTargetsOpen && !todoDetailActive} onToggle={event => {
+            if (event.target === event.currentTarget && !todoDetailActive) setSavedTargetsOpen(event.currentTarget.open);
+          }}>
+            <summary><b>待安排</b> <small>{goalsToArrange} 项</small></summary>
+            <ul className="saved-goal-list">{pendingTargetRows.map(renderTaskGoalRow)}</ul>
+          </details>}
+          {workspace.unassignedTargets.length > goalsToArrange && <details>
+            <summary>已安排的目标</summary>
+            <ul className="saved-goal-list">{workspace.unassignedTargets.filter(item => item.handoffId).map(renderTaskGoalRow)}</ul>
+          </details>}
+        </section>}
         composerOpen={composerOpen}
         composerHasDraft={composerHasDraft}
         composerTriggerRef={composerTriggerRef}

@@ -5,6 +5,56 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 
+it('opens a saved goal from its compact task row and returns to the same row with its draft intact', async () => {
+  const client = fileURLToPath(new URL('../src/client/', import.meta.url));
+  const bundle = (await build({
+    stdin: { resolveDir: client, loader: 'jsx', contents: `
+      import React from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { Workbench } from './Workbench.jsx';
+      import { createFixtureAdapter } from '../preview/fixture.mjs';
+      const fixture = createFixtureAdapter();
+      const adapter = { ...fixture, getGenericArchiveState: async () => ({ status: 'unbound' }),
+        getWorkspace: async () => ({ ...await fixture.getWorkspace(), unassignedTargetHandoffCapability: true }) };
+      createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
+    ` }, define: { 'process.env.NODE_ENV': '"test"' }, loader: { '.css': 'empty' }, bundle: true, write: false,
+  })).outputFiles[0].text;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true,
+    args: ['--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(3500);
+    const url = 'https://saved-goal-fixture.test/';
+    await page.route('**/*', route => route.request().url() === url
+      ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="zh-CN"><body><div id="root"></div></body></html>' })
+      : route.abort());
+    await page.goto(url);
+    for (const file of ['workbench.css', 'interface.css', 'assignment-desk.css']) {
+      await page.addStyleTag({ content: fs.readFileSync(path.join(client, file), 'utf8') });
+    }
+    await page.addScriptTag({ content: bundle });
+    const goal = '合成目标 唯一待安排入口';
+    await page.getByRole('textbox', { name: '交办目标' }).fill(goal);
+    await page.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
+    const arrangement = page.getByRole('region', { name: '安排当前任务' });
+    await arrangement.getByRole('button', { name: '查看全部待办' }).press('Enter');
+    const list = page.getByRole('region', { name: '目标归属记录' });
+    const row = list.getByRole('button', { name: /^合成目标 唯一待安排入口\s*继续安排$/u });
+    await row.waitFor();
+    expect(await row.count()).toBe(1);
+    expect(await list.getByRole('combobox').count()).toBe(0);
+    await row.press('Enter');
+    const card = arrangement.getByRole('combobox', { name: /关联业务卡片/u });
+    await card.selectOption('fixture-card-1');
+    await arrangement.getByRole('button', { name: '返回任务列表' }).press('Enter');
+    await row.and(page.locator(':focus')).waitFor();
+    await row.press('Enter');
+    expect(await card.inputValue()).toBe('fixture-card-1');
+    await arrangement.getByRole('button', { name: '确认业务卡片' }).press('Enter');
+    await arrangement.getByText(/负责人 内容观察员/u).waitFor();
+  } finally { await browser.close(); }
+}, 12000);
+
 it('keeps first-use Todo compact and restores search when tasks can be looked up', async () => {
   const client = fileURLToPath(new URL('../src/client/', import.meta.url));
   const bundle = (await build({

@@ -21,6 +21,16 @@
 .workbench .assignment-utilities .assignment-shortcuts,
 .workbench .unassigned-manual-choice > .unassigned-target-controls { margin-block-start: .4rem; }
 .workbench .unassigned-ceo-next { margin-block: .2rem; }
+.workbench .saved-goal-list > li { padding: 0; }
+.workbench .saved-goal-row {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  width: 100%; min-width: 0; padding: .65rem .75rem; border: 0; border-radius: inherit;
+  background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.workbench .saved-goal-row > strong { min-width: 0; overflow-wrap: anywhere; }
+.workbench .saved-goal-row > span { flex: none; color: #9dccd8; }
+.workbench .saved-goal-row:not(:disabled):hover { background: #20313b; }
+.workbench .saved-goal-row:disabled { opacity: .65; cursor: default; }
 .workbench .assignment-section-title { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .2rem .75rem; }
 .workbench .assignment-archive-shortcut { display: inline-flex; max-inline-size: 100%; min-inline-size: 0; }
 .workbench .assignment-archive-shortcut > span { max-inline-size: 14rem; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
