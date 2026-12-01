@@ -216,6 +216,10 @@
 .workbench .review-request-panel { display: grid; gap: 8px; margin-top: 12px; border-top: 1px solid #304755; padding-top: 11px; color: #b2c5d0; }
 .workbench .review-request-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
 .workbench .execution-isolation-note { margin: 8px 0; border-left: 3px solid #d5a35e; padding: 7px 9px; color: #f0d4a9; background: #332b1e88; font-size: 11px; line-height: 1.5; }
+.workbench section.managed-session-choice { margin: 8px 0; border: 1px solid #304755; border-radius: 8px; padding: 10px; background: #111b24; overflow-wrap: anywhere; }
+.workbench .managed-session-choice-native-settings { min-width: 0; margin: 8px 0; border: 1px solid #304755; border-radius: 6px; padding: 8px; }
+.workbench .managed-session-choice-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 8px; }
+.workbench section.managed-session-choice .managed-session-choice-native-settings > :is(.button, details) { margin-top: 8px; }
 .workbench .execution-permission-panel { display: grid; gap: 8px; margin-top: 10px; border: 1px solid #40505d; border-radius: 7px; padding: 9px; background: #111b24; }
 .workbench .execution-permission-panel > summary { color: #c3d9e3; cursor: pointer; font-size: 11px; }
 .workbench .execution-permission-note, .workbench .execution-permission-record > p { margin: 0; color: #9db3bf; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }

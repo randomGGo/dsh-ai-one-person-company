@@ -96,6 +96,10 @@ it('invalidates the history preview and ignores delayed session choices when Nat
               mode: 'reuse', selection: { sourceSessionId: '合成历史会话', status: 'consumed' },
               historyGrant: { grantId: 'fixture-history-grant', status: 'active', revokedAt: fixture.revoked.length ? Date.now() : null },
             });
+            if (currentAuthorization === 'grant-reserved') return Promise.resolve({
+              mode: 'reuse', selection: { sourceSessionId: 'fixture-session', status: 'reserved' },
+              nativeSessionSettingsOptions: { workspaces: [{ id: 'fixture-workspace', label: '合成工作区' }], permissionPresets: [{ value: 'read-only' }] },
+            });
             return Promise.resolve({ mode: 'new' });
           },
           async previewManagedSessionReuse({ handoffId, sessionId }) {
@@ -169,6 +173,16 @@ it('invalidates the history preview and ignores delayed session choices when Nat
     expect(await session.count()).toBe(0);
     expect(await preview.count()).toBe(0);
     expect(await page.evaluate(() => window.fixture.candidates)).toEqual(['grant-a', 'grant-c']);
+    await page.evaluate(() => window.renewAuthorization('grant-reserved'));
+    await page.getByText('复用会话会向模型共享授权截止位置之前的完整历史。本任务仍需单独授权。', { exact: true }).waitFor();
+    const settings = page.getByRole('group', { name: '新建会话', exact: true });
+    const switchSession = settings.getByRole('button', { name: '改用新会话', exact: true });
+    expect(await switchSession.isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: '确认新建会话', exact: true }).count()).toBe(0);
+    await settings.getByRole('combobox', { name: '工作区' }).selectOption('fixture-workspace');
+    expect(await switchSession.isDisabled()).toBe(true);
+    await settings.getByLabel('权限预设').selectOption('read-only');
+    expect(await switchSession.isEnabled()).toBe(true);
     await page.evaluate(() => window.renewAuthorization('grant-completed'));
     await page.waitForFunction(() => window.fixture.reads.includes('grant-completed'));
     expect(await page.getByRole('heading', { name: '会话与权限', exact: true }).count()).toBe(0);
@@ -628,7 +642,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await refresh.click();
     await page.getByText('暂时无法读取会话选择状态。', { exact: true }).waitFor();
     expect(await start.isDisabled()).toBe(true);
-    const stalePreset = page.getByRole('group', { name: '新建 Session 的 DSH 原生设置' }).getByLabel('权限预设');
+    const stalePreset = page.getByRole('group', { name: '新建会话', exact: true }).getByLabel('权限预设');
     if (await stalePreset.isVisible()) {
       await stalePreset.selectOption('workspace-write');
       await stalePreset.selectOption('read-only');
@@ -680,7 +694,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent === '启动受控 DSH 任务'));
     await page.getByText('暂时无法读取可复用会话。仍可绑定新 Session。', { exact: true }).waitFor();
 
-    const settings = page.getByRole('group', { name: '新建 Session 的 DSH 原生设置' });
+    const settings = page.getByRole('group', { name: '新建会话', exact: true });
     const preset = settings.getByLabel('权限预设');
     const workspace = settings.getByRole('combobox', { name: /^工作区/ });
     expect(await workspace.locator('option').allTextContents()).toEqual([
@@ -694,7 +708,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await workspace.selectOption({ label: '合成工作区 · /synthetic/second/workspace' });
     await preset.selectOption('workspace-write');
     expect(await start.isDisabled()).toBe(true);
-    await page.getByRole('button', { name: '更新原生设置' }).click();
+    await settings.getByRole('button', { name: '保存会话修改', exact: true }).click();
     await page.waitForFunction(() => typeof window.releaseReboundChoice === 'function');
     expect(await start.isDisabled()).toBe(true);
     expect(await page.evaluate(() => window.savedNativeChoices)).toEqual([
@@ -723,7 +737,7 @@ it('keeps the workbench start button disabled until the current authorization ch
 
     await page.evaluate(() => { window.loseNextBindingReply(); window.holdNextBindingWrite = true; });
     await preset.selectOption('read-only');
-    await page.getByRole('button', { name: '更新原生设置' }).click();
+    await settings.getByRole('button', { name: '保存会话修改', exact: true }).click();
     await page.waitForFunction(() => typeof window.finishBindingWrite === 'function');
     await refresh.click();
     await page.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
