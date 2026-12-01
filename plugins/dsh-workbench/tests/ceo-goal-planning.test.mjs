@@ -1,0 +1,260 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+import { WorkbenchStore } from '../src/host/store.mjs';
+import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
+import { createUnassignedTargetHandoffService } from '../src/host/unassigned-target-handoff.mjs';
+import { createCeoGoalPlanning } from '../src/host/ceo-goal-planning.mjs';
+import { buildExecutionPrompt } from '../src/host/execution.mjs';
+import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+import { DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
+
+const directories = [];
+const stores = [];
+
+async function fixture() {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ceo-goal-plan-'));
+  directories.push(stateDir);
+  const store = new WorkbenchStore(stateDir);
+  stores.push(store);
+  ensureDefaultOrganization(store);
+  const card = store.saveCard({ title: '合成现有卡', projectName: '合成项目', description: '隔离测试卡' });
+  const otherCard = store.saveCard({ title: '合成另一张卡', projectName: '合成项目', description: '隔离测试卡' });
+  store.saveCard({ title: '其他项目候选卡', projectName: '另一项目', description: '隔离测试卡' });
+  const owner = await store.createAgent({ name: '合成项目负责人', description: '负责合成项目', projectName: '合成项目' });
+  const otherOwner = await store.createAgent({ name: '另一位合成负责人', description: '负责合成项目', projectName: '合成项目' });
+  const globalOwner = await store.createAgent({ name: '全局合成负责人', description: '可负责任一项目', projectName: null });
+  store.saveCard({ ...store.getCard(card.id), responsibleAgentId: owner.id });
+  store.saveCard({ ...store.getCard(otherCard.id), responsibleAgentId: owner.id });
+  const wrongProjectOwner = await store.createAgent({ name: '其他项目负责人', description: '负责另一项目', projectName: '另一项目' });
+  const target = store.saveUnassignedTarget({ requestId: randomUUID(), goal: '整理并交付合成目标' });
+  store.updateUnassignedTargetCard({ targetId: target.id, cardId: card.id, expectedCardId: null });
+  const goalWorkflow = createGoalWorkflowService(store);
+  const targetHandoff = createUnassignedTargetHandoffService(store);
+  const service = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff: targetHandoff, isOwnerAction: () => true });
+  return { stateDir, store, owner, otherOwner, globalOwner, wrongProjectOwner, card, otherCard, target, goalWorkflow, targetHandoff, service };
+}
+
+function completePlan(store, prepared, plan) {
+  const handoffId = prepared.handoffId;
+  store.db.prepare(`UPDATE workbench_handoffs SET execution_status='completed', execution_result_json=?, execution_completed_at=? WHERE id=?`)
+    .run(JSON.stringify({ summary: JSON.stringify(plan), metrics: [] }), new Date().toISOString(), handoffId);
+  return serviceState(handoffId);
+
+  function serviceState(id) { return store.getHandoff(id); }
+}
+
+function existingPlan(cardId, ownerId) {
+  return { reason: '现有卡适合此目标', kind: 'existing', cardId, ownerId,
+    steps: [{ title: '整理结果', acceptance: '整理结果可核对' }] };
+}
+
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close();
+  for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
+});
+
+describe('CEO goal planning service', () => {
+  it('requires Owner identity before reading or mutating planning state', async () => {
+    const { store, target, goalWorkflow, targetHandoff } = await fixture();
+    const denied = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff: targetHandoff, isOwnerAction: () => false });
+    expect(() => denied.saveCeoPlanningTarget({ requestId: randomUUID(), goal: '不应保存' })).toThrow('owner-required');
+    expect(() => denied.getCeoGoalPlan({ targetId: target.id })).toThrow('owner-required');
+    expect(() => denied.prepareCeoGoalPlan({ targetId: target.id })).toThrow('owner-required');
+    expect(() => denied.applyCeoGoalPlan({ targetId: target.id, handoffId: 'x', proposalDigest: 'x', plan: {} }))
+      .toThrow('owner-required');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_ceo_goal_plans').get().count)).toBe(0);
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_handoffs').get().count)).toBe(0);
+  });
+
+  it('applies once, replays the same confirmation, and leaves the executor task pending', async () => {
+    const { store, owner, card, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const query = store.getHandoff(prepared.handoffId);
+    expect(query).toMatchObject({ cardId: null, execution: { status: 'pending' }, snapshot: {
+      purpose: 'query', queryScope: { version: 1, kind: 'question-only' }, ceoPlanScope: prepared.scope,
+    } });
+    const prompt = buildExecutionPrompt(query.snapshot);
+    expect(prompt).toContain(JSON.stringify(prepared.scope));
+    expect(prompt).not.toContain(card.description);
+    expect(prompt).not.toContain('指标');
+
+    const plan = existingPlan(card.id, owner.id);
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    expect(ready).toMatchObject({ status: 'ready', proposal: plan });
+    const input = { targetId: target.id, handoffId: ready.handoffId, proposalDigest: ready.proposalDigest, plan };
+    const receipt = service.applyCeoGoalPlan(input);
+    expect(service.applyCeoGoalPlan(input)).toEqual(receipt);
+    expect(store.getUnassignedTarget(target.id).cardId).toBe(card.id);
+    expect(store.getHandoff(receipt.handoffId).execution.status).toBe('pending');
+    expect(store.getHandoff(receipt.firstTaskId).execution.status).toBe('pending');
+    expect(service.getCeoGoalPlan({ targetId: target.id })).toMatchObject({ status: 'applied', receipt });
+    expect(Number(store.db.prepare("SELECT count(*) AS count FROM workbench_handoffs WHERE execution_status IN ('starting','running','queued')").get().count)).toBe(0);
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(1);
+  });
+
+  it('rejects a repeated confirmation that changes any part of the applied plan', async () => {
+    const { store, owner, card, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = existingPlan(card.id, owner.id);
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    const input = { targetId: target.id, handoffId: ready.handoffId, proposalDigest: ready.proposalDigest, plan };
+    service.applyCeoGoalPlan(input);
+    expect(() => service.applyCeoGoalPlan({ ...input, plan: { ...plan, reason: '改过的确认' } }))
+      .toThrow('ceo-plan-already-applied');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(1);
+  });
+
+  it('rejects application after the target revision changes', async () => {
+    const { store, owner, card, otherCard, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = existingPlan(card.id, owner.id);
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    store.updateUnassignedTargetCard({ targetId: target.id, cardId: otherCard.id, expectedCardId: card.id });
+    expect(service.getCeoGoalPlan({ targetId: target.id }).status).toBe('stale');
+    expect(() => service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan })).toThrow('ceo-plan-stale');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(0);
+    expect(store.getUnassignedTarget(target.id).cardId).toBe(otherCard.id);
+  });
+
+  it('rejects a card-owner change since the candidate scope was frozen', async () => {
+    const { store, owner, otherOwner, card, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = existingPlan(card.id, owner.id);
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    store.saveCard({ ...store.getCard(card.id), responsibleAgentId: otherOwner.id });
+    expect(() => service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan })).toThrow('ceo-plan-stale');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(0);
+    expect(store.getUnassignedTarget(target.id).cardId).toBe(card.id);
+  });
+
+  it('revalidates a different card explicitly selected by the Owner', async () => {
+    const { store, owner, otherOwner, otherCard, card, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const modelPlan = existingPlan(card.id, owner.id);
+    completePlan(store, prepared, modelPlan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    store.saveCard({ ...store.getCard(otherCard.id), responsibleAgentId: otherOwner.id });
+    expect(service.getCeoGoalPlan({ targetId: target.id }).status).toBe('ready');
+    const ownerSelectedPlan = existingPlan(otherCard.id, otherOwner.id);
+    expect(() => service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan: ownerSelectedPlan })).toThrow('ceo-plan-card-changed');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(0);
+  });
+
+  it('allows explicit Owner selection of a live eligible new hire while rejecting disabled, wrong-project, or CEO assignments', async () => {
+    const { store, card, globalOwner, wrongProjectOwner, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = { reason: '新卡草案', kind: 'new', title: '合成新卡', projectName: '合成项目', ownerId: globalOwner.id,
+      steps: [{ title: '整理结果', acceptance: '整理结果可核对' }] };
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    expect(ready.status).toBe('ready');
+    const lateOwner = await store.createAgent({ name: '冻结后新增负责人', description: '合成范围外', projectName: null });
+    expect(prepared.scope.members.some(member => member.id === lateOwner.id)).toBe(false);
+    const disabled = await store.createAgent({ name: '停用负责人', description: '', projectName: null });
+    store.db.prepare("UPDATE agents SET status='disabled' WHERE id=?").run(disabled.id);
+    const apply = ownerId => service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan: { ...plan, ownerId } });
+    expect(() => apply(DEFAULT_CEO_AGENT_ID)).toThrow('ceo-plan-owner-required');
+    expect(() => apply(wrongProjectOwner.id)).toThrow('agent-project-mismatch');
+    expect(() => apply(disabled.id)).toThrow('agent-unavailable');
+    const receipt = apply(lateOwner.id);
+    expect(store.getCard(receipt.cardId)).toMatchObject({ title: plan.title, projectName: plan.projectName, responsibleAgentId: lateOwner.id });
+    expect(store.getHandoff(receipt.firstTaskId).execution.status).toBe('pending');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(1);
+  });
+
+  it('marks a model plan invalid when its owner was not in the frozen prompt scope', async () => {
+    const { store, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const lateOwner = await store.createAgent({ name: '模型范围外负责人', description: '', projectName: null });
+    const plan = { reason: '新项目草案', kind: 'new', title: '合成新卡', projectName: '新合成项目', ownerId: lateOwner.id,
+      steps: [{ title: '整理结果', acceptance: '整理结果可核对' }] };
+    completePlan(store, prepared, plan);
+    expect(service.getCeoGoalPlan({ targetId: target.id }).status).toBe('invalid');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(0);
+  });
+
+  it('marks a candidate with an escaping required-file path invalid', async () => {
+    const { store, owner, card, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = { ...existingPlan(card.id, owner.id), steps: [{ title: '写入结果', acceptance: '文件可读取',
+      executionKind: 'file_write', requiredFiles: ['../outside.md'] }] };
+    completePlan(store, prepared, plan);
+    expect(service.getCeoGoalPlan({ targetId: target.id }).status).toBe('invalid');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(0);
+  });
+
+  it('keeps a normal target handoff from appearing current for a prepared CEO plan', async () => {
+    const { store, target, targetHandoff, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    expect(store.isCurrentCeoGoalPlanHandoff(prepared.handoffId)).toBe(true);
+    targetHandoff.create(target.id);
+    expect(service.getCeoGoalPlan({ targetId: target.id }).status).toBe('stale');
+    expect(store.isCurrentCeoGoalPlanHandoff(prepared.handoffId)).toBe(false);
+  });
+
+  it('replays the durable confirmation receipt after reopening the isolated store', async () => {
+    const { stateDir, store, owner, card, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = existingPlan(card.id, owner.id);
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    const input = { targetId: target.id, handoffId: ready.handoffId, proposalDigest: ready.proposalDigest, requestId: randomUUID(), plan };
+    const receipt = service.applyCeoGoalPlan(input);
+    expect(receipt.requestId).toBe(input.requestId);
+    stores.splice(stores.indexOf(store), 1);
+    store.close();
+
+    const reopened = new WorkbenchStore(stateDir);
+    stores.push(reopened);
+    const goalWorkflow = createGoalWorkflowService(reopened);
+    const targetHandoff = createUnassignedTargetHandoffService(reopened);
+    const reopenedService = createCeoGoalPlanning({ store: reopened, goalWorkflow, unassignedTargetHandoff: targetHandoff,
+      isOwnerAction: () => true });
+    expect(reopenedService.getCeoGoalPlan({ targetId: target.id })).toMatchObject({ status: 'applied', receipt });
+    expect(reopenedService.applyCeoGoalPlan(input)).toEqual(receipt);
+    expect(() => reopenedService.applyCeoGoalPlan({ ...input, requestId: randomUUID() })).toThrow('ceo-plan-already-applied');
+    expect(reopened.listUnassignedTargets({ includeHandoffIds: true }).find(item => item.id === target.id))
+      .toMatchObject({ ceoPlanApplied: true, handoffId: receipt.handoffId });
+    expect(Number(reopened.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(1);
+    expect(Number(reopened.db.prepare('SELECT count(*) AS count FROM workbench_unassigned_target_handoffs').get().count)).toBe(1);
+  });
+
+  it('rolls back card, target link, workflow, and handoffs when dispatch fails', async () => {
+    const { store, globalOwner, target, card, goalWorkflow, targetHandoff } = await fixture();
+    const prepared = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff: targetHandoff, isOwnerAction: () => true })
+      .prepareCeoGoalPlan({ targetId: target.id });
+    const plan = { reason: '新卡草案', kind: 'new', title: '回滚专用新卡', projectName: '合成项目', ownerId: globalOwner.id,
+      steps: [{ title: '整理结果', acceptance: '整理结果可核对' }] };
+    completePlan(store, prepared, plan);
+    const ready = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff: targetHandoff, isOwnerAction: () => true })
+      .getCeoGoalPlan({ targetId: target.id });
+    const failingWorkflow = { update(input) {
+      if (input.action === 'dispatch') throw new Error('synthetic-dispatch-failure');
+      return goalWorkflow.update(input);
+    } };
+    const failingService = createCeoGoalPlanning({ store, goalWorkflow: failingWorkflow,
+      unassignedTargetHandoff: targetHandoff, isOwnerAction: () => true });
+    const initialCards = Number(store.db.prepare('SELECT count(*) AS count FROM workbench_cards').get().count);
+    const initialHandoffs = Number(store.db.prepare('SELECT count(*) AS count FROM workbench_handoffs').get().count);
+    expect(() => failingService.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan })).toThrow('synthetic-dispatch-failure');
+    expect(store.getUnassignedTarget(target.id).cardId).toBe(card.id);
+    expect(store.getCardByTitle?.(plan.title) ?? store.db.prepare('SELECT id FROM workbench_cards WHERE title=?').get(plan.title)).toBeFalsy();
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_cards').get().count)).toBe(initialCards);
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_handoffs').get().count)).toBe(initialHandoffs);
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(0);
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_unassigned_target_handoffs').get().count)).toBe(0);
+  });
+});

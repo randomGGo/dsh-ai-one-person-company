@@ -75,6 +75,12 @@
 .workbench .team-workflow-details { margin: 8px 0; padding: 8px 10px; border: 1px solid #31434e; border-radius: 8px; color: #acbdc9; font-size: 11px; line-height: 1.5; }
 .workbench .team-workflow-details summary { color: #c5d6df; cursor: pointer; }
 .workbench .team-workflow-details p { margin: 6px 0; white-space: pre-wrap; }
+.workbench .ceo-goal-plan { display: grid; gap: 8px; min-width: 0; margin: 8px 0; padding: 12px; border: 1px solid var(--wb-quiet-line, #31434e); border-radius: 8px; }
+.workbench .ceo-goal-plan :is(h3, p) { margin: 0; overflow-wrap: anywhere; }
+.workbench .ceo-goal-plan > .button { justify-self: start; }
+.workbench .ceo-goal-plan fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; border: 1px solid var(--wb-quiet-line, #31434e); border-radius: 6px; }
+.workbench .ceo-goal-plan fieldset > label { display: grid; gap: 4px; }
+.workbench .ceo-goal-plan summary { cursor: pointer; }
 .workbench .workflow-rework-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
 .workbench .workflow-rework-comparison > section { min-width: 0; padding: 8px; border: 1px solid #31434e; border-radius: 6px; overflow-wrap: anywhere; }
 .workbench .workflow-rework-comparison h6 { margin: 0 0 6px; font-size: inherit; }

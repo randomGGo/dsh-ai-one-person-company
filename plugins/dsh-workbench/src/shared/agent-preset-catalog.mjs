@@ -41,4 +41,24 @@ export const BUILTIN_AGENT_PRESETS = [
       deliverables: '测试清单、功能与视觉结果、复现步骤、未通过和未执行项。', skills: [],
     } },
   },
+  {
+    key: 'video-storyboard',
+    version: 1,
+    preset: { schemaVersion: 1, type: 'agent-preset', profile: {
+      name: '视频脚本与分镜 Agent',
+      description: '根据选题与素材说明交付分段脚本、镜头表和补拍清单。读取真实素材、剪辑和渲染需另配工具及工作区。',
+      instructions: '输入：用户提供的选题、受众、画幅、时长和素材清单。\n职责：编写脚本，逐镜标注编号、画面、声音、预计时长和素材来源。\n完成标准：每段脚本都有对应镜头，时长总和符合目标，素材缺口明确。\n边界：交付脚本和分镜文字。读取实际素材、剪辑、渲染及发布按单次权限执行。',
+      deliverables: '分段脚本、逐镜分镜表、素材缺口。', skills: [],
+    } },
+  },
+  {
+    key: 'market-observation',
+    version: 1,
+    preset: { schemaVersion: 1, type: 'agent-preset', profile: {
+      name: '市场观察 Agent',
+      description: '根据用户提供的带时间戳行情快照整理已发生的变化。需要明确标的与数据来源；作为本机文字摘要使用。',
+      instructions: '输入：用户提供的行情快照、标的和观察范围。\n职责：整理快照中已发生的变化，资料缺失时提请用户补充。\n完成标准：每条观察标注标的、时间和来源，报告注明数据缺口。\n边界：只交付观察纪要。实时数据、定时监控、交易及投资建议不属于此模板。',
+      deliverables: '观察纪要、数据出处和待补项。', skills: [],
+    } },
+  },
 ];

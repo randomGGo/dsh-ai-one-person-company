@@ -6,8 +6,8 @@ import { DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 
 describe('built-in Agent template packages', () => {
   it('has stable unique keys and valid portable v1 profiles, not runtime installations', () => {
-    expect(BUILTIN_AGENT_PRESETS).toHaveLength(4);
-    expect(new Set(BUILTIN_AGENT_PRESETS.map((item) => item.key)).size).toBe(4);
+    expect(BUILTIN_AGENT_PRESETS).toHaveLength(6);
+    expect(new Set(BUILTIN_AGENT_PRESETS.map((item) => item.key)).size).toBe(6);
     for (const { preset } of BUILTIN_AGENT_PRESETS) {
       expect(validateAgentPreset(preset)).toEqual({ valid: true, preset });
       expect(preset.profile.instructions).toContain('输入：');

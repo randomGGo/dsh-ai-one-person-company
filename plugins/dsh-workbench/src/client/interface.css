@@ -467,6 +467,9 @@
 .workbench .todo-page.wb-ui-surface .workspace-task-list {
   grid-template-columns: minmax(0, 1fr);
 }
+.workbench .todo-page.wb-ui-surface .todo-workflow-child-group { flex: 1 0 100%; order: 2; margin: -4px 0 2px 18px; padding-left: 10px; border-left: 2px solid #3a596d; }
+.workbench .todo-page.wb-ui-surface .todo-workflow-child-group > summary { color: #a9c3d5; cursor: pointer; }
+.workbench .todo-page.wb-ui-surface .todo-workflow-child-group .workspace-task-list { margin-top: 8px; }
 .workbench .todo-page.wb-ui-surface .workspace-task-row { padding: 10px 12px; gap: 10px; align-items: flex-start; }
 .workbench .todo-page.wb-ui-surface .workspace-task-title { flex-wrap: wrap; justify-content: flex-start; gap: 4px 10px; }
 .workbench .todo-page.wb-ui-surface .workspace-task-title > b { flex: 1 1 10rem; }

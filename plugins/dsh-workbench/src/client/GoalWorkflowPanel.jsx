@@ -926,6 +926,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const dispatchAgent = directDispatchAgent ?? eligibleAgents.find(agent => agent.id === dispatchSelection);
         const reviewerAgent = eligibleReviewers.find(agent => agent.id === reviewerSelection);
         const filesBeforeDispatch = ['planned', 'rework'].includes(step.status) ? step.requiredFiles ?? [] : [];
+        const compactOwnerReview = (step.executionKind ?? 'local_text') === 'local_text'
+          && !(step.requiredFiles?.length) && !(step.acceptanceItems ?? []).some((item) => item.scenario);
         const executionProgress = workflowExecutionProgress(step, handoff, child);
         const executionActivity = executionProgress && workflowExecutionActivity(executionProgress.status);
         const childNeedsStart = executionProgress?.status === 'pending';
@@ -1107,7 +1109,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               {!pendingReview && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
             </section>}
             {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}
-            <details key={reviewKey} className="workflow-owner-review">
+            <details key={reviewKey} className="workflow-owner-review" open={compactOwnerReview || undefined}>
               <summary>自行复核</summary>
               <p>对照本轮成果和验收标准，记录复核结论。</p>
               {step.acceptanceItems?.length > 0 ? <fieldset className="workflow-review-checks"><legend>本轮逐项复核 · 第 {step.attempt} 轮</legend>{step.acceptanceItems.map((item) => {
@@ -1122,36 +1124,41 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                     {[['passed', '通过'], ['rework', '返工'], ['pending_verification', '待核验'], ['check_failed', '检查失败']]
                       .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select></label>
-                  {mayRecordRun && <label>检查方式<select disabled={ownerSaveBlocked} value={check.method ?? ''} onChange={(event) => editCheck(item.id, 'method', event.target.value)}>
-                    <option value="">未登记</option><option value="static">静态审阅</option><option value="run">登记实际运行</option>
-                  </select></label>}
-                  {mayRecordRun && check.method && <label>受查文件版本{check.method === 'run' ? '（必填）' : '（可选）'}
-                    <input disabled={ownerSaveBlocked} maxLength={64} value={check.fileVersion ?? ''} onChange={(event) => editCheck(item.id, 'fileVersion', event.target.value)} placeholder="Git 提交号或文件 SHA-256 指纹" />
-                  </label>}
-                  <label>运行状态<select disabled={ownerSaveBlocked} value={check.runStatus ?? check.runEvidence?.status ?? ''}
-                    onChange={(event) => editCheck(item.id, 'runStatus', event.target.value)}>
-                    <option value="">未登记</option>
-                    {mayRecordRun && check.method === 'run'
-                      ? <><option value="passed">通过</option><option value="failed">失败</option></>
-                      : <><option value="skipped">跳过</option><option value="not_run">未运行</option></>}
-                  </select></label>
-                  {mayRecordRun && check.method === 'run' && <>
-                    <label>运行环境<input disabled={ownerSaveBlocked} maxLength={240} value={check.runEnvironment ?? check.runEvidence?.environment ?? ''}
-                      onChange={(event) => editCheck(item.id, 'runEnvironment', event.target.value)} /></label>
-                    <label>运行记录位置<input disabled={ownerSaveBlocked} maxLength={500} value={check.runReference ?? check.runEvidence?.reference ?? ''}
-                      onChange={(event) => editCheck(item.id, 'runReference', event.target.value)} placeholder="例如 logs/check.txt，可在绑定工作区预览" /></label>
-                    <label>原始运行日志指纹（可选）<input disabled={ownerSaveBlocked} maxLength={64} value={check.runLogDigest ?? check.runEvidence?.logDigest ?? ''}
-                      onChange={(event) => editCheck(item.id, 'runLogDigest', event.target.value)} placeholder="日志当时记录的 SHA-256，用于核对后来读取的文件" /></label>
-                    <small>供独立复核的工作台运行报告使用报告中的 Git 提交号。运行日志的 SHA-256 填入上方日志指纹栏。</small>
-                    <WorkflowRunReproductionDraft value={recordedReproduction} disabled={ownerSaveBlocked}
-                      onChange={(value) => editCheck(item.id, 'runReproduction', value)} />
-                    {check.status === 'passed' && recordedReproduction && !workflowRunScopeMatches(recordedReproduction)
-                      && <small>实际检查范围缺失或有差异时，请记录为待核验。</small>}
-                    {(check.runStatus ?? check.runEvidence?.status) === 'failed' && check.status === 'passed'
-                      && <small>运行失败时，请将该项结果改为返工。</small>}
-                  </>}
                   <label>证据或待核验原因<textarea disabled={ownerSaveBlocked} maxLength={2000} rows={2} value={check.evidence ?? ''}
                     onChange={(event) => editCheck(item.id, 'evidence', event.target.value)} placeholder="检查过程、实际结果及可复查的证据位置" /></label>
+                  <details className="workflow-review-run-details" open={!compactOwnerReview
+                    || Boolean(check.method || check.runStatus || check.runEvidence || check.runReproduction || check.fileVersion || check.runEnvironment || check.runReference || check.runLogDigest)
+                    || undefined}>
+                    <summary>运行记录与检查范围</summary>
+                    {mayRecordRun && <label>检查方式<select disabled={ownerSaveBlocked} value={check.method ?? ''} onChange={(event) => editCheck(item.id, 'method', event.target.value)}>
+                      <option value="">未登记</option><option value="static">静态审阅</option><option value="run">登记实际运行</option>
+                    </select></label>}
+                    {mayRecordRun && check.method && <label>受查文件版本{check.method === 'run' ? '（必填）' : '（可选）'}
+                      <input disabled={ownerSaveBlocked} maxLength={64} value={check.fileVersion ?? ''} onChange={(event) => editCheck(item.id, 'fileVersion', event.target.value)} placeholder="Git 提交号或文件 SHA-256 指纹" />
+                    </label>}
+                    <label>运行状态<select disabled={ownerSaveBlocked} value={check.runStatus ?? check.runEvidence?.status ?? ''}
+                      onChange={(event) => editCheck(item.id, 'runStatus', event.target.value)}>
+                      <option value="">未登记</option>
+                      {mayRecordRun && check.method === 'run'
+                        ? <><option value="passed">通过</option><option value="failed">失败</option></>
+                        : <><option value="skipped">跳过</option><option value="not_run">未运行</option></>}
+                    </select></label>
+                    {mayRecordRun && check.method === 'run' && <>
+                      <label>运行环境<input disabled={ownerSaveBlocked} maxLength={240} value={check.runEnvironment ?? check.runEvidence?.environment ?? ''}
+                        onChange={(event) => editCheck(item.id, 'runEnvironment', event.target.value)} /></label>
+                      <label>运行记录位置<input disabled={ownerSaveBlocked} maxLength={500} value={check.runReference ?? check.runEvidence?.reference ?? ''}
+                        onChange={(event) => editCheck(item.id, 'runReference', event.target.value)} placeholder="例如 logs/check.txt，可在绑定工作区预览" /></label>
+                      <label>原始运行日志指纹（可选）<input disabled={ownerSaveBlocked} maxLength={64} value={check.runLogDigest ?? check.runEvidence?.logDigest ?? ''}
+                        onChange={(event) => editCheck(item.id, 'runLogDigest', event.target.value)} placeholder="日志当时记录的 SHA-256，用于核对后来读取的文件" /></label>
+                      <small>供独立复核的工作台运行报告使用报告中的 Git 提交号。运行日志的 SHA-256 填入上方日志指纹栏。</small>
+                      <WorkflowRunReproductionDraft value={recordedReproduction} disabled={ownerSaveBlocked}
+                        onChange={(value) => editCheck(item.id, 'runReproduction', value)} />
+                      {check.status === 'passed' && recordedReproduction && !workflowRunScopeMatches(recordedReproduction)
+                        && <small>实际检查范围缺失或有差异时，请记录为待核验。</small>}
+                      {(check.runStatus ?? check.runEvidence?.status) === 'failed' && check.status === 'passed'
+                        && <small>运行失败时，请将该项结果改为返工。</small>}
+                    </>}
+                  </details>
                 </div>;
               })}</fieldset> : <p>旧工作流未保存逐项标准，继续使用原复核方式。</p>}
               <label>复核说明<textarea disabled={ownerSaveBlocked} maxLength={1000} rows={2} value={reviewDraft.note ?? ''} onChange={(event) => changeDraft(reviewKey, 'note', event.target.value)} /></label>

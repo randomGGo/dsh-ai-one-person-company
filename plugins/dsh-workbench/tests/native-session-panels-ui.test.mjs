@@ -4,6 +4,56 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 
+it('groups ordinary Native authorization, session settings, and explicit launch in one preparation area', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { OrdinaryExecutionPreparationPanel } from './NativeSessionPanels.jsx';
+        const handoff = { id: 'fixture-preparation', agentId: 'fixture-agent', snapshot: {}, execution: { status: 'pending' } };
+        const authorization = { handoffId: handoff.id, authorizationId: 'fixture-grant', status: 'active',
+          provider: 'fixture-provider', model: 'fixture-model', modelRequests: 1, maxModelRequests: 4, expiresAt: Date.now() + 60000 };
+        const adapter = {
+          getNativeTextAuthorization: async () => authorization,
+          getManagedSessionReuseChoice: async () => ({ mode: 'unselected', nativeSessionSettingsOptions: {
+            workspaces: [{ id: 'fixture-workspace', label: '合成工作区' }], permissionPresets: [{ value: 'workspace-write' }],
+          } }),
+          listManagedSessionReuseCandidates: async () => [], previewManagedSessionReuse: async () => ({}),
+          issueManagedSessionHistoryGrant: async () => ({}), chooseManagedSessionForHandoff: async () => ({}),
+          revokeManagedSessionHistoryGrant: async () => ({}),
+        };
+        createRoot(document.getElementById('root')).render(<OrdinaryExecutionPreparationPanel adapter={adapter} handoff={handoff}
+          authorization={authorization} formatDate={() => '合成有效期'} startAction={<button type="button">明确启动合成任务</button>} />);
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({
+    executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    await page.setContent('<!doctype html><div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    const preparation = page.getByRole('region', { name: '普通任务执行准备' });
+    await preparation.getByRole('heading', { name: '执行准备', exact: true }).waitFor();
+    await preparation.getByText('受控 DSH 文本执行授权：已授权', { exact: true }).click();
+    await preparation.getByText(/fixture-provider\/fixture-model/).waitFor();
+    await preparation.getByText(/模型请求额度.*已用 1\/4.*当前可用 3 次/).waitFor();
+    await preparation.getByRole('combobox', { name: /^工作区/ }).waitFor();
+    await preparation.getByLabel('权限预设').waitFor();
+    await preparation.getByRole('button', { name: '明确启动合成任务', exact: true }).waitFor();
+  } finally {
+    await browser.close();
+  }
+}, 15_000);
+
 it('reads delegation budget again after a parent session change and ignores the previous read', async () => {
   const { outputFiles } = await build({
     stdin: {

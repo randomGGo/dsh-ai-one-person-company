@@ -7,6 +7,32 @@ import { AiWorkspacePage, TodoPage } from '../src/client/WorkspacePages.jsx';
 import { ArchiveWorkspace } from '../src/client/ArchiveWorkspace.jsx';
 
 describe('workspace navigation data views', () => {
+  it('groups linked execution and review tasks under their main delivery and keeps search and filters direct', () => {
+    const parent = { id: '11111111-1111-4111-8111-111111111111', cardId: 'card', goal: '主交付', execution: { status: 'completed' } };
+    const executor = { id: '22222222-2222-4222-8222-222222222222', cardId: 'card', goal: '执行步骤', execution: { status: 'running' } };
+    const reviewer = { id: '33333333-3333-4333-8333-333333333333', cardId: 'card', goal: '审核步骤', execution: { status: 'completed' } };
+    const legacy = { id: '44444444-4444-4444-8444-444444444444', cardId: 'card', goal: '旧任务', execution: { status: 'pending' } };
+    const props = { handoffs: [parent, executor, reviewer, legacy], cards: [{ id: 'card', title: '交付卡' }],
+      workflowTaskRelations: [
+        { handoffId: executor.id, parentHandoffId: parent.id, stepId: 'execute', role: 'executor', attempt: 1 },
+        { handoffId: reviewer.id, parentHandoffId: parent.id, stepId: 'review', role: 'reviewer', attempt: 1, reviewRound: 1 },
+      ], executionStatus: status => status, formatDate: () => '合成日期' };
+    const render = (searchState = { filter: 'all', query: '' }) => renderToStaticMarkup(React.createElement(TodoPage, { ...props, searchState }));
+    const grouped = render();
+    expect(grouped).toContain('<details class="todo-workflow-child-group" open=""><summary>执行与审核子任务 <span>2</span></summary>');
+    expect(grouped.indexOf('主交付')).toBeLessThan(grouped.indexOf('执行步骤'));
+    expect(grouped.indexOf('主交付')).toBeLessThan(grouped.indexOf('审核步骤'));
+    expect(grouped).toContain('旧任务');
+    const numberMatch = render({ filter: 'all', query: executor.id });
+    expect(numberMatch).toContain('执行步骤');
+    expect(numberMatch).not.toContain('todo-workflow-child-group');
+    expect(render({ filter: 'active', query: '' })).toContain('执行步骤');
+    expect(render({ filter: 'active', query: '' })).not.toContain('todo-workflow-child-group');
+    const searchMatch = render({ filter: 'all', query: '审核步骤' });
+    expect(searchMatch).toContain('审核步骤');
+    expect(searchMatch).not.toContain('todo-workflow-child-group');
+  });
+
   it('keeps short task titles and bounds a single long line without splitting a surrogate pair', () => {
     const exactLimit = '目'.repeat(63) + '🔍';
     expect(taskGoalPreview(exactLimit)).toBe(exactLimit);

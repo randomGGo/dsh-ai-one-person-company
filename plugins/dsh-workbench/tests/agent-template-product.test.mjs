@@ -19,7 +19,7 @@ describe('Owner-only Agent template product integration', () => {
       expect(() => product.actions.listAgentTemplates({})).toThrow('owner-required');
       expect(() => product.actions.registerAgentTemplate({})).toThrow('owner-required');
       const result = await product.invokeOwnerAction('listAgentTemplates', [{}]);
-      expect(result.items.length).toBe(4);
+      expect(result.items.length).toBe(BUILTIN_AGENT_PRESETS.length);
       const saved = await product.invokeOwnerAction('registerAgentTemplate', [{ templateId: 'local:synthetic-owner', version: 1, preset: BUILTIN_AGENT_PRESETS[0].preset }]);
       const preview = await product.invokeOwnerAction('previewAgentTemplate', [{ templateId: saved.templateId, version: saved.version, expectedDigest: saved.digest }]);
       expect(preview.preset).toEqual(BUILTIN_AGENT_PRESETS[0].preset);

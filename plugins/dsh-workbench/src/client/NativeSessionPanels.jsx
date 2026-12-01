@@ -40,6 +40,21 @@ export function ManagedSessionChoicePanel(props) {
   return <ManagedSessionChoice key={managedSessionChoiceBinding(props.handoff, props.authorization)} {...props} />;
 }
 
+export function OrdinaryExecutionPreparationPanel({
+  adapter, handoff, authorization, allowNewAuthorization = true, allowConfiguration = true,
+  busy, formatDate, onUpdated, refreshVersion = 0, startAction, authorizationReturn, sessionReturn, onContinueToSession, onChoiceUpdated,
+}) {
+  return <section className="ordinary-execution-preparation" aria-label="普通任务执行准备">
+    <h3>执行准备</h3>
+    <NativeTextAuthorizationPanel adapter={adapter} handoff={handoff} authorization={authorization}
+      allowNewAuthorization={allowNewAuthorization} busy={busy} formatDate={formatDate} onUpdated={onUpdated}
+      onReturnToOverview={authorizationReturn} onContinueToSession={onContinueToSession} />
+    <ManagedSessionChoicePanel adapter={adapter} handoff={handoff} authorization={authorization}
+      allowConfiguration={allowConfiguration} busy={busy} refreshVersion={refreshVersion} formatDate={formatDate}
+      startAction={startAction} onReturnToOverview={sessionReturn} onChoiceUpdated={onChoiceUpdated} />
+  </section>;
+}
+
 function boundNativeSettings(choice) {
   const saved = choice?.executionChoice?.nativeSessionSettings;
   return choice?.mode === 'new' && saved && saved.nativeAuthorizationId === choice.executionChoice.nativeAuthorizationId

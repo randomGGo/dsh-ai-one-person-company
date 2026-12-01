@@ -48,6 +48,7 @@ function overviewHandoff(handoff) {
     diagnostic, result, modelSelection, telemetry } = execution;
   return {
     id, cardId, agentId, goal, createdAt,
+    ...(snapshot?.ceoPlanScope ? { ceoGoalPlanning: true } : {}),
     snapshot: {
       ...(snapshot?.purpose === 'query' ? {
         purpose: 'query',
@@ -226,9 +227,22 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
           (handoff) => handoff.cardId === detailCardId && (!detailIds || detailIds.has(handoff.id)),
         ))
         : saved;
+      const savedById = new Map(saved.map((handoff) => [handoff.id, handoff]));
       const history = {
         handoffIds: saved.map((handoff) => handoff.id),
         unreadableHandoffs,
+        workflowTaskRelations: bridge ? [] : saved.flatMap((handoff) => {
+          if (handoff.snapshot?.purpose === 'query') return [];
+          try {
+            const relation = this.product.goalWorkflow?.get?.(handoff.id);
+            const taskRelation = relation?.status === 'child' ? relation.taskRelation : null;
+            const parent = savedById.get(relation?.parentHandoffId);
+            if (!taskRelation || !['executor', 'reviewer'].includes(taskRelation.role) || !parent
+              || parent.cardId !== handoff.cardId || typeof taskRelation.stepId !== 'string') return [];
+            return [{ handoffId: handoff.id, parentHandoffId: parent.id, stepId: taskRelation.stepId,
+              role: taskRelation.role, attempt: taskRelation.attempt, ...(taskRelation.reviewRound ? { reviewRound: taskRelation.reviewRound } : {}) }];
+          } catch { return []; }
+        }),
         pendingDeliveryAcceptances: bridge ? [] : this.product.goalWorkflow?.listPendingDeliveryAcceptances?.(saved) ?? [],
         completedWorkflowHandoffIds: bridge ? [] : this.product.goalWorkflow?.listCompletedWorkflowHandoffIds?.(saved) ?? [],
         completedWorkflowDeliverySummaries: bridge ? [] : this.product.goalWorkflow?.listCompletedDeliverySummaries?.(saved) ?? [],
@@ -290,7 +304,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         ? this.store.listReviewRequests(reviewOptions) : null;
       const history = this.readWorkspaceHistory({ bridge, overview, detailCardId, detailHandoffIds, databaseVersion });
       const { handoffs, overviewHandoffsRevision, unreadableHandoffs, pendingDeliveryAcceptances, completedWorkflowHandoffIds,
-        completedWorkflowDeliverySummaries, activeWorkflowSteps, handoffIds } = history;
+        completedWorkflowDeliverySummaries, activeWorkflowSteps, workflowTaskRelations, handoffIds } = history;
       const unreadableHandoffIds = new Set(unreadableHandoffs.map(({ handoffId }) => handoffId));
       const findHandoff = (handoffId) => (history.overviewHandoffs ?? handoffs).find((handoff) => handoff.id === handoffId) ?? null;
       const ceoManualPatrol = this.product.ceoManualOperations?.getLatest?.(findHandoff) ?? null;
@@ -320,7 +334,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         reviewRequests: earlyReviews && this.workspaceDatabaseVersion() === databaseVersion
           ? earlyReviews : this.store.listReviewRequests(reviewOptions),
         workflowDecisions: this.product.goalWorkflowContinuation?.listWorkspaceDecisions?.(unreadableHandoffIds) ?? [],
-        ...(!bridge ? { pendingDeliveryAcceptances, completedWorkflowHandoffIds, completedWorkflowDeliverySummaries, activeWorkflowSteps } : {}),
+        ...(!bridge ? { pendingDeliveryAcceptances, completedWorkflowHandoffIds, completedWorkflowDeliverySummaries, activeWorkflowSteps, workflowTaskRelations } : {}),
         executionPermissionRequests,
         osActionProposals: bridge ? this.store.listOsActionProposals().map(({ proposalId, status }) => ({ proposalId, status }))
           : this.store.listOsActionProposals(), cardLinks,

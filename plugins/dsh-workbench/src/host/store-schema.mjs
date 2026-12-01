@@ -307,6 +307,16 @@ export const WORKBENCH_SCHEMA_DDL = `
     created_at TEXT NOT NULL
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_workbench_unassigned_targets_created ON workbench_unassigned_targets(created_at DESC);
+  CREATE TABLE IF NOT EXISTS workbench_ceo_goal_plans (
+    target_id TEXT PRIMARY KEY REFERENCES workbench_unassigned_targets(id) ON DELETE CASCADE,
+    target_revision INTEGER NOT NULL,
+    handoff_id TEXT UNIQUE NOT NULL REFERENCES workbench_handoffs(id) ON DELETE CASCADE,
+    previous_handoff_id TEXT,
+    clarification TEXT NOT NULL,
+    scope_json TEXT NOT NULL,
+    confirmation_digest TEXT,
+    receipt_json TEXT
+  ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_workbench_handoffs_created ON workbench_handoffs(created_at DESC);
   CREATE TABLE IF NOT EXISTS workbench_review_requests (
     id TEXT PRIMARY KEY,

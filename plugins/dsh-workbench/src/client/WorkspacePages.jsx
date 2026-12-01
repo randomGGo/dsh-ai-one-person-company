@@ -2410,7 +2410,7 @@ function AcceptedDeliveryHistory({ receipts, handoffById, cardById, displayGoals
   </section>;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, savedGoalAttribution, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, showingAcceptance = false, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, savedGoalAttribution, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, workflowTaskRelations = EMPTY_TODO_RECORDS, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, showingAcceptance = false, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = showingAcceptance ? { filter: 'followUp', query: '' } : searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2545,6 +2545,26 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const allMatchedCount = allMatches?.reduce((count, group) => count + group.items.length, 0) ?? matchedCount;
   const hasMatchesOutsideFilter = allMatchedCount > matchedCount;
   const resultNeedle = numberLookup ? '' : query.trim().toLocaleLowerCase();
+  const workflowChildrenByParent = useMemo(() => {
+    if (query.trim() || filter === 'recent' || filter === 'waiting') return new Map();
+    const taskById = new Map(handoffs.map((task) => [task.id, task]));
+    const visibleIds = new Set(groups.flatMap((group) => group.items.map((task) => task.id)));
+    const childrenByParent = new Map();
+    for (const relation of workflowTaskRelations) {
+      if (!['executor', 'reviewer'].includes(relation?.role) || !visibleIds.has(relation.handoffId)
+        || !visibleIds.has(relation.parentHandoffId) || relation.handoffId === relation.parentHandoffId) continue;
+      const child = taskById.get(relation.handoffId);
+      const parent = taskById.get(relation.parentHandoffId);
+      if (!child || !parent || child.cardId !== parent.cardId) continue;
+      if (!childrenByParent.has(parent.id)) childrenByParent.set(parent.id, []);
+      childrenByParent.get(parent.id).push(child);
+    }
+    return childrenByParent;
+  }, [query, filter, groups, handoffs, workflowTaskRelations]);
+  const nestedWorkflowTaskIds = useMemo(() => new Set([...workflowChildrenByParent.values()].flat().map((task) => task.id)), [workflowChildrenByParent]);
+  const displayGroups = nestedWorkflowTaskIds.size
+    ? groups.map((group) => ({ ...group, totalCount: group.items.length, items: group.items.filter((task) => !nestedWorkflowTaskIds.has(task.id)) })).filter((group) => group.items.length)
+    : groups;
   const showAllTasks = () => { setFilter('all'); allTasksControl.current?.focus(); };
   const deliveryReadKey = ({ handoffId, stepId, attempt }) => `delivery:${handoffId}:${stepId}:${attempt}`;
   const reviewFeedbackOnRow = reviewReadFeedback && (
@@ -2696,11 +2716,11 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       {hasMatchesOutsideFilter && <button className="button" type="button" aria-controls="todo-task-results" onClick={showAllTasks}>查看全部 {allMatchedCount} 条匹配</button>}
     </div>}
     <div id="todo-task-results" ref={resultsRef} className="todo-groups" role="region" aria-label="任务筛选结果" tabIndex={-1}>
-      {taskReadFeedback && !groups.some(group => group.id === taskReadFeedback.group) && taskReadFeedback.content}
-      {groups.map((group) =>
+      {taskReadFeedback && !displayGroups.some(group => group.id === taskReadFeedback.group) && taskReadFeedback.content}
+      {displayGroups.map((group) =>
       <TodoTaskGroup key={JSON.stringify([filter, query.trim().toLocaleLowerCase(), group.id])} group={group} cards={cards} busy={busy}
         readFeedback={taskReadFeedback} displayGoals={displayGoals}
-        onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} numberKind={numberLookup?.kind} resultNeedle={resultNeedle} fullSummaries={fullSummaries} />
+        onView={onViewHandoff} executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} numberKind={numberLookup?.kind} resultNeedle={resultNeedle} fullSummaries={fullSummaries} workflowChildrenByParent={workflowChildrenByParent} />
     )}
       {(unreadableMatches.length > 0 || showUnreadableWorkspace) && <TodoUnreadableResult key={query.trim()}
         tasks={unreadableMatches} cards={cards} displayGoals={displayGoals}
@@ -2820,7 +2840,7 @@ function TaskResultPreview({ summary, matchExcerpt, coordinator = false, id }) {
   return text ? <small className="task-result-preview">{label}：{taskGoalPreview(text)}</small> : null;
 }
 
-function TodoTaskGroup({ group, cards, displayGoals, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, numberKind, resultNeedle, fullSummaries, readFeedback }) {
+function TodoTaskGroup({ group, cards, displayGoals, busy, onView, executionStatus, formatDate, activityById, handoffById, activeTaskId, numberKind, resultNeedle, fullSummaries, readFeedback, workflowChildrenByParent }) {
   const headingId = useId();
   const [limit, setLimit] = useState(TODO_TASK_BATCH_SIZE);
   const section = useRef(null);
@@ -2834,10 +2854,11 @@ function TodoTaskGroup({ group, cards, displayGoals, busy, onView, executionStat
   const total = group.items.length;
   const remaining = Math.max(0, total - limit);
   return <section className={`todo-group todo-${group.id}`} ref={section} aria-labelledby={headingId}>
-    <h3 id={headingId}>{group.label}<span>{total}</span></h3>
+    <h3 id={headingId}>{group.label}<span>{group.totalCount ?? total}</span></h3>
     <TaskList items={remaining > 0 ? group.items.slice(0, limit) : group.items} cards={cards} busy={busy} onView={onView}
       readGroup={group.id} readFeedback={readFeedback} displayGoals={displayGoals}
-      executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} emptyText="暂无记录。" numberKind={numberKind} resultNeedle={resultNeedle} fullSummaries={fullSummaries} />
+      executionStatus={executionStatus} formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} emptyText="暂无记录。" numberKind={numberKind} resultNeedle={resultNeedle} fullSummaries={fullSummaries}
+      workflowChildrenByParent={workflowChildrenByParent} />
     {remaining > 0 && <button className="button" type="button" aria-label={`加载更多${group.label}任务，剩余 ${remaining} 条`} onClick={() => {
       focusTaskIndex.current = limit;
       setLimit(limit + TODO_TASK_BATCH_SIZE);
@@ -2845,7 +2866,7 @@ function TodoTaskGroup({ group, cards, displayGoals, busy, onView, executionStat
   </section>;
 }
 
-function TaskList({ items, cards, displayGoals, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId, numberKind, resultNeedle, fullSummaries, readGroup, readFeedback }) {
+function TaskList({ items, cards, displayGoals, busy, onView, executionStatus, formatDate, emptyText, activityById, handoffById, activeTaskId, numberKind, resultNeedle, fullSummaries, readGroup, readFeedback, workflowChildrenByParent }) {
   const listId = useId();
   const cardById = new Map(cards.map((card) => [card.id, card]));
   const feedback = readFeedback?.group === readGroup ? readFeedback : null;
@@ -2899,7 +2920,8 @@ function TaskList({ items, cards, displayGoals, busy, onView, executionStatus, f
     const viewTask = <button className="button" disabled={busy} type="button" onClick={(event) => viewFromRow(item, {
       openDeliverables: !numberKind && Boolean(result && activity), trigger: event.currentTarget,
     })} aria-label={`${viewLabel}：${taskName}`} aria-describedby={descriptionId}>{viewLabel}</button>;
-    return <article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} key={item.id} tabIndex={activity ? -1 : undefined}
+    const workflowChildren = workflowChildrenByParent?.get(item.id) ?? [];
+    return <React.Fragment key={item.id}><article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} tabIndex={activity ? -1 : undefined}
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
       <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}{numberLabel && <span aria-hidden="true"> · {numberLabel}</span>}</span>
         {goalExcerpt && <small id={matchId} className="task-result-preview">目标匹配：{goalExcerpt}</small>}
@@ -2928,7 +2950,13 @@ function TaskList({ items, cards, displayGoals, busy, onView, executionStatus, f
         {result && viewTask}
       </div> : viewTask}
       {feedback?.taskId === item.id && feedback.content}
-    </article>;
+      {workflowChildren.length > 0 && <details className="todo-workflow-child-group" open>
+      <summary>执行与审核子任务 <span>{workflowChildren.length}</span></summary>
+      <TaskList items={workflowChildren} cards={cards} displayGoals={displayGoals} busy={busy} onView={onView} executionStatus={executionStatus}
+        formatDate={formatDate} activityById={activityById} handoffById={handoffById} activeTaskId={activeTaskId} numberKind={numberKind}
+        resultNeedle={resultNeedle} fullSummaries={fullSummaries} readGroup={readGroup} readFeedback={readFeedback} />
+      </details>}
+    </article></React.Fragment>;
   })}</div>;
 }
 

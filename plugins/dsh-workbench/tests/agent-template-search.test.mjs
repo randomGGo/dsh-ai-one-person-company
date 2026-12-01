@@ -58,8 +58,8 @@ describe('latest Agent template search', () => {
       } while (afterId);
       expect(items).toHaveLength(11);
       expect(new Set(items.map((item) => item.templateId)).size).toBe(11);
-      expect(service.listAgentTemplates({ source: 'builtin' }).items).toHaveLength(4);
-      expect(service.listAgentTemplates().items).toHaveLength(16);
+      expect(service.listAgentTemplates({ source: 'builtin' }).items).toHaveLength(BUILTIN_AGENT_PRESETS.length);
+      expect(service.listAgentTemplates().items).toHaveLength(BUILTIN_AGENT_PRESETS.length + 12);
       expect(service.listAgentTemplates({ query: '不存在' })).toMatchObject({ items: [], nextAfterId: null });
       expect(db.prepare('SELECT total_changes() AS count').get().count).toBe(before);
     } finally { db.close(); }
@@ -73,7 +73,7 @@ describe('latest Agent template search', () => {
       }
       const input = {}; Object.defineProperty(input, 'query', { enumerable: true, get() { throw new Error('must-not-invoke'); } });
       expect(() => service.listAgentTemplates(input)).toThrow('invalid-input');
-      expect(service.listAgentTemplates().items).toHaveLength(4);
+      expect(service.listAgentTemplates().items).toHaveLength(BUILTIN_AGENT_PRESETS.length);
     } finally { db.close(); }
   });
 });

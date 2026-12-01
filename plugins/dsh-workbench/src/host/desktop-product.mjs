@@ -7,6 +7,7 @@ import { createGoalWorkflowContinuation } from './goal-workflow-continuation.mjs
 import { createGoalWorkflowChangeDriver } from './goal-workflow-change-driver.mjs';
 import { createContextGovernanceService } from './context-governance.mjs';
 import { createUnassignedTargetHandoffService } from './unassigned-target-handoff.mjs';
+import { createCeoGoalPlanning } from './ceo-goal-planning.mjs';
 import { createTargetAttributionIntake } from './target-attribution-intake.mjs';
 import { ensureCompanyRoles } from './preview-company-roles.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -1246,6 +1247,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         || !forContinuation && continuationSessionMode !== 'same-session') throw new Error('managed-session-continuation-mode-invalid');
       const handoff = store.getHandoff(handoffId);
       if (!handoff) throw new Error('handoff-not-found');
+      if (handoff.snapshot?.ceoPlanScope && (forContinuation || allowDshFileTools
+        || !store.isCurrentCeoGoalPlanHandoff(handoffId))) throw new Error('ceo-plan-scope-unavailable');
       const controlledContinuation = forContinuation && isControlledInterruptedHandoff(store, handoffId)
         ? await ceoControlledPatrol?.interruptedContinuationBinding(handoffId) : null;
       const workflowRecovery = forContinuation ? await workflowRecoveryPreview(handoffId) : null;
@@ -1290,6 +1293,11 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     async issue(input) {
       const preview = await this.preview({ handoffId: input.handoffId, forContinuation: input.forContinuation === true,
         continuationSessionMode: input.continuationSessionMode ?? 'same-session', allowDshFileTools: input.allowDshFileTools === true });
+      if (store.getHandoff(input.handoffId)?.snapshot?.ceoPlanScope && (input.maxModelRequests !== 1
+        || !Number.isFinite(input.expiresAt) || input.expiresAt > Date.now() + 600_000
+        || input.allowArchiveExcerpts || !store.isCurrentCeoGoalPlanHandoff(input.handoffId))) {
+        throw new Error('ceo-plan-authorization-changed');
+      }
       const controlledContinuationDigest = preview.controlledContinuation
         ? createHash('sha256').update(JSON.stringify(preview.controlledContinuation), 'utf8').digest('hex') : null;
       if (controlledContinuationDigest !== (input.expectedControlledContinuationDigest ?? null)) {
@@ -1373,6 +1381,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         || currentRoute.provider !== grant.provider || currentRoute.model !== grant.model) return { authorized: false, covered: true };
       const archiveBindingId = grant?.allowArchiveExcerpts ? await currentArchiveBinding() : null;
       if (grant?.allowArchiveExcerpts && !archiveBindingId) return { authorized: false, covered: true };
+      if (handoff.snapshot?.ceoPlanScope && !store.isCurrentCeoGoalPlanHandoff(binding.handoffId)) return { authorized: false, covered: true };
       return store.authorizeNativeModelRequest({ attemptId, sessionId, requestId, provider, model, archiveBindingId });
     },
     async authorizeModelRoute({ handoffId, sessionId, requestId, provider, model }) {
@@ -1386,6 +1395,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         || currentRoute.provider !== grant.provider || currentRoute.model !== grant.model) return { authorized: false, covered: true };
       const archiveBindingId = grant?.allowArchiveExcerpts ? await currentArchiveBinding() : null;
       if (grant?.allowArchiveExcerpts && !archiveBindingId) return { authorized: false, covered: true };
+      if (handoff.snapshot?.ceoPlanScope && !store.isCurrentCeoGoalPlanHandoff(handoffId)) return { authorized: false, covered: true };
       return store.authorizeNativeModelRoute({ handoffId, sessionId, requestId, provider, model, archiveBindingId });
     },
     async authorizeToolOperation(input) {
@@ -2145,13 +2155,15 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       }
     },
   };
+  const ceoGoalPlanning = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
   if (Object.keys(coreActions).some((action) => Object.hasOwn(extensionProduct.actions, action))
-    || Object.keys(agentTemplates).some((action) => Object.hasOwn(extensionProduct.actions, action)
+    || [...Object.keys(agentTemplates), ...Object.keys(ceoGoalPlanning)].some((action) => Object.hasOwn(extensionProduct.actions, action)
       || Object.hasOwn(coreActions, action) || Object.hasOwn(executionPermissionActions, action))) {
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2217,6 +2229,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   return {
     capabilities: Object.freeze({
       companyRolesCapability: true,
+      ceoGoalPlanningCapability: true,
       cardArchiveCapability: true,
       agentTemplateRegistryCapability: true,
       goalWorkflowCapability: true,
@@ -2424,6 +2437,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
+      for (const method of Object.keys(ceoGoalPlanning)) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');

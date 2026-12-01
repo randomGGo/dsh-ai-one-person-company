@@ -2340,6 +2340,64 @@ describe('Native text host product integration', () => {
     }
   });
 
+  it('turns one explicitly authorized CEO request into a proposal and leaves the confirmed first task pending', async () => {
+    const f = await fixture();
+    const gate = { started: deferred(), release: deferred() };
+    f.sessionController.setFirstFollowGate(gate);
+    const invoke = (method, input) => f.product.invokeOwnerAction(method, [input]);
+    const goal = '给合成Native任务整理安装说明';
+    try {
+      const target = await invoke('saveCeoPlanningTarget', { requestId: randomUUID(), goal });
+      const input = { targetId: target.id };
+      const initial = await invoke('prepareCeoGoalPlan', input);
+      expect(() => f.executor.start(initial.handoffId)).toThrow('ceo-plan-scope-unavailable');
+      const authorize = async (handoffId, maxModelRequests = 1) => {
+        const preview = await invoke('getNativeTextAuthorizationPreview', { handoffId });
+        expect(preview.archiveExcerptsAvailable).toBe(false);
+        return invoke('issueNativeTextAuthorization', { handoffId, maxModelRequests, expiresAt: Date.now() + 60_000,
+          expectedPreviewDigest: preview.previewDigestWithoutArchive, allowArchiveExcerpts: false, allowDshFileTools: false });
+      };
+      await expect(authorize(initial.handoffId, 2)).rejects.toThrow('ceo-plan-authorization-changed');
+      await authorize(initial.handoffId);
+      f.store.updateUnassignedTargetCard({ ...input, expectedCardId: null, cardId: f.card.id });
+      expect(() => f.executor.start(initial.handoffId)).toThrow('ceo-plan-scope-unavailable');
+
+      const prepared = await invoke('prepareCeoGoalPlan', { ...input, previousHandoffId: initial.handoffId });
+      await authorize(prepared.handoffId);
+      const starting = f.executor.start(prepared.handoffId);
+      const { request, agent } = await waitForPrompt(f, starting);
+      projectPromptRequest(f, agent, request);
+      const prompt = request.content[0].text;
+      expect(prompt).toContain(goal);
+      expect(prompt).toContain(f.employee.id);
+      expect(prompt).not.toContain('SYNTHETIC_PRIVATE_MARKER');
+      expect(prompt).not.toContain(f.card.description);
+      f.sessionController.acceptPrompt(request.sessionId);
+      await starting;
+      await gate.started.promise;
+      const route = await f.runtime.request(agent, 1);
+      await f.runtime.stream(agent, route, () => (async function* () { yield 'synthetic CEO draft'; })());
+      expect(f.store.getNativeTextAuthorization(prepared.handoffId).modelRequests).toBe(1);
+      const plan = { kind: 'existing', cardId: f.card.id, ownerId: f.employee.id, reason: '沿用现有业务卡片',
+        steps: [{ title: '整理安装说明', acceptance: '列出安装步骤和核对方式', executionKind: 'local_text' }] };
+      gate.release.resolve({ frames: [
+        { type: 'event', event: { seq: 3, type: 'assistant/message', data: { turn: 1,
+          message: { content: [{ type: 'text', text: JSON.stringify({ version: 1, summary: JSON.stringify(plan), metrics: [] }) }] } } } },
+        { type: 'event', event: { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
+      ] });
+      await vi.waitFor(() => expect(f.store.getHandoff(prepared.handoffId).execution.status).toBe('completed'));
+      const ready = await invoke('getCeoGoalPlan', input);
+      expect(ready).toMatchObject({ status: 'ready', proposal: plan });
+      expect(f.store.listUnassignedTargets({ includeHandoffIds: true }).find(item => item.id === target.id).handoffId).toBeNull();
+      const receipt = await invoke('applyCeoGoalPlan', { ...input, handoffId: ready.handoffId, proposalDigest: ready.proposalDigest,
+        requestId: randomUUID(), plan: ready.proposal });
+      expect(f.store.getHandoff(receipt.firstTaskId).execution).toMatchObject({ status: 'pending', sessionId: null });
+    } finally {
+      gate.release.resolve({ frames: [] });
+      await f.executor.dispose(); await f.scheduler.dispose(); await f.toolGate.dispose(); await f.product.close();
+    }
+  });
+
   it('answers a question-only query without a card or archive access through the real Native gate', async () => {
     const f = await fixture({ query: true, noCardQuery: true, allowArchiveExcerpts: false, maxModelRequests: 2 });
     const gate = { started: deferred(), release: deferred() };

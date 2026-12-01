@@ -1,0 +1,130 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
+import { normalizeCeoGoalPlan, parseCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
+
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const canAnswerAgain = new Set(['question', 'invalid', 'failed', 'stale']);
+
+export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction }) {
+  const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_plans WHERE target_id=?');
+  const targetRow = store.db.prepare('SELECT revision,card_id FROM workbench_unassigned_targets WHERE id=?');
+  const requireOwner = () => {
+    if (!isOwnerAction()) throw new Error('owner-required');
+  };
+  const cardOption = ({ id, title, projectName, responsibleAgentId }) => ({ id, title, projectName, responsibleAgentId });
+  const memberOption = ({ id, name, projectName, roleLabel }) => ({ id, name, projectName, roleLabel });
+
+  function read(targetId) {
+    const row = find.get(targetId);
+    if (!row) return { status: 'idle' };
+    if (row.receipt_json) return { status: 'applied', receipt: JSON.parse(row.receipt_json) };
+    const scope = JSON.parse(row.scope_json);
+    const task = store.getHandoff(row.handoff_id);
+    const current = targetRow.get(targetId);
+    const status = task?.execution.status;
+    const evidence = task?.execution.result?.summary;
+    let plan = status === 'completed' ? parseCeoGoalPlan(evidence) : null;
+    try { plan?.steps?.forEach(step => normalizeRequiredFiles(step.requiredFiles)); }
+    catch { plan = null; }
+    const proposal = plan && (plan.kind !== 'existing' || scope.cards.some(card => card.id === plan.cardId))
+      && (!plan.ownerId || scope.members.some(member => member.id === plan.ownerId)) ? plan : null;
+    const proposedCard = proposal?.kind === 'existing' ? store.getCard(proposal.cardId) : null;
+    const cardChanged = proposal?.kind === 'existing' && (!proposedCard || proposedCard.archivedAt
+      || digest(scope.cards.find(card => card.id === proposal.cardId)) !== digest(cardOption(proposedCard)));
+    return { handoffId: row.handoff_id, scope,
+      status: current?.revision !== row.target_revision || unassignedTargetHandoff.get(targetId) || cardChanged ? 'stale'
+        : status === 'completed' ? proposal?.kind === 'question' ? 'question' : proposal ? 'ready' : 'invalid'
+          : status === 'pending' ? 'prepared' : ['queued', 'starting', 'running'].includes(status) ? 'working'
+            : ['interrupted', 'queued_paused'].includes(status) ? 'unconfirmed' : 'failed',
+      ...(proposal && { proposal, proposalDigest: digest([row.handoff_id, evidence]) }),
+    };
+  }
+
+  function prepare({ targetId, previousHandoffId = null, clarification = '' }) {
+    requireOwner();
+    if (typeof clarification !== 'string' || clarification.trim().length > 500) throw new Error('ceo-plan-invalid-clarification');
+    const answer = clarification.trim();
+    return store.transaction(() => {
+      const target = store.getUnassignedTarget(targetId);
+      const current = targetRow.get(targetId);
+      if (!target || !current || unassignedTargetHandoff.get(targetId)) throw new Error('ceo-plan-target-unavailable');
+      const previous = find.get(targetId);
+      if (previous && (!previousHandoffId || previous.previous_handoff_id === previousHandoffId && previous.clarification === answer)) {
+        return read(targetId);
+      }
+      if (previous && (previous.handoff_id !== previousHandoffId || !canAnswerAgain.has(read(targetId).status))) {
+        throw new Error('ceo-plan-retry-unavailable');
+      }
+      const cards = store.listCards().sort((a, b) => Number(b.id === current.card_id) - Number(a.id === current.card_id)
+        || Number(target.goal.includes(b.title)) - Number(target.goal.includes(a.title))).slice(0, 24).map(cardOption);
+      const chosenOwners = new Set(cards.map(card => card.responsibleAgentId).filter(Boolean));
+      const members = store.listAgents().filter(agent => agent.id !== DEFAULT_CEO_AGENT_ID && agent.status === 'enabled')
+        .sort((a, b) => Number(chosenOwners.has(b.id)) - Number(chosenOwners.has(a.id)))
+        .slice(0, 36).map(memberOption);
+      const scope = { cards, members, chosenCardId: current.card_id, clarification: answer };
+      const task = store.createHandoff({ requestId: randomUUID(), goal: target.goal, cardId: null,
+        agentId: DEFAULT_CEO_AGENT_ID, query: true, queryScope: { version: 1, kind: 'question-only' } },
+      null, { ceoPlanScope: scope });
+      store.db.prepare(`INSERT INTO workbench_ceo_goal_plans
+        (target_id,target_revision,handoff_id,previous_handoff_id,clarification,scope_json) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(target_id) DO UPDATE SET target_revision=excluded.target_revision,handoff_id=excluded.handoff_id,
+        previous_handoff_id=excluded.previous_handoff_id,clarification=excluded.clarification,scope_json=excluded.scope_json`)
+        .run(targetId, current.revision, task.id, previousHandoffId, answer, JSON.stringify(scope));
+      return read(targetId);
+    });
+  }
+
+  function apply({ targetId, handoffId, proposalDigest, requestId, plan: input }) {
+    requireOwner();
+    if (requestId !== undefined && (typeof requestId !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) throw new Error('invalid-request-id');
+    const plan = normalizeCeoGoalPlan(input);
+    if (plan.kind === 'question' || !plan.ownerId || plan.ownerId === DEFAULT_CEO_AGENT_ID) throw new Error('ceo-plan-owner-required');
+    plan.steps.forEach(step => normalizeRequiredFiles(step.requiredFiles));
+    const confirmationDigest = digest([handoffId, proposalDigest, requestId ?? null, plan]);
+    return store.transaction(() => {
+      const row = find.get(targetId);
+      if (row?.receipt_json) {
+        if (row.confirmation_digest !== confirmationDigest) throw new Error('ceo-plan-already-applied');
+        return JSON.parse(row.receipt_json);
+      }
+      const current = read(targetId);
+      if (current.status !== 'ready' || current.handoffId !== handoffId || current.proposalDigest !== proposalDigest) {
+        throw new Error('ceo-plan-stale');
+      }
+      const expected = targetRow.get(targetId);
+      let card;
+      if (plan.kind === 'existing') {
+        const frozen = current.scope.cards.find(item => item.id === plan.cardId);
+        const live = store.getCard(plan.cardId);
+        if (!frozen || !live || live.archivedAt || digest(frozen) !== digest(cardOption(live))) throw new Error('ceo-plan-card-changed');
+        store.requireEligibleAgent(plan.ownerId, live.projectName);
+        if (live.responsibleAgentId && live.responsibleAgentId !== plan.ownerId) throw new Error('ceo-plan-card-owner-changed');
+        card = live.responsibleAgentId ? live : store.saveCard({ ...live, responsibleAgentId: plan.ownerId });
+      } else {
+        store.requireEligibleAgent(plan.ownerId, plan.projectName);
+        card = store.saveCard({ id: randomUUID(), createOnly: true, title: plan.title,
+          projectName: plan.projectName, responsibleAgentId: plan.ownerId, description: '' });
+      }
+      store.updateUnassignedTargetCard({ targetId, cardId: card.id, expectedCardId: expected.card_id });
+      const root = unassignedTargetHandoff.create(targetId);
+      const workflow = goalWorkflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized', steps: plan.steps });
+      const dispatched = goalWorkflow.update({ handoffId: root.id, action: 'dispatch',
+        stepId: workflow.steps[0].id, agentId: plan.ownerId, attempt: 0 });
+      const firstTaskId = dispatched.steps[0].childHandoffId;
+      if (store.getHandoff(firstTaskId)?.execution.status !== 'pending') throw new Error('ceo-plan-dispatch-unconfirmed');
+      const receipt = { targetId, cardId: card.id, handoffId: root.id, firstTaskId, ...(requestId && { requestId }) };
+      store.db.prepare('UPDATE workbench_ceo_goal_plans SET confirmation_digest=?, receipt_json=? WHERE target_id=?')
+        .run(confirmationDigest, JSON.stringify(receipt), targetId);
+      return receipt;
+    });
+  }
+
+  return Object.freeze({
+    saveCeoPlanningTarget(input) { requireOwner(); return store.saveUnassignedTarget(input); },
+    getCeoGoalPlan({ targetId }) { requireOwner(); return read(targetId); },
+    prepareCeoGoalPlan: prepare,
+    applyCeoGoalPlan: apply,
+  });
+}

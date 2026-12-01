@@ -2782,7 +2782,9 @@ export class WorkbenchStore {
     const projection = includeHandoffIds ? `, link.handoff_id, (
       SELECT json_group_array(attribution.handoff_id ORDER BY attribution.target_revision DESC)
       FROM workbench_unassigned_target_attribution_handoffs attribution WHERE attribution.target_id=target.id
-    ) AS attribution_handoff_ids` : '';
+    ) AS attribution_handoff_ids, EXISTS(
+      SELECT 1 FROM workbench_ceo_goal_plans plan WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
+    ) AS ceo_plan_applied` : '';
     const join = includeHandoffIds ? 'LEFT JOIN workbench_unassigned_target_handoffs link ON link.target_id=target.id' : '';
     return this.db.prepare(`SELECT target.*${projection} FROM workbench_unassigned_targets target
       ${join} ORDER BY target.created_at DESC`).all()
@@ -2790,7 +2792,8 @@ export class WorkbenchStore {
         const target = this.toUnassignedTarget(row);
         if (!includeHandoffIds) return target;
         const attributionHandoffIds = JSON.parse(row.attribution_handoff_ids);
-        return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds };
+        return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds,
+          ...(row.ceo_plan_applied && { ceoPlanApplied: true }) };
       });
   }
 
@@ -2877,7 +2880,7 @@ export class WorkbenchStore {
     });
   }
 
-  createHandoff(input, onCreated = null, { requireNew = false } = {}) {
+  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null } = {}) {
     if (typeof requireNew !== 'boolean') throw new Error('invalid-handoff-require-new');
     if (onCreated !== null && typeof onCreated !== 'function') throw new Error('invalid-handoff-callback');
     if (Object.hasOwn(input ?? {}, 'purpose') || input?.query !== undefined && input.query !== true) throw new Error('invalid-handoff-query');
@@ -2887,6 +2890,7 @@ export class WorkbenchStore {
     const goal = requiredText(input.goal, 'goal', 500);
     const cardId = input.cardId === null && query ? null : requiredText(input.cardId, 'card-id', 80);
     const queryScope = input.queryScope ?? null;
+    if (ceoPlanScope && (!query || cardId !== null || input.agentId !== DEFAULT_CEO_AGENT_ID)) throw new Error('ceo-plan-query-scope-required');
     if (query && cardId === null && (!queryScope || queryScope.version !== 1 || queryScope.kind !== 'question-only'
       || Object.keys(queryScope).some((key) => !['version', 'kind'].includes(key)))) throw new Error('query-question-only-scope-required');
     if ((!query || cardId !== null) && queryScope !== null) throw new Error('invalid-handoff-query-scope');
@@ -2932,6 +2936,7 @@ export class WorkbenchStore {
         ...(query ? { purpose: 'query' } : {}),
         card: card ?? null,
         ...(queryScope ? { queryScope } : {}),
+        ...(ceoPlanScope && { ceoPlanScope }),
         ...(query ? { queryThread: { threadId: queryThreadId, turnNumber: 1 }, queryHistory: [] } : {}),
         ...(intent ? { intent } : {}),
         agent: {
@@ -2976,6 +2981,14 @@ export class WorkbenchStore {
       status: thread.status, createdAt: thread.created_at, turns };
   }
 
+  isCurrentCeoGoalPlanHandoff(handoffId) {
+    return Boolean(this.db.prepare(`SELECT 1 FROM workbench_ceo_goal_plans p
+      JOIN workbench_unassigned_targets t ON t.id=p.target_id AND t.revision=p.target_revision
+      WHERE p.handoff_id=? AND p.receipt_json IS NULL AND NOT EXISTS (
+        SELECT 1 FROM workbench_unassigned_target_handoffs link WHERE link.target_id=t.id
+      )`).get(handoffId));
+  }
+
   createQueryFollowup({ threadId, goal, requestId, expectedParentHandoffId }) {
     const threadKey = requiredText(threadId, 'query-thread-id', 80);
     const question = requiredText(goal, 'goal', 500);
@@ -3010,6 +3023,7 @@ export class WorkbenchStore {
       const grantRow = this.db.prepare('SELECT * FROM workbench_native_text_authorizations WHERE authorization_id=?')
         .get(thread.native_authorization_id);
       const root = this.getHandoff(thread.root_handoff_id);
+      if (root?.snapshot?.ceoPlanScope) throw new Error('ceo-plan-use-clarification');
       const employee = root && this.getEnabledAgentProfile(root.agentId);
       if (!employee) throw new Error('query-thread-agent-inactive');
       const authorizationHandoff = grantRow && this.getHandoff(grantRow.handoff_id);
@@ -7296,6 +7310,17 @@ export class WorkbenchStore {
   }
 
   transaction(fn) {
+    if (this.db.isTransaction) {
+      this.db.exec('SAVEPOINT workbench_nested');
+      try {
+        const value = fn();
+        this.db.exec('RELEASE workbench_nested');
+        return value;
+      } catch (error) {
+        this.db.exec('ROLLBACK TO workbench_nested; RELEASE workbench_nested');
+        throw error;
+      }
+    }
     // Observe capacity only while schedulers subscribe. Publish after COMMIT, never on rollback.
     const observing=executionCapacityChannels.get(this)?.listeners.size>0;
     const before=observing?{ids:this.claimedHandoffIds(),max:this.getMaxExecutionConcurrency()}:null;

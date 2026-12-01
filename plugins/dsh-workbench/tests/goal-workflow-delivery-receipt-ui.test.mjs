@@ -388,9 +388,11 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     expect(await step.getByRole('heading', { name: /^步骤 1 · / }).count()).toBe(1);
     const ownerReview = step.getByText('自行复核', { exact: true });
     const note = step.getByRole('textbox', { name: '复核说明', exact: true });
-    expect(await note.isVisible()).toBe(false);
+    expect(await note.isVisible()).toBe(true);
     expect(await ownerReview.evaluate(summary => summary.parentElement.previousElementSibling.getAttribute('aria-label')))
       .toBe('独立复核 · 步骤 1');
+    await ownerReview.press('Enter');
+    expect(await note.isVisible()).toBe(false);
     await ownerReview.press('Enter');
     await note.fill('当前轮次的复核草稿');
     await ownerReview.press('Enter');
@@ -647,7 +649,7 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await reviewStep.press('Enter');
     await ownerReview.and(page.locator(':focus')).waitFor();
     expect(await panel.locator('details.workflow-step-criteria').evaluate(details => details.open)).toBe(true);
-    await ownerReview.press('Enter');
+    if (!await ownerReview.evaluate(summary => summary.parentElement.open)) await ownerReview.press('Enter');
     const note = panel.getByRole('textbox', { name: '复核说明' });
     const review = panel.getByRole('button', { name: '记录复核通过', exact: true });
     await note.fill('合成复核说明');
@@ -1544,7 +1546,8 @@ it('leads confirmed Owner reviews to the current delivery for final acceptance',
         .getByRole('button', { name: '查看任务：合成交付任务', exact: true }).press('Enter');
       await page.locator('.current-task-record > summary').press('Enter');
       const flow = page.getByRole('region', { name: '目标工作流' });
-      await flow.getByText('自行复核', { exact: true }).press('Enter');
+      const selfReview = flow.getByText('自行复核', { exact: true });
+      if (!await selfReview.evaluate(summary => summary.parentElement.open)) await selfReview.press('Enter');
       await flow.getByRole('textbox', { name: '复核说明' }).fill('已按本轮验收标准核对。');
       await flow.getByRole('button', { name: '记录复核通过', exact: true }).press('Enter');
       const acceptance = '#workflow-delivery-acceptance-fixture-step';

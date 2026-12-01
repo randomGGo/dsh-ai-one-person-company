@@ -671,6 +671,9 @@ describe('goal workflow lifecycle', () => {
     expect(store.getHandoff(firstChildId)).toMatchObject({ cardId: root.cardId, agentId: root.agentId });
     expect(service.get(firstChildId)).toMatchObject({ status: 'child', parentHandoffId: root.id,
       taskRelation: { role: 'executor', stepId, attempt: 1, stepTitle: '核对资料' } });
+    expect((await overview()).workflowTaskRelations).toEqual([{
+      handoffId: firstChildId, parentHandoffId: root.id, stepId, role: 'executor', attempt: 1,
+    }]);
     expect(() => service.update({ handoffId: firstChildId, action: 'plan' })).toThrow('goal-workflow-child-cannot-be-root');
     expect(() => service.update({ handoffId: root.id, action: 'dispatch', stepId })).toThrow('goal-workflow-step-not-dispatchable');
     store.db.prepare("UPDATE workbench_handoffs SET execution_status='running' WHERE id=?").run(firstChildId);

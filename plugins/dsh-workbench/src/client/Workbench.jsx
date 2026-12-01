@@ -18,7 +18,8 @@ import { GraphCanvas } from './GraphCanvas.jsx';
 import { overviewDesktopLayout } from './overview-desktop-layout.mjs';
 import { todoSplitLayout } from './todo-split-layout.mjs';
 import { AiWorkspacePage, AgentSettingsPage, DailyReport, ExecutionPermissionPanel, HandoffReviewPanel, OsActionProposalPanel, OverviewCardList, ProjectOverview, TaskReadScopePanel, TodoPage, TopicExplorationPanel } from './WorkspacePages.jsx';
-import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, managedSessionChoiceBinding, supportsManagedSessionChoice } from './NativeSessionPanels.jsx';
+import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, OrdinaryExecutionPreparationPanel, managedSessionChoiceBinding, supportsManagedSessionChoice } from './NativeSessionPanels.jsx';
+import { CeoGoalPlan } from './CeoGoalPlan.jsx';
 import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
 import { HandoffCardSearch, HandoffCardSelect, HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
@@ -41,7 +42,7 @@ import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
 import { ContextGovernancePanel } from './ContextGovernancePanel.jsx';
 import { updateHandoffNativeTextAuthorization } from './task-continuation.mjs';
-import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID, displayCardDescription } from '../shared/default-organization.mjs';
+import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID, DEFAULT_PROJECT_MANAGER_AGENT_ID, displayCardDescription } from '../shared/default-organization.mjs';
 import { teamWorkflowForGoal } from '../shared/team-workflows.mjs';
 import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
 import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
@@ -373,6 +374,7 @@ function readCardDetail(read, apply) {
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage, releaseDiscovery = null, automaticDiscovery = false }) {
   const assignmentDeskEnabled = typeof adapter.getGenericArchiveState === 'function';
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
+  const [ceoPlanningDrafts, setCeoPlanningDrafts] = useState({});
   const cardContexts = useMemo(() => cardSelectionContexts(workspace.cards, { showProject: true }), [workspace.cards]);
   const deskGoalNextSteps = useMemo(() => {
     const cards = new Map(workspace.cards.map(card => [card.id, card]));
@@ -400,7 +402,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     for (const task of workspace.handoffs) byId.set(task.id, task);
     return [...byId.values()];
   }, [hasOverviewHandoffs, overviewHandoffs, workspace.handoffs]);
-  const hasSearchableTasks = todoHandoffs.length > 0 || workspace.unreadableHandoffs.length > 0;
+  const visibleTodoHandoffs = useMemo(() => todoHandoffs.filter(task => !task.ceoGoalPlanning && !task.snapshot?.ceoPlanScope), [todoHandoffs]);
+  const hasSearchableTasks = visibleTodoHandoffs.length > 0 || workspace.unreadableHandoffs.length > 0;
   const attributionGoals = useMemo(() => {
     const goals = new Map();
     for (const target of workspace.unassignedTargets) {
@@ -891,7 +894,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (activeTab !== 'todo' || todoBusy) return;
     const target = document.getElementById(`unassigned-target-${ceoSavedTargetId}`);
-    const next = target?.querySelector('[data-unassigned-target-next="handoff"]:not(:disabled)')
+    const next = target?.querySelector('[data-ceo-plan-heading]')
+      ?? target?.querySelector('[data-unassigned-target-next="handoff"]:not(:disabled)')
       ?? target?.querySelector('.unassigned-ceo-next button:not(:disabled)')
       ?? (deskTargetId && target?.querySelector('[data-unassigned-target-next="new-card"]:not(:disabled)'))
       ?? target?.querySelector('select:not(:disabled)') ?? target?.querySelector('.unassigned-target-goal');
@@ -2544,7 +2548,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return latest.unassignedTargets?.find(item => item.id && item.requestId === input.requestId && item.goal === input.goal);
   };
   const persistUnassignedTarget = async (source, input) => {
-    const target = await readWithDeadline(() => source.saveUnassignedTarget(input));
+    const target = await readWithDeadline(() => workspace.ceoGoalPlanningCapability === true && typeof source.saveCeoPlanningTarget === 'function'
+      ? source.saveCeoPlanningTarget(input) : source.saveUnassignedTarget(input));
     if (!target?.id || target.requestId !== input.requestId || target.goal !== input.goal) {
       throw new Error('回执与本次目标不一致。');
     }
@@ -3009,7 +3014,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     setTaskOpenFeedback(null);
     const { handoff, detailWorkspace } = result;
-    const opened = open(handoff, detailWorkspace?.cards ?? workspace.cards, detailWorkspace);
+    const opened = open(handoff, detailWorkspace?.cards ?? options?.cards ?? workspace.cards, detailWorkspace);
     if (opened && detailWorkspace) setWorkspace((old) => workspaceWithDefaults({
       ...detailWorkspace, archiveBindingId: detailWorkspace.archiveBindingId ?? old.archiveBindingId,
     }));
@@ -5104,10 +5109,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       />}
       {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState}
         showingAcceptance={acceptanceQueue} onSearchStateChange={setTodoSearchState}
+        workflowTaskRelations={workspace.workflowTaskRelations ?? []}
         displayGoals={attributionGoals} canArrangeSavedAssignment={canArrangeSavedAssignment} attributionHistory={attributionHistory} savedGoalAttribution={savedGoalAttribution}
         resultSummaryRevision={workspace.overviewHandoffsRevision} readResultSummaries={adapter.getOverviewResultSummaries}
         onRefreshWorkspace={refreshWorkbench} refreshBlocked={refreshBlocked} executionQueueWait={workspace.executionQueueWait}
-        handoffs={todoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} activeWorkflowByTask={activeWorkflowByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={openTodoComposer}
+        handoffs={visibleTodoHandoffs} unreadableHandoffs={workspace.unreadableHandoffs} cards={workspace.cards} reviewRequests={workspace.reviewRequests ?? []} workflowDecisions={workspace.workflowDecisions ?? []} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances} completedWorkflowIds={completedWorkflowIds} completedDeliveryByTask={completedDeliveryByTask} activeWorkflowByTask={activeWorkflowByTask} osActionProposals={workspace.osActionProposals ?? []} executionPermissionRequests={workspace.executionPermissionRequests ?? []} nativeTextAuthorizations={workspace.nativeTextAuthorizations} goalWorkflowDecisionCapability={workspace.goalWorkflowDecisionCapability === true} busy={todoBusy} onViewHandoff={viewOverviewHandoff} executionStatus={executionStatus} formatDate={formatDate} onCompose={openTodoComposer}
         reviewReadFeedback={todoReviewReadFeedback} taskReadFeedback={todoRowReadFeedback}
         focusedGoal={guidedTarget && {
           busy: todoBusy || editingCard,
@@ -5168,7 +5174,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const needsProject = !item.cardId && !item.handoffId;
           const noCards = needsProject && !workspace.cards.length;
           const canRequestAttribution = workspace.goalWorkflowToolsCapability === true && typeof adapter.createUnassignedTargetAttributionHandoff === 'function';
-          const prioritizeCeo = Boolean(needsProject && !noCards
+          const useCeoPlan = Boolean((!item.handoffId || item.ceoPlanApplied) && workspace.ceoGoalPlanningCapability === true
+            && typeof adapter.getCeoGoalPlan === 'function');
+          const prioritizeCeo = Boolean(!useCeoPlan && needsProject && !noCards
             && (attributionHandoffId ? attributionHandoff : canRequestAttribution));
           const emphasizeCeo = prioritizeCeo && !cardChangePending;
           const attributionCopy = (item.attributionQuestion || attributionHandoffId) ? <>
@@ -5231,14 +5239,48 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="unassigned-target-copy">
             <strong className="unassigned-target-goal" tabIndex={-1}>{item.goal}</strong>
             {item.cardId && <small className="unassigned-target-status">{cardChangePending ? '当前关联：' : ''}{targetCardLabel}{targetAssigned ? ` · 负责人 ${targetAgent.name}` : ''}</small>}
-            {!prioritizeCeo && !cardChangePending && !feedback?.message && <small>{nextStep}</small>}
-            {item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}
-            {workflow && <TeamWorkflowDetails workflow={workflow} onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
+            {!useCeoPlan && !prioritizeCeo && !cardChangePending && !feedback?.message && <small>{nextStep}</small>}
+            {!useCeoPlan && item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}
+            {!useCeoPlan && workflow && <TeamWorkflowDetails workflow={workflow} onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
               ? () => openTeamProposal(workflow, item.goal, { target: deskTarget }) : undefined} />}
-            {!foldAttribution && attributionCopy}
+            {!useCeoPlan && !foldAttribution && attributionCopy}
             {item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}
           </div>
-          {prioritizeCeo ? <>
+          {useCeoPlan ? <>
+            <CeoGoalPlan key={item.id} adapter={adapter} target={item} agents={workspace.agents}
+              busy={targetBusy} canRequest={workspace.nativeTextExecutionReadiness?.ready === true}
+              savedDraft={ceoPlanningDrafts[item.id]?.adapter === adapter ? ceoPlanningDrafts[item.id].draft : null}
+              onDraftChange={draft => setCeoPlanningDrafts(old => ({ ...old, [item.id]: { adapter, draft } }))}
+              onStaffing={({ projectName, missingRole, firstStep }) => {
+                const workflow = projectName && teamWorkflowForGoal(item.goal, projectName, staffingRoster);
+                if (workflow?.staffing.some(role => !role.candidates.length && (!missingRole || role.roleLabel === missingRole))) {
+                  openTeamProposal(workflow, item.goal, { target: deskTarget });
+                  return;
+                }
+                if (!changeTab('agentSettings')) return;
+                setWorkflowAgentReturn({ adapter, target: deskTarget });
+                const manager = workspace.agents.find(agent => agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID && agent.status === 'enabled');
+                startAgentManagementDraft(null, { name: (missingRole || '交付负责人').slice(0, 60), projectName: projectName || null,
+                  managerId: manager?.id ?? null, description: firstStep.title, deliverables: firstStep.acceptance });
+              }}
+              onApplied={async (receipt, trigger) => {
+                const fresh = canUseTaskScope ? null : await readWithDeadline(() => adapter.getWorkspace());
+                const opened = await viewOverviewHandoff({ id: receipt.firstTaskId, cardId: receipt.cardId }, {
+                  expectedCardId: receipt.cardId, overviewTaskSource: 'desk', trigger, deskReturnGoal: deskTarget, cards: fresh?.cards,
+                });
+                if (!opened) throw new Error('方案和派发已保存。工作台暂未打开待启动任务，可重新查看。');
+                if (fresh) setWorkspace(workspaceWithDefaults(fresh));
+                setCeoPlanningDrafts(old => {
+                  const next = { ...old };
+                  delete next[item.id];
+                  return next;
+                });
+              }} />
+            <details className="unassigned-manual-choice" open={cardDraft ? true : undefined}>
+              <summary>{item.handoffId ? '查看交办记录' : '手动安排'}</summary>
+              {cardSearch}{cardControls}
+            </details>
+          </> : prioritizeCeo ? <>
             {!foldAttribution && <div className="unassigned-ceo-next">
               {attributionAction}{attributionPending && <p className="note">打开归属任务，核对本次授权后再启动。</p>}
             </div>}
@@ -5250,7 +5292,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </> : <>{cardSearch}{cardControls}</>}
           <p className="notice notice-error unassigned-target-feedback task-save-feedback" role="alert">{feedback?.error}</p>
           <p className="note unassigned-target-feedback task-save-feedback" role="status" aria-atomic="true">{feedback?.message ?? (cardChangePending ? pendingCardHint : '')}</p>
-          {foldAttribution && <details className="unassigned-attribution-disclosure">
+          {!useCeoPlan && foldAttribution && <details className="unassigned-attribution-disclosure">
             <summary>CEO 归属判断</summary>
             {attributionCopy && <div className="unassigned-target-copy">{attributionCopy}</div>}
             {attributionAction}
@@ -5653,6 +5695,25 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onClick={() => startNativeHandoff(item)}>启动受控 DSH 任务</button>;
               const launchMessage = !startUnconfirmed && item.execution?.status === 'pending' ? nativeStartMessage(item) : null;
               const launchFeedback = launchMessage && <p role="status">{launchMessage}</p>;
+              const hasAuthorization = !osActionProposalFor(item) && typeof adapter.getNativeTextAuthorization === 'function';
+              const ordinaryPreparation = hasAuthorization && isTask && executionPhase === 'pending' && !workflowProgress
+                && !startUnconfirmed && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item)
+                && supportsManagedSessionChoice(adapter);
+              const allowPreparation = !workflowProgress && !startUnconfirmed;
+              const authorizationReturn = hasFirstActions && nativeStartup && !startUnconfirmed
+                ? () => returnFromTaskSection('authorization') : undefined;
+              const sessionReturn = hasFirstActions && checkSession && !startUnconfirmed
+                ? () => returnFromTaskSection('session') : undefined;
+              const continueToSession = hasFirstActions && checkSession && !startUnconfirmed
+                ? () => focusTaskShortcut('session', taskSessionShortcutRef.current) : undefined;
+              const updateAuthorization = (authorization) => setWorkspace(old => updateHandoffNativeTextAuthorization(old, item.id, authorization));
+              const updateChoice = (handoffId, mode) => setManagedSessionChoices((old) => {
+                const previous = old[handoffId];
+                if (previous?.refreshOnOpen || (previous?.refreshVersion ?? 0) !== choiceRefreshVersion
+                  || (previous?.binding === binding && previous.mode === mode)) return old;
+                return { ...old, [handoffId]: { binding, mode, refreshVersion: choiceRefreshVersion } };
+              });
+              const preparationStart = launchInSession ? <>{nativeLaunchAction}{launchFeedback}</> : null;
               const showEvidenceHeading = hasFirstActions && isTask;
               const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
               const showDirectStartGuidance = !workflowAvailable || !['planned', 'rework'].includes(activeStep?.status)
@@ -5807,26 +5868,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 handoffs={relatedHandoffs} busy={busy} onViewHandoff={viewOverviewHandoff}
                 onStart={(handoffId) => executeHandoff(handoffId, '已启动Owner批准的独立本机动作')}
                 onRevoke={revokeOsActionProposal} />}
-              {!osActionProposalFor(item) && typeof adapter.getNativeTextAuthorization === 'function' && <NativeTextAuthorizationPanel
+              {ordinaryPreparation && <OrdinaryExecutionPreparationPanel adapter={adapter} handoff={item}
+                authorization={nativeAuthorization} refreshVersion={choiceRefreshVersion}
+                startAction={preparationStart} busy={busy} formatDate={formatDate}
+                authorizationReturn={authorizationReturn} sessionReturn={sessionReturn} onContinueToSession={continueToSession}
+                onUpdated={updateAuthorization} onChoiceUpdated={updateChoice} />}
+              {!ordinaryPreparation && hasAuthorization && <NativeTextAuthorizationPanel
                 adapter={adapter} handoff={item} authorization={nativeAuthorization} targetAttribution={attributionGoals.has(item.id)}
-                allowNewAuthorization={!workflowProgress && !startUnconfirmed}
-                onReturnToOverview={hasFirstActions && nativeStartup && !startUnconfirmed ? () => returnFromTaskSection('authorization') : undefined}
-                onContinueToSession={hasFirstActions && checkSession && !startUnconfirmed ? () => focusTaskShortcut('session', taskSessionShortcutRef.current) : undefined}
-                busy={busy} formatDate={formatDate} onUpdated={(authorization) => setWorkspace((old) => ({ ...old,
-                  nativeTextAuthorizations: (old.nativeTextAuthorizations ?? []).filter((value) => value.handoffId !== item.id).concat(authorization ? [authorization] : []) }))}
+                allowNewAuthorization={allowPreparation}
+                onReturnToOverview={authorizationReturn}
+                onContinueToSession={continueToSession}
+                busy={busy} formatDate={formatDate} onUpdated={updateAuthorization}
                 onIssuedAndAnswer={!startUnconfirmed && !queueCancellationStatus(item) && item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'
                   ? () => executeHandoff(item.id, '直接回答请求已启动') : undefined}
                 canIssueAndAnswer={workspace.nativeTextExecutionReadiness?.ready === true} />}
-              {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item} allowConfiguration={!workflowProgress && !startUnconfirmed}
+              {!ordinaryPreparation && !osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item} allowConfiguration={allowPreparation}
                 authorization={nativeAuthorization} refreshVersion={choiceRefreshVersion}
-                startAction={launchInSession ? <>{nativeLaunchAction}{launchFeedback}</> : null}
-                onReturnToOverview={hasFirstActions && checkSession && !startUnconfirmed ? () => returnFromTaskSection('session') : undefined}
-                busy={busy} formatDate={formatDate} onChoiceUpdated={(handoffId, mode) => setManagedSessionChoices((old) => {
-                  const previous = old[handoffId];
-                  if (previous?.refreshOnOpen || (previous?.refreshVersion ?? 0) !== choiceRefreshVersion
-                    || (previous?.binding === binding && previous.mode === mode)) return old;
-                  return { ...old, [handoffId]: { binding, mode, refreshVersion: choiceRefreshVersion } };
-                })} />}
+                startAction={preparationStart} onReturnToOverview={sessionReturn}
+                busy={busy} formatDate={formatDate} onChoiceUpdated={updateChoice} />}
               {continuationAvailable && <TaskContinuationPanel
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
                 onOpenTaskProgress={progressAvailable ? () => focusTaskSection('progress', item.id) : undefined}
