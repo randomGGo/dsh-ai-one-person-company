@@ -600,6 +600,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const detailRef = useRef(null);
   const cardDetailHeadingRef = useRef(null);
   const reviewShortcutRef = useRef(null);
+  const taskSessionShortcutRef = useRef(null);
   const cardFocusTarget = useRef(null);
   const newCardOwnerSaveRequest = useRef(null);
   const inlineAgentReturnFocus = useRef(false);
@@ -5369,7 +5370,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </>)}
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={(event) => focusTaskShortcut('failure', event.currentTarget)}>查看故障记录</button>}
             {(checkAuthorization || selectedLaunchStage?.needsAuthorizationRead) && <button className="button" type="button" onClick={(event) => focusTaskShortcut('authorization', event.currentTarget)}>{selectedQuestion ? '查看问答授权' : selectedAttribution ? '查看归属授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
-            {checkSession && <button className="button" type="button" onClick={(event) => focusTaskShortcut('session', event.currentTarget)}>核对会话与权限</button>}
+            {checkSession && <button ref={taskSessionShortcutRef} className="button" type="button" onClick={(event) => focusTaskShortcut('session', event.currentTarget)}>核对会话与权限</button>}
             {selectedTaskResult && !selectedQueryConversation && !selectedWorkflow?.activity && <button className="button" type="button" onClick={(event) => focusTaskShortcut('deliverables', event.currentTarget)}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
             {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
               onClick={() => focusTaskSection('review')}>{selectedTaskReviewAction}</button>}
@@ -5800,6 +5801,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 adapter={adapter} handoff={item} authorization={nativeAuthorization} targetAttribution={attributionGoals.has(item.id)}
                 allowNewAuthorization={!workflowProgress && !startUnconfirmed}
                 onReturnToOverview={hasFirstActions && nativeStartup && !startUnconfirmed ? () => returnFromTaskSection('authorization') : undefined}
+                onContinueToSession={hasFirstActions && checkSession && !startUnconfirmed ? () => focusTaskShortcut('session', taskSessionShortcutRef.current) : undefined}
                 busy={busy} formatDate={formatDate} onUpdated={(authorization) => setWorkspace((old) => ({ ...old,
                   nativeTextAuthorizations: (old.nativeTextAuthorizations ?? []).filter((value) => value.handoffId !== item.id).concat(authorization ? [authorization] : []) }))}
                 onIssuedAndAnswer={!startUnconfirmed && !queueCancellationStatus(item) && item.snapshot?.purpose === 'query' && item.execution?.status === 'pending'

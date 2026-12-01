@@ -65,9 +65,11 @@ it('reads the editable organization catalog on entering Agent settings, with a s
     const navigation = page.getByRole('navigation', { name: '工作台主导航' });
     const reads = () => page.evaluate(() => window.overviewReads);
     await expect.poll(reads).toEqual([false]);
-    await navigation.getByRole('button', { name: /待办/ }).click();
+    await navigation.getByRole('button', { name: /^任务/u }).click();
     expect(await reads()).toEqual([false]);
     expect(await page.evaluate(() => window.catalogReads)).toBe(0);
+    const management = navigation.locator('.workbench-management > summary');
+    await management.press('Enter');
     const agentSettings = navigation.getByRole('button', { name: /Agent 设置/ });
     await agentSettings.press('Enter');
     const readStatus = page.getByRole('status').filter({ hasText: '岗位与技能目录读取失败' });
@@ -85,7 +87,7 @@ it('reads the editable organization catalog on entering Agent settings, with a s
     await retry.press('Enter');
     expect(await page.evaluate(() => window.catalogReads)).toBe(2);
     await page.evaluate(() => window.finishCatalog());
-    await agentSettings.and(page.locator(':focus')).waitFor();
+    await management.and(page.locator(':focus')).waitFor();
     await page.getByText('岗位与技能配置', { exact: true }).click();
     const position = page.getByRole('button', { name: '编辑岗位 合成项目管理', exact: true });
     expect(await page.getByRole('button', { name: '编辑岗位 合成质量复核', exact: true }).count()).toBe(1);
@@ -698,7 +700,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     await page.addScriptTag({ content: bundle });
     await page.getByLabel('1 项待处理').waitFor();
     const navigation = page.getByRole('navigation', { name: '工作台主导航' });
-    await navigation.getByRole('button', { name: /待办/ }).click();
+    const management = navigation.locator('.workbench-management > summary');
+    await navigation.getByRole('button', { name: /^任务/u }).click();
     await page.getByRole('button', { name: '新建交办', exact: true }).click();
     const composer = page.locator('#todo-primary-composer');
     await composer.waitFor();
@@ -813,7 +816,9 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       await otherRow.locator(':scope > summary').press('Enter');
       await otherRow.getByRole('status').waitFor();
       await page.waitForFunction(() => window.pendingHistoryEntryReads.length === 1);
+      await management.press('Enter');
       expect(await navigation.getByRole('button', { name: 'Agent 设置' }).isEnabled()).toBe(true);
+      await management.press('Enter');
       await page.clock.runFor(15_001);
       await expect.poll(() => otherRow.getByRole('alert').innerText()).toContain('超过 15 秒');
       await page.evaluate(() => { window.hangNextHistoryEntry = true; });
@@ -973,10 +978,11 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     if (bodyScope) expect(await page.evaluate(() => window.bodyScopes.some(([id, ids, rev]) =>
       id === 'B' && ids.length === 2 && ids.includes('b-one') && ids.includes('b-active') && rev === null))).toBe(true);
     // The task stays scoped to Todo; changing the main page must not transplant the task pane.
+    await management.press('Enter');
     await navigation.getByRole('button', { name: 'Agent 设置' }).click();
     await page.getByRole('heading', { name: 'Agent 设置', exact: true }).waitFor();
     expect(await history.count()).toBe(0);
-    await navigation.getByRole('button', { name: /待办/ }).click();
+    await navigation.getByRole('button', { name: /^任务/u }).click();
     expect(await history.count()).toBe(0);
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).click();
     await list.locator('.workspace-task-row').filter({ hasText: '合成追问第 2 轮' }).getByRole('button', { name: '查看结果' }).click();
@@ -1055,8 +1061,10 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(calls.full).toBe(0);
     expect(calls.byId).toEqual([]);
     expect(await page.evaluate(() => window.historyEntryReads)).toEqual(bodyScope ? ['a-two', 'a-two', 'b-active'] : []);
+    await management.press('Enter');
     await navigation.getByRole('button', { name: 'Agent 设置' }).click();
     await page.getByRole('heading', { name: 'Agent 设置', exact: true }).waitFor();
+    await management.press('Enter');
     await navigation.getByRole('button', { name: '工作台设置' }).click();
     await page.getByRole('heading', { name: '工作台设置', exact: true }).waitFor();
     await page.getByRole('button', { name: '任务调度' }).click();
@@ -1067,7 +1075,7 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
     expect(await page.evaluate(() => window.calls.full)).toBe(0);
     if (!bodyScope) {
       await page.clock.install();
-      await navigation.getByRole('button', { name: /待办/ }).press('Enter');
+      await navigation.getByRole('button', { name: /^任务/u }).press('Enter');
       await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/ }).press('Enter');
       await list.locator('.workspace-task-row').filter({ hasText: '卡片 A 主任务' }).getByRole('button', { name: '查看结果' }).press('Enter');
       const preflight = page.locator('#task-diagnostic-platform-a-one');
@@ -1095,7 +1103,8 @@ it.each([false, true])('opens one task history with individual body scope %s, ke
       await page.clock.runFor(50);
       expect(await host.textContent()).toContain('Windows');
     }
-    await navigation.getByRole('button', { name: '总览', exact: true }).press('Enter');
+    await management.press('Enter');
+    await navigation.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
     const cardListView = page.getByRole('group', { name: '总览视图' }).getByRole('button', { name: '卡片列表', exact: true });
     await cardListView.press('Enter');
     await page.getByRole('button', { name: '合成卡片 A', exact: true }).press('Enter');

@@ -337,7 +337,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
   </section>;
 }
 
-export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session', targetAttribution = false, onReturnToOverview }) {
+export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session', targetAttribution = false, onReturnToOverview, onContinueToSession }) {
   const query = handoff.snapshot?.purpose === 'query';
   const directQuery = query && !continuation;
   const [authorization, setAuthorization] = useState(initialAuthorization);
@@ -353,6 +353,8 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   const [previewRead, setPreviewRead] = useState('idle');
   const previewReadController = useRef(null);
   const summaryRef = useRef(null);
+  const continueToSessionRef = useRef(null);
+  const focusAfterIssue = useRef(null);
   const retryAuthorizationRef = useRef(null);
   const reconcileRevocation = useRef(null);
   const [answerAttempted, setAnswerAttempted] = useState(false);
@@ -361,6 +363,13 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   const authorizationReadRetried = authorizationRetry && authorizationRetry.adapter === adapter && authorizationRetry.handoffId === handoff.id
     && authorizationRetry.phase === handoff.execution?.status;
   const controlsBlocked = busy || working || !authorizationReady || previewRead === 'loading';
+  useEffect(() => {
+    if (working || !focusAfterIssue.current) return;
+    const control = focusAfterIssue.current;
+    focusAfterIssue.current = null;
+    const { activeElement, body } = control.ownerDocument;
+    if (activeElement === control || activeElement === body) continueToSessionRef.current?.focus();
+  }, [working]);
   useEffect(() => { setAuthorization(initialAuthorization ?? null); }, [initialAuthorization]);
   useEffect(() => { setAnswerAttempted(false); }, [handoff.execution]);
   useEffect(() => {
@@ -413,8 +422,9 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
       if (previewReadController.current === controller) previewReadController.current = null;
     }
   };
-  const issue = async () => {
+  const issue = async (control) => {
     if (!preview) return;
+    const restoreFocus = control.ownerDocument.activeElement === control;
     setWorking(true); setError('');
     try {
       const saved = await adapter.issueNativeTextAuthorization({ handoffId: handoff.id, ...(continuation ? { forContinuation: true, continuationSessionMode } : {}),
@@ -426,6 +436,7 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
         ...(preview.managedSessionRecoveryDigest ? { expectedManagedSessionRecoveryDigest: preview.managedSessionRecoveryDigest } : {}),
         expiresAt: requestedExpiresAt,
         maxModelRequests: Number(maximum), allowArchiveExcerpts, allowDshFileTools });
+      if (restoreFocus && nativeTextAuthorizationStatus(saved) === 'active') focusAfterIssue.current = control;
       setAuthorization(saved); setPreview(null); onUpdated(saved);
       if (directQuery && typeof onIssuedAndAnswer === 'function') {
         setAnswerAttempted(true);
@@ -555,6 +566,8 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
         : <p>冻结模型路由尚未读取。</p>}
       <p>模型请求额度 · {countedRequests ? `已用 ${authorization.modelRequests}/${authorization.maxModelRequests}` : '已用与上限待核对'} · 当前可用 {authorizationReady ? availableRequests ?? '未知' : '待核对'} 次</p>
     </>}
+    {ordinaryAuthorization && eligible && authorizationReady && currentStatus === 'active' && onContinueToSession
+      && <button ref={continueToSessionRef} className="button button-primary" type="button" onClick={onContinueToSession}>继续核对会话与权限</button>}
     {authorizationReady && ['active', 'exhausted'].includes(currentStatus) && <button className="button" type="button" disabled={controlsBlocked} onClick={() => { void revoke(); }}>撤回授权</button>}
     {eligible && <>
       <button className="button" type="button" disabled={busy || working || !authorizationReady}
@@ -629,7 +642,7 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
         </> : <>{archivePaths}{requestLimits}</>}
         {preview.controlledContinuation && !withinControlledExpiry && <small role="note">输入的有效期超过 CEO 母授权到期时间，请缩短后再签发。</small>}
         {!ordinaryAuthorization && archiveConsent}
-        <button className="button button-primary" type="button" disabled={controlsBlocked || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={() => { void issue(); }}>{continuation ? '保存续作授权' : directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
+        <button className="button button-primary" type="button" disabled={controlsBlocked || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={(event) => { void issue(event.currentTarget); }}>{continuation ? '保存续作授权' : directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
       </div>}
     </>}
     {directQuery && handoff.execution?.status === 'pending' && currentStatus === 'active' && typeof onIssuedAndAnswer === 'function'

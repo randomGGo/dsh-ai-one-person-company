@@ -245,6 +245,7 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
             snapshot: { purpose: 'query', queryThread: { threadId: 'synthetic-thread', turnNumber: 2 } } } : handoff;
           root.render(<NativeTextAuthorizationPanel key={mode ?? 'reads'} adapter={adapter} handoff={currentHandoff}
             onIssuedAndAnswer={followup ? () => { ++window.authorizationWrites; } : null}
+            onContinueToSession={() => {}}
             formatDate={value => new Date(value).toLocaleString()}
             onUpdated={value => window.authorizationUpdates.push(value?.status)} />);
         }
@@ -347,6 +348,8 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
     await page.evaluate(() => window.mountRevocation('extra-permissions', 'revoked'));
     await summary.filter({ hasText: '已撤回' }).waitFor();
     await summary.press('Enter');
+    const continueToSession = page.getByRole('button', { name: '继续核对会话与权限', exact: true });
+    expect(await continueToSession.count()).toBe(0);
     await preview.press('Enter');
     const limits = page.locator('.native-authorization-limits');
     const maxRequests = limits.getByLabel('模型请求次数上限');
@@ -369,6 +372,7 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
     await validHours.fill('2');
     await page.getByRole('button', { name: '明确授权此任务', exact: true }).press('Enter');
     await summary.filter({ hasText: '已授权' }).waitFor();
+    await continueToSession.and(page.locator(':focus')).waitFor();
     const issued = await page.evaluate(() => window.issuedAuthorizations);
     expect(issued).toEqual([expect.objectContaining({ handoffId: 'fixture-authorization',
       expectedPreviewDigest: 'files-and-archive', maxModelRequests: 3, allowArchiveExcerpts: true, allowDshFileTools: true })]);
@@ -542,10 +546,12 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.evaluate(() => { window.noNativeGrant = true; });
     await refresh.click();
     const openAuthorization = progress.getByRole('button', { name: '查看执行授权' });
+    const continueToSession = page.getByRole('button', { name: '继续核对会话与权限', exact: true });
     await progress.getByText('待执行授权', { exact: true }).waitFor();
     await openAuthorization.press('Enter', { timeout: 1500 });
     await authSummary.filter({ hasText: '未授权' }).waitFor();
     expect(await authSummary.evaluate(el => el.parentElement.open && document.activeElement === el)).toBe(true);
+    expect(await continueToSession.count()).toBe(0);
     await page.getByText('暂不可启动：', { exact: true }).waitFor();
     const sessionSettings = page.getByText('会话设置', { exact: true });
     const sessionHint = page.getByText('要选择新建或复用会话，请先完成执行授权。', { exact: true });
@@ -565,10 +571,10 @@ it('keeps the workbench start button disabled until the current authorization ch
     await openAuthorization.and(page.locator(':focus')).waitFor();
     await page.evaluate(() => { window.noNativeGrant = false; });
     await refresh.click();
-    const openSessionChoice = progress.getByRole('button', { name: '核对会话与权限' });
-    await openSessionChoice.press('Enter', { timeout: 1500 });
+    const openSessionChoice = progress.getByRole('button', { name: '核对会话与权限', exact: true });
+    await continueToSession.press('Enter', { timeout: 1500 });
     const sessionHeading = page.getByRole('heading', { name: '会话与权限', exact: true });
-    expect(await sessionHeading.evaluate(el => document.activeElement === el)).toBe(true);
+    await sessionHeading.and(page.locator(':focus')).waitFor();
     const sessionPanel = page.getByRole('region', { name: '受管会话选择', exact: true });
     expect(await sessionPanel.getByRole('button', { name: '启动受控 DSH 任务', exact: true }).count()).toBe(1);
     expect(await start.count()).toBe(1);
