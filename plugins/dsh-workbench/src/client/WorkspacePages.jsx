@@ -2367,6 +2367,49 @@ function TodoUnreadableResult({ tasks, cards, displayGoals, unreadableCount, onR
   </div>;
 }
 
+const acceptedDeliveryKey = (handoffId) => `accepted-delivery:${handoffId}`;
+
+function AcceptedDeliveryHistory({ receipts, handoffById, cardById, displayGoals, busy, open, onViewHandoff, readFeedback, formatDate }) {
+  const [limit, setLimit] = useState(RECENT_TODO_LIMIT);
+  const list = useRef(null);
+  const nextFocusIndex = useRef(null);
+  useEffect(() => {
+    if (nextFocusIndex.current === null) return;
+    list.current?.querySelectorAll('[data-accepted-delivery]')[nextFocusIndex.current]?.focus();
+    nextFocusIndex.current = null;
+  }, [limit]);
+
+  return <section className="daily-review-queues acceptance-history" aria-label="交付验收记录">
+    <details className="todo-priority" open={open}>
+      <summary><b>已验收交付</b> <small>{receipts.length} 项</small></summary>
+      <div className="todo-priority-items" ref={list}>
+        {receipts.slice(0, limit).map(({ handoffId, acceptedAt, acceptedSteps, totalSteps }) => {
+          const handoff = handoffById.get(handoffId);
+          const card = cardById.get(handoff.cardId);
+          const goal = taskGoalPreview(taskGoalText(handoff, displayGoals));
+          const context = reviewTaskContext(handoff, card);
+          const readKey = acceptedDeliveryKey(handoffId);
+          const label = card ? '查看验收回执' : '查看验收摘要';
+          return <article className="review-queue-row" key={handoffId}>
+            <div><b>{goal}</b><small>{context}</small>
+              <small>已验收 {acceptedSteps} / {totalSteps} 项 · <time dateTime={acceptedAt}>{formatDate(acceptedAt)}</time></small></div>
+            <button type="button" className="button" disabled={busy} data-accepted-delivery
+              aria-label={`${label}：${goal} · ${context}`} onClick={event => onViewHandoff(handoff, {
+                openTaskSection: 'workflow', ...(card && { deliveryAcceptance: { latestReceipt: true } }),
+                expectedCardId: handoff.cardId, trigger: event.currentTarget, todoReviewReadKey: readKey,
+              })}>{label}</button>
+            {readFeedback?.key === readKey && readFeedback.content}
+          </article>;
+        })}
+      </div>
+      {receipts.length > limit && <button className="text-link" type="button" disabled={busy} onClick={() => {
+        nextFocusIndex.current = limit;
+        setLimit(limit + RECENT_TODO_LIMIT);
+      }}>显示更早的验收记录（剩余 {receipts.length - limit} 项）</button>}
+    </details>
+  </section>;
+}
+
 export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, savedGoalAttribution, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, showingAcceptance = false, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = showingAcceptance ? { filter: 'followUp', query: '' } : searchState ?? localSearchState;
@@ -2438,6 +2481,10 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const decisionHeading = pendingGoalWorkflowDecisions.some((decision) => decision.needsBindingReview === true)
     ? '需要你处理' : '需要你决定';
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
+  const acceptedDeliveries = useMemo(() => showingAcceptance && completedDeliveryByTask?.size
+    ? [...completedDeliveryByTask.values()].filter(receipt => handoffById.has(receipt.handoffId))
+      .sort((first, second) => Date.parse(second.acceptedAt) - Date.parse(first.acceptedAt))
+    : EMPTY_TODO_RECORDS, [showingAcceptance, completedDeliveryByTask, handoffById]);
   const showRecentTasks = filter === 'recent';
   const recentTasks = useMemo(() => showRecentTasks ? recentTodoTasks(taskList) : undefined, [taskList, showRecentTasks]);
   const recentCount = Math.min(RECENT_TODO_LIMIT, taskList.length);
@@ -2503,6 +2550,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const reviewFeedbackOnRow = reviewReadFeedback && (
     pendingDeliveryAcceptances.some((delivery) => deliveryReadKey(delivery) === reviewReadFeedback.key)
     || pendingUserDecisions.some((request) => `review:${request.id}` === reviewReadFeedback.key)
+    || acceptedDeliveries.some(({ handoffId }) => acceptedDeliveryKey(handoffId) === reviewReadFeedback.key)
   );
   const emptyTaskTitle = numberLookup
     ? bySuffix ? numberLookup.value ? '没有匹配该编号末尾的任务' : '编号末尾格式无效'
@@ -2604,6 +2652,9 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       </div>
       </details>}
     </section>
+    {acceptedDeliveries.length > 0 && <AcceptedDeliveryHistory receipts={acceptedDeliveries} handoffById={handoffById} cardById={cardById}
+      displayGoals={displayGoals} busy={busy} open={visibleDecisionCount === 0} onViewHandoff={onViewHandoff}
+      readFeedback={reviewReadFeedback} formatDate={formatDate} />}
     {!showingAcceptance && <>
     {primaryComposer}
     {pendingGoals}

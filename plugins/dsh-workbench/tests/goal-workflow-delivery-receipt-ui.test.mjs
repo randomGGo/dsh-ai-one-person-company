@@ -1164,15 +1164,21 @@ async function withWorkflowDeliveryFixture(run) {
         window.workspaceBindingReads = [];
         window.workspaceReads = { overview: 0, full: 0, details: [], handoffs: [] };
         const compact = window.useCompactTodo;
-        const tasks = hasDeliveryFile || reviewScenario || skippedRunScenario ? [task, child]
-          : acceptanceScenario === 'dispatch-lost' ? [task, historyChild] : [task];
+        const olderDeliveries = acceptedNavigation ? Array.from({ length: 8 }, (_, index) => ({
+          ...task, id: 'fixture-older-' + index, goal: '合成历史交付 ' + (index + 1),
+          cardId: index === 0 ? 'fixture-removed-card' : task.cardId,
+        })) : [];
+        const tasks = [...(hasDeliveryFile || reviewScenario || skippedRunScenario ? [task, child]
+          : acceptanceScenario === 'dispatch-lost' ? [task, historyChild] : [task]), ...olderDeliveries];
         const common = { cards: [card], agents: reviewScenario || acceptanceScenario === 'dispatch-not-saved' ? [agent, reviewer] : [agent], goalWorkflowCapability: true,
           pendingDeliveryAcceptances: pending, todoOverviewCapability: compact, taskDetailScopeCapability: compact,
           archiveWorkspaceCapability: fromArchive === true,
           taskWorkspaceBindingCapability: acceptanceScenario === 'unbound-file',
           completedWorkflowHandoffIds: !acceptanceScenario || acceptedNavigation ? [task.id] : [],
-          ...(acceptedNavigation && { completedWorkflowDeliverySummaries: [{ handoffId: task.id,
-            acceptedSteps: 1, totalSteps: 1, attempt: step.attempt, acceptedAt: '2026-11-20T00:01:00.000Z' }] }),
+          ...(acceptedNavigation && { completedWorkflowDeliverySummaries: [...olderDeliveries, task].map((handoff, index) => ({
+            handoffId: handoff.id, acceptedSteps: 1, totalSteps: 1, attempt: step.attempt,
+            acceptedAt: handoff.id === task.id ? '2026-11-20T00:01:00.000Z' : '2026-11-19T00:0' + index + ':00.000Z',
+          })) }),
           taskHistoryBodyScopeCapability: compact };
         if (acceptanceScenario === 'review-no-eligible') {
           const otherProject = { ...reviewer, id: 'other-reviewer', projectName: '另一项目' };
@@ -1637,6 +1643,24 @@ it('keeps the task shell in place when opening delivery and its accepted receipt
     }
     await back.press('Enter');
     await expectFocusInView(source);
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '验收', exact: true }).press('Enter');
+    const acceptanceHistory = page.getByRole('region', { name: '交付验收记录', exact: true });
+    const receiptRow = acceptanceHistory.getByRole('button', { name: /^查看验收回执：合成交付任务/u });
+    const historyEntries = acceptanceHistory.locator('[data-accepted-delivery]');
+    expect(await historyEntries.count()).toBe(8);
+    expect(await historyEntries.first().getAttribute('aria-label')).toBe(await receiptRow.getAttribute('aria-label'));
+    await receiptRow.press('Enter');
+    await workflow.getByRole('region', { name: '终验回执', exact: true })
+      .locator('[id^="workflow-delivery-acceptance-"]:focus').waitFor();
+    await panel.getByRole('button', { name: '返回验收', exact: true }).press('Enter');
+    await expectFocusInView(receiptRow);
+    await acceptanceHistory.getByRole('button', { name: '显示更早的验收记录（剩余 1 项）', exact: true }).press('Enter');
+    const archivedSummary = acceptanceHistory.getByRole('button', { name: /^查看验收摘要：合成历史交付 1 ·/u });
+    await archivedSummary.and(page.locator(':focus')).press('Enter');
+    const archivedTask = page.getByRole('region', { name: '已删除卡片的历史交办详情', exact: true });
+    await archivedTask.getByText(/成果验收.*已验收 1 \/ 1 项/u).and(page.locator(':focus')).waitFor();
+    await archivedTask.getByRole('button', { name: '返回验收', exact: true }).press('Enter');
+    await expectFocusInView(archivedSummary);
     expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
   }), 12_000);
 

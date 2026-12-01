@@ -2311,6 +2311,8 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await acceptanceTab.press('Enter');
       const awaitingAcceptance = firstGoal.getByRole('region', { name: '待验收成果', exact: true })
         .getByRole('button', { name: new RegExp('^查看待终验任务：' + goal, 'u') });
+      const acceptedHistory = firstGoal.getByRole('region', { name: '交付验收记录', exact: true });
+      expect(await acceptedHistory.count()).toBe(0);
       await awaitingAcceptance.press('Enter');
       await firstGoal.getByRole('button', { name: '返回验收', exact: true }).press('Enter');
       await awaitingAcceptance.and(firstGoal.locator(':focus')).waitFor();
@@ -2331,6 +2333,12 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await firstGoal.getByRole('button', { name: '返回验收', exact: true }).press('Enter');
       await firstGoal.getByText('暂无待验收成果', { exact: true }).waitFor();
       await firstGoal.getByRole('region', { name: '待验收成果', exact: true }).and(firstGoal.locator(':focus')).waitFor();
+      const reopenReceipt = acceptedHistory.getByRole('button', { name: new RegExp('^查看验收回执：' + goal, 'u') });
+      await reopenReceipt.press('Enter');
+      await workflow.getByRole('region', { name: '终验回执', exact: true })
+        .locator('[id^="workflow-delivery-acceptance-"]:focus').waitFor();
+      await firstGoal.getByRole('button', { name: '返回验收', exact: true }).press('Enter');
+      await reopenReceipt.and(firstGoal.locator(':focus')).waitFor();
     } finally { await firstGoal.close(); }
   } finally { await browser.close(); }
 }, 30_000);

@@ -692,6 +692,13 @@
   border-radius: 0;
 }
 .workbench.command-workbench .todo-page .daily-review-queues .review-queue-row small { color: #beb6a8; font-size: 11px; }
+.workbench.command-workbench .todo-page .daily-review-queues.acceptance-history {
+  border: 1px solid #303e4f;
+  background: #171f28;
+}
+.workbench.command-workbench .todo-page .acceptance-history .review-queue-row { border-top-color: #303e4f; }
+.workbench.command-workbench .todo-page .acceptance-history :is(.todo-priority > summary, .review-queue-row) small { color: var(--ui-muted); }
+.workbench .acceptance-history .todo-priority > .text-link { margin-top: 8px; }
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-quick-filter {
   gap: 6px;
   min-height: 34px;
