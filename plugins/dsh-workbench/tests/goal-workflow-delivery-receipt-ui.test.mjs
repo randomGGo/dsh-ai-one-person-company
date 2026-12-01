@@ -1436,7 +1436,7 @@ async function withWorkflowDeliveryFixture(run) {
       const focus = acceptanceScenario === 'accepted-originals' ? '#workflow-delivery-acceptance-fixture-step:focus'
         : acceptanceScenario === 'no-file-preview' ? '#workflow-delivery-acceptance-fixture-step-source[open] summary:focus'
         : ['stale-file', 'unbound-file', 'two-file-acceptance', 'historical-files'].includes(acceptanceScenario)
-          ? '#workflow-delivery-acceptance-fixture-step-files:focus' : '#workflow-delivery-acceptance-fixture-step[open] summary:focus';
+          ? '#workflow-delivery-acceptance-fixture-step-files:focus' : '#workflow-delivery-acceptance-fixture-step > h6:focus';
       await page.locator(focus).waitFor();
       expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1,
         details: compact ? ['fixture-card'] : [], handoffs: [] });
@@ -1555,7 +1555,8 @@ it('leads confirmed Owner reviews to the current delivery for final acceptance',
         await recheck.press('Enter');
       }
       await flow.getByText('第 3 轮复核已通过。请核对成果并确认验收。', { exact: true }).waitFor();
-      await expectFocusInView(flow.locator(hasFile ? acceptance + '-files' : acceptance + '[open] > summary'));
+      await expectFocusInView(flow.locator(hasFile ? acceptance + '-files'
+        : hasNextAcceptance ? acceptance + '[open] > summary' : acceptance + ' > h6'));
       expect(await page.evaluate(() => ({ reviews: window.reviewWrites.length, accepts: window.deliveryWrites(), reads: window.fixture.inspected })))
         .toEqual({ reviews: 1, accepts: 0, reads: [] });
       if (hasFile) {
@@ -1579,7 +1580,7 @@ it('leads confirmed Owner reviews to the current delivery for final acceptance',
         expect(await flow.getByText('交出核对清单', { exact: true }).isVisible()).toBe(true);
       } else if (hasNextAcceptance) {
         await nextAcceptance.press('Enter', { timeout: 2000 });
-        await expectFocusInView(flow.locator('#workflow-delivery-acceptance-other-step[open] > summary'));
+        await expectFocusInView(flow.locator('#workflow-delivery-acceptance-other-step > h6'));
       } else {
         expect(await nextPlan.count() + await nextAcceptance.count()).toBe(0);
       }
@@ -1676,21 +1677,17 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await otherRecords.getByRole('button', { name: '成果与验收', exact: true }).count()).toBe(0);
     const narrowWidths = await narrowDelivery.evaluate(delivery => {
       const evidence = delivery.querySelector('.delivery-review-evidence');
-      const next = delivery.querySelector('.workflow-delivery-next');
       const decision = delivery.querySelector('.delivery-review-decision');
-      return { evidenceWidth: evidence.querySelector('h6').clientWidth, decisionWidth: decision.querySelector('h6').clientWidth,
-        nextWidth: next.getBoundingClientRect().width };
+      return { evidenceWidth: evidence.querySelector('h6').clientWidth, decisionWidth: decision.querySelector('h6').clientWidth };
     });
     expect(narrowWidths.evidenceWidth).toBeGreaterThanOrEqual(224);
     expect(narrowWidths.decisionWidth).toBeGreaterThanOrEqual(224);
-    expect(narrowWidths.nextWidth).toBeGreaterThanOrEqual(narrowWidths.evidenceWidth);
-    const acceptanceJump = narrowDetail.getByRole('button', { name: '前往终验确认', exact: true });
     const narrowSummary = narrowDelivery.locator('.delivery-review-summary');
     expect(await narrowSummary.getByText(/本轮合成核对说明/).count()).toBe(0);
     expect(await narrowSummary.getByText(/审核结论.*验收通过/).count()).toBe(1);
-    expect(await acceptanceJump.evaluate(button => button.getBoundingClientRect().bottom
-      - button.closest('header').getBoundingClientRect().top)).toBeLessThanOrEqual(224);
+    expect(await narrowSummary.getByRole('button', { name: '前往终验确认', exact: true }).count()).toBe(0);
     const decision = narrowDelivery.getByRole('region', { name: '终验决定' });
+    expect(await decision.getByRole('button', { name: '接受此版本', exact: true }).isVisible()).toBe(true);
     const result = decision.locator('.delivery-result-preview');
     expect(await result.count()).toBe(1);
     expect(await result.innerText()).toContain('交付结果');
@@ -1713,9 +1710,11 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     const reviewExplanation = narrowEvidence.getByText(/本轮合成核对说明/);
     await reviewExplanation.waitFor();
     expect(await reviewExplanation.count()).toBe(1);
-    await acceptanceJump.press('Enter');
+    await narrowDetail.getByRole('button', { name: '查看成果并验收', exact: true }).press('Enter');
     await expectFocusInView(narrowDetail.getByText('确认接受本轮交付', { exact: true }));
     const narrowNote = narrowDelivery.getByRole('textbox', { name: '交付小结（可选）' });
+    await compactPage.keyboard.press('Tab');
+    await expectFocusInView(resultToggle);
     await compactPage.keyboard.press('Tab');
     await expectFocusInView(narrowNote);
     expect(await narrowNote.evaluate(element => element.clientWidth)).toBeGreaterThanOrEqual(224);
@@ -1750,7 +1749,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     await workflowPanel.getByText('状态：步骤复核已完成 · 1 个步骤待终验', { exact: true }).waitFor();
     const pendingStep = workflowPanel.getByRole('button', { name: '前往验收', exact: true });
     await pendingStep.press('Enter');
-    await workflowPanel.locator('#workflow-delivery-acceptance-fixture-step[open] summary:focus').waitFor();
+    await workflowPanel.locator('#workflow-delivery-acceptance-fixture-step > h6:focus').waitFor();
     expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
     const progress = page.getByRole('region', { name: '当前任务进展' });
     expect(await progress.getByRole('status').innerText()).toBe('待用户终验 · 下一步由 你 处理');
@@ -1820,17 +1819,17 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await page.evaluate(() => window.fixture.archives)).toEqual([]);
     await page.getByRole('button', { name: '查看终验：核对交付', exact: true }).click();
     expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement)).toBe(true);
-    expect(await delivery.locator(':scope > :is(.delivery-review-summary,.delivery-review-evidence,.delivery-review-decision)').evaluateAll(nodes => nodes.map(node => node.className))).toEqual(['delivery-review-summary', 'delivery-review-evidence', 'delivery-review-decision']);
+    expect(await delivery.locator(':scope > :is(.delivery-review-summary,.delivery-review-evidence,.delivery-review-decision)').evaluateAll(nodes => nodes.map(node => node.className))).toEqual(['delivery-review-summary', 'delivery-review-decision', 'delivery-review-evidence']);
     const fullViewport = page.viewportSize();
     await page.setViewportSize({ width: 980, height: 530 });
-    await delivery.getByRole('button', { name: '前往终验确认' }).press('Enter');
+    await page.getByRole('button', { name: '查看终验：核对交付', exact: true }).press('Enter');
     expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => {
       const rect = element.getBoundingClientRect();
       const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
       return element.contains(hit);
     })).toBe(true);
     await page.setViewportSize(fullViewport);
-    expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement && element.parentElement.open)).toBe(true);
+    expect(await delivery.getByText('确认接受本轮交付', { exact: true }).evaluate(element => element === document.activeElement)).toBe(true);
     expect(await page.evaluate(() => window.fixture.accepted)).toBeNull();
     await delivery.getByLabel('交付小结（可选）').fill('保留本轮回执');
     await delivery.getByText(/终验小结未提交，仅保留在当前工作台/).waitFor();
@@ -2305,7 +2304,8 @@ it('opens current acceptance choices from a generic archive task', () =>
       await page.getByRole('group', { name: '交办台快捷入口', exact: true })
         .getByRole('button', { name: '打开通用档案', exact: true }).press('Enter');
       await page.getByRole('button', { name: '打开原任务', exact: true }).click();
-      const otherAcceptance = page.locator('#workflow-delivery-acceptance-other-step[open] > summary');
+      const otherAcceptance = page.locator(scenario === 'archive-multiple-choose' ? '#workflow-delivery-acceptance-other-step[open] > summary'
+        : '#workflow-delivery-acceptance-other-step > h6');
       if (scenario === 'archive-multiple-choose') {
         const choice = page.locator('.workflow-status-summary details[open] > summary').filter({ hasText: '选择要验收的步骤' });
         await expectFocusInView(choice);

@@ -368,7 +368,8 @@ export function focusDeliveryAcceptance(acceptance, onFocusReceipt) {
   const target = filesId ? acceptance.ownerDocument.getElementById(filesId) : acceptance;
   if (!target) return false;
   if (target.tagName === 'DETAILS') target.open = true;
-  const control = target.tagName === 'DETAILS' ? target.querySelector(':scope > summary') : target;
+  const control = target.tagName === 'DETAILS' ? target.querySelector(':scope > summary')
+    : target.tagName === 'DIV' ? target.querySelector(':scope > h6') ?? target : target;
   const receipt = target.tagName === 'DIV' ? target.closest('.delivery-review-decision') : null;
   if (control && onFocusReceipt) {
     onFocusReceipt(control, receipt ?? control, { block: receipt ? 'start' : 'center', withinTaskPane: true });
@@ -379,7 +380,7 @@ export function focusDeliveryAcceptance(acceptance, onFocusReceipt) {
   return Boolean(control);
 }
 
-function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTargetId, previewUnavailable, busy, onAccept, onRefresh, note, onNoteChange, acceptanceRef, onOpenAcceptance }) {
+function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTargetId, previewUnavailable, busy, onAccept, onRefresh, note, onNoteChange, acceptanceRef, onOpenAcceptance, inlineConfirmation, inlineResult }) {
   const fileRequirementId = useId();
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -433,10 +434,10 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
         <li key={file.path}><code>{file.path}</code><code>{file.digest}</code></li>)}</ul>
     </details>}
   </div>;
-  return <div>
-    <p><b>用户接受</b> · {onAccept ? '待确认' : '未登记（当前只读）'}</p>
-    {onAccept && <details ref={acceptanceRef} id={deliveryAcceptanceId(step.id)} data-delivery-files={filesReady ? undefined : fileTargetId}>
-      <summary>确认接受本轮交付</summary>
+  const Confirmation = inlineConfirmation ? 'div' : 'details';
+  const confirmation = onAccept && <Confirmation ref={acceptanceRef} id={deliveryAcceptanceId(step.id)} data-delivery-files={filesReady ? undefined : fileTargetId}>
+      {inlineConfirmation ? <h6 tabIndex={-1}>确认接受本轮交付</h6> : <summary>确认接受本轮交付</summary>}
+      {inlineResult}
       <p>本次确认对应第 {attempt.attempt} 轮的成果。</p>
       {files.length > 0 && (filesReady ? <p>保存时会重新核对文件版本。</p> : <p>
         <span id={fileRequirementId}>{previewUnavailable ? '当前无法预览必交文件，暂不能终验。' : '请先预览同一工作区版本的全部必交文件。'}</span>{' '}
@@ -457,12 +458,16 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
         <button type="button" ref={recheckButton} className="button" disabled={busy || refreshing} onClick={reload}>打开当前成果</button>}
       <button type="button" className="button button-primary" disabled={busy || submitting || refreshing || !filesReady || Boolean(error)}
         onClick={submit}>接受此版本</button>
-    </details>}
+    </Confirmation>;
+  if (inlineConfirmation) return confirmation;
+  return <div>
+    <p><b>用户接受</b> · {onAccept ? '待确认' : '未登记（当前只读）'}</p>
+    {confirmation}
   </div>;
 }
 
 export function WorkflowDeliveryDetail({ step, review, source, agents, statusText, onViewDeliverables, onViewWorkspace, onAccept, onPreviewFile,
-  onPreviewHistoricalFile, onRefresh, onFocusReceipt, acceptanceNote = '', onAcceptanceNoteChange, nextDeliveryAction, busy = false }) {
+  onPreviewHistoricalFile, onRefresh, onFocusReceipt, acceptanceNote = '', onAcceptanceNoteChange, nextDeliveryAction, allowInlineAcceptance = false, busy = false }) {
   const [fileObservations, setFileObservations] = useState(() => new Map());
   const acceptanceRef = useRef(null);
   const openAcceptance = () => focusDeliveryAcceptance(acceptanceRef.current, onFocusReceipt);
@@ -497,6 +502,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const sourceId = `${acceptanceId}-source`;
   const fileTargetId = previewUnavailable ? sourceId : previewedFiles && needsPreview >= 0 ? `${filesId}-file-${needsPreview}` : filesId;
   const canConfirm = reviewed && !accepted && Boolean(onAccept);
+  const inlineConfirmation = canConfirm && allowInlineAcceptance && !requiredFiles.length;
   const executionSource = source?.id && source.id === step.childHandoffId ? source : null;
   const assignment = step.reviewAssignment;
   const currentReviewer = attempt?.resultDigest && assignment && assignment.attempt === step.attempt
@@ -539,11 +545,12 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const result = step.result && <WorkflowResultPreview text={step.result.summary} />;
   const decisionLabel = accepted ? '终验回执' : '终验决定';
   const decision = reviewed && <section key="decision" className="delivery-review-decision" aria-label={decisionLabel}>
-    <h6>{decisionLabel}</h6>
-    {canConfirm && result}
+    {!inlineConfirmation && <h6>{decisionLabel}</h6>}
+    {canConfirm && !inlineConfirmation && result}
     <WorkflowDeliveryAcceptance key={`${attempt.attempt}:${attempt.resultDigest}`} step={step} attempt={attempt}
       files={files} filesReady={filesReady} fileTargetId={fileTargetId} previewUnavailable={previewUnavailable}
       busy={busy} onAccept={onAccept} onRefresh={onRefresh}
+      inlineConfirmation={inlineConfirmation} inlineResult={inlineConfirmation ? result : null}
       note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} acceptanceRef={acceptanceRef} onOpenAcceptance={openAcceptance} />
     {accepted && nextDeliveryAction}
     {accepted && <HistoricalRequiredFiles attempt={attempt} acceptance onPreview={onPreviewHistoricalFile}
@@ -605,13 +612,13 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       <span className="delivery-review-state">{reviewState}</span>
       {reviewed && <p><b>{review?.reviewTask ? '独立审核结论' : '审核结论'}</b> · {statusText(review.decision)}</p>}
       {step.result && !artifactAttempt && <p>当前成果的指纹待核对。</p>}
-      {!accepted && next && <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>}
-      {(canConfirm || accepted) && <button className={canConfirm ? 'button button-primary' : 'button'} type="button"
+      {!accepted && !inlineConfirmation && next && <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>}
+      {(canConfirm && !inlineConfirmation || accepted) && <button className={canConfirm ? 'button button-primary' : 'button'} type="button"
         aria-controls={canConfirm && !filesReady ? fileTargetId : acceptanceId} onClick={openAcceptance}>
         {accepted ? '查看终验回执' : filesReady ? '前往终验确认' : previewUnavailable ? '核对文件来源' : '先核对必交文件'}</button>}
       {!accepted && !canConfirm && result}
     </header>
-    {accepted ? [decision, evidence] : [evidence, decision]}
+    {accepted || inlineConfirmation ? [decision, evidence] : [evidence, decision]}
     {attempt?.resultDigest && <details><summary>第 {step.attempt} 轮 · 交付结果指纹</summary><code>{attempt.resultDigest}</code></details>}
     {historicalRuns.length > 0 && <details>
       <summary>负责人登记的运行记录</summary>
