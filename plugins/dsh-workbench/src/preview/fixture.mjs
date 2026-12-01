@@ -1,4 +1,4 @@
-import { ACTIVE_PROJECT_NAME, DEFAULT_AGENTS, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
+import { ACTIVE_PROJECT_NAME, DEFAULT_AGENTS, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID, DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../shared/default-organization.mjs';
 import { normalizeCardLink } from '../shared/contracts.mjs';
 import { normalizeTopicCandidateKey, prepareTopicExploration, publicTopicSourcesMatch } from '../shared/topic-exploration.mjs';
 import { executionPermissionScopeSignature, isUnstartedHandoffExecution, prepareExecutionPermissionScope } from '../shared/execution-permissions.mjs';
@@ -17,7 +17,7 @@ import {
   syntheticArchiveDiff,
 } from '../shared/synthetic-archive-drill.mjs';
 
-export function createFixtureAdapter() {
+export function createFixtureAdapter({ firstRun = false } = {}) {
   const syntheticReadBroker = new SyntheticReadBroker();
   const withClientReadDeadline = (metadata) => {
     const grant = metadata?.grant;
@@ -107,6 +107,11 @@ export function createFixtureAdapter() {
       execution: { status: 'running', startedAt: new Date(Date.parse(now) - 210_000).toISOString(), error: null, result: null },
     },
   ];
+  if (firstRun) {
+    workspace = { ...workspace, cards: [], handoffs: [], cardLinks: [], projectProgress: [],
+      agents: workspace.agents.filter(agent => agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID)
+        .map(agent => ({ ...agent, managerId: null })) };
+  }
   const metricHistory = new Map();
   const deletedCardIds = new Set();
   const requests = new Map();

@@ -35,7 +35,7 @@ it('opens a saved goal from its compact task row and returns to the same row wit
     await page.addScriptTag({ content: bundle });
     const goal = '合成目标 唯一待安排入口';
     await page.getByRole('textbox', { name: '交办目标' }).fill(goal);
-    await page.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
+    await page.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
     const arrangement = page.getByRole('region', { name: '安排当前任务' });
     await arrangement.getByRole('button', { name: '查看全部待办' }).press('Enter');
     const list = page.getByRole('region', { name: '目标归属记录' });
@@ -1022,7 +1022,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await archivedGoals.getByText('较早的合成目标', { exact: true }).waitFor();
       const input = desk.getByRole('textbox', { name: '交办目标', exact: true });
       await input.fill('合成任务：整理工作台发布说明');
-      await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
+      await desk.getByRole('button', { name: '保存并安排', exact: true }).click();
       await desk.getByText('目标已保存。接下来确认这项任务放在哪张卡片下。', { exact: true }).waitFor();
       await pendingInArchive.getByRole('button', { name: '继续安排：合成任务：整理工作台发布说明', exact: true }).waitFor();
       await archivedGoals.getByText('合成任务：整理工作台发布说明', { exact: false }).waitFor();
@@ -1055,7 +1055,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByText('较早的合成目标', { exact: true }).waitFor();
       await deskTab.press('Enter');
       await input.fill('核对已匹配归属');
-      await desk.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
+      await desk.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
       await desk.getByText('目标已保存。可以核对归属并继续安排。', { exact: true }).waitFor();
       await desk.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
@@ -1083,7 +1083,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await guided.locator('.unassigned-target-goal').innerText()).toBe('核对已匹配归属');
       await guided.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await input.fill('帮我生成协作档案');
-      await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
+      await desk.getByRole('button', { name: '保存并安排', exact: true }).click();
       await desk.getByRole('heading', { name: '创建个人协作档案' }).waitFor();
       await desk.getByRole('heading', { name: '通过 AI 对话整理' }).and(desk.locator(':focus')).waitFor();
       const copyPrompt = desk.getByRole('button', { name: '复制建档提示词', exact: true });
@@ -1827,9 +1827,9 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       expect((await goalInput.boundingBox()).y).toBeLessThan((await shortcuts.boundingBox()).y);
       await more.press('Enter');
       await goalInput.fill(goal);
-      expect(await firstGoal.getByRole('button', { name: '交给 CEO', exact: true }).evaluate(node => node.classList.contains('button-primary'))).toBe(true);
+      expect(await firstGoal.getByRole('button', { name: '保存并安排', exact: true }).evaluate(node => node.classList.contains('button-primary'))).toBe(true);
       expect(await firstGoal.getByRole('button', { name: '创建个人档案', exact: true }).evaluate(node => node.classList.contains('button-primary'))).toBe(false);
-      await firstGoal.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
+      await firstGoal.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
       const guided = firstGoal.getByRole('region', { name: '安排当前任务', exact: true });
       const newCard = guided.getByRole('button', { name: '新建业务卡片', exact: true });
       await newCard.and(firstGoal.locator(':focus')).waitFor();

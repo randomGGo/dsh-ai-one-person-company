@@ -247,7 +247,7 @@ async function withWorkbench(test, { firstUse = false, targetRecovery = false, q
 const checkFocus = field => expect.poll(() => field.evaluate(element => document.activeElement === element)).toBe(true);
 
 it.each([false, true])('keeps an archived-card handoff draft editable after save or retry (%s)', retry => withWorkbench(async page => {
-  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
   await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
   const composer = page.getByRole('region', { name: '新建交办' });
   const goal = composer.getByLabel('交办目标');
@@ -457,7 +457,7 @@ it.each(['before', 'after'])('reads a card after an uncertain restore outcome: %
 }, { cardArchive: true }), 15_000);
 
 it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread followup: %s', mode => withWorkbench(async page => {
-  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).click();
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).click();
   await page.getByRole('button', { name: /^全部任务/ }).click();
   await page.getByRole('button', { name: '查看结果：上一轮合成问题' }).click();
   const panel = page.getByRole('region', { name: '同一问答线程' });
@@ -510,7 +510,7 @@ it.each(['check', 'retry', 'advanced'])('recovers a timed-out same-thread follow
 
 it.each(['standalone', 'card'])('recovers a timed-out %s question without starting it', kind => withWorkbench(async page => {
   const standalone = kind === 'standalone';
-  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
   await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
   const composer = page.getByRole('region', { name: '新建交办' });
   const original = '核对这三笔合成订单归类是否正确？';
@@ -549,7 +549,7 @@ it.each(['standalone', 'card'])('recovers a timed-out %s question without starti
 }, { questionRecovery: true }), 15000);
 
 it.each([false, true])('recovers the first unassigned target with retry needed %s', retryNeeded => withWorkbench(async page => {
-  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
   await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
   const composer = page.getByRole('region', { name: '新建交办' });
   const goal = composer.getByLabel('交办目标');
@@ -579,11 +579,13 @@ it.each([false, true])('recovers the first unassigned target with retry needed %
     await check.press('Enter');
   }
   const row = page.locator('#unassigned-target-first-target');
-  const saved = row.getByText(original, { exact: true });
+  const saved = row.getByRole('button', { name: /继续安排/u });
   await checkFocus(saved);
-  expect(await row.locator('.unassigned-target-status').textContent()).toBe('请选择这项任务所属的业务卡片');
-  await row.getByText(/做调研 · Owner选择/).waitFor();
   expect(await goal.inputValue()).toBe('');
+  await saved.press('Enter');
+  const arrangement = page.getByRole('region', { name: '安排当前任务', exact: true });
+  await arrangement.getByText('新建业务卡片后，就能为这项任务安排分工。', { exact: true }).waitFor();
+  await arrangement.getByText(/做调研 · Owner选择/).waitFor();
   expect(await page.evaluate(() => [writes.cards.length, writes.handoffs.length, writes.starts])).toEqual([0, 0, 0]);
 }, { firstUse: true, targetRecovery: true }), 15000);
 
@@ -610,7 +612,7 @@ it('moves from a fixed card to selection and chooses the only search result with
 }));
 
 it('keeps the first handoff draft when a change of project invalidates the card owner', () => withWorkbench(async page => {
-  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
   await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
   const composer = page.getByRole('region', { name: '新建交办' });
   const goal = composer.getByLabel('交办目标');
@@ -650,7 +652,7 @@ it('keeps the first handoff draft when a change of project invalidates the card 
 }, { firstUse: true }));
 
 it.each(['normal', 'receipt', 'retry', 'discarded'])('keeps the new card owner in the first handoff: %s', mode => withWorkbench(async page => {
-  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
   await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
   const composer = page.getByRole('region', { name: '新建交办' });
   const goal = composer.getByLabel('交办目标');
@@ -721,8 +723,7 @@ it.each(['normal', 'receipt', 'retry', 'discarded'])('keeps the new card owner i
 it.each([false, true])('adds the missing owner from the assignment desk with lost receipt %s', lostReceipt => withWorkbench(async page => {
   const goal = '为合成新品整理上架说明';
   await page.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
-  await page.getByRole('button', { name: '交给 CEO', exact: true }).press('Enter');
-  await page.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
   const guided = page.getByRole('region', { name: '安排当前任务' });
   await guided.getByRole('button', { name: '新建业务卡片', exact: true }).press('Enter');
   const editor = page.getByRole('region', { name: '卡片编辑' });
@@ -793,7 +794,7 @@ it('finds every unavailable owner in the card list and goes straight to reassign
 }));
 
 it.each([false, true])('creates an eligible member from the empty assignment form with lost receipt %s', lostReceipt => withWorkbench(async page => {
-  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+  await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
   await page.getByRole('button', { name: '新建交办', exact: true }).press('Enter');
   const composer = page.getByRole('region', { name: '新建交办' });
   const goal = composer.getByLabel('交办目标');
