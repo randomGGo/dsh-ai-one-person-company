@@ -1080,9 +1080,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                 onClick={event => act({ action: 'read-review-assignment', stepId: step.id, reviewerAgentId: assignment.reviewerAgentId, attempt: step.attempt, resultDigest }, event.currentTarget)}>读取复核任务详情</button>)}
           </WorkflowRelatedTask>}
           {step.status === 'submitted' && <>
-            {!assignment && <section className="workflow-step-actions" aria-label={`独立复核 · 步骤 ${index + 1}`}>
+            {!assignment && (pendingReview || eligibleReviewers.length > 0) && <section className="workflow-step-actions" aria-label={`独立复核 · 步骤 ${index + 1}`}>
               <h6>安排独立复核</h6>
-              {(pendingReview || eligibleReviewers.length > 0) && <div className="button-row">
+              <div className="button-row">
                 <label>独立复核人<select data-workflow-reviewer={Boolean(resultDigest) && !ownerSaveBlocked || undefined}
                   aria-label={`独立复核人 · 步骤 ${index + 1}`}
                   disabled={busy || Boolean(pendingReview) || !eligibleReviewers.length}
@@ -1094,14 +1094,9 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                   onClick={event => act({ action: 'assign-review', stepId: step.id, reviewerAgentId: reviewerAgent.id, attempt: step.attempt, resultDigest }, event.currentTarget)}>创建独立复核任务</button>
                 {pendingReview && <button className="button button-primary" type="button" disabled={busy} data-workflow-action-focus="review"
                   onClick={event => act({ ...pendingReview, action: 'read-review-assignment' }, event.currentTarget)}>核对复核分配</button>}
-              </div>}
+              </div>
               {pendingReview && !assignmentProgress && <p role="status">上次复核分配尚未核对。请先核对本轮成果。</p>}
-              {!pendingReview && !eligibleReviewers.length && <>
-                <p className="note">暂无可用复核人。请启用或配置一位不同于执行人的 Agent。{projectName ? <>归属可留空或设为「{projectName}」。</> : '归属项目请留空。'}</p>
-                {onConfigureStepAgent && <button className="button button-primary" type="button" disabled={ownerSaveBlocked}
-                  data-workflow-action-focus="review" onClick={() => onConfigureStepAgent(step.id)}>前往 Agent 设置</button>}
-              </>}
-              {!pendingReview && eligibleReviewers.length > 0 && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
+              {!pendingReview && reviewerSelection && !reviewerAgent && <p className="note">此前选择的复核 Agent 已不可用，请重新选择。</p>}
             </section>}
             {assignmentProgress?.kind === 'review' && <p role="status">{assignmentProgress.label}</p>}
             <details key={reviewKey} className="workflow-owner-review">
@@ -1196,6 +1191,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
                 </div>;
               })()}
             </details>
+            {!assignment && !pendingReview && !eligibleReviewers.length && <details className="workflow-step-actions">
+              <summary>安排独立复核</summary>
+              <p className="note">先启用或新建一位不同于执行人的 Agent。{projectName ? <>归属可留空或设为「{projectName}」。</> : '归属项目请留空。'}</p>
+              {onConfigureStepAgent && <button className="button" type="button" disabled={ownerSaveBlocked}
+                onClick={() => onConfigureStepAgent(step.id)}>前往 Agent 设置</button>}
+            </details>}
           </>}
           <div className={canCheckOwnerSave ? 'workflow-step-actions' : undefined}>
             <p className="task-save-feedback" role="status" aria-atomic="true">{!ownerSaveError && ownerSaveStatus}</p>

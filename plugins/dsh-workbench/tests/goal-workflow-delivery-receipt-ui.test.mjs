@@ -581,7 +581,7 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await page.clock.install();
     await page.setContent('<!doctype html><div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
-    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
     const rows = page.getByRole('region', { name: '任务筛选结果' });
     const parentRow = rows.getByRole('region', { name: /^工作流待跟进/ }).locator('article').filter({ hasText: '合成人工结果与复核' });
     await parentRow.getByText('子任务待启动', { exact: true }).waitFor();
@@ -638,15 +638,14 @@ it('recovers Owner result and review saves by receipt without replaying a timed-
     await page.clock.fastForward(15_100);
     await reconcile.press('Enter');
     const ownerReview = panel.locator('.workflow-owner-review > summary');
-    const configureReviewer = panel.getByRole('button', { name: '前往 Agent 设置', exact: true });
-    await configureReviewer.and(page.locator(':focus')).waitFor();
+    await ownerReview.and(page.locator(':focus')).waitFor();
     const resultReceipt = panel.getByText('第 1 轮成果已提交，等待复核。', { exact: true });
     await resultReceipt.waitFor();
     expect(await resultReceipt.evaluate((node, status) => node === status, saveStatus)).toBe(true);
     await parentRow.getByText('交付待复核', { exact: true }).waitFor();
     const reviewStep = page.getByRole('region', { name: '当前任务进展' }).getByRole('button', { name: '查看待复核步骤', exact: true });
     await reviewStep.press('Enter');
-    await configureReviewer.and(page.locator(':focus')).waitFor();
+    await ownerReview.and(page.locator(':focus')).waitFor();
     expect(await panel.locator('details.workflow-step-criteria').evaluate(details => details.open)).toBe(true);
     await ownerReview.press('Enter');
     const note = panel.getByRole('textbox', { name: '复核说明' });
@@ -846,7 +845,7 @@ it('returns from workflow child tasks to the actual opener even when it was not 
     for (const file of ['workbench.css', 'interface.css']) await page.addStyleTag({ content: readFileSync(path.join(client, file), 'utf8') });
     await page.addStyleTag({ content: 'html, body, #root { height: 100%; margin: 0; }' });
     await page.addScriptTag({ content: outputFiles[0].text });
-    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
     const decisions = page.getByRole('region', { name: '需要你决定' });
     const hostLayout = await page.addStyleTag({ content: 'body { overflow: auto; } #root { height: calc(100% + 240px); }' });
     const reviewFromTodo = page.getByRole('region', { name: '任务筛选结果' })
@@ -1417,7 +1416,7 @@ async function withWorkflowDeliveryFixture(run) {
         window.useCompactTodo = compact;
       }, { scenario: acceptanceScenario, compact });
       await page.addScriptTag({ content: outputFiles[0].text });
-      await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+      await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).click();
       if (acceptanceScenario === 'accepted-navigation' || /^(review|dispatch|archive-multiple)-/.test(acceptanceScenario ?? '')) return page;
       await page.getByLabel('其他状态').selectOption('waiting');
       await page.getByRole('region', { name: '任务筛选结果' }).getByText('待用户终验', { exact: true }).waitFor();
@@ -2302,14 +2301,17 @@ it('returns to the same submitted step after configuring a reviewer', () =>
     await page.getByRole('button', { name: /^全部任务/ }).press('Enter');
     await page.getByRole('button', { name: '查看待复核步骤：合成交付任务', exact: true }).press('Enter');
     const step = page.locator('[data-workflow-step="fixture-step"]');
-    const configure = step.getByRole('button', { name: '前往 Agent 设置', exact: true });
-    await configure.and(page.locator(':focus')).waitFor();
+    const selfReview = step.getByText('自行复核', { exact: true });
+    const independentReview = step.getByText('安排独立复核', { exact: true });
+    const configure = independentReview.locator('..').getByRole('button', { name: '前往 Agent 设置', exact: true });
+    await selfReview.and(page.locator(':focus')).waitFor();
     expect(await step.getByLabel('独立复核人').count()).toBe(0);
-    await step.getByText('自行复核', { exact: true }).waitFor();
+    await independentReview.press('Enter');
     await configure.press('Enter');
     const back = page.getByRole('button', { name: '返回原步骤', exact: true });
     await back.press('Enter');
-    await configure.and(page.locator(':focus')).waitFor();
+    await selfReview.and(page.locator(':focus')).waitFor();
+    await independentReview.press('Enter');
     await configure.press('Enter');
     await page.getByRole('button', { name: '新增 Agent', exact: true }).press('Enter');
     const editor = page.getByRole('region', { name: '新增 Agent', exact: true });

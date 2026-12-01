@@ -161,6 +161,8 @@ const buildDesktopBootstrapFixture = async (client) => {
       import React from 'react';
       import { createRoot } from 'react-dom/client';
       import { Workbench } from './Workbench.jsx';
+      import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
+      import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 
       const compact = window.compactTodo === true;
       const card = { id: 'card', title: '合成业务卡', projectName: '合成项目', metrics: [] };
@@ -226,6 +228,20 @@ const buildDesktopBootstrapFixture = async (client) => {
         completedWorkflowDeliverySummaries: [{ handoffId: 'desk-completed-1', acceptedSteps: 2, totalSteps: 2, attempt: null, acceptedAt: '2026-11-27T00:00:00Z' }],
       });
       window.setDeskOwnerStatus = status => { common.agents = [{ ...deskOwner, status }]; };
+      const fixtureTime = '2026-11-27T01:00:00Z';
+      const saveDeskWorkflow = (workflow) => {
+        deskWorkflow = workflow;
+        const step = workflow.steps[0];
+        const active = activeWorkflowStep(workflow);
+        const progress = workflowExecutionProgress(step, largeHistory.find(item => item.id === workflow.handoffId),
+          largeHistory.find(item => item.id === step.childHandoffId));
+        const completed = completedWorkflowDeliverySummary(workflow);
+        common.activeWorkflowSteps = active ? [{ ...active, executionProgress: progress }] : [];
+        common.pendingDeliveryAcceptances = pendingWorkflowDeliveryAcceptances(workflow);
+        common.completedWorkflowHandoffIds = completed ? [workflow.handoffId] : [];
+        common.completedWorkflowDeliverySummaries = completed ? [completed] : [];
+        return workflow;
+      };
       const projectCard = { id: 'project-from-archive', title: '运营项目', projectName: '运营项目', metrics: [] };
       const projectFolder = '04-项目档案/项目-02-运营项目';
       const projectStatus = { name: '02-项目当前状态.md', type: 'markdown', readAllowed: true,
@@ -369,15 +385,62 @@ const buildDesktopBootstrapFixture = async (client) => {
             return saved;
           },
           getGoalWorkflow: async (id) => deskWorkflow?.handoffId === id ? deskWorkflow : null,
-          ...(window.noDeskCards ? { getNativeTextAuthorization: async () => null, updateGoalWorkflow: async (input) => {
-            if (input.action !== 'plan' || input.handoffId !== 'guided-task') throw new Error('fixture accepts only plan saving');
-            const steps = input.steps.map((step, index) => ({ ...step, id: 'saved-step-' + index, status: 'planned', attempt: 0,
-              acceptanceItems: [{ id: 'criterion-' + index, criterion: step.acceptance }] }));
-            deskWorkflow = { handoffId: input.handoffId, status: 'active', acceptanceMode: 'itemized', steps };
-            const first = steps[0];
-            common.activeWorkflowSteps = [{ handoffId: input.handoffId, stepId: first.id, title: first.title, status: first.status, attempt: 0 }];
-            return deskWorkflow;
-          } } : {}),
+          ...(window.noDeskCards ? {
+            getNativeTextAuthorization: async () => null,
+            updateGoalWorkflow: async (input) => {
+              if (input.handoffId !== 'guided-task') throw new Error('unexpected fixture workflow');
+              if (input.action === 'plan') {
+                const steps = input.steps.map((step, index) => ({ ...step, id: 'saved-step-' + index, status: 'planned', attempt: 0,
+                  acceptanceItems: [{ id: 'criterion-' + index, criterion: step.acceptance }] }));
+                return saveDeskWorkflow({ handoffId: input.handoffId, status: 'active', acceptanceMode: 'itemized', steps });
+              }
+              const step = deskWorkflow.steps[0];
+              const attempt = step.attempts?.[0];
+              const saveStep = (changes, nextAttempt, status = deskWorkflow.status) =>
+                saveDeskWorkflow({ ...deskWorkflow, status, steps: [{ ...step, ...changes, attempts: [nextAttempt] }] });
+              if (input.stepId !== step.id) throw new Error('unexpected fixture step');
+              if (input.action === 'dispatch' && step.status === 'planned' && input.attempt === 0 && input.agentId === deskOwner.id) {
+                const parent = largeHistory.find(item => item.id === input.handoffId);
+                const child = { ...parent, id: 'guided-child', requestId: 'guided-child-creation',
+                  goal: step.title, execution: { status: 'pending' } };
+                largeHistory.push(child);
+                window.finishDeskChild = () => {
+                  const summary = '合成交付清单：发布说明，按清单逐项核对。';
+                  largeHistory[largeHistory.indexOf(child)] = { ...child, execution: { status: 'completed',
+                    requestId: 'guided-child-execution', sessionId: 'guided-child-session', result: { summary } } };
+                  saveDeskWorkflow(deskWorkflow);
+                };
+                const dispatched = { status: 'dispatched', attempt: 1, childHandoffId: child.id, assigneeId: input.agentId };
+                return saveStep(dispatched, dispatched);
+              }
+              if (input.action === 'submit' && step.status === 'dispatched') {
+                const child = largeHistory.find(item => item.id === step.childHandoffId);
+                if (child.execution.status !== 'completed' || input.summary) throw new Error('expected the original synthetic result');
+                const result = { ...child.execution.result, submittedAt: fixtureTime };
+                return saveStep({ status: 'submitted', result }, { ...attempt, status: 'submitted', result,
+                  resultDigest: 'a'.repeat(64), submissionSaveId: input.ownerSave.id });
+              }
+              if (input.action === 'review' && step.status === 'submitted' && input.decision === 'accept'
+                && input.resultDigest === attempt.resultDigest && input.attempt === step.attempt
+                && input.checks?.some(check => check.itemId === step.acceptanceItems[0].id && check.status === 'passed' && check.evidence)) {
+                const review = { decision: input.decision, note: input.note, checks: input.checks,
+                  attempt: input.attempt, resultDigest: input.resultDigest, ownerSaveId: input.ownerSave.id,
+                  reviewedAt: fixtureTime, reviewedBy: { source: 'owner' } };
+                return saveStep({ status: 'accepted', review }, { ...attempt, status: 'accepted', review }, 'complete');
+              }
+              throw new Error('unexpected fixture workflow action: ' + input.action);
+            },
+            recordGoalWorkflowDeliveryAcceptance: async (input) => {
+              const step = deskWorkflow.steps[0];
+              const attempt = step.attempts[0];
+              if (input.handoffId !== deskWorkflow.handoffId || input.stepId !== step.id || input.attempt !== attempt.attempt
+                || input.resultDigest !== attempt.resultDigest || step.status !== 'accepted' || attempt.deliveryAcceptance)
+                throw new Error('unexpected fixture acceptance');
+              window.deskAccepted = input;
+              const deliveryAcceptance = { acceptedAt: fixtureTime, resultDigest: input.resultDigest, note: input.note };
+              return saveDeskWorkflow({ ...deskWorkflow, steps: [{ ...step, attempts: [{ ...attempt, deliveryAcceptance }] }] });
+            },
+          } : {}),
         } : {}),
         ...(window.largeTodo || window.archiveScoped ? {
           getWorkspaceDetail: async (cardId) => scopedHistory(cardId, []),
@@ -1716,7 +1779,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
   } finally { await browser.close(); }
 }, 40_000);
 
-it('takes the first goal from an empty desktop to a saved plan and supports resuming its setup', async () => {
+it('takes the first goal from an empty desktop through dispatch, review, and acceptance', async () => {
   const client = fileURLToPath(new URL('../src/client/', import.meta.url));
   const bundle = await buildDesktopBootstrapFixture(client);
   const browser = await chromium.launch({ channel: 'msedge', headless: true,
@@ -1999,6 +2062,60 @@ it('takes the first goal from an empty desktop to a saved plan and supports resu
       await more.press('Enter');
       await firstGoal.getByRole('button', { name: '检查已绑定档案', exact: true }).waitFor();
       expect(await openBoundArchive.count()).toBe(0);
+
+      await firstGoal.setViewportSize({ width: 1160, height: 690 });
+      await firstGoalNav.getByRole('button', { name: /^任务/u }).press('Enter');
+      await planned.press('Enter');
+      await assignee.selectOption('desk-owner');
+      await dispatch.press('Enter');
+      const childStart = workflow.getByRole('button', { name: '查看子任务启动条件', exact: true });
+      await childStart.and(firstGoal.locator(':focus')).press('Enter');
+      await firstGoal.getByRole('heading', { name: '编写交付清单', exact: true }).waitFor();
+      const backToParent = firstGoal.getByRole('button', { name: '返回上一个任务：' + goal, exact: true });
+      await backToParent.press('Enter');
+      await childStart.and(firstGoal.locator(':focus')).waitFor();
+
+      await firstGoal.evaluate(() => window.finishDeskChild());
+      await refreshRoster.press('Enter');
+      const viewResult = workflow.getByRole('button', { name: '查看本轮成果', exact: true });
+      await expect.poll(() => viewResult.isEnabled()).toBe(true);
+      await viewResult.press('Enter');
+      await firstGoal.getByRole('heading', { name: '编写交付清单', exact: true }).waitFor();
+      const result = '合成交付清单：发布说明，按清单逐项核对。';
+      await firstGoal.getByRole('region', { name: '任务成果摘要' }).getByText('结果摘要 · ' + result, { exact: true }).waitFor();
+      await backToParent.press('Enter');
+      await workflow.getByRole('button', { name: '提交原成果供复核', exact: true }).press('Enter');
+      await workflow.getByText('第 1 轮成果已提交，等待复核。', { exact: true }).waitFor();
+
+      const ownerReview = workflow.locator('details.workflow-owner-review');
+      const selfReview = ownerReview.getByText('自行复核', { exact: true });
+      await selfReview.and(firstGoal.locator(':focus')).waitFor();
+      const independentReview = workflow.getByText('安排独立复核', { exact: true });
+      const setupReviewer = independentReview.locator('..').getByRole('button', { name: '前往 Agent 设置', exact: true });
+      expect(await setupReviewer.isVisible()).toBe(false);
+      await independentReview.press('Enter');
+      await setupReviewer.waitFor();
+      await independentReview.press('Enter');
+      await selfReview.press('Enter');
+      await ownerReview.getByRole('combobox', { name: '结果', exact: true }).selectOption('passed');
+      await ownerReview.getByLabel('证据或待核验原因', { exact: true }).fill('交付清单列出发布说明与逐项核对方式。');
+      await ownerReview.getByLabel('复核说明', { exact: true }).fill('按验收标准核对通过。');
+      await ownerReview.getByRole('button', { name: '记录复核通过', exact: true }).press('Enter');
+      await workflow.getByText('第 1 轮复核已通过。请核对成果并确认验收。', { exact: true }).waitFor();
+      expect(await firstGoal.evaluate(() => window.deskAccepted)).toBeUndefined();
+
+      const acceptanceTab = firstGoalNav.getByRole('button', { name: '验收', exact: true });
+      await acceptanceTab.press('Enter');
+      const awaitingAcceptance = firstGoal.getByRole('region', { name: '待验收成果', exact: true })
+        .getByRole('button', { name: new RegExp('^查看待终验任务：' + goal, 'u') });
+      await awaitingAcceptance.press('Enter');
+      await workflow.getByRole('button', { name: '接受此版本', exact: true }).press('Enter');
+      await workflow.getByRole('region', { name: '终验回执', exact: true }).getByText(/已确认第 1 轮交付/u).waitFor();
+      expect(await firstGoal.evaluate(() => window.deskAccepted)).toMatchObject({
+        handoffId: 'guided-task', stepId: 'saved-step-0', attempt: 1, resultDigest: 'a'.repeat(64),
+      });
+      await acceptanceTab.press('Enter');
+      await firstGoal.getByText('暂无待验收成果', { exact: true }).waitFor();
     } finally { await firstGoal.close(); }
   } finally { await browser.close(); }
 }, 30_000);
