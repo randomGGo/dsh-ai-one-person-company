@@ -50,7 +50,7 @@ function sameNativeSelection(settings, workspaceId, permissionPreset) {
   return (settings?.workspaceId ?? '') === workspaceId && (settings?.permissionPreset ?? '') === permissionPreset;
 }
 
-function ManagedSessionChoice({ adapter, handoff, authorization, allowConfiguration = true, busy = false, refreshVersion = 0, formatDate = (value) => new Date(value).toLocaleString(), onChoiceUpdated = () => {}, onReturnToOverview }) {
+function ManagedSessionChoice({ adapter, handoff, authorization, allowConfiguration = true, busy = false, refreshVersion = 0, formatDate = (value) => new Date(value).toLocaleString(), onChoiceUpdated = () => {}, onReturnToOverview, startAction }) {
   const [candidates, setCandidates] = useState(null);
   const [candidateReadFailed, setCandidateReadFailed] = useState(false);
   const [choice, setChoice] = useState(null);
@@ -251,14 +251,14 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
   }
   return <section id={`task-diagnostic-session-${handoff.id}`} className="managed-session-choice execution-isolation-note" aria-label="受管会话选择">
     <div className={onReturnToOverview ? 'task-evidence-heading' : undefined}>
-      <h3 tabIndex={-1}>本任务使用哪个受管 Session</h3>
+      <h3 tabIndex={-1}>会话与权限</h3>
       {onReturnToOverview && <button className="button" type="button" aria-label="从会话与权限回到任务概况"
         onClick={onReturnToOverview}>回到任务概况</button>}
     </div>
     {manualFileSession ? <p>{manualFileSession.role === 'reviewer'
       ? '独立复核须在原执行任务的同一工作区新建 Session，并选择「仅可查看」。'
       : '此分步有必交文件。请先取得文件工具授权，再在目标工作区新建 Session，并选择「工作区内修改」。'}</p>
-      : <p>新建会话是默认的兼容路径。若选择复用，模型会收到该 Session 截至授权游标的全部保留历史，无法只筛选某一个旧任务；不会继承旧任务授权。本任务仍需自己的 Native 授权。</p>}
+      : <p>新建会话使用本任务的授权。复用时，模型会收到授权位置之前保留的完整历史。本任务仍需单独授权。</p>}
     {!nativeReady && handoff?.execution?.status === 'pending' && <p>{manualFileSession
       ? '先为本任务签发有效 Native 授权，再绑定新 Session。' : '先为本任务签发有效 Native 授权，之后才可预览和选择复用。'}</p>}
     {nativeReady && handoff?.execution?.status === 'pending' && !choice && message &&
@@ -291,17 +291,12 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
         {choice?.mode === 'new' && !choice?.executionChoice?.nativeSessionSettings && <p>此为兼容的旧新建选择，将使用工作台原会话目录和DSH当前默认权限预设；如需指定工作区或权限，请在下方重新选择。</p>}
         {settingsEdited && <p>工作区或权限预设有未保存的变更，请确认绑定后启动任务。</p>}
       </fieldset>
-      {!manualFileSession && <><label>可复用 Session
+      {!manualFileSession && Boolean(candidates?.length || grant || selected) && <><label>可复用 Session
         <select disabled={busy || loading || !candidates?.length} value={sessionId} onChange={(event) => { setSessionId(event.target.value); setPreview(null); }}>
           <option value="">选择同员工、同项目的已完成会话</option>
           {(candidates ?? []).map((item) => <option key={item.sessionId} value={item.sessionId}>{item.sourceCardTitle} · {item.lineage.length} 项历史任务 · {item.sessionId}</option>)}
         </select>
       </label>
-      {candidateReadFailed && <>
-        <p role="status">暂时无法读取可复用会话。{nativeOptions?.workspaces?.length > 0 && nativeOptions?.permissionPresets?.length > 0
-          && '仍可绑定新 Session。'}</p>
-        <button className="button" type="button" disabled={busy || loading} onClick={readCandidates}>重新读取复用候选</button>
-      </>}
       <button className="button" type="button" disabled={busy || loading || !sessionId} onClick={previewSession}>预览完整历史范围</button>
       {preview && previewSessionId === sessionId && <div className="managed-session-choice-preview">
         <p>项目：{preview.targetProjectName}；路线：{preview.targetRoute.provider}/{preview.targetRoute.model}；截至游标 {preview.historyBoundary.lastSeq}，共 {preview.historyBoundary.eventCount} 个事件。</p>
@@ -315,6 +310,11 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
         <button className="button button-primary" type="button" disabled={busy || loading || effectiveGrantExpiry === null || nativeGrantExpiry <= Date.now()} onClick={issueGrant}>签发历史共享授权（不启动）</button>
       </div>}
       </>}
+      {!manualFileSession && candidateReadFailed && <>
+        <p role="status">暂时无法读取可复用会话。{nativeOptions?.workspaces?.length > 0 && nativeOptions?.permissionPresets?.length > 0
+          && '仍可绑定新 Session。'}</p>
+        <button className="button" type="button" disabled={busy || loading} onClick={readCandidates}>重新读取复用候选</button>
+      </>}
       {grant && <div>
         <p>历史共享授权：{grant.status} · 到期 {formatDate(grant.expiresAt)}</p>
         {choice?.mode === 'reuse' && selected?.status === 'reserved' && <p>已选复用 {selected.sourceSessionId}；任务仍待手动启动。</p>}
@@ -327,12 +327,13 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
           onClick={chooseNew}>{boundSettings ? '更新原生设置' : '绑定原生设置并明确选择新建 Session'}</button>}
       {pendingBinding && sameNativeSelection(pendingBinding, workspaceId, permissionPreset) && <button className="button" type="button" disabled={busy || loading}
         onClick={() => confirmBinding(pendingBinding)}>重新核对本次绑定</button>}
-      {boundSettings && !settingsEdited && !pendingBinding && <p>已明确绑定DSH原生设置；任务仍待手动启动。</p>}
-      {!manualFileSession && candidates?.length === 0 && <p>当前没有满足条件的可复用会话。启动前请明确选择新建 Session。</p>}
+      {boundSettings && !settingsEdited && !pendingBinding && !startAction && <p>本次会话设置已确认。请在任务详情启动。</p>}
+      {!manualFileSession && candidates?.length === 0 && choice.mode === 'unselected' && <p>当前没有可复用会话。请选择工作区和权限预设，绑定新会话。</p>}
     </>}
     {selected && handoff?.execution?.status !== 'pending' && <p>本任务选择的受管 Session：{selected.sourceSessionId} · {selected.status}。中断或结果未知时仍保留占用，不会自动重发。</p>}
     {grant && !grant.revokedAt && handoff?.execution?.status !== 'pending' && <button className="button" type="button" disabled={busy || loading} onClick={revokeGrant}>撤回历史共享授权</button>}
     {message && <p role="status">{message}</p>}
+    {startAction && <div className="button-row">{startAction}</div>}
   </section>;
 }
 

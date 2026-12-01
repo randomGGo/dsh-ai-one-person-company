@@ -171,7 +171,7 @@ it('invalidates the history preview and ignores delayed session choices when Nat
     expect(await page.evaluate(() => window.fixture.candidates)).toEqual(['grant-a', 'grant-c']);
     await page.evaluate(() => window.renewAuthorization('grant-completed'));
     await page.waitForFunction(() => window.fixture.reads.includes('grant-completed'));
-    expect(await page.getByRole('heading', { name: '本任务使用哪个受管 Session' }).count()).toBe(0);
+    expect(await page.getByRole('heading', { name: '会话与权限', exact: true }).count()).toBe(0);
     expect(await page.getByText('受管会话记录', { exact: true }).count()).toBe(0);
     await page.evaluate(() => window.renewAuthorization('grant-completed-history'));
     const sessionRecord = page.getByText('受管会话记录', { exact: true });
@@ -388,7 +388,7 @@ it('keeps the workbench start button disabled until the current authorization ch
               queue: { state: 'queued_paused', pauseReason: '模型请求频率超限；需用户明确继续' } } }]
               : window.showBothTasks ? [task, directTask] : [task];
             return { cards: [card], agents: [agent], handoffs, nativeTextAuthorizations: window.noNativeGrant ? [] : [grant],
-              nativeTextExecutionReadiness: { ready: true } };
+              nativeTextExecutionReadiness: { ready: !window.environmentWaiting } };
           },
           async listCardLinks() { return { links: [] }; },
           async getNativeTextAuthorization() { return window.noNativeGrant ? null : authorization(); },
@@ -499,6 +499,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     await page.evaluate(() => { window.noNativeGrant = true; });
     await refresh.click();
     const openAuthorization = progress.getByRole('button', { name: '查看执行授权' });
+    await progress.getByText('待执行授权', { exact: true }).waitFor();
     await openAuthorization.press('Enter', { timeout: 1500 });
     await authSummary.filter({ hasText: '未授权' }).waitFor();
     expect(await authSummary.evaluate(el => el.parentElement.open && document.activeElement === el)).toBe(true);
@@ -523,12 +524,34 @@ it('keeps the workbench start button disabled until the current authorization ch
     await refresh.click();
     const openSessionChoice = progress.getByRole('button', { name: '核对会话与权限' });
     await openSessionChoice.press('Enter', { timeout: 1500 });
-    const sessionHeading = page.getByRole('heading', { name: '本任务使用哪个受管 Session' });
+    const sessionHeading = page.getByRole('heading', { name: '会话与权限', exact: true });
     expect(await sessionHeading.evaluate(el => document.activeElement === el)).toBe(true);
+    const sessionPanel = page.getByRole('region', { name: '受管会话选择', exact: true });
+    expect(await sessionPanel.getByRole('button', { name: '启动受控 DSH 任务', exact: true }).count()).toBe(1);
+    expect(await start.count()).toBe(1);
     await page.getByRole('button', { name: '从会话与权限回到任务概况' }).press('Enter');
     await openSessionChoice.and(page.locator(':focus')).waitFor();
     expect(await page.evaluate(() => [window.nativeStarts, window.savedNativeChoices])).toEqual([[], []]);
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => !button.disabled && button.textContent === '启动受控 DSH 任务'));
+    await progress.getByText('待你启动', { exact: true }).waitFor();
+    expect(await sessionPanel.getByLabel('可复用 Session', { exact: true }).count()).toBe(0);
+    expect(await sessionPanel.getByText('当前没有可复用会话', { exact: false }).count()).toBe(0);
+    await page.evaluate(() => { window.environmentWaiting = true; });
+    await refresh.click();
+    await progress.getByText('等待执行环境', { exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    expect(await page.evaluate(() => window.nativeStarts)).toEqual([]);
+    await page.evaluate(() => { window.environmentWaiting = false; });
+    await refresh.click();
+    await progress.getByText('待你启动', { exact: true }).waitFor();
+    await page.evaluate(() => { window.hideNativeRoute = true; });
+    await refresh.click();
+    await progress.getByText('待核对模型', { exact: true }).waitFor();
+    await progress.getByRole('button', { name: '查看执行授权', exact: true }).waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    await page.evaluate(() => { window.hideNativeRoute = false; });
+    await refresh.click();
+    await progress.getByText('待你启动', { exact: true }).waitFor();
     await page.evaluate(() => { window.expiredStartGrant = true; });
     await refresh.click();
     await progress.getByText('执行授权已过期。', { exact: true }).waitFor();
@@ -545,6 +568,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     expect(await start.isDisabled()).toBe(true);
     await page.evaluate(() => window.releaseStaleNativeRead());
     await page.getByText('原生工作区或权限配置已变化，请重新绑定。', { exact: true }).waitFor();
+    await progress.getByText('待核对会话', { exact: true }).waitFor();
     expect(await start.isDisabled()).toBe(true);
     expect(await page.evaluate(() => window.nativeStarts)).toEqual([]);
     await page.evaluate(() => { window.staleNativeSettings = false; });

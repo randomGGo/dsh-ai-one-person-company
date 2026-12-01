@@ -45,7 +45,8 @@ describe('Native text authorization panel', () => {
         execution: { status: 'interrupted', result: null } }, authorization, continuation: true,
       formatDate: () => 'synthetic date', onIssuedAndAnswer() {},
     }));
-    expect(continuation).toContain('为本次续作明确签发 Native 文本授权');
+    expect(continuation).toContain('查看续作授权范围');
+    expect(continuation).toContain('保存授权后，仍需批准并点「开始续作」');
     expect(continuation).not.toContain('使用此授权回答');
     expect(continuation).not.toContain('明确授权并回答');
   });

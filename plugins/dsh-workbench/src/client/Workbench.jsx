@@ -4523,6 +4523,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedAuthorizationActive = nativeTextAuthorizationStatus(selectedAuthorization) === 'active';
   const checkAuthorization = nativeStartup && (selectedQuestion || !selectedAuthorizationActive);
   const checkSession = nativeStartup && !selectedQuestion && selectedAuthorizationActive && supportsManagedSessionChoice(adapter);
+  const managedSessionModeFor = (handoff, authorization) => {
+    const choice = managedSessionChoices[handoff.id];
+    return choice?.binding === managedSessionChoiceBinding(handoff, authorization) ? choice.mode : 'unselected';
+  };
+  const nativeLaunchStage = (authorization, mode) => {
+    if (!authorization?.provider || !authorization?.model) return {
+      label: '待核对模型', next: '查看执行授权，核对本次模型。', needsAuthorizationRead: true,
+    };
+    if (workspace.nativeTextExecutionReadiness?.ready !== true) return { label: '等待执行环境', next: '任务已授权。恢复 DSH 执行环境后，刷新工作台。' };
+    if (!['new', 'reuse'].includes(mode)) return { label: '待核对会话', next: '任务已授权。请确认本次会话和权限。' };
+    return { label: '待你启动', next: '本次授权和会话已确认。', ready: true };
+  };
+  const selectedLaunchStage = checkSession && !preview && !activeWorkflowShortcut && !arrangeSelectedAssignment
+    ? nativeLaunchStage(selectedAuthorization, managedSessionModeFor(selectedTask, selectedAuthorization)) : null;
   const selectedTaskHandler = selectedTaskActivity?.responsible;
   const selectedTaskReviewPending = Boolean(selectedTaskReview && ['pending_review', 'pending_user'].includes(selectedTaskReview.status));
   const selectedTaskCanRequestReview = !selectedWorkflow?.activity && hasReviewableTaskResult(selectedTask)
@@ -4548,8 +4562,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     : attributionHistory.has(selectedTask?.id) ? '可查阅原归属判断。'
     : selectedAttribution && checkAuthorization ? '核对本次归属授权，再决定是否启动。'
     : selectedQuestion && checkAuthorization ? '先查看本次问答范围，再决定是否授权并回答。'
-    : checkSession ? (workspace.nativeTextExecutionReadiness?.ready === true
-      ? '执行授权有效。启动前请核对会话和权限。' : '执行授权有效，执行环境尚未就绪。')
+    : selectedLaunchStage ? selectedLaunchStage.next
+    : checkSession ? '执行授权有效。启动前请核对会话和权限。'
     : canSetDeliveryPlan && !checkAuthorization ? '在分工计划里确认步骤和验收要求。'
     : selectedTaskFailure && ['执行失败', '中断，结果待核对'].includes(selectedTaskActivity?.label) ? selectedTaskFailure.nextAction
       : selectedTaskActivity?.next ?? (selectedTaskResult ? '查看本次保存的成果' : null);
@@ -5315,7 +5329,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {taskReadFromDetail && taskReadNotice}
         {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
           {selectedTaskStartUnconfirmed ? nativeStartCheck(selectedTask) : <>
-            <p role="status"><b>{selectedTaskActivity?.label ?? selectedTaskStatus}</b>
+            <p role="status"><b>{selectedLaunchStage?.label ?? (checkAuthorization && !selectedQuestion && !activeWorkflowShortcut && !arrangeSelectedAssignment
+              ? '待执行授权' : selectedTaskActivity?.label ?? selectedTaskStatus)}</b>
               {selectedTaskHandler && <> · 下一步由 {selectedTaskHandler === 'Host' ? '系统' : selectedTaskHandler} 处理</>}
             </p>
             {selectedTaskPaused ? <p>{taskQueuePauseReason(selectedTask.execution)}</p>
@@ -5344,7 +5359,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 <button className="button" type="button" onClick={(event) => focusTaskShortcut('recovery', event.currentTarget)}>查看恢复记录</button>
               </>)}
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={(event) => focusTaskShortcut('failure', event.currentTarget)}>查看故障记录</button>}
-            {checkAuthorization && <button className="button" type="button" onClick={(event) => focusTaskShortcut('authorization', event.currentTarget)}>{selectedQuestion ? '查看问答授权' : selectedAttribution ? '查看归属授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
+            {(checkAuthorization || selectedLaunchStage?.needsAuthorizationRead) && <button className="button" type="button" onClick={(event) => focusTaskShortcut('authorization', event.currentTarget)}>{selectedQuestion ? '查看问答授权' : selectedAttribution ? '查看归属授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
             {checkSession && <button className="button" type="button" onClick={(event) => focusTaskShortcut('session', event.currentTarget)}>核对会话与权限</button>}
             {selectedTaskResult && !selectedQueryConversation && !selectedWorkflow?.activity && <button className="button" type="button" onClick={(event) => focusTaskShortcut('deliverables', event.currentTarget)}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
             {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
@@ -5610,11 +5625,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const nativeAuthorization = (workspace.nativeTextAuthorizations ?? []).find((grant) => grant.handoffId === item.id);
               const nativeStatus = nativeTextAuthorizationStatus(nativeAuthorization);
               const binding = managedSessionChoiceBinding(item, nativeAuthorization);
-              const selectedChoice = managedSessionChoices[item.id];
-              const choiceRefreshVersion = selectedChoice?.refreshVersion ?? 0;
-              const managedSessionMode = selectedChoice?.binding === binding ? selectedChoice.mode : 'unselected';
+              const choiceRefreshVersion = managedSessionChoices[item.id]?.refreshVersion ?? 0;
+              const managedSessionMode = managedSessionModeFor(item, nativeAuthorization);
               const startUnconfirmed = unconfirmedNativeStarts.has(item.id);
               const isTask = item.snapshot?.purpose !== 'query';
+              const showNativeLaunch = !workflowProgress && isTask && item.execution?.status === 'pending' && !preview
+                && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item) && !osActionProposalFor(item)
+                && nativeStatus === 'active' && !queueCancellationStatus(item);
+              const launchInSession = showNativeLaunch && !startUnconfirmed && supportsManagedSessionChoice(adapter);
+              const nativeLaunchAction = showNativeLaunch && <button className="button button-primary" type="button"
+                disabled={busy || startUnconfirmed || nativeLaunchStage(nativeAuthorization, managedSessionMode).ready !== true}
+                onClick={() => startNativeHandoff(item)}>启动受控 DSH 任务</button>;
+              const launchMessage = !startUnconfirmed && item.execution?.status === 'pending' ? nativeStartMessage(item) : null;
+              const launchFeedback = launchMessage && <p role="status">{launchMessage}</p>;
               const showEvidenceHeading = hasFirstActions && isTask;
               const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
               const showDirectStartGuidance = !workflowAvailable || !['planned', 'rework'].includes(activeStep?.status)
@@ -5775,6 +5798,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 canIssueAndAnswer={workspace.nativeTextExecutionReadiness?.ready === true} />}
               {!osActionProposalFor(item) && <ManagedSessionChoicePanel adapter={adapter} handoff={item} allowConfiguration={!workflowProgress && !startUnconfirmed}
                 authorization={nativeAuthorization} refreshVersion={choiceRefreshVersion}
+                startAction={launchInSession ? <>{nativeLaunchAction}{launchFeedback}</> : null}
                 onReturnToOverview={hasFirstActions && checkSession && !startUnconfirmed ? () => returnFromTaskSection('session') : undefined}
                 busy={busy} formatDate={formatDate} onChoiceUpdated={(handoffId, mode) => setManagedSessionChoices((old) => {
                   const previous = old[handoffId];
@@ -5799,11 +5823,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
               {isTask && !workflowProgress && showDirectStartGuidance && !startUnconfirmed && executionPhase === 'pending' && isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : activeStep ? '协调任务执行：' : nativeStatus === 'active' ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : nativeStatus === 'active' ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
               {!hasFirstActions && !workflowProgress && startUnconfirmed && item.execution?.status === 'pending' && <div>{nativeStartCheck(item)}</div>}
-              {!startUnconfirmed && item.execution?.status === 'pending' && nativeStartMessage(item) && <p role="status">{nativeStartMessage(item)}</p>}
-              {!workflowProgress && isTask && item.execution?.status === 'pending' && !preview && !item.snapshot.temporaryAssignment && !isProjectPilotHandoff(item) && !osActionProposalFor(item)
-                && nativeStatus === 'active' && !queueCancellationStatus(item)
-                && <button className="button button-primary" disabled={busy || startUnconfirmed || !nativeAuthorization?.provider || !nativeAuthorization?.model
-                  || workspace.nativeTextExecutionReadiness?.ready !== true || !['new','reuse'].includes(managedSessionMode)} onClick={() => startNativeHandoff(item)} type="button">启动受控 DSH 任务</button>}
+              {!launchInSession && <>{launchFeedback}{nativeLaunchAction}</>}
               {!workflowProgress && !startUnconfirmed && ['pending', 'queued'].includes(item.execution?.status) && queueCancelControls(item)}
               {!hasFirstActions && item.execution?.status === 'queued_paused' && <div className="queue-actions">
                 <p className="execution-isolation-note">队列已暂停。可撤回未启动任务。</p>
