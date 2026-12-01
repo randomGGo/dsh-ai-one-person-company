@@ -1406,7 +1406,16 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       const handoff = store.getHandoff(input.handoffId);
       const query = handoff?.snapshot?.purpose === 'query';
       const grant = store.getNativeTextAuthorization(input.handoffId);
-      const discoveryOperation = input.toolName === 'workbench_manage_goal_workflow'
+      const name = input.toolName;
+      const workflowTool = name === 'workbench_manage_goal_workflow';
+      const targetOperation = workflowTool && ['inspect-target', 'attribute-target'].includes(input.operation);
+      let targetAttribution = null;
+      if (workflowTool && handoff) {
+        try { targetAttribution = unassignedTargetHandoff.getTargetForAttributionHandoff(handoff.id); }
+        catch { return false; }
+      }
+      if (!grant && (targetAttribution || targetOperation)) return false;
+      const discoveryOperation = workflowTool
         && ['read-discovery-context','submit-topic-proposal','submit-github-proposal','read-discovery-proposal','submit-discovery-recommendation',
           'read-discovery-subject','screen-discovery-subject','read-discovery-review-packet','capture-discovery-review-result','adopt-discovery-subject',
           'activate-discovery-adoption','create-discovery-rework-task'].includes(input.operation);
@@ -1424,7 +1433,6 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       const context = await validateNativeGrantCurrent({ ...input, phase: 'tool' });
       if (!context.authorized) return false;
       if (grant.allowArchiveExcerpts && !(await this.authorizeArchiveExcerptRead({ ...input, phase: 'tool' })).authorized) return false;
-      const name = input.toolName;
       const continuationTask = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get()
         ? store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(handoff.id) : null;
       if (continuationTask) {
@@ -1483,7 +1491,17 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
           && input.handoffId === handoff.id && input.employeeId === handoff.agentId
           && input.sessionId === handoff.execution.sessionId && input.requestId === handoff.execution.requestId;
       }
-      if (name === 'workbench_manage_goal_workflow') {
+      if (workflowTool) {
+        if (targetAttribution || targetOperation || grant.targetAttributionScopeDigest) {
+          if (!targetOperation || !targetAttribution?.current || input.employeeId !== DEFAULT_CEO_AGENT_ID
+            || handoff.agentId !== DEFAULT_CEO_AGENT_ID) return false;
+          try {
+            const liveScope = store.getTargetAttributionScopeForHandoff(handoff.id);
+            return Boolean(liveScope)
+              && grant.targetAttributionScopeDigest === liveScope.digest
+              && JSON.stringify(grant.targetAttributionScope) === JSON.stringify(liveScope.scope);
+          } catch { return false; }
+        }
         if (['read-staffing-candidates','recheck-staffing-candidate','submit-staffing-proposal'].includes(input.operation))
           return !controlled && staffingTemplates.allows(input);
         if (input.operation === 'plan') return !controlled && input.employeeId === DEFAULT_CEO_AGENT_ID
@@ -1493,16 +1511,6 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
           const assignment = goalWorkflow?.getReviewAssignment(handoff.id);
           return assignment?.current === true && assignment.reviewerAgentId === input.employeeId
             && assignment.sourceAgentId !== input.employeeId;
-        }
-        if (['inspect-target', 'attribute-target'].includes(input.operation)) {
-          if (input.employeeId !== DEFAULT_CEO_AGENT_ID || handoff.agentId !== DEFAULT_CEO_AGENT_ID) return false;
-          try {
-            const mapping = unassignedTargetHandoff.getTargetForAttributionHandoff(handoff.id);
-            const liveScope = store.getTargetAttributionScopeForHandoff(handoff.id);
-            return mapping?.current === true && Boolean(liveScope)
-              && grant.targetAttributionScopeDigest === liveScope.digest
-              && JSON.stringify(grant.targetAttributionScope) === JSON.stringify(liveScope.scope);
-          } catch { return false; }
         }
         if (!['read','suggest','read-topic-candidate','read-ceo-patrol','read-discovery-context','submit-topic-proposal','submit-github-proposal',
           'read-discovery-proposal','submit-discovery-recommendation','screen-discovery-subject','read-discovery-review-packet',

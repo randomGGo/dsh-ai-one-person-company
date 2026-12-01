@@ -2627,6 +2627,10 @@ describe('Native text host product integration', () => {
     try {
       const target = f.store.saveUnassignedTarget({ requestId: randomUUID(), goal: '合成目标：为当前业务请求选择正确项目卡。' });
       const handoff = f.product.unassignedTargetHandoff.createAttributionHandoff(target.id);
+      const toolContext = { toolName: 'workbench_manage_goal_workflow', handoffId: handoff.id, employeeId: handoff.agentId };
+      for (const operation of ['inspect-target', 'attribute-target', 'plan']) {
+        expect(await f.product.authorizeNativeToolOperation({ ...toolContext, operation })).toBe(false);
+      }
       const preview = await f.product.invokeOwnerAction('getNativeTextAuthorizationPreview', [{ handoffId: handoff.id }]);
       expect(preview.targetAttributionScope.target).toMatchObject({ id: target.id, goal: target.goal, status: 'pending_attribution' });
       const approvedCard = { id: f.card.id, title: f.card.title,
@@ -2650,6 +2654,24 @@ describe('Native text host product integration', () => {
       const exec = { agent, name: tool.name };
       expect(f.executor.allowsGovernanceToolExecution(exec)).toBe(true);
       expect(f.runtime.guards.every((guard) => guard(exec) !== false)).toBe(true);
+      const operationAllowed = operation => f.product.authorizeNativeToolOperation({
+        ...toolContext, operation,
+        sessionId: request.sessionId, requestId: f.store.getHandoff(handoff.id).execution.requestId,
+      });
+      const updateScope = f.store.db.prepare(`UPDATE workbench_native_text_authorizations
+        SET target_attribution_scope_digest=?,target_attribution_scope_json=? WHERE authorization_id=?`);
+      updateScope.run(null, null, authorization.authorizationId);
+      try {
+        for (const operation of ['inspect-target', 'attribute-target', 'plan']) {
+          expect(await operationAllowed(operation)).toBe(false);
+        }
+      } finally {
+        updateScope.run(preview.targetAttributionScopeDigest, JSON.stringify(preview.targetAttributionScope), authorization.authorizationId);
+      }
+      expect(await operationAllowed('inspect-target')).toBe(true);
+      expect(await operationAllowed('attribute-target')).toBe(true);
+      expect(await operationAllowed('plan')).toBe(false);
+      expect(await operationAllowed('submit-staffing-proposal')).toBe(false);
       const send = (args) => f.runtime.agentRegistry.withInitiator(agent, () => tool.execute(args, exec));
       const inspected = JSON.parse((await send({ operation: 'inspect-target', offset: 0, limit: 10 })).result);
       expect(inspected.target).toMatchObject({ id: target.id, goal: target.goal, revision: 0 });
@@ -2660,6 +2682,7 @@ describe('Native text host product integration', () => {
         kind: 'existing_card', cardId: f.card.id } })).result);
       expect(attributed).toMatchObject({ id: target.id, cardId: f.card.id });
       expect(f.store.db.prepare('SELECT revision FROM workbench_unassigned_targets WHERE id=?').get(target.id).revision).toBe(1);
+      expect(await operationAllowed('plan')).toBe(false);
       await expect(send({ operation: 'attribute-target', attributionDecision: { kind: 'existing_card', cardId: f.card.id } }))
         .rejects.toThrow();
       expect(f.store.getUnassignedTarget(target.id)).toMatchObject({ cardId: f.card.id });

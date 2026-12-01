@@ -489,7 +489,7 @@ it('keeps the workbench start button disabled until the current authorization ch
     page.setDefaultTimeout(3000);
     await page.setContent('<!doctype html><div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
-    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).click();
     const results = page.getByRole('region', { name: '任务筛选结果' });
     await results.getByRole('button', { name: '查看任务：合成启动绑定任务', exact: true }).click();
     const progress = page.getByRole('region', { name: '当前任务进展' });

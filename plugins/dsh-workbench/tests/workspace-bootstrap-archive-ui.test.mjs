@@ -162,6 +162,7 @@ const buildDesktopBootstrapFixture = async (client) => {
       import { createRoot } from 'react-dom/client';
       import { Workbench } from './Workbench.jsx';
       import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
+      import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
       import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 
       const compact = window.compactTodo === true;
@@ -189,7 +190,9 @@ const buildDesktopBootstrapFixture = async (client) => {
       largeHistory.push(...followups.map(({ handoffId, goal }) => ({ ...task, id: handoffId, goal, execution: { status: 'pending' } })));
       const attributionHandoffIds = ['desk-new-attribution', 'desk-earlier-attribution'];
       if (window.assignmentDesk && !window.noDeskCards) {
-        largeHistory.push(...attributionHandoffIds.map(id => ({ ...task, id, goal: '合成内部归属指令', execution: { status: 'pending' } })));
+        largeHistory.push(...attributionHandoffIds.map(id => ({ ...task, id, agentId: DEFAULT_CEO_AGENT_ID,
+          snapshot: { ...task.snapshot, agent: { id: DEFAULT_CEO_AGENT_ID, name: 'CEO Agent' } },
+          goal: '合成内部归属指令', execution: { status: 'pending' } })));
       }
       const overviewHandoffs = [...(window.noDeskCards ? [] : [summary]), ...largeHistory.map(({ id, cardId, goal, execution }) => ({ ...summary, id, cardId, goal, execution }))];
       const common = { cards: [card], agents: [], archiveWorkspaceCapability: true, todoOverviewCapability: compact, sharedWorkspace: compact };
@@ -385,8 +388,8 @@ const buildDesktopBootstrapFixture = async (client) => {
             return saved;
           },
           getGoalWorkflow: async (id) => deskWorkflow?.handoffId === id ? deskWorkflow : null,
+          getNativeTextAuthorization: async () => null,
           ...(window.noDeskCards ? {
-            getNativeTextAuthorization: async () => null,
             updateGoalWorkflow: async (input) => {
               if (input.handoffId !== 'guided-task') throw new Error('unexpected fixture workflow');
               if (input.action === 'plan') {
@@ -720,6 +723,7 @@ describe('workbench bootstrap and archive navigation', () => {
       const openAttribution = targetArrangement.getByRole('button', { name: '请 CEO 安排', exact: true });
       const originalCard = targetArrangement.getByRole('combobox', { name: /较早的合成目标/u });
       await openAttribution.waitFor();
+      await targetArrangement.getByText('先判断目标该归到哪张业务卡片。', { exact: true }).waitFor();
       await targetArrangement.getByText('我自己选项目', { exact: true }).press('Enter');
       await originalCard.selectOption('owned-desk-card');
       expect(await openAttribution.count()).toBe(0);
@@ -728,11 +732,16 @@ describe('workbench bootstrap and archive navigation', () => {
       await olderJudgment.press('Enter');
       await openAttribution.press('Enter');
       await desk.getByRole('heading', { name: 'CEO 判断归属 · 较早的合成目标', exact: true }).waitFor();
+      const taskProgress = desk.getByRole('region', { name: '当前任务进展', exact: true });
+      await taskProgress.getByText('核对本次归属授权，再决定是否启动。', { exact: true }).waitFor();
+      expect(await taskProgress.getByRole('button', { name: '查看分工计划', exact: true }).count()).toBe(0);
       const attributionRecord = desk.locator('details.current-task-record');
       const executionInstructions = attributionRecord.getByText('归属判断的运行指令', { exact: true });
       const internalGoal = attributionRecord.getByText('合成内部归属指令', { exact: true });
       expect(await executionInstructions.isVisible()).toBe(false);
-      await attributionRecord.locator(':scope > summary').press('Enter');
+      await taskProgress.getByRole('button', { name: '查看归属授权', exact: true }).press('Enter');
+      await attributionRecord.getByText('CEO 归属授权：未授权', { exact: true }).and(desk.locator(':focus')).waitFor();
+      await attributionRecord.getByText('CEO 可在授权范围内关联或新建业务卡片，也可请你确认。归属完成后，回到原目标继续交办。', { exact: true }).waitFor();
       expect(await internalGoal.isVisible()).toBe(false);
       await executionInstructions.press('Enter');
       await internalGoal.waitFor();

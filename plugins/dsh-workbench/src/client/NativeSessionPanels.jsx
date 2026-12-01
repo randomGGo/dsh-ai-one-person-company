@@ -336,7 +336,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
   </section>;
 }
 
-export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session', onReturnToOverview }) {
+export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session', targetAttribution = false, onReturnToOverview }) {
   const query = handoff.snapshot?.purpose === 'query';
   const directQuery = query && !continuation;
   const [authorization, setAuthorization] = useState(initialAuthorization);
@@ -492,10 +492,10 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     : ['expired', 'revoked', 'exhausted'].includes(currentStatus) ? 0 : null;
   const statusLabel = authorizationRead === 'loading' ? '正在核对' : authorizationReadFailed ? '状态待核对'
     : ({ active: '已授权', exhausted: '请求次数已用完', revoked: '已撤回', expired: '已过期' })[currentStatus] ?? '未授权';
-  const scopeLabel = continuation ? '续作授权范围' : directQuery ? '本次授权范围' : '冻结授权摘要';
+  const scopeLabel = continuation ? '续作授权范围' : targetAttribution ? '本次归属范围' : directQuery ? '本次授权范围' : '冻结授权摘要';
   return <details id={continuation ? undefined : `task-diagnostic-authorization-${handoff.id}`} open={continuation || undefined}
     className="team-workflow-details native-text-authorization-panel">
-    <summary ref={summaryRef}>{continuation ? '本次续作授权' : directQuery ? '问答授权' : '受控 DSH 文本执行授权'}：{statusLabel}</summary>
+    <summary ref={summaryRef}>{continuation ? '本次续作授权' : targetAttribution ? 'CEO 归属授权' : directQuery ? '问答授权' : '受控 DSH 文本执行授权'}：{statusLabel}</summary>
     {onReturnToOverview && <button className="button" type="button" aria-label="从授权回到任务概况"
       onClick={onReturnToOverview}>回到任务概况</button>}
     {authorizationRead === 'loading' && <p role="status">正在读取授权状态…</p>}
@@ -509,7 +509,9 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
         onClick={() => { if (authorizationReadFailed) setAuthorizationRetry({ adapter, handoffId: handoff.id, phase: handoff.execution?.status }); }}>重试读取授权状态</button>}
     {continuation && <p>核对本次使用的模型、资料和请求次数。保存授权后，仍需批准并点「开始续作」。</p>}
     {directQuery && !canIssueAndAnswer && <p className="notice">模型、工具或请求身份校验尚未就绪，暂时无法授权并启动回答。</p>}
-    {!directQuery && !continuation && handoff.agentId === DEFAULT_CEO_AGENT_ID && <p>CEO可在本次交办内保存分工计划；保存不会启动执行阶段。后续阶段的工作区、工具和模型预算仍需单独明确确认。</p>}
+    {!directQuery && !continuation && handoff.agentId === DEFAULT_CEO_AGENT_ID && (targetAttribution
+      ? <p>CEO 可在授权范围内关联或新建业务卡片，也可请你确认。归属完成后，回到原目标继续交办。</p>
+      : <p>CEO可在本次交办内保存分工计划；保存不会启动执行阶段。后续阶段的工作区、工具和模型预算仍需单独明确确认。</p>)}
     {!continuation && <p>{directQuery ? handoff.snapshot.card
       ? '回答需要本次问答授权。会发送冻结卡片说明和指标、本任务 Agent 职责与岗位/技能说明、岗位指令，以及查询问题；可单独授权读取下方列出的已关联档案片段。不会写入指标、创建子任务或调用业务工具。'
       : '回答需要本次问答授权。普通问题只使用问题文本和保存时的 Agent 岗位配置，不读取项目卡片、指标或档案正文。不会写入业务数据、创建子任务或调用业务工具。'

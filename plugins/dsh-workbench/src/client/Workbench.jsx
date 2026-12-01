@@ -4406,6 +4406,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const todoSplit = activeTab === 'todo' && !editingCard && (!selectedCard || Boolean(selectedHandoffId));
   const selectedTask = selectedHandoffId ? workspace.handoffs.find((item) => item.id === selectedHandoffId) : null;
   const selectedQuestion = selectedTask?.snapshot?.purpose === 'query';
+  const selectedAttribution = attributionGoals.has(selectedTask?.id);
   const standaloneQuestion = activeTab === 'todo' && selectedQuestion && selectedTask.cardId === null;
   const showTaskDetail = Boolean(selectedCard || standaloneQuestion);
   const canSaveQuestion = !preview && typeof adapter.executeHandoff === 'function' && typeof adapter.getNativeTextAuthorization === 'function'
@@ -4460,7 +4461,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     attributionHistory: attributionHistory.has(selectedTask.id) }) : null;
   const arrangeSelectedAssignment = selectedTaskActivity?.nextAction?.kind === 'assignment-plan';
   const selectedTaskPhase = selectedTask?.execution?.status;
-  const canSetDeliveryPlan = selectedTaskWorkflowAvailable && selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !selectedWorkflow?.activeStep;
+  const canSetDeliveryPlan = !selectedAttribution && selectedTaskWorkflowAvailable && selectedTaskPhase === 'pending'
+    && !selectedWorkflow?.activity && !selectedWorkflow?.activeStep;
   const activeWorkflowShortcut = selectedTaskActivity?.displayStatus === 'workflow_followup' ? selectedTaskActivity.nextAction : null;
   const selectedTaskStartUnconfirmed = selectedTaskPhase === 'pending' && unconfirmedNativeStarts.has(selectedTask.id);
   const selectedTaskPaused = selectedTaskPhase === 'queued_paused';
@@ -4504,6 +4506,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     : selectedWorkflow?.deliveries.length ? '复核已通过，可以查看成果并验收。'
     : arrangeSelectedAssignment ? selectedTaskActivity.next
     : attributionHistory.has(selectedTask?.id) ? '可查阅原归属判断。'
+    : selectedAttribution && checkAuthorization ? '核对本次归属授权，再决定是否启动。'
     : selectedQuestion && checkAuthorization ? '先查看本次问答范围，再决定是否授权并回答。'
     : checkSession ? (workspace.nativeTextExecutionReadiness?.ready === true
       ? '执行授权有效。启动前请核对会话和权限。' : '执行授权有效，执行环境尚未就绪。')
@@ -5165,7 +5168,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}
           </div>
           {prioritizeCeo ? <>
-            {!foldAttribution && <div className="unassigned-ceo-next">{attributionAction}</div>}
+            {!foldAttribution && <div className="unassigned-ceo-next">
+              {attributionAction}<p className="note">先判断目标该归到哪张业务卡片。</p>
+            </div>}
             <details className="unassigned-manual-choice" open={cardDraft ? true : undefined}>
               <summary>我自己选项目</summary>
               {cardSearch}
@@ -5297,14 +5302,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 <button className="button" type="button" onClick={(event) => focusTaskShortcut('recovery', event.currentTarget)}>查看恢复记录</button>
               </>)}
             {selectedTaskPhase === 'failed' && <button className="button" type="button" onClick={(event) => focusTaskShortcut('failure', event.currentTarget)}>查看故障记录</button>}
-            {checkAuthorization && <button className="button" type="button" onClick={(event) => focusTaskShortcut('authorization', event.currentTarget)}>{selectedQuestion ? '查看问答授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
+            {checkAuthorization && <button className="button" type="button" onClick={(event) => focusTaskShortcut('authorization', event.currentTarget)}>{selectedQuestion ? '查看问答授权' : selectedAttribution ? '查看归属授权' : activeWorkflowShortcut ? '查看协调任务授权' : '查看执行授权'}</button>}
             {checkSession && <button className="button" type="button" onClick={(event) => focusTaskShortcut('session', event.currentTarget)}>核对会话与权限</button>}
             {selectedTaskResult && !selectedQueryConversation && !selectedWorkflow?.activity && <button className="button" type="button" onClick={(event) => focusTaskShortcut('deliverables', event.currentTarget)}>{selectedWorkflow.activeStep ? '查看协调结果' : '查看成果'}</button>}
             {selectedTaskReviewAction && <button ref={reviewShortcutRef} className="button" type="button"
               onClick={() => focusTaskSection('review')}>{selectedTaskReviewAction}</button>}
             {hasWorkflowReceipt && <button className="button button-primary" type="button"
               onClick={() => focusSelectedWorkflow({ latestReceipt: true })}>查看交付回执</button>}
-            {selectedTaskWorkflowAvailable && <button className={pendingWorkflowDeliveries.length || canSetDeliveryPlan && !attributionHistory.has(selectedTask.id) || activeWorkflowShortcut ? 'button button-primary' : 'button'} type="button"
+            {selectedTaskWorkflowAvailable && (!selectedAttribution || pendingWorkflowDeliveries.length > 0 || activeWorkflowShortcut) && <button className={pendingWorkflowDeliveries.length || canSetDeliveryPlan || activeWorkflowShortcut ? 'button button-primary' : 'button'} type="button"
               onClick={() => focusSelectedWorkflow(pendingWorkflowDeliveries.length > 1 ? { choosePending: true } : pendingWorkflowDeliveries[0])}>
               {pendingWorkflowDeliveries.length ? '查看成果并验收' : activeWorkflowShortcut?.label
               ?? (arrangeSelectedAssignment ? '安排分工' : canSetDeliveryPlan ? '查看分工计划' : '查看任务进度与成果')}</button>}
@@ -5314,7 +5319,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"
             onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>
-            {selectedWorkflow?.activity || selectedWorkflow?.activeStep ? '任务资料与记录' : '成果与验收'}</button>}
+            {selectedAttribution || selectedWorkflow?.activity || selectedWorkflow?.activeStep ? '任务资料与记录' : '成果与验收'}</button>}
           {otherHistoryCount > 0 && <button className="button" type="button" onClick={(event) => {
             taskSectionOrigins.current.history = event.currentTarget;
             setTaskHistoryExpanded(true);
@@ -5718,7 +5723,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onStart={(handoffId) => executeHandoff(handoffId, '已启动Owner批准的独立本机动作')}
                 onRevoke={revokeOsActionProposal} />}
               {!osActionProposalFor(item) && typeof adapter.getNativeTextAuthorization === 'function' && <NativeTextAuthorizationPanel
-                adapter={adapter} handoff={item} authorization={nativeAuthorization} allowNewAuthorization={!workflowProgress && !startUnconfirmed}
+                adapter={adapter} handoff={item} authorization={nativeAuthorization} targetAttribution={attributionGoals.has(item.id)}
+                allowNewAuthorization={!workflowProgress && !startUnconfirmed}
                 onReturnToOverview={hasFirstActions && nativeStartup && !startUnconfirmed ? () => returnFromTaskSection('authorization') : undefined}
                 busy={busy} formatDate={formatDate} onUpdated={(authorization) => setWorkspace((old) => ({ ...old,
                   nativeTextAuthorizations: (old.nativeTextAuthorizations ?? []).filter((value) => value.handoffId !== item.id).concat(authorization ? [authorization] : []) }))}
