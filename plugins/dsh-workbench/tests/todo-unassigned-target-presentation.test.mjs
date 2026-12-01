@@ -36,15 +36,13 @@ function rule(selector) {
 describe('待办目标归属展示', () => {
   it('keeps long synthetic text and does not imply automatic execution', () => {
     const html = renderToStaticMarkup(React.createElement(Workbench, { adapter: {} }));
-    expect(html).toContain(`<strong class="unassigned-target-goal" tabindex="-1">${synthetic.goal}</strong>`);
-    expect(html).toContain(synthetic.cardTitle);
-    expect(html).toContain('创建交办后可以安排分工，任务仍需单独启动。');
-    expect(html).toContain('aria-label="目标归属记录"><details><summary><b>安排已保存的目标</b><small> · 1 项待安排</small>');
-    expect(html.indexOf('安排已保存的目标')).toBeLessThan(html.indexOf('任务跟进'));
+    const pendingGoals = html.match(/<section[^>]*aria-label="目标归属记录"[^>]*>.*?<\/section>/)?.[0];
+    expect(pendingGoals).toContain('<summary><b>待安排</b> <small>1 项</small></summary>');
+    expect(pendingGoals).toContain(`<strong>${synthetic.goal}</strong><span>继续安排</span>`);
+    expect(pendingGoals.match(/<button\b/g)).toHaveLength(1);
+    expect(pendingGoals).not.toMatch(/创建交办|开始执行|关联业务卡片/);
+    expect(html.indexOf(pendingGoals)).toBeLessThan(html.indexOf('任务跟进'));
     expect(html).not.toContain('还没有交办记录');
-    expect(html).toContain(`aria-label="关联业务卡片：${synthetic.goal}"`);
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>保存关联<\/button>/);
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>创建交办<\/button>/);
   });
 
   it('sets a single local scroll, wraps long copy and stacks select inside the narrow layout', () => {

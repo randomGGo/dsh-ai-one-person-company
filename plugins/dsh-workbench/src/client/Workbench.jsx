@@ -4741,7 +4741,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {canSaveUnassignedTarget ? <button type="button" className="button button-primary"
           onClick={() => openFirstUsePage('desk', () => deskGoalInput.current)}>写一句目标</button>
           : <button type="button" className="button button-primary" onClick={openManualHandoff}>打开交办表单</button>}
-        <p>{canSaveUnassignedTarget ? '保存目标后确认卡片和分工。' : '选好卡片和负责人后保存。'}在「待办」查看进度和成果。</p>
+        <p>{canSaveUnassignedTarget ? '保存目标后安排项目和分工。' : '选好卡片和负责人后保存。'}在「任务」跟进进度，到「验收」确认成果。</p>
       </div>
       <div className="workbench-first-use-links" role="group" aria-label="其他入口">
         {canSaveUnassignedTarget && <button type="button" className="text-link" onClick={openManualHandoff}>手动交办</button>}
@@ -5091,14 +5091,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const attributionHandoff = attributionHandoffId ? todoHandoffs.find((handoff) => handoff.id === attributionHandoffId) : null;
           const attributionPending = (attributionHandoff?.execution?.status ?? 'pending') === 'pending';
           const targetBusy = todoBusy || editingCard;
-          const noCards = !workspace.cards.length && !item.cardId && !item.handoffId;
+          const needsProject = !item.cardId && !item.handoffId;
+          const noCards = needsProject && !workspace.cards.length;
           const canRequestAttribution = workspace.goalWorkflowToolsCapability === true && typeof adapter.createUnassignedTargetAttributionHandoff === 'function';
-          const prioritizeCeo = Boolean(!item.cardId && !item.handoffId
+          const prioritizeCeo = Boolean(needsProject && !noCards
             && (attributionHandoffId ? attributionHandoff : canRequestAttribution));
           const attributionCopy = (item.attributionQuestion || attributionHandoffId) ? <>
             {item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}
-            {attributionHandoffId && <small>{prioritizeCeo ? 'CEO 安排' : 'CEO 判断归属'} · {attributionHandoff
-              ? prioritizeCeo && attributionPending ? '待你确认启动' : executionStatusText(attributionHandoff.execution?.status)
+            {attributionHandoffId && <small>{needsProject ? 'CEO 安排' : 'CEO 判断归属'} · {attributionHandoff
+              ? needsProject && attributionPending ? '待你确认启动' : executionStatusText(attributionHandoff.execution?.status)
               : `任务编号 ${attributionHandoffId}`}</small>}
           </> : null;
           const attributionAction = attributionHandoffId
@@ -5106,13 +5107,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               onClick={(event) => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
                 overviewTaskSource: 'desk', deskArchiveFile: deskTarget.archiveFile,
                 deskReturnGoal: !deskTarget.archiveFile ? deskTarget : null })}>
-              {prioritizeCeo ? attributionPending ? '请 CEO 安排' : '查看 CEO 安排' : '打开 CEO 归属任务'}</button>
+              {needsProject ? attributionPending ? '请 CEO 安排' : '查看 CEO 安排' : '打开 CEO 归属任务'}</button>
               : <small>暂时无法读取 CEO 归属任务。可刷新工作台后再试。</small>
             : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className={prioritizeCeo ? 'button button-primary' : 'button'} type="button" aria-disabled={targetBusy || undefined}
               disabled={typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'}
               onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>请 CEO 安排</button>;
           const foldAttribution = !prioritizeCeo && (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
-          const nextStep = item.handoffId ? (arrangeLinkedTask ? '打开任务安排分工。' : '打开任务查看进度。') : noCards ? '先建一张业务卡片，把这项任务归到卡片下。'
+          const nextStep = item.handoffId ? (arrangeLinkedTask ? '打开任务安排分工。' : '打开任务查看进度。') : noCards ? '新建业务卡片后，就能为这项任务安排分工。'
             : targetCard && !targetAssigned ? '先为这张卡片设置负责人。'
               : targetAssigned ? '可以创建任务并安排分工。' : '选择这项任务所属的业务卡片。';
           const cardControls = <div className="unassigned-target-controls">
