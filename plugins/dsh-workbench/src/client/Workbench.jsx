@@ -542,6 +542,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const pendingDouyinDraftRef = useRef(null);
   const [douyinRefreshNonce, setDouyinRefreshNonce] = useState(0);
   const [goalWorkflowRefreshNonce, setGoalWorkflowRefreshNonce] = useState(0);
+  const [workflowChildren, setWorkflowChildren] = useState(null);
   const [selectedHandoffId, setSelectedHandoffId] = useState(null);
   const [workspaceBindingVersions, setWorkspaceBindingVersions] = useState({});
   const [recoveryRefreshRevision, setRecoveryRefreshRevision] = useState(0);
@@ -3108,6 +3109,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const syncWorkflowTodo = useCallback((workflow) => {
+    if (workflow.status === 'child' || workflow.parentHandoffId) {
+      setWorkflowChildren(previous => {
+        const ids = previous?.adapter === adapter ? previous.ids : [];
+        return ids.includes(workflow.handoffId) ? previous : { adapter, ids: [...ids, workflow.handoffId] };
+      });
+      return;
+    }
     const current = pendingWorkflowDeliveryAcceptances(workflow);
     const receipt = completedWorkflowDeliverySummary(workflow);
     const active = activeWorkflowStep(workflow);
@@ -3134,7 +3142,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         ...(completed ? { completedWorkflowHandoffIds: completed } : {}),
       };
     });
-  }, []);
+  }, [adapter]);
   const readCurrentTaskWorkspace = async (additionalHandoffId) => {
     const current = workspaceRef.current;
     const cardId = current.detailCardId;
@@ -4472,7 +4480,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && !workspace.osActionProposals?.some(proposal => proposal.childHandoffId === handoff.id),
   [deliveryPlanningAvailable, savedAssignmentIds, statusForCardTask, workspace.cards, unconfirmedNativeStarts, queueCancellation,
     workspace.nativeTextAuthorizations, workspace.executionPermissionRequests, workspace.osActionProposals]);
-  const selectedTaskWorkflowAvailable = Boolean(selectedTask && selectedTask.snapshot?.purpose !== 'query' && deliveryPlanningAvailable);
+  const selectedWorkflowChild = workflowChildren?.adapter === adapter && workflowChildren.ids.includes(selectedTask?.id);
+  const selectedTaskWorkflowAvailable = Boolean(selectedTask && !selectedWorkflowChild && selectedTask.snapshot?.purpose !== 'query' && deliveryPlanningAvailable);
   const selectedTaskReviews = (workspace.reviewRequests ?? []).filter((request) => request.handoffId === selectedTask?.id);
   const selectedTaskReview = selectedTaskReviews.find((request) => request.resultBinding !== 'stale');
   const selectedTaskDecision = selectedTask && pendingWorkflowDecisions(workspace.workflowDecisions ?? [])

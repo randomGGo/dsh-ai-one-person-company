@@ -412,7 +412,11 @@ const buildDesktopBootstrapFixture = async (client) => {
             largeHistory.push(saved);
             return saved;
           },
-          getGoalWorkflow: async (id) => deskWorkflow?.handoffId === id ? deskWorkflow : null,
+          getGoalWorkflow: async (id) => {
+            if (deskWorkflow?.handoffId === id) return deskWorkflow;
+            const step = deskWorkflow?.steps.find(item => item.childHandoffId === id);
+            return step ? { handoffId: id, parentHandoffId: deskWorkflow.handoffId, status: 'child', steps: [] } : null;
+          },
           getNativeTextAuthorization: async () => null,
           ...(window.noDeskCards || window.scopedStaffingCatalog ? {
             updateGoalWorkflow: async (input) => {
@@ -2271,6 +2275,9 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       const childStart = workflow.getByRole('button', { name: '查看子任务启动条件', exact: true });
       await childStart.and(firstGoal.locator(':focus')).press('Enter');
       await firstGoal.getByRole('heading', { name: '编写交付清单', exact: true }).waitFor();
+      const childTaskProgress = firstGoal.getByRole('region', { name: '当前任务进展', exact: true });
+      await firstGoal.getByText(/^工作流子任务/u).waitFor({ state: 'attached' });
+      expect(await childTaskProgress.getByRole('button', { name: '查看分工计划', exact: true }).count()).toBe(0);
       const backToParent = firstGoal.getByRole('button', { name: '返回上一个任务：' + goal, exact: true });
       await backToParent.press('Enter');
       await childStart.and(firstGoal.locator(':focus')).waitFor();

@@ -308,7 +308,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         if (restored.needsReadback) setPlanSave({ scope, phase: 'complete', message: '已核对保存结果，计划与原草稿一致。' });
       }
       setWorkflowRead({ scope, workflow: value });
-      if (value && value.status !== 'child') onDeliveryRead?.(value);
+      if (value) onDeliveryRead?.(value);
       if (!value && typeof adapter.getGoalWorkflowSuggestion === 'function') {
         try {
           const suggested = await readWithDeadline(() => adapter.getGoalWorkflowSuggestion(handoffId), controller);
