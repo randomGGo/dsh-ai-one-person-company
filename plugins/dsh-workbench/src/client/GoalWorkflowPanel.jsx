@@ -973,7 +973,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               <p className="note">暂无可用执行人。可启用原卡片负责人，或配置{projectName ? <>归属「{projectName}」的 Agent</> : '未归属项目的 Agent'}。</p>
               {onConfigureStepAgent && <button className="button button-primary" type="button" disabled={busy}
                 data-workflow-configure-executor data-workflow-action-focus="dispatch"
-                onClick={() => onConfigureStepAgent(step.id)}>前往 Agent 设置</button>}
+                onClick={() => onConfigureStepAgent(step.id, 'execution')}>前往 Agent 设置</button>}
             </>}
             {!pendingDispatch && eligibleAgents.length > 0 && dispatchSelection && !dispatchAgent && <p className="note">此前选择的执行 Agent 已不可用，请重新选择。</p>}
           </section>}

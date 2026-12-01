@@ -249,7 +249,7 @@ describe('Agent management permission status', () => {
     expect(markup).toContain('人事团队模板与缺岗提案');
     expect(markup).toContain('已在岗：软件开发 Agent');
     expect(markup).toContain('缺岗，可创建草稿');
-    expect(markup).toContain('创建下一缺岗：技术复核');
+    expect(markup).toContain('准备成员草稿：技术复核');
     expect(markup).toContain('本提案不授予权限');
     expect(markup).toContain('保存后才加入团队');
   });
@@ -291,7 +291,7 @@ describe('Agent management permission status', () => {
     expect(proposal).toContain('value="视频项目"');
     expect(proposal).toContain('已在岗：原项目剪辑');
     expect(proposal).toContain('已停用：暂停复核员');
-    expect(proposal).toContain('创建下一缺岗：素材整理');
+    expect(proposal).toContain('准备成员草稿：素材整理');
     expect(proposal).not.toContain('其他项目整理员');
   });
 

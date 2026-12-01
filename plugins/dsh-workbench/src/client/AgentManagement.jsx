@@ -221,11 +221,19 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const [teamProjectName, setTeamProjectName] = useState(() => initialTeamProposal?.projectName ?? (teamCardProjectNames.length === 1 ? teamCardProjectNames[0] : teamProjectNames.length === 1 ? teamProjectNames[0] : ''));
   const [teamGoal, setTeamGoal] = useState(initialTeamProposal?.goal ?? '');
   const [teamProposalOpen, setTeamProposalOpen] = useState(Boolean(initialTeamProposal));
+  const [teamDraftNotice, setTeamDraftNotice] = useState('');
   const teamProposalRef = useRef(null);
   useEffect(() => {
-    if (initialTeamProposal) teamProposalRef.current?.scrollIntoView?.({ block: 'nearest' });
+    if (!initialTeamProposal) return;
+    setTeamTemplateId(initialTeamProposal.templateId);
+    setTeamProjectName(initialTeamProposal.projectName);
+    setTeamGoal(initialTeamProposal.goal);
+    setTeamProposalOpen(true);
+    setTeamDraftNotice('');
+    const summary = teamProposalRef.current?.querySelector(':scope > summary');
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView?.({ block: 'nearest' });
   }, [initialTeamProposal]);
-  const [teamDraftNotice, setTeamDraftNotice] = useState('');
   const [catalogDraft, setCatalogDraft] = useState(null);
   const [catalogSaving, setCatalogSaving] = useState(false);
   const [catalogSaveError, setCatalogSaveError] = useState('');
@@ -778,7 +786,7 @@ function TeamProposalBuilder({ agents, proposalAgents, busy, projectNames, templ
           <small>参考 {role.guide.source}</small>
         </details>
       </li>)}</ul>
-      {nextRole && projectManager ? <button className="button" type="button" disabled={busy} onClick={() => beginDraft(nextRole)}>创建下一缺岗：{nextRole.roleLabel}</button>
+      {nextRole && projectManager ? <button className="button button-primary" type="button" disabled={busy} onClick={() => beginDraft(nextRole)}>准备成员草稿：{nextRole.roleLabel}</button>
         : nextRole ? <p className="note">缺少项目管理 Agent，暂不能创建岗位草稿。</p>
           : proposal.roles.some((role) => !role.canCreate && role.existing?.status !== 'enabled') ? <p className="note">模板岗位均有配置，但包含停用或不可用成员；请先在 Agent 列表中处理后再组队。</p>
             : <p className="note">模板岗位均已有人在岗。</p>}

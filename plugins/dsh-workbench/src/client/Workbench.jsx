@@ -733,7 +733,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [historyScope]);
   const [teamProposalRequest, setTeamProposalRequest] = useState(null);
   useEffect(() => {
-    if (activeTab === 'agentSettings' && teamProposalRequest) setTeamProposalRequest(null);
+    if (activeTab !== 'agentSettings' && teamProposalRequest) setTeamProposalRequest(null);
   }, [activeTab, teamProposalRequest]);
   const [overviewView, setOverviewView] = useState(readOverviewView);
   const [cardArchiveRevision, setCardArchiveRevision] = useState(0);
@@ -4154,7 +4154,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (changeTab('todo')) openTodoComposer();
   };
 
-  const configureWorkflowAgent = (task, stepId) => {
+  const configureWorkflowAgent = (task, stepId, role) => {
+    if (role === 'execution' && companyHierarchyEnabled) {
+      const proposal = teamWorkflowForGoal(task.goal, task.snapshot?.card?.projectName, staffingRoster);
+      if (proposal?.projectName && proposal.staffing.some(item => item.candidates.length === 0)) {
+        openTeamProposal(proposal, task.goal, { task, stepId });
+        return;
+      }
+    }
     if (!changeTab('agentSettings')) return;
     setWorkflowAgentReturn({ adapter, task, stepId });
     requestAnimationFrame(() => workbenchNav.current?.querySelector('[aria-current="page"]')?.focus());
@@ -4162,11 +4169,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const returnToWorkflowStep = async (event) => {
     if (workflowAgentReturn?.adapter !== adapter || busyRef.current) return;
-    if (hasUnsavedDraft) { setError('请先保存或放弃 Agent 草稿，再返回步骤。'); return; }
-    const { task, stepId } = workflowAgentReturn;
-    const opened = await viewOverviewHandoff(task, { openTaskSection: 'workflow', workflowStepId: stepId,
+    const { task, stepId, target } = workflowAgentReturn;
+    if (hasUnsavedDraft) { setError(`请先保存或放弃 Agent 草稿，再返回${stepId ? '步骤' : '任务'}。`); return; }
+    if (target) {
+      if (!workspace.unassignedTargets.some(item => item.id === target.id)) { setError('原目标暂不可用。刷新工作台后重试。'); return; }
+      if (changeTab('todo')) showDeskTarget(target.id, target.archiveFile, target.fromTaskList);
+      return;
+    }
+    const opened = await viewOverviewHandoff(task, { ...(stepId && { openTaskSection: 'workflow', workflowStepId: stepId }),
       expectedCardId: task.cardId, trigger: event.currentTarget });
-    if (!opened) { setError('暂时无法打开原步骤，可以重试。'); return; }
+    if (!opened) { setError(`暂时无法打开原${stepId ? '步骤' : '任务'}，可以重试。`); return; }
     setWorkflowAgentReturn(null);
     setActiveTab('todo');
   };
@@ -4323,8 +4335,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     todoEntryFocus.current = 'results';
     setTodoSearchState({ filter: 'completed', query: '' });
   };
-  const openTeamProposal = (workflow, goal) => {
+  const openTeamProposal = (workflow, goal, returnTo) => {
     if (!changeTab('agentSettings')) return;
+    setWorkflowAgentReturn({ ...returnTo, adapter });
     setTeamProposalRequest({ templateId: workflow.id, projectName: workflow.projectName, goal });
   };
   const refreshWorkbench = () => run(async () => {
@@ -4982,6 +4995,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {!needsAgentCatalog && (activeTab === 'agentSettings' || readingAgentCardHistory || readingAgentArchiveHistory) && <AgentSettingsPage hidden={activeTab !== 'agentSettings'}
         initialTeamProposal={teamProposalRequest}
         onReturnToWorkflowStep={workflowAgentReturn?.adapter === adapter ? returnToWorkflowStep : undefined}
+        workflowReturnLabel={workflowAgentReturn?.target ? '返回任务安排' : workflowAgentReturn?.stepId ? '返回原步骤' : '返回原任务'}
         canvasReturn={graphAgentJourney && { name: graphAgentJourney.agentName, onReturn: returnFromGraphAgent, blocked: hasUnsavedDraft || archivePathDirty }}
         adapter={adapter} preview={preview} companyHierarchyCapability={workspace.companyRolesCapability === true} agentAssistantCapability={workspace.agentAssistantCapability === true} localTextExecutionCapability={workspace.localTextExecutionCapability === true} dshAgentModelsCapability={workspace.dshAgentModelsCapability === true} archiveBindingId={workspace.archiveBindingId}
         onOpenArchiveSettings={workspace.archiveWorkspaceCapability === true || (preview && adapter?.persistentPreview === true) ? openAgentArchiveSettings : undefined} retirementBlocked={hasUnsavedDraft}
@@ -5163,7 +5177,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {!prioritizeCeo && !cardChangePending && !feedback?.message && <small>{nextStep}</small>}
             {item.intent && <small>意图辅助提示：{item.intent.value} · {item.intent.source === 'owner' ? 'Owner选择' : '规则建议'}；不授予权限。</small>}
             {workflow && <TeamWorkflowDetails workflow={workflow} onOpenStaffingProposal={targetCard?.projectName && (preview || workspace.companyRolesCapability === true)
-              ? () => openTeamProposal(workflow, item.goal) : undefined} />}
+              ? () => openTeamProposal(workflow, item.goal, { target: deskTarget }) : undefined} />}
             {!foldAttribution && attributionCopy}
             {item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}
           </div>
@@ -5667,7 +5681,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 const teamWorkflow = teamWorkflowForGoal(item.goal, item.snapshot.card.projectName, staffingRoster);
                 return teamWorkflow && <TeamWorkflowDetails workflow={teamWorkflow}
                   onOpenStaffingProposal={activeTab !== 'agentSettings' && item.snapshot.card.projectName && (preview || workspace.companyRolesCapability === true)
-                    ? () => openTeamProposal(teamWorkflow, item.goal) : undefined} />;
+                    ? () => openTeamProposal(teamWorkflow, item.goal, { task: item }) : undefined} />;
               })()}
               {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
                 useGoalAsPlanTitle={workspace.unassignedTargets.some(target => target.handoffId === item.id)}
@@ -5678,7 +5692,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onFocusDeliveryReceipt={focusTaskRegionControl}
                 stepFocus={activeTab === 'todo' && selectedHandoffId === item.id && workflowStepFocus?.handoffId === item.id ? workflowStepFocus : null}
                 onStepFocused={finishWorkflowStepFocus}
-                onConfigureStepAgent={activeTab !== 'agentSettings' ? stepId => configureWorkflowAgent(item, stepId) : undefined}
+                onConfigureStepAgent={activeTab !== 'agentSettings' ? (stepId, role) => configureWorkflowAgent(item, stepId, role) : undefined}
                 onRefreshWorkspace={refreshGoalWorkflowWorkspace} onDeliveryRead={syncWorkflowTodo} refreshToken={goalWorkflowRefreshNonce}
                 deliveryFocus={selectedHandoffId === item.id ? deliveryFocusByTask[item.id]?.target : null}
                 deliveryFocusRevision={deliveryFocusByTask[item.id]?.revision ?? 0} onDeliveryFocused={finishDeliveryFocus}

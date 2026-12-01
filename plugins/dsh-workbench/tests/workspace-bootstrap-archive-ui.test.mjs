@@ -162,7 +162,7 @@ const buildDesktopBootstrapFixture = async (client) => {
       import { createRoot } from 'react-dom/client';
       import { Workbench } from './Workbench.jsx';
       import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
-      import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
+      import { DEFAULT_CEO_AGENT_ID, DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../shared/default-organization.mjs';
       import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 
       const compact = window.compactTodo === true;
@@ -230,7 +230,15 @@ const buildDesktopBootstrapFixture = async (client) => {
         completedWorkflowHandoffIds: ['desk-completed-1'],
         completedWorkflowDeliverySummaries: [{ handoffId: 'desk-completed-1', acceptedSteps: 2, totalSteps: 2, attempt: null, acceptedAt: '2026-11-27T00:00:00Z' }],
       });
-      window.setDeskOwnerStatus = status => { common.agents = [{ ...deskOwner, status }]; };
+      if (window.scopedStaffingCatalog) {
+        common.companyRolesCapability = true;
+        common.organizationCatalog = null;
+        common.agents.push({ id: DEFAULT_PROJECT_MANAGER_AGENT_ID, name: '项目管理 Agent', roleLabel: '项目管理',
+          managerId: null, projectName: null, status: 'enabled' });
+      }
+      window.setDeskOwnerStatus = status => {
+        common.agents = common.agents.map(agent => agent.id === deskOwner.id ? { ...agent, status } : agent);
+      };
       const fixtureTime = '2026-11-27T01:00:00Z';
       const saveDeskWorkflow = (workflow) => {
         deskWorkflow = workflow;
@@ -256,6 +264,18 @@ const buildDesktopBootstrapFixture = async (client) => {
         path: '02-任务档案/history-' + index + '.md', title: '任务 合成历史任务 ' + (index + 1),
       })) : [];
       const adapters = ['first', 'second'].map(name => ({
+        ...(window.scopedStaffingCatalog ? {
+          scopedOrganizationCatalog: true,
+          getOrganizationCatalog: () => new Promise(resolve => {
+            window.finishStaffingCatalog = () => resolve(common.organizationCatalog = { positions: [], skills: [] });
+          }),
+          createAgent: async input => {
+            window.staffingCreates = [...(window.staffingCreates ?? []), input];
+            const saved = { ...input, id: 'staffing-created-agent', status: 'enabled' };
+            common.agents = [...common.agents, saved];
+            return saved;
+          },
+        } : {}),
         ...(window.assignmentDesk ? {
           getGenericArchiveState: async () => {
             window.genericReads = (window.genericReads ?? 0) + 1;
@@ -389,7 +409,7 @@ const buildDesktopBootstrapFixture = async (client) => {
           },
           getGoalWorkflow: async (id) => deskWorkflow?.handoffId === id ? deskWorkflow : null,
           getNativeTextAuthorization: async () => null,
-          ...(window.noDeskCards ? {
+          ...(window.noDeskCards || window.scopedStaffingCatalog ? {
             updateGoalWorkflow: async (input) => {
               if (input.handoffId !== 'guided-task') throw new Error('unexpected fixture workflow');
               if (input.action === 'plan') {
@@ -568,6 +588,73 @@ describe('workbench bootstrap and archive navigation', () => {
     await nav.locator('summary').filter({ hasText: /^管理/u }).press('Enter');
     await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
   };
+
+  it.each(['saved goal', 'blocked step', 'task detail'])('keeps the project and returns from staffing for a %s', async (origin) => {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    try {
+      page.setDefaultTimeout(4500);
+      const fixtureUrl = 'https://archive-fixture.test/project-staffing';
+      await page.route('**/*', route => route.request().url() === fixtureUrl
+        ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
+      await page.goto(fixtureUrl);
+      await page.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; window.scopedStaffingCatalog = true; });
+      await page.addScriptTag({ content: bundle });
+      await page.evaluate(() => window.mount());
+      const goal = '开发合成日志客户端';
+      await page.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
+      await page.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
+      const arrangement = page.getByRole('region', { name: '安排当前任务', exact: true });
+      await arrangement.getByText('我自己选项目', { exact: true }).press('Enter');
+      const project = arrangement.getByRole('combobox', { name: '关联业务卡片：' + goal, exact: true });
+      await project.selectOption('owned-desk-card');
+      await arrangement.getByRole('button', { name: '确认业务卡片', exact: true }).press('Enter');
+      const workflow = page.getByRole('region', { name: '目标工作流', exact: true });
+      if (origin !== 'saved goal') await arrangement.getByRole('button', { name: '创建交办并打开分工', exact: true }).press('Enter');
+      if (origin === 'blocked step') {
+        await page.getByRole('textbox', { name: '验收标准', exact: true }).fill('可显示一条模拟日志');
+        await page.getByRole('button', { name: '保存工作流计划', exact: true }).press('Enter');
+        await workflow.getByText('状态：待派发', { exact: true }).waitFor();
+        await page.evaluate(() => window.setDeskOwnerStatus('retired'));
+        await page.getByRole('button', { name: '刷新工作台', exact: true }).press('Enter');
+        await workflow.getByRole('button', { name: '前往 Agent 设置', exact: true }).press('Enter');
+      } else {
+        const source = origin === 'saved goal' ? arrangement : page.locator('details.current-task-record');
+        await source.getByText(/^团队交接与验收/u).press('Enter');
+        await source.getByRole('button', { name: '查看本项目补岗建议', exact: true }).press('Enter');
+      }
+      await page.getByRole('status').getByText('正在读取岗位与技能目录…', { exact: true }).waitFor();
+      expect(await page.evaluate(() => window.staffingCreates ?? [])).toEqual([]);
+      await page.evaluate(() => window.finishStaffingCatalog());
+
+      await page.getByText('项目团队建议与补岗', { exact: true }).and(page.locator(':focus')).waitFor();
+      const proposal = page.getByRole('region', { name: '人事团队模板与缺岗提案', exact: true });
+      expect(await proposal.getByLabel('归属项目', { exact: true }).inputValue()).toBe('已有负责人的合成项目');
+      expect(await proposal.getByRole('textbox', { name: '软件目标 / 需求', exact: true }).inputValue()).toBe(goal);
+      const returnLabel = { 'blocked step': '返回原步骤', 'saved goal': '返回任务安排', 'task detail': '返回原任务' }[origin];
+      const returnControl = page.getByRole('button', { name: returnLabel, exact: true });
+      await proposal.getByRole('button', { name: '准备成员草稿：软件开发', exact: true }).press('Enter');
+      const editor = page.getByRole('region', { name: '新增 Agent', exact: true });
+      await editor.getByRole('textbox', { name: '名称', exact: true }).and(page.locator(':focus')).fill('合成项目开发补岗');
+      expect(await page.evaluate(() => window.staffingCreates ?? [])).toEqual([]);
+      await returnControl.press('Enter');
+      await page.getByText(/请先保存或放弃 Agent 草稿/u).waitFor();
+      await editor.getByRole('button', { name: '保存', exact: true }).press('Enter');
+      await page.getByText('成员已保存。', { exact: true }).waitFor();
+      const writes = await page.evaluate(() => window.staffingCreates);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatchObject({ name: '合成项目开发补岗', projectName: '已有负责人的合成项目', archiveGrants: [], cardIds: [] });
+      await returnControl.press('Enter');
+      if (origin === 'blocked step') {
+        const executor = workflow.getByRole('combobox', { name: '手动派发执行人 · 步骤 1', exact: true });
+        await executor.and(page.locator(':focus')).waitFor();
+        expect(await executor.inputValue()).toBe('');
+        expect(await executor.getByRole('option', { name: '合成项目开发补岗', exact: true }).count()).toBe(1);
+      } else if (origin === 'saved goal') {
+        await arrangement.getByText(goal, { exact: true }).waitFor();
+        expect(await project.inputValue()).toBe('owned-desk-card');
+      } else await page.getByRole('heading', { name: goal, exact: true }).waitFor();
+    } finally { await page.close(); }
+  }, 25_000);
 
   it('recovers startup reads and keeps focus when onboarding and editing the first card', async () => {
     const recovery = await browser.newPage({ serviceWorkers: 'block' });
