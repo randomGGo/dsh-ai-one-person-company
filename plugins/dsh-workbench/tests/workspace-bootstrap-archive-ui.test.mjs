@@ -389,10 +389,15 @@ const buildDesktopBootstrapFixture = async (client) => {
           },
           updateUnassignedTargetCard: async input => {
             const target = common.unassignedTargets.find(item => item.id === input.targetId);
-            if ((target.cardId ?? null) !== input.expectedCardId) throw new Error('unassigned-target-version-conflict');
             window.targetAssociation = input;
+            if ((target.cardId ?? null) === input.cardId) return target;
+            if ((target.cardId ?? null) !== input.expectedCardId) throw new Error('unassigned-target-version-conflict');
             const saved = { ...target, cardId: input.cardId };
             common.unassignedTargets = common.unassignedTargets.map(item => item.id === target.id ? saved : item);
+            if (window.loseTargetAssociationReply) {
+              window.loseTargetAssociationReply = false;
+              throw new Error('合成关联回执未返回');
+            }
             return saved;
           },
           createUnassignedTargetAttributionHandoff: async () => { throw new Error('fixture must not call CEO automatically'); },
@@ -522,6 +527,7 @@ const buildDesktopBootstrapFixture = async (client) => {
         },
         saveCard: async (input) => {
           const { createOnly, expectedBaseline, ...fields } = input;
+          if (createOnly) window.cardCreates = [...(window.cardCreates ?? []), fields.id];
           const saved = { ...fields, metrics: [] };
           if (window.assignmentDesk) common.cards = [...common.cards.filter(item => item.id !== saved.id), saved];
           return saved;
@@ -588,6 +594,45 @@ describe('workbench bootstrap and archive navigation', () => {
     await nav.locator('summary').filter({ hasText: /^管理/u }).press('Enter');
     await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
   };
+
+  it.each([false, true])('links a new card to the current goal without resaving the card (lost receipt: %s)', async (loseReceipt) => {
+    const page = await browser.newPage({ viewport: { width: 540, height: 660 }, serviceWorkers: 'block' });
+    try {
+      const url = 'https://archive-fixture.test/new-card-for-goal';
+      await page.route('**/*', route => route.request().url() === url
+        ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
+      await page.goto(url);
+      await page.evaluate(loseReply => {
+        window.assignmentDesk = true; window.compactTodo = true; window.noDeskCards = true;
+        window.loseTargetAssociationReply = loseReply;
+      }, loseReceipt);
+      await page.addScriptTag({ content: bundle });
+      await page.evaluate(() => window.mount());
+      await page.getByRole('textbox', { name: '交办目标', exact: true }).fill('整理首份验收清单');
+      await page.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
+      const arrangement = page.getByRole('region', { name: '安排当前任务', exact: true });
+      await arrangement.getByRole('button', { name: '新建业务卡片', exact: true }).press('Enter');
+      const editor = page.getByRole('region', { name: '卡片编辑', exact: true });
+      await editor.getByLabel('卡片标题').fill('交付清单');
+      if (!loseReceipt) await editor.getByLabel('负责 Agent').selectOption('desk-owner');
+      await editor.getByRole('button', { name: '保存并用于当前交办', exact: true }).press('Enter');
+      const confirm = arrangement.getByRole('button', { name: '确认业务卡片', exact: true });
+      if (loseReceipt) {
+        await arrangement.getByRole('alert').filter({ hasText: '卡片已保存。暂未确认关联已保存。' }).waitFor();
+        const attempted = await page.evaluate(() => window.targetAssociation);
+        await confirm.and(page.locator(':focus')).press('Enter');
+        await arrangement.getByRole('button', { name: '设置卡片负责人', exact: true }).and(page.locator(':focus')).waitFor();
+        expect(await page.evaluate(() => window.targetAssociation)).toEqual(attempted);
+      } else {
+        await arrangement.getByRole('button', { name: '创建交办并打开分工', exact: true }).and(page.locator(':focus')).waitFor();
+      }
+      expect(await confirm.count()).toBe(0);
+      expect(await editor.count()).toBe(0);
+      expect(await arrangement.getByRole('option', { name: /^交付清单/u }).count()).toBe(1);
+      expect(await page.evaluate(() => window.cardCreates)).toEqual([await arrangement.getByRole('combobox').inputValue()]);
+      expect(await page.evaluate(() => window.guidedCreates ?? [])).toEqual([]);
+    } finally { await page.close(); }
+  }, 12_000);
 
   it.each(['saved goal', 'blocked step', 'task detail'])('keeps the project and returns from staffing for a %s', async (origin) => {
     const page = await browser.newPage({ serviceWorkers: 'block' });

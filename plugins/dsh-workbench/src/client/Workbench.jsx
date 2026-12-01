@@ -1291,6 +1291,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const agentDraftDirty = Boolean(agentDraft.name || agentDraft.description);
   const cardAgentDraftDirty = agentEditDirty || agentDraftDirty;
   const cardHasRelatedDraft = metricDirty || cardAgentDraftDirty;
+  const linkNewCardToTarget = guidedCardSetup && !selectedCard && !cardHasRelatedDraft
+    && !guidedTarget.cardId && !guidedTarget.handoffId && typeof adapter.updateUnassignedTargetCard === 'function';
   const cardNeedsSave = !selectedCard || cardDirty;
   const agentModelDraftStatus = Object.values(agentModelDrafts).includes('saving') ? 'saving' : agentModelDrafts.dsh || agentModelDrafts.local;
   useEffect(() => {
@@ -1452,7 +1454,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const input = fields.id
       ? { ...fields, expectedBaseline: cardEditBaseline.current ?? cardBaseline(selectedCard) }
       : { ...fields, id: globalThis.crypto.randomUUID(), createOnly: true };
-    startRecordSave({ adapter, kind: 'card', cardId: input.id, input }, 'saving', event.currentTarget);
+    startRecordSave({ adapter, kind: 'card', cardId: input.id, input,
+      target: linkNewCardToTarget && !fields.id ? guidedTarget : null }, 'saving', event.currentTarget);
   };
 
   const saveProjectProgress = async (input, checking) => {
@@ -1848,10 +1851,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const getMetric = (card) => card?.metrics.find((metric) => metric.id === input.id);
     const matches = (card) => card?.id === cardId && Array.isArray(card.metrics)
       && (isCard ? matchesCardSave(card, input) : matchesMetricSave(getMetric(card), input));
-    const complete = (card) => {
+    const complete = async (card) => {
       setRecordSave(null);
-      if (isCard) completeCardSave(card);
-      else {
+      if (isCard) {
+        completeCardSave(card);
+        if (attempt.target) {
+          try {
+            await persistUnassignedTargetCard(attempt.target, { cardId: card.id, expectedCardId: null }, card, () => true);
+          } catch (reason) {
+            if (source === currentSaveAdapter.current) setUnassignedTargetFeedback({ targetId: attempt.target.id,
+              error: `卡片已保存。${messageOf(reason)}` });
+          }
+        }
+      } else {
         mergeSavedCard(card);
         setDraft((old) => ({ ...old, metrics: card.metrics }));
         setMetricHistory({ key: null, open: false, status: 'idle', items: [] });
@@ -1865,7 +1877,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       try { current = await readWithDeadline(() => source.getCard(cardId)); }
       catch (error) { if (messageOf(error) === 'card-not-found') current = null; else throw error; }
       if (source !== currentSaveAdapter.current) return;
-      if (matches(current)) { complete(current); return; }
+      if (matches(current)) { await complete(current); return; }
       if (current !== null && (current?.id !== cardId || !Array.isArray(current.metrics))) throw new Error('record-save-read-mismatch');
       const currentMetric = getMetric(current);
       const baseline = input.expectedBaseline;
@@ -1891,7 +1903,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const saved = await readWithDeadline(() => isCard ? source.saveCard(input) : source.saveMetric(input));
       if (source !== currentSaveAdapter.current) return;
       if (!matches(saved)) throw new Error('record-save-receipt-mismatch');
-      complete(saved);
+      await complete(saved);
     } catch (reason) {
       if (source !== currentSaveAdapter.current) return;
       const code = messageOf(reason);
@@ -2699,16 +2711,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     finishCeoGoal(target, ceoGoalCheckButton);
   }, undefined, () => setCeoGoalSaveFeedback({ canCheck: true, error: '暂时无法核对本次目标。可再次核对，或按原内容重试。' }));
 
-  const saveUnassignedTargetCard = (target, button) => run(async () => {
-    const draft = unassignedTargetCardDrafts[target.id];
+  const persistUnassignedTargetCard = async (target, draft, newCard, shouldFocus) => {
     if (!draft || draft.cardId === (target.cardId ?? null)) return;
     setUnassignedTargetFeedback({ targetId: target.id, message: '正在保存关联…' });
     let saved;
     try {
-      saved = await adapter.updateUnassignedTargetCard({ targetId: target.id, cardId: draft.cardId, expectedCardId: draft.expectedCardId });
+      saved = await readWithDeadline(() => adapter.updateUnassignedTargetCard({ targetId: target.id,
+        cardId: draft.cardId, expectedCardId: draft.expectedCardId }));
+      if (adapter !== currentSaveAdapter.current) return;
+      if (saved?.id !== target.id || (saved.cardId ?? null) !== draft.cardId) throw new Error('暂时无法核对关联结果。');
     } catch (reason) {
+      if (adapter !== currentSaveAdapter.current) return;
       if (messageOf(reason).includes('unassigned-target-version-conflict')) {
-        const latest = await adapter.getWorkspace();
+        const latest = await readWithDeadline(() => adapter.getWorkspace());
+        if (adapter !== currentSaveAdapter.current) return;
         const current = (latest.unassignedTargets ?? []).find((item) => item.id === target.id);
         if (!current) throw new Error('目标记录暂时无法读取。已保留本次选择，请刷新工作台后核对。');
         setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) => item.id === current.id ? current : item) }));
@@ -2720,19 +2736,28 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       handoffId: target.handoffId ?? saved.handoffId ?? null } : item) }));
     let teamReadbackFailed = false;
     if (saved.teamFormation) {
-      try { setWorkspace(workspaceWithDefaults(await adapter.getWorkspace())); }
+      try {
+        const latest = await readWithDeadline(() => adapter.getWorkspace());
+        if (adapter !== currentSaveAdapter.current) return;
+        setWorkspace(workspaceWithDefaults(latest));
+      }
       catch { teamReadbackFailed = true; }
     }
-    if (button === document.activeElement) unassignedTargetFocus.current = { targetId: target.id, action: 'handoff' };
+    if (adapter !== currentSaveAdapter.current) return;
+    if (shouldFocus()) unassignedTargetFocus.current = { targetId: target.id, action: 'handoff' };
     setUnassignedTargetCardDrafts((old) => { const next = { ...old }; delete next[target.id]; return next; });
-    const card = workspace.cards.find(item => item.id === saved.cardId);
+    const card = newCard ?? workspace.cards.find(item => item.id === saved.cardId);
     const agent = workspace.agents.find(item => item.id === card?.responsibleAgentId);
     const assigneeReady = card && describeCardAssignee(card, agent).state === 'assigned';
     const message = saved.teamFormation
       ? `关联已保存。${saved.teamFormation.projectName}团队建议：${saved.teamFormation.agents.map((agent) => agent.name).join('、') || '暂无匹配的可用成员'}。${saved.teamFormation.pendingQuestion ?? ''}${saved.teamFormation.missingRoles?.length ? `待确认岗位：${saved.teamFormation.missingRoles.join('、')}。` : ''}${teamReadbackFailed ? '项目读取失败，可刷新后查看。' : ''}`
       : saved.cardId ? '已选好业务卡片。' + (assigneeReady ? '可以创建交办。' : '请先确认卡片负责人。') : '已取消卡片关联，目标仍保留。';
     setUnassignedTargetFeedback({ targetId: target.id, message });
-  }, undefined, (error) => setUnassignedTargetFeedback({ targetId: target.id, error }));
+  };
+
+  const saveUnassignedTargetCard = (target, button) => run(() => persistUnassignedTargetCard(
+    target, unassignedTargetCardDrafts[target.id], null, () => button === document.activeElement,
+  ), undefined, (error) => setUnassignedTargetFeedback({ targetId: target.id, error }));
 
   const createTaskForUnassignedTarget = async (target, button, action, deskPlan = null) => {
     const isAttribution = action === 'attribution';
@@ -5466,7 +5491,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </div>
         <div className="card-edit-actions">
           {cardNeedsSave
-            ? <button className="button button-primary" disabled={recordEditingLocked || !draft.title.trim() || draftOwnerUnavailable} onClick={saveCard} type="button">{creatingComposerCard && !cardHasRelatedDraft ? '保存卡片并继续交办' : '保存卡片'}</button>
+            ? <button className="button button-primary" disabled={recordEditingLocked || !draft.title.trim() || draftOwnerUnavailable} onClick={saveCard} type="button">{linkNewCardToTarget ? '保存并用于当前交办' : creatingComposerCard && !cardHasRelatedDraft ? '保存卡片并继续交办' : '保存卡片'}</button>
             : <button className="button button-primary" disabled={recordEditingLocked || cardHasRelatedDraft} onClick={() => finishCardEditing(selectedCard)} type="button">{creatingComposerCard ? '继续交办' : '完成编辑'}</button>}
           <button className="button" disabled={busy} onClick={() => cardDirty || cardHasRelatedDraft || activeRecordSave ? setCardCancelConfirm(true) : discardEdits()} type="button">取消编辑</button>
         </div>
