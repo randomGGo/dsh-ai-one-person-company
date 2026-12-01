@@ -346,7 +346,7 @@ function revealTaskControl(target, panel, block, anchor = target, { withinTaskPa
 }
 
 function revealSavedTargetControl(target) {
-  const disclosure = target?.closest('.unassigned-targets > details');
+  const disclosure = target?.closest('.unassigned-targets > details, details.unassigned-manual-choice');
   if (disclosure) disclosure.open = true;
   revealTaskControl(target, null, 'nearest');
 }
@@ -5096,6 +5096,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           const canRequestAttribution = workspace.goalWorkflowToolsCapability === true && typeof adapter.createUnassignedTargetAttributionHandoff === 'function';
           const prioritizeCeo = Boolean(needsProject && !noCards
             && (attributionHandoffId ? attributionHandoff : canRequestAttribution));
+          const emphasizeCeo = prioritizeCeo && !cardChangePending;
           const attributionCopy = (item.attributionQuestion || attributionHandoffId) ? <>
             {item.attributionQuestion && <small className="unassigned-attribution-question">归属判断待确认：{item.attributionQuestion}</small>}
             {attributionHandoffId && <small>{needsProject ? 'CEO 安排' : 'CEO 判断归属'} · {attributionHandoff
@@ -5103,16 +5104,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               : `任务编号 ${attributionHandoffId}`}</small>}
           </> : null;
           const attributionAction = attributionHandoffId
-            ? attributionHandoff ? <button className={prioritizeCeo ? 'button button-primary' : 'button'} type="button" data-unassigned-target-next="attribution" disabled={targetBusy}
+            ? attributionHandoff ? <button className={emphasizeCeo ? 'button button-primary' : 'button'} type="button" data-unassigned-target-next="attribution" disabled={targetBusy}
               onClick={(event) => viewOverviewHandoff(attributionHandoff, { preserveSameCardDraft: true, trigger: event.currentTarget,
                 overviewTaskSource: 'desk', deskArchiveFile: deskTarget.archiveFile,
                 deskReturnGoal: !deskTarget.archiveFile ? deskTarget : null })}>
               {needsProject ? attributionPending ? '请 CEO 安排' : '查看 CEO 安排' : '打开 CEO 归属任务'}</button>
               : <small>暂时无法读取 CEO 归属任务。可刷新工作台后再试。</small>
-            : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className={prioritizeCeo ? 'button button-primary' : 'button'} type="button" aria-disabled={targetBusy || undefined}
+            : !item.cardId && workspace.goalWorkflowToolsCapability === true && <button className={emphasizeCeo ? 'button button-primary' : 'button'} type="button" aria-disabled={targetBusy || undefined}
               disabled={typeof adapter.createUnassignedTargetAttributionHandoff !== 'function'}
               onClick={(event) => { if (!targetBusy) createTaskForUnassignedTarget(item, event.currentTarget, 'attribution'); }}>请 CEO 安排</button>;
-          const foldAttribution = !prioritizeCeo && (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
+          const foldAttribution = (item.cardId || cardChangePending || item.handoffId) && Boolean(attributionAction || attributionCopy);
           const nextStep = item.handoffId ? (arrangeLinkedTask ? '打开任务安排分工。' : '打开任务查看进度。') : noCards ? '新建业务卡片后，就能为这项任务安排分工。'
             : targetCard && !targetAssigned ? '先为这张卡片设置负责人。'
               : targetAssigned ? '可以创建任务并安排分工。' : '选择这项任务所属的业务卡片。';
@@ -5164,7 +5165,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {item.handoffId && <small>已创建交办：{linkedHandoff?.snapshot?.card?.title ?? linkedHandoff?.cardId ?? item.handoffId} · {linkedHandoff?.goal ?? '原有交办记录'}</small>}
           </div>
           {prioritizeCeo ? <>
-            <div className="unassigned-ceo-next">{attributionAction}</div>
+            {!foldAttribution && <div className="unassigned-ceo-next">{attributionAction}</div>}
             <details className="unassigned-manual-choice" open={cardDraft ? true : undefined}>
               <summary>我自己选项目</summary>
               {cardSearch}

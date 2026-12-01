@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
-import { expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 it('opens a saved goal from its compact task row and returns to the same row with its draft intact', async () => {
   const client = fileURLToPath(new URL('../src/client/', import.meta.url));
@@ -546,20 +546,27 @@ const buildDesktopBootstrapFixture = async (client) => {
   })).outputFiles[0].text;
 };
 
-it('renders the overview and loads Todo before optional archive metadata, discarding old archive reads', async () => {
+describe('workbench bootstrap and archive navigation', () => {
   const client = fileURLToPath(new URL('../src/client/', import.meta.url));
-  const bundle = await buildDesktopBootstrapFixture(client);
+  let bundle;
+  let browser;
 
-  const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
-  try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
-    page.setDefaultTimeout(5000);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.route('**/*', route => route.abort());
-    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
-    await page.addScriptTag({ content: bundle });
+  beforeAll(async () => {
+    bundle = await buildDesktopBootstrapFixture(client);
+    browser = await chromium.launch({
+      channel: 'msedge', headless: true,
+      args: ['--disable-background-networking', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND'],
+    });
+  });
+  afterAll(() => browser?.close());
+
+  const openProjectOverview = async (page) => {
+    const nav = page.getByRole('navigation', { name: '工作台主导航' });
+    await nav.locator('summary').filter({ hasText: /^管理/u }).press('Enter');
+    await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+  };
+
+  it('recovers startup reads and keeps focus when onboarding and editing the first card', async () => {
     const recovery = await browser.newPage({ serviceWorkers: 'block' });
     try {
       recovery.setDefaultTimeout(5000);
@@ -641,6 +648,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await recovery.keyboard.press('Enter');
       await waitForFocus(await recovery.getByRole('button', { name: '新建业务卡片' }).elementHandle());
     } finally { await recovery.close(); }
+  }, 18_000);
+
+  it('keeps the workspace usable before the optional archive read returns', async () => {
     const firstUse = await browser.newPage({ serviceWorkers: 'block' });
     try {
       firstUse.setDefaultTimeout(5000);
@@ -652,12 +662,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstUse.waitForFunction(() => window.reads.full === 1 && window.reads.archive === 1);
       await firstUse.getByRole('button', { name: '创建第一张业务卡片' }).filter({ visible: true }).waitFor({timeout:2000});
       expect(await firstUse.getByText('正在读取工作台…', { exact: true }).count()).toBe(0);
-      await firstUse.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '待办', exact: true }).press('Enter');
+      await firstUse.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
       await firstUse.getByText('还没有交办记录', { exact: true }).waitFor();
       expect(await firstUse.getByRole('navigation', { name: '常用任务筛选' }).count()).toBe(0);
       expect(await firstUse.getByRole('combobox', { name: '其他状态' }).count()).toBe(0);
-      const firstUseNav = firstUse.getByRole('navigation', { name: '工作台主导航' });
-      await firstUseNav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+      await openProjectOverview(firstUse);
       await firstUse.locator('details.workbench-first-use > summary').press('Enter');
       await firstUse.getByRole('button', { name: '打开交办表单', exact: true }).press('Enter');
       const input = firstUse.getByRole('textbox', { name: '交办目标' });
@@ -665,6 +674,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await firstUse.getByRole('button', { name: '新建业务卡片' }).waitFor();
       await firstUse.evaluate(() => window['finish-first'](null));
     } finally { await firstUse.close(); }
+  }, 15_000);
+
+  it('keeps the desk draft, history, and generic archive paths connected', async () => {
     const desk = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
     try {
       desk.setDefaultTimeout(3500);
@@ -678,7 +690,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.evaluate(() => { window.assignmentDesk = true; window.compactTodo = true; window.longArchiveList = true; });
       await desk.addScriptTag({ content: bundle });
       await desk.evaluate(() => window.mount());
-      await desk.getByRole('button', { name: '交办台', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
+      await desk.getByRole('button', { name: '交办', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByText('已准备通用协作档案', { exact: true }).waitFor();
       const draftGoal = desk.getByRole('textbox', { name: '交办目标', exact: true });
       await draftGoal.fill('尚未交办的样例草稿');
@@ -705,11 +717,13 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await deskTasks.getByText('合成内部归属指令', { exact: true }).count()).toBe(0);
       await originalTarget.press('Enter');
       const targetArrangement = desk.getByRole('region', { name: '安排当前任务', exact: true });
-      const openAttribution = targetArrangement.getByRole('button', { name: '打开 CEO 归属任务', exact: true });
+      const openAttribution = targetArrangement.getByRole('button', { name: '请 CEO 安排', exact: true });
       const originalCard = targetArrangement.getByRole('combobox', { name: /较早的合成目标/u });
       await openAttribution.waitFor();
+      await targetArrangement.getByText('我自己选项目', { exact: true }).press('Enter');
       await originalCard.selectOption('owned-desk-card');
       expect(await openAttribution.count()).toBe(0);
+      expect(await targetArrangement.getByRole('button', { name: '确认业务卡片', exact: true }).evaluate(button => button.classList.contains('button-primary'))).toBe(true);
       const olderJudgment = targetArrangement.locator('summary').filter({ hasText: /^CEO 归属判断$/u });
       await olderJudgment.press('Enter');
       await openAttribution.press('Enter');
@@ -722,8 +736,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await internalGoal.isVisible()).toBe(false);
       await executionInstructions.press('Enter');
       await internalGoal.waitFor();
-      await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
-      await originalTarget.press('Enter');
+      await desk.getByRole('button', { name: '返回任务安排', exact: true }).press('Enter');
       expect(await originalCard.inputValue()).toBe('owned-desk-card');
       await targetArrangement.getByRole('button', { name: '取消修改', exact: true }).press('Enter');
       await openAttribution.waitFor();
@@ -736,19 +749,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await activeReview.getByText('检查合成结果 · 第 2 轮交付 · 第 2 次复核 · 合成负责人', { exact: true }).waitFor();
       expect(await deskTasks.getByRole('button', { name: /合成复核已结束/u }).count()).toBe(0);
       const deskNav = desk.getByRole('navigation', { name: '工作台主导航' });
-      const todoTab = deskNav.getByRole('button', { name: /^待办/u });
-      const deskTab = deskNav.getByRole('button', { name: '交办台', exact: true });
+      const todoTab = deskNav.getByRole('button', { name: /^任务/u });
+      const deskTab = deskNav.getByRole('button', { name: '交办', exact: true });
       await todoTab.press('Enter');
       const savedGoals = desk.getByRole('region', { name: '目标归属记录' });
       const savedGoalsSummary = savedGoals.locator(':scope > details > summary');
-      await savedGoalsSummary.getByText(/项待安排/u).waitFor();
-      expect(await savedGoalsSummary.evaluate(summary => summary.parentElement.open)).toBe(false);
-      await savedGoalsSummary.press('Enter');
-      const savedAttribution = savedGoals.getByRole('button', { name: '打开 CEO 归属任务', exact: true });
-      await savedAttribution.press('Enter');
+      await savedGoalsSummary.getByText('待安排', { exact: true }).waitFor();
+      const savedGoal = savedGoals.getByRole('button', { name: /较早的合成目标.*继续安排/u });
+      await savedGoal.press('Enter');
+      await openAttribution.press('Enter');
       await desk.getByRole('heading', { name: 'CEO 判断归属 · 较早的合成目标', exact: true }).waitFor();
-      await desk.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
-      await savedAttribution.and(desk.locator(':focus')).waitFor();
+      await desk.getByRole('button', { name: '返回任务安排', exact: true }).press('Enter');
+      await targetArrangement.getByRole('button', { name: '返回任务列表', exact: true }).press('Enter');
+      await savedGoal.and(desk.locator(':focus')).waitFor();
       await savedGoalsSummary.press('Enter');
       expect(await savedGoalsSummary.evaluate(summary => summary.parentElement.open)).toBe(false);
       const taskSearch = desk.getByRole('searchbox', { name: '搜索任务' });
@@ -797,6 +810,8 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await draftGoal.fill('查看档案时保留的目标');
       const archiveShortcut = desk.getByRole('group', { name: '交办台快捷入口', exact: true })
         .getByRole('button', { name: '打开通用档案', exact: true });
+      const more = desk.getByText('更多操作', { exact: true });
+      await more.press('Enter');
       await archiveShortcut.press('Enter');
       const genericSummary = desk.getByText('查看通用协作档案', { exact: true });
       await genericSummary.and(desk.locator(':focus')).waitFor();
@@ -810,7 +825,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await desk.evaluate(() => window.genericPreviewPaths ?? [])).toEqual([]);
       await resumeArchivedGoal.press('Enter');
       const archivedAssignment = desk.getByRole('region', { name: '安排当前任务', exact: true });
-      await archivedAssignment.getByRole('combobox', { name: '关联业务卡片：较早的合成目标', exact: true }).and(desk.locator(':focus')).waitFor();
+      await archivedAssignment.getByRole('button', { name: '请 CEO 安排', exact: true }).and(desk.locator(':focus')).waitFor();
       await archivedAssignment.getByRole('button', { name: '返回协作档案', exact: true }).press('Enter');
       await resumeArchivedGoal.and(desk.locator(':focus')).waitFor();
       expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
@@ -820,7 +835,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await document.getByText('较早的合成目标').waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
       await resumeArchivedGoal.press('Enter');
-      await archivedAssignment.getByRole('button', { name: '打开 CEO 归属任务', exact: true }).press('Enter');
+      await archivedAssignment.getByRole('button', { name: '请 CEO 安排', exact: true }).press('Enter');
       await desk.getByRole('heading', { name: 'CEO 判断归属 · 较早的合成目标', exact: true }).waitFor();
       await desk.getByRole('button', { name: '返回协作档案', exact: true }).press('Enter');
       await resumeArchivedGoal.and(desk.locator(':focus')).waitFor();
@@ -1023,23 +1038,28 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       const input = desk.getByRole('textbox', { name: '交办目标', exact: true });
       await input.fill('合成任务：整理工作台发布说明');
       await desk.getByRole('button', { name: '保存并安排', exact: true }).click();
-      await desk.getByText('目标已保存。接下来确认这项任务放在哪张卡片下。', { exact: true }).waitFor();
+      const guided = desk.getByRole('region', { name: '安排当前任务', exact: true });
+      await guided.getByText('合成任务：整理工作台发布说明', { exact: true }).waitFor();
+      await guided.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+      const resumeNewGoal = deskTasks.getByRole('button', { name: /合成任务：整理工作台发布说明.*待选业务卡片/u });
+      await resumeNewGoal.and(desk.locator(':focus')).waitFor();
+      await genericSummary.press('Enter');
       await pendingInArchive.getByRole('button', { name: '继续安排：合成任务：整理工作台发布说明', exact: true }).waitFor();
+      await archiveFiles.selectOption('00-入口/04-待归属目标.md');
+      await archiveOriginal.press('Enter');
       await archivedGoals.getByText('合成任务：整理工作台发布说明', { exact: false }).waitFor();
       expect(await archiveFiles.inputValue()).toBe('00-入口/04-待归属目标.md');
-      await desk.getByRole('button', { name: /合成任务：整理工作台发布说明.*待选业务卡片/u }).waitFor();
-      await desk.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
-      const guided = desk.getByRole('region', { name: '安排当前任务', exact: true });
+      await resumeNewGoal.press('Enter');
       const cardSelect = guided.getByRole('combobox', { name: /整理工作台发布说明/u });
-      await cardSelect.and(desk.locator(':focus')).waitFor();
       expect(await desk.getByRole('searchbox', { name: '搜索任务', exact: true }).count()).toBe(0);
       expect(await guided.getByText('较早的合成目标', { exact: true }).count()).toBe(0);
-      await guided.getByRole('button', { name: '请 CEO 判断归属', exact: true }).waitFor();
+      const requestAttribution = guided.getByRole('button', { name: '请 CEO 安排', exact: true });
+      await requestAttribution.and(desk.locator(':focus')).waitFor();
+      await guided.getByText('我自己选项目', { exact: true }).press('Enter');
       await guided.getByRole('searchbox', { name: '筛选卡片选项' }).fill('另一合成项目');
       await guided.getByText('找到 1 张可选卡片', { exact: true }).waitFor();
       await cardSelect.selectOption('other-desk-card');
       await guided.getByRole('status').filter({ hasText: '所选卡片还没有负责人。确认卡片后可以设置。' }).waitFor();
-      const requestAttribution = guided.getByRole('button', { name: '请 CEO 判断归属', exact: true });
       expect(await requestAttribution.count()).toBe(0);
       const judgment = guided.locator('summary').filter({ hasText: /^CEO 归属判断$/u });
       await judgment.press('Enter');
@@ -1050,14 +1070,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
       expect(await desk.evaluate(() => window.targetAssociation.cardId)).toBe('other-desk-card');
       await guided.getByRole('button', { name: '查看全部待办', exact: true }).press('Enter');
-      expect(await savedGoalsSummary.evaluate(summary => summary.parentElement.open)).toBe(false);
-      await savedGoalsSummary.press('Enter');
-      await desk.getByText('较早的合成目标', { exact: true }).waitFor();
+      await savedGoal.waitFor();
+      expect(await savedGoalsSummary.evaluate(summary => summary.parentElement.open)).toBe(true);
       await deskTab.press('Enter');
       await input.fill('核对已匹配归属');
       await desk.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
-      await desk.getByText('目标已保存。可以核对归属并继续安排。', { exact: true }).waitFor();
-      await desk.getByRole('button', { name: '继续安排任务', exact: true }).press('Enter');
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
       const matchedCardSelect = guided.getByRole('combobox', { name: /核对已匹配归属/u });
       expect(await matchedCardSelect.inputValue()).toBe('card');
@@ -1209,14 +1226,16 @@ it('renders the overview and loads Todo before optional archive metadata, discar
         tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }],
       });
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
+      await more.press('Enter');
       await desk.getByRole('button', { name: '打开已绑定档案 · personal', exact: true }).waitFor();
       await desk.getByRole('button', { name: '去同步项目', exact: true }).press('Enter');
       await desk.getByRole('button', { name: '同步到总览', exact: true }).and(desk.locator(':focus')).press('Enter');
       await desk.getByRole('status').filter({ hasText: '已同步到总览。新增 1 张卡片' }).waitFor();
       await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await input.and(desk.locator(':focus')).waitFor();
+      await more.press('Enter');
       expect(await desk.getByRole('button', { name: '去同步项目', exact: true }).count()).toBe(0);
-      await desk.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '总览', exact: true }).press('Enter');
+      await openProjectOverview(desk);
       await desk.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
       await desk.locator('.workspace-business-card').getByRole('button', { name: '运营项目', exact: true }).press('Enter');
       const projectStatusButton = desk.getByRole('button', { name: '查看项目当前状态', exact: true });
@@ -1225,14 +1244,19 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await desk.getByRole('heading', { name: '02-项目当前状态.md', exact: true }).and(desk.locator(':focus')).waitFor();
       await desk.getByRole('button', { name: '返回原卡片', exact: true }).press('Enter');
       await projectStatusButton.and(desk.locator(':focus')).waitFor();
-      await desk.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '交办台', exact: true }).press('Enter');
+      await desk.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '交办', exact: true }).press('Enter');
+      await more.press('Enter');
       await desk.getByRole('button', { name: '关系画布', exact: true }).first().click();
-      await desk.getByRole('button', { name: '总览', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
-      await desk.getByRole('button', { name: '交办台', exact: true }).click();
+      await deskNav.locator('summary[aria-current="page"]').filter({ hasText: /^管理/u }).waitFor();
+      await desk.getByRole('button', { name: '交办', exact: true }).click();
+      await more.press('Enter');
       await desk.getByRole('button', { name: '手动交办', exact: true }).click();
-      await desk.getByRole('button', { name: '待办', exact: false }).and(desk.locator('[aria-current="page"]')).waitFor();
+      await desk.getByRole('button', { name: /^任务/u }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByRole('textbox', { name: '交办目标' }).waitFor();
     } finally { await desk.close(); }
+  }, 50_000);
+
+  it('restores the same task when returning to a refreshed desk', async () => {
     const returningDesk = await browser.newPage({ viewport: { width: 540, height: 660 }, serviceWorkers: 'block' });
     try {
       returningDesk.setDefaultTimeout(3500);
@@ -1265,6 +1289,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await tasks.getByRole('button', { name: /^待我处理 \d+/u }).press('Enter');
       await tasks.getByRole('button', { name: /较早的合成目标/u }).waitFor();
     } finally { await returningDesk.close(); }
+  }, 18_000);
+
+  it('keeps a task archive open when the bound task cannot be read', async () => {
     const archiveScope = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
     try {
       archiveScope.setDefaultTimeout(3500);
@@ -1281,6 +1308,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await archiveScope.evaluate(() => window.mount());
       const longArchiveName = '已有协作档案'.repeat(8);
       const existingArchive = archiveScope.getByRole('button', { name: '打开已绑定档案 · ' + longArchiveName, exact: true });
+      await archiveScope.getByText('更多操作', { exact: true }).press('Enter');
       await existingArchive.waitFor();
       expect(await existingArchive.evaluate(button => {
         const name = button.querySelector('span');
@@ -1342,6 +1370,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await readNotice.getByRole('button', { name: '重试读取任务' }).press('Enter');
       await reviewSection.and(archiveScope.locator(':focus')).waitFor();
     } finally { await archiveScope.close(); }
+  }, 20_000);
+
+  it('refreshes the task list without losing the draft or current search', async () => {
     const refreshPage = await browser.newPage({ viewport: { width: 720, height: 500 }, serviceWorkers: 'block' });
     try {
       refreshPage.setDefaultTimeout(5000);
@@ -1352,7 +1383,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await refreshPage.addScriptTag({ content: bundle });
       await refreshPage.evaluate(() => window.mount());
       const refresh = refreshPage.getByRole('button', { name: '刷新工作台', exact: true });
-      await refreshPage.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+      await refreshPage.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).click();
       const taskList = refreshPage.getByRole('region', { name: '任务筛选结果' });
       await taskList.getByText('合成交办', { exact: true }).waitFor();
       const search = refreshPage.getByRole('searchbox', { name: '搜索任务' });
@@ -1405,6 +1436,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await taskList.getByText('合成交办', { exact: true }).isVisible()).toBe(true);
       expect(await search.inputValue()).toBe('合成交办');
     } finally { await refreshPage.close(); }
+  }, 20_000);
+
+  it('recovers a timed-out startup and disregards the old read', async () => {
     const timeoutPage = await browser.newPage({ serviceWorkers: 'block' });
     try {
       await timeoutPage.route('**/*', route => route.abort());
@@ -1447,6 +1481,17 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       expect(await sources.getByText('合成档案来源', { exact: true }).count()).toBe(0);
       expect(await timeoutPage.evaluate(() => window.reads.sources)).toEqual([]);
     } finally { await timeoutPage.close(); }
+  }, 18_000);
+
+  it('loads task tools and archive sources on demand and disregards old reads', async ({ onTestFinished }) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
+    onTestFinished(() => page.close());
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.abort());
+    await page.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
+    await page.addScriptTag({ content: bundle });
     await page.evaluate(() => { window.holdInitialOverview = true; window.mount(); });
 
     await page.getByText('正在读取工作台…', { exact: true }).waitFor();
@@ -1460,7 +1505,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await page.getByLabel('1 项待处理').waitFor();
     expect(await page.evaluate(() => window.reads)).toEqual({ full: 0, archive: 1, sources: [] });
     const nav = page.getByRole('navigation', { name: '工作台主导航' });
-    await nav.getByRole('button', { name: /待办/ }).click();
+    await nav.getByRole('button', { name: /^任务/u }).click();
     await page.locator('#todo-task-results').getByText('合成交办').waitFor();
     expect(await page.evaluate(() => window.reads.full)).toBe(1);
     expect(await page.evaluate(() => window.modelTrialReads.length)).toBe(0);
@@ -1497,7 +1542,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     }));
     await trial.getByText(/当前环境暂不支持安全测试请求/).waitFor();
     await trialSummary.click();
-    await nav.getByRole('button', { name: /总览/ }).click();
+    await openProjectOverview(page);
     await page.getByRole('button', { name: '卡片列表', exact: true }).click();
     await page.evaluate(() => { window.holdCardLinks = true; window.rejectCardSources = true; });
     await page.getByRole('button', { name: /合成业务卡/ }).first().click();
@@ -1553,7 +1598,11 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await page.evaluate(() => window.reads.sources)).toEqual(priorSources);
     expect(errors).toEqual([]);
 
+  }, 20_000);
+
+  it('loads compact tasks and restores search after a task detail read', async ({ onTestFinished }) => {
     const todo = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
+    onTestFinished(() => todo.close());
     todo.setDefaultTimeout(6000);
     const todoErrors = [];
     todo.on('pageerror', error => todoErrors.push(error.message));
@@ -1602,14 +1651,14 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     await todo.getByText('已从 DSH 刷新工作台数据', { exact: true }).waitFor();
     expect((await todo.evaluate(offset => window.todoReads.overview.slice(offset), initialOverviewReads)).at(-1)).toBeNull();
     expect(await todo.evaluate(() => window.reads.full)).toBe(0);
-    await todo.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+    await todo.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).click();
     const taskList = todo.getByRole('region', { name: '任务筛选结果' });
     await taskList.getByText('合成交办', { exact: true }).waitFor();
     expect(await todo.evaluate(() => window.reads.full)).toBe(0);
     const search = todo.getByRole('searchbox', { name: '搜索任务' });
     await search.fill('合成 Agent');
     await taskList.getByText('合成交办', { exact: true }).waitFor();
-    await todo.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '总览', exact: true }).press('Enter');
+    await openProjectOverview(todo);
     await todo.locator('details.workbench-first-use > summary').press('Enter');
     await todo.getByRole('button', { name: '按编号查找任务', exact: true }).press('Enter');
     await search.and(todo.locator(':focus')).waitFor();
@@ -1682,6 +1731,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await search.inputValue()).toBe('合成 Agent');
     expect(todoErrors).toEqual([]);
 
+  }, 24_000);
+
+  it('allows finding long goals without putting the full text in each task row', async () => {
     const longGoalPage = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
     try {
       longGoalPage.setDefaultTimeout(5000);
@@ -1691,7 +1743,7 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await longGoalPage.evaluate((goal) => { window.compactTodo = true; window.taskGoal = goal; }, fullGoal);
       await longGoalPage.addScriptTag({ content: bundle });
       await longGoalPage.evaluate(() => window.mount());
-      await longGoalPage.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).press('Enter');
+      await longGoalPage.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
       await longGoalPage.getByRole('searchbox', { name: '搜索任务' }).fill('尾段唯一检索词');
       const matches = longGoalPage.getByRole('region', { name: '任务筛选结果' });
       const task = matches.getByRole('article', { name: '合成交办标题…', exact: true });
@@ -1707,15 +1759,18 @@ it('renders the overview and loads Todo before optional archive metadata, discar
       await detail.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
       await longGoalPage.waitForFunction(element => element === document.activeElement, await action.elementHandle());
     } finally { await longGoalPage.close(); }
+  }, 20_000);
 
+  it('paginates compact task history and searches beyond the visible results', async ({ onTestFinished }) => {
     const large = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
+    onTestFinished(() => large.close());
     large.setDefaultTimeout(6000);
     await large.route('**/*', route => route.abort());
     await large.setContent('<html lang="zh"><body><main id="root"></main></body></html>');
     await large.evaluate(() => { window.compactTodo = true; window.largeTodo = true; });
     await large.addScriptTag({ content: bundle });
     await large.evaluate(() => window.mount());
-    await large.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).click();
+    await large.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).click();
     const results = large.getByRole('region', { name: '任务筛选结果' });
     const rows = results.locator('.workspace-task-row');
     await rows.first().waitFor();
@@ -1776,8 +1831,9 @@ it('renders the overview and loads Todo before optional archive metadata, discar
     expect(await followUp.getAttribute('aria-pressed')).toBe('true');
     expect(await rows.count()).toBe(50);
     expect(await large.evaluate(() => window.reads.full)).toBe(0);
-  } finally { await browser.close(); }
-}, 40_000);
+  }, 22_000);
+
+});
 
 it('takes the first goal from an empty desktop through dispatch, review, and acceptance', async () => {
   const client = fileURLToPath(new URL('../src/client/', import.meta.url));
