@@ -722,7 +722,7 @@ it('reconciles an uncertain collection create before opening the saved task or r
     await page.getByText('CEO 已完成本次协调。目标仍在进行，请按下方步骤跟进交付和验收。', { exact: true }).waitFor();
     const workflow = page.getByRole('region', { name: '目标工作流', exact: true });
     await workflow.focus();
-    await page.evaluate(() => window.renderResultStep({ stepId: 'step' }));
+    await page.evaluate(() => window.renderResultStep({ stepId: 'step', sourceResultId: 'old-child' }));
     const resultActions = workflow.getByRole('region', { name: '本轮成果 · 步骤 1', exact: true });
     const viewResult = resultActions.getByRole('button', { name: '查看本轮成果', exact: true });
     await viewResult.and(page.locator(':focus')).press('Enter');

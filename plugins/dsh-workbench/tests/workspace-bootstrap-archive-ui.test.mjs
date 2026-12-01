@@ -415,7 +415,8 @@ const buildDesktopBootstrapFixture = async (client) => {
           getGoalWorkflow: async (id) => {
             if (deskWorkflow?.handoffId === id) return deskWorkflow;
             const step = deskWorkflow?.steps.find(item => item.childHandoffId === id);
-            return step ? { handoffId: id, parentHandoffId: deskWorkflow.handoffId, status: 'child', steps: [] } : null;
+            return step ? { handoffId: id, parentHandoffId: deskWorkflow.handoffId, status: 'child', steps: [],
+              taskRelation: { role: 'executor', stepId: step.id, stepTitle: step.title, attempt: step.attempt } } : null;
           },
           getNativeTextAuthorization: async () => null,
           ...(window.noDeskCards || window.scopedStaffingCatalog ? {
@@ -2289,9 +2290,20 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await viewResult.press('Enter');
       await firstGoal.getByRole('heading', { name: '编写交付清单', exact: true }).waitFor();
       const result = '合成交付清单：发布说明，按清单逐项核对。';
-      await firstGoal.getByRole('region', { name: '任务成果摘要' }).getByText('结果摘要 · ' + result, { exact: true }).waitFor();
-      await backToParent.press('Enter');
-      await workflow.getByRole('button', { name: '提交原成果供复核', exact: true }).press('Enter');
+      const output = firstGoal.getByRole('region', { name: '任务成果摘要' });
+      await output.getByText('结果摘要 · ' + result, { exact: true }).waitFor();
+      await firstGoalNav.getByRole('button', { name: /^任务/u }).press('Enter');
+      await firstGoal.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^全部任务/u }).press('Enter');
+      const childRow = firstGoal.getByRole('region', { name: '任务筛选结果' }).getByRole('button', { name: /^查看结果：编写交付清单/u });
+      await childRow.press('Enter');
+      expect(await backToParent.count()).toBe(0);
+      await output.getByText('结果摘要 · ' + result, { exact: true }).waitFor();
+      await output.getByRole('button', { name: '查看所属交付步骤', exact: true }).waitFor();
+      expect(await childTaskProgress.getByRole('button', { name: '发起成果验收', exact: true }).count()).toBe(0);
+      await output.getByRole('button', { name: '查看所属交付步骤', exact: true }).press('Enter');
+      const submit = workflow.getByRole('button', { name: '提交原成果供复核', exact: true });
+      expect(await workflow.getByText('第 1 轮成果已提交，等待复核。', { exact: true }).count()).toBe(0);
+      await submit.and(firstGoal.locator(':focus')).press('Enter');
       await workflow.getByText('第 1 轮成果已提交，等待复核。', { exact: true }).waitFor();
 
       const ownerReview = workflow.locator('details.workflow-owner-review');

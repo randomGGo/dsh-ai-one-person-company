@@ -330,17 +330,20 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     const target = document.getElementById(deliveryAcceptanceId(stepId));
     return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target, onFocusDeliveryReceipt));
   };
-  const focusWorkflowStep = (stepId) => {
+  const focusWorkflowStep = (stepId, sourceResultId) => {
     const step = Array.from(workflowRegion.current?.querySelectorAll('[data-workflow-step]') ?? [])
       .find(element => element.dataset.workflowStep === stepId);
     const heading = step?.querySelector('header > h5');
     if (!heading) return false;
-    const status = workflow?.steps.find(item => item.id === stepId)?.status;
-    const nextControl = ['planned', 'rework'].includes(status)
+    const currentStep = workflow?.steps.find(item => item.id === stepId);
+    const status = currentStep?.status;
+    const submitControl = sourceResultId && currentStep?.childHandoffId === sourceResultId
+      ? step.querySelector('[data-workflow-submit-result]:not(:disabled)') : null;
+    const nextControl = submitControl ?? (['planned', 'rework'].includes(status)
       ? step.querySelector(workflowDispatchNext)
       : step.querySelector(status === 'submitted' ? workflowReviewNext
-        : '[data-workflow-child-start]:not(:disabled), [data-workflow-child-result]:not(:disabled)');
-    if (status === 'submitted' || nextControl?.hasAttribute('data-workflow-child-result')) {
+        : '[data-workflow-child-start]:not(:disabled), [data-workflow-child-result]:not(:disabled)'));
+    if (status === 'submitted' || submitControl || nextControl?.hasAttribute('data-workflow-child-result')) {
       const criteria = step.querySelector('details.workflow-step-criteria');
       if (criteria) criteria.open = true;
     }
@@ -391,7 +394,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     const frame = requestAnimationFrame(() => {
       const region = workflowRegion.current;
       if (region && region.ownerDocument.activeElement === region) {
-        setStepFocusMessage(focusWorkflowStep(stepFocus.stepId) ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
+        setStepFocusMessage(focusWorkflowStep(stepFocus.stepId, stepFocus.sourceResultId) ? '' : '原步骤暂不可定位，可查看当前工作流的现有步骤。');
       }
       onStepFocused?.(stepFocus);
     });
@@ -928,7 +931,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const childNeedsStart = executionProgress?.status === 'pending';
         const verifiedResult = executionProgress?.status === 'completed' && result;
         const submitOriginal = result && <button className={verifiedResult ? 'button button-primary' : 'button'}
-          type="button" data-workflow-action-focus="owner-save" disabled={ownerSaveBlocked || Boolean(collectionProgress)}
+          type="button" data-workflow-action-focus="owner-save" data-workflow-submit-result={verifiedResult ? true : undefined} disabled={ownerSaveBlocked || Boolean(collectionProgress)}
           onClick={event => submitResult(event, { action: 'submit' })}>{verifiedResult ? '提交原成果供复核' : '读取原成果并提交复核'}</button>;
         return <li key={step.id} data-workflow-step={step.id}>
           <header className="workflow-step-heading">

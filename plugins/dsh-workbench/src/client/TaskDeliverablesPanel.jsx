@@ -643,7 +643,7 @@ function ArtifactInspectionFeedback({ pending, result, progress = '正在核验�
   </p>;
 }
 
-export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceRevision = null, onInspectArtifacts, includeReturnedMetrics = false, onReturnToOverview }) {
+export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceRevision = null, onInspectArtifacts, includeReturnedMetrics = false, onReturnToOverview, workflowStepAction }) {
   const [pendingInspection, setPendingInspection] = useState(null);
   const [listResult, setListResult] = useState(null);
   const [fileResult, setFileResult] = useState(null);
@@ -727,6 +727,7 @@ export function TaskDeliverablesPanel({ handoff, reviewRequests = [], workspaceR
       </p>)}
       {(execution.error || execution.status === 'failed' || execution.status === 'interrupted') &&
         <p className="note">执行遇到问题。请先查看任务状态提示，详细记录在本页的「运行记录与诊断」。</p>}
+      {workflowStepAction}
     </section>
 
     <section className="task-artifact-review" aria-label="工作区成果文件与差异">

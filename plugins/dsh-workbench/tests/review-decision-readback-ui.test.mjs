@@ -91,7 +91,7 @@ it('distinguishes current review stages in the assignment desk and opens the mat
     await tasks.getByRole('button', { name: /已接受的成果.*已验收/u }).press('Enter');
     await page.locator('#task-diagnostic-review-desk-accepted:focus').waitFor();
     await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
-    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/u }).click();
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).click();
     const stateFilter = page.getByRole('combobox', { name: '其他状态', exact: true });
     const listed = page.getByRole('region', { name: '任务筛选结果', exact: true });
     await stateFilter.selectOption('completed');
@@ -167,7 +167,8 @@ it('keeps task and review reads in their source rows and retries only the select
     const notice = page.getByRole('region', { name: '任务详情读取', exact: true });
     const close = notice.getByRole('button', { name: '关闭读取提示' });
     const retry = notice.getByRole('button', { name: '重试读取任务' });
-    await page.getByRole('button', { name: /^待办/ }).press('Enter');
+    const nav = page.getByRole('navigation', { name: '工作台主导航' });
+    await nav.getByRole('button', { name: /^任务/u }).press('Enter');
     const priority = page.getByRole('region', { name: '需要你决定' });
     const decision = priority.getByRole('button', { name: /^查看任务并决定：/ });
     const delivery = priority.getByRole('button', { name: /^查看待终验任务：/ });
@@ -204,7 +205,8 @@ it('keeps task and review reads in their source rows and retries only the select
     expect(await notice.count()).toBe(0);
     await finish(3, 'fail');
 
-    await page.getByRole('button', { name: '总览', exact: true }).press('Enter');
+    await nav.locator('.workbench-management > summary').press('Enter');
+    await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
     await page.locator('.daily-report > summary').press('Enter');
     const failedSummary = page.locator('.daily-report summary').filter({ hasText: /^失败诊断 · 1 条$/u });
     await failedSummary.press('Enter');
@@ -241,7 +243,7 @@ it('keeps task and review reads in their source rows and retries only the select
     await review.and(page.locator(':focus')).waitFor();
     expect(await notice.count()).toBe(0);
 
-    await page.getByRole('button', { name: '交办台', exact: true }).press('Enter');
+    await nav.getByRole('button', { name: '交办', exact: true }).press('Enter');
     const deskTasks = page.getByRole('region', { name: '我的任务' });
     const deskReview = deskTasks.getByRole('button', { name: /核对本期播放量.*待你验收/u });
     const deskDelivery = deskTasks.getByRole('button', { name: /复核内容互动记录.*待你验收/u });
@@ -330,7 +332,7 @@ it('opens the requested evidence from Todo and returns to its original control',
     await page.goto(url);
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: bundle });
-    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/u }).press('Enter');
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
     await page.getByRole('button', { name: /^全部任务/u }).press('Enter');
     const results = page.getByRole('region', { name: '任务筛选结果' });
     await results.locator('.workspace-task-row').first().waitFor();
@@ -542,7 +544,8 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       }, mode);
       await page.addScriptTag({ content: bundle });
       const nav = page.getByRole('navigation', { name: '工作台主导航' });
-      await nav.getByRole('button', { name: /^待办/u }).press('Enter');
+      const management = nav.locator('.workbench-management > summary');
+      await nav.getByRole('button', { name: /^任务/u }).press('Enter');
       const progress = page.getByRole('region', { name: '当前任务进展', exact: true });
       const review = page.getByRole('region', { name: '成果与验收', exact: true });
       if (/^(?:sign|escalate)-/.test(mode)) {
@@ -632,7 +635,8 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
           const receipt = progress.getByRole('button', { name: '查看验收回执', exact: true });
           expect(await receipt.evaluate(el => document.activeElement === el)).toBe(true);
         }
-        await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+        await management.press('Enter');
+        await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
         await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
         await page.close();
         continue;
@@ -703,7 +707,8 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         expect(await page.evaluate(() => window.creates.length)).toBe(mode === 'create-pending' ? 2 : 1);
         const saved = await page.evaluate(() => window.readSavedRequests());
         expect(saved).toHaveLength(mode === 'create-replaced' ? 0 : 1);
-        await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+        await management.press('Enter');
+        await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
         await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
         await page.close();
         continue;
@@ -730,7 +735,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       }
       const deskTasks = page.getByRole('region', { name: '我的任务', exact: true });
       if (mode === 'recorded') {
-        await nav.getByRole('button', { name: '交办台', exact: true }).press('Enter');
+        await nav.getByRole('button', { name: '交办', exact: true }).press('Enter');
         await deskTasks.getByRole('button', { name: /^复核内容互动记录.*待你验收/u }).press('Enter');
       } else {
         await page.getByRole('button', { name: /^查看任务并决定：复核内容互动记录 · /u }).press('Enter');
@@ -841,7 +846,8 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
         expect(await returned.count()).toBe(0);
         expect(await deskTasks.getByRole('listitem').count()).toBe(8);
       }
-      await nav.getByRole('button', { name: '总览', exact: true }).press('Enter');
+      await management.press('Enter');
+      await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
       await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
       await page.close();
     }
