@@ -5767,6 +5767,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 <p><b>下一步：</b>{taskNext}</p>
               </div>}
               <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment}
+                continuationAvailable={continuationAvailable} onOpenContinuation={() => focusTaskSection('continuation', item.id)}
                 onReturnToOverview={hasFirstActions ? () => returnFromTaskSection('failure') : undefined} />
               {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
                 adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}

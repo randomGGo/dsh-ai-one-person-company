@@ -1,4 +1,4 @@
-import { normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { normalizeCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 
 const present = value => typeof value === 'string' && Boolean(value.trim());
@@ -11,7 +11,7 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
   const cards = scope.cards.map(({ title, projectName, responsibleAgentId }, index) => ({
     ref: 'C' + (index + 1), title, projectName, ownerRef: members[scope.members.findIndex(member => member.id === responsibleAgentId)]?.ref ?? null,
   }));
-  const explicitClarification = !scope.confirmedRewrite && /先帮我弄清楚再做/.test(goal);
+  const explicitClarification = !scope.confirmedRewrite && requestsCeoClarification(goal);
   return [
     '你负责拟定交办草案。用户确认后才会创建业务卡、交办或派发。只依据本次目标、用户补充和候选资料。',
     '普通且明确的交办直接拟案，不增加澄清步骤。仅当用户明确要求“先帮我弄清楚再做”，或专业信息缺口会实质改变目标、方案或验收时，返回 clarification；一般细节缺失用 question 追问一个必要信息。',
@@ -42,13 +42,17 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
 const clarify = (reason, question) => normalizeCeoGoalPlan({ kind: 'question', reason, question });
 
 export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
+  if (!scope.confirmedRewrite && requestsCeoClarification(goal) && value.kind !== 'clarification') {
+    throw new Error('ceo-plan-clarification-required');
+  }
+  if (scope.confirmedRewrite && value.kind === 'clarification') throw new Error('ceo-plan-rewrite-already-confirmed');
   if (present(value.question) && ['existing', 'new', 'question'].includes(value.kind)) {
     return normalizeCeoGoalPlan({ ...value, kind: 'question' });
   }
 
   if (value.decision != null && value.kind !== 'question') throw new Error('ceo-plan-invalid');
   if (!['existing', 'new'].includes(value.kind)) return normalizeCeoGoalPlan(value);
-  const input = goal + '\n' + (scope.clarification ?? '');
+  const input = [goal, scope.clarification, JSON.stringify(scope.confirmedRewrite ?? '')].join('\n');
   const cardFromRef = scope.cards.find((card, index) => value.cardRef === 'C' + (index + 1));
   const cardFromId = scope.cards.find(card => card.id === value.cardId);
   // Older output sometimes placed the card ID in ownerId. Only recover a card confirmed by the user input.

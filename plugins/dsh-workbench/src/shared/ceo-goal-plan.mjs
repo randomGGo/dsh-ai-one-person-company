@@ -85,3 +85,7 @@ export function parseCeoGoalPlan(summary) {
   try { return normalizeCeoGoalPlan(JSON.parse(summary)); }
   catch { return null; }
 }
+
+export function requestsCeoClarification(goal) {
+  return /先帮我弄清楚[\s，,、]*再做/u.test(goal);
+}

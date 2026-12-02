@@ -46,7 +46,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
 
   useEffect(() => { if (scopePreview) previewHeading.current?.focus(); }, [scopePreview]);
   useEffect(() => {
-    if (['ready', 'question', 'stale', 'unconfirmed'].includes(planState?.status)) planHeading.current?.focus();
+    if (['ready', 'clarification', 'question', 'stale', 'unconfirmed'].includes(planState?.status)) planHeading.current?.focus();
   }, [planState?.status]);
 
   async function operate(action) {
@@ -65,10 +65,10 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     return result;
   }
 
-  async function prepare(retry = false, confirmedRewrite = '', confirmedRewriteDigest = null) {
+  async function prepare(retry = false, confirmedRewriteDigest = null) {
     setScopePreview(null);
     const state = await readWithDeadline(() => adapter.prepareCeoGoalPlan({ targetId,
-      ...(retry && { previousHandoffId: planState.handoffId, clarification: confirmedRewrite || clarification.trim(),
+      ...(retry && { previousHandoffId: planState.handoffId, clarification: confirmedRewriteDigest ? '' : clarification.trim(),
         ...(confirmedRewriteDigest && { confirmedRewriteDigest }) }) }));
     setPlanState(state);
     if (state.status !== 'prepared') return;
@@ -222,8 +222,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       </> : <p role="status">{planState.status === 'stale' ? '任务归属已变化，请重新拟案或手动安排。'
         : planState.status === 'invalid' ? 'CEO 未返回可核对的方案。' : '本次拟案未完成。'}</p>}
       {planState.status === 'clarification'
-        ? button('确认改写并继续拟案', () => operate(() => prepare(true,
-          JSON.stringify(planState.proposal.rewrite), planState.proposalDigest)))
+        ? button('确认改写并继续拟案', () => operate(() => prepare(true, planState.proposalDigest)))
         : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
     </>}
     {draft && <>

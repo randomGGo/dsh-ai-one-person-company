@@ -138,14 +138,19 @@ describe('CEO goal planning service', () => {
       clarification: JSON.stringify(syntheticClarification.rewrite) })).toThrow('ceo-plan-rewrite-confirmation-required');
     expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_handoffs').get().count)).toBe(1);
 
-    const confirmed = service.prepareCeoGoalPlan({ targetId: target.id, previousHandoffId: result.handoffId,
-      clarification: JSON.stringify(syntheticClarification.rewrite), confirmedRewriteDigest: result.proposalDigest });
+    const confirm = { targetId: target.id, previousHandoffId: result.handoffId, confirmedRewriteDigest: result.proposalDigest };
+    const confirmed = service.prepareCeoGoalPlan(confirm);
     expect(confirmed.status).toBe('prepared');
+    expect(service.prepareCeoGoalPlan(confirm).handoffId).toBe(confirmed.handoffId);
+    expect(confirmed.scope.confirmedRewrite).toEqual(syntheticClarification.rewrite);
     const prompt = buildExecutionPrompt(store.getHandoff(confirmed.handoffId).snapshot);
     expect(prompt).toContain('用户已确认以下需求改写');
     expect(prompt).toContain(syntheticClarification.rewrite.goal);
     expect(prompt).toContain('先帮我弄清楚再做');
     expect(prompt).not.toContain('本轮必须先返回 clarification');
+    completePlan(store, confirmed, { kind: 'question', reason: '缺项目名', question: '用哪个项目？' });
+    const followUp = service.prepareCeoGoalPlan({ targetId: target.id, previousHandoffId: confirmed.handoffId, clarification: '门店交接' });
+    expect(followUp.scope.confirmedRewrite).toEqual(syntheticClarification.rewrite);
   });
 
   it('requires Owner identity before reading or mutating planning state', async () => {

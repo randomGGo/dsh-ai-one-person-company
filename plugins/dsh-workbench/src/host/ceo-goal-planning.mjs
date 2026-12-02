@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
-import { normalizeCeoGoalPlan, parseCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { normalizeCeoGoalPlan, parseCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
 import { agentInput } from '../client/schemas.mjs';
 import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
 
@@ -29,6 +29,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     const status = task?.execution.status;
     const evidence = task?.execution.result?.summary;
     let plan = status === 'completed' ? parseCeoGoalPlan(evidence) : null;
+    if (plan && !scope.confirmedRewrite && requestsCeoClarification(task.goal) && plan.kind !== 'clarification') plan = null;
     try { plan?.steps?.forEach(step => normalizeRequiredFiles(step.requiredFiles)); }
     catch { plan = null; }
     const proposal = plan && (plan.kind !== 'existing' || scope.cards.some(card => card.id === plan.cardId))
@@ -65,14 +66,15 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       const current = targetRow.get(targetId);
       if (!target || !current || unassignedTargetHandoff.get(targetId)) throw new Error('ceo-plan-target-unavailable');
       const previous = find.get(targetId);
-      if (previous && previousHandoffId === previous.handoff_id && read(targetId).status === 'clarification'
-        && confirmedRewriteDigest !== read(targetId).proposalDigest) throw new Error('ceo-plan-rewrite-confirmation-required');
-      if (previous && (!previousHandoffId || previous.previous_handoff_id === previousHandoffId && previous.clarification === answer)) {
-        return read(targetId);
-      }
-      if (previous && (previous.handoff_id !== previousHandoffId || !canAnswerAgain.has(read(targetId).status))) {
-        throw new Error('ceo-plan-retry-unavailable');
-      }
+      const prior = previous ? read(targetId) : null;
+      if (prior && !previousHandoffId) return prior;
+      const repeatedRequest = previous?.previous_handoff_id === previousHandoffId && previous?.clarification === answer
+        && (!confirmedRewriteDigest || confirmedRewriteDigest === prior?.scope?.confirmedRewriteDigest);
+      if (prior && repeatedRequest) return prior;
+      if (previous && (previous.handoff_id !== previousHandoffId || !canAnswerAgain.has(prior.status))) throw new Error('ceo-plan-retry-unavailable');
+      const confirming = prior?.status === 'clarification';
+      if (confirming && confirmedRewriteDigest !== prior.proposalDigest) throw new Error('ceo-plan-rewrite-confirmation-required');
+      const confirmedRewrite = confirming ? prior.proposal.rewrite : prior?.status !== 'stale' ? prior?.scope?.confirmedRewrite : null;
       const cards = store.listCards().sort((a, b) => Number(b.id === current.card_id) - Number(a.id === current.card_id)
         || Number(target.goal.includes(b.title)) - Number(target.goal.includes(a.title))).slice(0, 24).map(cardOption);
       const chosenOwners = new Set(cards.map(card => card.responsibleAgentId).filter(Boolean));
@@ -80,7 +82,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         .sort((a, b) => Number(chosenOwners.has(b.id)) - Number(chosenOwners.has(a.id)))
         .slice(0, 36).map(memberOption);
       const scope = { cards, members, chosenCardId: current.card_id, clarification: answer,
-        ...(previous && read(targetId).status === 'clarification' && { confirmedRewrite: answer }) };
+        ...(confirmedRewrite && { confirmedRewrite, confirmedRewriteDigest: confirming ? prior.proposalDigest : prior.scope.confirmedRewriteDigest }) };
       const task = store.createHandoff({ requestId: randomUUID(), goal: target.goal, cardId: null,
         agentId: DEFAULT_CEO_AGENT_ID, query: true, queryScope: { version: 1, kind: 'question-only' } },
       null, { ceoPlanScope: scope });
@@ -98,7 +100,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     if (requestId !== undefined && (typeof requestId !== 'string'
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) throw new Error('invalid-request-id');
     const plan = normalizeCeoGoalPlan(input);
-    if (plan.kind === 'question' || !plan.ownerId || plan.ownerId === DEFAULT_CEO_AGENT_ID) throw new Error('ceo-plan-owner-required');
+    if (!['existing', 'new'].includes(plan.kind) || !plan.ownerId || plan.ownerId === DEFAULT_CEO_AGENT_ID) throw new Error('ceo-plan-owner-required');
     plan.steps.forEach(step => normalizeRequiredFiles(step.requiredFiles));
     const confirmationDigest = digest([handoffId, proposalDigest, requestId ?? null, plan]);
     return store.transaction(() => {
