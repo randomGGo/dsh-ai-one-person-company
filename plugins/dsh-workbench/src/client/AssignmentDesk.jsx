@@ -119,10 +119,11 @@ function archiveFileLinks(file, files) {
 }
 
 export function AssignmentGoal({ goal, goalInput, busy, feedback, saveButton, checkButton,
-  onChange, onSave, onCheck }) {
+  onChange, onSave, onCheck, onManualHandoff, clarificationAvailable }) {
   return <section className="assignment-intake" aria-label="交办目标">
     <h2>今天想推进什么？</h2>
     <p>写下你想要的结果。下一步可以选项目、安排分工。</p>
+    {clarificationAvailable && <p className="note">遇到不熟悉的任务，可以在目标里加上「先帮我弄清楚再做」。</p>}
     <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="assignment-composer">
       <label>交办目标
         <textarea ref={goalInput} rows={3} value={goal} maxLength={500} disabled={busy}
@@ -130,6 +131,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, saveButton, ch
       </label>
       <div className="button-row assignment-composer-actions">
         <button className="button button-primary" type="submit" ref={saveButton} disabled={busy || !goal.trim()}>保存并安排</button>
+        {onManualHandoff && <button className="text-link" type="button" disabled={busy} onClick={onManualHandoff}>手动交办</button>}
         {feedback?.canCheck && <button ref={checkButton} className="button" type="button" disabled={busy} onClick={onCheck}>核对本次保存</button>}
       </div>
       {(feedback?.saving || feedback?.checking) && <p className="task-save-feedback" role="status">

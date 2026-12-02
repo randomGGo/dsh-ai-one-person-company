@@ -4865,6 +4865,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {deskPersonalOpen ? <ArchivePersonalIntake adapter={adapter} onClose={closeDeskArchive} onSaved={onDeskArchiveSaved} /> : <>
         {canSaveUnassignedTarget && <AssignmentGoal goal={ceoGoal} goalInput={deskGoalInput} busy={busy} feedback={ceoGoalSaveFeedback}
           saveButton={ceoGoalSaveButton} checkButton={ceoGoalCheckButton}
+          clarificationAvailable={workspace.ceoGoalPlanningCapability === true} onManualHandoff={openManualHandoff}
           onChange={value => { setCeoGoal(value); setCeoGoalSaveFeedback(null); setCeoSavedTargetId(null); }}
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} />}
         <section className="assignment-overview wb-ui-surface" aria-label="业务概览">
@@ -4893,7 +4894,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <details className="assignment-utilities">
           <summary>更多操作</summary>
           <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
-            <button className="button" type="button" disabled={busy} onClick={openManualHandoff}>手动交办</button>
+            {!canSaveUnassignedTarget && <button className="button" type="button" disabled={busy} onClick={openManualHandoff}>手动交办</button>}
             {workspace.archiveWorkspaceCapability && <button className="button assignment-archive-shortcut" type="button" disabled={busy}
               onClick={openDeskArchiveShortcut}>
               {{ ready: '打开已绑定档案', unbound: '打开通用档案', unavailable: '检查已绑定档案',

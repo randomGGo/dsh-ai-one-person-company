@@ -166,6 +166,11 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {!canRequest && <p role="status">DSH 模型或本次请求校验尚未就绪。你可以保留目标并手动安排。</p>}
       <details><summary>查看发送的数据</summary>
         <p>{target.goal}</p>
+        {planState.scope.confirmedRewrite && <section aria-label="已确认的需求改写">
+          <p>已确认的目标 · {planState.scope.confirmedRewrite.goal}</p>
+          <ul>{[...planState.scope.confirmedRewrite.deliverables, ...planState.scope.confirmedRewrite.acceptance,
+            ...planState.scope.confirmedRewrite.constraints].map((item, index) => <li key={index}>{item}</li>)}</ul>
+        </section>}
         {planState.scope.clarification && <p>补充 · {planState.scope.clarification}</p>}
         <ul aria-label="候选卡片">{planState.scope.cards.map(card => <li key={card.id}>{card.title} · {card.projectName || '无归属项目'}</li>)}</ul>
         <ul aria-label="候选成员">{planState.scope.members.map(member => <li key={member.id}>{member.name} · {member.roleLabel || '未设置岗位'} · {member.projectName || '全局'}</li>)}</ul>
