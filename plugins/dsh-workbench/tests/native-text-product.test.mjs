@@ -2369,7 +2369,14 @@ describe('Native text host product integration', () => {
       projectPromptRequest(f, agent, request);
       const prompt = request.content[0].text;
       expect(prompt).toContain(goal);
-      expect(prompt).toContain(f.employee.id);
+      const members = JSON.parse(/^候选成员（M 开头）：(.+)$/mu.exec(prompt)[1]);
+      const cards = JSON.parse(/^候选卡片（C 开头）：(.+)$/mu.exec(prompt)[1]);
+      const member = members.find(candidate => candidate.name === f.employee.name && candidate.projectName === f.employee.projectName);
+      const card = cards.find(candidate => candidate.title === f.card.title && candidate.projectName === f.card.projectName);
+      expect(member).toMatchObject({ ref: expect.stringMatching(/^M\d+$/u) });
+      expect(card).toMatchObject({ ref: expect.stringMatching(/^C\d+$/u), ownerRef: member.ref });
+      expect(prompt).not.toContain(f.employee.id);
+      expect(prompt).not.toContain(f.card.id);
       expect(prompt).not.toContain('SYNTHETIC_PRIVATE_MARKER');
       expect(prompt).not.toContain(f.card.description);
       f.sessionController.acceptPrompt(request.sessionId);
@@ -2380,9 +2387,11 @@ describe('Native text host product integration', () => {
       expect(f.store.getNativeTextAuthorization(prepared.handoffId).modelRequests).toBe(1);
       const plan = { kind: 'existing', cardId: f.card.id, ownerId: f.employee.id, reason: '沿用现有业务卡片',
         steps: [{ title: '整理安装说明', acceptance: '列出安装步骤和核对方式', executionKind: 'local_text' }] };
+      const modelPlan = { kind: plan.kind, cardRef: card.ref, memberRef: member.ref, reason: plan.reason,
+        steps: plan.steps.map(({ title, acceptance }) => ({ title, checks: [acceptance] })) };
       gate.release.resolve({ frames: [
         { type: 'event', event: { seq: 3, type: 'assistant/message', data: { turn: 1,
-          message: { content: [{ type: 'text', text: JSON.stringify({ version: 1, summary: JSON.stringify(plan), metrics: [] }) }] } } } },
+          message: { content: [{ type: 'text', text: JSON.stringify(modelPlan) }] } } } },
         { type: 'event', event: { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
       ] });
       await vi.waitFor(() => expect(f.store.getHandoff(prepared.handoffId).execution.status).toBe('completed'));
@@ -2391,8 +2400,11 @@ describe('Native text host product integration', () => {
       expect(f.store.listUnassignedTargets({ includeHandoffIds: true }).find(item => item.id === target.id).handoffId).toBeNull();
       const receipt = await invoke('applyCeoGoalPlan', { ...input, handoffId: ready.handoffId, proposalDigest: ready.proposalDigest,
         requestId: randomUUID(), plan: ready.proposal });
-      expect(f.store.getHandoff(receipt.firstTaskId).execution).toMatchObject({ status: 'pending', sessionId: null });
+      expect(f.store.getHandoff(receipt.firstTaskId)).toMatchObject({ agentId: f.employee.id, cardId: f.card.id,
+        execution: { status: 'pending', sessionId: null } });
+      expect(f.sessionController.prompts).toHaveLength(1);
     } finally {
+      f.sessionController.acceptPrompt();
       gate.release.resolve({ frames: [] });
       await f.executor.dispose(); await f.scheduler.dispose(); await f.toolGate.dispose(); await f.product.close();
     }
