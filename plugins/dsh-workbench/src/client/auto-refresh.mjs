@@ -18,8 +18,9 @@ export const PARKED_POLL_INTERVAL_MS = 15_000;
 const MAX_ERROR_TEXT = 140;
 
 export function getAutoRefreshInterval({ workspace, preview = false } = {}) {
-  const handoffs = workspace?.overviewHandoffs ?? workspace?.handoffs;
-  if (preview || !Array.isArray(handoffs)) return null;
+  if (preview || !workspace) return null;
+  // A native start updates the loaded task before the overview projection is refreshed.
+  const handoffs = [workspace.overviewHandoffs, workspace.handoffs].filter(Array.isArray).flat();
   const expiry = workspace.workspaceAuthorizationExpiresAt;
   const canWatchExpiry = expiry === null || Number.isSafeInteger(expiry);
   let interval = null;

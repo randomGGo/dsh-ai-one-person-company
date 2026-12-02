@@ -33,6 +33,9 @@ describe('auto refresh activation', () => {
     }
     expect(getAutoRefreshInterval({ workspace: workspaceWith('running'), preview: true })).toBeNull();
     expect(getAutoRefreshInterval({ workspace: { handoffs: [], overviewHandoffs: workspaceWith('running').handoffs } })).toBe(3000);
+    expect(getAutoRefreshInterval({ workspace: {
+      overviewHandoffs: workspaceWith('pending').handoffs, handoffs: workspaceWith('running').handoffs,
+    } })).toBe(3000);
 
     controller.start();
     controller.start();
