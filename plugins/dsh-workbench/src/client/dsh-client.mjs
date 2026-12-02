@@ -486,7 +486,8 @@ export async function apply(ctx) {
         removeCardLink: (input) => callPage('removeCardLink', input),
         saveCard: (value) => callPage('saveCard', value),
         saveMetric: (value) => callPage('saveMetric', value),
-        createAgent: (value) => callPage('createAgent', value),
+        createAgent: ({ ceoStaffing, ...input }) => ceoStaffing
+          ? productAction('createCeoStaffingAgent', { ...ceoStaffing, input }) : callPage('createAgent', input),
         updateAgent: (value) => callPage('updateAgent', value),
         createPosition: (value) => callPage('createPosition', value),
         updatePosition: (value) => callPage('updatePosition', value),

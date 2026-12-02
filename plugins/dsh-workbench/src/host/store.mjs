@@ -2021,13 +2021,14 @@ export class WorkbenchStore {
     return row?JSON.parse(row.response_json):null;
   }
 
-  async createAgent(input) {
+  async createAgent(input, { plannedProject } = {}) {
     const requestId=input?.requestId;
     const {requestId:ignored,...supplied}=input??{};
     if(requestId!==undefined && (typeof requestId!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(requestId))) throw new Error('invalid-agent-create-request-id');
     const serialized=requestId===undefined?null:agentSavePayload(supplied);
     const payload=requestId===undefined?supplied:JSON.parse(serialized);
-    const digest=requestId===undefined?null:createHash('sha256').update(serialized).digest('hex');
+    const digest=requestId===undefined?null:createHash('sha256')
+      .update(plannedProject ? JSON.stringify([serialized, plannedProject.binding]) : serialized).digest('hex');
     if(requestId!==undefined)this.db.exec(`CREATE TABLE IF NOT EXISTS workbench_agent_create_receipts (
       request_id TEXT PRIMARY KEY,payload_digest TEXT NOT NULL,response_json TEXT NOT NULL,created_at TEXT NOT NULL)`);
     const receipt=()=>{
@@ -2052,7 +2053,7 @@ export class WorkbenchStore {
           this.saveAgentProfile(agent, profile, generatedFiles, { recordVersion: true });
           if(requestId!==undefined)this.db.prepare('INSERT INTO workbench_agent_create_receipts VALUES(?,?,?,?)')
             .run(requestId,digest,JSON.stringify(this.agentProfile(agent)),new Date().toISOString());
-        });
+        }, plannedProject?.admit);
     } catch (error) {
       for (const file of generatedFiles) fs.rmSync(file, { force: true });
       if(error===duplicate)return replay;

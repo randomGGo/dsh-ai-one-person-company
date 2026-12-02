@@ -398,14 +398,16 @@ export class OrgConfigService {
 
   // ---------------------------------------------------------------- Agent
 
-  async createAgent(input: CreateAgentInput, afterSave?: (agent: AgentConfig) => void): Promise<AgentConfig> {    this.writeGuard();
-    const prepared = await this.prepareAgentInput(input, null);
+  async createAgent(input: CreateAgentInput, afterSave?: (agent: AgentConfig) => void,
+    admitPlannedProject?: (projectName: string) => void): Promise<AgentConfig> {    this.writeGuard();
+    const prepared = await this.prepareAgentInput(input, null, Boolean(admitPlannedProject));
     const id = newId('agent');
     const at = nowIso();
     this.tx(() => {
       // 新建的 id 不可能已在图里，但上级必须仍然存在（并发删除场景）；
       // 与 updateAgent 使用同一套事务内校验，避免行为不一致。
       this.assertManagerEdgeValid(id, prepared.managerId);
+      if (prepared.projectName) admitPlannedProject?.(prepared.projectName);
       this.db
         .prepare(
           `INSERT INTO agents (id, name, description, project_name, position_id, manager_id,
@@ -594,6 +596,7 @@ export class OrgConfigService {
   private async prepareAgentInput(
     input: CreateAgentInput,
     selfId: string | null,
+    plannedProject = false,
   ): Promise<{
     name: string;
     description: string;
@@ -610,7 +613,7 @@ export class OrgConfigService {
 
     // 项目归属：必须是已纳管项目
     const projectName = optionalText(input?.projectName, ORG_LIMITS.maxProjectNameLength, 'projectName');
-    if (projectName) {
+    if (projectName && !plannedProject) {
       const known = await this.options.knownProjects();
       if (!known.includes(projectName)) {
         throw new OrgConfigError('invalid-input', `未知或无效的项目：${projectName}`, {

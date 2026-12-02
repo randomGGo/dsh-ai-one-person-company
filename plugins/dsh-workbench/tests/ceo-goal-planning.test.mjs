@@ -174,6 +174,62 @@ describe('CEO goal planning service', () => {
     expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(1);
   });
 
+  it('saves a staffing hire into the exact ready new-project scope and replays the same request', async () => {
+    const { store, globalOwner, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const projectName = 'CEO 拟案新项目';
+    const plan = { reason: '新项目需要专属负责人', kind: 'new', title: '新项目交付卡', projectName,
+      ownerId: globalOwner.id, steps: [{ title: '完成首个交付', acceptance: '交付可核对' }] };
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    const initialCards = Number(store.db.prepare('SELECT count(*) AS count FROM workbench_cards').get().count);
+    const initialHandoffs = Number(store.db.prepare('SELECT count(*) AS count FROM workbench_handoffs').get().count);
+    const staffingInput = { requestId: randomUUID(), name: '新项目专属负责人', description: '负责新项目交付', projectName };
+    const saved = await service.createCeoStaffingAgent({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, projectName, input: staffingInput });
+    expect(await service.createCeoStaffingAgent({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, projectName, input: staffingInput })).toEqual(saved);
+    expect(saved.projectName).toBe(projectName);
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_cards').get().count)).toBe(initialCards);
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_handoffs').get().count)).toBe(initialHandoffs);
+    await expect(store.createAgent({ name: '越权项目成员', projectName: '未拟案项目' })).rejects.toThrow();
+
+    const receipt = service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan: { ...plan, ownerId: saved.id } });
+    expect(store.getCard(receipt.cardId)).toMatchObject({ projectName, responsibleAgentId: saved.id });
+    expect(store.getHandoff(receipt.firstTaskId).execution.status).toBe('pending');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(1);
+  });
+
+  it('rejects staffing when the CEO proposal became stale before save', async () => {
+    const { store, globalOwner, card, otherCard, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = { reason: '拟新建项目', kind: 'new', title: '新项目卡', projectName: '待建项目',
+      ownerId: globalOwner.id, steps: [{ title: '首步', acceptance: '完成首步' }] };
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    store.updateUnassignedTargetCard({ targetId: target.id, cardId: otherCard.id, expectedCardId: card.id });
+    await expect(service.createCeoStaffingAgent({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, projectName: plan.projectName,
+      input: { requestId: randomUUID(), name: '过期方案成员', projectName: plan.projectName } }))
+      .rejects.toThrow('ceo-plan-stale');
+    expect(store.listAgents().some(agent => agent.name === '过期方案成员')).toBe(false);
+  });
+
+  it('rejects a staffing save for a project name different from the ready proposal', async () => {
+    const { store, globalOwner, target, service } = await fixture();
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = { reason: '拟新建项目', kind: 'new', title: '新项目卡', projectName: '拟案项目',
+      ownerId: globalOwner.id, steps: [{ title: '首步', acceptance: '完成首步' }] };
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    expect(() => service.createCeoStaffingAgent({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, projectName: plan.projectName,
+      input: { requestId: randomUUID(), name: '项目不匹配成员', projectName: '其他项目' } }))
+      .toThrow('ceo-plan-staffing-project-mismatch');
+    expect(store.listAgents().some(agent => agent.name === '项目不匹配成员')).toBe(false);
+  });
+
   it('marks a model plan invalid when its owner was not in the frozen prompt scope', async () => {
     const { store, target, service } = await fixture();
     const prepared = service.prepareCeoGoalPlan({ targetId: target.id });

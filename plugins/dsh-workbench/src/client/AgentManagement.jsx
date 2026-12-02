@@ -1122,7 +1122,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
     </div>}
     <label>名称<input ref={nameControl} data-member-name disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
     <label>项目<select disabled={busy} value={draft.projectName ?? ''} onChange={(event) => onDraftChange({ ...draft, projectName: event.target.value || null })}>
-      <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}（已有配置）</option>}
+      <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}{draft.ceoStaffing?.projectName === draft.projectName ? '（方案待建）' : '（已有配置）'}</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>
     <label className="agent-management-core-text">职责<textarea disabled={busy} maxLength={600} rows={3} value={draft.description} onChange={(event) => onDraftChange({ ...draft, description: event.target.value })} /></label>

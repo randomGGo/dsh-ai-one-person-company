@@ -2102,7 +2102,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     agentEditBaseline.current = baseline ? { adapter, draft: baseline, revision: agent.editRevision } : null;
     setAgentManagementDraft(baseline
       ? { ...baseline, skillIds: Array.isArray(initial.skillIds) ? initial.skillIds : baseline.skillIds }
-      : { id: null, name: initial.name ?? '', description: initial.description ?? '', managerId: initial.managerId ?? null, projectName: initial.projectName ?? null, positionId: initial.positionId ?? null, skillIds: initial.skillIds ?? [], deliverables: initial.deliverables ?? '', color: initial.color ?? null, cardIds: initial.cardIds ?? [], archiveGrants: initial.archiveGrants ?? [], instructions: initial.instructions ?? '' });
+      : { id: null, name: initial.name ?? '', description: initial.description ?? '', managerId: initial.managerId ?? null, projectName: initial.projectName ?? null, positionId: initial.positionId ?? null, skillIds: initial.skillIds ?? [], deliverables: initial.deliverables ?? '', color: initial.color ?? null, cardIds: initial.cardIds ?? [], archiveGrants: initial.archiveGrants ?? [], instructions: initial.instructions ?? '',
+        ...(initial.ceoStaffing && { ceoStaffing: initial.ceoStaffing }) });
     setError(''); setMessage('');
     return true;
   };
@@ -2215,6 +2216,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const managerId = companyHierarchyEnabled ? (input.id === DEFAULT_CEO_AGENT_ID ? null : input.managerId ?? DEFAULT_CEO_AGENT_ID) : input.managerId;
       const createInput = { ...input };
       delete createInput.id;
+      if (createInput.ceoStaffing?.projectName !== createInput.projectName) delete createInput.ceoStaffing;
       if(input.id===null){
         reconcileAgentSave(await agentSaveController.current.run(adapter,{input:{...createInput,managerId},origin:'management',readWorkspace:readVisibleWorkspace}));
       } else {
@@ -5251,9 +5253,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               busy={targetBusy} canRequest={workspace.nativeTextExecutionReadiness?.ready === true}
               savedDraft={ceoPlanningDrafts[item.id]?.adapter === adapter ? ceoPlanningDrafts[item.id].draft : null}
               onDraftChange={draft => setCeoPlanningDrafts(old => ({ ...old, [item.id]: { adapter, draft } }))}
-              onStaffing={({ projectName, missingRole, firstStep }) => {
+              onStaffing={({ projectName, missingRole, firstStep, plannedProject }) => {
+                const ceoStaffing = projectName && plannedProject && !workspace.cards.some(card => card.projectName === projectName)
+                  ? plannedProject : null;
                 const workflow = projectName && teamWorkflowForGoal(item.goal, projectName, staffingRoster);
-                if (workflow?.staffing.some(role => !role.candidates.length && (!missingRole || role.roleLabel === missingRole))) {
+                if (!ceoStaffing && workflow?.staffing.some(role => !role.candidates.length && (!missingRole || role.roleLabel === missingRole))) {
                   openTeamProposal(workflow, item.goal, { target: deskTarget });
                   return;
                 }
@@ -5261,7 +5265,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 setWorkflowAgentReturn({ adapter, target: deskTarget });
                 const manager = workspace.agents.find(agent => agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID && agent.status === 'enabled');
                 startAgentManagementDraft(null, { name: (missingRole || '交付负责人').slice(0, 60), projectName: projectName || null,
-                  managerId: manager?.id ?? null, description: firstStep.title, deliverables: firstStep.acceptance });
+                  managerId: manager?.id ?? null, description: firstStep.title, deliverables: firstStep.acceptance, ceoStaffing });
               }}
               onApplied={async (receipt, trigger) => {
                 const fresh = canUseTaskScope ? null : await readWithDeadline(() => adapter.getWorkspace());

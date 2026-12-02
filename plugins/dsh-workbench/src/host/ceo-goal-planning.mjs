@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { normalizeCeoGoalPlan, parseCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { agentInput } from '../client/schemas.mjs';
 import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -121,10 +122,28 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     });
   }
 
+  function createCeoStaffingAgent({ targetId, handoffId, proposalDigest, projectName, input }) {
+    requireOwner();
+    const project = typeof projectName === 'string' ? projectName.trim() : '';
+    if (!project || project.length > 120 || input?.projectName !== project
+      || typeof input?.requestId !== 'string') throw new Error('ceo-plan-staffing-project-mismatch');
+    return store.createAgent(agentInput().parse(input), { plannedProject: {
+      binding: [targetId, handoffId, proposalDigest, project],
+      admit(savedProject) {
+        if (savedProject !== project) throw new Error('ceo-plan-staffing-project-mismatch');
+        const current = read(targetId);
+        if (current.status !== 'ready' || current.handoffId !== handoffId || current.proposalDigest !== proposalDigest) {
+          throw new Error('ceo-plan-stale');
+        }
+      },
+    } });
+  }
+
   return Object.freeze({
     saveCeoPlanningTarget(input) { requireOwner(); return store.saveUnassignedTarget(input); },
     getCeoGoalPlan({ targetId }) { requireOwner(); return read(targetId); },
     prepareCeoGoalPlan: prepare,
+    createCeoStaffingAgent,
     applyCeoGoalPlan: apply,
   });
 }

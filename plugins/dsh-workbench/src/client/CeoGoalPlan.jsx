@@ -226,7 +226,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         onClick={() => edit({ steps: [...draft.steps, { title: '', acceptance: '', executionKind: 'local_text' }] })}>添加后续步骤</button>}
       {!owner && <p>缺少可用负责人{draft.missingRole ? ` · 建议岗位 ${draft.missingRole}` : ''}。</p>}
       {!owner && !chosen?.responsibleAgentId && typeof onStaffing === 'function' && button('查看补岗建议',
-        () => onStaffing({ projectName, missingRole: draft.missingRole, firstStep: draft.steps[0] }))}
+        () => onStaffing({ projectName, missingRole: draft.missingRole, firstStep: draft.steps[0],
+          plannedProject: draft.kind === 'new' ? { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest, projectName } : null }))}
       {!owner && chosen?.responsibleAgentId && <p>请在手动安排中处理卡片负责人，或改选业务归属。</p>}
       {owner && <p>{draft.kind === 'new' ? '新建卡片' : '关联卡片'} · {chosen?.title ?? draft.title}　执行人 · {owner.name}。第一步派发后待你授权和启动。</p>}
       {owner && !validPlan && <p>请补齐卡片和步骤。文件交付需要填写必交文件，标题与验收标准需符合长度限制。</p>}
