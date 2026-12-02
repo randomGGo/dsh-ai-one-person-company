@@ -50,7 +50,13 @@ export function OfflineSemanticSearchPanel({ adapter, selectedPath, onOpen, onDr
       setCancelling(false);
     }
   };
-  const readStatus = () => run(async () => { const next = await adapter.getSemanticSearchStatus(); if (alive.current) { setStatus(next); setDirectory(next.modelDirectory ?? ''); } });
+  const readStatus = () => run(async () => {
+    const next = await adapter.getSemanticSearchStatus();
+    if (alive.current) {
+      setStatus(next);
+      setDirectory(draft => draft || next.modelDirectory || '');
+    }
+  });
   const relativePaths = () => paths.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
   const search = () => run(async (operationId) => {
     setResult(null);

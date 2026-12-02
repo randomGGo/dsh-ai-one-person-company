@@ -73,7 +73,7 @@ it('reads back uncertain scheduling writes and recovers local task snapshots by 
     await limit.and(page.locator(':focus')).waitFor();
     await limit.fill('2');
     await limit.press('Enter');
-    await page.getByRole('status').filter({ hasText: '等待 DSH 回执' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '正在保存调度设置' }).waitFor();
     await limit.and(page.locator(':focus')).waitFor();
     await limit.press('Enter');
     expect(await page.evaluate(() => window.scheduleCalls)).toEqual([2]);
