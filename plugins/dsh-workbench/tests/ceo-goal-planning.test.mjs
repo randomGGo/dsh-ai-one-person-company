@@ -22,6 +22,38 @@ it('reads direct CEO plan JSON and preserves the legacy response contract', () =
   expect(() => parseExecutionOutput(JSON.stringify({ ...plan, metrics: [{ id: 'any' }] }), snapshot)).toThrow('不得回写指标');
   expect(() => parseExecutionOutput(json, { purpose: 'query' })).toThrow('不符合结构化结果格式');
 });
+it('resolves card and member references within the frozen scope', () => {
+  const step = { title: '整理清单', acceptance: '列出各项' };
+  const snapshot = { goal: '请沿用门店巡检卡', purpose: 'query', ceoPlanScope: {
+    cards: [{ id: 'card-a', title: '门店巡检卡', projectName: '门店', responsibleAgentId: 'member-a' },
+      { id: 'card-b', title: '图书卡', projectName: '读书会', responsibleAgentId: 'member-b' }],
+    members: [{ id: 'member-a', projectName: null }, { id: 'member-b', projectName: '读书会' }],
+    chosenCardId: null, clarification: '',
+  } };
+  const plan = { kind: 'existing', reason: '复用业务', steps: [step] };
+  const parse = input => JSON.parse(parseExecutionOutput(JSON.stringify(input), snapshot).summary);
+  expect(parse({ ...plan, cardRef: 'C1', memberRef: 'M2' })).toMatchObject({ cardId: 'card-a', ownerId: 'member-a' });
+  expect(parse({ ...plan, ownerId: 'card-a' })).toMatchObject({ cardId: 'card-a', ownerId: 'member-a' });
+  expect(parse({ ...plan, ownerId: 'card-b' })).toMatchObject({ kind: 'question' });
+  expect(parse({ ...plan, cardRef: 'M1', memberRef: 'C1' })).toMatchObject({ kind: 'question' });
+  expect(parse({ ...plan, cardRef: 'C1', cardId: 'card-b' })).toMatchObject({ kind: 'question' });
+});
+
+it('requires a grounded new project name for staffing and prioritizes explicit clarification', () => {
+  const snapshot = { goal: '新建星河项目，缺少登记员', purpose: 'query', ceoPlanScope: {
+    cards: [], members: [{ id: 'coordinator', projectName: null }], clarification: '',
+  } };
+  const plan = { kind: 'new', reason: '目前缺岗', title: '星河登记表', projectName: '星河',
+    memberRef: 'M1', missingRole: '登记员', steps: [{ title: '制作登记表', acceptance: '包含登记日期' }] };
+  const parse = input => JSON.parse(parseExecutionOutput(JSON.stringify(input), snapshot).summary);
+  expect(parse(plan)).toMatchObject({ kind: 'new', projectName: '星河', ownerId: null, missingRole: '登记员' });
+  expect(parse({ ...plan, projectName: null })).toMatchObject({ kind: 'question', question: expect.stringContaining('新业务') });
+  expect(parse({ ...plan, projectName: '其他项目' })).toMatchObject({ kind: 'question' });
+  expect(parse({ ...plan, question: '登记表给哪个班组使用？' })).toEqual({
+    kind: 'question', reason: '目前缺岗', question: '登记表给哪个班组使用？',
+  });
+});
+
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 
@@ -91,7 +123,9 @@ describe('CEO goal planning service', () => {
       purpose: 'query', queryScope: { version: 1, kind: 'question-only' }, ceoPlanScope: prepared.scope,
     } });
     const prompt = buildExecutionPrompt(query.snapshot);
-    expect(prompt).toContain(JSON.stringify(prepared.scope));
+    expect(prompt).toContain(card.title);
+    expect(prompt).not.toContain(card.id);
+    expect(prompt).not.toContain(owner.id);
     expect(prompt).toContain('直接输出一个方案 JSON 对象');
     expect(prompt).not.toContain(card.description);
     expect(prompt).not.toContain('指标');
