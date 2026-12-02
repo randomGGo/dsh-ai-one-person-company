@@ -8,7 +8,7 @@ export function summarizeTaskFailure(execution) {
   const diagnostic = execution.diagnostic;
   const terminal = diagnostic?.reasonKind === 'completed';
   const rateLimit = diagnostic?.code === 'RATE_LIMIT';
-  const outputFormatFailure = terminal && execution.error === 'execution-output-invalid';
+  const outputFormatFailure = terminal && (diagnostic.code === 'RESULT_FORMAT_INVALID' || execution.error === 'execution-output-invalid');
   const modelPermissionDenied = !terminal && ['native-text-model-request-not-authorized', 'native-text-model-route-not-authorized']
     .includes(diagnostic?.internalNativeError);
   const telemetry = execution.telemetry;

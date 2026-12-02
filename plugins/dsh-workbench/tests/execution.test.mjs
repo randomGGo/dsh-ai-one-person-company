@@ -539,24 +539,28 @@ describe('DSH execution adapter', () => {
     const requestId = 'request-2';
     const failed = [];
     const completed = [];
-    const collect = createEventCollector({ requestId, snapshot: handoff.snapshot, complete: async (result) => completed.push(result), fail: async (error) => failed.push(error) });
+    const collect = createEventCollector({ requestId, snapshot: handoff.snapshot, complete: async (result) => completed.push(result), fail: async (error, diagnostic) => failed.push({ error, diagnostic }) });
     await collect({ type: 'turn/start', seq: 1, data: { turn: 3 } });
     await collect({ type: 'user/message', seq: 2, data: { source: { kind: 'user', rpcId: requestId } } });
     await collect({ type: 'assistant/message', seq: 3, data: { turn: 3, message: { content: [{ type: 'text', text: JSON.stringify({ version: 1, summary: 'invalid', metrics: [{ id: 'not-in-snapshot', value: 5 }] }) }] } } });
     await collect({ type: 'turn/end', seq: 4, data: { turn: 3, reason: { kind: 'completed' } } });
     expect(completed).toEqual([]);
-    expect(failed).toHaveLength(1);
+    expect(failed).toEqual([expect.objectContaining({ diagnostic: expect.objectContaining({ reasonKind: 'completed', code: 'RESULT_FORMAT_INVALID' }) })]);
+    expect(() => parseExecutionOutput('合成错误格式', handoff.snapshot)).toThrow('Agent 返回的内容无法按 JSON 读取');
     expect(() => parseExecutionOutput('{"version":1,"summary":"bad","metrics":[{"id":"unknown","value":1}]}', handoff.snapshot)).toThrow('未知或重复');
     expect(store.getCard(card.id).metrics[0].source).toBe('manual');
     expect(store.listMetricHistory(card.id, card.metrics[0].id)).toEqual([]);
 
     const failedTurn = [];
-    const failedTurnCollect = createEventCollector({ requestId: 'request-3', snapshot: handoff.snapshot, complete: async () => completed.push('unexpected'), fail: async (error) => failedTurn.push(error) });
+    const failedTurnCollect = createEventCollector({ requestId: 'request-3', snapshot: handoff.snapshot, complete: async () => completed.push('unexpected'), fail: async (error, diagnostic) => failedTurn.push({ error, diagnostic }) });
     await failedTurnCollect({ type: 'turn/start', seq: 10, data: { turn: 4 } });
     await failedTurnCollect({ type: 'user/message', seq: 11, data: { source: { kind: 'user', rpcId: 'request-3' } } });
     await failedTurnCollect({ type: 'assistant/message', seq: 12, data: { turn: 4, message: { content: [{ type: 'text', text: '{"version":1,"summary":"not completed","metrics":[]}' }] } } });
-    await failedTurnCollect({ type: 'turn/end', seq: 13, data: { turn: 4, reason: { kind: 'error', error: { message: 'fixture failure' } } } });
-    expect(failedTurn).toHaveLength(1);
+    await failedTurnCollect({ type: 'llm/retry', seq: 13, data: { turn: 4, mode: 'normal', retry: 1, maxRetries: 5, failure: { code: 'RATE_LIMIT' } } });
+    await failedTurnCollect({ type: 'turn/end', seq: 14, data: { turn: 4, reason: { kind: 'error', error: { code: 'UNKNOWN', message: 'native-text-model-request-not-authorized' } } } });
+    expect(failedTurn).toEqual([{ error: expect.stringContaining('重试被本任务的模型请求授权拦截'), diagnostic: {
+      reasonKind: 'error', code: 'RATE_LIMIT', internalNativeError: 'native-text-model-request-not-authorized', retry: 1, maxRetries: 5,
+    } }]);
     expect(completed).toEqual([]);
     expect(store.getCard(card.id).metrics[0].source).toBe('manual');
   });

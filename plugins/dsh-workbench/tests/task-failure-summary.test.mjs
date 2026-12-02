@@ -49,6 +49,7 @@ describe('task failure summaries only use recorded evidence', () => {
     expect(terminal).toMatchObject({ category: 'result-format', step: '执行结果格式校验' });
     expect(terminal.recoveryCondition).toContain('结构化格式提示');
     expect(terminal.nextAction).toContain('不会自动重试');
+    expect(summarizeTaskFailure({ status: 'failed', diagnostic: { reasonKind: 'completed', code: 'RESULT_FORMAT_INVALID' } })).toEqual(terminal);
     expect(summarizeTaskFailure({ status: 'failed', error: 'native-text-model-route-not-authorized' }).category).toBe('unknown');
   });
   it('renders no failure summary for completed, running or unavailable execution data', () => {

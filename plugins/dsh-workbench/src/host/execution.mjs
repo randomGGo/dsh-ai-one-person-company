@@ -75,7 +75,9 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
 export function parseExecutionOutput(text, snapshot) {
   const trimmed = text.trim();
   const fencedPlan = snapshot.ceoPlanScope && /^\x60\x60\x60(?:json)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(trimmed);
-  const value = JSON.parse(fencedPlan ? fencedPlan[1] : trimmed);
+  let value;
+  try { value = JSON.parse(fencedPlan ? fencedPlan[1] : trimmed); }
+  catch { throw new Error('Agent 返回的内容无法按 JSON 读取'); }
   if (snapshot.ceoPlanScope && typeof value?.kind === 'string') {
     if (Object.hasOwn(value, 'metrics')) throw new Error('直接查询任务不得回写指标');
     const summary = JSON.stringify(normalizeCeoPlanResponse(value, snapshot));
@@ -156,13 +158,15 @@ function executionDiagnostic(endEvent, retry) {
     ? reason.kind
     : 'unknown';
   const rawCode = reason?.error?.code;
-  const code = typeof rawCode === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(rawCode) ? rawCode : null;
+  const terminalCode = typeof rawCode === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(rawCode) ? rawCode : null;
   const rawMessage = reason?.error?.message;
   const internalNativeError = ['native-text-model-request-not-authorized', 'native-text-model-route-not-authorized', 'native-text-model-request-budget-exhausted']
     .includes(rawMessage) ? rawMessage : null;
+  const rateLimitedBeforeBlockedRetry = reasonKind === 'error' && terminalCode === 'UNKNOWN' && retry?.rateLimited
+    && (internalNativeError === 'native-text-model-request-not-authorized' || internalNativeError === 'native-text-model-request-budget-exhausted');
   return {
     reasonKind,
-    code,
+    code: rateLimitedBeforeBlockedRetry ? 'RATE_LIMIT' : terminalCode,
     internalNativeError,
     retry: retry?.retry ?? null,
     maxRetries: retry?.maxRetries ?? null,
@@ -170,7 +174,9 @@ function executionDiagnostic(endEvent, retry) {
 }
 
 function executionFailureMessage(diagnostic) {
-  if (diagnostic.code === 'RATE_LIMIT') return '模型请求频率超限，本次任务未完成。';
+  if (diagnostic.code === 'RATE_LIMIT') return diagnostic.internalNativeError
+    ? '模型请求频率超限，随后重试被本任务的模型请求授权拦截。'
+    : '模型请求频率超限，本次任务未完成。';
   if (diagnostic.internalNativeError === 'native-text-model-request-budget-exhausted') return '已批准的模型请求额度已用尽，本次任务未完成；未追加调用。';
   if (diagnostic.internalNativeError) return `Native 模型请求授权校验未通过（${diagnostic.internalNativeError}）；本次任务未完成。`;
   return `DSH 回合未正常完成（${diagnostic.reasonKind}${diagnostic.code ? `，${diagnostic.code}` : ''}）`;
@@ -248,7 +254,7 @@ export function createEventCollector({ requestId, snapshot, complete, fail, inte
     if (event.type === 'llm/retry' && event.data?.turn === currentTurn && event.data.mode === 'normal'
       && Number.isSafeInteger(event.data.retry) && event.data.retry >= 0
       && Number.isSafeInteger(event.data.maxRetries) && event.data.maxRetries >= 0) {
-      retry = { retry: event.data.retry, maxRetries: event.data.maxRetries };
+      retry = { retry: event.data.retry, maxRetries: event.data.maxRetries, rateLimited: event.data.failure?.code === 'RATE_LIMIT' };
     }
     if (event.type === 'assistant/message' && event.data?.turn === currentTurn && requestSeen && !otherUserSeen) {
       answer = textFromMessageEvent(event);
@@ -298,8 +304,15 @@ export function createEventCollector({ requestId, snapshot, complete, fail, inte
           await interrupt('会话轮换执行结果不确定；已保留原会话与治理证据，不会重发提示');
           return true;
         }
+        let result;
         try {
-          await complete(parseExecutionOutput(answer, snapshot));
+          result = parseExecutionOutput(answer, snapshot);
+        } catch (error) {
+          await fail(error?.message ?? 'Agent 返回内容校验失败', { ...diagnostic, code: 'RESULT_FORMAT_INVALID' });
+          return true;
+        }
+        try {
+          await complete(result);
         } catch (error) {
           if (error?.message === 'execution-session-governance-pending') {
             await interrupt('治理评估尚未完成；保留原Session与回合终态证据，不会重发提示');
