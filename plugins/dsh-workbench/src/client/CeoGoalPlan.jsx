@@ -65,10 +65,11 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     return result;
   }
 
-  async function prepare(retry = false) {
+  async function prepare(retry = false, confirmedRewrite = '', confirmedRewriteDigest = null) {
     setScopePreview(null);
     const state = await readWithDeadline(() => adapter.prepareCeoGoalPlan({ targetId,
-      ...(retry && { previousHandoffId: planState.handoffId, clarification: clarification.trim() }) }));
+      ...(retry && { previousHandoffId: planState.handoffId, clarification: confirmedRewrite || clarification.trim(),
+        ...(confirmedRewriteDigest && { confirmedRewriteDigest }) }) }));
     setPlanState(state);
     if (state.status !== 'prepared') return;
     const preview = await readWithDeadline(() => adapter.getNativeTextAuthorizationPreview({ handoffId: state.handoffId }));
@@ -124,7 +125,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   }
   const button = (label, onClick, disabled = false) =>
     <button type="button" className="button button-primary" disabled={blocked || disabled} onClick={onClick}>{label}</button>;
-  const retryable = ['question', 'failed', 'invalid', 'stale'].includes(planState?.status);
+  const retryable = ['clarification', 'question', 'failed', 'invalid', 'stale'].includes(planState?.status);
   const decision = planState?.status === 'question' ? planState.proposal.decision : null;
   const template = businessWorkflowTemplateForGoal(target.goal);
   const apply = (event) => {
@@ -186,7 +187,30 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       }))}
     </>}
     {retryable && <>
-      {planState.status === 'question' ? <>
+      {planState.status === 'clarification' ? <section aria-label="需求澄清结果">
+        <p>{planState.proposal.reason}</p>
+        <p>原始目标 · {target.goal}</p>
+        <h4>相关术语</h4>
+        <dl>{planState.proposal.terms.map(item => <React.Fragment key={item.term}>
+          <dt>{item.term}</dt><dd>{item.meaning} · {item.whenToUse}</dd>
+        </React.Fragment>)}</dl>
+        <h4>成熟做法</h4>
+        <ul>{planState.proposal.approaches.map(item => <li key={item.name}><b>{item.name}</b> · {item.description}（取舍：{item.tradeoff}）</li>)}</ul>
+        <h4>建议</h4>
+        <p>{planState.proposal.recommendation.approach} · {planState.proposal.recommendation.why}</p>
+        <h4>可能遗漏</h4><ul>{planState.proposal.omissions.map(item => <li key={item}>{item}</li>)}</ul>
+        {planState.proposal.uncertainties.length > 0 && <><h4>仍待核实</h4>
+          <ul>{planState.proposal.uncertainties.map(item => <li key={item.question}>{item.question} · {item.basis}</li>)}</ul></>}
+        <h4>来源依据</h4>
+        {planState.proposal.sources.length > 0 ? <ul>{planState.proposal.sources.map(item =>
+          <li key={item.url}>{item.title} · {item.publisher} · {item.url} · 支持：{item.supports}</li>)}</ul>
+          : <p>未附可核验来源；仍需确认的事项已列在待核实中。</p>}
+        <h4>建议改写</h4>
+        <p>{planState.proposal.rewrite.goal}</p>
+        <p>交付物：{planState.proposal.rewrite.deliverables.join('；')}</p>
+        <p>完成标准：{planState.proposal.rewrite.acceptance.join('；')}</p>
+        <p>限制：{planState.proposal.rewrite.constraints.join('；') || '未增加限制'}</p>
+      </section> : planState.status === 'question' ? <>
         {decision && <section aria-label="需董事长决定">
           <h4>需董事长决定 · {CEO_DECISION_LABELS[decision.category]}</h4>
           <p>CEO 建议 · {decision.recommendation}</p>
@@ -197,7 +221,10 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
           onChange={event => setClarification(event.target.value)} /></label>
       </> : <p role="status">{planState.status === 'stale' ? '任务归属已变化，请重新拟案或手动安排。'
         : planState.status === 'invalid' ? 'CEO 未返回可核对的方案。' : '本次拟案未完成。'}</p>}
-      {button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
+      {planState.status === 'clarification'
+        ? button('确认改写并继续拟案', () => operate(() => prepare(true,
+          JSON.stringify(planState.proposal.rewrite), planState.proposalDigest)))
+        : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
     </>}
     {draft && <>
       <p>{draft.reason}</p>

@@ -5,7 +5,7 @@ import { agentInput } from '../client/schemas.mjs';
 import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const canAnswerAgain = new Set(['question', 'invalid', 'failed', 'stale']);
+const canAnswerAgain = new Set(['clarification', 'question', 'invalid', 'failed', 'stale']);
 
 export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction }) {
   const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_plans WHERE target_id=?');
@@ -48,14 +48,15 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     return { handoffId: row.handoff_id, scope,
       ...(staffedOwnerId && { staffedOwnerId }),
       status: current?.revision !== row.target_revision || unassignedTargetHandoff.get(targetId) || cardChanged ? 'stale'
-        : status === 'completed' ? proposal?.kind === 'question' ? 'question' : proposal ? 'ready' : 'invalid'
+        : status === 'completed' ? proposal?.kind === 'clarification' ? 'clarification'
+          : proposal?.kind === 'question' ? 'question' : proposal ? 'ready' : 'invalid'
           : status === 'pending' ? 'prepared' : ['queued', 'starting', 'running'].includes(status) ? 'working'
             : ['interrupted', 'queued_paused'].includes(status) ? 'unconfirmed' : 'failed',
       ...(proposal && { proposal, proposalDigest: digest([row.handoff_id, evidence]) }),
     };
   }
 
-  function prepare({ targetId, previousHandoffId = null, clarification = '' }) {
+  function prepare({ targetId, previousHandoffId = null, clarification = '', confirmedRewriteDigest = null }) {
     requireOwner();
     if (typeof clarification !== 'string' || clarification.trim().length > 500) throw new Error('ceo-plan-invalid-clarification');
     const answer = clarification.trim();
@@ -64,6 +65,8 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       const current = targetRow.get(targetId);
       if (!target || !current || unassignedTargetHandoff.get(targetId)) throw new Error('ceo-plan-target-unavailable');
       const previous = find.get(targetId);
+      if (previous && previousHandoffId === previous.handoff_id && read(targetId).status === 'clarification'
+        && confirmedRewriteDigest !== read(targetId).proposalDigest) throw new Error('ceo-plan-rewrite-confirmation-required');
       if (previous && (!previousHandoffId || previous.previous_handoff_id === previousHandoffId && previous.clarification === answer)) {
         return read(targetId);
       }
@@ -76,7 +79,8 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       const members = store.listAgents().filter(agent => agent.id !== DEFAULT_CEO_AGENT_ID && agent.status === 'enabled')
         .sort((a, b) => Number(chosenOwners.has(b.id)) - Number(chosenOwners.has(a.id)))
         .slice(0, 36).map(memberOption);
-      const scope = { cards, members, chosenCardId: current.card_id, clarification: answer };
+      const scope = { cards, members, chosenCardId: current.card_id, clarification: answer,
+        ...(previous && read(targetId).status === 'clarification' && { confirmedRewrite: answer }) };
       const task = store.createHandoff({ requestId: randomUUID(), goal: target.goal, cardId: null,
         agentId: DEFAULT_CEO_AGENT_ID, query: true, queryScope: { version: 1, kind: 'question-only' } },
       null, { ceoPlanScope: scope });

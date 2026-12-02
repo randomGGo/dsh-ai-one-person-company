@@ -11,8 +11,12 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
   const cards = scope.cards.map(({ title, projectName, responsibleAgentId }, index) => ({
     ref: 'C' + (index + 1), title, projectName, ownerRef: members[scope.members.findIndex(member => member.id === responsibleAgentId)]?.ref ?? null,
   }));
+  const explicitClarification = !scope.confirmedRewrite && /先帮我弄清楚再做/.test(goal);
   return [
     '你负责拟定交办草案。用户确认后才会创建业务卡、交办或派发。只依据本次目标、用户补充和候选资料。',
+    '普通且明确的交办直接拟案，不增加澄清步骤。仅当用户明确要求“先帮我弄清楚再做”，或专业信息缺口会实质改变目标、方案或验收时，返回 clarification；一般细节缺失用 question 追问一个必要信息。',
+    ...(scope.confirmedRewrite ? ['用户已确认以下需求改写。以原目标为约束，按改写拟案；不重复澄清。改写：' + JSON.stringify(scope.confirmedRewrite)] : []),
+    ...(explicitClarification ? ['用户明确要求先澄清再做：本轮必须先返回 clarification，不要拟执行方案。'] : []),
     `目标：${goal}`,
     `用户补充：${scope.clarification || '无'}`,
     `用户已选卡片：${cards[scope.cards.findIndex(card => card.id === scope.chosenCardId)]?.ref ?? '未选'}`,
@@ -23,9 +27,11 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
     '{"kind":"question","reason":"无法确定业务归属","question":"这份交接记录要沿用哪个业务，还是新建业务？"}',
     '重大事项也用 question。仅在必须改变已确认的方向、新增长期岗位、追加原定投入或扩大资料范围时，加 decision 对象，category 对应 direction、permanent_staffing、budget、data_access，recommendation 写 CEO 建议，impact 写影响。缺少普通交付信息时直接追问，临时补位走方案。不把用户的答复当成工具或费用授权。',
     '{"kind":"question","reason":"需要追加投入","question":"是否追加本次计划的投入？","decision":{"category":"budget","recommendation":"保持现有投入并缩小首批范围","impact":"追加投入才可一次覆盖全部范围"}}',
-    '② existing：用户已选卡、明确点名沿用，或从明确范围可确定使用现有业务。cardRef 必填，只用候选卡片里的 C 编号。memberRef 只用候选成员里的 M 编号或 null。已有且合适的卡片负责人优先。',
+    '② clarification：仅用于上述先澄清场景。列 8–12 个真正相关的专业词（相关词不足时可更少），用白话解释含义和使用时机；给成熟做法、各自取舍、可能漏项、建议及原因；列仍待核实的问题。改写必须保留用户目标和限制，写清交付物、验收和约束。依据只可来自本次可用工具能可靠核对的来源；没有可核对来源时 sources 留空、明确不确定处，不得声称已查询或编造来源、链接和事实。所有新增建议均作为建议，涉及目标、范围、成本或权限的选择留给用户确认。用户确认改写前不得生成执行拟案。',
+    '{"kind":"clarification","reason":"专业交付要求需要先对齐","terms":[{"term":"合成术语","meaning":"白话解释","whenToUse":"适用时机"}],"approaches":[{"name":"成熟做法","description":"做法说明","tradeoff":"适用条件与取舍"}],"omissions":["可能漏掉的事项"],"uncertainties":[{"question":"待核实问题","basis":"目前依据与不确定处"}],"sources":[],"recommendation":{"approach":"建议做法","why":"建议原因"},"rewrite":{"goal":"保留用户业务目标的专业改写","deliverables":["交付物"],"acceptance":["可核对的完成标准"],"constraints":["用户限制"]}}',
+    '③ existing：用户已选卡、明确点名沿用，或从明确范围可确定使用现有业务。cardRef 必填，只用候选卡片里的 C 编号。memberRef 只用候选成员里的 M 编号或 null。已有且合适的卡片负责人优先。',
     '{"kind":"existing","reason":"沿用已有业务","cardRef":"C1","memberRef":"M1","missingRole":null,"steps":[{"title":"整理实际交付物","checks":["写清用户要求核对的内容"]}]}',
-    '③ new：用户已明确新建或提供明确的新业务。title 和 projectName 都必填，即使缺岗。projectName 取自目标或补充里已说明的业务名称；只在名字确实需要用户确认时用 question。',
+    '④ new：用户已明确新建或提供明确的新业务。title 和 projectName 都必填，即使缺岗。projectName 取自目标或补充里已说明的业务名称；只在名字确实需要用户确认时用 question。',
     '{"kind":"new","reason":"用户要求新建","title":"松溪仓库库存记录","projectName":"松溪仓库","memberRef":null,"missingRole":"库存记录员","steps":[{"title":"制作库存记录表","checks":["列出物品名称、数量和盘点日期"]}]}',
     '仅在用户要求适配具体岗位且候选没有合适人员时，memberRef 填 null，missingRole 填岗位名称；通用协调者不替代指定岗位。未要求专岗的一般文字交付可选择有对应能力、项目范围相符的成员，例如通用项目管理；missingRole 填 null。',
     '简单目标通常只安排一步，直接产出用户所需的交付物，不把建卡、招人或确认当成执行步骤。验收逐项覆盖目标，确保结果可核对。reason 最多 240 字，每步标题及验收合计最多 480 字。提交前逐项对照目标和补充，确认每一项都有可核对的验收条目；缺漏先自行补齐。用 steps[].checks 字符串数组逐条写验收，每条表达一个检查点。清单有顺序要求时说明先后，报名说明写提交方式，涉及推荐数量时写判断依据，未完成项写后续处理人。仅明确要求落盘文件时才填 executionKind: "file_write" 和相对路径 requiredFiles。不要声称已执行。',

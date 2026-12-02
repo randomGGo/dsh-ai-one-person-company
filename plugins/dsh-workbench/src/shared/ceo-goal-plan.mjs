@@ -15,6 +15,39 @@ function text(value, maximum) {
 export function normalizeCeoGoalPlan(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('ceo-plan-invalid');
   const reason = text(input.reason, 240);
+  if (input.kind === 'clarification') {
+    const items = (value, maximum, normalize) => {
+      if (!Array.isArray(value) || !value.length || value.length > maximum) throw new Error('ceo-plan-invalid');
+      return value.map(normalize);
+    };
+    const terms = items(input.terms, 12, item => ({
+      term: text(item?.term, 80), meaning: text(item?.meaning, 240), whenToUse: text(item?.whenToUse, 240),
+    }));
+    const approaches = items(input.approaches, 6, item => ({
+      name: text(item?.name, 100), description: text(item?.description, 400), tradeoff: text(item?.tradeoff, 240),
+    }));
+    if (!Array.isArray(input.omissions) || input.omissions.length > 8) throw new Error('ceo-plan-invalid');
+    const omissions = input.omissions.map(item => text(item, 240));
+    const uncertainties = Array.isArray(input.uncertainties) && input.uncertainties.length <= 6
+      ? input.uncertainties.map(item => ({ question: text(item?.question, 240), basis: text(item?.basis, 240) }))
+      : (() => { throw new Error('ceo-plan-invalid'); })();
+    if (!Array.isArray(input.sources) || input.sources.length > 8) throw new Error('ceo-plan-invalid');
+    const sources = input.sources.map(item => ({
+      title: text(item?.title, 160), publisher: text(item?.publisher, 120), url: text(item?.url, 500),
+      supports: text(item?.supports, 240),
+    }));
+    const recommendation = {
+      approach: text(input.recommendation?.approach, 100), why: text(input.recommendation?.why, 400),
+    };
+    const rewrite = {
+      goal: text(input.rewrite?.goal, 500), deliverables: items(input.rewrite?.deliverables, 8, item => text(item, 240)),
+      acceptance: items(input.rewrite?.acceptance, 8, item => text(item, 240)),
+      constraints: Array.isArray(input.rewrite?.constraints) && input.rewrite.constraints.length <= 8
+        ? input.rewrite.constraints.map(item => text(item, 240))
+        : (() => { throw new Error('ceo-plan-invalid'); })(),
+    };
+    return { kind: 'clarification', reason, terms, approaches, omissions, uncertainties, sources, recommendation, rewrite };
+  }
   if (input.kind === 'question') {
     const question = { kind: 'question', reason, question: text(input.question, 240) };
     const decision = input.decision;

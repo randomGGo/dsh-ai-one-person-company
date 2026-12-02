@@ -9,6 +9,30 @@ import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { createUnassignedTargetHandoffService } from '../src/host/unassigned-target-handoff.mjs';
 import { createCeoGoalPlanning } from '../src/host/ceo-goal-planning.mjs';
 import { buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
+import { buildCeoPlanPrompt, normalizeCeoPlanResponse } from '../src/host/ceo-plan-response.mjs';
+
+const syntheticClarification = {
+  kind: 'clarification', reason: '交付结构会影响后续复用',
+  terms: [{ term: '验收标准', meaning: '判断成果是否合格的条件', whenToUse: '交付前核对' }],
+  approaches: [{ name: '先定结构', description: '先确认交付物和范围', tradeoff: '前置核对多一步，减少返工' }],
+  omissions: ['使用对象尚未明确'], uncertainties: [{ question: '是否需要归档？', basis: '原目标未说明保存位置' }], sources: [],
+  recommendation: { approach: '先定结构', why: '可先确认交付物和验收' },
+  rewrite: { goal: '整理门店交接记录', deliverables: ['交接记录'], acceptance: ['字段完整且可核对'], constraints: ['沿用现有业务'] },
+};
+
+it('normalizes a bounded clarification contract and keeps ordinary requests on the plan path', () => {
+  const scope = { cards: [], members: [], clarification: '' };
+  expect(normalizeCeoPlanResponse(syntheticClarification, { goal: '先帮我弄清楚再做：整理门店交接记录', ceoPlanScope: scope }))
+    .toEqual(syntheticClarification);
+  expect(() => normalizeCeoPlanResponse({ ...syntheticClarification, terms: [] }, { goal: 'x', ceoPlanScope: scope }))
+    .toThrow('ceo-plan-invalid');
+  const regular = buildCeoPlanPrompt({ goal: '整理门店交接记录', ceoPlanScope: scope });
+  expect(regular).toContain('普通且明确的交办直接拟案，不增加澄清步骤');
+  expect(regular).not.toContain('本轮必须先返回 clarification');
+  const explicit = buildCeoPlanPrompt({ goal: '先帮我弄清楚再做：整理门店交接记录', ceoPlanScope: scope });
+  expect(explicit).toContain('本轮必须先返回 clarification');
+  expect(explicit).toContain('用户确认改写前不得生成执行拟案');
+});
 
 it('reads direct CEO plan JSON and preserves the legacy response contract', () => {
   const plan = { kind: 'question', reason: '交付对象不明', question: '这份指南给谁使用？' };
@@ -103,6 +127,27 @@ afterEach(() => {
 });
 
 describe('CEO goal planning service', () => {
+  it('requires confirmation of the exact clarification result before preparing a CEO proposal', async () => {
+    const { store, service } = await fixture();
+    const target = store.saveUnassignedTarget({ requestId: randomUUID(), goal: '先帮我弄清楚再做：整理门店交接记录' });
+    const clarification = service.prepareCeoGoalPlan({ targetId: target.id });
+    completePlan(store, clarification, syntheticClarification);
+    const result = service.getCeoGoalPlan({ targetId: target.id });
+    expect(result).toMatchObject({ status: 'clarification', proposal: syntheticClarification });
+    expect(() => service.prepareCeoGoalPlan({ targetId: target.id, previousHandoffId: result.handoffId,
+      clarification: JSON.stringify(syntheticClarification.rewrite) })).toThrow('ceo-plan-rewrite-confirmation-required');
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_handoffs').get().count)).toBe(1);
+
+    const confirmed = service.prepareCeoGoalPlan({ targetId: target.id, previousHandoffId: result.handoffId,
+      clarification: JSON.stringify(syntheticClarification.rewrite), confirmedRewriteDigest: result.proposalDigest });
+    expect(confirmed.status).toBe('prepared');
+    const prompt = buildExecutionPrompt(store.getHandoff(confirmed.handoffId).snapshot);
+    expect(prompt).toContain('用户已确认以下需求改写');
+    expect(prompt).toContain(syntheticClarification.rewrite.goal);
+    expect(prompt).toContain('先帮我弄清楚再做');
+    expect(prompt).not.toContain('本轮必须先返回 clarification');
+  });
+
   it('requires Owner identity before reading or mutating planning state', async () => {
     const { store, target, goalWorkflow, targetHandoff } = await fixture();
     const denied = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff: targetHandoff, isOwnerAction: () => false });
