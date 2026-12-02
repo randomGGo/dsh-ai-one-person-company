@@ -4891,7 +4891,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onOpenTask={(handoff, trigger) => viewOverviewHandoff(handoff, {
             trigger, overviewTaskSource: 'desk', openDeskDecision: deskWorkflowDecisions.has(handoff.id),
           })} />
-        <details className="assignment-utilities">
+        {(workspace.archiveWorkspaceCapability || !canSaveUnassignedTarget) && <details className="assignment-utilities">
           <summary>更多操作</summary>
           <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
             {!canSaveUnassignedTarget && <button className="button" type="button" disabled={busy} onClick={openManualHandoff}>手动交办</button>}
@@ -4904,7 +4904,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
               <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
           </div>
-        </details>
+        </details>}
         <AssignmentArchive adapter={adapter} archiveState={deskArchiveState} revision={`${workspace.workspaceRevision ?? ''}:${deskArchiveGoalRevision}`} visible={pageVisible}
           targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} onOpenTarget={openDeskTarget}
           archiveDisclosure={deskGenericArchiveDisclosure}
@@ -5396,17 +5396,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskPaused ? <p>{taskQueuePauseReason(selectedTask.execution)}</p>
               : selectedTaskActivity?.reason && <p>{selectedTaskActivity.reason}</p>}
             {selectedTaskFailure?.lastConfirmed && <p>最后确认 · {selectedTaskFailure.lastConfirmed}</p>}
+            {selectedTaskFailure && <>
+              <p>{selectedTaskFailure.recoveryCondition}</p>
+              <p>{selectedTaskResult ? '原任务已有成果，可打开核对。' : '任务记录暂未登记成果，先核对原任务记录及会话凭证。'}</p>
+            </>}
             {selectedTaskReviewSummary && <p>验收 · {selectedTaskReviewSummary}</p>}
             {selectedTask.snapshot?.agent?.name && <p>{selectedQuestion ? '回答人' : selectedTask.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}
               {' · '}{selectedTask.snapshot.agent.name}{!selectedQuestion && selectedTask.snapshot.agent.projectName ? ` · ${selectedTask.snapshot.agent.projectName}` : ''}
             </p>}
-            {!selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskNext
+            {!selectedTaskFailure && !selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskNext
               && !(checkAuthorization && selectedTaskNext === '查看启动条件和授权') && <p>{selectedTaskNext}</p>}
             {selectedTaskPaused && <p>{cancelPausedTask ? '当前可查看暂停记录，或取消未启动任务。' : '当前只能查看暂停记录。'}</p>}
             {selectedTaskPaused && <button className="button" type="button" onClick={(event) => focusTaskShortcut('recovery', event.currentTarget)}>查看暂停记录</button>}
             {cancelPausedTask && queueCancelControls(selectedTask)}
-            {selectedTaskInterrupted && canOpenTaskContinuation(selectedTask) && <button className="button button-primary" type="button"
-              onClick={(event) => focusTaskShortcut('continuation', event.currentTarget)}>查看如何续作</button>}
+            {selectedTaskFailure && canOpenTaskContinuation(selectedTask) && <button className="button button-primary" type="button"
+              onClick={(event) => focusTaskShortcut('continuation', event.currentTarget)}>{selectedTaskInterrupted ? '查看如何续作' : '检查原任务续作条件'}</button>}
             {(selectedTaskInterrupted || selectedSessionReadback) && (confirmOriginalSession
               ? <>
                 {(selectedSessionProgress || selectedSessionReadback) && <p role="status">{selectedSessionProgress ?? selectedSessionReadback.message}</p>}

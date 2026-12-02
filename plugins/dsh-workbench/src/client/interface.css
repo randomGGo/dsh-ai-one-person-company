@@ -732,6 +732,9 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+.workbench.command-workbench .todo-page .workspace-task-row:has(> .todo-workflow-child-group) > .workspace-task-copy .workspace-task-title > b {
+  display: block;
+}
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-tools > summary { color: var(--wb-command-muted); }
 .workbench.command-workbench .todo-page.wb-ui-surface .todo-tools .todo-handoff-fold { background: transparent; }
 .workbench .handoff-new-card-link { align-self: start; width: max-content; }

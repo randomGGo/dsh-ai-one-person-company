@@ -32,7 +32,7 @@ export function summarizeTaskFailure(execution) {
       ? '先在原任务中核对已有结果与续作条件；不会自动重试或创建新任务'
       : modelPermissionDenied ? '先核对原任务结果与当前授权，再检查续作条件'
         : '查看原任务的失败原因与已有结果，再决定下一步',
-    recoveryCondition: category === 'rate-limit' ? '等待频率限制解除，再检查原任务的续作条件。'
+    recoveryCondition: category === 'rate-limit' ? '等待频率限制解除后再查续作条件。当前记录没有可核实的恢复时间。'
       : category === 'authorization' ? '当前授权通过核对后，再检查原任务的续作条件。'
       : category === 'result-format' ? '先核对回合结束后的原始结果与结构化格式提示；不要重派整项任务。'
         : category === 'result-check' ? '先核对回合结束后生成的结果和写回记录。'
