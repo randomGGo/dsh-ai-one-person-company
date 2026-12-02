@@ -4119,9 +4119,14 @@ export class WorkbenchStore {
           allowArchiveExcerpts: input.allowArchiveExcerpts, allowDshFileTools, maxModelRequests: input.maxModelRequests, expiresAt: input.expiresAt };
         const choice = this.getManagedSessionExecutionChoice(handoffId);
         if (choice?.mode === 'new') {
-          const rebound = this.db.prepare(`UPDATE workbench_managed_session_execution_choices SET native_authorization_id=?
+          const settings = choice.nativeSessionSettings;
+          if (choice.nativeSessionSettingsInvalid || settings && settings.nativeAuthorizationId !== choice.nativeAuthorizationId) {
+            throw new Error('managed-session-native-settings-authorization-stale');
+          }
+          const settingsJson = settings ? JSON.stringify({ ...settings, nativeAuthorizationId: authorizationId }) : null;
+          const rebound = this.db.prepare(`UPDATE workbench_managed_session_execution_choices SET native_authorization_id=?,native_session_settings_json=?
             WHERE handoff_id=? AND employee_id=? AND mode='new' AND assignment_id IS NULL AND native_authorization_id=?`)
-            .run(authorizationId, handoffId, employee.id, previousAuthorization.authorizationId);
+            .run(authorizationId, settingsJson, handoffId, employee.id, previousAuthorization?.authorizationId ?? null);
           if (Number(rebound.changes) !== 1) throw new Error('managed-session-new-continuation-choice-stale');
           Object.assign(proof, this.managedSessionChoiceExecutionProof(handoff, this.getNativeTextAuthorization(handoffId), { phase: 'queue' }));
         }

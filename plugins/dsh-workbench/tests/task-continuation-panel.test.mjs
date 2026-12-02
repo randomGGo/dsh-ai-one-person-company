@@ -428,6 +428,21 @@ describe('Owner task continuation panel interactions', () => {
     expect(button(render(props), '检查续作条件')).toBeTruthy();
   });
 
+  it('checks a stopped turn again without finalizing the interrupted task', async () => {
+    const inspectTaskContinuation = vi.fn((handoffId) => service.inspect({ handoffId }));
+    const onRefresh = vi.fn(async () => {
+      store.failHandoffExecution(handoff.id, 'stopped turn', 'failed');
+      return true;
+    });
+    const props = { adapter: { inspectTaskContinuation }, handoff, authorization, busy: false, onRefresh };
+    await button(render(props), '检查续作条件').props.onClick();
+    await button(render(props), '核对上次的执行结果').props.onClick();
+    expect(inspectTaskContinuation).toHaveBeenCalledTimes(2);
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(store.getHandoff(handoff.id).execution.status).toBe('interrupted');
+    expect(button(render(props), '批准这次续作')).toBeTruthy();
+  });
+
   it('does not mark failed original-session reads reviewed and requires recheck when evidence changes', async () => {
     historyEvents[3].data.reason.kind = 'completed';
     review = await service.inspect({ handoffId: handoff.id });

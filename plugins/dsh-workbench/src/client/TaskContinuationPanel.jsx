@@ -109,6 +109,12 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
     if (result) await onRefresh?.();
   };
   const reconcileOriginal = async () => {
+    if (!review?.review?.originalResultReviewRequired) {
+      // Read the terminal evidence without finalizing the interrupted task as a failed execution.
+      const checked = await inspect();
+      if (checked?.status === 'reviewable') setMessage('已核对上次的执行结果。可按下方步骤续作。');
+      return;
+    }
     const refreshed = await onRefresh?.();
     if (refreshed !== true) {
       setMessage('暂时无法确认上次的执行结果，请先查看任务状态。');

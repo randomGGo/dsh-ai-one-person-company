@@ -33,7 +33,7 @@ afterEach(() => {
 
 async function fixture({ events = turnEvents(), maxConcurrent = 1, park = false, extraUsage = false,
   checkpointVersion = 2, authorizationValid = true, executorThrows = false, snapshotLimit = Number.POSITIVE_INFINITY,
-  executionSourceId = null, realStoreContinuation = false, executorLaunch = null } = {}) {
+  executionSourceId = null, realStoreContinuation = false, executorLaunch = null, nativeSessionSettings = null } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'task-continuation-'));
   directories.push(directory);
   const store = new WorkbenchStore(directory, { syntheticExecutionIsolation: () => true });
@@ -49,6 +49,7 @@ async function fixture({ events = turnEvents(), maxConcurrent = 1, park = false,
       expectedPreviewDigest: preview.previewDigest({ allowArchiveExcerpts: false }), snapshotDigest: preview.snapshotDigest,
       instructionsDigest: preview.instructionsDigest, modelSelection: preview.modelSelection, provider: 'synthetic', model: 'frozen-model',
       expiresAt: Date.now() + 60_000, maxModelRequests: 3, allowArchiveExcerpts: false });
+    if (nativeSessionSettings) store.chooseNewSessionForHandoff(handoff.id, nativeSessionSettings);
   }
   store.queueHandoffExecution(handoff.id);
   store.claimNextQueuedExecution(sourceRequestId, sourceSessionId, handoff.id);
@@ -434,8 +435,12 @@ describe('Owner approved cold task continuation', () => {
       fromRequestId: sourceRequestId, targetSessionId: sourceSessionId, targetRequestId: sourceRequestId })).toThrow('continuation-request-reuse-forbidden');
   });
 
-  it('requires a separately issued continuation grant before Owner approval after authorization exhaustion', async () => {
-    const f = await fixture({ realStoreContinuation: true });
+  it.each([false, true])('requires a separate continuation grant after exhaustion (explicit session settings: %s)', async (explicitSettings) => {
+    const nativeSessionSettings = explicitSettings ? {
+      workspaceId: 'synthetic-resume-workspace', workspacePath: '/synthetic/resume', workspaceCanonicalPath: '/synthetic/resume',
+      permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' },
+    } : null;
+    const f = await fixture({ realStoreContinuation: true, nativeSessionSettings });
     f.store.db.prepare('UPDATE workbench_native_text_authorizations SET model_requests=max_model_requests WHERE handoff_id=?').run(f.handoff.id);
     const exhausted = f.store.getNativeTextAuthorization(f.handoff.id);
     expect(exhausted.status).toBe('exhausted');
@@ -450,6 +455,9 @@ describe('Owner approved cold task continuation', () => {
       instructionsDigest: preview.instructionsDigest, modelSelection: preview.modelSelection, provider: exhausted.provider,
       model: exhausted.model, expiresAt: Date.now() + 60_000, maxModelRequests: 3, allowArchiveExcerpts: false, forContinuation: true });
     expect(renewed.authorizationId).toBe('owner-grant-renewed');
+    if (explicitSettings) expect(f.store.getManagedSessionExecutionChoice(f.handoff.id)).toMatchObject({
+      nativeAuthorizationId: renewed.authorizationId, nativeSessionSettings: { ...nativeSessionSettings, nativeAuthorizationId: renewed.authorizationId },
+    });
     const rechecked = await f.service.inspect({ handoffId: f.handoff.id });
     const approved = await f.service.approve({ handoffId: f.handoff.id, expectedEvidence: expected(rechecked.review), confirmOriginalResultReviewed: true });
     expect(approved.status).toBe('approved');
