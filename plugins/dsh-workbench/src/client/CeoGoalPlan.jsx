@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { CEO_DECISION_LABELS, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS } from '../shared/goal-workflow-acceptance.mjs';
@@ -107,7 +108,10 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const chosen = draft?.kind === 'existing' ? planState.scope.cards.find(card => card.id === draft.cardId) : null;
   const projectName = chosen?.projectName ?? (draft?.kind === 'new' ? draft.projectName?.trim() : null);
   const owners = agents.filter(agent => agent.id !== DEFAULT_CEO_AGENT_ID && canAssignCardAgent(agent, projectName));
-  const ownerId = chosen?.responsibleAgentId || draft?.ownerId;
+  const sameStaffingScope = draft && draft.kind === proposed.kind && (draft.kind === 'existing'
+    ? draft.cardId === proposed.cardId : projectName === proposed.projectName);
+  const staffedOwnerId = sameStaffingScope ? planState.staffedOwnerId : null;
+  const ownerId = chosen?.responsibleAgentId || draft?.ownerId || staffedOwnerId;
   const owner = owners.find(agent => agent.id === ownerId);
   const edit = patch => onDraftChange({ digest: planState.proposalDigest, plan: { ...draft, ...patch } });
   const editStep = (index, patch) => edit({ steps: draft.steps.map((step, ordinal) => ordinal === index ? { ...step, ...patch } : step) });
@@ -121,6 +125,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const button = (label, onClick, disabled = false) =>
     <button type="button" className="button button-primary" disabled={blocked || disabled} onClick={onClick}>{label}</button>;
   const retryable = ['question', 'failed', 'invalid', 'stale'].includes(planState?.status);
+  const decision = planState?.status === 'question' ? planState.proposal.decision : null;
+  const template = businessWorkflowTemplateForGoal(target.goal);
   const apply = (event) => {
     const trigger = event.currentTarget;
     return operate(async () => {
@@ -181,15 +187,25 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     </>}
     {retryable && <>
       {planState.status === 'question' ? <>
+        {decision && <section aria-label="需董事长决定">
+          <h4>需董事长决定 · {CEO_DECISION_LABELS[decision.category]}</h4>
+          <p>CEO 建议 · {decision.recommendation}</p>
+          <p>影响 · {decision.impact}</p>
+        </section>}
         <p>{planState.proposal.reason}</p>
         <label>{planState.proposal.question}<textarea maxLength={500} value={clarification} disabled={blocked}
           onChange={event => setClarification(event.target.value)} /></label>
       </> : <p role="status">{planState.status === 'stale' ? '任务归属已变化，请重新拟案或手动安排。'
         : planState.status === 'invalid' ? 'CEO 未返回可核对的方案。' : '本次拟案未完成。'}</p>}
-      {button('重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
+      {button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
     </>}
     {draft && <>
       <p>{draft.reason}</p>
+      {template && <details>
+        <summary>{template.title}流程模板</summary>
+        <ol>{template.steps.map(step => <li key={step.title}>{step.title} · {step.recommendedRole}</li>)}</ol>
+        {button('用模板替换步骤', () => edit({ steps: template.steps.map(({ title, acceptance }) => ({ title, acceptance, executionKind: 'local_text' })) }))}
+      </details>}
       <div className="form-grid">
         <label>业务归属<select value={draft.kind} disabled={blocked} onChange={event => edit({
           kind: event.target.value, cardId: planState.scope.cards[0]?.id ?? '', title: '', projectName: '', ownerId: null,
@@ -204,6 +220,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
           <label>项目名称<input value={draft.projectName ?? ''} maxLength={120} disabled={blocked} onChange={event => edit({ projectName: event.target.value })} /></label>
         </>}
         {chosen?.responsibleAgentId ? <p>卡片负责人 · {owner?.name ?? '当前负责人不可用'}（沿用）</p>
+          : staffedOwnerId && owner?.id === staffedOwnerId ? <p>CEO 已安排负责人 · {owner.name}</p>
           : <label>负责人<select value={owner?.id || ''} disabled={blocked}
             onChange={event => edit({ ownerId: event.target.value || null })}>
             <option value="">选择负责人</option>{owners.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
@@ -227,7 +244,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {!owner && <p>缺少可用负责人{draft.missingRole ? ` · 建议岗位 ${draft.missingRole}` : ''}。</p>}
       {!owner && !chosen?.responsibleAgentId && typeof onStaffing === 'function' && button('查看补岗建议',
         () => onStaffing({ projectName, missingRole: draft.missingRole, firstStep: draft.steps[0],
-          plannedProject: draft.kind === 'new' ? { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest, projectName } : null }))}
+          plannedProject: draft.kind === 'new' || sameStaffingScope ? { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest, projectName } : null }))}
       {!owner && chosen?.responsibleAgentId && <p>请在手动安排中处理卡片负责人，或改选业务归属。</p>}
       {owner && <p>{draft.kind === 'new' ? '新建卡片' : '关联卡片'} · {chosen?.title ?? draft.title}　执行人 · {owner.name}。第一步派发后待你授权和启动。</p>}
       {owner && !validPlan && <p>请补齐卡片和步骤。文件交付需要填写必交文件，标题与验收标准需符合长度限制。</p>}

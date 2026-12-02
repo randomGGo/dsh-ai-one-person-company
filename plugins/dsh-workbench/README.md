@@ -125,6 +125,8 @@ Owner 可将 v1 Agent 配置包保存到本机模板目录，按明确版本预�
 
 本机语义检索需先配置与固定 Xenova/bge-small-zh-v1.5 提交 75c43b069aac4d136ba6bc1122f995fedcfd2781 匹配的模型目录，程序核对 model_int8.onnx 与 tokenizer.json 的 SHA-256。推理依赖已有 Python 的 numpy、onnxruntime、tokenizers，可由 WORKBENCH_EMBEDDING_PYTHON 选择可执行程序。插件不下载或分发模型权重，也不接外部 embedding。Owner 显式选择相对 Markdown 路径后才建索引；索引只保存向量、定位和内容指纹，结果使用原文重新核对，旧内容不当作当前证据。任务工具仅在已有任务资料授权内显式选择 semantic 搜索，仍走原可信读取及回执链；未配置时不静默改用外部模型。
 
+涉及 CEO 拟案、补岗、交办或授权的更新，打包前在插件目录运行 `node scripts/test.mjs ceo-goal-update-regression.test.mjs`。需按下文设置 `DSH_APP_ASAR`。这 12 道合成题检查归属、追问和补岗回填，另检查董事长决策及验收条目。真实模型质量按单独获准的同题复测记录。
+
 版本页负责检查、校验和暂存。离线更新包包含固定清单、构建来源及三份运行资产，打包入口为 `scripts/package-update.mjs`。来源、版本及 DSH 兼容、大小、CRC 和 SHA 校验通过后才替换暂存。缺少可信发行资产摘要的离线包会保留来源未认证标记。下次启动前的安装由独立 Windows 维护入口处理。公开发行与正式更新另行验收。
 
 ## 启动与运行间隔巡查

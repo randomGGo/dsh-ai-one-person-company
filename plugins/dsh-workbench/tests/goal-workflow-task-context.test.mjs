@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 async function fixture({ goal = 'Synthetic software delivery', stepTitle = 'Write a result file', acceptance = 'File exists\nContents match the requirement',
-  acceptanceScenarios, acceptanceRoleGuides } = {}) {
+  acceptanceScenarios, acceptanceRoleGuides, steps = null } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-task-context-'));
   const store = new WorkbenchStore(stateDir);
   resources.push({ store, stateDir });
@@ -33,22 +33,25 @@ async function fixture({ goal = 'Synthetic software delivery', stepTitle = 'Writ
   store.saveCard({ ...card, responsibleAgentId: worker.id });
   const root = store.createHandoff({ requestId: randomUUID(), goal, cardId: card.id, agentId: worker.id });
   const workflow = createGoalWorkflowService(store);
-  const step = workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized',
-    steps: [{ title: stepTitle, acceptance, ...(acceptanceScenarios ? { acceptanceScenarios } : {}),
-      ...(acceptanceRoleGuides ? { acceptanceRoleGuides } : {}) }] }).steps[0];
+  const plan = workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized',
+    steps: steps ?? [{ title: stepTitle, acceptance, ...(acceptanceScenarios ? { acceptanceScenarios } : {}),
+      ...(acceptanceRoleGuides ? { acceptanceRoleGuides } : {}) }] });
+  const step = plan.steps[0];
   const start = (id, sessionId = randomUUID()) => {
     const requestId = randomUUID();
-    store.db.prepare("UPDATE workbench_handoffs SET execution_status='running',execution_session_id=?,execution_request_id=? WHERE id=?")
-      .run(sessionId, requestId, id);
+    const grant = store.getNativeTextAuthorization(id);
+    store.db.prepare("UPDATE workbench_handoffs SET execution_status='running',execution_session_id=?,execution_request_id=?,execution_prompt_intent_at=?,execution_prompt_intent_authorization_id=?,execution_prompt_intent_session_id=?,execution_prompt_intent_request_id=? WHERE id=?")
+      .run(sessionId, requestId, new Date().toISOString(), grant?.authorizationId ?? null, grant ? sessionId : null, grant ? requestId : null, id);
     return { handoff: store.getHandoff(id), sessionId, requestId };
   };
-  const dispatch = () => workflow.update({ handoffId: root.id, action: 'dispatch', stepId: step.id }).steps[0].childHandoffId;
-  const complete = (id, summary) => {
+  const dispatch = (stepId = step.id) => workflow.update({ handoffId: root.id, action: 'dispatch', stepId }).steps
+    .find((item) => item.id === stepId).childHandoffId;
+  const complete = (id, summary, stepId = step.id) => {
     store.db.prepare("UPDATE workbench_handoffs SET execution_status='completed',execution_result_json=? WHERE id=?")
       .run(JSON.stringify({ version: 1, summary, metrics: [] }), id);
-    workflow.update({ handoffId: root.id, action: 'submit', stepId: step.id });
+    workflow.update({ handoffId: root.id, action: 'submit', stepId });
   };
-  return { store, root, worker, reviewer, workflow, step, start, dispatch, complete };
+  return { store, root, worker, reviewer, workflow, step, steps: plan.steps, start, dispatch, complete };
 }
 
 it.each([['开发一个订单管理系统', 'reviewer'], ['用已有的新钓场实拍素材剪成片', 'contentReviewer']])(
@@ -123,6 +126,102 @@ it('tells the executor that result JSON follows real work and reports only autho
   expect(context).toContain('目标不明确或工具未获授权时停止并如实报告阻塞');
 });
 
+it('freezes only the accepted immediate predecessor summary into the matching executor attempt', async () => {
+  const f = await fixture({ goal: 'Deliver the synthetic project in two steps', steps: [
+    { title: 'Prepare the interface', acceptance: 'Interface output is ready' },
+    { title: 'Connect the interface', acceptance: 'Connection uses the accepted interface output' },
+  ] });
+  const [first, second] = f.steps;
+  f.store.db.exec('CREATE TABLE archive_workspace_card_links (card_id TEXT NOT NULL, rel_path TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(card_id, rel_path))');
+  const firstHandoff = f.dispatch(first.id);
+  const provider = 'synthetic', model = 'synthetic';
+  const preview = f.store.previewNativeTextAuthorization({ handoffId: firstHandoff, provider, model });
+  const plainTextGrant = f.store.issueNativeTextAuthorization({ handoffId: firstHandoff, authorizationId: randomUUID(), provider, model,
+    modelSelection: preview.modelSelection, snapshotDigest: preview.snapshotDigest, instructionsDigest: preview.instructionsDigest,
+    expectedPreviewDigest: preview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: false }),
+    expiresAt: Date.now() + 60_000, maxModelRequests: 2, allowArchiveExcerpts: false, allowDshFileTools: false });
+  f.start(firstHandoff);
+  f.complete(firstHandoff, 'Accepted interface contract: /synthetic/interface.json', first.id);
+  const reviewAssignment = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: first.id,
+    reviewerAgentId: f.reviewer.id });
+  const reviewInput = f.start(reviewAssignment.reviewHandoffId);
+  const reviewPacket = JSON.parse(f.workflow.getTaskContextForPrompt(reviewInput).split('\n')[1]);
+  f.workflow.update({ handoffId: f.root.id, action: 'review', stepId: first.id, decision: 'accept', note: 'Synthetic output accepted',
+    attempt: reviewPacket.attempt, resultDigest: reviewPacket.resultDigest,
+    checks: reviewPacket.acceptanceItems.map((item) => ({ itemId: item.id, status: 'passed', evidence: 'Synthetic acceptance evidence' })) });
+  expect(() => f.workflow.getTaskContextForPrompt(reviewInput)).toThrow('goal-workflow-task-context-stale');
+
+  const nextHandoff = f.dispatch(second.id);
+  const nextInput = f.start(nextHandoff);
+  const nextPacket = JSON.parse(f.workflow.getTaskContextForPrompt(nextInput).split('\n')[1]);
+  expect(nextPacket).toMatchObject({ goal: f.root.snapshot.goal, rootHandoffId: f.root.id, stepId: second.id, attempt: 1,
+    precedingStep: { id: first.id, attempt: 1, status: 'accepted', summary: 'Accepted interface contract: /synthetic/interface.json' } });
+  expect(nextPacket.precedingStep).not.toHaveProperty('sourceAuthorizationId');
+  expect(nextPacket.precedingStep.resultDigest).toMatch(/^[a-f0-9]{64}$/);
+  expect(nextPacket.precedingStep).not.toHaveProperty('result');
+  expect(nextInput.handoff.snapshot.workflowContext).toEqual(expect.objectContaining({ rootGoal: f.root.snapshot.goal,
+    precedingStep: expect.objectContaining({ id: first.id, summary: 'Accepted interface contract: /synthetic/interface.json',
+      sourceAuthorizationId: plainTextGrant.authorizationId }) }));
+  expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('不授予文件、资料、工具或写入权限');
+  f.store.db.prepare("UPDATE workbench_handoffs SET execution_prompt_intent_authorization_id='different-grant' WHERE id=?").run(firstHandoff);
+  expect(() => f.workflow.getTaskContextForPrompt(nextInput)).toThrow('goal-workflow-predecessor-grant-changed');
+  f.store.db.prepare('UPDATE workbench_handoffs SET execution_prompt_intent_authorization_id=? WHERE id=?')
+    .run(plainTextGrant.authorizationId, firstHandoff);
+
+  const row = f.store.db.prepare('SELECT workflow_json FROM workbench_goal_workflows WHERE handoff_id=?').get(f.root.id);
+  const changed = JSON.parse(row.workflow_json);
+  changed.steps[0].result.summary = 'Changed after dispatch';
+  changed.steps[0].attempts[0].result.summary = 'Changed after dispatch';
+  f.store.db.prepare('UPDATE workbench_goal_workflows SET workflow_json=? WHERE handoff_id=?').run(JSON.stringify(changed), f.root.id);
+  expect(() => f.workflow.getTaskContextForPrompt(nextInput)).toThrow('goal-workflow-predecessor-result-changed');
+});
+
+it('does not forward previous result material when no accepted predecessor exists', async () => {
+  const f = await fixture();
+  const child = f.dispatch();
+  const input = f.start(child);
+  const context = f.workflow.getTaskContextForPrompt(input);
+  expect(JSON.parse(context.split('\n')[1])).not.toHaveProperty('precedingStep');
+  expect(context).toContain('只有经精确Native授权证明上一任务未获档案摘录和DSH文件工具权限时才包含summary');
+  expect(f.workflow.getTaskContextForPrompt({ handoff: f.root })).toBeNull();
+
+  const saved = f.store.db.prepare('SELECT workflow_json FROM workbench_goal_workflows WHERE handoff_id=?').get(f.root.id);
+  const relation = JSON.parse(saved.workflow_json);
+  delete relation.steps[0].attempts[0].workflowContextDigest;
+  f.store.db.prepare('UPDATE workbench_goal_workflows SET workflow_json=? WHERE handoff_id=?')
+    .run(JSON.stringify(relation), f.root.id);
+  const legacyHandoff = f.store.getHandoff(child);
+  delete legacyHandoff.snapshot.workflowContext;
+  f.store.db.prepare('UPDATE workbench_handoffs SET snapshot_json=? WHERE id=?').run(JSON.stringify(legacyHandoff.snapshot), child);
+  const legacyInput = { ...input, handoff: f.store.getHandoff(child) };
+  const legacyContext = f.workflow.getTaskContextForPrompt(legacyInput);
+  expect(JSON.parse(legacyContext.split('\n')[1])).not.toHaveProperty('goal');
+  expect(JSON.parse(legacyContext.split('\n')[1])).toMatchObject({ role: 'executor', title: 'Write a result file' });
+});
+
+it('keeps an accepted predecessor metadata-only when its exact Native grant is absent', async () => {
+  const f = await fixture({ steps: [
+    { title: 'Prepare restricted material', acceptance: 'Prepared material is ready' },
+    { title: 'Use accepted material', acceptance: 'Uses accepted material' },
+  ] });
+  const [first, second] = f.steps;
+  const firstHandoff = f.dispatch(first.id);
+  f.start(firstHandoff);
+  f.complete(firstHandoff, 'Do not copy this unproven summary into another Agent prompt', first.id);
+  const assignment = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: first.id, reviewerAgentId: f.reviewer.id });
+  const reviewInput = f.start(assignment.reviewHandoffId);
+  const review = JSON.parse(f.workflow.getTaskContextForPrompt(reviewInput).split('\n')[1]);
+  f.workflow.update({ handoffId: f.root.id, action: 'review', stepId: first.id, decision: 'accept', note: 'Accepted for workflow',
+    attempt: review.attempt, resultDigest: review.resultDigest,
+    checks: review.acceptanceItems.map((item) => ({ itemId: item.id, status: 'passed', evidence: 'Synthetic acceptance evidence' })) });
+  const secondHandoff = f.dispatch(second.id);
+  const packet = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(secondHandoff)).split('\n')[1]);
+  expect(packet.precedingStep).toMatchObject({ id: first.id, attempt: 1, status: 'accepted' });
+  expect(packet.precedingStep.resultDigest).toMatch(/^[a-f0-9]{64}$/);
+  expect(packet.precedingStep).not.toHaveProperty('summary');
+  expect(JSON.stringify(packet)).not.toContain('Do not copy this unproven summary');
+});
+
 it('gives a CEO root task a planning entry and eligible employee identities without starting work', async () => {
   const f = await fixture();
   ensureDefaultOrganization(f.store);
@@ -150,6 +249,8 @@ it('gives the independent reviewer current result identity and itemized acceptan
   const packet = JSON.parse(context.split('\n')[1]);
   expect(packet).toMatchObject({ role: 'reviewer', rootHandoffId: f.root.id, stepId: f.step.id, attempt: 1,
     sourceHandoffId: child, result: { summary: 'Created result.txt; contents still need independent verification' } });
+  expect(packet).not.toHaveProperty('goal');
+  expect(packet).not.toHaveProperty('precedingStep');
   expect(packet.resultDigest).toMatch(/^[a-f0-9]{64}$/);
   expect(packet.acceptanceItems).toHaveLength(2);
   expect(context).toContain('仅在实际核实后标passed');

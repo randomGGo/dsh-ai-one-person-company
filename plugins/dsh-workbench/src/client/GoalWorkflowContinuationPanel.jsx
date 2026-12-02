@@ -464,6 +464,10 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     {grant === undefined ? null : grant && !renewing ? <>
       {refreshingGrant ? <p role="status">正在读取续签前最新授权和累计用量…</p>
         : <p>状态：{statusText[grant.status] ?? grant.status} · 已派发 {grant.dispatches}/{grant.maxDispatches} · 已用模型请求 {grant.modelRequests}/{grant.maxModelRequests}</p>}
+      {['budget-exhausted', 'dispatch-limit-reached'].includes(grant.status) && <section aria-label="需董事长决定">
+        <h5>需董事长决定 · 追加执行额度</h5>
+        <p>建议先核对当前结果和剩余步骤。追加额度前，后续步骤保持暂停。</p>
+      </section>}
       {grant.policy?.fileTools?.selection && <p>文件工作区：{grant.policy.fileTools.selection.workspaceCanonicalPath}；执行者按DSH预设处理，独立审核者只读。</p>}
       {grant.reason && <p>{grant.reason === 'stage-result-unknown' ? '阶段结果未知；系统不会自动重发。请先核对原任务。'
         : grant.reason === 'goal-workflow-controlled-wait' ? '受控Native额度已用尽，来源任务仍未完成；请核对原终态和B07续作包。'

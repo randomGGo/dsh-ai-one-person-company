@@ -223,7 +223,8 @@ describe('Owner task continuation panel interactions', () => {
       && item.props.max === '43200');
     updatedDuration.props.onChange({ target: { value: '10' } });
     tree = renderNativeAuthorization(props);
-    await button(tree, '保存续作授权').props.onClick();
+    button(tree, '保存续作授权').props.onClick({ currentTarget: { ownerDocument: { activeElement: null } } });
+    await new Promise(setImmediate);
     expect(issued).toMatchObject({ handoffId: 'synthetic-controlled-handoff', forContinuation: true,
       expectedControlledContinuationDigest: 'd'.repeat(64), maxModelRequests: 1, allowArchiveExcerpts: false });
     expect(issued.expiresAt).toBeGreaterThan(Date.now() + 9 * 60_000);

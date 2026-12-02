@@ -249,6 +249,58 @@ describe('CEO goal planning service', () => {
     expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows').get().count)).toBe(1);
   });
 
+  it.each(['new', 'existing'])('assigns the saved hire through the CEO proposal for %s projects', async kind => {
+    const { stateDir, store, otherCard, target, service } = await fixture();
+    const projectName = kind === 'new' ? '拟建合成业务' : otherCard.projectName;
+    if (kind === 'existing') store.saveCard({ ...store.getCard(otherCard.id), responsibleAgentId: null });
+    const proposed = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = { kind, reason: '缺专岗', ownerId: null, missingRole: '演示执行岗',
+      ...(kind === 'new' ? { title: '拟建卡', projectName } : { cardId: otherCard.id }),
+      steps: [{ title: '制作交付', acceptance: '完成交付核对' }] };
+    completePlan(store, proposed, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    const counts = () => ['workbench_cards', 'workbench_handoffs'].map(table =>
+      store.db.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get().total);
+    const initial = counts();
+    const input = { targetId: target.id, handoffId: ready.handoffId, proposalDigest: ready.proposalDigest,
+      projectName, input: { requestId: randomUUID(), name: '演示执行岗', projectName } };
+    const [saved, replay] = await Promise.all([service.createCeoStaffingAgent(input), service.createCeoStaffingAgent(input)]);
+    expect(replay).toEqual(saved);
+    expect(counts()).toEqual(initial);
+    const staffed = service.getCeoGoalPlan({ targetId: target.id });
+    expect(staffed).toMatchObject({ status: 'ready', proposalDigest: ready.proposalDigest, staffedOwnerId: saved.id });
+    const reopened = new WorkbenchStore(stateDir);
+    stores.push(reopened);
+    const reloadedPlanner = createCeoGoalPlanning({ store: reopened, goalWorkflow: createGoalWorkflowService(reopened),
+      unassignedTargetHandoff: createUnassignedTargetHandoffService(reopened), isOwnerAction: () => true });
+    expect(reloadedPlanner.getCeoGoalPlan({ targetId: target.id }).staffedOwnerId).toBe(saved.id);
+    await expect(service.createCeoStaffingAgent({ ...input, input: { ...input.input, requestId: randomUUID(), name: '重复演示执行岗' } }))
+      .rejects.toThrow('ceo-plan-staffing-already-filled');
+    const receipt = service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan: { ...plan, ownerId: staffed.staffedOwnerId } });
+    expect(store.getCard(receipt.cardId)).toMatchObject({ projectName, responsibleAgentId: saved.id });
+    expect(store.getHandoff(receipt.firstTaskId)).toMatchObject({ agentId: saved.id, execution: { status: 'pending' } });
+  });
+
+  it('keeps ordinary clarification and a board decision separate, and reads itemized acceptance', () => {
+    const snapshot = { purpose: 'query', goal: '给青河写一份安装指南',
+      queryScope: { version: 1, kind: 'question-only' },
+      ceoPlanScope: { cards: [], members: [], clarification: '' } };
+    const read = value => JSON.parse(parseExecutionOutput(JSON.stringify(value), snapshot).summary);
+    const question = { kind: 'question', reason: '对象不清', question: '指南给谁看？' };
+    expect(read(question)).toEqual(question);
+    const decision = { category: 'budget', recommendation: '先按现有投入完成首批',
+      impact: '新增环境需要额外投入' };
+    expect(read({ ...question, decision })).toEqual({ ...question, decision });
+    expect(() => read({ ...question, decision: { ...decision, category: 'routine_rework' } }))
+      .toThrow('ceo-plan-invalid');
+    const plan = { kind: 'new', reason: '新业务', title: '安装指南', projectName: '青河',
+      steps: [{ title: '写指南', checks: ['确认可见成功结果', '保留回退路径', '保留回退路径'] }] };
+    expect(() => read({ ...plan, decision })).toThrow('ceo-plan-invalid');
+    expect(read(plan).steps[0].acceptance).toBe('确认可见成功结果\n保留回退路径');
+    expect(buildExecutionPrompt(snapshot)).toContain('本次目标已有本地流程模板');
+  });
+
   it('rejects staffing when the CEO proposal became stale before save', async () => {
     const { store, globalOwner, card, otherCard, target, service } = await fixture();
     const prepared = service.prepareCeoGoalPlan({ targetId: target.id });

@@ -2051,6 +2051,7 @@ export class WorkbenchStore {
           // temporary Agent row before any profile file is created.
           replay=receipt();if(replay)throw duplicate;
           this.saveAgentProfile(agent, profile, generatedFiles, { recordVersion: true });
+          plannedProject?.onSaved?.(agent);
           if(requestId!==undefined)this.db.prepare('INSERT INTO workbench_agent_create_receipts VALUES(?,?,?,?)')
             .run(requestId,digest,JSON.stringify(this.agentProfile(agent)),new Date().toISOString());
         }, plannedProject?.admit);
@@ -2881,9 +2882,24 @@ export class WorkbenchStore {
     });
   }
 
-  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null } = {}) {
+  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, workflowContext = null } = {}) {
     if (typeof requireNew !== 'boolean') throw new Error('invalid-handoff-require-new');
     if (onCreated !== null && typeof onCreated !== 'function') throw new Error('invalid-handoff-callback');
+    if (workflowContext !== null && (!workflowContext || workflowContext.version !== 1
+      || typeof workflowContext.rootGoal !== 'string' || workflowContext.rootGoal.length > 500
+      || typeof workflowContext.rootHandoffId !== 'string' || workflowContext.rootHandoffId.length > 80
+      || typeof workflowContext.stepId !== 'string' || workflowContext.stepId.length > 80
+      || !Number.isSafeInteger(workflowContext.attempt) || workflowContext.attempt < 1
+      || workflowContext.precedingStep !== null && (!workflowContext.precedingStep
+        || typeof workflowContext.precedingStep.id !== 'string' || workflowContext.precedingStep.id.length > 80
+        || !Number.isSafeInteger(workflowContext.precedingStep.attempt) || workflowContext.precedingStep.attempt < 1
+        || workflowContext.precedingStep.status !== 'accepted'
+        || typeof workflowContext.precedingStep.resultDigest !== 'string' || !/^[a-f0-9]{64}$/.test(workflowContext.precedingStep.resultDigest)
+        || workflowContext.precedingStep.summary !== undefined && (typeof workflowContext.precedingStep.summary !== 'string'
+          || workflowContext.precedingStep.summary.length > 2000 || typeof workflowContext.precedingStep.sourceAuthorizationId !== 'string'
+          || workflowContext.precedingStep.sourceAuthorizationId.length > 120)))) {
+      throw new Error('invalid-workflow-handoff-context');
+    }
     if (Object.hasOwn(input ?? {}, 'purpose') || input?.query !== undefined && input.query !== true) throw new Error('invalid-handoff-query');
     const query = input?.query === true;
     const intent = normalizeHandoffIntent(input?.intent);
@@ -2903,8 +2919,8 @@ export class WorkbenchStore {
     const requestId = requiredText(input.requestId, 'request-id', 80);
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) throw new Error('invalid-request-id');
     const signature = temporaryReason === null
-      ? handoffSignature({ goal, cardId, agentId, ...(query ? { query: true, ...(queryScope ? { queryScope } : {}) } : {}), ...(intent ? { intent } : {}) })
-      : JSON.stringify([goal, cardId, agentId, temporaryReason, ...(intent ? [{ intent }] : [])]);
+      ? handoffSignature({ goal, cardId, agentId, ...(query ? { query: true, ...(queryScope ? { queryScope } : {}) } : {}), ...(intent ? { intent } : {}), ...(workflowContext ? { workflowContext } : {}) })
+      : JSON.stringify([goal, cardId, agentId, temporaryReason, ...(intent ? [{ intent }] : []), ...(workflowContext ? [{ workflowContext }] : [])]);
     return this.transaction(() => {
       const prior = this.db.prepare('SELECT * FROM workbench_handoffs WHERE request_id = ?').get(requestId);
       if (prior) {
@@ -2938,6 +2954,7 @@ export class WorkbenchStore {
         card: card ?? null,
         ...(queryScope ? { queryScope } : {}),
         ...(ceoPlanScope && { ceoPlanScope }),
+        ...(workflowContext ? { workflowContext: structuredClone(workflowContext) } : {}),
         ...(query ? { queryThread: { threadId: queryThreadId, turnNumber: 1 }, queryHistory: [] } : {}),
         ...(intent ? { intent } : {}),
         agent: {

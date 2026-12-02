@@ -1,8 +1,10 @@
 import { normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 
 const present = value => typeof value === 'string' && Boolean(value.trim());
 
 export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
+  const template = businessWorkflowTemplateForGoal(goal);
   const members = scope.members.map(({ name, projectName, roleLabel }, index) => ({
     ref: 'M' + (index + 1), name, projectName, roleLabel,
   }));
@@ -19,12 +21,15 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
     '先判断归属，再安排执行人和交付步骤。直接输出一个方案 JSON 对象。每次只选以下一种格式，示例的值要换成实际内容。',
     '① question：目标只有通用动作、文件名称或计划类型，归属或交付依据不够时，先问最关键的一个问题；无需写计划或猜新业务。',
     '{"kind":"question","reason":"无法确定业务归属","question":"这份交接记录要沿用哪个业务，还是新建业务？"}',
+    '重大事项也用 question。仅在必须改变已确认的方向、新增长期岗位、追加原定投入或扩大资料范围时，加 decision 对象，category 对应 direction、permanent_staffing、budget、data_access，recommendation 写 CEO 建议，impact 写影响。缺少普通交付信息时直接追问，临时补位走方案。不把用户的答复当成工具或费用授权。',
+    '{"kind":"question","reason":"需要追加投入","question":"是否追加本次计划的投入？","decision":{"category":"budget","recommendation":"保持现有投入并缩小首批范围","impact":"追加投入才可一次覆盖全部范围"}}',
     '② existing：用户已选卡、明确点名沿用，或从明确范围可确定使用现有业务。cardRef 必填，只用候选卡片里的 C 编号。memberRef 只用候选成员里的 M 编号或 null。已有且合适的卡片负责人优先。',
-    '{"kind":"existing","reason":"沿用已有业务","cardRef":"C1","memberRef":"M1","missingRole":null,"steps":[{"title":"整理实际交付物","acceptance":"写清用户要求核对的内容"}]}',
+    '{"kind":"existing","reason":"沿用已有业务","cardRef":"C1","memberRef":"M1","missingRole":null,"steps":[{"title":"整理实际交付物","checks":["写清用户要求核对的内容"]}]}',
     '③ new：用户已明确新建或提供明确的新业务。title 和 projectName 都必填，即使缺岗。projectName 取自目标或补充里已说明的业务名称；只在名字确实需要用户确认时用 question。',
-    '{"kind":"new","reason":"用户要求新建","title":"松溪仓库库存记录","projectName":"松溪仓库","memberRef":null,"missingRole":"库存记录员","steps":[{"title":"制作库存记录表","acceptance":"列出物品名称、数量和盘点日期"}]}',
+    '{"kind":"new","reason":"用户要求新建","title":"松溪仓库库存记录","projectName":"松溪仓库","memberRef":null,"missingRole":"库存记录员","steps":[{"title":"制作库存记录表","checks":["列出物品名称、数量和盘点日期"]}]}',
     '仅在用户要求适配具体岗位且候选没有合适人员时，memberRef 填 null，missingRole 填岗位名称；通用协调者不替代指定岗位。未要求专岗的一般文字交付可选择有对应能力、项目范围相符的成员，例如通用项目管理；missingRole 填 null。',
-    '简单目标通常只安排一步，直接产出用户所需的交付物，不把建卡、招人或确认当成执行步骤。验收逐项覆盖目标，确保结果可核对。reason 最多 240 字，每步标题及验收合计最多 480 字。仅明确要求落盘文件时才填 executionKind: "file_write" 和相对路径 requiredFiles。不要声称已执行。',
+    '简单目标通常只安排一步，直接产出用户所需的交付物，不把建卡、招人或确认当成执行步骤。验收逐项覆盖目标，确保结果可核对。reason 最多 240 字，每步标题及验收合计最多 480 字。提交前逐项对照目标和补充，确认每一项都有可核对的验收条目；缺漏先自行补齐。用 steps[].checks 字符串数组逐条写验收，每条表达一个检查点。清单有顺序要求时说明先后，报名说明写提交方式，涉及推荐数量时写判断依据，未完成项写后续处理人。仅明确要求落盘文件时才填 executionKind: "file_write" 和相对路径 requiredFiles。不要声称已执行。',
+    ...(template ? [`本次目标已有本地流程模板。沿用匹配的分工、交付和复核步骤，按目标调整细节，不要扩权限：${JSON.stringify(template.steps)}`] : []),
   ].join('\n');
 }
 
@@ -35,6 +40,7 @@ export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
     return normalizeCeoGoalPlan({ ...value, kind: 'question' });
   }
 
+  if (value.decision != null && value.kind !== 'question') throw new Error('ceo-plan-invalid');
   if (!['existing', 'new'].includes(value.kind)) return normalizeCeoGoalPlan(value);
   const input = goal + '\n' + (scope.clarification ?? '');
   const cardFromRef = scope.cards.find((card, index) => value.cardRef === 'C' + (index + 1));
@@ -61,5 +67,11 @@ export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
     ? scope.members.find(member => member.id === card.responsibleAgentId)
     : null;
   const owner = present(value.missingRole) ? null : [assigned, selected].find(member => member && eligible(member));
-  return normalizeCeoGoalPlan({ ...value, ownerId: owner?.id ?? null, cardId: card?.id });
+  const steps = Array.isArray(value.steps) ? value.steps.map(step => {
+    if (!Array.isArray(step?.checks) || !step.checks.length || step.checks.length > 20
+      || step.checks.some(check => !present(check) || /[\r\n]/u.test(check))) return step;
+    const checks = [...new Set(step.checks.map(check => check.trim()))];
+    return { ...step, acceptance: checks.join('\n') };
+  }) : value.steps;
+  return normalizeCeoGoalPlan({ ...value, ownerId: owner?.id ?? null, cardId: card?.id, steps });
 }

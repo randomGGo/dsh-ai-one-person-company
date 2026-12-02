@@ -1,5 +1,12 @@
 import { GOAL_WORKFLOW_CHILD_GOAL_LIMIT, GOAL_WORKFLOW_MAX_STEPS, goalWorkflowAcceptanceLines } from './goal-workflow-acceptance.mjs';
 
+export const CEO_DECISION_LABELS = Object.freeze({
+  direction: '方向变更',
+  permanent_staffing: '新增长期岗位',
+  budget: '追加投入',
+  data_access: '扩大资料范围',
+});
+
 function text(value, maximum) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > maximum) throw new Error('ceo-plan-invalid');
   return value.trim();
@@ -8,7 +15,15 @@ function text(value, maximum) {
 export function normalizeCeoGoalPlan(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('ceo-plan-invalid');
   const reason = text(input.reason, 240);
-  if (input.kind === 'question') return { kind: 'question', reason, question: text(input.question, 240) };
+  if (input.kind === 'question') {
+    const question = { kind: 'question', reason, question: text(input.question, 240) };
+    const decision = input.decision;
+    if (decision == null) return question;
+    if (typeof decision !== 'object' || Array.isArray(decision)
+      || !Object.hasOwn(CEO_DECISION_LABELS, decision.category)) throw new Error('ceo-plan-invalid');
+    return { ...question, decision: { category: decision.category,
+      recommendation: text(decision.recommendation, 240), impact: text(decision.impact, 240) } };
+  }
   if (!['existing', 'new'].includes(input.kind) || !Array.isArray(input.steps) || !input.steps.length
     || input.steps.length > GOAL_WORKFLOW_MAX_STEPS) throw new Error('ceo-plan-invalid');
   const steps = input.steps.map(step => {

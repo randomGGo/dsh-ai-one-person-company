@@ -5254,8 +5254,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               savedDraft={ceoPlanningDrafts[item.id]?.adapter === adapter ? ceoPlanningDrafts[item.id].draft : null}
               onDraftChange={draft => setCeoPlanningDrafts(old => ({ ...old, [item.id]: { adapter, draft } }))}
               onStaffing={({ projectName, missingRole, firstStep, plannedProject }) => {
-                const ceoStaffing = projectName && plannedProject && !workspace.cards.some(card => card.projectName === projectName)
-                  ? plannedProject : null;
+                const ceoStaffing = projectName ? plannedProject : null;
                 const workflow = projectName && teamWorkflowForGoal(item.goal, projectName, staffingRoster);
                 if (!ceoStaffing && workflow?.staffing.some(role => !role.candidates.length && (!missingRole || role.roleLabel === missingRole))) {
                   openTeamProposal(workflow, item.goal, { target: deskTarget });
