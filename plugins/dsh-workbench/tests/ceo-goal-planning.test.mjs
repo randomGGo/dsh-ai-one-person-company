@@ -8,7 +8,20 @@ import { WorkbenchStore } from '../src/host/store.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { createUnassignedTargetHandoffService } from '../src/host/unassigned-target-handoff.mjs';
 import { createCeoGoalPlanning } from '../src/host/ceo-goal-planning.mjs';
-import { buildExecutionPrompt } from '../src/host/execution.mjs';
+import { buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
+
+it('reads direct CEO plan JSON and preserves the legacy response contract', () => {
+  const plan = { kind: 'question', reason: '交付对象不明', question: '这份指南给谁使用？' };
+  const json = JSON.stringify(plan);
+  const snapshot = { purpose: 'query', ceoPlanScope: { cards: [], members: [] } };
+  expect(parseExecutionOutput(json, snapshot)).toEqual({ summary: json, metrics: [] });
+  const fence = String.fromCharCode(96).repeat(3);
+  expect(parseExecutionOutput(fence + 'json\n' + json + '\n' + fence, snapshot)).toEqual({ summary: json, metrics: [] });
+  expect(parseExecutionOutput(JSON.stringify({ version: 1, summary: json, metrics: [] }), snapshot))
+    .toEqual({ summary: json, metrics: [] });
+  expect(() => parseExecutionOutput(JSON.stringify({ ...plan, metrics: [{ id: 'any' }] }), snapshot)).toThrow('不得回写指标');
+  expect(() => parseExecutionOutput(json, { purpose: 'query' })).toThrow('不符合结构化结果格式');
+});
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 
@@ -79,6 +92,7 @@ describe('CEO goal planning service', () => {
     } });
     const prompt = buildExecutionPrompt(query.snapshot);
     expect(prompt).toContain(JSON.stringify(prepared.scope));
+    expect(prompt).toContain('直接输出一个方案 JSON 对象');
     expect(prompt).not.toContain(card.description);
     expect(prompt).not.toContain('指标');
 
