@@ -94,6 +94,7 @@ export function TaskRecoveryPanel({ adapter, handoff, continuationAvailable = fa
         <p>当前记录：{model.task.status}。{model.task.evidence}</p>
         {model.task.pauseReason && <p>暂停原因：{model.task.pauseReason}</p>}
         <p>{model.task.continuation}</p>
+        <p><b>原任务成果：</b>{model.resultEvidence.summary}</p>
         {continuationAvailable && <a className="text-link" href={`#task-continuation-${handoff.id}`} onClick={(event) => {
           if (onOpenContinuation?.()) event.preventDefault();
         }}>前往续作核对</a>}

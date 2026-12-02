@@ -8,6 +8,7 @@ export function summarizeTaskFailure(execution) {
   const diagnostic = execution.diagnostic;
   const terminal = diagnostic?.reasonKind === 'completed';
   const rateLimit = diagnostic?.code === 'RATE_LIMIT';
+  const outputFormatFailure = terminal && execution.error === 'execution-output-invalid';
   const modelPermissionDenied = !terminal && ['native-text-model-request-not-authorized', 'native-text-model-route-not-authorized']
     .includes(diagnostic?.internalNativeError);
   const telemetry = execution.telemetry;
@@ -15,20 +16,28 @@ export function summarizeTaskFailure(execution) {
   const requestPresent = typeof execution.requestId === 'string' && execution.requestId.trim().length > 0;
   const telemetryMatches = sessionPresent && requestPresent
     && telemetry?.sessionId === execution.sessionId && telemetry?.requestId === execution.requestId;
+  const category = rateLimit && !terminal ? 'rate-limit' : modelPermissionDenied ? 'authorization'
+    : outputFormatFailure ? 'result-format' : terminal ? 'result-check' : execution.status === 'interrupted' ? 'interrupted' : 'unknown';
   let lastConfirmed = null;
   if (terminal) lastConfirmed = 'DSH 回合已结束，尚不能确认任务完成';
   else if (telemetryMatches && recordedTime(telemetry.firstVisibleAt)) lastConfirmed = '已记录本次请求的可见输出，结果未确认';
   else if (sessionPresent) lastConfirmed = '已记录关联会话，后续步骤未确认';
   return {
     status: execution.status,
-    step: terminal && !rateLimit ? '结果校验或写回' : rateLimit && !terminal ? '模型请求（触发频率限制）'
+    category,
+    step: outputFormatFailure ? '执行结果格式校验' : terminal && !rateLimit ? '结果校验或写回' : rateLimit && !terminal ? '模型请求（触发频率限制）'
       : modelPermissionDenied ? '模型权限检查未通过' : null,
     lastConfirmed,
-    nextAction: execution.status === 'interrupted'
-      ? '只读核对原会话及已保存结果后，再决定是否续作'
-      : terminal ? '检查结果校验或写回记录；不会自动重试'
-        : modelPermissionDenied ? '打开「查看故障记录」，检查能否重新启动。'
-          : '查看失败原因和已保存结果；不会自动重试',
+    nextAction: execution.status === 'interrupted' || rateLimit || terminal
+      ? '先在原任务中核对已有结果与续作条件；不会自动重试或创建新任务'
+      : modelPermissionDenied ? '先核对原任务结果与当前授权，再检查续作条件'
+        : '查看原任务的失败原因与已有结果，再决定下一步',
+    recoveryCondition: category === 'rate-limit' ? '等待频率限制解除，再检查原任务的续作条件。'
+      : category === 'authorization' ? '当前授权通过核对后，再检查原任务的续作条件。'
+      : category === 'result-format' ? '先核对回合结束后的原始结果与结构化格式提示；不要重派整项任务。'
+        : category === 'result-check' ? '先核对回合结束后生成的结果和写回记录。'
+          : category === 'interrupted' ? '先核对原会话和已保存结果；冷重开记录本身不能证明原会话仍可连接。'
+            : '先查看原任务记录；未核实原因前不要重派。',
   };
 }
 

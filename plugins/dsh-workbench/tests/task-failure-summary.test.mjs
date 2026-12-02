@@ -8,9 +8,11 @@ import { summarizeTaskFailure, taskFailureEventContext } from '../src/client/tas
 describe('task failure summaries only use recorded evidence', () => {
   it('does not fabricate a failed step or confirmed progress', () => {
     expect(summarizeTaskFailure({ status: 'failed', error: '模型、会话、结果', requestId: 'r', promptIntentAt: '2026-11-23T01:00:00Z' }))
-      .toEqual({ status: 'failed', step: null, lastConfirmed: null, nextAction: '查看失败原因和已保存结果；不会自动重试' });
+      .toMatchObject({ status: 'failed', category: 'unknown', step: null, lastConfirmed: null,
+        nextAction: expect.stringContaining('原任务') });
     expect(summarizeTaskFailure({ status: 'interrupted', diagnostic: { reasonKind: 'error' } }))
-      .toEqual({ status: 'interrupted', step: null, lastConfirmed: null, nextAction: '只读核对原会话及已保存结果后，再决定是否续作' });
+      .toMatchObject({ status: 'interrupted', category: 'interrupted', step: null, lastConfirmed: null,
+        nextAction: expect.stringContaining('不会自动重试'), recoveryCondition: expect.stringContaining('冷重开记录本身') });
   });
   it('distinguishes rate limiting from a terminal round followed by result failure', () => {
     expect(summarizeTaskFailure({ status: 'failed', diagnostic: { reasonKind: 'error', code: 'RATE_LIMIT' } }).step)
@@ -33,9 +35,21 @@ describe('task failure summaries only use recorded evidence', () => {
     for (const internalNativeError of codes) {
       const summary = summarizeTaskFailure({ status: 'failed', diagnostic: { reasonKind: 'error', internalNativeError } });
       expect(summary.step).toBe('模型权限检查未通过');
-      expect(summary.nextAction).toBe('打开「查看故障记录」，检查能否重新启动。');
+      expect(summary.nextAction).toContain('当前授权');
       expect(summarizeTaskFailure({ status: 'failed', error: internalNativeError }).step).toBeNull();
     }
+  });
+  it('surfaces only code-backed recovery conditions and tells users to stay on the original task', () => {
+    const limited = summarizeTaskFailure({ status: 'failed', diagnostic: { reasonKind: 'error', code: 'RATE_LIMIT' } });
+    expect(limited).toMatchObject({ category: 'rate-limit', step: '模型请求（触发频率限制）' });
+    expect(limited.recoveryCondition).toContain('等待频率限制解除');
+    expect(limited.nextAction).toContain('原任务');
+
+    const terminal = summarizeTaskFailure({ status: 'failed', error: 'execution-output-invalid', diagnostic: { reasonKind: 'completed' } });
+    expect(terminal).toMatchObject({ category: 'result-format', step: '执行结果格式校验' });
+    expect(terminal.recoveryCondition).toContain('结构化格式提示');
+    expect(terminal.nextAction).toContain('不会自动重试');
+    expect(summarizeTaskFailure({ status: 'failed', error: 'native-text-model-route-not-authorized' }).category).toBe('unknown');
   });
   it('renders no failure summary for completed, running or unavailable execution data', () => {
     for (const status of ['completed', 'running', 'queued', undefined]) {
@@ -47,12 +61,24 @@ describe('task failure summaries only use recorded evidence', () => {
     const handoff = { execution: { status: 'failed', error: '<example>', diagnostic: { reasonKind: 'error', code: 'RATE_LIMIT', retry: 0, maxRetries: 5 } } };
     const markup = renderToStaticMarkup(React.createElement(TaskFailureSummary, { handoff }));
     expect(markup).toContain('模型请求（触发频率限制）');
-    expect(markup).toContain('下一步： </b>查看失败原因和已保存结果；不会自动重试');
+    expect(markup).toContain('当前可做： </b>先在原任务中核对已有结果与续作条件；不会自动重试或创建新任务');
     expect(markup).toContain('没有可确认的步骤记录');
+    expect(markup).toContain('已有成果');
+    expect(markup).toContain('不能据此判断没有成果');
+    expect(markup).toContain('不要新建重复交办');
     expect(markup).toContain('<details><summary>查看故障技术记录</summary>');
     expect(markup).toContain('&lt;example&gt;');
     expect(markup).toContain('<code>RATE_LIMIT</code>');
     expect(markup).toContain('0/5');
+  });
+  it('puts the same-task continuation check first when that existing route is available', () => {
+    const markup = renderToStaticMarkup(React.createElement(TaskFailureSummary, {
+      handoff: { id: 'same-task', execution: { status: 'interrupted', result: { summary: 'saved output' } } },
+      continuationAvailable: true, onOpenContinuation: () => true,
+    }));
+    expect(markup).toContain('检查原任务续作条件');
+    expect(markup).toContain('任务记录中有成果，可在本任务的成果区核对。');
+    expect(markup).toContain('不会自动重试或创建新任务');
   });
   it('exports only the bounded task fields and identifies a historical record without an invented time', () => {
     const diagnostic = failureDiagnostic({ status: 'failed', completedAt: '2026-11-23T01:00:00Z',

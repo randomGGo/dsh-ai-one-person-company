@@ -31,6 +31,13 @@ it('shows a workflow-level wait as a step event without assigning its request to
   expect(result.blockers).toMatchObject([{ key: 'external', label: '等待外部条件', attempt: 2, action: { handoffId: 'root', section: 'workflow' } }]);
 });
 
+it('surfaces a recorded failure condition and routes back to recovery evidence', () => {
+  const result = buildTaskDiagnostics({ handoff: { id: 'same-task', execution: {
+    status: 'failed', diagnostic: { reasonKind: 'error', code: 'RATE_LIMIT' }, result: null,
+  } } });
+  expect(result.failureSummary).toMatchObject({ category: 'rate-limit', recoveryCondition: expect.stringContaining('等待频率限制解除') });
+});
+
 it('ties the queue readout to an actual admission record and distinguishes full, spare and unobserved capacity', () => {
   const requestedAt = '2026-11-27T01:02:03.000Z';
   const startedAt = '2026-11-27T01:04:03.000Z';

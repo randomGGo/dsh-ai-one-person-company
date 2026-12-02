@@ -89,8 +89,14 @@ describe('task recovery model', () => {
     expect(model.session.evidence).toContain('没有找到');
     expect(model.files.evidence).toContain('没有已登记');
     expect(model.resultEvidence.hasResult).toBe(true);
+    expect(model.resultEvidence.summary).toContain('此任务记录有已保存结果');
     expect(model.resultEvidence.hasCurrentRequestCheckpoint).toBe(false);
     expect(model.resultEvidence.evidence).toContain('不构成工作区文件备份');
+  });
+
+  it('keeps a missing task result distinct from proof that the original session has no result', () => {
+    const model = buildTaskRecoveryModel({ handoff: { execution: { status: 'interrupted', sessionId: 'session' } } });
+    expect(model.resultEvidence.summary).toContain('不能据此判断没有成果');
   });
 
   it('starts collapsed and does not read host evidence until expanded', () => {

@@ -96,6 +96,9 @@ export function buildTaskRecoveryModel({ handoff, checkpoint = null, checkpointL
     },
     resultEvidence: {
       hasResult: execution.result != null,
+      summary: execution.result != null
+        ? '此任务记录有已保存结果，可在成果区核对。'
+        : '此任务记录暂无成果；需检查原会话及其回执，不能据此判断没有成果。',
       hasCheckpoint: Boolean(checkpoint),
       hasCurrentRequestCheckpoint: Boolean(checkpointSession),
       reviewCount: taskReviews.length,

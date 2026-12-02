@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
+import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { failedExecutionDetails } from './actions.mjs';
 import { describeTodoActivity, matchingQueueWait, pendingWorkflowDecisions, todoActionMatchesTask, workflowDecisionAppliesToTask, workflowParentLink } from './workspace-navigation.mjs';
 
@@ -11,6 +12,7 @@ export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, perm
   const proposed = proposal ? describeTodoActivity(handoff, { proposal }) : null;
   const current = proposed?.label ? proposed : workflowProgress ?? describeTodoActivity(handoff);
   const failure = failedExecutionDetails(handoff);
+  const failureSummary = summarizeTaskFailure(execution);
   const relation = workflow?.handoffId === handoff.id && workflow.status === 'child' ? workflow.taskRelation : null;
   const relatedDecisions = pendingWorkflowDecisions(decisions).filter((decision) => workflowDecisionAppliesToTask(decision, handoff));
   const pendingReview = reviews.find((entry) => entry.handoffId === handoff.id
@@ -48,7 +50,7 @@ export function buildTaskDiagnostics({ handoff, workflow, workflowProgress, perm
     blockers.push({ key: decision.decisionId, label: activity.label, reason: activity.reason, next: activity.next,
       responsible: activity.responsible, attempt: decision.attempt, action: activity.nextAction });
   }
-  return { sessionId: execution.sessionId, requestId: execution.requestId, current, relation, blockers, queueEvidence };
+  return { sessionId: execution.sessionId, requestId: execution.requestId, current, relation, blockers, queueEvidence, failureSummary };
 }
 
 export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff, permissions, reviews, decisions, proposal,
@@ -77,6 +79,11 @@ export function TaskDiagnosticsPanel({ workflowRead, platformAvailable, handoff,
     <summary>任务排查</summary>
     {opened && <>
       <p><b>{workflowProgress ? '当前工作流' : '当前执行'}</b> · {executionLabel}{model.current.recentAt && ` · ${formatDate(model.current.recentAt)}`}</p>
+      {model.failureSummary && <section aria-label="故障后的处理建议">
+        <p><b>故障后的处理：</b>{model.failureSummary.recoveryCondition}</p>
+        <p>{model.failureSummary.nextAction}</p>
+        {sectionLink('recovery', '查看原任务的恢复凭证与已有成果')}
+      </section>}
       <p>执行请求 {model.requestId ? <code>{model.requestId}</code> : '未登记'} · 会话 {model.sessionId ? <code>{model.sessionId}</code> : '未登记'}</p>
       {model.queueEvidence && <>
         <p>入队 {formatDate(model.queueEvidence.requestedAt)} · 启动 {model.queueEvidence.startedAt

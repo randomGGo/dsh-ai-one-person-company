@@ -147,6 +147,19 @@ afterEach(() => {
 });
 
 describe('Owner task continuation panel interactions', () => {
+  it('shows missing resume materials and expired authorization as conditions on the original task', async () => {
+    for (const [blockedReason, expected] of [
+      ['task-continuation-resume-packet-not-ready', '接续资料还未通过核对'],
+      ['task-continuation-authorization-stale', '授权已过期、撤回或用尽'],
+    ]) {
+      hooks.states = [];
+      const adapter = { inspectTaskContinuation: vi.fn().mockResolvedValue({ status: 'blocked', blockedReason }) };
+      const props = { adapter, handoff, authorization, busy: false };
+      await button(render(props), '检查续作条件').props.onClick();
+      expect(textContent(render(props))).toContain(expected);
+    }
+  });
+
   it('retries a timed-out evidence check in place and ignores its late result', async () => {
     vi.useFakeTimers();
     try {

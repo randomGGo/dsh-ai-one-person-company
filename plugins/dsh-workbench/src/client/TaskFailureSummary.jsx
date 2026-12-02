@@ -32,7 +32,8 @@ function FailureEventContext({ execution }) {
   </section>;
 }
 
-export function TaskFailureSummary({ handoff, showGuidance = true, supportEnvironment, archived = false, onReturnToOverview }) {
+export function TaskFailureSummary({ handoff, showGuidance = true, supportEnvironment, archived = false,
+  onReturnToOverview, continuationAvailable = false, onOpenContinuation }) {
   const summary = summarizeTaskFailure(handoff?.execution);
   if (!summary) return null;
   const failure = failedExecutionDetails(handoff);
@@ -44,7 +45,14 @@ export function TaskFailureSummary({ handoff, showGuidance = true, supportEnviro
     <p><b>{summary.status === 'failed' ? '失败环节：' : '中断环节：'}</b>{summary.step ?? '记录未明确指出'}</p>
     {showGuidance && <>
       <p><b>最后确认： </b>{summary.lastConfirmed ?? '没有可确认的步骤记录'}</p>
-      <p><b>下一步： </b>{summary.nextAction}</p>
+      <p><b>当前可做： </b>{summary.nextAction}</p>
+      <p><b>恢复条件： </b>{summary.recoveryCondition}</p>
+      <p><b>已有成果： </b>{handoff.execution?.result != null
+        ? '任务记录中有成果，可在本任务的成果区核对。'
+        : '任务记录未登记成果；请先检查原会话，不能据此判断没有成果。'}</p>
+      {continuationAvailable && typeof onOpenContinuation === 'function'
+        ? <button className="button button-primary" type="button" onClick={() => onOpenContinuation?.()}>检查原任务续作条件</button>
+        : <p>当前没有可用的续作入口。请先核对本任务的故障记录、成果和会话凭证；不要新建重复交办。</p>}
     </>}
     <FailureEventContext execution={handoff.execution} />
     {supportEnvironment && <SupportDiagnostic key={handoff.id} payload={{ ...supportEnvironment, taskFailure: failureDiagnostic(handoff.execution, archived) }}
