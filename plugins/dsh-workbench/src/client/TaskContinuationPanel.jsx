@@ -222,6 +222,7 @@ function continuationErrorMessage(code) {
     'task-continuation-authorization-invalid': '此任务需要续作授权。请先核对上次的成果，再填写本次授权。',
     'task-continuation-authorization-stale': '授权已过期、撤回或用尽。请在核对成果后更新授权。',
     'task-continuation-authorization-changed': '授权范围或使用的模型已改变。请重新检查、授权和批准。',
+    'continuation-native-session-settings-reselection-required': '在新会话继续前，需要重新选择 DSH 工作区和权限预设。当前续作入口无法保存这项选择。可先回主任务核对进展和已有成果。',
     'task-continuation-original-result-review-required': '请核对上次的执行结果后再确认。',
     'task-continuation-original-result-found': '已找回并保存上次的成果，可在任务详情查看。',
     'task-continuation-outcome-unknown': '本次操作的结果待核对。请重新检查原会话与续作条件，再决定下一步。',

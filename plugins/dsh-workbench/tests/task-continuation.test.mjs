@@ -441,6 +441,13 @@ describe('Owner approved cold task continuation', () => {
       permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' },
     } : null;
     const f = await fixture({ realStoreContinuation: true, nativeSessionSettings });
+    if (explicitSettings) {
+      expect(await f.service.inspect({ handoffId: f.handoff.id })).toMatchObject({
+        status: 'blocked', blockedReason: 'continuation-native-session-settings-reselection-required',
+      });
+      expect(f.calls).toEqual({ createCount: 0, promptCount: 0 });
+      f.agentRegistry.liveAgents.set(sourceSessionId, { id: sourceSessionId, session: { id: sourceSessionId }, whenIdle: async () => {} });
+    }
     f.store.db.prepare('UPDATE workbench_native_text_authorizations SET model_requests=max_model_requests WHERE handoff_id=?').run(f.handoff.id);
     const exhausted = f.store.getNativeTextAuthorization(f.handoff.id);
     expect(exhausted.status).toBe('exhausted');
@@ -462,6 +469,14 @@ describe('Owner approved cold task continuation', () => {
     const approved = await f.service.approve({ handoffId: f.handoff.id, expectedEvidence: expected(rechecked.review), confirmOriginalResultReviewed: true });
     expect(approved.status).toBe('approved');
     expect(f.service.getReceipt(approved.receiptId).authorizationId).toBe('owner-grant-renewed');
+    if (explicitSettings) {
+      f.agentRegistry.liveAgents.delete(sourceSessionId);
+      expect(await f.service.continue({ receiptId: approved.receiptId })).toMatchObject({
+        status: 'blocked', blockedReason: 'continuation-native-session-settings-reselection-required',
+      });
+      expect(f.service.getReceipt(approved.receiptId).status).toBe('approved');
+      expect(f.calls).toEqual({ createCount: 0, promptCount: 0 });
+    }
   });
 
   it('continues an unparked interrupted native task once without double counting its occupied slot', async () => {
