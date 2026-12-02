@@ -2,11 +2,49 @@ import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { cardsForSearch, agentBranchIds, attributionHistoryIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, savedGoalAttributionIds, saveOverviewView, rootHandoffForWorkflowDecision, taskGoalPreview, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
+import { cardsForSearch, agentBranchIds, attributionHistoryIds, canInspectTaskContinuation, describeTodoActivity, filterTodoGroups, pendingUserDecisionRequests, pendingWorkflowDecisions, readOverviewView, savedGoalAttributionIds, saveOverviewView, rootHandoffForWorkflowDecision, taskGoalPreview, tasksForGroups, todoActionMatchesTask, todoBadgeCount, todoCount, workflowActionChildIds, workflowDecisionAppliesToTask, WORKSPACE_TABS, WORKSPACE_TAB_HINTS, workspaceTabChangeBlocked } from '../src/client/workspace-navigation.mjs';
 import { AiWorkspacePage, TodoPage } from '../src/client/WorkspacePages.jsx';
 import { ArchiveWorkspace } from '../src/client/ArchiveWorkspace.jsx';
 
 describe('workspace navigation data views', () => {
+  it('counts the current step action once and keeps the worker and reviewer in task history', () => {
+    const parent = { id: 'parent', goal: '主交付', cardId: 'card', execution: { status: 'completed' } };
+    const worker = { id: 'worker', goal: '执行步骤', cardId: 'card', execution: { status: 'pending' } };
+    const reviewer = { id: 'reviewer', goal: '审核步骤', cardId: 'card', execution: { status: 'completed' } };
+    const handoffs = [parent, worker, reviewer];
+    const relations = [
+      { handoffId: worker.id, parentHandoffId: parent.id, stepId: 'step', role: 'executor', attempt: 2 },
+      { handoffId: reviewer.id, parentHandoffId: parent.id, stepId: 'step', role: 'reviewer', attempt: 1, reviewRound: 1 },
+    ];
+    const step = { stepId: 'step', title: '整理并审核', status: 'dispatched', attempt: 2, executionProgress: { status: 'pending' } };
+    const activeWorkflowByTask = new Map([[parent.id, step]]);
+    const count = () => {
+      const children = workflowActionChildIds(handoffs, relations, activeWorkflowByTask);
+      return { children, badge: todoBadgeCount(handoffs, [], [], [], undefined, activeWorkflowByTask, children) };
+    };
+    const { children, badge } = count();
+    expect([...children]).toEqual([worker.id]);
+    expect(badge).toBe(1);
+    const props = { handoffs, cards: [{ id: 'card', title: '交付卡' }], workflowTaskRelations: relations, pendingCount: badge,
+      workflowActionChildren: children, activeWorkflowByTask, executionStatus: status => status, formatDate: () => '合成日期' };
+    const followUp = renderToStaticMarkup(React.createElement(TodoPage, props));
+    expect(followUp).toContain('执行待跟进，1 条任务');
+    expect(followUp).toContain('待我处理 · 1 项');
+    expect(followUp).toContain('子任务待启动');
+    expect(followUp).toContain('执行步骤');
+    const history = renderToStaticMarkup(React.createElement(TodoPage, { ...props, searchState: { filter: 'all', query: '' } }));
+    expect(history).toContain('审核步骤');
+    worker.execution.status = step.executionProgress.status = 'running';
+    expect(count().badge).toBe(0);
+    reviewer.execution.status = 'pending';
+    activeWorkflowByTask.set(parent.id, { ...step, status: 'submitted', attempt: 1, reviewProgress: { status: 'pending', reviewRound: 1 } });
+    expect([...count().children]).toEqual([reviewer.id]);
+    expect(count().badge).toBe(0);
+    reviewer.execution.status = 'failed';
+    activeWorkflowByTask.get(parent.id).reviewProgress.status = 'failed';
+    expect(count().badge).toBe(1);
+  });
+
   it('groups linked execution and review tasks under their main delivery and keeps search and filters direct', () => {
     const parent = { id: '11111111-1111-4111-8111-111111111111', cardId: 'card', goal: '主交付', execution: { status: 'completed' } };
     const executor = { id: '22222222-2222-4222-8222-222222222222', cardId: 'card', goal: '执行步骤', execution: { status: 'running' } };

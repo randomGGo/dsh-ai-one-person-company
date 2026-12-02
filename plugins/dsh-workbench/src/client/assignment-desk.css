@@ -1,6 +1,19 @@
 .workbench .assignment-desk { max-width: 60rem; width: 100%; margin: 0 auto; min-width: 0; color: inherit; }
 .workbench .workbench-grid.assignment-grid-inactive { display: none; }
 .workbench .assignment-desk > * + * { margin-top: 1rem; }
+.workbench .assignment-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--wb-command-line);
+  border-radius: 8px;
+  background: var(--wb-command-surface);
+}
+.workbench .assignment-overview h2 { margin: 0; font-size: 15px; }
+.workbench .assignment-overview p { margin: 4px 0 0; color: var(--wb-command-muted); font-size: 13px; }
 .workbench .assignment-intake h2 { font-size: clamp(1.25rem, 2vw, 1.9rem); }
 .workbench .assignment-intake > p { margin: .35rem 0 .8rem; color: var(--workbench-muted, #9fb4c5); }
 .workbench .assignment-composer, .workbench .assignment-archive,

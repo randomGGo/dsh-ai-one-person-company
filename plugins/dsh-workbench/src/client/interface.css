@@ -467,12 +467,14 @@
 .workbench .todo-page.wb-ui-surface .workspace-task-list {
   grid-template-columns: minmax(0, 1fr);
 }
-.workbench .todo-page.wb-ui-surface .todo-workflow-child-group { flex: 1 0 100%; order: 2; margin: -4px 0 2px 18px; padding-left: 10px; border-left: 2px solid #3a596d; }
+.workbench .todo-page.wb-ui-surface .todo-workflow-child-group { box-sizing: border-box; flex: 0 0 calc(100% - 12px); min-width: 0; margin-inline-start: 12px; padding-inline-start: 8px; border-inline-start: 2px solid #3a596d; }
 .workbench .todo-page.wb-ui-surface .todo-workflow-child-group > summary { color: #a9c3d5; cursor: pointer; }
 .workbench .todo-page.wb-ui-surface .todo-workflow-child-group .workspace-task-list { margin-top: 8px; }
-.workbench .todo-page.wb-ui-surface .workspace-task-row { padding: 10px 12px; gap: 10px; align-items: flex-start; }
-.workbench .todo-page.wb-ui-surface .workspace-task-title { flex-wrap: wrap; justify-content: flex-start; gap: 4px 10px; }
-.workbench .todo-page.wb-ui-surface .workspace-task-title > b { flex: 1 1 10rem; }
+.workbench .todo-page.wb-ui-surface .workspace-task-row { padding: 10px 12px; gap: 10px; align-items: flex-start; flex-direction: row; flex-wrap: wrap; }
+.workbench .todo-page.wb-ui-surface .workspace-task-row > .workspace-task-copy { flex: 1 0 min(100%, 16rem); }
+.workbench .todo-page.wb-ui-surface .workspace-task-row > .button-row { max-inline-size: 100%; }
+.workbench .todo-page.wb-ui-surface .workspace-task-title { flex-flow: row wrap; justify-content: flex-start; gap: 4px 10px; }
+.workbench .todo-page.wb-ui-surface .workspace-task-title > b { flex: 1 0 min(100%, 10rem); }
 .workbench .todo-page.wb-ui-surface .workspace-task-next { color: var(--ui-text); }
 .workbench .todo-page.wb-ui-surface .workspace-task-meta { display: flex; flex-wrap: wrap; column-gap: 16px; }
 .workbench .todo-page.wb-ui-surface .todo-tools { margin-top: 16px; padding-top: 12px; }
@@ -599,23 +601,12 @@
   background: #1d2a38;
   box-shadow: none;
 }
-.workbench .workbench-management { position: relative; min-width: 0; }
-.workbench .workbench-management > summary { cursor: pointer; list-style: none; }
-.workbench .workbench-management > summary::-webkit-details-marker { display: none; }
-.workbench .workbench-management-links {
-  position: absolute;
-  z-index: 6;
-  inset-block-start: calc(100% + 4px);
-  inset-inline-end: 0;
-  display: grid;
-  min-width: 8rem;
-  padding: 4px;
-  border: 1px solid #435365;
-  border-radius: 8px;
-  background: #18212b;
-  box-shadow: 0 6px 16px #0006;
+@container workbench-pane (max-width: 760px) {
+  .workbench.command-workbench .workbench-command-header .workbench-nav {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
 }
-.workbench .workbench-management-links > button { justify-content: flex-start; }
 .workbench.command-workbench .workbench-command-header .tab-badge {
   min-width: 19px;
   padding-inline: 4px;

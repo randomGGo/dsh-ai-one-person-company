@@ -12,11 +12,13 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   align-items: start;
+  gap: 8px;
   max-inline-size: 360px;
-  padding: 16px;
+  padding: 12px 14px;
   overflow: visible;
 }
 .workbench .agent-management .agent-desktop-member::before { display: none; }
+.workbench .agent-desktop-member .agent-management-summary { gap: 5px; }
 .workbench .agent-desktop-member .agent-management-name-row { flex-direction: row; align-items: start; }
 .workbench .agent-desktop-member .agent-management-name-row > b {
   white-space: normal;
@@ -26,21 +28,30 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-desk-member-number { color: var(--agent-desk-muted); overflow-wrap: anywhere; }
 .workbench .agent-desktop-member .agent-desktop-duty {
   display: -webkit-box;
+  min-block-size: 0;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
 .workbench .agent-desktop-member-actions {
   align-self: end;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
-.workbench .agent-desktop-member-actions .agent-management-cards { grid-column: 1; min-inline-size: 0; }
+.workbench .agent-desktop-member-actions .agent-management-cards { flex: 1 1 auto; min-inline-size: 0; }
+.workbench .agent-desktop-member-actions .agent-management-cards[open] { flex-basis: 100%; }
 .workbench .agent-management-cards > ul { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
 .workbench .agent-management-card-link small { display: block; color: var(--agent-desk-muted); font-size: 12px; }
-.workbench .agent-desktop-member-actions .button { grid-column: 2; align-self: start; justify-self: end; inline-size: auto; }
+.workbench .agent-desktop-member-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-inline-start: auto;
+  max-inline-size: 100%;
+}
 .workbench .agent-desktop-create .agent-desktop-skill-import { grid-column: 1 / -1; }
 .workbench .agent-preset-import > p { margin-block: var(--wb-space-group, 8px) 0; }
 .workbench .agent-preset-import > p:empty { margin: 0; }
@@ -150,19 +161,19 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
 .workbench .agent-desktop-member .agent-desk-member-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-block: 6px 4px;
+  gap: 2px 10px;
+  margin: 0;
   min-inline-size: 0;
   color: var(--agent-desk-muted);
-  font-size: 13px;
-  line-height: 1.48;
+  font-size: 12px;
+  line-height: 1.45;
 }
 .workbench .agent-desktop-member .agent-desk-member-meta > div {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: baseline;
-  gap: 7px;
-  max-width: 100%;
+  gap: 4px;
+  max-inline-size: 100%;
 }
 .workbench .agent-desktop-member .agent-desk-member-meta dt { color: var(--agent-desk-muted); }
 .workbench .agent-desktop-member .agent-desk-member-meta dd {
@@ -181,15 +192,16 @@ export const AGENT_DESKTOP_LAYOUT_CSS = `
   padding-block-start: 9px;
   border-block-start: 1px solid var(--wb-quiet-line, #2b333c);
 }
-.workbench .agent-desktop-member-actions .button {
+.workbench .agent-management .agent-desktop-member-buttons .button {
   color: var(--agent-desk-text);
   background: transparent;
   border-color: transparent;
   min-block-size: 32px;
-  padding-inline: 8px;
+  padding-inline: 7px;
+  font-size: 13px;
 }
-.workbench .agent-desktop-member-actions .button:not(:disabled):hover { background: var(--agent-desk-bg); border-color: var(--agent-desk-line); }
-.workbench .agent-desktop-member-actions summary { padding-block: 6px; color: var(--agent-desk-muted); }
+.workbench .agent-management .agent-desktop-member-buttons .button:not(:disabled):hover { background: var(--agent-desk-bg); border-color: var(--agent-desk-line); }
+.workbench .agent-desktop-member-actions summary { padding-block: 6px; color: var(--agent-desk-muted); overflow-wrap: anywhere; }
 .workbench .agent-management .agent-desk-tools {
   display: grid;
   gap: 0;

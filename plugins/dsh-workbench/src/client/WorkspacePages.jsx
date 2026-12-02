@@ -13,7 +13,7 @@ import { resultPreviewLayout } from './delivery-review-layout.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle, projectTaskGroup } from './overview.mjs';
-import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryExcerpt, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, matchesTaskNumber, parseTaskNumberQuery, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskGoalText, taskSearchMatchExcerpt, tasksForGroups, todoActionMatchesTask, todoCount, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
+import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryExcerpt, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, matchesTaskNumber, parseTaskNumberQuery, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskGoalText, taskSearchMatchExcerpt, tasksForGroups, todoActionMatchesTask, todoFollowUpIds, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { emptyProjectProgress, PROJECT_BUSINESS_STATUS_LABELS, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
@@ -2410,7 +2410,7 @@ function AcceptedDeliveryHistory({ receipts, handoffById, cardById, displayGoals
   </section>;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, savedGoalAttribution, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, workflowTaskRelations = EMPTY_TODO_RECORDS, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, showingAcceptance = false, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, savedGoalAttribution, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, workflowTaskRelations = EMPTY_TODO_RECORDS, workflowActionChildren, pendingCount, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, showingAcceptance = false, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = showingAcceptance ? { filter: 'followUp', query: '' } : searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2431,7 +2431,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     const composer = composerTriggerRef?.current;
     if (composer && !searchControl.current && composer.ownerDocument.activeElement === composer.ownerDocument.body) composer.focus();
   }, [query, composerTriggerRef]);
-  const { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
+  const { allGroups, followUpIds, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
     activeCount, failedCount, queuedCount, activityById, waitingCount } = useMemo(() => {
     const pendingUserDecisions = pendingUserDecisionRequests(reviewRequests);
     const pendingGoalWorkflowDecisions = pendingWorkflowDecisions(workflowDecisions);
@@ -2464,7 +2464,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     const allGroups = tasksForGroups(currentHandoffs, TASK_GROUPS, completedWorkflowIds, deliveryByTask, activeWorkflowByTask, reviewByTask);
     if (attributionHistory?.size) allGroups.push({ id: 'attribution-history', label: '归属判断记录', statuses: [],
       items: handoffs.filter(task => attributionHistory.has(task.id)) });
-    const followUpCount = todoCount(currentHandoffs, completedWorkflowIds, deliveryByTask, activeWorkflowByTask);
+    const followUpIds = todoFollowUpIds(currentHandoffs, completedWorkflowIds, deliveryByTask, activeWorkflowByTask, workflowActionChildren);
     const activeCount = allGroups.find((group) => group.id === 'active')?.items.length ?? 0;
     const failedCount = allGroups.find((group) => group.id === 'failed')?.items.length ?? 0;
     const queuedCount = allGroups.find((group) => group.id === 'queued')?.items.length ?? 0;
@@ -2475,9 +2475,9 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       arrangeSavedAssignment: canArrangeSavedAssignment?.(item), attributionHistory: attributionHistory?.has(item.id),
     })]));
     const waitingCount = taskList.filter(task => activityById.get(task.id)?.waiting).length;
-    return { allGroups, followUpCount, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
+    return { allGroups, followUpIds, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
       activeCount, failedCount, queuedCount, activityById, waitingCount };
-  }, [handoffs, taskList, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, executionQueueWait, canArrangeSavedAssignment, attributionHistory]);
+  }, [handoffs, taskList, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, workflowActionChildren, executionQueueWait, canArrangeSavedAssignment, attributionHistory]);
   const decisionHeading = pendingGoalWorkflowDecisions.some((decision) => decision.needsBindingReview === true)
     ? '需要你处理' : '需要你决定';
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
@@ -2491,7 +2491,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const allTasksControl = useRef(null);
   const modelTrialSummary = useRef(null);
   const quickFilters = [
-    { id: 'followUp', label: '执行待跟进', count: followUpCount },
+    { id: 'followUp', label: '执行待跟进', count: followUpIds.size },
     { id: 'failed', label: '失败', count: failedCount },
     { id: 'active', label: '正在执行', count: activeCount },
     { id: 'queued', label: '系统排队', count: queuedCount },
@@ -2534,9 +2534,12 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
   const filteredGroups = filterByStatus
     ? filter === 'all' ? allMatches : filterTodoGroups(handoffs, cards, filter, '', activityById, allMatches)
     : filterTodoGroups(numberLookup ? handoffs : taskList, cards, filter, query, activityById, allGroups, recentTasks, matchesTask);
-  const groups = filter === 'followUp' && allMatches
+  const matchingGroups = filter === 'followUp' && allMatches
     ? [...filteredGroups, ...allMatches.filter(group => ['attribution-history', 'saved-goal-attribution'].includes(group.id))]
     : filteredGroups;
+  const groups = filter === 'followUp' && !query.trim()
+    ? matchingGroups.map(group => ({ ...group, items: group.items.filter(task => followUpIds.has(task.id)) })).filter(group => group.items.length)
+    : matchingGroups;
   const matchedCount = groups.reduce((count, group) => count + group.items.length, 0);
   const unreadableMatches = numberLookup?.value
     ? unreadableHandoffs.filter(item => matchesTaskNumber(numberLookup, item.handoffId) && !handoffById.has(item.handoffId))
@@ -2551,7 +2554,9 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     const visibleIds = new Set(groups.flatMap((group) => group.items.map((task) => task.id)));
     const childrenByParent = new Map();
     for (const relation of workflowTaskRelations) {
-      if (!['executor', 'reviewer'].includes(relation?.role) || !visibleIds.has(relation.handoffId)
+      if (!relation) continue;
+      const showChild = visibleIds.has(relation.handoffId) || (filter === 'followUp' && workflowActionChildren?.has(relation.handoffId));
+      if (!['executor', 'reviewer'].includes(relation.role) || !showChild
         || !visibleIds.has(relation.parentHandoffId) || relation.handoffId === relation.parentHandoffId) continue;
       const child = taskById.get(relation.handoffId);
       const parent = taskById.get(relation.parentHandoffId);
@@ -2560,7 +2565,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       childrenByParent.get(parent.id).push(child);
     }
     return childrenByParent;
-  }, [query, filter, groups, handoffs, workflowTaskRelations]);
+  }, [query, filter, groups, handoffs, workflowTaskRelations, workflowActionChildren]);
   const nestedWorkflowTaskIds = useMemo(() => new Set([...workflowChildrenByParent.values()].flat().map((task) => task.id)), [workflowChildrenByParent]);
   const displayGroups = nestedWorkflowTaskIds.size
     ? groups.map((group) => ({ ...group, totalCount: group.items.length, items: group.items.filter((task) => !nestedWorkflowTaskIds.has(task.id)) })).filter((group) => group.items.length)
@@ -2586,7 +2591,10 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     {pendingGoals}
   </section>;
   return <section className="workspace-page todo-page wb-ui-surface">
-    <PageHeading title={showingAcceptance ? '成果验收' : '待办'} actions={!showingAcceptance && onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>} />
+    <PageHeading title={showingAcceptance ? '成果验收' : '任务'} actions={!showingAcceptance && <div className="button-row">
+      {typeof pendingCount === 'number' && <small role="status">待我处理 · {pendingCount} 项</small>}
+      {onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>}
+    </div>} />
     {!reviewFeedbackOnRow && reviewReadFeedback?.content}
     <section className="daily-review-queues" hidden={visibleDecisionCount === 0 && !showingAcceptance} aria-label={showingAcceptance ? '待验收成果' : decisionHeading}
       ref={showingAcceptance ? resultsRef : undefined} tabIndex={showingAcceptance ? -1 : undefined}>

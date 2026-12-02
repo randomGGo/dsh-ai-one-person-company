@@ -59,6 +59,7 @@ export function OfflineSemanticSearchPanel({ adapter, selectedPath, onOpen, onDr
   }, true);
   return <details className="archive-settings semantic-search-panel" onToggle={(event) => { if (event.target === event.currentTarget && event.currentTarget.open && !status) readStatus(); }}>
     <summary>本机语义检索</summary>
+    <div className="archive-settings-body">
     <p>按意思查找所选 Markdown。正文和索引留在本机，点击“建立索引”才读取所列文件。</p>
     <label>本机模型目录<input value={directory} disabled={busy} onChange={(event) => setDirectory(event.target.value)} /></label>
     <button type="button" className="button" disabled={busy || !directory.trim()} onClick={() => run(async () => { const next = await adapter.configureSemanticSearchModel(directory.trim()); if (alive.current) { setStatus(next); setDirectory(next.modelDirectory); } })}>核对模型文件</button>
@@ -74,5 +75,6 @@ export function OfflineSemanticSearchPanel({ adapter, selectedPath, onOpen, onDr
       {result.stalePaths?.length > 0 && <p>原文有变化，请刷新这些文件的索引。{result.stalePaths.join('、')}</p>}
       {result.unavailablePaths?.length > 0 && <p>原路径找不到文件，请核对路径。{result.unavailablePaths.join('、')}</p>}
     </div>}
+    </div>
   </details>;
 }

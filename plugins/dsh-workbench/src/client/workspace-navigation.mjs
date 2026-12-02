@@ -430,8 +430,48 @@ function taskTime(item) {
   return Number.isFinite(time) ? time : 0;
 }
 
-export function todoCount(handoffs, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask) {
-  return handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask))).length;
+export function workflowStepNeedsAttention(step) {
+  if (step?.status === 'dispatched') {
+    const execution = step.executionProgress?.status;
+    return Boolean(execution && !['queued', 'starting', 'running'].includes(execution));
+  }
+  if (step?.status === 'submitted') {
+    return !['pending', 'queued', 'starting', 'running'].includes(step.reviewProgress?.status);
+  }
+  return Boolean(step);
+}
+
+export function workflowActionChildIds(handoffs, relations, activeWorkflowByTask) {
+  const children = new Set();
+  if (!relations?.length || !activeWorkflowByTask?.size) return children;
+  const byId = new Map(handoffs.map(task => [task.id, task]));
+  for (const relation of relations) {
+    if (!relation) continue;
+    const child = byId.get(relation.handoffId);
+    const parent = byId.get(relation.parentHandoffId);
+    const step = activeWorkflowByTask.get(relation.parentHandoffId);
+    if (!child || !parent || child.id === parent.id || child.cardId !== parent.cardId
+      || !canShowActiveWorkflowStep(parent) || !step || step.stepId !== relation.stepId || step.attempt !== relation.attempt) continue;
+    const progress = relation.role === 'executor' && step.status === 'dispatched' ? step.executionProgress
+      : relation.role === 'reviewer' && step.status === 'submitted' && step.reviewProgress?.reviewRound === relation.reviewRound
+        ? step.reviewProgress : null;
+    if (progress?.status && progress.status === child.execution?.status) children.add(child.id);
+  }
+  return children;
+}
+
+export function todoFollowUpIds(handoffs, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask, workflowActionChildren) {
+  return new Set(handoffs.flatMap(task => {
+    if (!task.id || workflowActionChildren?.has(task.id)) return [];
+    const status = taskDisplayStatus(task, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask);
+    if (!TODO_STATUSES.has(status)) return [];
+    if (status === 'workflow_followup' && !workflowStepNeedsAttention(activeWorkflowByTask.get(task.id))) return [];
+    return [task.id];
+  }));
+}
+
+export function todoCount(handoffs, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask, workflowActionChildren) {
+  return todoFollowUpIds(handoffs, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask, workflowActionChildren).size;
 }
 
 function idleAttributionIds(handoffs, targets, idsToKeep) {
@@ -497,8 +537,8 @@ export function rootHandoffForWorkflowDecision(decision, handoffs = []) {
   return handoffs.find((handoff) => handoff.id === decision.rootHandoffId) ?? null;
 }
 
-export function todoBadgeCount(handoffs, reviewRequests = [], workflowDecisions = [], pendingDeliveries = [], completedWorkflowIds, activeWorkflowByTask) {
-  const ids = new Set(handoffs.filter((item) => TODO_STATUSES.has(taskDisplayStatus(item, completedWorkflowIds, undefined, activeWorkflowByTask))).map((item) => item.id).filter(Boolean));
+export function todoBadgeCount(handoffs, reviewRequests = [], workflowDecisions = [], pendingDeliveries = [], completedWorkflowIds, activeWorkflowByTask, workflowActionChildren) {
+  const ids = todoFollowUpIds(handoffs, completedWorkflowIds, undefined, activeWorkflowByTask, workflowActionChildren);
   for (const request of pendingUserDecisionRequests(reviewRequests)) {
     if (request.handoffId) ids.add(request.handoffId);
   }

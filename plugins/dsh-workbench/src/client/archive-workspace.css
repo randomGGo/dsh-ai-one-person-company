@@ -32,9 +32,22 @@
 .workbench .archive-routine-policy-panel.wb-ui-surface[open] > summary::before,
 .workbench .archive-maintenance-panel.wb-ui-surface details[open] > summary::before,
 .workbench .archive-routine-policy-panel.wb-ui-surface details[open] > summary::before { transform: rotate(90deg); }
-.workbench .archive-settings > summary.has-bound-path { flex-wrap: wrap; gap: 4px 12px; }
-.workbench .archive-settings-value { min-width: 0; color: var(--ui-muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.workbench .archive-settings > summary.has-bound-path {
+  display: grid;
+  grid-template-columns: 12px max-content minmax(0, 1fr);
+  gap: 4px 8px;
+}
+.workbench .archive-settings > summary.has-bound-path::before { margin: 0; }
+.workbench .archive-settings-value { min-width: 0; color: var(--ui-muted); font-size: 12px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container workbench-pane (max-width: 680px) {
+  .workbench .archive-settings > summary.has-bound-path { grid-template-columns: 12px minmax(0, 1fr); }
+  .workbench .archive-settings-value { grid-column: 2; }
+}
 .workbench .archive-settings-body { display: grid; gap: 12px; padding: 4px 14px 14px; }
+.workbench .semantic-search-panel .archive-settings-body > :is(p, small) { margin: 0; overflow-wrap: anywhere; }
+.workbench .semantic-search-panel .archive-settings-body > label { display: grid; gap: 5px; min-width: 0; }
+.workbench .semantic-search-panel .archive-heading-actions { justify-content: flex-start; }
+.workbench .semantic-search-panel textarea { box-sizing: border-box; width: 100%; }
 .workbench .archive-location-path { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
 .workbench .archive-location-path > label { display: grid; flex: 0 1 40rem; min-width: min(100%, 20rem); grid-template-columns: minmax(0, 1fr); gap: 5px; color: #b2c5d0; font-size: 12px; }
 .workbench .archive-settings-body .archive-location-path input { --wb-control-width: 40rem; box-sizing: border-box; max-width: min(100%, 40rem); }

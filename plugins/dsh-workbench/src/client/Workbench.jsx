@@ -25,7 +25,7 @@ import { HandoffCardSearch, HandoffCardSelect, HandoffComposer, suggestHandoffIn
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { canAssignWorkflowAgent, GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
-import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, savedGoalAttributionIds, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowDecisionAppliesToTask, workflowParentLink, WORKSPACE_TABS, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, savedGoalAttributionIds, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowActionChildIds, workflowDecisionAppliesToTask, workflowParentLink, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
@@ -4089,10 +4089,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     [todoHandoffs, workspace.unassignedTargets, attributionTasksWithActions]);
   const pendingTargetRows = workspace.unassignedTargets.filter(item => !item.handoffId);
   const goalsToArrange = pendingTargetRows.length;
+  const workflowActionChildren = useMemo(() => workflowActionChildIds(visibleTodoHandoffs, workspace.workflowTaskRelations, activeWorkflowByTask),
+    [visibleTodoHandoffs, workspace.workflowTaskRelations, activeWorkflowByTask]);
   const pendingCount = useMemo(() => goalsToArrange + todoBadgeCount(
-    todoHandoffs.filter(task => !attributionHistory.has(task.id) && !savedGoalAttribution.has(task.id)),
-    workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask),
-  [goalsToArrange, todoHandoffs, attributionHistory, savedGoalAttribution, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask]);
+    visibleTodoHandoffs.filter(task => !attributionHistory.has(task.id) && !savedGoalAttribution.has(task.id)),
+    workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask, workflowActionChildren),
+  [goalsToArrange, visibleTodoHandoffs, attributionHistory, savedGoalAttribution, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask, workflowActionChildren]);
   const deskWorkflowDecisions = useMemo(() => new Set(pendingWorkflowDecisions(workspace.workflowDecisions).map(item => item.rootHandoffId)),
     [workspace.workflowDecisions]);
   const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab)
@@ -4138,6 +4140,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setActiveTab(tabId);
     setError(''); setMessage('');
     return true;
+  };
+
+  const openOverviewView = (view) => {
+    if (view !== overviewView && projectProgressDraftDirty) {
+      setError('请先保存项目进展或取消编辑，再切换总览。');
+      return;
+    }
+    if (!changeTab('overview') || !chooseOverviewView(view)) return;
+    if (view === 'projects') setProjectOverviewVisited(true);
   };
 
   const openTodoComposer = () => {
@@ -4754,7 +4765,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   </>;
   const navigationBusy = busy || workspaceBootPending || Boolean(workspaceBootError);
   const acceptanceQueue = activeTab === 'todo' && !guidedTarget && !composerOpen && taskAcceptanceOpen;
-  const managementActive = ['overview', 'agentSettings', 'aiWork', DEV_ACCEPTANCE_TAB.id].includes(activeTab);
+  const onOverview = activeTab === 'overview';
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
     {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
@@ -4775,25 +4786,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </button>
           <button className={`workbench-tab ${acceptanceQueue ? 'is-active' : ''}`} type="button" disabled={navigationBusy}
             aria-current={acceptanceQueue ? 'page' : undefined} onClick={() => openTaskQueue(true)}>验收</button>
-          <details className="workbench-management" onBlur={event => {
-            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-          }} onKeyDown={event => {
-            if (event.key !== 'Escape' || !event.currentTarget.open) return;
-            event.currentTarget.open = false;
-            event.currentTarget.querySelector('summary')?.focus();
-          }}>
-            <summary className={`workbench-tab ${managementActive ? 'is-active' : ''}`} aria-current={managementActive ? 'page' : undefined}>管理<span aria-hidden="true">⌄</span></summary>
-            <div className="workbench-management-links">
-              {[...WORKSPACE_TABS.filter(tab => tab.id !== 'todo'), ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map(tab =>
-                <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={navigationBusy}
-                  onClick={event => {
-                    if (!changeTab(tab.id)) return;
-                    const menu = event.currentTarget.closest('details');
-                    menu.open = false;
-                    menu.querySelector('summary')?.focus();
-                  }}>{tab.id === 'overview' ? '项目总览' : tab.label}</button>)}
-            </div>
-          </details>
+          <button ref={overviewGraphControl} className={`workbench-tab ${onOverview && overviewView === 'graph' ? 'is-active' : ''}`} type="button"
+            disabled={navigationBusy} aria-current={onOverview && overviewView === 'graph' ? 'page' : undefined} onClick={() => openOverviewView('graph')}>关系画布</button>
+          <button ref={overviewProjectControl} className={`workbench-tab ${onOverview && overviewView === 'projects' ? 'is-active' : ''}`} type="button"
+            disabled={navigationBusy} aria-current={onOverview && overviewView === 'projects' ? 'page' : undefined} onClick={() => openOverviewView('projects')}>项目总览</button>
+          {[{ id: 'agentSettings', label: 'Agent 设置' }, { id: 'aiWork', label: '工作台设置' }, ...(developmentAcceptanceEnabled ? [DEV_ACCEPTANCE_TAB] : [])].map(tab =>
+            <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button" disabled={navigationBusy}
+              aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>{tab.label}</button>)}
         </div>
       </nav>
       <div className="workbench-head-actions">
@@ -4868,12 +4867,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           saveButton={ceoGoalSaveButton} checkButton={ceoGoalCheckButton}
           onChange={value => { setCeoGoal(value); setCeoGoalSaveFeedback(null); setCeoSavedTargetId(null); }}
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} />}
+        <section className="assignment-overview wb-ui-surface" aria-label="业务概览">
+          <div><h2>业务概览</h2><p>{new Set(workspace.cards.map(card => card.projectName).filter(Boolean)).size} 个项目 · {workspace.agents.filter(agent => agent.status === 'enabled').length} 位启用成员 · {pendingCount} 项待处理</p></div>
+          <button className="button" type="button" disabled={busy} onClick={() => openOverviewView('graph')}>查看关系画布</button>
+        </section>
         {recoveredDeskArchive && <div className="assignment-archive assignment-archive-hint wb-ui-surface">
           <span role="status">已找回上次建档结果。协作档案已保存并绑定。</span>
           <button className="text-link" type="button"
             onClick={() => acknowledgeDeskArchive(recoveredDeskArchive.requestId, recoveredDeskArchive.bindingId)}>知道了</button>
         </div>}
-        <AssignmentTasks handoffs={todoHandoffs} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} completedWorkflowIds={completedWorkflowIds} needsWorkflowDecision={deskWorkflowDecisions} reviewRequests={workspace.reviewRequests} canArrangeSavedAssignment={canArrangeSavedAssignment}
+        <AssignmentTasks handoffs={visibleTodoHandoffs} workflowActionChildren={workflowActionChildren} targets={workspace.unassignedTargets} goalNextSteps={deskGoalNextSteps} attributionGoals={attributionGoals} statusForTask={statusForCardTask} activeWorkflowByTask={activeWorkflowByTask} completedWorkflowIds={completedWorkflowIds} needsWorkflowDecision={deskWorkflowDecisions} reviewRequests={workspace.reviewRequests} canArrangeSavedAssignment={canArrangeSavedAssignment}
           selectedGroup={deskFilter} onGroupChange={(group, keepReturnedTask) => {
             if (!keepReturnedTask) setDeskReturnHandoffId(null);
             if (group !== deskFilter) setDeskTaskLimit(undefined);
@@ -4890,7 +4893,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <details className="assignment-utilities">
           <summary>更多操作</summary>
           <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
-            <button className="button" type="button" disabled={busy} onClick={() => { if (changeTab('overview')) chooseOverviewView('graph'); }}>关系画布</button>
             <button className="button" type="button" disabled={busy} onClick={openManualHandoff}>手动交办</button>
             {workspace.archiveWorkspaceCapability && <button className="button assignment-archive-shortcut" type="button" disabled={busy}
               onClick={openDeskArchiveShortcut}>
@@ -4920,12 +4922,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <header className="overview-command-header">
           <div><span className="overview-command-kicker">组织与业务</span><h2>业务总览</h2></div>
           <div className="overview-header-actions wb-ui-surface">
-            <div className="overview-view-switch wb-ui-surface" role="group" aria-label="总览视图">
-              <button ref={overviewGraphControl} className={overviewView === 'graph' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'graph'}
-                aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('graph')}>关系画布</button>
+            <div className="overview-view-switch wb-ui-surface">
               <button ref={overviewListControl} className={overviewView === 'list' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'list'}
                 aria-disabled={overviewView === 'projects' && projectProgressDraftDirty} title={overviewView === 'projects' && projectProgressDraftDirty ? '先保存记录或取消编辑' : undefined} onClick={() => chooseOverviewView('list')}>卡片列表</button>
-              <button ref={overviewProjectControl} className={overviewView === 'projects' ? 'is-active' : ''} type="button" disabled={busy} aria-pressed={overviewView === 'projects'} onClick={() => { setProjectOverviewVisited(true); chooseOverviewView('projects'); }}>项目总览</button>
             </div>
             <button ref={overviewSupportJump} className="button overview-support-jump" type="button" aria-controls={overviewSupportId}
               onClick={() => {
@@ -5111,7 +5110,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       />}
       {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState}
         showingAcceptance={acceptanceQueue} onSearchStateChange={setTodoSearchState}
-        workflowTaskRelations={workspace.workflowTaskRelations ?? []}
+        workflowTaskRelations={workspace.workflowTaskRelations ?? []} workflowActionChildren={workflowActionChildren} pendingCount={pendingCount}
         displayGoals={attributionGoals} canArrangeSavedAssignment={canArrangeSavedAssignment} attributionHistory={attributionHistory} savedGoalAttribution={savedGoalAttribution}
         resultSummaryRevision={workspace.overviewHandoffsRevision} readResultSummaries={adapter.getOverviewResultSummaries}
         onRefreshWorkspace={refreshWorkbench} refreshBlocked={refreshBlocked} executionQueueWait={workspace.executionQueueWait}

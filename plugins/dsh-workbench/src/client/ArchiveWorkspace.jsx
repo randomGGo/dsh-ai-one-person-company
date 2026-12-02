@@ -925,7 +925,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
       </aside>
     </div>}
     {location && <details ref={archiveSettingsRef} className="archive-settings" open={!location.root || location.identityValid === false || Boolean(bindingCheck)}>
-      <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value">{location.root}</code></> : '设置档案位置'}</summary>
+      <summary className={location?.root ? 'has-bound-path' : ''}>{location?.root ? <><span>档案位置设置</span><code className="archive-settings-value" title={location.root}>{location.root}</code></> : '设置档案位置'}</summary>
       <div className="archive-settings-body">
         {!location.root && <p>已有协作档案时，选择存放档案的文件夹。绑定后可以在这里查看资料。</p>}
         <div className="archive-location-path">

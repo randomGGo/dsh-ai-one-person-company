@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { describeTodoActivity, taskGoalPreview } from './workspace-navigation.mjs';
+import { describeTodoActivity, taskGoalPreview, workflowStepNeedsAttention } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { hasReviewableTaskResult } from './task-review-evidence.mjs';
 import './assignment-desk.css';
@@ -140,7 +140,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, saveButton, ch
   </section>;
 }
 
-export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, selectedGroup, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, onFindTasks, busy, headingRef, returnHandoffId, readFeedback }) {
+export function AssignmentTasks({ handoffs, workflowActionChildren, targets, goalNextSteps, attributionGoals, statusForTask, activeWorkflowByTask, completedWorkflowIds, needsWorkflowDecision, reviewRequests, canArrangeSavedAssignment, selectedGroup, onGroupChange, visibleLimit = DESK_TASK_PAGE_SIZE, onShowMore, onOpenTask, onOpenTarget, onViewCompleted, onFindTasks, busy, headingRef, returnHandoffId, readFeedback }) {
   const taskList = useRef(null);
   const nextTaskIndex = useRef(null);
   const focusedReturn = useRef(null);
@@ -157,13 +157,14 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
     return current;
   }, [reviewRequests]);
   const rows = [...targets.filter(target => !target.handoffId).map(target => ({
-    key: 'target:' + target.id, goal: target.goal, group: 'attention', status: goalNextSteps.get(target.id), target,
+    key: 'target:' + target.id, goal: target.goal, group: 'attention', status: goalNextSteps.get(target.id), detail: '目标已保存', target,
   })), ...handoffs.flatMap(handoff => {
     if (attributionGoals.has(handoff.id)) return [];
     const review = handoff.execution?.status === 'completed' ? reviewByTask.get(handoff.id) : null;
     if (review === 'pending_user') return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '待你验收',
       detail: '查看成果并决定', priority: 1, handoff }];
     if (needsWorkflowDecision.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '需要你决定', priority: 1, handoff }];
+    if (workflowActionChildren?.has(handoff.id)) return [];
     const taskStatus = statusForTask(handoff);
     const ordinaryReview = taskStatus === 'completed' && ordinaryReviewStatuses[review];
     if (ordinaryReview) {
@@ -180,7 +181,7 @@ export function AssignmentTasks({ handoffs, targets, goalNextSteps, attributionG
     const executionStatus = activeStep?.status === 'dispatched' ? activeStep.executionProgress?.status : null;
     if (reviewStatus || executionStatus) {
       const activity = describeTodoActivity(handoff, { activeStep });
-      const inProgress = reviewStatus ? ['pending', 'queued', 'starting', 'running'].includes(reviewStatus) : !activity.waiting;
+      const inProgress = !workflowStepNeedsAttention(activeStep);
       return [{ key: handoff.id, goal: handoff.goal, group: inProgress ? 'running' : 'attention', status: activity.label,
         detail: [activity.reason && taskGoalPreview(activity.reason), activity.responsible].filter(Boolean).join(' · '), handoff }];
     }

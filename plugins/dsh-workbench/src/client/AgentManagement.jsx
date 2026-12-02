@@ -635,12 +635,14 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
               </button></li>;
             })}</ul>
           </details> : <span className="agent-desk-card-empty">暂无负责卡片</span>}
-          <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`继续配置成员：${identity}`} disabled={busy || importingSkill || templateBusy} onClick={() => {
-            if (onStartEdit(agent) !== false) returnControl.current = agent.id;
-          }}>继续配置</button>
-          {agent.status === 'enabled' && agent.id !== DEFAULT_CEO_AGENT_ID && onPreviewAgentRetirement && onRetireAgent && <button className="button button-danger" type="button" aria-label={`归档 Agent：${identity}`} title="打开成员并自动预览任务与交接，再确认归档" disabled={busy || importingSkill || templateBusy} onClick={() => {
-            if (onStartEdit(agent) !== false) { returnControl.current = agent.id; setArchiveRequestId(agent.id); }
-          }}>归档 Agent</button>}
+          <div className="agent-desktop-member-buttons">
+            <button ref={(node) => { if (node) editControls.current.set(agent.id, node); else editControls.current.delete(agent.id); }} className="button" type="button" aria-label={`继续配置成员：${identity}`} disabled={busy || importingSkill || templateBusy} onClick={() => {
+              if (onStartEdit(agent) !== false) returnControl.current = agent.id;
+            }}>继续配置</button>
+            {agent.status === 'enabled' && agent.id !== DEFAULT_CEO_AGENT_ID && onPreviewAgentRetirement && onRetireAgent && <button className="button button-danger" type="button" aria-label={`归档 Agent：${identity}`} title="打开成员并自动预览任务与交接，再确认归档" disabled={busy || importingSkill || templateBusy} onClick={() => {
+              if (onStartEdit(agent) !== false) { returnControl.current = agent.id; setArchiveRequestId(agent.id); }
+            }}>归档 Agent</button>}
+          </div>
         </footer>
       </article>;
     })}</div> : agents.length > 0
