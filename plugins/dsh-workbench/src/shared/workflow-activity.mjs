@@ -14,7 +14,7 @@ export function workflowExecutionActivity(status, assignee = '执行人') {
 
 export function workflowReviewActivity(status, reviewer = '独立复核人') {
   return {
-    pending: ['待复核人处理', `等待${reviewer}开始复核`, reviewer],
+    pending: ['复核待启动', '打开复核任务核对授权并启动', '你'],
     queued: ['复核已排队', '等待复核任务启动', reviewer],
     starting: ['复核人正在启动', `等待${reviewer}确认复核启动`, reviewer],
     running: ['复核人正在复核', `查看${reviewer}的复核进度`, reviewer],

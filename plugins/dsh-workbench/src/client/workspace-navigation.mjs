@@ -436,7 +436,7 @@ export function workflowStepNeedsAttention(step) {
     return Boolean(execution && !['queued', 'starting', 'running'].includes(execution));
   }
   if (step?.status === 'submitted') {
-    return !['pending', 'queued', 'starting', 'running'].includes(step.reviewProgress?.status);
+    return !['queued', 'starting', 'running'].includes(step.reviewProgress?.status);
   }
   return Boolean(step);
 }

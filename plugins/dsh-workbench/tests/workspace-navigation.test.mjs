@@ -39,6 +39,9 @@ describe('workspace navigation data views', () => {
     reviewer.execution.status = 'pending';
     activeWorkflowByTask.set(parent.id, { ...step, status: 'submitted', attempt: 1, reviewProgress: { status: 'pending', reviewRound: 1 } });
     expect([...count().children]).toEqual([reviewer.id]);
+    expect(count().badge).toBe(1);
+    reviewer.execution.status = 'running';
+    activeWorkflowByTask.get(parent.id).reviewProgress.status = 'running';
     expect(count().badge).toBe(0);
     reviewer.execution.status = 'failed';
     activeWorkflowByTask.get(parent.id).reviewProgress.status = 'failed';
@@ -570,7 +573,7 @@ describe('workspace navigation data views', () => {
     expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'starting' } } }))
       .toMatchObject({ label: '复核人正在启动', responsible: '复核Agent' });
     expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'pending', reviewerName: undefined } } }))
-      .toMatchObject({ label: '待复核人处理', responsible: '独立复核人' });
+      .toMatchObject({ label: '复核待启动', next: '打开复核任务核对授权并启动', responsible: '你' });
     expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'completed' } } }))
       .toMatchObject({ label: '待负责人核对', responsible: '负责人' });
     expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'failed' } } }))

@@ -133,7 +133,7 @@ describe('task review evidence draft', () => {
   });
 
   it.each([
-    ['pending', '待复核人处理', '等待审核员开始复核'],
+    ['pending', '复核待启动', '打开复核任务核对授权并启动'],
     ['queued', '复核已排队', '等待复核任务启动'],
     ['starting', '复核人正在启动', '等待审核员确认复核启动'],
     ['queued_paused', '复核已暂停，待负责人恢复', '核对暂停原因并决定是否恢复'],
