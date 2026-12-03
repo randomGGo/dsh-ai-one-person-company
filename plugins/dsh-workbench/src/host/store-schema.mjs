@@ -317,11 +317,6 @@ export const WORKBENCH_SCHEMA_DDL = `
     confirmation_digest TEXT,
     receipt_json TEXT
   ) STRICT;
-  CREATE TABLE IF NOT EXISTS workbench_ceo_plan_staffing (
-    handoff_id TEXT PRIMARY KEY REFERENCES workbench_handoffs(id) ON DELETE CASCADE,
-    agent_id TEXT NOT NULL,
-    project_name TEXT NOT NULL
-  ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_workbench_handoffs_created ON workbench_handoffs(created_at DESC);
   CREATE TABLE IF NOT EXISTS workbench_review_requests (
     id TEXT PRIMARY KEY,

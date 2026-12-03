@@ -319,12 +319,22 @@ describe('CEO goal planning service', () => {
     expect(counts()).toEqual(initial);
     const staffed = service.getCeoGoalPlan({ targetId: target.id });
     expect(staffed).toMatchObject({ status: 'ready', proposalDigest: ready.proposalDigest, staffedOwnerId: saved.id });
+    expect(staffed.scope).toEqual(ready.scope);
+    expect(store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='workbench_ceo_plan_staffing'").get()).toBeUndefined();
+    if (kind === 'existing') {
+      store.db.exec(`CREATE TABLE workbench_ceo_plan_staffing (
+        handoff_id TEXT PRIMARY KEY REFERENCES workbench_handoffs(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL, project_name TEXT NOT NULL
+      ) STRICT`);
+      store.db.prepare('INSERT INTO workbench_ceo_plan_staffing VALUES (?,?,?)').run(ready.handoffId, saved.id, projectName);
+      store.db.prepare("UPDATE workbench_ceo_goal_plans SET scope_json=json_remove(scope_json, '$.staffing') WHERE handoff_id=?").run(ready.handoffId);
+    }
     const reopened = new WorkbenchStore(stateDir);
     stores.push(reopened);
     const reloadedPlanner = createCeoGoalPlanning({ store: reopened, goalWorkflow: createGoalWorkflowService(reopened),
       unassignedTargetHandoff: createUnassignedTargetHandoffService(reopened), isOwnerAction: () => true });
     expect(reloadedPlanner.getCeoGoalPlan({ targetId: target.id }).staffedOwnerId).toBe(saved.id);
-    await expect(service.createCeoStaffingAgent({ ...input, input: { ...input.input, requestId: randomUUID(), name: '重复演示执行岗' } }))
+    await expect(reloadedPlanner.createCeoStaffingAgent({ ...input, input: { ...input.input, requestId: randomUUID(), name: '重复演示执行岗' } }))
       .rejects.toThrow('ceo-plan-staffing-already-filled');
     const receipt = service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
       proposalDigest: ready.proposalDigest, plan: { ...plan, ownerId: staffed.staffedOwnerId } });

@@ -10,9 +10,11 @@ const canAnswerAgain = new Set(['clarification', 'question', 'invalid', 'failed'
 export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction }) {
   const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_plans WHERE target_id=?');
   const targetRow = store.db.prepare('SELECT revision,card_id FROM workbench_unassigned_targets WHERE id=?');
-  const findStaffing = store.db.prepare('SELECT agent_id, project_name FROM workbench_ceo_plan_staffing WHERE handoff_id=?');
-  const saveStaffing = store.db.prepare(`INSERT INTO workbench_ceo_plan_staffing(handoff_id,agent_id,project_name) VALUES(?,?,?)
-    ON CONFLICT(handoff_id) DO UPDATE SET agent_id=excluded.agent_id, project_name=excluded.project_name`);
+  const findLegacyStaffing = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workbench_ceo_plan_staffing'").get()
+    ? store.db.prepare('SELECT agent_id AS agentId, project_name AS projectName FROM workbench_ceo_plan_staffing WHERE handoff_id=?') : null;
+  const saveStaffing = store.db.prepare(`UPDATE workbench_ceo_goal_plans
+    SET scope_json=json_set(scope_json, '$.staffing', json_object('agentId', ?, 'projectName', ?))
+    WHERE target_id=? AND handoff_id=? AND receipt_json IS NULL`);
   const requireOwner = () => {
     if (!isOwnerAction()) throw new Error('owner-required');
   };
@@ -23,7 +25,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     const row = find.get(targetId);
     if (!row) return { status: 'idle' };
     if (row.receipt_json) return { status: 'applied', receipt: JSON.parse(row.receipt_json) };
-    const scope = JSON.parse(row.scope_json);
+    const { staffing, ...scope } = JSON.parse(row.scope_json);
     const task = store.getHandoff(row.handoff_id);
     const current = targetRow.get(targetId);
     const status = task?.execution.status;
@@ -38,11 +40,11 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     const cardChanged = proposal?.kind === 'existing' && (!proposedCard || proposedCard.archivedAt
       || digest(scope.cards.find(card => card.id === proposal.cardId)) !== digest(cardOption(proposedCard)));
     let staffedOwnerId = null;
-    const hire = proposal && findStaffing.get(row.handoff_id);
+    const hire = proposal && (staffing ?? findLegacyStaffing?.get(row.handoff_id));
     const expectedProject = proposal?.kind === 'existing' ? proposedCard?.projectName : proposal?.projectName;
-    if (hire && hire.project_name === expectedProject) {
+    if (hire && hire.projectName === expectedProject) {
       try {
-        const candidate = store.requireEligibleAgent(hire.agent_id, expectedProject);
+        const candidate = store.requireEligibleAgent(hire.agentId, expectedProject);
         if (candidate.projectName === expectedProject) staffedOwnerId = candidate.id;
       } catch { /* A retired or transferred hire no longer fills this role. */ }
     }
@@ -164,7 +166,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       onSaved(agent) {
         if (!staffingState) return;
         if (staffingState.staffedOwnerId) throw new Error('ceo-plan-staffing-already-filled');
-        saveStaffing.run(handoffId, agent.id, project);
+        if (saveStaffing.run(agent.id, project, targetId, handoffId).changes !== 1) throw new Error('ceo-plan-stale');
       },
     } });
   }
