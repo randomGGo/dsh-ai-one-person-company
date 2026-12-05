@@ -435,6 +435,19 @@ describe('Owner approved cold task continuation', () => {
       fromRequestId: sourceRequestId, targetSessionId: sourceSessionId, targetRequestId: sourceRequestId })).toThrow('continuation-request-reuse-forbidden');
   });
 
+  it('prompts for missing progress before requiring new settings for an offline session', async () => {
+    const f = await fixture({ realStoreContinuation: true, checkpointVersion: null, nativeSessionSettings: {
+      workspaceId: 'synthetic-resume-workspace', workspacePath: '/synthetic/resume', workspaceCanonicalPath: '/synthetic/resume',
+      permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' },
+    } });
+    const inspect = () => f.service.inspect({ handoffId: f.handoff.id });
+    expect(await inspect()).toMatchObject({ status: 'blocked', blockedReason: 'task-continuation-checkpoint-missing' });
+
+    f.store.setCheckpointVersion(1);
+    expect(await inspect()).toMatchObject({ status: 'blocked', blockedReason: 'continuation-native-session-settings-reselection-required' });
+    expect(f.calls).toEqual({ createCount: 0, promptCount: 0 });
+  });
+
   it.each([false, true])('requires a separate continuation grant after exhaustion (explicit session settings: %s)', async (explicitSettings) => {
     const nativeSessionSettings = explicitSettings ? {
       workspaceId: 'synthetic-resume-workspace', workspacePath: '/synthetic/resume', workspaceCanonicalPath: '/synthetic/resume',

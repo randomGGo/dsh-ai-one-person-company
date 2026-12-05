@@ -452,14 +452,14 @@ export function createTaskContinuationService({ store, sessionController, agentR
     if (park && (park.terminalSeq !== evidence.terminalSeq || stableJson(park.terminalTurn) !== stableJson(evidence.terminalTurn))) {
       throw new Error('task-continuation-park-terminal-mismatch');
     }
+    const checkpoint = contextGovernance.get(handoffId);
+    if (!checkpoint || !Number.isSafeInteger(checkpoint.version)) throw new Error('task-continuation-checkpoint-missing');
     const sourceSessionId = handoff.execution.sessionId;
     if (store.getManagedSessionExecutionChoice?.(handoffId)?.nativeSessionSettings
       && (!agentRegistry.get(sourceSessionId) || store.hasRequiredSessionGovernanceEvent?.(sourceSessionId) === true
         || store.getAgentSessionSwitchRequests?.({ taskId: handoffId })?.some((request) => request.fromSessionId === sourceSessionId && request.status === 'ready'))) {
       throw new Error('continuation-native-session-settings-reselection-required');
     }
-    const checkpoint = contextGovernance.get(handoffId);
-    if (!checkpoint || !Number.isSafeInteger(checkpoint.version)) throw new Error('task-continuation-checkpoint-missing');
     let selectedPacketVersion = packetVersion;
     let preparedDigest = null;
     if (selectedPacketVersion === null) {
