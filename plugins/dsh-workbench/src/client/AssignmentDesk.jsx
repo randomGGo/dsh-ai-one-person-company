@@ -131,7 +131,7 @@ export function AssignmentGoal({ goal, goalInput, busy, feedback, saveButton, ch
       </label>
       <div className="button-row assignment-composer-actions">
         <button className="button button-primary" type="submit" ref={saveButton} disabled={busy || !goal.trim()}>保存并安排</button>
-        {onManualHandoff && <button className="text-link" type="button" disabled={busy} onClick={onManualHandoff}>手动交办</button>}
+        {onManualHandoff && <button className="button" type="button" disabled={busy} onClick={onManualHandoff}>手动交办</button>}
         {feedback?.canCheck && <button ref={checkButton} className="button" type="button" disabled={busy} onClick={onCheck}>核对本次保存</button>}
       </div>
       {(feedback?.saving || feedback?.checking) && <p className="task-save-feedback" role="status">

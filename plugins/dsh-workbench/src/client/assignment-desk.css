@@ -19,7 +19,20 @@
 .workbench .assignment-composer, .workbench .assignment-archive,
 .workbench .assignment-tasks { border: 1px solid var(--workbench-border, light-dark(var(--wb-light-line), #43576a)); border-radius: .65rem; padding: .8rem; min-width: 0; }
 .workbench .assignment-composer textarea { width: 100%; min-width: 0; resize: vertical; box-sizing: border-box; }
-.workbench .assignment-composer-actions { justify-content: flex-start; margin: .5rem 0 0; }
+.workbench .assignment-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: .5rem 0 0;
+}
+.workbench .assignment-composer-actions .button-primary:disabled {
+  border-color: light-dark(var(--wb-light-line), #405262);
+  color: light-dark(var(--wb-light-muted), #a4bac9);
+  background: light-dark(var(--wb-light-raised), #1b2732);
+  box-shadow: none;
+  opacity: 1;
+}
 .workbench .assignment-archive-hint { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; }
 .workbench .assignment-archive-hint p { margin: .25rem 0 0; }
 .workbench .assignment-archive-hint .button-row { margin: 0; }
