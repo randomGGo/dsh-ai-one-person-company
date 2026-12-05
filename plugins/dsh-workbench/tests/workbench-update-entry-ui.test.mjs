@@ -182,7 +182,7 @@ it('opens the update page through one stable affordance and rechecks metadata on
       }
       if (outcome === 'unsupported') await outcomeStatus.getByText(/请在 DSH 插件里检查更新/).waitFor();
       if (outcome === 'current' || outcome === 'failure') {
-        await expect.poll(() => outcomeStatus.textContent()).toContain('正在检查更新');
+        await page.getByRole('status').filter({ hasText: '正在检查更新' }).waitFor();
         expect(await page.evaluate(() => window.checkRouteVisible)).toBe(true);
         await entry.press('Enter');
         await expect.poll(reads).toEqual({ metadata: 1, forced: 1, downloads: 0 });
