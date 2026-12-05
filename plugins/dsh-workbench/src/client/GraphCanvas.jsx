@@ -460,7 +460,7 @@ export function GraphCanvas({ groups, agents = groups.map((group) => group.agent
     >
       <div className={`graph-world ${isPanning || draggingNodeId ? 'is-moving' : ''} ${relation ? 'has-relation-focus' : ''}`} data-large-graph={largeGraph ? true : undefined} data-node-dragging={draggingNodeId ? true : undefined} style={{ transform: `translate(${renderView.offset.x}px, ${renderView.offset.y}px) scale(${renderView.scale})`, '--graph-scale': renderView.scale, width: layout.width, height: layout.height }} onClick={openGraphCard}>
         <svg className="graph-edges" width={layout.width} height={layout.height} aria-hidden="true">
-          <defs><marker id="graph-edge-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 z" fill="#a8d7dc" /></marker></defs>
+          <defs><marker id="graph-edge-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path className="graph-edge-arrow" d="M0 0 L7 3.5 L0 7 z" /></marker></defs>
           {edges.map((edge) => <GraphEdge key={edge.id} edge={edge} state={readEdgeState(edge)} relation={relation ? (relation.edgeIds.has(edge.id) ? "linked" : "muted") : null}
             animated={Boolean(visible && edge.motionCycle && !reducedMotion && graphMotionIntersects(edge.motionBounds, motionViewport))} />)}
         </svg>
@@ -750,8 +750,9 @@ const GraphCardContent = React.memo(function GraphCardContent({ title, projectNa
 });
 
 const GraphEdge = React.memo(function GraphEdge({ edge, state, animated, relation }) {
+  const edgeColor = `light-dark(color-mix(in srgb, ${edge.color}, #263844 24%), ${edge.color})`;
   return <g className={`graph-edge-group is-${state}${edge.kind ? ` is-${edge.kind}` : ''}${relation ? ` is-relation-${relation}` : ''}`}>
-    <path d={edge.path} stroke={edge.color} markerEnd={edge.kind ? undefined : 'url(#graph-edge-arrow)'} className="graph-edge-base" />
+    <path d={edge.path} style={{ '--graph-edge-color': edgeColor }} markerEnd={edge.kind ? undefined : 'url(#graph-edge-arrow)'} className="graph-edge-base" />
     {animated && [false, true].map((reverse) => {
       const begin = edge.motionBegin - (reverse ? edge.motionCycle / 2 : 0);
       const start = reverse ? -edge.motionLength : GRAPH_EDGE_FLOW_DASH_LENGTH;
@@ -759,7 +760,7 @@ const GraphEdge = React.memo(function GraphEdge({ edge, state, animated, relatio
       const values = `${start};${end};${end}`;
       const timing = { dur: `${edge.motionCycle}s`, begin: `${begin}s`, repeatCount: 'indefinite', keyTimes: `0;${edge.motionKeyTime};1` };
       return <path key={reverse ? 'inbound' : 'outbound'} d={edge.motionPath} pathLength={edge.motionLength}
-        stroke={edge.color} strokeDasharray={`${GRAPH_EDGE_FLOW_DASH_LENGTH} ${edge.motionLength + GRAPH_EDGE_FLOW_DASH_LENGTH}`}
+        style={{ '--graph-edge-color': edgeColor }} strokeDasharray={`${GRAPH_EDGE_FLOW_DASH_LENGTH} ${edge.motionLength + GRAPH_EDGE_FLOW_DASH_LENGTH}`}
         strokeDashoffset={start} opacity="0" className={`graph-edge-flow ${reverse ? 'is-inbound' : 'is-outbound'}`}>
         <animate attributeName="stroke-dashoffset" {...timing} calcMode="linear" values={values} />
         <animate attributeName="opacity" {...timing} calcMode="discrete" values=".72;0;0" />

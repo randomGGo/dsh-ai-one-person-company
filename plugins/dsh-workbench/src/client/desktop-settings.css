@@ -1,12 +1,12 @@
 /* Desktop Workbench Settings only: keep canvas dimensions and shared tokens untouched. */
-.workbench .desktop-settings.wb-ui-surface { --settings-rule: var(--wb-command-line, #353d46); --settings-muted: var(--wb-command-muted, #b6bdc5); --settings-accent: var(--wb-command-accent, #a2d2bc); }
+.workbench .desktop-settings.wb-ui-surface { --settings-rule: var(--wb-command-line, light-dark(var(--wb-light-line), #353d46)); --settings-muted: var(--wb-command-muted, light-dark(var(--wb-light-muted), #b6bdc5)); --settings-accent: var(--wb-command-accent, light-dark(var(--wb-light-link), #a2d2bc)); }
 .workbench .desktop-settings .desktop-settings-heading { margin: 0 0 var(--wb-space-group, 8px); }
 .workbench .desktop-settings .desktop-settings-heading h2 { margin: 0; line-height: 1.3; }
 .workbench .desktop-settings .desktop-settings-heading p { margin: 4px 0 0; color: var(--settings-muted); font-size: 13px; }
 .workbench .desktop-settings.wb-ui-surface .ai-workspace-sections { gap: 4px 8px; margin: 0 0 var(--wb-space-component, 12px); padding-block: 0; border-bottom: 0; }
-.workbench .desktop-settings.wb-ui-surface .ai-workspace-section { position: relative; flex: 0 1 auto; min-width: min(100%, 72px); min-height: 38px; padding: 5px 10px 7px; border: 0; border-block-end: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; box-shadow: none; color: #c3d2df; }
-.workbench .desktop-settings.wb-ui-surface .ai-workspace-section:hover:not(.is-current) { color: #e0e9f1; background: var(--wb-command-raised, #20262d); }
-.workbench .desktop-settings.wb-ui-surface .ai-workspace-section.is-current { border-block-end-color: var(--settings-accent); background: var(--wb-active-surface, #283a34); color: #daf1e5; box-shadow: none; }
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-section { position: relative; flex: 0 1 auto; min-width: min(100%, 72px); min-height: 38px; padding: 5px 10px 7px; border: 0; border-block-end: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; box-shadow: none; color: light-dark(var(--wb-light-text), #c3d2df); }
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-section:hover:not(.is-current) { color: light-dark(var(--wb-light-text), #e0e9f1); background: var(--wb-command-raised, light-dark(var(--wb-light-hover), #20262d)); }
+.workbench .desktop-settings.wb-ui-surface .ai-workspace-section.is-current { border-block-end-color: var(--settings-accent); background: var(--wb-active-surface, light-dark(var(--wb-light-selected), #283a34)); color: light-dark(var(--wb-light-success), #daf1e5); box-shadow: none; }
 .workbench .desktop-settings .desktop-settings-panel { min-inline-size: 0; }
 .workbench .desktop-settings .desktop-settings-panel[hidden] { display: none; }
 .workbench .desktop-settings .desktop-settings-panel :is(.workspace-page, .mobile-sharing-preview, .release-center) { min-inline-size: 0; }
@@ -23,8 +23,8 @@
 .workbench .desktop-settings :is(.release-center-heading, .release-update) { padding-block: 4px 12px; }
 .workbench .desktop-settings .release-center .release-notice,
 .workbench .desktop-settings .release-center .release-diagnostic { padding: 6px 0 8px; }
-.workbench .desktop-settings .desktop-settings-panel .button-primary { background: var(--settings-accent); border-color: var(--settings-accent); color: #122b30; }
-.workbench .desktop-settings .desktop-settings-panel .button-primary:hover:not(:disabled) { background: #9ad9d0; border-color: #9ad9d0; }
+.workbench .desktop-settings .desktop-settings-panel .button-primary { background: light-dark(var(--wb-light-primary), var(--settings-accent)); border-color: light-dark(var(--wb-light-primary), var(--settings-accent)); color: light-dark(var(--wb-light-primary-text), #122b30); }
+.workbench .desktop-settings .desktop-settings-panel .button-primary:hover:not(:disabled) { background: light-dark(var(--wb-light-primary-hover), #9ad9d0); border-color: light-dark(var(--wb-light-primary-hover), #9ad9d0); }
 
 .workbench .desktop-settings .desktop-settings-schedule.workspace-page { min-height: 0; padding: 0 0 12px; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; overflow: visible; }
 .workbench .desktop-settings :is(.desktop-settings-schedule, .mobile-sharing-preview) .button[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }

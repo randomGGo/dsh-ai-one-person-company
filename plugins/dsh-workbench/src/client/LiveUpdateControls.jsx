@@ -40,6 +40,10 @@ const REASON_TEXT = {
   'update-network-timeout': '重新核验发行来源时连接超时。请检查网络后再试。',
   'update-network-unavailable': '暂时无法重新核验 GitHub 发行来源。请检查网络后再试。',
 };
+const ACTIVITY_REASONS = new Set([
+  'live-update-work-in-progress', 'live-update-queued-handoffs', 'live-update-settling-tasks',
+  'workbench-update-automation-active',
+]);
 
 export function LiveUpdateControls({ connection, candidate, clientBuildTime, disabled = false, allowRefresh = true,
   compactBeforeInstall = false, onOpenRecoveryGuide }) {
@@ -131,7 +135,8 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
     }
   }
 
-  const controls = <div className={`release-update-stage release-install-action${workspaceCheckFailed ? ' is-blocked' : ''}`}>
+  const waitingForWork = !inProgress && state?.status === 'cancelled' && ACTIVITY_REASONS.has(state.reason);
+  const controls = <div className={`release-update-stage release-install-action${workspaceCheckFailed ? ' is-blocked' : ''}`} data-waiting-for-work={waitingForWork || undefined}>
     {workspaceCheckFailed && <b>升级暂缓</b>}
     {inProgress && !readProblem ? <UpdateProgress message={STATUS_TEXT.running} />
       : outcomeMessage || recovery || readProblem ? <span role="status">
