@@ -35,6 +35,7 @@ it('shows saved progress first and connects recovery to the current task progres
           eventSeq:4,evidenceRef:'fixture-evidence'}], grantsByEvent:{}}),
         listArchiveMaintenanceProposals:async (id) => {state.calls.push(['archive',id]); return [];},
         ...(window.innerWidth > 1000 ? { dispatchRequiredArchiveMaintenance:async () => {
+          state.calls.push(['dispatch']);
           throw new Error('Must not create archive tasks by opening proposals');
         } } : {}),
         saveContextCheckpoint:async (input) => {
@@ -85,7 +86,7 @@ it('shows saved progress first and connects recovery to the current task progres
         for (const css of ['interface.css','workbench.css']) {
           await page.addStyleTag({path:fileURLToPath(new URL('../src/client/' + css, import.meta.url))});
         }
-        await page.getByRole('button',{name:/^待办/}).press('Enter');
+        await page.getByRole('navigation',{name:'工作台主导航'}).getByRole('button',{name:/^任务/}).press('Enter');
         const tools = page.locator('.todo-tools');
         const toolsSummary = tools.getByText('辅助工具',{exact:true});
         const modelCheck = tools.getByText('模型服务检查',{exact:true});
@@ -120,9 +121,13 @@ it('shows saved progress first and connects recovery to the current task progres
         await panel.getByRole('alert').filter({hasText:'档案更新尚未核对'}).waitFor();
         expect(await page.evaluate(() => window.fixture.calls.filter(([name]) => name === 'verify'))).toEqual([]);
         await panel.getByRole('button',{name:'查看档案修改建议'}).press('Enter');
-        if (width > 1000) await page.locator('.archive-maintenance-panel[open] > summary').and(page.locator(':focus')).waitFor();
-        else await panel.getByRole('status').filter({hasText:'暂无可查看的档案建议'}).waitFor();
-        expect(await page.evaluate(() => window.fixture.calls.some(([name,id]) => name === 'archive' && id === 'task'))).toBe(true);
+        if (width > 1000) {
+          await page.locator('.archive-maintenance-panel[open] > summary').and(page.locator(':focus')).waitFor();
+          await page.waitForFunction(() => window.fixture.calls.some(([name,id]) => name === 'archive' && id === 'task'));
+        } else {
+          await panel.getByRole('status').filter({hasText:'暂无可查看的档案建议'}).waitFor();
+          expect(await page.evaluate(() => window.fixture.calls.some(([name,id]) => name === 'archive' && id === 'task'))).toBe(true);
+        }
         await panel.getByRole('button',{name:'编辑进展'}).press('Enter');
         await panel.getByRole('textbox',{name:'当前阶段'}).and(page.locator(':focus')).waitFor();
         await next.fill('放弃本次修改');
@@ -152,6 +157,7 @@ it('shows saved progress first and connects recovery to the current task progres
         await panel.getByRole('status').filter({hasText:'接续资料已核对'}).waitFor();
         const operations = await page.evaluate(() => window.fixture.calls);
         expect(operations.slice(-2)).toEqual([['prepare','task',4],['verify','task',4,5]]);
+        expect(operations.some(([name]) => name === 'dispatch')).toBe(false);
         expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       } finally { await page.close(); }
     }
@@ -166,7 +172,7 @@ it('shows saved progress first and connects recovery to the current task progres
       for (const css of ['interface.css','workbench.css']) {
         await page.addStyleTag({path:fileURLToPath(new URL('../src/client/' + css, import.meta.url))});
       }
-      await page.getByRole('button',{name:/^待办/}).press('Enter');
+      await page.getByRole('navigation',{name:'工作台主导航'}).getByRole('button',{name:/^任务/}).press('Enter');
       await page.getByRole('button',{name:/^全部任务/}).press('Enter');
       await page.getByRole('button',{name:'核对原会话：合成接续任务'}).press('Enter');
       const continuation = page.locator('#task-continuation-task');
