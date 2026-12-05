@@ -125,8 +125,12 @@ function createSystem(ctx, peer, layout) {
 
   async function inspect(operation, destination) {
     requireFile(helper, 256 * 1024);
+    const bundledPython = path.join(path.dirname(process.execPath), 'resources', 'runtime',
+      'primary-runtime', 'dependencies', 'python', 'python.exe');
+    // DSH on Windows supplies Python even when PATH contains only the Windows Store alias.
+    const python = process.platform === 'win32' && fs.existsSync(bundledPython) ? bundledPython : 'python';
     const args = [helper, operation, path.join(layout.stateDir, 'dsh-workbench.sqlite3'), ...(destination ? [destination] : [])];
-    const { stdout } = await exec('python', args, { windowsHide: true, timeout: 180_000, maxBuffer: 64 * 1024 });
+    const { stdout } = await exec(python, args, { windowsHide: true, timeout: 180_000, maxBuffer: 64 * 1024 });
     return JSON.parse(stdout);
   }
 
