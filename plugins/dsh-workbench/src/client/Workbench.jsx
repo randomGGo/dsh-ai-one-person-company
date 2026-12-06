@@ -4536,6 +4536,28 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return { deliveries, activity, completedDelivery, activeStep };
   };
   const selectedWorkflow = selectedTask ? workflowProgressFor(selectedTask) : null;
+  const activeSessionStep = selectedWorkflow?.activeStep;
+  const activeSessionTasks = activeSessionStep ? (workspace.workflowTaskRelations ?? []).flatMap(relation => {
+    if (relation.parentHandoffId !== selectedTask.id || relation.stepId !== activeSessionStep.stepId
+      || relation.attempt !== activeSessionStep.attempt) return [];
+    const reviewer = relation.role === 'reviewer';
+    if (reviewer && (!activeSessionStep.reviewProgress || relation.reviewRound !== activeSessionStep.reviewProgress.reviewRound)) return [];
+    const task = relatedHandoffs.find(item => item.id === relation.handoffId && item.cardId === selectedTask.cardId);
+    return task?.execution?.sessionId ? [{ task, label: reviewer ? '打开复核 DSH 会话' : '打开执行 DSH 会话' }] : [];
+  }) : [];
+  const renderTaskSession = (task, action = '打开 DSH 会话') => {
+    const sessionId = task.execution?.sessionId;
+    if (!sessionId) return null;
+    const syntheticPilot = sessionId.startsWith('synthetic-project-pilot:');
+    const sessionName = syntheticPilot ? '合成会话' : task.execution.sessionKind === 'local-text' ? '本机文本会话'
+      : task.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话';
+    const openable = !sessionId.startsWith('synthetic-') && !['local-text', 'archive-summary'].includes(task.execution.sessionKind)
+      && typeof adapter.openHandoffSession === 'function';
+    return <p className="task-session-entry" key={task.id}><b>{sessionName}：</b>{syntheticPilot ? '合成试点，不连接 DSH' : <code>{sessionId}</code>}
+      {openable && <button type="button" className="button" onClick={() => run(
+        () => adapter.openHandoffSession(task.id), '已打开 DSH 会话')}>{action}</button>}
+    </p>;
+  };
   const pendingWorkflowDeliveries = selectedWorkflow?.deliveries ?? [];
   const hasWorkflowReceipt = selectedTaskWorkflowAvailable && Boolean(selectedWorkflow?.completedDelivery)
     && pendingWorkflowDeliveries.length === 0;
@@ -5453,6 +5475,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {pendingWorkflowDeliveries.length ? '查看成果并验收' : activeWorkflowShortcut?.label
               ?? (arrangeSelectedAssignment ? '安排分工' : canSetDeliveryPlan ? '查看分工计划' : '查看任务进度与成果')}</button>}
           </>}
+          {renderTaskSession(selectedTask)}
+          {activeSessionTasks.map(({ task, label }) => renderTaskSession(task, label))}
         </section>}
         {selectedQueryConversation}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
@@ -5663,10 +5687,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const detailMissing = Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string';
             const sessionReadback = SESSION_READBACK_COPY[getSessionReadback(item)];
             const sessionProgress = sessionFollowupProgress?.id === item.id ? sessionFollowupProgress.message : null;
-            const sessionId = item.execution?.sessionId;
-            const openableDshSession = sessionId && !sessionId.startsWith('synthetic-')
-              && !['local-text', 'archive-summary'].includes(item.execution.sessionKind)
-              && typeof adapter.openHandoffSession === 'function';
             const canFollowSession = adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function'
               && !(hasFirstActions && selectedSessionReadback)
               && (sessionReadback || ['starting', 'running'].includes(executionPhase) || (!hasFirstActions && executionPhase === 'interrupted'))
@@ -5793,10 +5813,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
                 <p><b>下一步：</b>{taskNext}</p>
               </div>}
-              {sessionId && <p className="task-session-entry"><b>{sessionId.startsWith('synthetic-project-pilot:') ? '合成会话' : item.execution.sessionKind === 'local-text' ? '本机文本会话' : item.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话'}：</b>{sessionId.startsWith('synthetic-project-pilot:') ? '合成试点，不连接 DSH' : <code>{sessionId}</code>}
-                {openableDshSession && <button type="button" className="button" onClick={() => run(
-                  () => adapter.openHandoffSession(item.id), '已打开 DSH 会话')}>打开 DSH 会话</button>}
-              </p>}
+              {!hasFirstActions && renderTaskSession(item)}
               <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment}
                 continuationAvailable={continuationAvailable} onOpenContinuation={() => focusTaskSection('continuation', item.id)}
                 onReturnToOverview={hasFirstActions ? () => returnFromTaskSection('failure') : undefined} />

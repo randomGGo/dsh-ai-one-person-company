@@ -43,23 +43,24 @@ it('shows one verified DSH entry on a completed child and none without a session
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(8000);
     await page.setContent('<!doctype html><html lang="zh"><body><main id="root"></main></body></html>');
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).click();
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /全部任务/u }).click();
     const list = page.getByRole('region', { name: '任务筛选结果' });
     await list.getByRole('button', { name: /合成已完成的工作流子任务/u }).click();
-    const history = page.getByRole('region', { name: '交办执行历史' });
-    const primary = history.locator('.current-task-record .task-session-entry');
+    const progress = page.getByRole('region', { name: '当前任务进展' });
+    const primary = progress.locator('.task-session-entry');
     await primary.getByRole('button', { name: '打开 DSH 会话' }).waitFor();
-    expect(await history.locator('.current-task-record .task-session-entry').count()).toBe(1);
+    expect(await primary.count()).toBe(1);
     await primary.getByRole('button', { name: '打开 DSH 会话' }).click();
     await page.waitForFunction(() => window.openedHandoffs.includes('completed-child'));
     await page.getByRole('button', { name: '返回待办' }).click();
     await list.getByRole('button', { name: /没有正式会话的已完成任务/u }).click();
-    expect(await page.locator('.current-task-record .task-session-entry').count()).toBe(0);
+    expect(await primary.count()).toBe(0);
     expect(await page.getByRole('button', { name: '打开 DSH 会话' }).count()).toBe(0);
   } finally {
     await browser.close();
   }
-});
+}, 12000);
