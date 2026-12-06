@@ -88,7 +88,7 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await page.clock.install();
       await page.goto(fixtureUrl);
       await page.addScriptTag({content:bundle});
-      await page.getByRole('button', {name:/^待办/}).press('Enter');
+      await page.getByRole('navigation', {name:'工作台主导航'}).getByRole('button', {name:/^任务(?:\s|$)/u}).press('Enter');
       await page.getByRole('button', {name:/^全部任务/}).press('Enter');
       await page.getByRole('button', {name:'查看任务：合成归档来源任务'}).press('Enter');
       const memory = page.getByText('本轮读取了哪些资料',{exact:true});
@@ -119,6 +119,7 @@ it('reopens the same archived passage after a directory timeout and returns to t
       await expect.poll(() => original.evaluate(element => document.activeElement === element)).toBe(true);
       expect(await page.evaluate(() => window.fixture.previews)).toEqual([['资料/合成引用.md','bound']]);
       if (compact) {
+        await page.addStyleTag({ path: fileURLToPath(new URL('../src/client/workbench.css', import.meta.url)) });
         await page.addStyleTag({ path: fileURLToPath(new URL('../src/client/archive-workspace.css', import.meta.url)) });
         await page.addStyleTag({ path: fileURLToPath(new URL('../src/client/interface.css', import.meta.url)) });
         await page.emulateMedia({ forcedColors: 'active' });

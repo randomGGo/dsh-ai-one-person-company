@@ -596,7 +596,6 @@ describe('workbench bootstrap and archive navigation', () => {
 
   const openProjectOverview = async (page) => {
     const nav = page.getByRole('navigation', { name: '工作台主导航' });
-    await nav.locator('summary').filter({ hasText: /^管理/u }).press('Enter');
     await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
   };
 
@@ -745,10 +744,9 @@ describe('workbench bootstrap and archive navigation', () => {
       expect(await guide.getByRole('button', { name: '按编号查找任务', exact: true }).count()).toBe(0);
       await guide.getByRole('button', { name: '前往 Agent 设置', exact: true }).press('Enter');
       const nav = recovery.getByRole('navigation', { name: '工作台主导航' });
-      const management = nav.locator('summary').filter({ hasText: /^管理/u });
-      await management.and(recovery.locator(':focus')).waitFor();
+      const agentSettingsTab = nav.getByRole('button', { name: 'Agent 设置', exact: true });
+      await agentSettingsTab.and(recovery.locator(':focus')).waitFor();
       await recovery.getByRole('button', { name: '新增 Agent', exact: true }).waitFor();
-      await management.press('Enter');
       await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
       await guideToggle.press('Enter');
       await guideToggle.press('Enter');
@@ -1158,13 +1156,13 @@ describe('workbench bootstrap and archive navigation', () => {
       await desk.getByText('已保存到通用协作档案。', { exact: true }).and(desk.getByRole('status')).waitFor();
       const archiveSummary = desk.getByText('查看通用协作档案', { exact: true });
       await archiveSummary.press('Enter');
-      await preference.waitFor({ state: 'hidden' });
+      await preference.waitFor({ state: 'detached' });
       await desk.evaluate(() => { window.genericPreference = '另一窗口已保存的偏好。'; });
       await archiveSummary.press('Enter');
       await expect.poll(() => preference.inputValue()).toBe('另一窗口已保存的偏好。');
       await archiveFiles.selectOption({ label: '通用协作档案' });
       await archiveSummary.press('Enter');
-      await archiveFiles.waitFor({ state: 'hidden' });
+      await archiveFiles.waitFor({ state: 'detached' });
       await desk.evaluate(() => { window.preferenceReadUnavailable = true; });
       await archiveSummary.press('Enter');
       await desk.getByRole('alert').filter({ hasText: '暂时无法读取通用档案，可以重新检查。' }).waitFor();
@@ -1397,7 +1395,7 @@ describe('workbench bootstrap and archive navigation', () => {
       await desk.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '交办', exact: true }).press('Enter');
       await more.press('Enter');
       await desk.getByRole('button', { name: '关系画布', exact: true }).first().click();
-      await deskNav.locator('summary[aria-current="page"]').filter({ hasText: /^管理/u }).waitFor();
+      await deskNav.getByRole('button', { name: '关系画布', exact: true }).and(desk.locator('[aria-current="page"]')).waitFor();
       await desk.getByRole('button', { name: '交办', exact: true }).click();
       await more.press('Enter');
       await desk.getByRole('button', { name: '手动交办', exact: true }).click();
@@ -1763,18 +1761,20 @@ describe('workbench bootstrap and archive navigation', () => {
     await todo.evaluate(() => window.mount());
     await todo.getByLabel('1 项待处理').waitFor();
     expect(await todo.locator('.overview-card-list, .overview-project-list').count()).toBe(0);
-    const view = todo.getByRole('group', { name: '总览视图' });
+    await openProjectOverview(todo);
+    const view = todo.locator('.overview-view-switch');
     await view.getByRole('button', { name: '卡片列表', exact: true }).click();
     await todo.getByRole('searchbox', { name: '查找卡片' }).fill('合成');
     await todo.locator('.overview-card-list').getByText('合成业务卡', { exact: true }).waitFor();
-    await view.getByRole('button', { name: '项目总览', exact: true }).click();
+    const nav = todo.getByRole('navigation', { name: '工作台主导航' });
+    await nav.getByRole('button', { name: '项目总览', exact: true }).click();
     await todo.locator('.overview-project-list').getByText('合成项目', { exact: true }).first().waitFor();
-    await view.getByRole('button', { name: '关系画布', exact: true }).click();
+    await nav.getByRole('button', { name: '关系画布', exact: true }).click();
     expect(await todo.locator('.overview-card-list').count()).toBe(0);
     expect(await todo.locator('.overview-project-list').count()).toBe(1);
     await view.getByRole('button', { name: '卡片列表', exact: true }).click();
     expect(await todo.getByRole('searchbox', { name: '查找卡片' }).inputValue()).toBe('合成');
-    await view.getByRole('button', { name: '关系画布', exact: true }).click();
+    await nav.getByRole('button', { name: '关系画布', exact: true }).click();
     const report = todo.locator('details.daily-report');
     expect(await report.locator('.workspace-task-row').count()).toBe(0);
     expect(await report.locator('.review-queue-row').count()).toBe(0);
@@ -2010,7 +2010,6 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       const filters = tasks.getByRole('group', { name: '筛选任务状态', exact: true });
       await tasks.getByText('交办后在这里跟进进度和验收成果。', { exact: true }).waitFor();
       const nav = firstGoal.getByRole('navigation', { name: '工作台主导航' });
-      await nav.locator('summary').filter({ hasText: '管理' }).press('Enter');
       await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
       const guide = firstGoal.locator('details.workbench-first-use');
       await guide.locator(':scope > summary').press('Enter');
@@ -2029,7 +2028,11 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       const more = firstGoal.locator('summary').getByText('更多操作', { exact: true });
       expect(await shortcuts.isVisible()).toBe(false);
       await more.press('Enter');
-      await shortcuts.getByRole('button', { name: '手动交办', exact: true }).waitFor();
+      const directManualHandoff = firstGoal.getByRole('region', { name: '交办目标' })
+        .getByRole('button', { name: '手动交办', exact: true });
+      await directManualHandoff.waitFor();
+      expect(await shortcuts.getByRole('button', { name: '手动交办', exact: true }).count()).toBe(0);
+      await shortcuts.waitFor();
       expect((await goalInput.boundingBox()).y).toBeLessThan((await shortcuts.boundingBox()).y);
       await more.press('Enter');
       await goalInput.fill(goal);
@@ -2041,7 +2044,7 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await newCard.and(firstGoal.locator(':focus')).waitFor();
       await guided.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await filters.getByRole('button', { name: '待我处理 1', exact: true }).waitFor();
-      const resumeGoal = tasks.getByRole('button', { name: `${goal} 待新建业务卡片`, exact: true });
+      const resumeGoal = tasks.getByRole('button', { name: `${goal} 目标已保存 待新建业务卡片`, exact: true });
       await resumeGoal.and(firstGoal.locator(':focus')).waitFor();
       await filters.getByRole('button', { name: '进行中 0', exact: true }).press('Enter');
       await tasks.getByText('当前没有进行中的任务。', { exact: true }).waitFor();
@@ -2085,7 +2088,7 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await guided.getByRole('status').filter({ hasText: '已选好业务卡片。请先确认卡片负责人。' }).waitFor();
       await guided.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await filters.getByRole('button', { name: '待我处理 1', exact: true }).press('Enter');
-      await tasks.getByRole('button', { name: `${goal} 待设置负责人`, exact: true }).waitFor();
+      await tasks.getByRole('button', { name: `${goal} 目标已保存 待设置负责人`, exact: true }).waitFor();
       await firstGoal.getByText('查看通用协作档案', { exact: true }).press('Enter');
       const savedGoalInArchive = firstGoal.getByRole('button', { name: `继续安排：${goal}`, exact: true });
       await savedGoalInArchive.getByText('待设置负责人', { exact: true }).waitFor();
@@ -2315,8 +2318,8 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await independentReview.press('Enter');
       await setupReviewer.waitFor();
       await independentReview.press('Enter');
-      await selfReview.press('Enter');
-      await ownerReview.getByRole('combobox', { name: '结果', exact: true }).selectOption('passed');
+      if (!await ownerReview.evaluate(element => element.open)) await selfReview.press('Enter');
+      await ownerReview.getByRole('combobox', { name: /^结果/u }).selectOption('passed');
       await ownerReview.getByLabel('证据或待核验原因', { exact: true }).fill('交付清单列出发布说明与逐项核对方式。');
       await ownerReview.getByLabel('复核说明', { exact: true }).fill('按验收标准核对通过。');
       await ownerReview.getByRole('button', { name: '记录复核通过', exact: true }).press('Enter');

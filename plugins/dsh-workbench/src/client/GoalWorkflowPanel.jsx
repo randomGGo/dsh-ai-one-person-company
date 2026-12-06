@@ -247,6 +247,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   }, [discardPlanTask, handoff.id]);
   useEffect(() => {
     if (!actionActivity?.finished || busy) return;
+    if (actionActivity.scope === scope && actionActivity.dispatchedAttempt
+      && (workflow?.steps.find(step => step.id === actionActivity.stepId)?.attempt ?? 0) < actionActivity.dispatchedAttempt) return;
     setActionActivity(null);
     if (actionActivity.scope !== scope || actionActivity.advanceToAcceptance) return;
     const { control, stepId, kind } = actionActivity;
@@ -267,7 +269,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       ? area?.querySelector('.workflow-step-heading h5') ?? workflowRegion.current : nextControl ?? workflowRegion.current;
     target?.scrollIntoView({ block: 'center', inline: 'nearest' });
     target?.focus({ preventScroll: true });
-  }, [actionActivity, busy, scope, onFocusDeliveryReceipt]);
+  }, [actionActivity, busy, scope, workflow, onFocusDeliveryReceipt]);
   const retryWorkflow = (event) => {
     if (event.currentTarget === document.activeElement) workflowRegion.current?.focus({ preventScroll: true });
     setRetryRevision((revision) => revision + 1);
@@ -427,6 +429,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     setError('');
     try {
       const saved = await onAction({ handoffId: handoff.id, ...input });
+      if (operation?.kind === 'dispatch' && matchesTaskWorkflow(saved, handoff.id)) {
+        const step = saved.steps.find(item => item.id === input.stepId);
+        if (step?.attempt > input.attempt) operation.dispatchedAttempt = step.attempt;
+      }
       if (input.action === 'accept-delivery' && matchesTaskWorkflow(saved, handoff.id)) {
         const attempt = saved.steps.find(item => item.id === input.stepId)?.attempts
           ?.find(item => item.attempt === input.attempt && item.resultDigest === input.resultDigest);
