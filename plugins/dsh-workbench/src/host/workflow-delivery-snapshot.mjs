@@ -2,13 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { inspectRequiredFiles } from './workflow-file-delivery.mjs';
 
 export function createWorkflowDeliverySnapshots(store) {
-  store.db.exec(`
-    CREATE TABLE IF NOT EXISTS workbench_workflow_delivery_snapshots (
-      id TEXT PRIMARY KEY,
-      source_handoff_id TEXT NOT NULL REFERENCES workbench_handoffs(id) ON DELETE CASCADE,
-      binding_json TEXT NOT NULL,
-      files_json TEXT NOT NULL
-    )`);
   const insert = store.db.prepare('INSERT INTO workbench_workflow_delivery_snapshots VALUES (?,?,?,?)');
   const find = store.db.prepare('SELECT files_json FROM workbench_workflow_delivery_snapshots WHERE id=? AND source_handoff_id=? AND binding_json=?');
   const bindingOf = ({ rootHandoffId, stepId, sourceHandoffId, sourceSessionId, sourceRequestId, attempt, resultDigest }) =>

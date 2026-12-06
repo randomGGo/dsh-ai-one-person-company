@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { WORKFLOW_DELIVERY_SNAPSHOT_DDL } from '../src/host/store-schema.mjs';
 import { createWorkflowDeliverySnapshots } from '../src/host/workflow-delivery-snapshot.mjs';
 
 import { inspectRequiredFiles, normalizeRequiredFiles } from '../src/host/workflow-file-delivery.mjs';
@@ -64,6 +65,7 @@ describe('workflow required file metadata checks', () => {
         INSERT INTO workbench_handoffs VALUES ('child');
         INSERT INTO workbench_ceo_goal_plans VALUES ('target','ceo','{"handoffId":"root"}');
       `);
+      db.exec(WORKFLOW_DELIVERY_SNAPSHOT_DDL);
       const delivery = createWorkflowDeliverySnapshots({ db });
       const first = { root, requiredFiles: ['deliverable.txt'], sourceHandoffId: 'child', rootHandoffId: 'root',
         sourceSessionId: 'session-one', sourceRequestId: 'request-one', stepId: 'step', attempt: 1, resultDigest: 'result-one' };

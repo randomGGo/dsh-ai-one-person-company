@@ -8,20 +8,6 @@ export function createCeoProjectWorkspace({ store, nativeSessionSettings, isOwne
     throw new Error('ceo-project-workspace-dependencies-invalid');
   }
 
-  store.db.exec(`CREATE TABLE IF NOT EXISTS workbench_ceo_project_workspaces (
-    card_id TEXT PRIMARY KEY,
-    project_name TEXT NOT NULL,
-    scope_id TEXT NOT NULL,
-    source_handoff_id TEXT NOT NULL,
-    source_grant_id TEXT NOT NULL,
-    selection_json TEXT NOT NULL,
-    selection_digest TEXT NOT NULL,
-    expires_at INTEGER NOT NULL,
-    revoked_at INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  ) STRICT`);
-
   const requireOwner = () => {
     if (!isOwnerAction()) throw new Error('owner-required');
   };
