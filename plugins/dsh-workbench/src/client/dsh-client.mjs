@@ -501,8 +501,11 @@ export async function apply(ctx) {
         removeCardLink: (input) => callPage('removeCardLink', input),
         saveCard: (value) => callPage('saveCard', value),
         saveMetric: (value) => callPage('saveMetric', value),
-        createAgent: ({ ceoStaffing, ...input }) => ceoStaffing
-          ? productAction('createCeoStaffingAgent', { ...ceoStaffing, input }) : callPage('createAgent', input),
+        createAgent: ({ ceoStaffing, ...input }) => {
+          if (!ceoStaffing) return callPage('createAgent', input);
+          const { targetId, handoffId, proposalDigest, projectName } = ceoStaffing;
+          return productAction('createCeoStaffingAgent', { targetId, handoffId, proposalDigest, projectName, input });
+        },
         updateAgent: (value) => callPage('updateAgent', value),
         createPosition: (value) => callPage('createPosition', value),
         updatePosition: (value) => callPage('updatePosition', value),

@@ -1084,7 +1084,7 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
           }
           moveToSaveCheck.current = document.activeElement === saveControl.current;
           onSave({ ...draft, managerId: draft.managerId ?? (!isCeo ? ceo?.id ?? null : null), projectName: draft.projectName ?? null, deliverables: draft.deliverables ?? '', color: draft.color ?? null, cardIds: draft.cardIds ?? [], archiveGrants: draft.archiveGrants ?? [], instructions: draft.instructions ?? '' });
-        }}>保存</button>
+        }}>{draft.ceoStaffing?.approvalRole ? '批准并新增 Agent' : '保存'}</button>
       <button ref={cancelControl} className="button" type="button" disabled={workbenchBusy} aria-expanded={confirmDiscard} onClick={requestDiscard}>取消</button>
       <button className="text-link agent-draft-return" type="button" aria-controls={permissionId} disabled={confirmDiscard}
         onClick={() => {
@@ -1123,7 +1123,8 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
       </div>
     </div>}
     <label>名称<input ref={nameControl} data-member-name disabled={busy} maxLength={80} value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} /></label>
-    <label>项目<select disabled={busy} value={draft.projectName ?? ''} onChange={(event) => onDraftChange({ ...draft, projectName: event.target.value || null })}>
+    {draft.ceoStaffing?.approvalRole && <p>建议岗位 · {draft.ceoStaffing.approvalRole}。批准并新增后，成员会接回原任务。</p>}
+    <label>项目<select disabled={busy || Boolean(draft.ceoStaffing?.approvalRole)} value={draft.projectName ?? ''} onChange={(event) => onDraftChange({ ...draft, projectName: event.target.value || null })}>
       <option value="">不绑定项目</option>{draft.projectName && !cards.some((card) => card.projectName === draft.projectName) && <option value={draft.projectName}>{draft.projectName}{draft.ceoStaffing?.projectName === draft.projectName ? '（方案待建）' : '（已有配置）'}</option>}
       {[...new Set(cards.map((card) => card.projectName).filter(Boolean))].sort().map((name) => <option key={name} value={name}>{name}</option>)}
     </select></label>

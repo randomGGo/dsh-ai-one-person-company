@@ -9,6 +9,7 @@ import { HandoffExecutor, buildExecutionPrompt, parseExecutionOutput } from '../
 import { PREVIEW_HR_AGENT_ID } from '../src/host/preview-company-roles.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
+import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../src/shared/default-organization.mjs';
 
 const fixtures = [];
 const model = 'fixed-model';
@@ -120,6 +121,53 @@ it('uses an independent HR query to reuse an existing specialist and stops file 
     businessName: '合成库存项目', receipt: { cardId: card.id, firstTaskId: null } });
   expect(starts).toEqual([ceo.handoffId, hr.id]);
   expect(store.listAgents()).toHaveLength(6);
+});
+
+it.each(['new', 'existing'])('binds an approved HR recommendation to the original %s project without granting file access', async (kind) => {
+  const { store, save, begin, read, complete, starts, call, workspaceSelection } = await fixture();
+  const projectName = '代码项目';
+  const card = kind === 'existing' && store.saveCard({ title: projectName, projectName, description: '',
+    responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const target = await save('给代码项目写一个 Python CSV 去重脚本');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind, reason: '需要开发岗', missingRole: '软件开发',
+    ...(card ? { cardId: card.id, ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID } : { projectName, title: projectName }),
+    steps: [{ ...oneStep[0], executionKind: 'file_write', requiredFiles: ['dedup_csv.py'] }] });
+  const staffing = await read(target.id);
+  const hrId = staffing.staffingProgress.handoffId;
+  expect(starts).toEqual([ceo.handoffId, hrId]);
+  const approval = { targetId: target.id, handoffId: staffing.handoffId, proposalDigest: staffing.proposalDigest,
+    projectName, input: { requestId: randomUUID(), name: '隔离开发岗', projectName } };
+  const hire = input => call('createCeoStaffingAgent', input);
+  await expect(hire(approval)).rejects.toThrow('ceo-plan-staffing-not-ready');
+  await complete(hrId, { agentRef: null, reason: '没有可复用的开发岗' });
+  expect((await read(target.id)).automation).toMatchObject({ reason: 'staffing-no-match', approvalRole: '软件开发' });
+  await expect(hire({ ...approval, projectName: '其他项目', input: { ...approval.input, projectName: '其他项目' } }))
+    .rejects.toThrow('ceo-plan-staffing-project-mismatch');
+  const expire = store.db.prepare('UPDATE workbench_ceo_goal_automation SET expires_at=? WHERE target_id=?');
+  expire.run(Date.now() - 1, target.id);
+  expect((await read(target.id)).automation).toMatchObject({ reason: 'staffing-expired' });
+  await expect(hire(approval)).rejects.toThrow('ceo-plan-staffing-not-ready');
+  expire.run(Date.now() + 60_000, target.id);
+  expect(store.listAgents()).toHaveLength(5);
+  const [approved, duplicate] = await Promise.all([hire(approval), hire(approval)]);
+  expect(approved).toMatchObject({ roleLabel: '软件开发', projectName });
+  expect(duplicate.id).toBe(approved.id);
+  expect((await hire(approval)).id).toBe(approved.id);
+  expect(store.listAgents()).toHaveLength(6);
+  const paused = await read(target.id);
+  expect(paused).toMatchObject({ status: 'applied', automation: { status: 'needs-workspace' },
+    receipt: { targetId: target.id, firstTaskId: null } });
+  expect(starts).toEqual([ceo.handoffId, hrId]);
+  expect(store.getCard(paused.receipt.cardId).responsibleAgentId).toBe(card ? DEFAULT_PROJECT_MANAGER_AGENT_ID : approved.id);
+  const root = paused.receipt.handoffId;
+  const { workspaceId, permissionPreset } = workspaceSelection;
+  const fileTools = { workspaceId, permissionPreset };
+  const preview = await call('previewGoalWorkflowContinuation', { handoffId: root, fileTools });
+  await call('issueGoalWorkflowContinuation', { handoffId: root, fileTools, expectedPreviewDigest: preview.previewDigest,
+    maxDispatches: preview.maxDispatches, maxModelRequests: 8, expiresAt: Date.now() + 60_000 });
+  expect(starts).toHaveLength(3);
+  expect(store.getHandoff(starts[2]).agentId).toBe(approved.id);
 });
 
 it('records a major boundary and keeps the execution stage unlaunched', async () => {

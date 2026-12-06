@@ -162,9 +162,11 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     const project = typeof projectName === 'string' ? projectName.trim() : '';
     if (!project || project.length > 120 || input?.projectName !== project
       || typeof input?.requestId !== 'string') throw new Error('ceo-plan-staffing-project-mismatch');
+    const roleLabel = read(targetId).automation?.approvalRole;
     let staffingState;
     const save = store.createAgent(agentInput().parse(input), { plannedProject: {
       binding: [targetId, handoffId, proposalDigest, project],
+      roleLabel,
       admit(savedProject) {
         if (savedProject !== project) throw new Error('ceo-plan-staffing-project-mismatch');
         const current = read(targetId);
@@ -175,7 +177,11 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         const card = proposal.kind === 'existing' ? current.scope.cards.find(item => item.id === proposal.cardId) : null;
         const proposalProject = card ? card.projectName : proposal.projectName;
         if (card && proposalProject !== savedProject) throw new Error('ceo-plan-staffing-project-mismatch');
-        if (!proposal.ownerId && (current.scope.automated || !card?.responsibleAgentId) && proposalProject === savedProject) staffingState = current;
+        if (current.scope.automated) {
+          if (proposalProject !== savedProject) throw new Error('ceo-plan-staffing-project-mismatch');
+          if (!roleLabel || roleLabel !== current.automation?.approvalRole) throw new Error('ceo-plan-staffing-not-ready');
+          staffingState = current;
+        } else if (!proposal.ownerId && !card?.responsibleAgentId && proposalProject === savedProject) staffingState = current;
       },
       onSaved(agent) {
         if (!staffingState) return;
@@ -184,7 +190,8 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       },
     } });
     return save.then(async saved => {
-      if (staffingState?.scope.automated) await automation?.resumeStaffing(targetId);
+      const current = readPlan(targetId);
+      if (current.scope?.automated && current.staffedOwnerId === saved.id) await automation?.resumeStaffing(targetId);
       return saved;
     });
   }

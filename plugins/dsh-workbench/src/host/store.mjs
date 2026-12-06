@@ -2046,7 +2046,8 @@ export class WorkbenchStore {
     const duplicate=Symbol('duplicate-agent-create');let replay=null,agent;
     try {
       agent = await this.org.createAgent({ name: profile.name, description: profile.description, projectName: profile.projectName,
-        positionId: payload.positionId ?? null, skillIds: payload.skillIds ?? [], managerId: profile.managerId },
+        positionId: payload.positionId ?? null, skillIds: payload.skillIds ?? [], managerId: profile.managerId,
+        roleLabel: plannedProject?.roleLabel },
         (agent) => {
           // Org's BEGIN IMMEDIATE owns this callback. A racing duplicate rolls back its
           // temporary Agent row before any profile file is created.
@@ -2055,7 +2056,10 @@ export class WorkbenchStore {
           plannedProject?.onSaved?.(agent);
           if(requestId!==undefined)this.db.prepare('INSERT INTO workbench_agent_create_receipts VALUES(?,?,?,?)')
             .run(requestId,digest,JSON.stringify(this.agentProfile(agent)),new Date().toISOString());
-        }, plannedProject?.admit);
+        }, plannedProject ? (project) => {
+          replay=receipt();if(replay)throw duplicate;
+          plannedProject.admit(project);
+        } : undefined);
     } catch (error) {
       for (const file of generatedFiles) fs.rmSync(file, { force: true });
       if(error===duplicate)return replay;

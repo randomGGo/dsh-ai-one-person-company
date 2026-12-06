@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ORG_LIMITS } from '../../../../src/shared/org-types.ts';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { PREVIEW_TASK_WORKFLOW_AGENT_ID } from './preview-company-roles.mjs';
@@ -43,9 +44,16 @@ export function createCeoGoalAutomation({
     if (!row.pause_reason && state.status === 'clarification') automationState = { status: 'needs-clarification' };
     if (row.pause_reason === 'staffing-no-match' || row.pause_reason === 'staffing-unavailable') {
       automationState.status = 'needs-staffing';
-      const summary = staffingProgress && store.getHandoff(staffingProgress.handoffId)?.execution.result?.summary;
-      const advice = parseStaffingResult(summary);
+      const staffingTask = staffingProgress && store.getHandoff(staffingProgress.handoffId);
+      const advice = staffingProgress?.phase === 'completed' && parseStaffingResult(staffingTask?.execution.result?.summary);
       if (advice?.reason) automationState.advice = advice.reason;
+      if (row.pause_reason === 'staffing-no-match') {
+        const role = staffingTask?.snapshot.ceoStaffingScope?.role;
+        if (row.expires_at <= Date.now()) automationState.reason = 'staffing-expired';
+        else if (advice?.agentId === null && role) {
+          automationState.approvalRole = role.slice(0, ORG_LIMITS.maxRoleLabelLength);
+        } else automationState.reason = 'staffing-unavailable';
+      }
     }
     if (row.pause_reason === 'execution-boundary' || row.pause_reason === 'execution-budget'
       || row.pause_reason === 'model-scope-changed' || row.pause_reason === 'independent-reviewer-required') {
@@ -191,7 +199,7 @@ export function createCeoGoalAutomation({
     const goal = store.getUnassignedTarget(targetId).goal;
     if (ceoGoalRequiresDecision(goal)) { markPaused.run('execution-boundary', targetId); return; }
     const workspaceNeeded = Boolean(scope.routing?.needsWorkspace || proposal.steps.some(step => step.executionKind === 'file_write'));
-    let ownerId = proposal.ownerId ?? state.staffedOwnerId;
+    let ownerId = state.staffedOwnerId ?? proposal.ownerId;
     if (proposal.missingRole && !state.staffedOwnerId || !ownerId) {
       const staffId = makeStaffingTask(row, state, projectName);
       if (!staffId) { markPaused.run('staffing-unavailable', targetId); return; }
@@ -203,7 +211,7 @@ export function createCeoGoalAutomation({
       const current = candidate && store.getEnabledAgentProfile(candidate.id);
       if (!candidate || !canAssignCardAgent(current, projectName) || candidate.roleLabel !== current.roleLabel
         || candidate.projectName !== current.projectName) {
-        markPaused.run('staffing-no-match', targetId);
+        markPaused.run(advice?.agentId === null ? 'staffing-no-match' : 'staffing-unavailable', targetId);
         return;
       }
       ownerId = current.id;
@@ -263,7 +271,7 @@ export function createCeoGoalAutomation({
 
   async function resumeStaffing(targetId) {
     const row = find.get(targetId);
-    if (['staffing-no-match', 'staffing-unavailable'].includes(row?.pause_reason) && row.expires_at > Date.now()) {
+    if (row?.pause_reason === 'staffing-no-match' && row.expires_at > Date.now()) {
       markPaused.run(null, targetId);
       await advance(targetId);
     }

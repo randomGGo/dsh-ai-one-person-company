@@ -120,6 +120,10 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     ? draft.cardId === proposed.cardId : projectName === proposed.projectName);
   const staffedOwnerId = sameStaffingScope ? planState.staffedOwnerId : null;
   const waitingForStaff = planState?.automation?.status === 'needs-staffing';
+  const approvalRole = planState?.automation?.approvalRole;
+  const staffingProject = proposed?.kind === 'existing'
+    ? planState.scope.cards.find(card => card.id === proposed.cardId)?.projectName : proposed?.projectName;
+  const canApproveStaffing = Boolean(approvalRole && staffingProject && proposed?.steps?.length && typeof onStaffing === 'function');
   const ownerId = waitingForStaff ? staffedOwnerId || draft?.ownerId : chosen?.responsibleAgentId || draft?.ownerId || staffedOwnerId;
   const owner = owners.find(agent => agent.id === ownerId);
   const edit = patch => onDraftChange({ digest: planState.proposalDigest, plan: { ...draft, ...patch } });
@@ -165,6 +169,13 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     {planState?.routing && <p role="status">CEO 识别为{planState.routing.kind === 'video' ? '视频制作' : '软件开发'}任务。</p>}
     {planState?.businessName && <p>业务归属 · {planState.businessName}</p>}
     <CeoAutomationProgress automation={planState?.automation} staffing={planState?.staffingProgress} adapter={adapter} />
+    {canApproveStaffing && <section aria-label="补岗决定">
+      <h4>需你决定 · 是否新增岗位</h4>
+      <p>{staffingProject} · {approvalRole}。批准后由新成员接回原任务，文件操作仍需有效的工作区授权。</p>
+      {button('查看补岗建议', () => onStaffing({ projectName: staffingProject, missingRole: approvalRole, firstStep: proposed.steps[0],
+        plannedProject: { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest,
+          projectName: staffingProject, approvalRole } }))}
+    </section>}
     {!planState && !error && <p role="status">正在读取方案…</p>}
     {!planState && error && button('重新读取方案', () => operate(check))}
     {(planState?.status === 'idle' || planState?.status === 'prepared' && !scopePreview
@@ -254,7 +265,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         ? button('确认改写并继续拟案', () => operate(() => prepare(true, planState.proposalDigest)))
         : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
     </>}
-    {draft && <>
+    {draft && !canApproveStaffing && <>
       <p>{draft.reason}</p>
       {template && <details>
         <summary>{template.title}流程模板</summary>
@@ -297,7 +308,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {draft.steps.length < GOAL_WORKFLOW_MAX_STEPS && <button className="button" type="button" disabled={blocked}
         onClick={() => edit({ steps: [...draft.steps, { title: '', acceptance: '', executionKind: 'local_text' }] })}>添加后续步骤</button>}
       {!owner && <p>缺少可用负责人{draft.missingRole ? ` · 建议岗位 ${draft.missingRole}` : ''}。</p>}
-      {!owner && (!chosen?.responsibleAgentId || waitingForStaff) && typeof onStaffing === 'function' && button('查看补岗建议',
+      {!owner && !planState.scope.automated && !chosen?.responsibleAgentId && typeof onStaffing === 'function' && button('查看补岗建议',
         () => onStaffing({ projectName, missingRole: draft.missingRole, firstStep: draft.steps[0],
           plannedProject: draft.kind === 'new' || sameStaffingScope ? { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest, projectName } : null }))}
       {!owner && chosen?.responsibleAgentId && <p>请在手动安排中处理卡片负责人，或改选业务归属。</p>}
@@ -374,7 +385,8 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'independent-reviewer-required': '没有可用的独立复核 Agent，等待补充安排。',
     'needs-file-workspace': '该任务需要指定文件工作区后才能继续。',
     'staffing-unavailable': '人事岗位暂不可用，CEO 会保留目标和当前进度。',
-    'staffing-no-match': '人事未找到可复用的 Agent，等待补岗建议。',
+    'staffing-no-match': '人事未找到可复用的 Agent，等待补岗决定。',
+    'staffing-expired': '补岗建议的有效期已结束，可在原任务手动安排。',
     'execution-boundary': '执行步骤超出当前授权范围，等待你决定。',
     'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',
     'independent-review-result-unknown': '独立复核结果待核实，请查看原复核会话。',
