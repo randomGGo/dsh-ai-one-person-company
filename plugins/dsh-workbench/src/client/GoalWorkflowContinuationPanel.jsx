@@ -357,7 +357,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   };
 
   const issue = (event) => {
-    if (!preview || busy || missingRoles || invalidTtl || invalidModelRequests || invalidDispatches || authorizationPending(attempts.get(handoff.id))) return;
+    if (!preview || busy || !previewInputsReady || invalidTtl || invalidModelRequests || invalidDispatches || authorizationPending(attempts.get(handoff.id))) return;
     const input = { handoffId: handoff.id, assigneeAgentIds: assignments.assigneeAgentIds, reviewerAgentIds: assignments.reviewerAgentIds,
       ...(fileToolsEnabled ? { fileTools: { workspaceId, permissionPreset } } : {}),
       expectedPreviewDigest: preview.previewDigest, expiresAt: Date.now() + Number(ttlMinutes) * 60_000,
@@ -474,6 +474,12 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
   const fileChoicesAvailable = Boolean(fileOptions?.workspaces?.length && fileOptions?.permissionPresets?.length);
+  const automaticPreview = ceoWorkspaceRequired && canConfigureNew;
+  const previewInputsReady = !loading && !readError && !fileOptionsLoading && !missingRoles
+    && (!fileToolsEnabled || fileChoicesAvailable && workspaceId && permissionPreset);
+  useEffect(() => {
+    if (automaticPreview && previewInputsReady) void makePreview();
+  }, [automaticPreview, previewInputsReady, assignments, workspaceId, permissionPreset]);
   const minModelRequests = (preview?.usedModelRequests ?? grant?.modelRequests ?? 0) + 1;
   const minDispatches = (preview?.usedDispatches ?? grant?.dispatches ?? 0) + 1;
   const maxPreviewDispatches = preview?.maxDispatches ?? workflow.steps.length * 2;
@@ -584,7 +590,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       <fieldset>
         <legend>{requiresFileWorkspace ? '必需的DSH文件工作区' : 'DSH文本文件工具'}</legend>
         {requiresFileWorkspace && <>
-          <p>此任务需要文件工作区。已按方案预设工作区内修改权限；请明确选择工作区，再预览授权范围并确认一次。</p>
+          <p>{automaticPreview ? '选择工作区后会显示授权范围。确认后开始执行。'
+            : '此任务需要文件工作区。请选择工作区，预览授权范围后确认。'}</p>
           {requiredFiles.length > 0 && <p>必交文件：{requiredFiles.join('、')}</p>}
           {ceoWorkspaceRequired && requiredFiles.length > 0 && <p>工作台在复核时随任务记录保存必交文本文件的本地只读副本（UTF-8，单份最多 64 KiB），供返工对照和终验。</p>}
         </>}
@@ -594,7 +601,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
           <p>执行Agent按所选DSH预设读取或修改文本，只读预设不能写入；独立审核Agent仅可读取。文件内容和工具结果会发送给本次所选模型。权限与写入审批沿用DSH设置，不含终端、联网、搜索或图片工具。</p>
           <label>DSH工作区<select ref={fileWorkspaceControl} disabled={formBusy || !fileChoicesAvailable} value={workspaceId}
             onChange={(event) => { setWorkspaceId(event.target.value); invalidatePreview(); }}>
-            <option value="">选择工作区</option>{(fileOptions?.workspaces ?? []).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+            <option value="">选择工作区</option>{(fileOptions?.workspaces ?? []).map((item) => <option key={item.id} value={item.id}>{item.label ?? item.title}</option>)}
           </select></label>
           <label>DSH权限预设<select disabled={formBusy || !fileChoicesAvailable} value={permissionPreset}
             onChange={(event) => { setPermissionPreset(event.target.value); invalidatePreview(); }}>
@@ -626,13 +633,16 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       {preview && <p id={boundsHintId}>{minModelRequests > 100 || minDispatches > maxPreviewDispatches
         ? '当前预览没有可用的模型请求或派发额度。'
         : `本次将授权 ${maxModelRequests} 次模型请求、最多 ${maxDispatches} 次阶段派发，有效期 ${ttlMinutes} 分钟。${ceoWorkspaceRequired ? 'CEO与人事前置请求分别受各自授权控制。' : `可调整范围：模型请求 ${minModelRequests}–100 次、阶段派发 ${minDispatches}–${maxPreviewDispatches} 次。`}`}</p>}
-      <button className="button" type="button" aria-disabled={previewRead.pending} disabled={formBusy || fileOptionsLoading || fileToolsEnabled && (!workspaceId || !permissionPreset) || missingRoles} onClick={makePreview}>预览授权范围</button>
-      {previewRead.pending && <p role="status">正在预览授权范围…</p>}
+      {(!automaticPreview || previewRead.error || issueState?.phase === 'rejected' && !preview && !previewRead.pending) &&
+        <button className="button" type="button" aria-disabled={previewRead.pending} disabled={formBusy || !previewInputsReady}
+          onClick={makePreview}>{automaticPreview ? '重试读取授权范围' : '预览授权范围'}</button>}
+      {previewRead.pending && <p role="status">{automaticPreview ? '正在读取授权范围…' : '正在预览授权范围…'}</p>}
       {previewRead.error && <p role="alert">{previewRead.error}</p>}
       {preview && <div className="execution-isolation-note">
         {preview.routineRework && <p>额度够用时，同一执行人与独立复核人可在原范围内完成一次返工。费用和请求上限按本次授权执行。</p>}
         <p>将固定此根任务、计划和参与 Agent 当前的指令版本与模型路线。执行阶段会创建独立 Native 授权，每次分发同时计入本任务和母授权次数。</p>
-        {fileToolsEnabled && <p>文件范围：{fileOptions?.workspaces?.find((item) => item.id === workspaceId)?.title ?? workspaceId}；权限预设：{permissionPreset}。审核只读，不继承执行者写权限。</p>}
+        {fileToolsEnabled && <p>文件范围：{preview.fileTools?.selection?.workspaceCanonicalPath
+          ?? fileOptions?.workspaces?.find((item) => item.id === workspaceId)?.title ?? workspaceId}。权限：{permissionPreset === 'workspace-write' ? '工作区内修改' : '仅可查看'}。独立复核只读。</p>}
         {(preview.carriedDecisions ?? []).length > 0 && <section aria-label="续签后绑定的既有决定">
           <p>本次确认会把以下同一计划范围内的既有决定绑定到新授权；待决问题会保留并更新版本，已答复内容只作为原授权范围内的上下文。</p>
           <ul>{preview.carriedDecisions.map((decision) => <li key={decision.decisionId}>
@@ -642,7 +652,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         </section>}
         {preview.ownerRecoveryEvidence && <p>本次只更新原阶段的工作流授权，已用次数会保留。授权后该阶段仍暂停。请打开原子任务，更新执行授权并核对后选择继续。</p>}
         <ul>{Object.values(preview.participants).map((participant) => <li key={participant.agentId}><b>{agents.find((agent) => agent.id === participant.agentId)?.name ?? participant.agentId}</b> · {participant.provider}/{participant.model}<details className="handoff-help"><summary>Agent ID</summary><code>{participant.agentId}</code></details></li>)}</ul>
-        <button className="button button-primary" type="button" disabled={busy || missingRoles || invalidTtl || invalidModelRequests || invalidDispatches} aria-disabled={issueLocked} onClick={issue}>
+        <button className="button button-primary" type="button" disabled={busy || !previewInputsReady || invalidTtl || invalidModelRequests || invalidDispatches} aria-disabled={issueLocked} onClick={issue}>
           {preview.ownerRecoveryEvidence ? '明确续签母授权（保持阶段暂停）' : '确认一次性授权并启动'}</button>
       </div>}
       </>}
