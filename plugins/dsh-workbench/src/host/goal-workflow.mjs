@@ -1077,8 +1077,16 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       if (!agentId) throw new Error('goal-workflow-assignee-required');
       const assignee = store.listAgents().find((agent) => agent.id === agentId);
       if (!assignee) throw new Error('agent-unavailable');
-      if (agentId !== liveCard.responsibleAgentId && assignee.projectName !== liveCard.projectName) throw new Error('goal-workflow-assignee-project-required');
       const attempt = plannedStep.attempt + 1;
+      if (agentId !== liveCard.responsibleAgentId && assignee.projectName !== liveCard.projectName) {
+        const authorizedGlobalAssignee = assignee.projectName === null && actor.source === 'workflow-continuation'
+          && store.db.prepare(`SELECT 1 FROM workbench_goal_workflow_continuation_tasks t
+            JOIN workbench_goal_workflow_continuations g ON g.grant_id=t.grant_id AND g.root_handoff_id=t.root_handoff_id
+            WHERE t.root_handoff_id=? AND t.grant_id=? AND t.step_id=? AND t.attempt=? AND t.agent_id=?
+              AND t.role='executor' AND t.status='launch_claimed' AND g.status='active' AND g.expires_at>?`)
+            .get(binding.handoffId, actor.grantId, plannedStep.id, attempt, agentId, Date.now());
+        if (!authorizedGlobalAssignee) throw new Error('goal-workflow-assignee-project-required');
+      }
       const childGoal = `分步：${plannedStep.title}。验收：${plannedStep.acceptance}`;
       if (childGoal.length > 500) throw new Error('goal-workflow-acceptance-exceeds-handoff-limit');
       const stepIndex = workflow.steps.findIndex((item) => item.id === plannedStep.id);

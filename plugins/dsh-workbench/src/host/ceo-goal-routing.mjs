@@ -1,4 +1,29 @@
-import { softwareProjectFromGoal, videoWorkflowForGoal } from '../shared/team-workflows.mjs';
+import { DEFAULT_AGENTS } from '../shared/default-organization.mjs';
+import { ROLE_SET, softwareProjectFromGoal, teamAgentMatchesRole, videoWorkflowForGoal } from '../shared/team-workflows.mjs';
+
+const coordinationRoles = new Set([...DEFAULT_AGENTS.map(agent => agent.roleLabel), '任务拆分与验收']);
+const specialistRoles = {
+  software: ['developer', 'lead', 'backend', 'frontend', 'data', 'ops'],
+  video: ['director', 'writer', 'storyboard'],
+  editing: ['editor'],
+};
+
+function executionRoles(routing) {
+  return specialistRoles[routing?.kind === 'video' && routing.needsWorkspace ? 'editing' : routing?.kind] ?? [];
+}
+
+export function ceoStaffingRole(routing) {
+  return ROLE_SET[executionRoles(routing)[0]]?.roleLabel;
+}
+
+export function canExecuteCeoSpecialty(agent, routing) {
+  if (!agent) return false;
+  const roles = executionRoles(routing);
+  if (!roles.length) return true;
+  if (coordinationRoles.has(agent.roleLabel)) return false;
+  return roles.some(role => teamAgentMatchesRole(agent, role))
+    || !Object.keys(ROLE_SET).some(role => teamAgentMatchesRole(agent, role));
+}
 
 export function ceoGoalRouting(goal) {
   const software = softwareProjectFromGoal(goal);

@@ -3,7 +3,7 @@ import { ORG_LIMITS } from '../../../../src/shared/org-types.ts';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { PREVIEW_TASK_WORKFLOW_AGENT_ID } from './preview-company-roles.mjs';
-import { ceoGoalRequiresDecision } from './ceo-goal-routing.mjs';
+import { canExecuteCeoSpecialty, ceoGoalRequiresDecision, ceoStaffingRole } from './ceo-goal-routing.mjs';
 
 const ROUTINE_MODEL_REQUESTS = 8;
 const SCOPE_LIFETIME = 60 * 60_000;
@@ -122,14 +122,17 @@ export function createCeoGoalAutomation({
     return store.transaction(() => {
       const existing = find.get(row.target_id)?.staff_handoff_id;
       if (existing) return existing;
-      const candidates = state.scope.members.filter(agent => canAssignCardAgent(agents.find(item => item.id === agent.id), projectName)
-        && ![hr.id, DEFAULT_ARCHIVE_AGENT_ID, PREVIEW_TASK_WORKFLOW_AGENT_ID].includes(agent.id))
+      const candidates = state.scope.members.filter(agent => {
+        if ([hr.id, DEFAULT_ARCHIVE_AGENT_ID, PREVIEW_TASK_WORKFLOW_AGENT_ID].includes(agent.id)) return false;
+        const current = agents.find(item => item.id === agent.id);
+        return canAssignCardAgent(current, projectName) && canExecuteCeoSpecialty(current, state.scope.routing);
+      })
         .map((agent, index) => ({ ...agent, ref: 'M' + (index + 1) }));
       const goal = store.getUnassignedTarget(row.target_id).goal;
       const task = store.createHandoff({ requestId: randomUUID(), goal: '核对交办岗位是否能复用现有成员',
         cardId: null, agentId: hr.id, query: true, queryScope: { version: 1, kind: 'question-only' } }, null, {
         ceoStaffingScope: { targetId: row.target_id, planHandoffId: row.plan_handoff_id, projectName,
-          goal, role: state.proposal.missingRole ?? '项目执行', candidates },
+          goal, role: state.proposal.missingRole ?? ceoStaffingRole(state.scope.routing) ?? '项目执行', candidates },
       });
       store.db.prepare('UPDATE workbench_ceo_goal_automation SET staff_handoff_id=? WHERE target_id=?').run(task.id, row.target_id);
       return task.id;
@@ -200,7 +203,9 @@ export function createCeoGoalAutomation({
     if (ceoGoalRequiresDecision(goal)) { markPaused.run('execution-boundary', targetId); return; }
     const workspaceNeeded = Boolean(scope.routing?.needsWorkspace || proposal.steps.some(step => step.executionKind === 'file_write'));
     let ownerId = state.staffedOwnerId ?? proposal.ownerId;
-    if (proposal.missingRole && !state.staffedOwnerId || !ownerId) {
+    const proposedOwner = ownerId && store.getEnabledAgentProfile(ownerId);
+    if (!state.staffedOwnerId && (proposal.missingRole || !canAssignCardAgent(proposedOwner, projectName)
+      || !canExecuteCeoSpecialty(proposedOwner, scope.routing))) {
       const staffId = makeStaffingTask(row, state, projectName);
       if (!staffId) { markPaused.run('staffing-unavailable', targetId); return; }
       const staffTask = store.getHandoff(staffId);
@@ -210,7 +215,7 @@ export function createCeoGoalAutomation({
       const candidate = staffTask.snapshot.ceoStaffingScope.candidates.find(agent => agent.id === advice?.agentId);
       const current = candidate && store.getEnabledAgentProfile(candidate.id);
       if (!candidate || !canAssignCardAgent(current, projectName) || candidate.roleLabel !== current.roleLabel
-        || candidate.projectName !== current.projectName) {
+        || candidate.projectName !== current.projectName || !canExecuteCeoSpecialty(current, scope.routing)) {
         markPaused.run(advice?.agentId === null ? 'staffing-no-match' : 'staffing-unavailable', targetId);
         return;
       }

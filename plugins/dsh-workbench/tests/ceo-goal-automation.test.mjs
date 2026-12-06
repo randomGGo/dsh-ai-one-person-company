@@ -9,6 +9,7 @@ import { HandoffExecutor, buildExecutionPrompt, parseExecutionOutput } from '../
 import { PREVIEW_HR_AGENT_ID } from '../src/host/preview-company-roles.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
+import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../src/shared/default-organization.mjs';
 
 const fixtures = [];
@@ -121,6 +122,61 @@ it('uses an independent HR query to reuse an existing specialist and stops file 
     businessName: '合成库存项目', receipt: { cardId: card.id, firstTaskId: null } });
   expect(starts).toEqual([ceo.handoffId, hr.id]);
   expect(store.listAgents()).toHaveLength(6);
+});
+
+it.each([
+  ['软件开发', '给合成库存项目写 Python CSV 去重脚本', '实现去重脚本', '软件开发 Agent', '视频剪辑 Agent'],
+  ['导演', '给合成库存项目写一段视频脚本与分镜', '写脚本与分镜', '视频导演 Agent', '软件开发 Agent'],
+])('checks HR when the CEO assigns specialist work to the project manager (%s)', async (role, goal, title, specialistName, unrelatedName) => {
+  const { store, save, begin, read, complete, starts, call, workspaceSelection } = await fixture();
+  const projectName = '合成库存项目';
+  const card = store.saveCard({ title: projectName, projectName, description: '', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const specialist = await store.createAgent({ name: specialistName });
+  const unrelated = await store.createAgent({ name: unrelatedName, projectName });
+  const otherProject = store.saveCard({ title: '隔离外部项目', projectName: '隔离外部项目', description: '' });
+  const outside = await store.createAgent({ name: specialistName, projectName: otherProject.projectName });
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  const step = { ...oneStep[0], title, ...(role === '软件开发' && { executionKind: 'file_write', requiredFiles: ['dedup_csv.py'] }) };
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用库存项目的负责人', cardId: card.id,
+    ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID, steps: [step] });
+  const staffing = await read(target.id);
+  expect(staffing).toMatchObject({ status: 'ready', automation: { status: 'staffing' } });
+  expect(starts).toHaveLength(2);
+  const hr = store.getHandoff(staffing.staffingProgress.handoffId);
+  expect(hr.agentId).toBe(PREVIEW_HR_AGENT_ID);
+  expect(hr.snapshot.ceoStaffingScope.role).toBe(role);
+  expect(hr.snapshot.ceoStaffingScope.candidates.map(member => member.id)).not.toContain(DEFAULT_PROJECT_MANAGER_AGENT_ID);
+  expect(hr.snapshot.ceoStaffingScope.candidates.map(member => member.id)).not.toContain(unrelated.id);
+  expect(hr.snapshot.ceoStaffingScope.candidates.map(member => member.id)).not.toContain(outside.id);
+  const candidate = hr.snapshot.ceoStaffingScope.candidates.find(member => member.id === specialist.id);
+  expect(candidate).toBeDefined();
+  await complete(hr.id, { agentRef: candidate.ref, reason: '复用当前适合交付的专岗' });
+  const assigned = await read(target.id);
+  expect(assigned).toMatchObject({ status: 'applied', receipt: { targetId: target.id, cardId: card.id } });
+  expect(store.getCard(card.id).responsibleAgentId).toBe(DEFAULT_PROJECT_MANAGER_AGENT_ID);
+  if (role === '软件开发') {
+    expect(assigned.automation.status).toBe('needs-workspace');
+    expect(starts).toHaveLength(2);
+    const root = assigned.receipt.handoffId;
+    const saved = JSON.parse(store.db.prepare('SELECT workflow_json FROM workbench_goal_workflows WHERE handoff_id=?').get(root).workflow_json);
+    expect(() => call('updateGoalWorkflow', { handoffId: root, action: 'dispatch', stepId: saved.steps[0].id, agentId: specialist.id }))
+      .toThrow('goal-workflow-assignee-project-required');
+    expect(() => createGoalWorkflowService(store).dispatchAuthorized(root, saved.steps[0].id, randomUUID(), specialist.id))
+      .toThrow('goal-workflow-assignee-project-required');
+    const { workspaceId, permissionPreset } = workspaceSelection;
+    const fileTools = { workspaceId, permissionPreset };
+    const preview = await call('previewGoalWorkflowContinuation', { handoffId: root, fileTools });
+    await call('issueGoalWorkflowContinuation', { handoffId: root, fileTools, expectedPreviewDigest: preview.previewDigest,
+      maxDispatches: preview.maxDispatches, maxModelRequests: 8, expiresAt: Date.now() + 60_000 });
+    expect(starts).toHaveLength(3);
+    expect(store.getHandoff(starts[2]).agentId).toBe(specialist.id);
+  } else {
+    expect(assigned).toMatchObject({ automation: { status: 'in-progress' },
+      executionProgress: { phase: 'running', agentName: specialistName } });
+    expect(starts).toHaveLength(3);
+    expect(store.getHandoff(assigned.receipt.firstTaskId).agentId).toBe(specialist.id);
+  }
 });
 
 it.each(['new', 'existing'])('binds an approved HR recommendation to the original %s project without granting file access', async (kind) => {
