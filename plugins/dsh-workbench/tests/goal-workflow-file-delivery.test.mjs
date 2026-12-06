@@ -25,7 +25,7 @@ afterEach(() => {
   }
 });
 
-async function fixture({ files = ['agent-preset.mjs'], fileToolsEnabled = true } = {}) {
+async function fixture({ files = ['agent-preset.mjs'], fileToolsEnabled = true, executionKind = 'local_text', queueInitialTask = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-required-files-chain-'));
   const workspace = fs.realpathSync.native(fs.mkdirSync(path.join(directory, 'workspace'), { recursive: true }));
   const store = new WorkbenchStore(path.join(directory, 'state'));
@@ -49,7 +49,7 @@ async function fixture({ files = ['agent-preset.mjs'], fileToolsEnabled = true }
       attempt: assignment.attempt, resultDigest: assignment.resultDigest };
   } });
   const planned = workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized',
-    steps: [{ title: 'Write synthetic module', acceptance: 'Required file exists',
+    steps: [{ title: 'Write synthetic module', acceptance: 'Required file exists', executionKind,
       assigneeId: executor.id, reviewerAgentId: reviewer.id, ...(files ? { requiredFiles: files } : {}) }] });
   const stepId = planned.steps[0].id;
   const assignments = { assigneeAgentIds: { [stepId]: executor.id }, reviewerAgentIds: { [stepId]: reviewer.id },
@@ -67,6 +67,10 @@ async function fixture({ files = ['agent-preset.mjs'], fileToolsEnabled = true }
         instructionsDigest: preview.instructionsDigest, goalWorkflowStage });
     },
     startHandoff: async (id) => {
+      if (queueInitialTask) {
+        store.queueHandoffExecution(id);
+        return;
+      }
       const task = store.db.prepare('SELECT request_id FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(id);
       // Simulate the SDK start/terminal only; no real session, model, or Agent-written file is claimed.
       const sessionId = randomUUID();
@@ -113,6 +117,34 @@ it('binds explicit files into approval without changing legacy plan digests', as
   const f = await fixture({ fileToolsEnabled: false });
   await expect(f.continuation.preview(f.root.id, f.assignments)).rejects.toThrow('goal-workflow-required-files-workspace-required');
   expect(f.continuation.get(f.root.id)).toBeNull();
+});
+
+it('runs file-writing stages only in the approved workspace and gives their reviewer read-only access', async () => {
+  const f = await fixture({ executionKind: 'file_write' });
+  const receipt = await f.issue();
+  const firstTask = f.store.getHandoff(receipt.tasks[0].handoffId);
+  expect(firstTask.execution.status).toBe('running');
+  expect(f.store.getManagedSessionExecutionChoice(firstTask.id)?.nativeSessionSettings).toMatchObject({
+    workspaceId: f.fileTools.workspaceId, permissionPreset: 'workspace-write',
+    presetSpec: { sandbox: 'workspace-write', approval: 'ask' },
+  });
+
+  await f.complete(firstTask.id);
+  const review = f.reviewTask();
+  expect(review.execution.status).toBe('running');
+  expect(f.store.getManagedSessionExecutionChoice(review.id)?.nativeSessionSettings).toMatchObject({
+    workspaceId: f.fileTools.workspaceId, workspaceCanonicalPath: f.fileTools.workspaceCanonicalPath,
+    permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' },
+  });
+});
+
+it('keeps a valid stage queued when the DSH scheduler has no free execution slot', async () => {
+  const f = await fixture({ queueInitialTask: true });
+  const receipt = await f.issue();
+  expect(receipt.status).toBe('active');
+  expect(receipt.tasks[0]).toMatchObject({ status: 'queued', executionStatus: 'queued' });
+  const task = f.store.getHandoff(receipt.tasks[0].handoffId);
+  expect(task.execution).toMatchObject({ status: 'queued', queue: { state: 'queued' }, sessionId: null });
 });
 
 it('verifies Owner-dispatched files only for the current independent read-only review in the same workspace', async () => {

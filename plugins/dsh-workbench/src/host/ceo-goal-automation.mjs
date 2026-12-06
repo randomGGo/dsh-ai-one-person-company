@@ -1,0 +1,270 @@
+import { randomUUID } from 'node:crypto';
+import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
+import { canAssignCardAgent } from '../shared/saved-goal.mjs';
+import { PREVIEW_TASK_WORKFLOW_AGENT_ID } from './preview-company-roles.mjs';
+import { ceoGoalRequiresDecision } from './ceo-goal-routing.mjs';
+
+const ROUTINE_MODEL_REQUESTS = 8;
+const SCOPE_LIFETIME = 60 * 60_000;
+
+export function createCeoGoalAutomation({
+  store, goalWorkflow, readPlan, prepare, apply, resolveRoute, start, isReady, nativeAuthorization, continuation, getWorkspaceSelection,
+}) {
+  const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_automation WHERE target_id=?');
+  const findByHandoff = store.db.prepare('SELECT target_id FROM workbench_ceo_goal_automation WHERE plan_handoff_id=? OR staff_handoff_id=?');
+  const markPaused = store.db.prepare('UPDATE workbench_ceo_goal_automation SET pause_reason=? WHERE target_id=?');
+  const advancing = new Map();
+  const beginning = new Map();
+
+  function progress(id) {
+    const task = id && store.getHandoff(id);
+    if (!task) return null;
+    const execution = task.execution;
+    const sessionCreated = execution.sessionId && store.getAgentSessionState({ employeeId: task.agentId, taskId: task.id })
+      ?.some(binding => binding.isCurrent && binding.sessionId === execution.sessionId);
+    return { handoffId: task.id, phase: execution.status, agentName: task.snapshot.agent?.name ?? null,
+      ...(sessionCreated ? { sessionId: execution.sessionId } : {}) };
+  }
+
+  function read(targetId, state = readPlan(targetId)) {
+    const row = find.get(targetId);
+    if (!row) return state;
+    const planTask = store.getHandoff(row.plan_handoff_id);
+    const staffingProgress = progress(row.staff_handoff_id);
+    let automationState = row.pause_reason
+      ? { status: 'blocked', reason: row.pause_reason }
+      : { status: staffingProgress && state.status === 'ready' ? 'staffing' : 'planning' };
+    if (!row.pause_reason && ['failed', 'invalid', 'stale', 'unconfirmed'].includes(state.status)) {
+      automationState = { status: 'blocked', reason: 'ceo-plan-' + state.status };
+    }
+    if (!row.pause_reason && state.status === 'question') {
+      automationState = { status: state.proposal.decision ? 'needs-approval' : 'needs-clarification' };
+    }
+    if (!row.pause_reason && state.status === 'clarification') automationState = { status: 'needs-clarification' };
+    if (row.pause_reason === 'staffing-no-match' || row.pause_reason === 'staffing-unavailable') {
+      automationState.status = 'needs-staffing';
+      const summary = staffingProgress && store.getHandoff(staffingProgress.handoffId)?.execution.result?.summary;
+      const advice = parseStaffingResult(summary);
+      if (advice?.reason) automationState.advice = advice.reason;
+    }
+    if (row.pause_reason === 'execution-boundary' || row.pause_reason === 'execution-budget'
+      || row.pause_reason === 'model-scope-changed' || row.pause_reason === 'independent-reviewer-required') {
+      automationState.status = 'needs-approval';
+    }
+    if (state.status === 'applied') {
+      const workflow = goalWorkflow.get(state.receipt.handoffId);
+      const firstTaskId = state.receipt.firstTaskId ?? workflow?.steps?.[0]?.childHandoffId ?? null;
+      const active = workflow?.steps?.find(step => step.status !== 'accepted') ?? workflow?.steps?.at(-1);
+      const reviewId = active?.reviewAssignment?.handoffId;
+      const stageProgress = progress(reviewId ?? active?.childHandoffId ?? firstTaskId);
+      const executionProgress = stageProgress && { ...stageProgress, role: reviewId ? 'reviewer' : 'executor' };
+      const grant = continuation.get(state.receipt.handoffId);
+      if (grant && row.pause_reason !== 'progress-unconfirmed') {
+        automationState = { status: grant.status === 'complete' ? 'awaiting-acceptance'
+          : grant.status === 'active' ? 'in-progress' : grant.reason?.startsWith('independent-review') ? 'blocked' : 'needs-approval',
+          reason: grant.reason ?? null };
+      } else if (!row.pause_reason) {
+        automationState = advancing.has(targetId) ? { status: 'in-progress' } : { status: 'blocked', reason: 'progress-unconfirmed' };
+      } else if (row.pause_reason === 'needs-file-workspace') {
+        automationState = { status: 'needs-workspace', reason: row.pause_reason };
+      }
+      state = { ...state, receipt: { ...state.receipt, firstTaskId }, executionProgress };
+    }
+    return { ...state, automation: automationState, progress: progress(row.plan_handoff_id),
+      staffingProgress, routing: planTask?.snapshot.ceoPlanScope?.routing ?? null };
+  }
+
+  function matchesRoute(row, route) {
+    return row.provider === route.provider && row.model === route.model;
+  }
+
+  async function startTextStage(targetId, row, handoffId) {
+    const task = store.getHandoff(handoffId);
+    if (task?.execution.status !== 'pending') return;
+    const preview = await nativeAuthorization.preview({ handoffId });
+    const live = find.get(targetId);
+    if (live?.plan_handoff_id !== row.plan_handoff_id || live.pause_reason || live.expires_at <= Date.now()
+      || !matchesRoute(live, preview)) {
+      throw new Error('model-scope-changed');
+    }
+    const expiresAt = Math.min(live.expires_at, Date.now() + 600_000);
+    const previous = nativeAuthorization.get(handoffId);
+    if (!previous) {
+      await nativeAuthorization.issue({ handoffId, expectedPreviewDigest: preview.previewDigestWithoutArchive,
+        expiresAt, maxModelRequests: 1, allowArchiveExcerpts: false, allowDshFileTools: false });
+    } else if (previous.status !== 'active' || previous.revokedAt || previous.maxModelRequests !== 1
+      || previous.allowArchiveExcerpts || previous.allowDshFileTools || !matchesRoute(live, previous)
+      || previous.snapshotDigest !== preview.snapshotDigest) {
+      throw new Error('model-scope-changed');
+    }
+    await start(handoffId);
+  }
+
+  function parseStaffingResult(summary) {
+    if (typeof summary !== 'string') return null;
+    try { return JSON.parse(summary); } catch { return null; }
+  }
+
+  function makeStaffingTask(row, state, projectName) {
+    const agents = store.listAgents();
+    const hr = agents.find(agent => agent.roleLabel === '人力资源' && agent.projectName === null && agent.status === 'enabled');
+    if (!hr) return null;
+    return store.transaction(() => {
+      const existing = find.get(row.target_id)?.staff_handoff_id;
+      if (existing) return existing;
+      const candidates = state.scope.members.filter(agent => canAssignCardAgent(agents.find(item => item.id === agent.id), projectName)
+        && ![hr.id, DEFAULT_ARCHIVE_AGENT_ID, PREVIEW_TASK_WORKFLOW_AGENT_ID].includes(agent.id))
+        .map((agent, index) => ({ ...agent, ref: 'M' + (index + 1) }));
+      const goal = store.getUnassignedTarget(row.target_id).goal;
+      const task = store.createHandoff({ requestId: randomUUID(), goal: '核对交办岗位是否能复用现有成员',
+        cardId: null, agentId: hr.id, query: true, queryScope: { version: 1, kind: 'question-only' } }, null, {
+        ceoStaffingScope: { targetId: row.target_id, planHandoffId: row.plan_handoff_id, projectName,
+          goal, role: state.proposal.missingRole ?? '项目执行', candidates },
+      });
+      store.db.prepare('UPDATE workbench_ceo_goal_automation SET staff_handoff_id=? WHERE target_id=?').run(task.id, row.target_id);
+      return task.id;
+    });
+  }
+
+  async function progressWorkflow(row, state, ownerId, projectName, workspaceNeeded) {
+    const targetId = row.target_id;
+    const newAssignment = !state.receipt;
+    const projectIdentity = state.proposal?.kind === 'existing' ? state.proposal.cardId : state.receipt?.cardId;
+    const workspace = workspaceNeeded ? getWorkspaceSelection(projectIdentity) : null;
+    const fileTools = workspace?.selection ?? null;
+    const reviewer = store.listAgents().find(agent => (agent.id === PREVIEW_TASK_WORKFLOW_AGENT_ID || agent.roleLabel === '任务拆分与验收')
+      && agent.id !== ownerId && canAssignCardAgent(agent, projectName));
+    const plan = newAssignment ? state.proposal : goalWorkflow.get(state.receipt.handoffId);
+    const steps = plan?.steps ?? [];
+    const reason = workspaceNeeded && !fileTools ? 'needs-file-workspace'
+      : steps.length * 2 > ROUTINE_MODEL_REQUESTS ? 'execution-budget'
+      : !reviewer ? 'independent-reviewer-required' : null;
+    const receipt = newAssignment ? apply({ targetId, handoffId: state.handoffId, proposalDigest: state.proposalDigest,
+      plan: { ...state.proposal, ownerId } }, true, reviewer?.id ?? null) : state.receipt;
+    if (reason) { markPaused.run(reason, targetId); return; }
+    if (continuation.get(receipt.handoffId)) return;
+    const committed = goalWorkflow.get(receipt.handoffId);
+    const assigneeAgentIds = Object.fromEntries(committed.steps.map(step => [step.id, ownerId]));
+    const reviewerAgentIds = Object.fromEntries(committed.steps.map(step => [step.id, reviewer.id]));
+    const input = { handoffId: receipt.handoffId, assigneeAgentIds, reviewerAgentIds, fileTools };
+    const preview = await continuation.preview(receipt.handoffId, input);
+    if (Object.values(preview.participants).some(participant => !matchesRoute(row, participant))) {
+      markPaused.run('model-scope-changed', targetId);
+      return;
+    }
+    if (row.expires_at <= Date.now() || find.get(targetId)?.pause_reason) return;
+    const verifyIssueScope = () => !workspace || getWorkspaceSelection(projectIdentity)?.scopeId === workspace.scopeId;
+    if (!verifyIssueScope()) { markPaused.run('needs-file-workspace', targetId); return; }
+    await continuation.issue({ ...input, expectedPreviewDigest: preview.previewDigest,
+      expiresAt: Math.min(row.expires_at, workspace?.expiresAt ?? row.expires_at),
+      maxDispatches: preview.maxDispatches, maxModelRequests: ROUTINE_MODEL_REQUESTS, verifyIssueScope });
+  }
+
+  async function drive(targetId) {
+    const row = find.get(targetId);
+    if (!row || row.pause_reason) return;
+    if (row.expires_at <= Date.now()) { markPaused.run('model-scope-changed', targetId); return; }
+    const state = readPlan(targetId);
+    if (state.status === 'prepared') {
+      await startTextStage(targetId, row, row.plan_handoff_id);
+      return;
+    }
+    if (state.status === 'applied') {
+      if (continuation.get(state.receipt.handoffId)) return;
+      const committed = goalWorkflow.get(state.receipt.handoffId);
+      const ownerId = committed?.steps?.[0]?.assigneeId;
+      if (!ownerId) return;
+      const goal = store.getUnassignedTarget(targetId).goal;
+      const routing = store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope?.routing;
+      const workspaceNeeded = Boolean(routing?.needsWorkspace || committed.steps.some(step => step.executionKind === 'file_write'));
+      if (ceoGoalRequiresDecision(goal)) { markPaused.run('execution-boundary', targetId); return; }
+      await progressWorkflow(row, state, ownerId, store.getCard(state.receipt.cardId)?.projectName, workspaceNeeded);
+      return;
+    }
+    if (state.status !== 'ready' || state.handoffId !== row.plan_handoff_id) return;
+    const { proposal, scope } = state;
+    const existing = proposal.kind === 'existing' ? store.getCard(proposal.cardId) : null;
+    const projectName = existing?.projectName ?? proposal.projectName ?? null;
+    const goal = store.getUnassignedTarget(targetId).goal;
+    if (ceoGoalRequiresDecision(goal)) { markPaused.run('execution-boundary', targetId); return; }
+    const workspaceNeeded = Boolean(scope.routing?.needsWorkspace || proposal.steps.some(step => step.executionKind === 'file_write'));
+    let ownerId = proposal.ownerId ?? state.staffedOwnerId;
+    if (proposal.missingRole && !state.staffedOwnerId || !ownerId) {
+      const staffId = makeStaffingTask(row, state, projectName);
+      if (!staffId) { markPaused.run('staffing-unavailable', targetId); return; }
+      const staffTask = store.getHandoff(staffId);
+      if (staffTask.execution.status === 'pending') { await startTextStage(targetId, row, staffId); return; }
+      if (['queued', 'starting', 'running'].includes(staffTask.execution.status)) return;
+      const advice = staffTask.execution.status === 'completed' && parseStaffingResult(staffTask.execution.result?.summary);
+      const candidate = staffTask.snapshot.ceoStaffingScope.candidates.find(agent => agent.id === advice?.agentId);
+      const current = candidate && store.getEnabledAgentProfile(candidate.id);
+      if (!candidate || !canAssignCardAgent(current, projectName) || candidate.roleLabel !== current.roleLabel
+        || candidate.projectName !== current.projectName) {
+        markPaused.run('staffing-no-match', targetId);
+        return;
+      }
+      ownerId = current.id;
+    }
+    await progressWorkflow(row, state, ownerId, projectName, workspaceNeeded);
+  }
+
+  function advance(targetId) {
+    if (advancing.has(targetId)) return advancing.get(targetId);
+    const operation = drive(targetId).catch(error => {
+      const reason = error?.message;
+      markPaused.run(['model-scope-changed', 'needs-file-workspace'].includes(reason) ? reason : 'progress-unconfirmed', targetId);
+    }).finally(() => { advancing.delete(targetId); });
+    advancing.set(targetId, operation);
+    return operation;
+  }
+
+  async function beginOnce(targetId) {
+    if (find.get(targetId)) { await advance(targetId); return read(targetId); }
+    if (readPlan(targetId).status !== 'idle') return read(targetId);
+    if (!isReady()) throw new Error('native-not-ready');
+    const route = await resolveRoute(DEFAULT_CEO_AGENT_ID);
+    if (!route?.provider || !route.model) throw new Error('native-not-ready');
+    store.transaction(() => {
+      if (find.get(targetId) || readPlan(targetId).status !== 'idle') return;
+      const state = prepare({ targetId }, true);
+      if (state.status !== 'prepared') throw new Error('ceo-plan-start-unavailable');
+      store.db.prepare(`INSERT INTO workbench_ceo_goal_automation
+        (target_id, plan_handoff_id, provider, model, expires_at) VALUES(?,?,?,?,?)`)
+        .run(targetId, state.handoffId, route.provider, route.model, Date.now() + SCOPE_LIFETIME);
+    });
+    await advance(targetId);
+    return read(targetId);
+  }
+
+  async function begin({ targetId } = {}) {
+    if (typeof targetId !== 'string' || !targetId || targetId.length > 80) throw new Error('invalid-ceo-target-id');
+    if (beginning.has(targetId)) return beginning.get(targetId);
+    const pending = beginOnce(targetId).finally(() => { beginning.delete(targetId); });
+    beginning.set(targetId, pending);
+    return pending;
+  }
+
+  async function onTerminal(handoffId) {
+    const targetId = findByHandoff.get(handoffId, handoffId)?.target_id;
+    if (!targetId) return;
+    await advancing.get(targetId);
+    await advance(targetId);
+  }
+
+  function isCurrentStaffing(handoffId) {
+    const targetId = findByHandoff.get(handoffId, handoffId)?.target_id;
+    const row = targetId && find.get(targetId);
+    return Boolean(row?.staff_handoff_id === handoffId && !row.pause_reason && row.expires_at > Date.now()
+      && readPlan(targetId).handoffId === row.plan_handoff_id && readPlan(targetId).status === 'ready');
+  }
+
+  async function resumeStaffing(targetId) {
+    const row = find.get(targetId);
+    if (['staffing-no-match', 'staffing-unavailable'].includes(row?.pause_reason) && row.expires_at > Date.now()) {
+      markPaused.run(null, targetId);
+      await advance(targetId);
+    }
+  }
+
+  return { begin, read, onTerminal, isCurrentStaffing, resumeStaffing };
+}

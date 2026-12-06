@@ -236,6 +236,17 @@ export async function apply(ctx) {
             prompt: '请查询 AI 一人公司版本和可用更新。', whenDraftExists: 'keep',
           });
         } : undefined,
+        openHandoffSession: typeof navigation?.openSession === 'function' ? async (handoffId) => {
+          const signal = scope.layout.beginNavigation();
+          const binding = await productAction('getVerifiedHandoffSession', { handoffId });
+          if (signal.aborted) return;
+          const sessionId = binding?.sessionId;
+          if (binding?.handoffId !== handoffId || typeof sessionId !== 'string' || !sessionId || sessionId.startsWith('synthetic-')) {
+            throw new Error('handoff-session-unavailable');
+          }
+          navigation.openSession(sessionId);
+          return { handoffId, sessionId };
+        } : undefined,
         liveUpdate,
         getReleasePackageEvidence: () => callRemote(() => scope.remote.workbench.getReleasePackageEvidence()),
         setUpdateChannel: (input) => callPage('setUpdateChannel', input),
@@ -268,6 +279,9 @@ export async function apply(ctx) {
         approveFailedGoalWorkflowReview: (input) => productAction('approveFailedGoalWorkflowReview', input),
         startFailedGoalWorkflowReview: (input) => productAction('startFailedGoalWorkflowReview', input),
         issueGoalWorkflowContinuation: (input) => productAction('issueGoalWorkflowContinuation', input),
+        getCeoProjectWorkspace: (input) => productAction('getCeoProjectWorkspace', input),
+        approveCeoProjectWorkspace: (input) => productAction('approveCeoProjectWorkspace', input),
+        revokeCeoProjectWorkspace: (input) => productAction('revokeCeoProjectWorkspace', input),
         pauseGoalWorkflowContinuation: (handoffId) => productAction('pauseGoalWorkflowContinuation', handoffId),
         resumeGoalWorkflowContinuation: (handoffId) => productAction('resumeGoalWorkflowContinuation', handoffId),
         cancelGoalWorkflowContinuation: (handoffId) => productAction('cancelGoalWorkflowContinuation', handoffId),
@@ -333,6 +347,7 @@ export async function apply(ctx) {
         createUnassignedTargetAttributionHandoff: (input) => productAction('createUnassignedTargetAttributionHandoff', input),
         saveCeoPlanningTarget: (input) => productAction('saveCeoPlanningTarget', input),
         getCeoGoalPlan: (input) => productAction('getCeoGoalPlan', input),
+        beginCeoGoal: (input) => productAction('beginCeoGoal', input),
         prepareCeoGoalPlan: (input) => productAction('prepareCeoGoalPlan', input),
         applyCeoGoalPlan: (input) => productAction('applyCeoGoalPlan', input),
         getCeoManualPatrol: () => productAction('getCeoManualPatrol'),

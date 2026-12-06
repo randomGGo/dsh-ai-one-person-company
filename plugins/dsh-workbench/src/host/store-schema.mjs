@@ -317,6 +317,15 @@ export const WORKBENCH_SCHEMA_DDL = `
     confirmation_digest TEXT,
     receipt_json TEXT
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_ceo_goal_automation (
+    target_id TEXT PRIMARY KEY REFERENCES workbench_ceo_goal_plans(target_id) ON DELETE CASCADE,
+    plan_handoff_id TEXT NOT NULL REFERENCES workbench_handoffs(id),
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    staff_handoff_id TEXT UNIQUE REFERENCES workbench_handoffs(id),
+    pause_reason TEXT
+  ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_workbench_handoffs_created ON workbench_handoffs(created_at DESC);
   CREATE TABLE IF NOT EXISTS workbench_review_requests (
     id TEXT PRIMARY KEY,

@@ -2883,7 +2883,7 @@ export class WorkbenchStore {
     });
   }
 
-  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, workflowContext = null } = {}) {
+  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, ceoStaffingScope = null, workflowContext = null } = {}) {
     if (typeof requireNew !== 'boolean') throw new Error('invalid-handoff-require-new');
     if (onCreated !== null && typeof onCreated !== 'function') throw new Error('invalid-handoff-callback');
     if (workflowContext !== null && (!workflowContext || workflowContext.version !== 1
@@ -2909,6 +2909,7 @@ export class WorkbenchStore {
     const cardId = input.cardId === null && query ? null : requiredText(input.cardId, 'card-id', 80);
     const queryScope = input.queryScope ?? null;
     if (ceoPlanScope && (!query || cardId !== null || input.agentId !== DEFAULT_CEO_AGENT_ID)) throw new Error('ceo-plan-query-scope-required');
+    if (ceoStaffingScope && (!query || cardId !== null || ceoPlanScope)) throw new Error('ceo-staffing-query-scope-required');
     if (query && cardId === null && (!queryScope || queryScope.version !== 1 || queryScope.kind !== 'question-only'
       || Object.keys(queryScope).some((key) => !['version', 'kind'].includes(key)))) throw new Error('query-question-only-scope-required');
     if ((!query || cardId !== null) && queryScope !== null) throw new Error('invalid-handoff-query-scope');
@@ -2955,6 +2956,7 @@ export class WorkbenchStore {
         card: card ?? null,
         ...(queryScope ? { queryScope } : {}),
         ...(ceoPlanScope && { ceoPlanScope }),
+        ...(ceoStaffingScope && { ceoStaffingScope }),
         ...(workflowContext ? { workflowContext: structuredClone(workflowContext) } : {}),
         ...(query ? { queryThread: { threadId: queryThreadId, turnNumber: 1 }, queryHistory: [] } : {}),
         ...(intent ? { intent } : {}),
@@ -3042,7 +3044,7 @@ export class WorkbenchStore {
       const grantRow = this.db.prepare('SELECT * FROM workbench_native_text_authorizations WHERE authorization_id=?')
         .get(thread.native_authorization_id);
       const root = this.getHandoff(thread.root_handoff_id);
-      if (root?.snapshot?.ceoPlanScope) throw new Error('ceo-plan-use-clarification');
+      if (root?.snapshot?.ceoPlanScope || root?.snapshot?.ceoStaffingScope) throw new Error('ceo-plan-use-clarification');
       const employee = root && this.getEnabledAgentProfile(root.agentId);
       if (!employee) throw new Error('query-thread-agent-inactive');
       const authorizationHandoff = grantRow && this.getHandoff(grantRow.handoff_id);

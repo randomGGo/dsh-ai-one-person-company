@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { describeTodoActivity, taskGoalPreview, workflowStepNeedsAttention } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { hasReviewableTaskResult } from './task-review-evidence.mjs';
@@ -119,18 +119,21 @@ function archiveFileLinks(file, files) {
 }
 
 export function AssignmentGoal({ goal, goalInput, busy, feedback, saveButton, checkButton,
-  onChange, onSave, onCheck, onManualHandoff, clarificationAvailable }) {
+  onChange, onSave, onCheck, onManualHandoff, clarificationAvailable, automaticAvailable = false }) {
+  const scopeId = useId();
   return <section className="assignment-intake" aria-label="交办目标">
     <h2>今天想推进什么？</h2>
-    <p>写下你想要的结果。下一步可以选项目、安排分工。</p>
+    <p>{automaticAvailable ? '写下你想要的结果，CEO 会判断归属并安排执行。' : '写下你想要的结果。下一步可以选项目、安排分工。'}</p>
     {clarificationAvailable && <p className="note">遇到不熟悉的任务，可以在目标里加上「先帮我弄清楚再做」。</p>}
     <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="assignment-composer">
       <label>交办目标
         <textarea ref={goalInput} rows={3} value={goal} maxLength={500} disabled={busy}
           placeholder="例如：整理一份安装指南，列出安装步骤和检查方法。" onChange={(event) => onChange(event.target.value)} />
       </label>
+      {automaticAvailable && <p id={scopeId} className="note">提交即允许 CEO、人事、执行及复核使用当前 CEO 模型，合计最多 10 次请求，可能按 DSH 账户计费。使用任务和相关业务卡、岗位配置。文件仅在已有授权的工作区内处理。</p>}
       <div className="button-row assignment-composer-actions">
-        <button className="button button-primary" type="submit" ref={saveButton} disabled={busy || !goal.trim()}>保存并安排</button>
+        <button className="button button-primary" type="submit" ref={saveButton} aria-describedby={automaticAvailable ? scopeId : undefined}
+          disabled={busy || !goal.trim()}>{automaticAvailable ? '交给 CEO' : '保存并安排'}</button>
         {onManualHandoff && <button className="button" type="button" disabled={busy} onClick={onManualHandoff}>手动交办</button>}
         {feedback?.canCheck && <button ref={checkButton} className="button" type="button" disabled={busy} onClick={onCheck}>核对本次保存</button>}
       </div>

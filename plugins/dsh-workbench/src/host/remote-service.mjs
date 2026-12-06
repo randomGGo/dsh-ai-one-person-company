@@ -48,7 +48,7 @@ function overviewHandoff(handoff) {
     diagnostic, result, modelSelection, telemetry } = execution;
   return {
     id, cardId, agentId, goal, createdAt,
-    ...(snapshot?.ceoPlanScope ? { ceoGoalPlanning: true } : {}),
+    ...(snapshot?.ceoPlanScope || snapshot?.ceoStaffingScope ? { ceoGoalPlanning: true } : {}),
     snapshot: {
       ...(snapshot?.purpose === 'query' ? {
         purpose: 'query',

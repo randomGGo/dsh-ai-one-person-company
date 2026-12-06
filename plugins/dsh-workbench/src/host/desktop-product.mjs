@@ -8,6 +8,7 @@ import { createGoalWorkflowChangeDriver } from './goal-workflow-change-driver.mj
 import { createContextGovernanceService } from './context-governance.mjs';
 import { createUnassignedTargetHandoffService } from './unassigned-target-handoff.mjs';
 import { createCeoGoalPlanning } from './ceo-goal-planning.mjs';
+import { createCeoProjectWorkspace } from './ceo-project-workspace.mjs';
 import { createTargetAttributionIntake } from './target-attribution-intake.mjs';
 import { ensureCompanyRoles } from './preview-company-roles.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -1241,6 +1242,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     return { binding: recovery.scope, digest: recovery.digest, grantStatus: recovery.grantStatus,
       grantExpiresAt: recovery.grantExpiresAt, sessionMode: continuationSessionMode };
   }
+  let ceoAutomation;
   const nativeTextAuthorization = {
     async preview({ handoffId, forContinuation = false, continuationSessionMode = 'same-session', allowDshFileTools = false }) {
       if (!['same-session','governed-new-session'].includes(continuationSessionMode)
@@ -1249,6 +1251,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (!handoff) throw new Error('handoff-not-found');
       if (handoff.snapshot?.ceoPlanScope && (forContinuation || allowDshFileTools
         || !store.isCurrentCeoGoalPlanHandoff(handoffId))) throw new Error('ceo-plan-scope-unavailable');
+      if (handoff.snapshot?.ceoStaffingScope && (forContinuation || allowDshFileTools
+        || !ceoAutomation?.isCurrentStaffing(handoffId))) throw new Error('ceo-staffing-scope-unavailable');
       const controlledContinuation = forContinuation && isControlledInterruptedHandoff(store, handoffId)
         ? await ceoControlledPatrol?.interruptedContinuationBinding(handoffId) : null;
       const workflowRecovery = forContinuation ? await workflowRecoveryPreview(handoffId) : null;
@@ -1293,9 +1297,11 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     async issue(input) {
       const preview = await this.preview({ handoffId: input.handoffId, forContinuation: input.forContinuation === true,
         continuationSessionMode: input.continuationSessionMode ?? 'same-session', allowDshFileTools: input.allowDshFileTools === true });
-      if (store.getHandoff(input.handoffId)?.snapshot?.ceoPlanScope && (input.maxModelRequests !== 1
+      const planningScope = store.getHandoff(input.handoffId)?.snapshot;
+      if ((planningScope?.ceoPlanScope || planningScope?.ceoStaffingScope) && (input.maxModelRequests !== 1
         || !Number.isFinite(input.expiresAt) || input.expiresAt > Date.now() + 600_000
-        || input.allowArchiveExcerpts || !store.isCurrentCeoGoalPlanHandoff(input.handoffId))) {
+        || input.allowArchiveExcerpts || !(planningScope.ceoPlanScope ? store.isCurrentCeoGoalPlanHandoff(input.handoffId)
+          : ceoAutomation?.isCurrentStaffing(input.handoffId)))) {
         throw new Error('ceo-plan-authorization-changed');
       }
       const controlledContinuationDigest = preview.controlledContinuation
@@ -1587,6 +1593,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         const fileSelection = workflowFileTools?.selection;
         const choice = continuationTask && store.getManagedSessionExecutionChoice(handoffId);
         const settings = choice?.nativeSessionSettings;
+        const reviewOnly = continuationTask?.role === 'reviewer';
+        const expectedFilePreset = reviewOnly ? 'read-only' : fileSelection?.permissionPreset;
+        const expectedFileSpec = reviewOnly ? { sandbox: 'read-only', approval: 'ask' } : fileSelection?.presetSpec;
         const roleAllowsFileTool = continuationTask?.role === 'reviewer' ? toolName === 'read'
           : ['read','write','edit'].includes(toolName) && (toolName === 'read' || settings?.presetSpec?.sandbox !== 'read-only');
         const workflowFileToolCurrent = Boolean(continuationTask && workflowTaskCurrent && stage && grant?.allowDshFileTools === true
@@ -1599,8 +1608,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
           && roleAllowsFileTool
           && settings?.workspaceId === fileSelection.workspaceId && settings?.workspacePath === fileSelection.workspacePath
           && settings?.workspaceCanonicalPath === fileSelection.workspaceCanonicalPath
-          && settings?.permissionPreset === fileSelection.permissionPreset
-          && JSON.stringify(settings?.presetSpec) === JSON.stringify(fileSelection.presetSpec)
+          && settings?.permissionPreset === expectedFilePreset
+          && JSON.stringify(settings?.presetSpec) === JSON.stringify(expectedFileSpec)
           && choice?.nativeAuthorizationId === authorizationId && settings?.nativeAuthorizationId === authorizationId);
         const hasControlledTable = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_ceo_controlled_occurrences'").get();
         const controlledTask = hasControlledTable && store.db.prepare('SELECT 1 FROM workbench_ceo_controlled_occurrences WHERE handoff_id=? LIMIT 1').get(handoffId);
@@ -2155,15 +2164,27 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       }
     },
   };
-  const ceoGoalPlanning = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff,
+  const projectWorkspace = createCeoProjectWorkspace({ store,
+    nativeSessionSettings: { matches: selection => nativeSessionSettings?.matches?.(selection) === true },
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
+  const ceoGoalPlanning = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
+    automationDependencies: {
+      attach: service => { ceoAutomation = service; },
+      resolveRoute: agentId => extensionProduct.resolveExecutionRoute(agentId),
+      nativeAuthorization: nativeTextAuthorization,
+      isReady: () => attachedExecutor?.isNativeExecutionReady() === true,
+      start: handoffId => attachedExecutor.start(handoffId),
+      continuation: goalWorkflowContinuation,
+      getWorkspaceSelection: cardId => cardId ? projectWorkspace.get(cardId) : null,
+    } });
   if (Object.keys(coreActions).some((action) => Object.hasOwn(extensionProduct.actions, action))
-    || [...Object.keys(agentTemplates), ...Object.keys(ceoGoalPlanning)].some((action) => Object.hasOwn(extensionProduct.actions, action)
+    || [...Object.keys(agentTemplates), ...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions)].some((action) => Object.hasOwn(extensionProduct.actions, action)
       || Object.hasOwn(coreActions, action) || Object.hasOwn(executionPermissionActions, action))) {
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2185,6 +2206,17 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         if (error.code !== 'card-archive-blocked') throw error;
         return { status: 'blocked', cardId: input.cardId, reasons: [...new Set(error.blockers.map(blocker => blocker.kind))] };
       }
+    },
+    getVerifiedHandoffSession(input) {
+      const identity = archiveIdentity.getStore();
+      if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('owner-required');
+      if (!hasExactKeys(input, ['handoffId'])) throw new Error('handoff-session-input-invalid');
+      const task = store.getHandoff(requireString(input.handoffId, 'invalid-handoff-id'));
+      const sessionId = task?.execution.sessionId;
+      const binding = sessionId && store.getAgentSessionState({ employeeId: task.agentId, taskId: task.id })
+        .some(item => item.isCurrent && item.handoffId === task.id && item.sessionId === sessionId);
+      if (!binding) throw new Error('handoff-session-unavailable');
+      return { handoffId: task.id, sessionId };
     },
     inspectTaskRecoverySession(...args) {
       const identity = archiveIdentity.getStore();
@@ -2386,7 +2418,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       let discoveryCapture = null;
       try { discoveryCapture = agentDiscoveryProposals?.captureTerminalReview?.(handoffId) ?? null; } catch { /* Invalid or stale reviewer result remains visibly unaccepted. */ }
       let continuationError = null;
-      try { await processGoalWorkflowChange(handoffId, terminalEvidence); } catch (error) { continuationError = error; }
+      try { await ceoAutomation?.onTerminal(handoffId); } catch (error) { continuationError = error; }
+      try { await processGoalWorkflowChange(handoffId, terminalEvidence); } catch (error) { continuationError ??= error; }
       try { agentDiscoveryProposals?.onCeoTerminal?.(handoffId); } catch (error) { continuationError ??= error; }
       try {
         if (discoveryCapture?.sourceWorkflowRootHandoffId) {
@@ -2422,7 +2455,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         'resumeGoalWorkflowContinuation', 'cancelGoalWorkflowContinuation', 'answerGoalWorkflowDecision',
         'previewFailedGoalWorkflowReview', 'approveFailedGoalWorkflowReview', 'startFailedGoalWorkflowReview',
         'listAssignedTaskControls', 'previewAssignedTaskControl', 'issueAssignedTaskControl', 'revokeAssignedTaskControl',
-        'listTaskModelRequestReceipts', 'inspectTaskRecoverySession', 'inspectTaskContinuation', 'approveTaskContinuation', 'continueTaskContinuation', 'cancelTaskContinuation',
+        'listTaskModelRequestReceipts', 'getVerifiedHandoffSession', 'inspectTaskRecoverySession', 'inspectTaskContinuation', 'approveTaskContinuation', 'continueTaskContinuation', 'cancelTaskContinuation',
         'previewAgentRetirement', 'retireAgent', 'previewAgentReactivation', 'reactivateAgent', 'getAgentLifecycleReceipt', 'listAgentProfileVersions', 'getAgentProfileVersion', 'createCeoSchedule', 'disableCeoSchedule',
         'chooseExecutionProjectRoot', 'previewExecutionPermissionApproval', 'approveExecutionPermissionRequest', 'revokeExecutionPermissionGrant',
         'listPublicSkillSources', 'previewPublicSkillSource',
@@ -2437,7 +2470,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
-      for (const method of Object.keys(ceoGoalPlanning)) ownerMethods.add(method);
+      for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions)]) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');

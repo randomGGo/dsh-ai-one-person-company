@@ -8,6 +8,7 @@ import { loadTaskResumeContext } from './context-loader.mjs';
 import { createWorkbenchSubagentTools } from './subagent-tools.mjs';
 import { DEFAULT_ARCHIVE_AGENT_ID } from '../shared/default-organization.mjs';
 import { buildCeoPlanPrompt, normalizeCeoPlanResponse } from './ceo-plan-response.mjs';
+import { buildCeoStaffingPrompt, normalizeCeoStaffingResponse } from './ceo-goal-routing.mjs';
 import { OS_RUNNER_ID } from './os-isolation-runner.mjs';
 import { nativeRequestFromInboxEvent } from './native-task-request-identity.mjs';
 
@@ -17,6 +18,7 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
   if (query && snapshot.card == null) {
     if (snapshot.queryScope?.version !== 1 || snapshot.queryScope?.kind !== 'question-only') throw new Error('query-question-only-scope-invalid');
     if (snapshot.ceoPlanScope) return buildCeoPlanPrompt(snapshot);
+    if (snapshot.ceoStaffingScope) return buildCeoStaffingPrompt(snapshot);
     const position = snapshot.agent?.position;
     const skills = Array.isArray(snapshot.agent?.skills) ? snapshot.agent.skills : [];
     const history = Array.isArray(snapshot.queryHistory) ? snapshot.queryHistory : [];
@@ -75,10 +77,11 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
 
 export function parseExecutionOutput(text, snapshot) {
   const trimmed = text.trim();
-  const fencedPlan = snapshot.ceoPlanScope && /^\x60\x60\x60(?:json)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(trimmed);
+  const fencedPlan = (snapshot.ceoPlanScope || snapshot.ceoStaffingScope) && /^\x60\x60\x60(?:json)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(trimmed);
   let value;
   try { value = JSON.parse(fencedPlan ? fencedPlan[1] : trimmed); }
   catch { throw new Error('Agent 返回的内容无法按 JSON 读取'); }
+  if (snapshot.ceoStaffingScope) return { summary: JSON.stringify(normalizeCeoStaffingResponse(value, snapshot.ceoStaffingScope)), metrics: [] };
   if (snapshot.ceoPlanScope && typeof value?.kind === 'string') {
     if (Object.hasOwn(value, 'metrics')) throw new Error('直接查询任务不得回写指标');
     const summary = JSON.stringify(normalizeCeoPlanResponse(value, snapshot));

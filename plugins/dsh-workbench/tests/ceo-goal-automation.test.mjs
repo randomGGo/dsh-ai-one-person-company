@@ -1,0 +1,173 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { afterEach, expect, it } from 'vitest';
+import { createDesktopProduct } from '../src/host/desktop-product.mjs';
+import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+import { buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
+import { PREVIEW_HR_AGENT_ID } from '../src/host/preview-company-roles.mjs';
+import { WorkbenchStore } from '../src/host/store.mjs';
+import { ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
+
+const fixtures = [];
+const model = 'fixed-model';
+
+async function fixture() {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ceo-automatic-handoff-'));
+  const store = new WorkbenchStore(stateDir);
+  const context = { stateDir, store };
+  fixtures.push(context);
+  ensureDefaultOrganization(store);
+  const workspacePath = fs.realpathSync.native(stateDir);
+  const workspaceSelection = { workspaceId: 'isolated-workspace', workspacePath, workspaceCanonicalPath: workspacePath,
+    permissionPreset: 'workspace-write', presetSpec: { sandbox: 'workspace-write', approval: 'ask' } };
+  const nativeSessionSettings = {
+    matches: (input) => input?.workspaceId === workspaceSelection.workspaceId && input.workspaceCanonicalPath === workspacePath,
+    bind: ({ workspaceId, permissionPreset }) => {
+      expect({ workspaceId, permissionPreset }).toEqual({ workspaceId: workspaceSelection.workspaceId, permissionPreset: 'workspace-write' });
+      return workspaceSelection;
+    },
+  };
+  const product = await createDesktopProduct({ store, stateDir, nativeSessionSettings, getModelCatalog: async () => ({
+    default: { provider: 'fixed-provider', model },
+    groups: [{ id: 'fixed-provider', name: 'Fixed', models: [{ id: model, name: 'Fixed' }] }],
+  }) });
+  context.product = product;
+  const starts = [];
+  store.setExecutionConcurrency(4);
+  product.attachExecutor({
+    isNativeExecutionReady: () => true,
+    start(handoffId) {
+      const authorization = store.getNativeTextAuthorization(handoffId);
+      expect(authorization).toMatchObject({ status: 'active', provider: 'fixed-provider', model, allowArchiveExcerpts: false });
+      store.queueHandoffExecution(handoffId);
+      const requestId = randomUUID();
+      const sessionId = `session-${randomUUID()}`;
+      const task = store.claimNextQueuedExecution(requestId, sessionId, handoffId);
+      expect(task.id).toBe(handoffId);
+      store.setHandoffExecutionModelSelection(handoffId, requestId, sessionId, authorization.modelSelection);
+      store.recordAgentSession({ employeeId: task.agentId, taskId: task.id, sessionId, modelSelection: authorization.modelSelection,
+        scopeDigest: createHash('sha256').update(task.id).digest('hex') });
+      store.markHandoffPromptIntent(task.id, requestId, sessionId, authorization.authorizationId);
+      store.markHandoffRunning(task.id);
+      starts.push(task.id);
+      return store.getHandoff(task.id);
+    },
+  });
+  const call = (method, input) => product.invokeOwnerAction(method, [input]);
+  const save = goal => call('saveCeoPlanningTarget', { requestId: randomUUID(), goal });
+  const begin = targetId => call('beginCeoGoal', { targetId });
+  const read = targetId => call('getCeoGoalPlan', { targetId });
+  const complete = async (id, response) => {
+    const task = store.getHandoff(id);
+    const output = parseExecutionOutput(JSON.stringify(response), task.snapshot);
+    store.completeHandoffExecution(id, task.execution.sessionId, output, task.execution.requestId);
+    await product.onHandoffTerminal(id);
+  };
+  return { store, starts, begin, save, read, complete, call, workspaceSelection };
+}
+
+afterEach(async () => {
+  for (const { product, store, stateDir } of fixtures.splice(0)) {
+    await product?.close();
+    store.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+const oneStep = [{ title: '完成本次交付', checks: ['覆盖已确认的目标'] }];
+
+it('leaves saved goals idle and deduplicates CEO start, then dispatches and launches without an Owner step', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  expect(store.listAgents()).toHaveLength(5);
+  const target = await save('替 AI一人公司 整理三条公开发布说明要点');
+  expect((await read(target.id)).status).toBe('idle');
+  const [first, duplicate] = await Promise.all([begin(target.id), begin(target.id)]);
+  expect(first).toMatchObject({ status: 'working', progress: { phase: 'running', sessionId: expect.any(String) } });
+  expect(duplicate.handoffId).toBe(first.handoffId);
+  expect(starts).toEqual([first.handoffId]);
+  await complete(first.handoffId, { kind: 'existing', reason: '沿用已有项目', cardRef: 'C1', steps: oneStep });
+  const dispatched = await read(target.id);
+  expect(dispatched).toMatchObject({ status: 'applied', automation: { status: 'in-progress' },
+    receipt: { firstTaskId: expect.any(String) }, executionProgress: { phase: 'running', sessionId: expect.any(String) } });
+  expect(starts).toEqual([first.handoffId, dispatched.receipt.firstTaskId]);
+  await complete(dispatched.receipt.firstTaskId, { version: 1, summary: '合成交付内容', metrics: [] });
+  const review = await read(target.id);
+  expect(review.executionProgress).toMatchObject({ phase: 'running', agentName: '任务拆分与验收 Agent', sessionId: expect.any(String) });
+  expect(starts).toHaveLength(3);
+});
+
+it('uses an independent HR query to reuse an existing specialist and stops file work before unapproved access', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const card = store.saveCard({ title: '合成库存项目', projectName: '合成库存项目', description: '' });
+  const programmer = await store.createAgent({ name: '合成开发者', projectName: '合成库存项目', roleLabel: '软件开发' });
+  const target = await save('给合成库存项目加一个导出按钮');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用库存项目并补足编码能力', cardRef: 'C1',
+    missingRole: '软件开发', steps: oneStep });
+  const staffing = await read(target.id);
+  expect(staffing).toMatchObject({ automation: { status: 'staffing' }, staffingProgress: { phase: 'running' }, routing: { kind: 'software' } });
+  const hr = store.getHandoff(staffing.staffingProgress.handoffId);
+  expect(hr.agentId).toBe(PREVIEW_HR_AGENT_ID);
+  expect(buildExecutionPrompt(hr.snapshot)).toContain('先查能否复用');
+  const ref = hr.snapshot.ceoStaffingScope.candidates.find(candidate => candidate.id === programmer.id).ref;
+  await complete(hr.id, { agentRef: ref, reason: '已有专职开发者' });
+  expect(await read(target.id)).toMatchObject({ status: 'applied', automation: { status: 'needs-workspace' },
+    receipt: { cardId: card.id, firstTaskId: null } });
+  expect(starts).toEqual([ceo.handoffId, hr.id]);
+  expect(store.listAgents()).toHaveLength(6);
+});
+
+it('records a major boundary and keeps the execution stage unlaunched', async () => {
+  const { save, begin, read, complete, starts } = await fixture();
+  const target = await save('将 AI一人公司 新版本正式上线');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '请求来自当前业务', cardRef: 'C1', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ status: 'ready',
+    automation: { status: 'needs-approval', reason: 'execution-boundary' } });
+  expect(starts).toEqual([ceo.handoffId]);
+});
+
+it('recognizes code maintenance, scripts and video as work types without treating research as execution', () => {
+  for (const goal of ['写一个自动整理 CSV 的 Python 脚本', '给库存项目加一个导出按钮', '修一下登录报错并补测试', '开发一个库存管理小程序']) {
+    expect(ceoGoalRouting(goal)).toMatchObject({ kind: 'software', needsWorkspace: true });
+  }
+  expect(ceoGoalRouting('为青石门店写视频脚本和分镜')).toMatchObject({ kind: 'video', needsWorkspace: false });
+  expect(ceoGoalRouting('调研如何写 Python 脚本')).toBeNull();
+});
+
+
+it('reuses the exact previously approved card workspace for a later code task and stops after revocation', async () => {
+  const { store, save, begin, read, complete, call, workspaceSelection } = await fixture();
+  const card = store.saveCard({ title: '合成代码业务', projectName: '合成代码业务', description: '' });
+  const developer = await store.createAgent({ name: '合成脚本开发者', projectName: '合成代码业务', roleLabel: '软件开发' });
+  store.saveCard({ ...card, responsibleAgentId: developer.id });
+  async function routedCode(suffix) {
+    const target = await save('给合成代码业务写一个 Python 脚本' + suffix);
+    const ceo = await begin(target.id);
+    await complete(ceo.handoffId, { kind: 'existing', reason: '沿用已有代码业务', cardRef: 'C1',
+      steps: [{ ...oneStep[0], executionKind: 'file_write', requiredFiles: ['fixture.py'] }] });
+    return { target, state: await read(target.id) };
+  }
+  const first = await routedCode('甲');
+  expect(first.state.automation.status).toBe('needs-workspace');
+  const root = first.state.receipt.handoffId;
+  const { workspaceId, permissionPreset } = workspaceSelection;
+  const fileTools = { workspaceId, permissionPreset };
+  const preview = await call('previewGoalWorkflowContinuation', { handoffId: root, fileTools });
+  const grant = await call('issueGoalWorkflowContinuation', { handoffId: root, fileTools, expectedPreviewDigest: preview.previewDigest,
+    maxDispatches: preview.maxDispatches, maxModelRequests: 8, expiresAt: Date.now() + 60_000 });
+  await call('approveCeoProjectWorkspace', { cardId: card.id, sourceHandoffId: root, sourceGrantId: grant.grantId,
+    expiresAt: Date.now() + 60_000 });
+  const second = await routedCode('乙');
+  expect(second.state).toMatchObject({ automation: { status: 'in-progress' }, executionProgress: { phase: 'running' } });
+  const taskId = second.state.receipt.firstTaskId;
+  expect(store.getNativeTextAuthorization(taskId).allowDshFileTools).toBe(true);
+  expect(store.getManagedSessionExecutionChoice(taskId).nativeSessionSettings).toMatchObject(workspaceSelection);
+  expect(await call('getVerifiedHandoffSession', { handoffId: taskId })).toEqual({ handoffId: taskId,
+    sessionId: second.state.executionProgress.sessionId });
+  await call('revokeCeoProjectWorkspace', { cardId: card.id });
+  const third = await routedCode('丙');
+  expect(third.state).toMatchObject({ automation: { status: 'needs-workspace' }, receipt: { firstTaskId: null } });
+});

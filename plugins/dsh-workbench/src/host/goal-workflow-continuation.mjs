@@ -265,8 +265,13 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       WHERE i.handoff_id=? ORDER BY s.subject_id`).all(handoffId) : [];
     const deferDiscovery = deferDiscoveryUntilClaim === true || discoverySubjects.length > 0;
     if (deferDiscovery && !discoverySubjects.length) throw new Error('goal-workflow-discovery-inbox-required');
-    if (plan.steps.some((step) => !['planned','accepted','dispatched','submitted','rework'].includes(step.status) || step.executionKind !== 'local_text')) {
+    if (plan.steps.some((step) => !['planned','accepted','dispatched','submitted','rework'].includes(step.status)
+      || !['local_text', 'file_write'].includes(step.executionKind))) {
       throw new Error('goal-workflow-continuation-plan-unsupported');
+    }
+    if (plan.steps.some((step) => step.executionKind === 'file_write')
+      && fileTools?.presetSpec?.sandbox !== 'workspace-write') {
+      throw new Error('goal-workflow-required-files-workspace-required');
     }
     const unresolved = plan.steps.filter((step) => ['dispatched','submitted'].includes(step.status));
     if (unresolved.length > 1) throw new Error('goal-workflow-continuation-renewal-not-safe');
@@ -437,7 +442,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       throw new Error('goal-workflow-continuation-file-tools-selection-invalid');
     }
     const fileToolsBinding = fileTools ? { version: 1, selection: fileTools, digest: digest(fileTools) } : null;
-    if (!fileToolsBinding && plan.steps.some((step) => step.requiredFiles?.length)) {
+    if (!fileToolsBinding && plan.steps.some((step) => step.requiredFiles?.length || step.executionKind === 'file_write')) {
       throw new Error('goal-workflow-required-files-workspace-required');
     }
     const reworkBindings = plan.steps.filter((step) => step.status === 'rework').map((step) => {
@@ -1080,7 +1085,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
   }
 
   async function issue({ handoffId, expectedPreviewDigest, expiresAt, maxModelRequests, maxDispatches, assigneeAgentIds, reviewerAgentIds, fileTools = null,
-    ownerRecoveryEvidence = null, deferDiscoveryUntilClaim = false }) {
+    ownerRecoveryEvidence = null, deferDiscoveryUntilClaim = false, verifyIssueScope = null }) {
     const current = await preview(handoffId, { assigneeAgentIds, reviewerAgentIds, ownerRecoveryEvidence, deferDiscoveryUntilClaim, fileTools });
     if (current.previewDigest !== expectedPreviewDigest) throw new Error('goal-workflow-continuation-preview-stale');
     const now = new Date().toISOString();
@@ -1094,6 +1099,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     }
     const grantId = randomUUID();
     store.transaction(() => {
+      if (verifyIssueScope && !verifyIssueScope()) throw new Error('needs-file-workspace');
       const livePrevious = getRow(handoffId);
       if (!matchesPreviousGrant(livePrevious, previousStamp)) throw new Error('goal-workflow-continuation-preview-stale');
       if (JSON.stringify(current.ownerRecoveryEvidence ?? null) !== JSON.stringify(ownerRecoveryEvidence ?? null)) {
@@ -1308,20 +1314,30 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       throw error;
     }
     const fileTools = JSON.parse(row.policy_json).fileTools;
-    if (fileTools?.version === 1) store.chooseNewSessionForHandoff(handoff.id, fileTools.selection);
+    if (fileTools?.version === 1) {
+      const sessionSettings = role === 'reviewer'
+        ? { ...fileTools.selection, permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' } }
+        : fileTools.selection;
+      store.chooseNewSessionForHandoff(handoff.id, sessionSettings);
+    }
     await startHandoff(handoff.id);
     const launched = store.getHandoff(handoff.id);
-    if (!launched || !['starting', 'running', 'completed'].includes(launched.execution.status)
-      || !launched.execution.sessionId || !launched.execution.requestId) throw new Error('goal-workflow-continuation-start-not-claimed');
+    const queued = launched?.execution.status === 'queued' && launched.execution.queue?.state === 'queued';
+    const claimed = launched?.requestId === requestId && (queued
+      || Boolean(launched?.execution.sessionId && launched?.execution.requestId));
+    if (!launched || !['queued', 'starting', 'running', 'completed'].includes(launched.execution.status) || !claimed) {
+      throw new Error('goal-workflow-continuation-start-not-claimed');
+    }
     if (activationClaimId) {
       const started = store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks
-        SET status=CASE WHEN status='completed' THEN 'completed' ELSE 'running' END,pending_only=0,activation_state='started'
+        SET status=CASE WHEN status='completed' THEN 'completed' WHEN ?=1 THEN 'queued' ELSE 'running' END,pending_only=0,activation_state='started'
         WHERE request_id=? AND handoff_id=? AND activation_claim_id=? AND pending_only=1
           AND status IN ('queued','running','completed')`)
-        .run(requestId, handoff.id, activationClaimId);
+        .run(Number(queued), requestId, handoff.id, activationClaimId);
       if (Number(started.changes) !== 1) throw new Error('goal-workflow-discovery-activation-claim-stale');
-    } else store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks SET status=CASE WHEN status='completed' THEN 'completed' ELSE 'running' END,session_id=?
-      WHERE request_id=? AND status IN ('queued','running','completed')`).run(launched.execution.sessionId, requestId);
+    } else store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks
+      SET status=CASE WHEN status='completed' THEN 'completed' WHEN ?=1 THEN 'queued' ELSE 'running' END,session_id=?
+      WHERE request_id=? AND status IN ('queued','running','completed')`).run(Number(queued), launched.execution.sessionId ?? null, requestId);
   }
 
   async function advance(handoffId) {

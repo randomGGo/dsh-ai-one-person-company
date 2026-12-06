@@ -116,6 +116,10 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const [fileOptions, setFileOptions] = useState(null);
   const [workspaceId, setWorkspaceId] = useState('');
   const [permissionPreset, setPermissionPreset] = useState('');
+  const [rememberProjectWorkspace, setRememberProjectWorkspace] = useState(false);
+  const [projectWorkspaceScope, setProjectWorkspaceScope] = useState(null);
+  const [projectWorkspaceBusy, setProjectWorkspaceBusy] = useState(false);
+  const [projectWorkspaceError, setProjectWorkspaceError] = useState('');
   const [fileOptionsLoading, setFileOptionsLoading] = useState(false);
   const [fileOptionsError, setFileOptionsError] = useState('');
   const fileWorkspaceControl = useRef(null);
@@ -157,6 +161,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     setRefreshingGrant(false);
     setAssignments(defaultAssignments(workflow, handoff));
     setFileToolsEnabled(false); setFileOptions(null); setWorkspaceId(''); setPermissionPreset('');
+    setRememberProjectWorkspace(false);
     setFileOptionsLoading(false); setFileOptionsError('');
     void refreshStatus();
     return () => {
@@ -169,6 +174,18 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       previewController.current = null;
     };
   }, [adapter, handoff.id, workflow]);
+
+  useEffect(() => {
+    let current = true;
+    setProjectWorkspaceScope(null);
+    setProjectWorkspaceError('');
+    const cardId = handoff.snapshot?.card?.id;
+    if (!cardId || typeof adapter.getCeoProjectWorkspace !== 'function') return () => { current = false; };
+    void readWithDeadline(() => adapter.getCeoProjectWorkspace({ cardId }))
+      .then(value => { if (current) setProjectWorkspaceScope(value); })
+      .catch(() => { if (current) setProjectWorkspaceError('无法读取该业务的工作区授权状态。'); });
+    return () => { current = false; };
+  }, [adapter, handoff.id, handoff.snapshot?.card?.id]);
 
   useEffect(() => {
     if (!issueState?.receipt || seenIssueReceipt.current === issueState.receipt) return;
@@ -305,7 +322,18 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         showIssue(attempt, 'unconfirmed', checking ? '暂未查到本次授权。请稍后再次核对。' : '授权结果待核对。请先读取本次授权记录。');
         return;
       }
-      showIssue(attempt, 'recorded', checking ? '已核对本次授权已记录。请查看阶段状态。' : '本次授权已记录。请查看阶段状态。', receipt);
+      let message = checking ? '已核对本次授权已记录。请查看阶段状态。' : '本次授权已记录。请查看阶段状态。';
+      if (!checking && attempt.rememberProjectWorkspace && attempt.input.fileTools?.permissionPreset === 'workspace-write') {
+        try {
+          const scope = await adapter.approveCeoProjectWorkspace({ cardId: handoff.snapshot?.card?.id,
+            sourceHandoffId: handoff.id, sourceGrantId: receipt.grantId, expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000 });
+          setProjectWorkspaceScope(scope);
+          message = '本次授权已记录；已记住此业务的工作区 7 天，可随时撤销。';
+        } catch {
+          message = '本次授权已记录；记住工作区失败。当前任务授权有效，可在下次授权时重试。';
+        }
+      }
+      showIssue(attempt, 'recorded', message, receipt);
       if (issueScope.current === scope) {
         try { await onUpdated(); }
         catch {
@@ -330,7 +358,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       ...(fileToolsEnabled ? { fileTools: { workspaceId, permissionPreset } } : {}),
       expectedPreviewDigest: preview.previewDigest, expiresAt: Date.now() + Number(ttlMinutes) * 60_000,
       maxModelRequests: Number(maxModelRequests), maxDispatches: Number(maxDispatches) };
-    const attempt = { input, previousGrantId: preview.previousGrant?.grantId ?? grant?.grantId, control: event?.currentTarget };
+    const attempt = { input, previousGrantId: preview.previousGrant?.grantId ?? grant?.grantId, control: event?.currentTarget,
+      rememberProjectWorkspace };
     attempts.set(handoff.id, attempt);
     setError('');
     return runIssue(attempt, false);
@@ -414,7 +443,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const eligibleIds = new Set(eligible.map(agent => agent.id));
   const priorStages = new Map((grant?.policy?.plan ?? []).map(step => [step.id, step]));
   const incompatibleStage = workflow.steps.find(step => usesPriorStageBinding(step) && !priorStages.has(step.id));
-  const unsupportedStage = workflow.steps.find(step => (step.executionKind ?? 'local_text') !== 'local_text'
+  const unsupportedStage = workflow.steps.find(step => !['local_text', 'file_write'].includes(step.executionKind ?? 'local_text')
     || !['planned', 'rework', 'accepted', 'dispatched', 'submitted'].includes(step.status));
   const canConfigureNew = grant === null && !incompatibleStage && !unsupportedStage && !renewing;
   const compactSetup = canConfigureNew && !loading && !readError && !issueState && !error;
@@ -540,8 +569,12 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
           </select></label>
           <label>DSH权限预设<select disabled={formBusy || !fileChoicesAvailable} value={permissionPreset}
             onChange={(event) => { setPermissionPreset(event.target.value); invalidatePreview(); }}>
-            <option value="">选择权限预设</option>{(fileOptions?.permissionPresets ?? []).map((item) => <option key={item.value} value={item.value}>{{ 'read-only': '仅可查看', 'workspace-write': '工作区内修改', 'danger-full-access': '完全权限', auto: '自动审查（实验）' }[item.value] ?? item.name ?? item.value}</option>)}
+            <option value="">选择权限预设</option>{(fileOptions?.permissionPresets ?? []).filter(item => ['read-only', 'workspace-write'].includes(item.value))
+              .map((item) => <option key={item.value} value={item.value}>{{ 'read-only': '仅可查看', 'workspace-write': '工作区内修改' }[item.value]}</option>)}
           </select></label>
+          {permissionPreset === 'workspace-write' && <label><input type="checkbox" checked={rememberProjectWorkspace} disabled={formBusy}
+            onChange={event => setRememberProjectWorkspace(event.target.checked)} />授权后记住该业务工作区 7 天，供此业务后续任务使用</label>}
+          {permissionPreset === 'workspace-write' && <p>这是单独的可选授权。后续任务仍需自身获得文件执行授权；审核者始终只读。授权绑定当前业务，可随时撤销，最长 7 天。</p>}
           {fileOptionsLoading && <p role="status">正在读取工作区和权限预设…</p>}
           {fileOptionsError && <p role="alert">{fileOptionsError}</p>}
           {!fileOptionsLoading && !fileOptionsError && !fileChoicesAvailable && <p role="status">没有可选的工作区或权限预设。</p>}
@@ -592,6 +625,14 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
           if (!busy && attempt?.phase === 'unconfirmed') return runIssue(attempt, true);
         }}>核对本次授权</button>}
     </div>}
+    {projectWorkspaceScope && <p>该业务已授权工作区至 {new Date(projectWorkspaceScope.expiresAt).toLocaleString()}。同一业务的一键交办可在此范围内自动执行，审核者只读。<button className="button" type="button" disabled={projectWorkspaceBusy}
+      onClick={async () => {
+        setProjectWorkspaceBusy(true); setProjectWorkspaceError('');
+        try { await adapter.revokeCeoProjectWorkspace({ cardId: handoff.snapshot?.card?.id }); setProjectWorkspaceScope(null); }
+        catch { setProjectWorkspaceError('撤销失败，请重试或刷新状态。'); }
+        finally { setProjectWorkspaceBusy(false); }
+      }}>撤销该业务工作区授权</button></p>}
+    {projectWorkspaceError && <p role="alert">{projectWorkspaceError}</p>}
     {grant !== undefined && typeof adapter.previewFailedGoalWorkflowReview === 'function'
       && typeof adapter.approveFailedGoalWorkflowReview === 'function' && typeof adapter.startFailedGoalWorkflowReview === 'function'
       && <FailedReviewRecoveryPanel key={handoff.id} adapter={adapter} handoff={handoff} workflow={workflow}
