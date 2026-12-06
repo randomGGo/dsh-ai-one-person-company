@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ORG_LIMITS } from '../../../../src/shared/org-types.ts';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
+import { canRetryCeoBusiness } from '../shared/ceo-goal-plan.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { PREVIEW_TASK_WORKFLOW_AGENT_ID } from './preview-company-roles.mjs';
 import { canExecuteCeoSpecialty, ceoGoalRequiresDecision, ceoStaffingRole } from './ceo-goal-routing.mjs';
@@ -29,7 +30,7 @@ export function createCeoGoalAutomation({
 
   function read(targetId, state = readPlan(targetId)) {
     const row = find.get(targetId);
-    if (!row) return state;
+    if (!row || state.handoffId && state.handoffId !== row.plan_handoff_id) return state;
     const planTask = store.getHandoff(row.plan_handoff_id);
     const staffingProgress = progress(row.staff_handoff_id);
     let automationState = row.pause_reason
@@ -149,8 +150,10 @@ export function createCeoGoalAutomation({
       && agent.id !== ownerId && canAssignCardAgent(agent, projectName));
     const plan = newAssignment ? state.proposal : goalWorkflow.get(state.receipt.handoffId);
     const steps = plan?.steps ?? [];
+    const planScope = state.scope ?? store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope;
+    const maxModelRequests = ROUTINE_MODEL_REQUESTS - (planScope?.businessRetry ? 1 : 0);
     const reason = workspaceNeeded && !fileTools ? 'needs-file-workspace'
-      : steps.length * 2 > ROUTINE_MODEL_REQUESTS ? 'execution-budget'
+      : steps.length * 2 > maxModelRequests ? 'execution-budget'
       : !reviewer ? 'independent-reviewer-required' : null;
     const receipt = newAssignment ? apply({ targetId, handoffId: state.handoffId, proposalDigest: state.proposalDigest,
       plan: { ...state.proposal, ownerId } }, true, reviewer?.id ?? null) : state.receipt;
@@ -171,7 +174,7 @@ export function createCeoGoalAutomation({
     if (!verifyIssueScope()) { markPaused.run('needs-file-workspace', targetId); return; }
     await continuation.issue({ ...input, expectedPreviewDigest: preview.previewDigest,
       expiresAt: Math.min(row.expires_at, workspace?.expiresAt ?? row.expires_at),
-      maxDispatches: preview.maxDispatches, maxModelRequests: ROUTINE_MODEL_REQUESTS, verifyIssueScope });
+      maxDispatches: preview.maxDispatches, maxModelRequests, verifyIssueScope });
   }
 
   async function drive(targetId) {
@@ -237,6 +240,20 @@ export function createCeoGoalAutomation({
     return operation;
   }
 
+  async function retryBusiness(targetId, previousHandoffId, clarification) {
+    const row = find.get(targetId);
+    if (!row) throw new Error('ceo-plan-retry-unavailable');
+    if (row.plan_handoff_id !== previousHandoffId) return read(targetId);
+    if (row.expires_at <= Date.now() || !canRetryCeoBusiness(readPlan(targetId))) throw new Error('ceo-plan-retry-unavailable');
+    store.transaction(() => {
+      const prepared = prepare({ targetId, previousHandoffId, clarification }, true);
+      const changed = store.db.prepare(`UPDATE workbench_ceo_goal_automation SET plan_handoff_id=?, staff_handoff_id=NULL, pause_reason=NULL
+        WHERE target_id=? AND plan_handoff_id=?`).run(prepared.handoffId, targetId, previousHandoffId);
+      if (changed.changes !== 1) throw new Error('ceo-plan-stale');
+    });
+    await advance(targetId);
+    return read(targetId);
+  }
   async function beginOnce(targetId) {
     if (find.get(targetId)) { await advance(targetId); return read(targetId); }
     if (readPlan(targetId).status !== 'idle') return read(targetId);
@@ -255,10 +272,11 @@ export function createCeoGoalAutomation({
     return read(targetId);
   }
 
-  async function begin({ targetId } = {}) {
+  async function begin({ targetId, previousHandoffId, clarification } = {}) {
     if (typeof targetId !== 'string' || !targetId || targetId.length > 80) throw new Error('invalid-ceo-target-id');
     if (beginning.has(targetId)) return beginning.get(targetId);
-    const pending = beginOnce(targetId).finally(() => { beginning.delete(targetId); });
+    const pending = (previousHandoffId ? retryBusiness(targetId, previousHandoffId, clarification) : beginOnce(targetId))
+      .finally(() => { beginning.delete(targetId); });
     beginning.set(targetId, pending);
     return pending;
   }

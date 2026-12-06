@@ -1,4 +1,4 @@
-import { normalizeCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
+import { CEO_BUSINESS_CLARIFICATION, ceoBusinessChoiceNames, normalizeCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 
 const present = value => typeof value === 'string' && Boolean(value.trim());
@@ -22,6 +22,8 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
     `用户补充：${scope.clarification || '无'}`,
     `用户已选卡片：${cards[scope.cards.findIndex(card => card.id === scope.chosenCardId)]?.ref ?? '未选'}`,
     `候选卡片（C 开头）：${JSON.stringify(cards)}`,
+    ...(scope.businessCardIds?.length === 1 ? ['目标已明确指向现有业务。只按候选中的这张卡拟案，不能改到其他业务或新建业务。']
+      : scope.businessCardIds?.length > 1 ? ['目标匹配多张业务卡片。请返回 question，请用户填写所属项目名称。'] : []),
     `候选成员（M 开头）：${JSON.stringify(members)}`,
     '先判断归属，再安排执行人和交付步骤。直接输出一个方案 JSON 对象。每次只选以下一种格式，示例的值要换成实际内容。',
     scope.automated ? '① question：仅当目标缺少会导致实质错误的关键信息，或是重大事项，才提出一个具体问题。用候选业务和本地识别结果优先解决日常归属。'
@@ -53,6 +55,11 @@ export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
     throw new Error('ceo-plan-clarification-required');
   }
   if (scope.confirmedRewrite && value.kind === 'clarification') throw new Error('ceo-plan-rewrite-already-confirmed');
+  if (scope.businessCardIds?.length > 1 && value.kind !== 'clarification' && !value.decision) {
+    const names = ceoBusinessChoiceNames(scope.cards).slice(0, 3).join('、').slice(0, 150);
+    return clarify(CEO_BUSINESS_CLARIFICATION.ambiguous, names ? `找到多个业务候选（含同名或已关联卡片）。请填写所属项目或卡片名称：${names}。`
+      : '找到多张同名业务卡片。请从原交办的「手动安排」选择具体卡片。');
+  }
   if (present(value.question) && ['existing', 'new', 'question'].includes(value.kind)) {
     return normalizeCeoGoalPlan({ ...value, kind: 'question' });
   }
@@ -68,6 +75,10 @@ export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
       || (present(card.title) && scope.cards.filter(option => option.title === card.title).length === 1 && input.includes(card.title))))
     : null;
   const card = value.kind === 'existing' ? cardFromRef ?? cardFromId ?? misplacedCard : null;
+  if (scope.businessCardIds?.length === 1 && card?.id !== scope.businessCardIds[0]) {
+    const title = scope.cards.find(item => item.id === scope.businessCardIds[0])?.title ?? '原业务卡片';
+    return clarify(CEO_BUSINESS_CLARIFICATION.conflict, `原目标指向「${title}」。请核对后在原目标重新拟案，或手动安排。`);
+  }
   if (value.kind === 'existing' && (!card || (value.cardRef != null && !cardFromRef) || (value.cardId != null && cardFromId !== card))) {
     return clarify('现有业务的归属还需要确认', '这项交办要沿用哪张业务卡片？');
   }

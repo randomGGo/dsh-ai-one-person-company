@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CEO_DECISION_LABELS, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { canRetryCeoBusiness, CEO_DECISION_LABELS, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -139,6 +139,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     <button type="button" className="button button-primary" disabled={blocked || disabled} onClick={onClick}>{label}</button>;
   const retryable = ['clarification', 'question', 'failed', 'invalid', 'stale'].includes(planState?.status);
   const decision = planState?.status === 'question' ? planState.proposal.decision : null;
+  const businessRetry = typeof adapter.beginCeoGoal === 'function' && canRetryCeoBusiness(planState);
+  const businessChoiceRequired = businessRetry && planState.scope.businessCardIds?.length > 1;
   const template = businessWorkflowTemplateForGoal(target.goal);
   const apply = (event) => {
     const trigger = event.currentTarget;
@@ -263,7 +265,12 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         : planState.status === 'invalid' ? 'CEO 未返回可核对的方案。' : '本次拟案未完成。'}</p>}
       {planState.status === 'clarification'
         ? button('确认改写并继续拟案', () => operate(() => prepare(true, planState.proposalDigest)))
-        : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
+        : businessRetry ? button(businessChoiceRequired ? '确认业务并继续' : '按原业务重新拟案', () => operate(async () => {
+          const state = await readWithDeadline(() => adapter.beginCeoGoal({ targetId,
+            previousHandoffId: planState.handoffId, clarification: clarification.trim() }));
+          setPlanState(state);
+        }), businessChoiceRequired && !clarification.trim())
+          : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
     </>}
     {draft && planState.automation?.reason === 'video-output-unavailable' && <section aria-label="已保留的视频方案">
       <p>拟归业务 · {staffingProject}</p>
@@ -412,6 +419,7 @@ function progressStatusText(status) {
 
 function message(cause) {
   const code = cause?.message ?? '';
+  if (code === 'ceo-plan-business-choice-required') return '请填写上面列出的一个项目或卡片名称，原交办仍保留。';
   if (code === 'ceo-plan-card-changed' || code === 'ceo-plan-stale' || code === 'ceo-plan-card-owner-changed') return '方案或卡片已变化，请刷新核对，或手动安排。';
   if (code === 'ceo-plan-authorization-changed') return '已有授权与本次范围不同，请核对此任务的授权记录。';
   if (/route|model|模型|ceo/i.test(code) && /unavailable|unsupported|未就绪|不可用/i.test(code)) return '拟案条件尚未就绪，请核对 CEO 的 DSH 模型，或手动安排。';
