@@ -374,6 +374,78 @@ it('holds the launcher lock, switches complete assets and accepts only after boo
   expect(JSON.parse(fs.readFileSync(path.join(layout.stateDir, 'safe-start', 'active.json'), 'utf8')).phase).toBe('accepted');
 });
 
+function ceoMigrationFixture() {
+  const scenario = fixture();
+  const { database, stage, system, layout } = scenario;
+  Object.assign(database, { ceoStorageTables: 0, rowCount: 5 });
+  Object.assign(stage.manifest.installPolicy, { databaseSchemaEffect: 'ceo-storage-additive', migratedSchemaHash: 'e'.repeat(64) });
+  stage.manifest.source = { tagName: 'v2.0.0' };
+  stage.provenance = { source: { commit: 'b'.repeat(40) } };
+  stage.releaseAssetName = 'ai-workbench-update-from-1.0.0.zip';
+  const migrated = { ...database, schemaHash: 'e'.repeat(64), dataHash: 'a'.repeat(64), ceoStorageTables: 3,
+    ceoStorageBaselineSchemaHash: database.schemaHash, ceoStorageBaselineDataHash: database.dataHash };
+  return { ...scenario, migrated, runDirect: () => runSafeStart({ layout, system, direct: true }) };
+}
+
+it.each([5, 6])('accepts the exact cold CEO migration at row count %s and rejects staged installation', async (rowCount) => {
+  const { run, runDirect, system, migrated, stage, dist, previous } = ceoMigrationFixture();
+  await expect(run()).resolves.toMatchObject({ status: 'started-current', reason: 'safe-start-review-evidence-required' });
+  expect(system.backupDatabase).not.toHaveBeenCalled();
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  system.waitForHealth.mockImplementationOnce(async () => {
+    system.listProcesses.mockResolvedValue([42]);
+    system.inspectDatabase.mockResolvedValue({ ...migrated, rowCount });
+    return { pid: 42, version: '2.0.0' };
+  });
+  await expect(runDirect()).resolves.toMatchObject({ status: 'installed-readback-accepted', version: '2.0.0' });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
+});
+
+it('resumes a cold rollback after the new host stops, keeping records created after the backup', async () => {
+  const { run, runDirect, system, migrated, layout, dist, previous } = ceoMigrationFixture();
+  system.waitForHealth.mockImplementationOnce(async () => {
+    system.listProcesses.mockResolvedValue([42]);
+    system.inspectDatabase.mockResolvedValue({ ...migrated, rowCount: 6, dataHash: 'b'.repeat(64) });
+    throw new Error('fixture-host-timeout');
+  });
+  await expect(runDirect()).resolves.toMatchObject({ status: 'rollback-pending-dsh-running' });
+  system.listProcesses.mockResolvedValue([]);
+  await expect(run()).resolves.toMatchObject({ status: 'assets-rolled-back', observedDataChange: true });
+  const journal = JSON.parse(fs.readFileSync(path.join(layout.stateDir, 'safe-start', 'active.json'), 'utf8'));
+  expect(journal).toMatchObject({ phase: 'rolled-back', databaseRestored: false });
+  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  expect(system.backupDatabase).toHaveBeenCalledTimes(1);
+});
+
+it.each([{ ceoStorageTables: 2 }, { ceoStorageBaselineSchemaHash: 'b'.repeat(64) }])(
+  'does not restore assets against an unrecognized migrated database %j', async (changed) => {
+    const { runDirect, system, migrated, stage, dist } = ceoMigrationFixture();
+    system.waitForHealth.mockImplementationOnce(async () => {
+      system.inspectDatabase.mockResolvedValue({ ...migrated, ...changed });
+      throw new Error('fixture-host-timeout');
+    });
+    await expect(runDirect()).resolves.toMatchObject({ status: 'rollback-blocked', reason: 'safe-start-database-needs-review' });
+    expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
+  },
+);
+
+it('retries with a different authenticated build on the already migrated database without tolerating missing records', async () => {
+  const { runDirect, system, migrated, database, stage } = ceoMigrationFixture();
+  Object.assign(database, { ...migrated, rowCount: 6, dataHash: 'b'.repeat(64) });
+  system.waitForHealth.mockImplementationOnce(async () => {
+    system.inspectDatabase.mockResolvedValue(migrated);
+    return { pid: 42, version: '2.0.0' };
+  });
+  await expect(runDirect()).resolves.toMatchObject({ status: 'assets-rolled-back', observedDataChange: true });
+  Object.assign(database, migrated);
+  stage.archiveDigest = `sha256:${'8'.repeat(64)}`;
+  system.waitForHealth.mockImplementationOnce(async () => {
+    system.listProcesses.mockResolvedValue([42]);
+    return { pid: 42, version: '2.0.0' };
+  });
+  await expect(runDirect()).resolves.toMatchObject({ status: 'installed-readback-accepted', version: '2.0.0' });
+});
+
 it('blocks the candidate switch when the startup configuration changes during the final database check', async () => {
   const { run, system, database, dist, previous } = fixture();
   system.inspectDatabase.mockResolvedValueOnce(database).mockImplementationOnce(async () => {
@@ -712,15 +784,17 @@ it('rejects a staged archive digest mismatch before creating a hold or backing u
   expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
 });
 
-it('leaves the current build in place when an authenticated package targets another commit of its version', async () => {
-  const { layout, system, stage, dist, previous } = liveFixture();
-  stage.manifest.installPolicy.previousCommit = 'c'.repeat(40);
-  const result = await runLiveUpdate({ layout, system, expectedArchiveDigest: stage.archiveDigest });
-  expect(result).toEqual({ status: 'candidate-review-required' });
-  expect(readLiveUpdateHold(layout.stateDir)).toBe(null);
-  expect(system.backupDatabase).not.toHaveBeenCalled();
-  expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
-});
+it.each([{ previousCommit: 'c'.repeat(40) }, { databaseSchemaEffect: 'ceo-storage-additive', migratedSchemaHash: 'e'.repeat(64) }])(
+  'does not use live reload for an incompatible or cold-only release %j', async (policy) => {
+    const { layout, system, stage, dist, previous } = liveFixture();
+    Object.assign(stage.manifest.installPolicy, policy);
+    const result = await runLiveUpdate({ layout, system, expectedArchiveDigest: stage.archiveDigest });
+    expect(result).toEqual({ status: 'candidate-review-required' });
+    expect(readLiveUpdateHold(layout.stateDir)).toBe(null);
+    expect(system.backupDatabase).not.toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
+  },
+);
 
 it('reports confirmed work still settling and leaves the assets in place', async () => {
   const scenario = liveFixture();

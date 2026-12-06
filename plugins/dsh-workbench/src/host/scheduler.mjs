@@ -25,7 +25,15 @@ export class HandoffScheduler {
   async start(handoffId) {
     if (this.closed) throw new Error('execution-adapter-closed');
     if (!this.canAdmit()) throw new Error(UPDATE_MAINTENANCE_ACTIVE);
-    const handoff = this.store.queueHandoffExecution(handoffId);
+    let handoff;
+    try {
+      handoff = this.store.queueHandoffExecution(handoffId);
+    } catch (error) {
+      if (error?.code === 'ERR_SQLITE_ERROR' && (error.errcode & 0xff) === 5) {
+        throw new Error('workbench-start-database-busy', { cause: error });
+      }
+      throw error;
+    }
     if (handoff.execution.status === 'queued') {
       await this.pump();
       await this.launches.get(handoffId);
@@ -74,6 +82,10 @@ export class HandoffScheduler {
     const revision = getSchedulerCapacityRevision(this.store);
     this.#scanQueue();
     this.scannedCapacityRevision = revision;
+  }
+
+  isLaunching(handoffId) {
+    return this.launches.has(handoffId);
   }
 
   getExecutionQueueWait() {

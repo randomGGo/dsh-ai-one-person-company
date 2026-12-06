@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildUpdatePackage, encodeUpdateZip, writeUpdatePackage } from '../scripts/package-update.mjs';
-import { createPluginUpdater, readAuthenticatedStagedUpdate } from '../src/host/plugin-updater.mjs';
+import { createPluginUpdater, readAuthenticatedStagedUpdate, readDirectPublishedUpdate } from '../src/host/plugin-updater.mjs';
 import { pluginRootContract } from '../scripts/safe-start-layout.mjs';
 import { updateBaselineLabel } from '../src/shared/release-source.mjs';
 import releaseNotes from '../src/release/current.json' with { type: 'json' };
@@ -94,6 +94,9 @@ try {
   assert.deepEqual(fs.readFileSync(zipPath), packaged.archive);
   assert.equal(written.sha256, packaged.sha256);
   assert.throws(() => writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', outputPath: zipPath, repositoryPath: root }), /output-must-not-exist/);
+  const ordinaryCopy = path.join(root, 'ordinary-update-copy.zip');
+  assert.equal(writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0',
+    outputPath: ordinaryCopy, repositoryPath: root }).sha256, packaged.sha256);
   const previous = { version: '0.0.9', commit: 'e'.repeat(40), schemaHash: 'a'.repeat(64), dataHash: 'b'.repeat(64),
     integrity: 'ok', foreignKeys: 0, rootContractHash: taggedRootContractHash };
   const evidence = { dshCompatibility, fixtureOnly: true, previous, restored: previous,
@@ -102,6 +105,32 @@ try {
   assert.equal(safePackage.manifest.installPolicy.schemaHash, previous.schemaHash);
   assert.equal(safePackage.manifest.installPolicy.previousCommit, previous.commit);
   assert.equal(safePackage.manifest.installPolicy.rootContractHash, taggedRootContractHash);
+  const migratedSchemaHash = 'c'.repeat(64);
+  const additiveCheckpoint = (entry) => ({ ...entry, schemaHash: migratedSchemaHash, dataHash: 'd'.repeat(64), ceoStorageTables: 3, rowCount: 10,
+    ceoStorageBaselineSchemaHash: previous.schemaHash, ceoStorageBaselineDataHash: 'e'.repeat(64),
+    ceoStorageBaselineLiveDataHash: entry.liveUpdateDataHash });
+  const coldPrevious = { ...previous, commit: '1'.repeat(40), ceoStorageTables: 0, rowCount: 10, liveUpdateDataHash: 'f'.repeat(64) };
+  const coldEvidence = { dshCompatibility, fixtureOnly: true, databaseSchemaEffect: 'ceo-storage-additive', migratedSchemaHash,
+    previous: coldPrevious, candidate: additiveCheckpoint({ ...coldPrevious, version: '0.1.0', commit: taggedCommit }), restored: additiveCheckpoint(coldPrevious) };
+  const coldPackage = buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    safeInstallEvidence: coldEvidence });
+  assert.equal(coldPackage.fileName, 'ai-workbench-update-from-0.0.9.zip');
+  assert.equal(coldPackage.manifest.installPolicy.databaseSchemaEffect, 'ceo-storage-additive');
+  assert.equal(coldPackage.manifest.installPolicy.schemaHash, previous.schemaHash);
+  assert.equal(coldPackage.manifest.installPolicy.migratedSchemaHash, migratedSchemaHash);
+  assert.equal(writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    outputPath: path.join(root, coldPackage.fileName), safeInstallEvidence: coldEvidence }).sha256, coldPackage.sha256);
+  assert.throws(() => writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    outputPath: path.join(root, 'cold-update-copy.zip'), safeInstallEvidence: coldEvidence }), /update-package-output-name-invalid/);
+  assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    safeInstallEvidence: { ...coldEvidence, restored: { ...coldEvidence.restored, ceoStorageBaselineLiveDataHash: '0'.repeat(64) } } }),
+  /update-safe-install-evidence-invalid/);
+  assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    safeInstallEvidence: { ...coldEvidence, restored: { ...coldEvidence.restored, ceoStorageTables: 2 } } }), /update-safe-install-evidence-invalid/);
+  assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    safeInstallEvidence: { ...coldEvidence, candidate: { ...coldEvidence.candidate, rowCount: 11 } } }), /update-safe-install-evidence-invalid/);
+  assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    safeInstallEvidence: { ...coldEvidence, migratedSchemaHash: previous.schemaHash } }), /update-safe-install-evidence-invalid/);
   const checkoutRootContractHash = pluginRootContract(path.dirname(fileURLToPath(new URL('../package.json', import.meta.url))));
   assert.notEqual(taggedRootContractHash, checkoutRootContractHash);
   assert.notEqual(taggedRootContractHash, pluginRootContract(fixturePlugin));
@@ -132,6 +161,15 @@ try {
   const listedRelease = (tag, id, pkg, label) => ({ draft: false, prerelease: false, tag_name: tag,
     html_url: `https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/${tag}`,
     assets: [{ id, name: 'ai-workbench-update.zip', label, state: 'uploaded', size: pkg.archive.length, digest: `sha256:${pkg.sha256}` }] });
+  const coldLabel = `workbench-cold-from:0.0.9/${'1'.repeat(40)}/${dshCompatibility}`;
+  const directColdRelease = { ...listedRelease('v0.1.0', 62, coldPackage, coldLabel),
+    assets: [{ ...listedRelease('v0.1.0', 62, coldPackage, coldLabel).assets[0], name: 'ai-workbench-update-from-0.0.9.zip' }] };
+  const directColdFetch = async (url) => url.endsWith('/tags/v0.1.0') ? response(200, directColdRelease)
+    : url.endsWith('/assets/62') ? response(200, coldPackage.archive) : response(404, {});
+  const directCold = await readDirectPublishedUpdate({ tag: 'v0.1.0', currentVersion: '0.0.9', currentCommit: '1'.repeat(40),
+    dshCompatibility, fetchImpl: directColdFetch });
+  assert.equal(directCold.manifest.installPolicy.databaseSchemaEffect, 'ceo-storage-additive');
+  assert.equal(directCold.manifest.installPolicy.migratedSchemaHash, migratedSchemaHash);
   const compatible = listedRelease('v0.1.0', 52, compatiblePackage, compatibilityLabel);
   const compatibleLower = listedRelease('v0.0.10', 53, compatiblePackage, compatibilityLabel);
   const newerWrongBuild = listedRelease('v0.2.0', 54, compatiblePackage, compatibilityLabel.replace('1'.repeat(40), '2'.repeat(40)));
@@ -181,7 +219,7 @@ try {
   returnedArchive = safePackage.archive;
   await assert.rejects(marked.checkNow(), /update-release-baseline-mismatch/);
   assert.equal(marked.getState().staged.path, markedStaged.staged.path);
-  currentRecent = [newest, newerWrongBuild, newerWrongDsh, unlabeledHistory];
+  currentRecent = [listedRelease('v0.1.0', 63, coldPackage, coldLabel)];
   const noCompatible = await marked.refreshMetadata();
   assert.equal(noCompatible.message, 'update-no-compatible-baseline');
   assert.equal(noCompatible.updateAvailable, false);

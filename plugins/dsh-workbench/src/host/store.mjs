@@ -4,6 +4,7 @@ import { captureTaskExecutionHost, compareTaskExecutionHost } from './task-execu
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
+import { withinNativeFileContinuationScope } from './dsh-session-settings.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { isIdleTaskExecution, workflowRootBinding } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowRequestIdFor } from './goal-workflow.mjs';
@@ -717,7 +718,8 @@ export class WorkbenchStore {
     if (!path.isAbsolute(stateDir)) throw new Error('state-dir-must-be-absolute');
     fs.mkdirSync(stateDir, { recursive: true });
     this.databasePath = path.join(stateDir, 'dsh-workbench.sqlite3');
-    this.db = new DatabaseSync(this.databasePath);
+    // Brief reads by another connection can overlap the commit of a start request.
+    this.db = new DatabaseSync(this.databasePath, { timeout: 1000 });
     this.closed = false;
     this.reviewers = reviewers;
     this.syntheticExecutionIsolation = syntheticExecutionIsolation;
@@ -2045,7 +2047,8 @@ export class WorkbenchStore {
     const duplicate=Symbol('duplicate-agent-create');let replay=null,agent;
     try {
       agent = await this.org.createAgent({ name: profile.name, description: profile.description, projectName: profile.projectName,
-        positionId: payload.positionId ?? null, skillIds: payload.skillIds ?? [], managerId: profile.managerId },
+        positionId: payload.positionId ?? null, skillIds: payload.skillIds ?? [], managerId: profile.managerId,
+        roleLabel: plannedProject?.roleLabel },
         (agent) => {
           // Org's BEGIN IMMEDIATE owns this callback. A racing duplicate rolls back its
           // temporary Agent row before any profile file is created.
@@ -2054,7 +2057,10 @@ export class WorkbenchStore {
           plannedProject?.onSaved?.(agent);
           if(requestId!==undefined)this.db.prepare('INSERT INTO workbench_agent_create_receipts VALUES(?,?,?,?)')
             .run(requestId,digest,JSON.stringify(this.agentProfile(agent)),new Date().toISOString());
-        }, plannedProject?.admit);
+        }, plannedProject ? (project) => {
+          replay=receipt();if(replay)throw duplicate;
+          plannedProject.admit(project);
+        } : undefined);
     } catch (error) {
       for (const file of generatedFiles) fs.rmSync(file, { force: true });
       if(error===duplicate)return replay;
@@ -2786,7 +2792,11 @@ export class WorkbenchStore {
       FROM workbench_unassigned_target_attribution_handoffs attribution WHERE attribution.target_id=target.id
     ) AS attribution_handoff_ids, EXISTS(
       SELECT 1 FROM workbench_ceo_goal_plans plan WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
-    ) AS ceo_plan_applied` : '';
+    ) AS ceo_plan_applied, EXISTS(
+      SELECT 1 FROM workbench_ceo_goal_automation automation
+      JOIN workbench_ceo_goal_plans plan ON plan.target_id=automation.target_id AND plan.handoff_id=automation.plan_handoff_id
+      WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL AND automation.pause_reason='needs-file-workspace'
+    ) AS ceo_workspace_required` : '';
     const join = includeHandoffIds ? 'LEFT JOIN workbench_unassigned_target_handoffs link ON link.target_id=target.id' : '';
     return this.db.prepare(`SELECT target.*${projection} FROM workbench_unassigned_targets target
       ${join} ORDER BY target.created_at DESC`).all()
@@ -2795,7 +2805,7 @@ export class WorkbenchStore {
         if (!includeHandoffIds) return target;
         const attributionHandoffIds = JSON.parse(row.attribution_handoff_ids);
         return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds,
-          ...(row.ceo_plan_applied && { ceoPlanApplied: true }) };
+          ...(row.ceo_plan_applied && { ceoPlanApplied: true }), ...(row.ceo_workspace_required && { ceoWorkspaceRequired: true }) };
       });
   }
 
@@ -2882,7 +2892,7 @@ export class WorkbenchStore {
     });
   }
 
-  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, workflowContext = null } = {}) {
+  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, ceoStaffingScope = null, workflowContext = null } = {}) {
     if (typeof requireNew !== 'boolean') throw new Error('invalid-handoff-require-new');
     if (onCreated !== null && typeof onCreated !== 'function') throw new Error('invalid-handoff-callback');
     if (workflowContext !== null && (!workflowContext || workflowContext.version !== 1
@@ -2908,6 +2918,7 @@ export class WorkbenchStore {
     const cardId = input.cardId === null && query ? null : requiredText(input.cardId, 'card-id', 80);
     const queryScope = input.queryScope ?? null;
     if (ceoPlanScope && (!query || cardId !== null || input.agentId !== DEFAULT_CEO_AGENT_ID)) throw new Error('ceo-plan-query-scope-required');
+    if (ceoStaffingScope && (!query || cardId !== null || ceoPlanScope)) throw new Error('ceo-staffing-query-scope-required');
     if (query && cardId === null && (!queryScope || queryScope.version !== 1 || queryScope.kind !== 'question-only'
       || Object.keys(queryScope).some((key) => !['version', 'kind'].includes(key)))) throw new Error('query-question-only-scope-required');
     if ((!query || cardId !== null) && queryScope !== null) throw new Error('invalid-handoff-query-scope');
@@ -2954,6 +2965,7 @@ export class WorkbenchStore {
         card: card ?? null,
         ...(queryScope ? { queryScope } : {}),
         ...(ceoPlanScope && { ceoPlanScope }),
+        ...(ceoStaffingScope && { ceoStaffingScope }),
         ...(workflowContext ? { workflowContext: structuredClone(workflowContext) } : {}),
         ...(query ? { queryThread: { threadId: queryThreadId, turnNumber: 1 }, queryHistory: [] } : {}),
         ...(intent ? { intent } : {}),
@@ -3041,7 +3053,7 @@ export class WorkbenchStore {
       const grantRow = this.db.prepare('SELECT * FROM workbench_native_text_authorizations WHERE authorization_id=?')
         .get(thread.native_authorization_id);
       const root = this.getHandoff(thread.root_handoff_id);
-      if (root?.snapshot?.ceoPlanScope) throw new Error('ceo-plan-use-clarification');
+      if (root?.snapshot?.ceoPlanScope || root?.snapshot?.ceoStaffingScope) throw new Error('ceo-plan-use-clarification');
       const employee = root && this.getEnabledAgentProfile(root.agentId);
       if (!employee) throw new Error('query-thread-agent-inactive');
       const authorizationHandoff = grantRow && this.getHandoff(grantRow.handoff_id);
@@ -3573,6 +3585,50 @@ export class WorkbenchStore {
     return getNativeTextAuthorizationRow(this.db, handoffId);
   }
 
+  getWorkflowFileRecoverySelection(handoffId, recovery, authorizationId) {
+    if (recovery?.role !== 'executor' || recovery.handoffId !== handoffId || recovery.controlledWait
+      || recovery.fileTools?.version !== 1 || !recovery.fileTools.selection) return null;
+    const parent = this.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(recovery.grantId);
+    const policy = parent && JSON.parse(parent.policy_json);
+    const fileTools = policy?.fileTools;
+    const selection = recovery.fileTools.selection;
+    const choice = this.getManagedSessionExecutionChoice(handoffId);
+    const settings = choice?.nativeSessionSettings;
+    return fileTools?.digest === createHash('sha256').update(JSON.stringify(selection), 'utf8').digest('hex')
+      && JSON.stringify(fileTools) === JSON.stringify(recovery.fileTools)
+      && choice?.mode === 'new' && choice.choiceSource === 'owner' && !choice.nativeSessionSettingsInvalid
+      && choice.nativeAuthorizationId === authorizationId && settings?.nativeAuthorizationId === authorizationId
+      && settings.workspaceId === selection.workspaceId && settings.workspacePath === selection.workspacePath
+      && settings.workspaceCanonicalPath === selection.workspaceCanonicalPath && settings.permissionPreset === selection.permissionPreset
+      && JSON.stringify(settings.presetSpec) === JSON.stringify(selection.presetSpec)
+      ? selection : null;
+  }
+
+  getOfflineWorkflowFileScope(handoff) {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get()) return null;
+    const task = this.db.prepare(`SELECT t.role,t.grant_id AS grantId,t.step_id AS stepId,w.policy_json
+      FROM workbench_goal_workflow_continuation_tasks t JOIN workbench_goal_workflow_continuations w
+        ON w.grant_id=t.grant_id AND w.root_handoff_id=t.root_handoff_id
+      WHERE t.handoff_id=?`).get(handoff.id);
+    if (!task) return null;
+    const policy = JSON.parse(task.policy_json);
+    const step = policy.plan?.find(item => item.id === task.stepId);
+    const current = this.getNativeTextAuthorization(handoff.id);
+    const source = this.db.prepare(`SELECT a.authorization_id FROM workbench_handoffs h
+      JOIN workbench_native_text_authorizations a ON a.authorization_id=h.execution_prompt_intent_authorization_id
+        AND a.handoff_id=h.id AND a.employee_id=h.agent_id AND a.allow_dsh_file_tools=1
+      WHERE h.id=? AND h.execution_status='interrupted' AND h.execution_prompt_intent_at IS NOT NULL
+        AND h.execution_session_id=? AND h.execution_request_id=?
+        AND h.execution_prompt_intent_session_id=h.execution_session_id AND h.execution_prompt_intent_request_id=h.execution_request_id`)
+      .get(handoff.id, handoff.execution.sessionId, handoff.execution.requestId);
+    const selection = this.getWorkflowFileRecoverySelection(handoff.id,
+      { ...task, handoffId: handoff.id, fileTools: policy.fileTools }, current?.authorizationId);
+    if (step?.executionKind !== 'file_write' || !current?.allowDshFileTools || !selection || !source) {
+      throw new Error('continuation-native-file-scope-reselection-unavailable');
+    }
+    return { settings: selection, sourceAuthorizationId: source.authorization_id, archiveScopeDigest: null, workflow: true };
+  }
+
   listNativeTextAuthorizations(handoffIds, detailHandoffIds) {
     return listNativeTextAuthorizations(this.db, handoffIds, detailHandoffIds);
   }
@@ -3676,6 +3732,26 @@ export class WorkbenchStore {
     return { scope, digest };
   }
 
+  getNativeFileContinuationScope(handoff) {
+    const sourceAuthorizationId = this.db.prepare(`SELECT execution_prompt_intent_authorization_id AS id
+      FROM workbench_handoffs WHERE id=? AND execution_prompt_intent_at IS NOT NULL
+        AND execution_prompt_intent_session_id=execution_session_id AND execution_prompt_intent_request_id=execution_request_id`)
+      .get(handoff.id)?.id;
+    if (!sourceAuthorizationId) return null;
+    const grant = this.db.prepare(`SELECT allow_dsh_file_tools,allow_archive_excerpts,archive_scope_digest,revoked_at,employee_id
+      FROM workbench_native_text_authorizations WHERE authorization_id=? AND handoff_id=?`).get(sourceAuthorizationId, handoff.id);
+    if (!grant?.allow_dsh_file_tools) return null;
+    if (grant.revoked_at) throw new Error('continuation-native-file-authorization-revoked');
+    const source = this.getManagedSessionExecutionChoice(handoff.id);
+    const settings = source?.nativeSessionSettings;
+    if (grant.employee_id !== handoff.agentId || source?.employeeId !== handoff.agentId || source.mode !== 'new'
+      || source.choiceSource !== 'owner' || source.nativeAuthorizationId !== sourceAuthorizationId || source.nativeSessionSettingsInvalid
+      || settings?.nativeAuthorizationId !== source.nativeAuthorizationId || !withinNativeFileContinuationScope(settings, settings)) {
+      throw new Error('continuation-native-file-scope-reselection-unavailable');
+    }
+    return { sourceAuthorizationId, settings, archiveScopeDigest: grant.allow_archive_excerpts ? grant.archive_scope_digest : null };
+  }
+
   previewNativeTextAuthorization({ handoffId, provider, model, archiveBindingId = null, forContinuation = false, allowDshFileTools = false,
     targetAttributionScopeDigest = null, goalWorkflowRecovery = null, goalWorkflowStage = null }) {
     this.assertNotReservedReviewReworkHandoff(handoffId);
@@ -3760,23 +3836,32 @@ export class WorkbenchStore {
             .update(JSON.stringify(policy.fileTools.selection), 'utf8').digest('hex')) workflowStageFileTools = policy.fileTools;
       } catch {}
     }
+    const fileRecoverySelection = forContinuation && isWorkflowContinuationTask && previous?.allowDshFileTools
+      ? this.getWorkflowFileRecoverySelection(handoffId, goalWorkflowRecovery, previous.authorizationId) : null;
+    const fileContinuationScope = continuationEligible && !goalWorkflowRecovery && !isWorkflowContinuationTask && !isControlledTask
+      ? this.getNativeFileContinuationScope(handoff) : null;
     const dshFileToolsAvailable = Boolean(handoff.cardId && handoff.snapshot?.purpose !== 'query' && !handoff.snapshot.temporaryAssignment
-      && !forContinuation && !goalWorkflowRecovery && (!isWorkflowContinuationTask || workflowStageFileTools) && !isControlledTask);
+      && !isControlledTask && (fileRecoverySelection || fileContinuationScope
+        || !forContinuation && !goalWorkflowRecovery && (!isWorkflowContinuationTask || workflowStageFileTools)));
     if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
     const previewDigest = ({ allowArchiveExcerpts, allowDshFileTools = false }) => createHash('sha256').update(JSON.stringify({ handoffId,
       employeeId: handoff.agentId, snapshotDigest, instructionsDigest, modelSelection, provider, model,
       archiveScopeDigest: allowArchiveExcerpts ? archiveScopeDigest : null,
       allowDshFileTools: allowDshFileTools === true,
+      ...(fileContinuationScope ? { fileContinuationScope } : {}),
       targetAttributionScopeDigest,
       ...(goalWorkflowStage ? { goalWorkflowStage: { grantId: goalWorkflowStage.grantId, requestId: goalWorkflowStage.requestId,
         role: goalWorkflowStage.role, stepId: goalWorkflowStage.stepId, fileToolsDigest: workflowStageFileTools?.digest ?? null } } : {}),
+      ...(fileRecoverySelection ? { fileRecoveryDigest: goalWorkflowRecovery.fileTools.digest } : {}),
       ...(forContinuation ? { continuationBinding: { sessionId: handoff.execution.sessionId, requestId: handoff.execution.requestId,
         bindingVersion: this.db.prepare('SELECT binding_version AS bindingVersion FROM workbench_agent_session_bindings WHERE employee_id=? AND task_id=?')
           .get(handoff.agentId, handoffId)?.bindingVersion ?? null } } : {}),
       previous: previous ? { authorizationId: previous.authorizationId, revision: previous.revision,
         issuedAt: previous.issuedAt, modelRequests: previous.modelRequests, status: previous.status } : null }), 'utf8').digest('hex');
     return { handoffId, employeeId: handoff.agentId, snapshotDigest, instructionsDigest, modelSelection, provider, model,
-      archiveScopeDigest, targetAttributionScopeDigest, previousAuthorization: previous, dshFileToolsAvailable, previewDigest };
+      archiveScopeDigest, targetAttributionScopeDigest, previousAuthorization: previous, dshFileToolsAvailable,
+      ...(fileContinuationScope ? { preserveDshFileTools: true,
+        fileContinuationArchiveAvailable: Boolean(archiveScopeDigest && archiveScopeDigest === fileContinuationScope.archiveScopeDigest) } : {}), previewDigest };
   }
 
   getNativeTextArchiveScopeForCard({ cardId, agentId, archiveBindingId }) {
@@ -3821,7 +3906,7 @@ export class WorkbenchStore {
       'stepId','attempt','role','agentId','sessionId','sourceRequestId','terminalSeq','terminalReason','terminalTurn','snapshotCursor',
       'sourceEvidenceDigest','originalTurnDigest','checkpointVersion','packetVersion','summaryDigest','planDigest','rootSnapshotDigest',
       'policyDigest','parentExpiresAt','parentMaxDispatches','parentDispatches','parentMaxModelRequests','parentModelRequests',
-      'previousAuthorizationId','authorizationId','participantDigest','provider','model','modelSelection','controlledWait'].includes(key))
+      'previousAuthorizationId','authorizationId','participantDigest','provider','model','modelSelection','controlledWait','fileTools'].includes(key))
       || workflowRecovery.version !== 1 || workflowRecovery.handoffId !== handoffId || !workflowRecovery.rootHandoffId
       || !workflowRecovery.grantId || !workflowRecovery.taskRequestId || !workflowRecovery.stepId
       || !Number.isSafeInteger(workflowRecovery.attempt) || !['executor','reviewer'].includes(workflowRecovery.role)
@@ -3889,6 +3974,12 @@ export class WorkbenchStore {
       const targetAttributionScope = input.targetAttributionScope ?? null;
       const targetAttributionScopeDigest = input.targetAttributionScopeDigest ?? null;
       const allowDshFileTools = input.allowDshFileTools === true;
+      const previousAuthorization = this.getNativeTextAuthorization(handoffId);
+      const fileRecoverySelection = workflowRecovery?.fileTools && input.forContinuation === true && previousAuthorization?.allowDshFileTools
+        ? this.getWorkflowFileRecoverySelection(handoffId, workflowRecovery, previousAuthorization.authorizationId) : null;
+      if (workflowRecovery?.fileTools && (!fileRecoverySelection || !allowDshFileTools)) {
+        throw new Error('goal-workflow-continuation-file-recovery-scope-changed');
+      }
       const workflowFileToolsAuthorized = Boolean(workflowStage && (() => {
         try {
           const parent = this.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(workflowStage.grantId);
@@ -3898,10 +3989,10 @@ export class WorkbenchStore {
         } catch { return false; }
       })());
       if (allowDshFileTools && (!handoff.cardId || handoff.snapshot?.purpose === 'query' || handoff.snapshot.temporaryAssignment
-        || input.forContinuation === true || workflowRecovery || managedSessionRecovery
+        || managedSessionRecovery || (!fileRecoverySelection && (workflowRecovery
         || (workflowStage ? !workflowFileToolsAuthorized
           : this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get()
-            && this.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=? LIMIT 1').get(handoffId))
+            && this.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=? LIMIT 1').get(handoffId))))
         || this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_ceo_controlled_occurrences'").get()
           && this.db.prepare('SELECT 1 FROM workbench_ceo_controlled_occurrences WHERE handoff_id=? LIMIT 1').get(handoffId))) {
         throw new Error('native-dsh-file-tools-unavailable');
@@ -3915,6 +4006,10 @@ export class WorkbenchStore {
       const preview = this.previewNativeTextAuthorization({ handoffId, provider, model, archiveBindingId: input.archiveBindingId ?? null,
         forContinuation: input.forContinuation === true, allowDshFileTools,
         goalWorkflowRecovery: input.goalWorkflowRecovery ?? null, goalWorkflowStage: workflowStage, targetAttributionScopeDigest });
+      if (preview.preserveDshFileTools && !allowDshFileTools) throw new Error('continuation-native-file-authorization-required');
+      if (preview.preserveDshFileTools && input.allowArchiveExcerpts && !preview.fileContinuationArchiveAvailable) {
+        throw new Error('continuation-native-file-selection-outside-scope');
+      }
       const controlledWaitEligible = Boolean(input.forContinuation === true && input.goalWorkflowRecovery?.controlledWait
         && handoff?.execution.status === 'failed' && handoff.execution.result == null && handoff.execution.queue?.state === 'done'
         && input.goalWorkflowRecovery.handoffId === handoffId
@@ -3966,7 +4061,6 @@ export class WorkbenchStore {
         || input.instructionsDigest !== createHash('sha256').update(employee.instructions ?? '', 'utf8').digest('hex')) {
         throw new Error('native-text-authorization-binding-invalid');
       }
-      const previousAuthorization = this.getNativeTextAuthorization(handoffId);
       let managedRecoverySourceRow = null;
       if (managedSessionRecovery) {
         const assignment = this.db.prepare(`SELECT * FROM workbench_managed_session_reuse_assignments WHERE target_handoff_id=?`).get(handoffId);
@@ -4054,6 +4148,7 @@ export class WorkbenchStore {
           || parent.max_model_requests !== workflowRecovery.parentMaxModelRequests || parent.model_requests !== workflowRecovery.parentModelRequests
           || parent.model_requests >= parent.max_model_requests || input.maxModelRequests > parent.max_model_requests - parent.model_requests
           || input.expiresAt > parent.expires_at || !currentSourceDigestValid || assignee !== workflowRecovery.agentId
+          || (fileRecoverySelection ? step.executionKind !== 'file_write' : step.executionKind !== 'local_text')
           || createHash('sha256').update(JSON.stringify(policy), 'utf8').digest('hex') !== workflowRecovery.policyDigest
           || createHash('sha256').update(JSON.stringify(root.snapshot), 'utf8').digest('hex') !== workflowRecovery.rootSnapshotDigest
           || createHash('sha256').update(JSON.stringify(participant), 'utf8').digest('hex') !== workflowRecovery.participantDigest
@@ -4112,7 +4207,8 @@ export class WorkbenchStore {
             handoffId, controlledOccurrence.nativeAuthorizationId);
         if (Number(rebound.changes) !== 1) throw new Error('ceo-controlled-interrupted-recovery-authorization-raced');
       }
-      if (controlledOccurrence || continuationEligible) {
+      // A file renewal keeps the source choice and queue proof until the Owner starts the continuation.
+      if (controlledOccurrence || continuationEligible && !preview.preserveDshFileTools) {
         const proof = { mode: 'native-text-proof', authorizationId, handoffId, employeeId: employee.id,
           snapshotDigest: input.snapshotDigest, instructionsDigest: input.instructionsDigest, modelSelection,
           provider, model, archiveScopeDigest: input.allowArchiveExcerpts ? preview.archiveScopeDigest : null,
@@ -4970,6 +5066,28 @@ export class WorkbenchStore {
         || latestContinuationGrant.archiveScopeDigest !== continuationAuth.archiveScopeDigest
         || latestContinuationGrant.allowArchiveExcerpts !== continuationAuth.allowArchiveExcerpts
         || latestContinuationGrant.maxModelRequests !== continuationAuth.maxModelRequests)) throw new Error('continuation-authorization-changed');
+      const reselection = continuationAuth?.nativeReselection;
+      if (reselection) {
+        const selection = reselection.selection;
+        const priorChoice = this.getManagedSessionExecutionChoice(intent.task_id);
+        const workflowRecovery = continuationAuth.goalWorkflowRecovery;
+        const fileScope = workflowRecovery ? this.getOfflineWorkflowFileScope(handoff) : this.getNativeFileContinuationScope(handoff);
+        if (managedSessionRotation || switchToManagedReuse || movingOffManagedReuse
+          || Boolean(fileScope) !== Boolean(latestContinuationGrant.allowDshFileTools)
+          || fileScope && (reselection.sourceFileAuthorizationId !== fileScope.sourceAuthorizationId
+            || !withinNativeFileContinuationScope(fileScope.settings, selection)
+            || latestContinuationGrant.allowArchiveExcerpts && latestContinuationGrant.archiveScopeDigest !== fileScope.archiveScopeDigest)
+          || workflowRecovery && (!fileScope?.workflow || !workflowRecovery.fileTools
+            || selection.workspaceId !== fileScope.settings.workspaceId || selection.workspacePath !== fileScope.settings.workspacePath
+            || selection.permissionPreset !== fileScope.settings.permissionPreset
+            || JSON.stringify(selection.presetSpec) !== JSON.stringify(fileScope.settings.presetSpec))
+          || priorChoice?.mode !== 'new' || priorChoice.choiceSource !== 'owner' || !priorChoice.nativeSessionSettings
+          || selection?.nativeAuthorizationId !== latestContinuationGrant.authorizationId
+          || JSON.stringify(priorChoice.nativeSessionSettings) !== JSON.stringify(reselection.sourceSelection)
+          || priorChoice.chosenAt !== reselection.sourceChosenAt) {
+          throw new Error('continuation-native-session-settings-changed');
+        }
+      }
       const targetModelSelection = managedSessionRotation ? latestContinuationGrant.modelSelection
         : switchToManagedReuse || movingOffManagedReuse ? this.getNativeTextAuthorization(intent.task_id).modelSelection : JSON.parse(session.model_selection_json);
       const nextScopeDigest = managedSessionRotation || switchToManagedReuse || movingOffManagedReuse ? createHash('sha256').update(JSON.stringify({ handoffId: handoff.id,
@@ -5007,6 +5125,26 @@ export class WorkbenchStore {
         WHERE id=? AND execution_status IN ('running','interrupted') AND execution_session_id=? AND execution_request_id=?`)
         .run(nextSession, nextRequest, now, JSON.stringify(captureTaskExecutionHost(nextRequest)), intent.task_id, expectedSessionId, expectedRequestId);
       if (Number(changedHandoff.changes) !== 1) throw new Error('agent-session-handoff-binding-conflict');
+      if (continuationAuth?.goalWorkflowRecovery?.fileTools) {
+        const recovery = continuationAuth.goalWorkflowRecovery;
+        const stage = this.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE request_id=?').get(recovery.taskRequestId);
+        const parent = this.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(recovery.grantId);
+        if (!reselection || stage?.status !== 'queued' || stage.role !== 'executor'
+          || stage.root_handoff_id !== recovery.rootHandoffId || stage.grant_id !== recovery.grantId
+          || stage.step_id !== recovery.stepId || stage.attempt !== recovery.attempt || stage.handoff_id !== intent.task_id
+          || stage.session_id !== expectedSessionId || recovery.sessionId !== expectedSessionId || recovery.sourceRequestId !== expectedRequestId
+          || recovery.authorizationId !== latestContinuationGrant?.authorizationId
+          || parent?.plan_digest !== recovery.planDigest || parent.expires_at !== recovery.parentExpiresAt
+          || parent.model_requests !== recovery.parentModelRequests || parent.max_model_requests !== recovery.parentMaxModelRequests
+          || parent.dispatches !== recovery.parentDispatches || parent.max_dispatches !== recovery.parentMaxDispatches
+          || createHash('sha256').update(parent.policy_json, 'utf8').digest('hex') !== recovery.policyDigest
+          || !this.getWorkflowFileRecoverySelection(intent.task_id, recovery, latestContinuationGrant.authorizationId)
+          || !this.isGoalWorkflowContinuationTaskValid(stage, handoff, latestContinuationGrant)) {
+          throw new Error('goal-workflow-continuation-recovery-binding-stale');
+        }
+        this.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks SET session_id=? WHERE request_id=?`)
+          .run(nextSession, stage.request_id);
+      }
       if (continuationReceipt) {
         const claimedQueue = this.db.prepare(`UPDATE workbench_execution_queue SET state='claimed',pause_reason=NULL
           WHERE handoff_id=? AND state IN ('done','claimed')`).run(intent.task_id);
@@ -5040,6 +5178,11 @@ export class WorkbenchStore {
           .run(latestContinuationGrant.authorizationId, managedSessionRotation.ownerDecisionAt, intent.task_id, handoff.agentId,
             previousChoice.assignmentId, previousChoice.nativeAuthorizationId, previousChoice.choiceSource, previousChoice.chosenAt);
         if (Number(changedChoice.changes) !== 1) throw new Error('managed-session-governed-choice-raced');
+      }
+      if (reselection) {
+        this.db.prepare(`UPDATE workbench_managed_session_execution_choices
+          SET native_authorization_id=?,native_session_settings_json=?,chosen_at=? WHERE handoff_id=?`)
+          .run(latestContinuationGrant.authorizationId, JSON.stringify(reselection.selection), now, intent.task_id);
       }
       const currentChoice = this.getManagedSessionExecutionChoice(intent.task_id);
       if (switchToManagedReuse) {
@@ -5387,6 +5530,9 @@ export class WorkbenchStore {
           || workflowRecovery.summaryDigest !== input.summaryDigest || grant.authorizationId !== workflowRecovery.authorizationId
           || grant.authorizationId !== input.authorizationId || grant.provider !== workflowRecovery.provider || grant.model !== workflowRecovery.model
           || JSON.stringify(grant.modelSelection) !== JSON.stringify(workflowRecovery.modelSelection)
+          || Boolean(workflowRecovery.fileTools) !== grant.allowDshFileTools
+          || workflowRecovery.fileTools && (step.executionKind !== 'file_write'
+            || !this.getWorkflowFileRecoverySelection(input.handoffId, workflowRecovery, grant.authorizationId))
           || !controlledWaitValid && grant.maxModelRequests > parent.max_model_requests - parent.model_requests || grant.expiresAt > parent.expires_at
           || grant.allowArchiveExcerpts || grant.archiveScopeDigest !== null) {
           return { reserved: false, reason: 'goal-workflow-continuation-recovery-binding-stale' };
@@ -5523,6 +5669,9 @@ export class WorkbenchStore {
         && workflowTask.status === 'queued' && workflowTask.authorization_id === workflowRecovery.authorizationId
         && (!workflowRecovery.controlledWait || controlledWaitStartValid)
         && workflowAgentId === workflowRecovery.agentId && this.getNativeTextAuthorization(taskKey)?.authorizationId === workflowRecovery.authorizationId
+        && Boolean(workflowRecovery.fileTools) === grant?.allowDshFileTools
+        && (!workflowRecovery.fileTools || workflowStep.executionKind === 'file_write'
+          && this.getWorkflowFileRecoverySelection(taskKey, workflowRecovery, grant.authorizationId))
         && createHash('sha256').update(JSON.stringify(workflowPolicy), 'utf8').digest('hex') === workflowRecovery.policyDigest
         && createHash('sha256').update(JSON.stringify(this.getHandoff(workflowRecovery.rootHandoffId)?.snapshot), 'utf8').digest('hex') === workflowRecovery.rootSnapshotDigest
         && createHash('sha256').update(JSON.stringify(workflowParticipant), 'utf8').digest('hex') === workflowRecovery.participantDigest
@@ -5654,6 +5803,24 @@ export class WorkbenchStore {
       }
       return row.handoff_id;
     }
+  }
+
+  listColdInterruptedWorkflowExecutions() {
+    return this.db.prepare(`SELECT h.id,h.execution_request_id AS requestId
+      FROM workbench_handoffs h
+      JOIN workbench_execution_queue q ON q.handoff_id=h.id AND q.state='claimed'
+      JOIN workbench_goal_workflow_continuation_tasks t ON t.handoff_id=h.id
+      JOIN workbench_goal_workflow_continuations w ON w.grant_id=t.grant_id AND w.root_handoff_id=t.root_handoff_id
+      WHERE h.execution_status='interrupted' AND h.execution_source_id IS NULL
+        AND w.status='paused' AND w.reason='host-restarted'
+        AND json_extract(w.policy_json,'$.failedReviewRecovery') IS NULL
+        AND json_extract(w.policy_json,'$.deferDiscoveryUntilClaim') IS NOT 1
+        AND h.execution_session_id=t.session_id
+        AND h.execution_request_id=h.execution_prompt_intent_request_id
+        AND h.execution_session_id=h.execution_prompt_intent_session_id
+        AND h.execution_prompt_intent_authorization_id=t.authorization_id
+      ORDER BY q.seq LIMIT 8`).all().filter(({id,requestId}) => this.inspectTaskExecutionHost(id,requestId).host === 'different_instance')
+      .map(({id}) => this.getHandoff(id));
   }
 
   claimedHandoffIds() {

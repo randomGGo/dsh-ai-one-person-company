@@ -300,6 +300,83 @@ describe('goal workflow decision submission', () => {
     expect(elements(renderComponent(props)).some((item) => item.type === 'button' && item.props.children[0] === '确认一次性授权并启动')).toBe(false);
   });
 
+  it('reads CEO workspace authorization after selection and uses only the latest preview on confirmation', async () => {
+    let finishOldPreview;
+    const adapter = {
+      getGoalWorkflowContinuation: vi.fn(async () => null),
+      getManagedSessionReuseChoice: vi.fn(async () => ({ nativeSessionSettingsOptions: {
+        workspaces: [{ id: 'workspace-old', title: '旧工作区' }, { id: 'workspace-code', title: '代码工作区' }],
+        permissionPresets: [{ value: 'read-only' }, { value: 'workspace-write' }],
+      } })),
+      previewGoalWorkflowContinuation: vi.fn()
+        .mockImplementationOnce(() => new Promise(resolve => { finishOldPreview = resolve; }))
+        .mockRejectedValueOnce(new Error('unavailable'))
+        .mockResolvedValueOnce({ previewDigest: 'planned-code-preview', maxDispatches: 2, participants: {},
+          fileTools: { selection: { workspaceCanonicalPath: 'H:/isolated/code' } } }),
+      issueGoalWorkflowContinuation: vi.fn(async input => ({ grantId: 'planned-code-grant', status: 'active', handoffId: input.handoffId,
+        policy: { previewDigest: input.expectedPreviewDigest }, expiresAt: input.expiresAt,
+        maxDispatches: input.maxDispatches, maxModelRequests: input.maxModelRequests })),
+    };
+    const props = { adapter, ceoWorkspaceRequired: true, handoff: { id: 'root-planned-code', agentId: 'worker', snapshot: { card: { projectName: 'sample' } } },
+      workflow: { steps: [{ id: 'step-code', title: '实现代码任务', status: 'planned', executionKind: 'file_write',
+        requiredFiles: ['src/main.mjs'], assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: availableParticipants };
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    const content = () => elements(renderComponent(props));
+    const button = name => content().find(item => item.type === 'button' && item.props.children[0] === name);
+    const chooseWorkspace = id => content().filter(item => item.type === 'select').at(-2).props.onChange({ target: { value: id } });
+    renderComponent(props);
+    await settle();
+    expect(textContent(content())).toContain('必交文件：src/main.mjs');
+    expect(textContent(content())).toContain('已按任务方案预设执行与复核人员');
+    expect(content().find(item => item.type === 'input' && item.props.type === 'checkbox').props.checked).toBe(false);
+    expect(button('预览授权范围')).toBeUndefined();
+    expect(button('确认一次性授权并启动')).toBeUndefined();
+    expect(adapter.previewGoalWorkflowContinuation).not.toHaveBeenCalled();
+
+    chooseWorkspace('workspace-old');
+    content();
+    await settle();
+    expect(textContent(content())).toContain('正在读取授权范围');
+    chooseWorkspace('workspace-code');
+    content();
+    await settle();
+    expect(button('确认一次性授权并启动')).toBeUndefined();
+    expect(textContent(content())).toContain('预览授权范围失败');
+    await button('重试读取授权范围').props.onClick();
+    finishOldPreview({ previewDigest: 'stale-preview', maxDispatches: 2, participants: {} });
+    await settle();
+
+    expect(adapter.previewGoalWorkflowContinuation).toHaveBeenCalledTimes(3);
+    expect(adapter.previewGoalWorkflowContinuation.mock.lastCall[0]).toMatchObject({
+      assigneeAgentIds: { 'step-code': 'worker' }, reviewerAgentIds: { 'step-code': 'reviewer' },
+      fileTools: { workspaceId: 'workspace-code', permissionPreset: 'workspace-write' },
+    });
+    expect(textContent(content())).toContain('本次将授权 8 次模型请求、最多 2 次阶段派发');
+    expect(textContent(content())).toContain('文件范围：H:/isolated/code');
+    expect(adapter.issueGoalWorkflowContinuation).not.toHaveBeenCalled();
+    await button('确认一次性授权并启动').props.onClick();
+    expect(adapter.issueGoalWorkflowContinuation).toHaveBeenCalledTimes(1);
+    expect(adapter.issueGoalWorkflowContinuation.mock.lastCall[0]).toMatchObject({
+      maxModelRequests: 8, maxDispatches: 2, expectedPreviewDigest: 'planned-code-preview',
+      fileTools: { workspaceId: 'workspace-code', permissionPreset: 'workspace-write' },
+    });
+  });
+
+  it('keeps the CEO-specific eight-request default out of generic file workflows', async () => {
+    const adapter = { getGoalWorkflowContinuation: vi.fn(async () => null),
+      getManagedSessionReuseChoice: vi.fn(async () => ({ nativeSessionSettingsOptions: {
+        workspaces: [{ id: 'workspace-generic', title: 'Generic workspace' }],
+        permissionPresets: [{ value: 'workspace-write' }],
+      } })) };
+    const props = { adapter, handoff: { id: 'root-generic-file', agentId: 'worker', snapshot: { card: {} } },
+      workflow: { steps: [{ id: 'generic-file', title: 'Generic file task', status: 'planned', executionKind: 'file_write',
+        assigneeId: 'worker', reviewerAgentId: 'reviewer' }] }, agents: availableParticipants };
+    renderComponent(props);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const budgets = elements(renderComponent(props)).filter(item => item.type === 'input' && item.props.type === 'number');
+    expect(budgets[1].props.value).toBe('');
+  });
+
   it.each([{ input: '1', expected: '1' }, { input: '3', expected: '2' }])(
     'preserves an explicit dispatch cap only when it is within the preview bound ($input → $expected)', async ({ input, expected }) => {
       const adapter = { getGoalWorkflowContinuation: vi.fn(async () => null),

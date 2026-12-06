@@ -147,6 +147,15 @@ afterEach(() => {
 });
 
 describe('Owner task continuation panel interactions', () => {
+  it.each([false, true])('shows workflow renewal guidance only until the new authorization is ready (%s)', async (nativeRenewed) => {
+    const adapter = { inspectTaskContinuation: async () => ({ ...review, workflowRecovery: { nativeRenewed } }) };
+    const props = { adapter, handoff, authorization, busy: false };
+    await button(render(props), '检查续作条件').props.onClick();
+    const tree = render(props);
+    expect(textContent(tree).includes('继续这个阶段需要新授权')).toBe(!nativeRenewed);
+    expect(button(tree, '批准这次续作').props.disabled).toBe(!nativeRenewed);
+  });
+
   it('shows missing resume materials and expired authorization as conditions on the original task', async () => {
     for (const [blockedReason, expected] of [
       ['task-continuation-resume-packet-not-ready', '接续资料还未通过核对'],
@@ -242,6 +251,73 @@ describe('Owner task continuation panel interactions', () => {
       expectedControlledContinuationDigest: 'd'.repeat(64), maxModelRequests: 1, allowArchiveExcerpts: false });
     expect(issued.expiresAt).toBeGreaterThan(Date.now() + 9 * 60_000);
     expect(issued.expiresAt).toBeLessThan(motherExpiresAt);
+  });
+
+  it('preserves CEO file workflow scope and parent authorization budget when issuing recovery authorization', async () => {
+    const parentExpiresAt = Date.now() + 30 * 60_000;
+    const fileTools = { version: 1, selection: { workspaceId: 'synthetic-workspace', workspacePath: 'D:/synthetic',
+      workspaceCanonicalPath: 'D:/synthetic', permissionPreset: 'workspace-write', presetSpec: { sandbox: 'workspace-write', approval: 'ask' } },
+    digest: 'synthetic-file-scope-digest' };
+    let issued;
+    const adapter = {
+      getNativeTextAuthorization: async () => null,
+      getNativeTextAuthorizationPreview: async () => ({ provider: 'synthetic', model: 'synthetic-model', snapshotDigest: 'a'.repeat(64),
+        instructionsDigest: 'b'.repeat(64), dshFileToolsAvailable: true, archiveExcerptsAvailable: false,
+        previewDigestWithoutArchiveWithDshFileTools: 'c'.repeat(64), goalWorkflowRecoveryDigest: 'd'.repeat(64),
+        goalWorkflowRecovery: { fileTools, parentExpiresAt, parentMaxModelRequests: 3, parentModelRequests: 1,
+          originalTurnDigest: 'e'.repeat(64), snapshotCursor: 4 } }),
+      issueNativeTextAuthorization: async (input) => { issued = input; return { ...input, status: 'active', authorizationId: 'synthetic-native' }; },
+    };
+    const props = { adapter, handoff: { id: 'synthetic-file-workflow-task', execution: { status: 'interrupted', result: null }, snapshot: {} },
+      continuation: true, busy: false, formatDate: () => 'synthetic date' };
+    hooks.mountEffects = [];
+    const initial = renderNativeAuthorization(props);
+    expect(button(initial, '查看续作授权范围').props.disabled).toBe(true);
+    const mountEffects = hooks.mountEffects;
+    hooks.mountEffects = null;
+    const cleanup = mountEffects.map(effect => effect());
+    await new Promise(setImmediate);
+    cleanup.forEach(dispose => dispose?.());
+    let tree = renderNativeAuthorization(props);
+    await button(tree, '查看续作授权范围').props.onClick();
+    tree = renderNativeAuthorization(props);
+    expect(textContent(tree)).toContain('原文件工作区');
+    expect(textContent(tree)).toContain('D:/synthetic');
+    expect(button(tree, '保存续作授权').props.disabled).toBe(false);
+    button(tree, '保存续作授权').props.onClick({ currentTarget: { ownerDocument: { activeElement: null } } });
+    await new Promise(setImmediate);
+    expect(issued).toMatchObject({ handoffId: 'synthetic-file-workflow-task', forContinuation: true,
+      expectedGoalWorkflowRecoveryDigest: 'd'.repeat(64), expectedPreviewDigest: 'c'.repeat(64),
+      maxModelRequests: 2, allowDshFileTools: true, allowArchiveExcerpts: false });
+    expect(issued.expiresAt).toBeLessThanOrEqual(parentExpiresAt);
+  });
+
+  it('retains ordinary file continuation scope from its preview', async () => {
+    let issued;
+    const adapter = {
+      getNativeTextAuthorization: async () => null,
+      getNativeTextAuthorizationPreview: async () => ({ provider: 'synthetic', model: 'synthetic-model', snapshotDigest: 'a'.repeat(64),
+        instructionsDigest: 'b'.repeat(64), dshFileToolsAvailable: true, preserveDshFileTools: true,
+        archiveExcerptsAvailable: false, previewDigestWithoutArchiveWithDshFileTools: 'c'.repeat(64) }),
+      issueNativeTextAuthorization: async (input) => { issued = input; return { ...input, status: 'active', authorizationId: 'synthetic-native' }; },
+    };
+    const props = { adapter, handoff: { id: 'synthetic-file-continuation-task', execution: { status: 'interrupted', result: null }, snapshot: {} },
+      continuation: true, busy: false, formatDate: () => 'synthetic date' };
+    hooks.mountEffects = [];
+    const initial = renderNativeAuthorization(props);
+    const mountEffects = hooks.mountEffects;
+    hooks.mountEffects = null;
+    const cleanup = mountEffects.map(effect => effect());
+    await new Promise(setImmediate);
+    cleanup.forEach(dispose => dispose?.());
+    let tree = renderNativeAuthorization(props);
+    await button(tree, '查看续作授权范围').props.onClick();
+    tree = renderNativeAuthorization(props);
+    expect(textContent(tree)).toContain('保留原文件授权的目录和权限上限');
+    button(tree, '保存续作授权').props.onClick({ currentTarget: { ownerDocument: { activeElement: null } } });
+    await new Promise(setImmediate);
+    expect(issued).toMatchObject({ handoffId: 'synthetic-file-continuation-task', forContinuation: true,
+      expectedPreviewDigest: 'c'.repeat(64), allowDshFileTools: true, allowArchiveExcerpts: false });
   });
 
   it('passes the rendered approve event payload through the real Host service', async () => {

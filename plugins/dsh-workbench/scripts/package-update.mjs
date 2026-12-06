@@ -96,8 +96,10 @@ function readTaggedPlugin(repositoryPath, commit, includeLayout) {
 
 function safeInstallPolicy(evidence, provenance, dshCompatibility, rootContractHash) {
   const { previous, candidate, restored } = evidence;
+  const effect = evidence.databaseSchemaEffect ?? 'none';
   const checkpoints = [previous, candidate, restored];
   if (evidence.dshCompatibility !== dshCompatibility || evidence.fixtureOnly !== true
+    || !['none', 'ceo-storage-additive'].includes(effect)
     || checkpoints.some((entry) => !entry || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(entry.version ?? '')
       || !/^[a-f0-9]{40}$/.test(entry.commit ?? '') || !/^[a-f0-9]{64}$/.test(entry.schemaHash ?? '')
       || !/^[a-f0-9]{64}$/.test(entry.dataHash ?? '') || entry.integrity !== 'ok' || entry.foreignKeys !== 0
@@ -105,14 +107,23 @@ function safeInstallPolicy(evidence, provenance, dshCompatibility, rootContractH
     || candidate.version !== provenance.package.version || candidate.commit !== provenance.source.commit
     || restored.version !== previous.version || restored.commit !== previous.commit
     || candidate.version === previous.version || candidate.commit === previous.commit
-    || checkpoints.some((entry) => entry.schemaHash !== previous.schemaHash || entry.dataHash !== previous.dataHash)) {
+    || (effect === 'none' && checkpoints.some((entry) => entry.schemaHash !== previous.schemaHash || entry.dataHash !== previous.dataHash))
+    || (effect === 'ceo-storage-additive' && (!/^[a-f0-9]{64}$/.test(evidence.migratedSchemaHash ?? '')
+      || evidence.migratedSchemaHash === previous.schemaHash
+      || !/^[a-f0-9]{64}$/.test(previous.liveUpdateDataHash ?? '')
+      || previous.ceoStorageTables !== 0 || candidate.ceoStorageTables !== 3 || restored.ceoStorageTables !== 3
+      || candidate.rowCount !== previous.rowCount || restored.rowCount !== previous.rowCount
+      || candidate.schemaHash !== evidence.migratedSchemaHash || restored.schemaHash !== evidence.migratedSchemaHash
+      || [candidate, restored].some((entry) => entry.ceoStorageBaselineSchemaHash !== previous.schemaHash
+        || entry.ceoStorageBaselineLiveDataHash !== previous.liveUpdateDataHash)))) {
     throw new Error('update-safe-install-evidence-invalid');
   }
   return {
     formatVersion: 1,
-    databaseSchemaEffect: 'none',
+    databaseSchemaEffect: effect,
     onFailure: 'asset-only-rollback-preserve-database',
     schemaHash: previous.schemaHash,
+    ...(effect === 'ceo-storage-additive' ? { migratedSchemaHash: evidence.migratedSchemaHash } : {}),
     previousVersion: previous.version,
     previousCommit: previous.commit,
     rootContractHash,
@@ -176,7 +187,9 @@ export function buildUpdatePackage({ distPath, channel, tagName, repositoryPath 
   };
   files['update-manifest.json'] = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   const archive = encodeUpdateZip(files);
-  return { archive, manifest, sha256: sha256(archive), fileName: 'ai-workbench-update.zip' };
+  const fileName = installPolicy?.databaseSchemaEffect === 'ceo-storage-additive'
+    ? `ai-workbench-update-from-${installPolicy.previousVersion}.zip` : 'ai-workbench-update.zip';
+  return { archive, manifest, sha256: sha256(archive), fileName };
 }
 
 export function writeUpdatePackage({ distPath, channel, tagName, outputPath, repositoryPath, safeInstallEvidence }) {
@@ -186,6 +199,9 @@ export function writeUpdatePackage({ distPath, channel, tagName, outputPath, rep
   const formalDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
   if (parent === formalDist || parent.startsWith(`${formalDist}${path.sep}`)) throw new Error('update-package-formal-dist-forbidden');
   const result = buildUpdatePackage({ distPath, channel, tagName, repositoryPath, safeInstallEvidence });
+  if (result.manifest.installPolicy?.databaseSchemaEffect === 'ceo-storage-additive' && path.basename(outputPath) !== result.fileName) {
+    throw new Error('update-package-output-name-invalid');
+  }
   fs.writeFileSync(outputPath, result.archive, { flag: 'wx', mode: 0o600 });
   return { ...result, outputPath };
 }
@@ -210,7 +226,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const result = writeUpdatePackage({ distPath: args['--dist'], channel: args['--channel'], tagName: args['--tag'], outputPath: args['--output'],
       safeInstallEvidence: evidencePath ? JSON.parse(fs.readFileSync(evidencePath, 'utf8')) : null });
     process.stdout.write(`${result.fileName} ${result.archive.byteLength} bytes sha256:${result.sha256}\n`);
-    if (result.manifest.installPolicy) process.stdout.write(`release-asset-label=${updateBaselineLabel(result.manifest.installPolicy, result.manifest.dshCompatibility)}\n`);
+    if (result.manifest.installPolicy) {
+      const policy = result.manifest.installPolicy;
+      const label = policy.databaseSchemaEffect === 'ceo-storage-additive'
+        ? `workbench-cold-from:${policy.previousVersion}/${policy.previousCommit}/${result.manifest.dshCompatibility}`
+        : updateBaselineLabel(policy, result.manifest.dshCompatibility);
+      process.stdout.write(`release-asset-label=${label}\n`);
+      if (policy.databaseSchemaEffect === 'ceo-storage-additive') process.stdout.write('live-update-eligible=false\n');
+    }
   } catch (error) {
     process.stderr.write(`${error?.message ?? 'update-package-failed'}\n`);
     process.exitCode = 1;

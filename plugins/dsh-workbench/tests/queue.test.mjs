@@ -3,9 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { HandoffExecutor } from '../src/host/execution.mjs';
+import { HandoffScheduler } from '../src/host/scheduler.mjs';
 
 const stores = [];
 const temporary = [];
@@ -38,6 +42,55 @@ afterEach(() => {
 });
 
 describe('persistent handoff queue', () => {
+  it('starts exactly once when a concurrent reader briefly holds the workbench database', async () => {
+    const store = openStore();
+    const task = await createHandoff(store);
+    const claimed = [];
+    const scheduler = new HandoffScheduler({ store, runClaimed: handoff => claimed.push(handoff.id) });
+    const reader = new Worker(`
+      const { DatabaseSync } = require('node:sqlite');
+      const { parentPort, workerData } = require('node:worker_threads');
+      const db = new DatabaseSync(workerData, { readOnly: true });
+      db.exec('BEGIN');
+      db.prepare('SELECT id FROM workbench_handoffs').all();
+      parentPort.postMessage('reading');
+      setTimeout(() => { db.exec('COMMIT'); db.close(); }, 350);
+    `, { eval: true, workerData: store.databasePath });
+    try {
+      expect(await once(reader, 'message')).toEqual(['reading']);
+      const result = await scheduler.start(task.id);
+      expect(result.execution).toMatchObject({ status: 'starting', requestId: expect.any(String), sessionId: expect.any(String) });
+      expect(claimed).toEqual([task.id]);
+    } finally {
+      await reader.terminate();
+      scheduler.close();
+      await scheduler.idle();
+    }
+  });
+
+  it('reports a verified pre-queue lock without creating an execution or sending a request', async () => {
+    const store = openStore();
+    const task = await createHandoff(store);
+    const claimed = [];
+    const scheduler = new HandoffScheduler({ store, runClaimed: handoff => claimed.push(handoff.id) });
+    const reader = new DatabaseSync(store.databasePath, { readOnly: true });
+    store.db.exec('PRAGMA busy_timeout = 1');
+    try {
+      reader.exec('BEGIN');
+      reader.prepare('SELECT id FROM workbench_handoffs').all();
+      await expect(scheduler.start(task.id)).rejects.toThrow('workbench-start-database-busy');
+      expect(claimed).toEqual([]);
+      expect(store.getHandoff(task.id).execution).toEqual(task.execution);
+      reader.exec('COMMIT');
+      await scheduler.start(task.id);
+      expect(claimed).toEqual([task.id]);
+    } finally {
+      reader.close();
+      scheduler.close();
+      await scheduler.idle();
+    }
+  });
+
   it('preserves the current claim Host evidence across reopen and never lends it to another request', async () => {
     const store = openStore();
     const task = await createHandoff(store);

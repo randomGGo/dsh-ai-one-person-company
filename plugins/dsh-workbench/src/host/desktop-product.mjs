@@ -4,10 +4,12 @@ import { createAgentTemplateService } from './agent-template-service.mjs';
 import { createGoalWorkflowService } from './goal-workflow.mjs';
 import { createWorkflowFileDeliveryInspector } from './workflow-file-delivery.mjs';
 import { createGoalWorkflowContinuation } from './goal-workflow-continuation.mjs';
+import { createWorkflowDeliverySnapshots } from './workflow-delivery-snapshot.mjs';
 import { createGoalWorkflowChangeDriver } from './goal-workflow-change-driver.mjs';
 import { createContextGovernanceService } from './context-governance.mjs';
 import { createUnassignedTargetHandoffService } from './unassigned-target-handoff.mjs';
 import { createCeoGoalPlanning } from './ceo-goal-planning.mjs';
+import { createCeoProjectWorkspace } from './ceo-project-workspace.mjs';
 import { createTargetAttributionIntake } from './target-attribution-intake.mjs';
 import { ensureCompanyRoles } from './preview-company-roles.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -276,12 +278,15 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
     },
     approveTaskContinuation(...args) {
       if (args.length !== 1 || !(hasExactKeys(args[0], ['handoffId', 'expectedEvidence', 'confirmOriginalResultReviewed'])
-        || hasExactKeys(args[0], ['handoffId', 'expectedEvidence', 'confirmOriginalResultReviewed', 'continuationSessionMode']))) throw new Error('invalid-task-continuation-approve');
+        || hasExactKeys(args[0], ['handoffId', 'expectedEvidence', 'confirmOriginalResultReviewed', 'continuationSessionMode'])
+        || hasExactKeys(args[0], ['handoffId', 'expectedEvidence', 'confirmOriginalResultReviewed', 'continuationSessionMode', 'nativeSessionSelection'])
+          && hasExactKeys(args[0].nativeSessionSelection, ['workspaceId', 'permissionPreset']))) throw new Error('invalid-task-continuation-approve');
       if (!taskContinuation) throw new Error('task-continuation-unavailable');
       const handoffId = requireString(args[0].handoffId, 'invalid-handoff-id');
       return taskContinuation.approve({ handoffId,
         expectedEvidence: args[0].expectedEvidence, confirmOriginalResultReviewed: args[0].confirmOriginalResultReviewed,
-        continuationSessionMode: args[0].continuationSessionMode ?? 'same-session' });
+        continuationSessionMode: args[0].continuationSessionMode ?? 'same-session',
+        nativeSessionSelection: args[0].nativeSessionSelection ?? null });
     },
     continueTaskContinuation(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['receiptId'])) throw new Error('invalid-task-continuation-start');
@@ -1072,8 +1077,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     return mapWorkflowAgentContext(request, { handoffId: handoff.id, taskId: handoff.id, actorId: request.actorId,
       sessionId: request.sessionId, requestId: request.requestId, projectName: handoff.snapshot.card?.projectName ?? null });
   };
+  const workflowDeliverySnapshots = createWorkflowDeliverySnapshots(store);
   goalWorkflow = createGoalWorkflowService(store, { resolveAgentContext: resolveWorkflowAgentContext, nativeSessionSettings,
-    inspectFileDelivery: createWorkflowFileDeliveryInspector({ store, nativeSessionSettings }),
+    inspectFileDelivery: createWorkflowFileDeliveryInspector({ store, nativeSessionSettings, captureFileSnapshot: workflowDeliverySnapshots.capture }),
     captureReworkFiles: (...args) => extensionProduct.captureReworkFiles(...args) });
   const cooperativeArchiveWriter = createCooperativeArchiveMaintenanceWriter({ store, archiveWorkspace });
   let taskMemoryService = null;
@@ -1143,6 +1149,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     archiveWorkspace,
     goalWorkflow,
     goalWorkflowContinuation,
+    workflowDeliverySnapshots,
     resolveRuntimePackage,
     getModelCatalog,
     scopedRunners,
@@ -1223,7 +1230,18 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     if (!current) throw new Error('goal-workflow-continuation-owner-recovery-native-missing');
     const binding = goalWorkflowContinuation.ownerRecoveryBinding(handoffId, { authorizationId: current.authorizationId,
       sourceEvidence: review, allowInactiveNative: true });
+    verifyWorkflowFileRecovery(handoffId, binding, current.authorizationId);
     return binding ? { binding, digest: createHash('sha256').update(JSON.stringify(binding), 'utf8').digest('hex') } : null;
+  }
+  function verifyWorkflowFileRecovery(handoffId, recovery, authorizationId) {
+    if (!recovery?.fileTools) return;
+    const selection = store.getWorkflowFileRecoverySelection(handoffId, recovery, authorizationId);
+    const live = agentRegistry.get(recovery.sessionId);
+    const valid = selection && (live ? nativeSessionSettings?.verify?.({ selection, sessionId: recovery.sessionId })
+      : store.getOfflineWorkflowFileScope(store.getHandoff(handoffId))?.workflow && nativeSessionSettings?.matches?.(selection));
+    if (valid !== true) {
+      throw new Error('goal-workflow-continuation-file-recovery-scope-changed');
+    }
   }
   async function managedSessionRecoveryPreview(handoffId, forContinuation, continuationSessionMode = 'same-session') {
     const reuse = store.getManagedSessionReuseForHandoff(handoffId);
@@ -1241,6 +1259,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     return { binding: recovery.scope, digest: recovery.digest, grantStatus: recovery.grantStatus,
       grantExpiresAt: recovery.grantExpiresAt, sessionMode: continuationSessionMode };
   }
+  let ceoAutomation;
   const nativeTextAuthorization = {
     async preview({ handoffId, forContinuation = false, continuationSessionMode = 'same-session', allowDshFileTools = false }) {
       if (!['same-session','governed-new-session'].includes(continuationSessionMode)
@@ -1249,6 +1268,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (!handoff) throw new Error('handoff-not-found');
       if (handoff.snapshot?.ceoPlanScope && (forContinuation || allowDshFileTools
         || !store.isCurrentCeoGoalPlanHandoff(handoffId))) throw new Error('ceo-plan-scope-unavailable');
+      if (handoff.snapshot?.ceoStaffingScope && (forContinuation || allowDshFileTools
+        || !ceoAutomation?.isCurrentStaffing(handoffId))) throw new Error('ceo-staffing-scope-unavailable');
       const controlledContinuation = forContinuation && isControlledInterruptedHandoff(store, handoffId)
         ? await ceoControlledPatrol?.interruptedContinuationBinding(handoffId) : null;
       const workflowRecovery = forContinuation ? await workflowRecoveryPreview(handoffId) : null;
@@ -1264,7 +1285,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
       const routeDigest = modelRouteDigest(route.provider, route.model);
       const { previewDigest: _previewDigest, ...previewDto } = preview;
-      const archiveDocumentPreview = archiveBindingId && handoff.cardId && taskMemoryService && !workflowRecovery?.binding?.controlledWait
+      const archiveExcerptsAvailable = Boolean(archiveBindingId && handoff.cardId
+        && !workflowRecovery?.binding?.fileTools && (!preview.preserveDshFileTools || preview.fileContinuationArchiveAvailable));
+      const archiveDocumentPreview = archiveExcerptsAvailable && taskMemoryService && !workflowRecovery?.binding?.controlledWait
         ? await taskMemoryService.previewAllowedDocuments({ handoffId, archiveBindingId, forContinuation })
         : { documents: [], truncated: false };
       return { mode: 'native-text-only', platformIsolationRequired: false,
@@ -1281,7 +1304,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         managedSessionHistoryGrantExpiresAt: managedRecovery?.grantExpiresAt ?? null,
         continuationSessionMode: managedRecovery?.sessionMode ?? 'same-session',
         targetAttributionScope: targetAttribution?.scope ?? null,
-        archiveExcerptsAvailable: Boolean(archiveBindingId && handoff.cardId), archiveDocumentPreview,
+        archiveExcerptsAvailable, archiveDocumentPreview,
         dshFileToolsAvailable,
         previewDigestWithoutArchive: preview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: false }),
         previewDigestWithArchive: preview.previewDigest({ allowArchiveExcerpts: true, allowDshFileTools: false }),
@@ -1293,9 +1316,11 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     async issue(input) {
       const preview = await this.preview({ handoffId: input.handoffId, forContinuation: input.forContinuation === true,
         continuationSessionMode: input.continuationSessionMode ?? 'same-session', allowDshFileTools: input.allowDshFileTools === true });
-      if (store.getHandoff(input.handoffId)?.snapshot?.ceoPlanScope && (input.maxModelRequests !== 1
+      const planningScope = store.getHandoff(input.handoffId)?.snapshot;
+      if ((planningScope?.ceoPlanScope || planningScope?.ceoStaffingScope) && (input.maxModelRequests !== 1
         || !Number.isFinite(input.expiresAt) || input.expiresAt > Date.now() + 600_000
-        || input.allowArchiveExcerpts || !store.isCurrentCeoGoalPlanHandoff(input.handoffId))) {
+        || input.allowArchiveExcerpts || !(planningScope.ceoPlanScope ? store.isCurrentCeoGoalPlanHandoff(input.handoffId)
+          : ceoAutomation?.isCurrentStaffing(input.handoffId)))) {
         throw new Error('ceo-plan-authorization-changed');
       }
       const controlledContinuationDigest = preview.controlledContinuation
@@ -1338,7 +1363,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         maxModelRequestsDescription: 'DSH llm/stream dispatch attempts; not a money, token, or provider-internal retry limit.' } : null;
     },
     revoke({ handoffId, authorizationId }) { return store.revokeNativeTextAuthorization(handoffId, authorizationId); },
-    async issueWorkflowStageAuthorization({ handoff, grant, participant, goalWorkflowStage }) {
+    async issueWorkflowStageAuthorization({ handoff, grant, participant, goalWorkflowStage, stageModelLimit }) {
       const parent = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(grant.grantId);
       const task = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(handoff.id);
       const employee = store.getEnabledAgentProfile(handoff.agentId);
@@ -1359,7 +1384,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       return store.issueNativeTextAuthorization({ handoffId: handoff.id, authorizationId: randomUUID(),
         provider: route.provider, model: route.model, modelSelection: nativePreview.modelSelection,
         expectedPreviewDigest: nativePreview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: Boolean(fileTools) }), expiresAt: grant.expiresAt,
-        maxModelRequests: grant.maxModelRequests, allowArchiveExcerpts: false, allowDshFileTools: Boolean(fileTools), archiveBindingId: null, archiveScopeDigest: null,
+        maxModelRequests: stageModelLimit ?? grant.maxModelRequests, allowArchiveExcerpts: false, allowDshFileTools: Boolean(fileTools), archiveBindingId: null, archiveScopeDigest: null,
         snapshotDigest: nativePreview.snapshotDigest, instructionsDigest: nativePreview.instructionsDigest,
         goalWorkflowStage: stageAuthorization });
     },
@@ -1587,6 +1612,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         const fileSelection = workflowFileTools?.selection;
         const choice = continuationTask && store.getManagedSessionExecutionChoice(handoffId);
         const settings = choice?.nativeSessionSettings;
+        const reviewOnly = continuationTask?.role === 'reviewer';
+        const expectedFilePreset = reviewOnly ? 'read-only' : fileSelection?.permissionPreset;
+        const expectedFileSpec = reviewOnly ? { sandbox: 'read-only', approval: 'ask' } : fileSelection?.presetSpec;
         const roleAllowsFileTool = continuationTask?.role === 'reviewer' ? toolName === 'read'
           : ['read','write','edit'].includes(toolName) && (toolName === 'read' || settings?.presetSpec?.sandbox !== 'read-only');
         const workflowFileToolCurrent = Boolean(continuationTask && workflowTaskCurrent && stage && grant?.allowDshFileTools === true
@@ -1599,8 +1627,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
           && roleAllowsFileTool
           && settings?.workspaceId === fileSelection.workspaceId && settings?.workspacePath === fileSelection.workspacePath
           && settings?.workspaceCanonicalPath === fileSelection.workspaceCanonicalPath
-          && settings?.permissionPreset === fileSelection.permissionPreset
-          && JSON.stringify(settings?.presetSpec) === JSON.stringify(fileSelection.presetSpec)
+          && settings?.permissionPreset === expectedFilePreset
+          && JSON.stringify(settings?.presetSpec) === JSON.stringify(expectedFileSpec)
           && choice?.nativeAuthorizationId === authorizationId && settings?.nativeAuthorizationId === authorizationId);
         const hasControlledTable = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_ceo_controlled_occurrences'").get();
         const controlledTask = hasControlledTable && store.db.prepare('SELECT 1 FROM workbench_ceo_controlled_occurrences WHERE handoff_id=? LIMIT 1').get(handoffId);
@@ -1624,6 +1652,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   goalWorkflowContinuation = createGoalWorkflowContinuation({ store, workflow: goalWorkflow,
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
     workspaceMatches: (selection) => nativeSessionSettings?.matches?.(selection) === true,
+    getRememberedWorkspace: cardId => projectWorkspace?.get(cardId),
     resolveRoute: (agentId) => extensionProduct.resolveExecutionRoute(agentId),
     issueNativeAuthorization: (input) => nativeTextAuthorization.issueWorkflowStageAuthorization(input),
     resumeControlledWait: (input) => taskContinuation?.continueGoalWorkflowControlledWait(input)
@@ -1831,7 +1860,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       ceoScheduleAdapter.readOccurrenceBusinessFingerprint),
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL
       ? { authorized: true, actorId: LOCAL_OWNER_PRINCIPAL } : null });
-  taskContinuation = sessionController && agentRegistry ? createTaskContinuationService({ store, sessionController, agentRegistry, contextGovernance,
+  taskContinuation = sessionController && agentRegistry ? createTaskContinuationService({ store, sessionController, agentRegistry, contextGovernance, nativeSessionSettings,
+    inspectManualFileSession: (handoffId, settings) => goalWorkflow.inspectManualFileSession(handoffId, settings),
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner'
       ? { authorized: true, actorId: LOCAL_OWNER_PRINCIPAL } : null,
     onOriginalResultCaptured: async ({ handoff }) => {
@@ -1888,6 +1918,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         goalWorkflowRecovery = goalWorkflowContinuation.ownerRecoveryBinding(handoff.id, { authorizationId: grant.authorizationId,
           sourceEvidence: ownerRecoveryEvidence,
           expectedRecovery: previousAuthorization?.goalWorkflowRecovery ?? null });
+        verifyWorkflowFileRecovery(handoff.id, goalWorkflowRecovery, grant.authorizationId);
       }
       let managedSessionRotation;
       const selectedSessionMode = continuationSessionMode ?? 'same-session';
@@ -2155,15 +2186,33 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       }
     },
   };
-  const ceoGoalPlanning = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff,
+  const projectWorkspace = createCeoProjectWorkspace({ store,
+    nativeSessionSettings: { matches: selection => nativeSessionSettings?.matches?.(selection) === true },
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
+  const ceoGoalPlanning = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
+    automationDependencies: {
+      attach: service => { ceoAutomation = service; },
+      resolveRoute: agentId => extensionProduct.resolveExecutionRoute(agentId),
+      nativeAuthorization: nativeTextAuthorization,
+      isReady: () => attachedExecutor?.isNativeExecutionReady() === true,
+      start: async handoffId => {
+        const recovered = await attachedExecutor.reconcileColdWorkflowSlots?.() ?? [];
+        for (const { handoffId: original, diagnostic } of recovered) {
+          await goalWorkflowContinuation.onTerminal(original, { reliableTerminal: true, terminalDiagnostic: diagnostic });
+        }
+        return attachedExecutor.start(handoffId);
+      },
+      continuation: goalWorkflowContinuation,
+      getWorkspaceSelection: cardId => cardId ? projectWorkspace.get(cardId) : null,
+    } });
   if (Object.keys(coreActions).some((action) => Object.hasOwn(extensionProduct.actions, action))
-    || [...Object.keys(agentTemplates), ...Object.keys(ceoGoalPlanning)].some((action) => Object.hasOwn(extensionProduct.actions, action)
+    || [...Object.keys(agentTemplates), ...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions)].some((action) => Object.hasOwn(extensionProduct.actions, action)
       || Object.hasOwn(coreActions, action) || Object.hasOwn(executionPermissionActions, action))) {
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2185,6 +2234,17 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         if (error.code !== 'card-archive-blocked') throw error;
         return { status: 'blocked', cardId: input.cardId, reasons: [...new Set(error.blockers.map(blocker => blocker.kind))] };
       }
+    },
+    getVerifiedHandoffSession(input) {
+      const identity = archiveIdentity.getStore();
+      if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('owner-required');
+      if (!hasExactKeys(input, ['handoffId'])) throw new Error('handoff-session-input-invalid');
+      const task = store.getHandoff(requireString(input.handoffId, 'invalid-handoff-id'));
+      const sessionId = task?.execution.sessionId;
+      const binding = sessionId && store.getAgentSessionState({ employeeId: task.agentId, taskId: task.id })
+        .some(item => item.isCurrent && item.handoffId === task.id && item.sessionId === sessionId);
+      if (!binding) throw new Error('handoff-session-unavailable');
+      return { handoffId: task.id, sessionId };
     },
     inspectTaskRecoverySession(...args) {
       const identity = archiveIdentity.getStore();
@@ -2386,7 +2446,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       let discoveryCapture = null;
       try { discoveryCapture = agentDiscoveryProposals?.captureTerminalReview?.(handoffId) ?? null; } catch { /* Invalid or stale reviewer result remains visibly unaccepted. */ }
       let continuationError = null;
-      try { await processGoalWorkflowChange(handoffId, terminalEvidence); } catch (error) { continuationError = error; }
+      try { await ceoAutomation?.onTerminal(handoffId); } catch (error) { continuationError = error; }
+      try { await processGoalWorkflowChange(handoffId, terminalEvidence); } catch (error) { continuationError ??= error; }
       try { agentDiscoveryProposals?.onCeoTerminal?.(handoffId); } catch (error) { continuationError ??= error; }
       try {
         if (discoveryCapture?.sourceWorkflowRootHandoffId) {
@@ -2422,7 +2483,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         'resumeGoalWorkflowContinuation', 'cancelGoalWorkflowContinuation', 'answerGoalWorkflowDecision',
         'previewFailedGoalWorkflowReview', 'approveFailedGoalWorkflowReview', 'startFailedGoalWorkflowReview',
         'listAssignedTaskControls', 'previewAssignedTaskControl', 'issueAssignedTaskControl', 'revokeAssignedTaskControl',
-        'listTaskModelRequestReceipts', 'inspectTaskRecoverySession', 'inspectTaskContinuation', 'approveTaskContinuation', 'continueTaskContinuation', 'cancelTaskContinuation',
+        'listTaskModelRequestReceipts', 'getVerifiedHandoffSession', 'inspectTaskRecoverySession', 'inspectTaskContinuation', 'approveTaskContinuation', 'continueTaskContinuation', 'cancelTaskContinuation',
         'previewAgentRetirement', 'retireAgent', 'previewAgentReactivation', 'reactivateAgent', 'getAgentLifecycleReceipt', 'listAgentProfileVersions', 'getAgentProfileVersion', 'createCeoSchedule', 'disableCeoSchedule',
         'chooseExecutionProjectRoot', 'previewExecutionPermissionApproval', 'approveExecutionPermissionRequest', 'revokeExecutionPermissionGrant',
         'listPublicSkillSources', 'previewPublicSkillSource',
@@ -2437,7 +2498,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
-      for (const method of Object.keys(ceoGoalPlanning)) ownerMethods.add(method);
+      for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions)]) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');

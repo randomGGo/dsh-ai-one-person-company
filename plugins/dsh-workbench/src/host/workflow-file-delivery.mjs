@@ -1,4 +1,5 @@
 import { verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs';
+import { readStableFile } from './task-deliverables.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -93,7 +94,7 @@ export function normalizeRequiredFiles(value) {
   return paths;
 }
 
-export function inspectRequiredFiles({ root, requiredFiles } = {}) {
+export function inspectRequiredFiles({ root, requiredFiles, readContent = false } = {}) {
   let paths;
   try { paths = normalizeRequiredFiles(requiredFiles); }
   catch { return { status: 'unavailable', files: [], assurance: ASSURANCE }; }
@@ -108,6 +109,8 @@ export function inspectRequiredFiles({ root, requiredFiles } = {}) {
   };
   const observations = paths.map((file) => inspectOne(initialRoot.path, file));
   if (!rootStillCurrent()) return unavailable;
+  const captured = readContent && observations.every(item => item.status === 'present')
+    ? paths.map(file => readStableFile(initialRoot.path, file, undefined, true)) : null;
   for (let index = 0; index < paths.length; index += 1) {
     const prior = observations[index];
     if (prior.status === 'unverified') continue;
@@ -120,7 +123,9 @@ export function inspectRequiredFiles({ root, requiredFiles } = {}) {
   const resultFiles = observations.map((item, index) => item.public ?? { path: requiredFiles[index], status: 'unverified' });
   const hasUnverified = observations.some((item) => item.status === 'unverified');
   const hasMissing = observations.some((item) => item.status === 'missing');
-  return { status: hasUnverified ? 'unavailable' : hasMissing ? 'incomplete' : 'present', files: resultFiles, assurance: ASSURANCE };
+  return { status: hasUnverified ? 'unavailable' : hasMissing ? 'incomplete' : 'present', files: resultFiles, assurance: ASSURANCE,
+    ...(!hasUnverified && !hasMissing && captured?.every((file, index) => file.status === 'verified'
+      && file.size === resultFiles[index].size) && { captured }) };
 }
 
 export function manualFileSourceSettings({ source, sourceGrant, sourceChoice, nativeSessionSettings, recoveredFiles = false }) {
@@ -151,8 +156,8 @@ export function manualFileReviewSessionIssue({ reviewerSettings, ...source }) {
 }
 
 // Metadata only, using the existing issued workflow file scope. No new filesystem grant is implied.
-export function createWorkflowFileDeliveryInspector({ store, nativeSessionSettings } = {}) {
-  return ({ sourceHandoffId, sourceSessionId, sourceRequestId, attempt, reviewHandoffId, requiredFiles, ownerAssignedReview }) => {
+export function createWorkflowFileDeliveryInspector({ store, nativeSessionSettings, captureFileSnapshot } = {}) {
+  return ({ sourceHandoffId, sourceSessionId, sourceRequestId, attempt, reviewHandoffId, requiredFiles, ownerAssignedReview, snapshotScope }) => {
     const unavailable = { status: 'unavailable', files: [], assurance: ASSURANCE };
     try {
       if (reviewHandoffId) {
@@ -259,7 +264,12 @@ export function createWorkflowFileDeliveryInspector({ store, nativeSessionSettin
       }
       if (!readGrant?.allowDshFileTools || !['active', 'exhausted'].includes(readGrant.status)
         || readGrant.revokedAt || readGrant.expiresAt <= Date.now()) return unavailable;
-      return inspectRequiredFiles({ root: selection.workspaceCanonicalPath, requiredFiles });
+      const root = selection.workspaceCanonicalPath;
+      const observation = inspectRequiredFiles({ root, requiredFiles });
+      if (observation.status !== 'present' || !reviewHandoffId || !snapshotScope
+        || stage.rootHandoffId !== snapshotScope.rootHandoffId || stage.stepId !== snapshotScope.stepId) return observation;
+      return { ...observation, ...captureFileSnapshot?.({ root, requiredFiles, ...snapshotScope,
+        sourceHandoffId, sourceSessionId, sourceRequestId, attempt }) };
     } catch { return unavailable; }
   };
 }

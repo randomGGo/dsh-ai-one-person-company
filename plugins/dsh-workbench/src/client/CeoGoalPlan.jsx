@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CEO_DECISION_LABELS, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { canRetryCeoBusiness, CEO_DECISION_LABELS, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -9,41 +9,76 @@ import { nativeTextAuthorizationStatus } from './actions.mjs';
 
 export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onApplied }) {
   const { id: targetId } = target;
-  const [planState, setPlanState] = useState(null);
+  const [planState, setPlanState] = useState(target.ceoGoalProgress ?? null);
   const [scopePreview, setScopePreview] = useState(null);
   const [clarification, setClarification] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const [progressReadFailed, setProgressReadFailed] = useState(false);
+  const [progressCheckedAt, setProgressCheckedAt] = useState(null);
   const lock = useRef(false);
   const applyAttempt = useRef(null);
   const mounted = useRef(false);
   const previewHeading = useRef(null);
   const planHeading = useRef(null);
 
+  const latestPlan = useRef(planState);
+  const planRequest = useRef(0);
+  const phase = planState?.automation?.status;
+  const shouldPoll = planState?.status === 'working' || ['staffing', 'in-progress'].includes(phase)
+    || phase === 'planning' && ['prepared', 'ready'].includes(planState?.status);
+
+  function publishPlan(value) {
+    planRequest.current += 1;
+    latestPlan.current = value;
+    setPlanState(value);
+    setProgressReadFailed(false);
+  }
+
+  async function check(controller) {
+    const request = ++planRequest.current;
+    try {
+      const value = await readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }), controller);
+      if (mounted.current && request === planRequest.current) publishPlan(value);
+    } catch (cause) {
+      if (mounted.current && request === planRequest.current) throw cause;
+    }
+    return latestPlan.current;
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     mounted.current = true;
-    readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }), controller).then(value => {
-      if (!controller.signal.aborted) setPlanState(value);
-    }, () => {
-      if (!controller.signal.aborted) setError('暂时无法读取 CEO 方案，可重试或手动安排。');
+    void check(controller).catch(() => {
+      if (!latestPlan.current) setError('暂时无法读取 CEO 方案，可重试或手动安排。');
     });
     return () => { mounted.current = false; controller.abort(); };
   }, [adapter, targetId]);
 
   useEffect(() => {
-    if (planState?.status !== 'working') return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }), controller).then(value => {
-        if (!controller.signal.aborted) setPlanState(value);
-      }, () => {
-        if (!controller.signal.aborted) setError('暂时无法读取方案进度，请核对当前请求。');
-      });
-    }, 2500);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [adapter, planState, targetId]);
+    if (target.ceoGoalProgress && (!latestPlan.current || latestPlan.current.status === 'idle')) {
+      publishPlan(target.ceoGoalProgress);
+      setError('');
+    }
+  }, [target.ceoGoalProgress]);
 
+  useEffect(() => {
+    if (!shouldPoll || working) return;
+    let cancelled = false;
+    let controller;
+    let timer = setTimeout(poll, 2500);
+    async function poll() {
+      controller = new AbortController();
+      try { await check(controller); }
+      catch { if (!cancelled) setProgressReadFailed(true); }
+      if (!cancelled) timer = setTimeout(poll, 2500);
+    }
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [adapter, targetId, shouldPoll, working]);
   useEffect(() => { if (scopePreview) previewHeading.current?.focus(); }, [scopePreview]);
   useEffect(() => {
     if (['ready', 'clarification', 'question', 'stale', 'unconfirmed'].includes(planState?.status)) planHeading.current?.focus();
@@ -52,6 +87,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   async function operate(action) {
     if (busy || lock.current) return;
     lock.current = true;
+    planRequest.current += 1;
     setWorking(true);
     setError('');
     try { await action(); }
@@ -59,18 +95,12 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     finally { lock.current = false; setWorking(false); }
   }
 
-  async function check() {
-    const result = await readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }));
-    setPlanState(result);
-    return result;
-  }
-
   async function prepare(retry = false, confirmedRewriteDigest = null) {
     setScopePreview(null);
     const state = await readWithDeadline(() => adapter.prepareCeoGoalPlan({ targetId,
       ...(retry && { previousHandoffId: planState.handoffId, clarification: confirmedRewriteDigest ? '' : clarification.trim(),
         ...(confirmedRewriteDigest && { confirmedRewriteDigest }) }) }));
-    setPlanState(state);
+    publishPlan(state);
     if (state.status !== 'prepared') return;
     const preview = await readWithDeadline(() => adapter.getNativeTextAuthorizationPreview({ handoffId: state.handoffId }));
     setScopePreview(preview);
@@ -103,7 +133,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     await check();
   }
 
-  const ready = planState?.status === 'ready';
+  const ready = planState?.status === 'ready' && !['planning', 'staffing'].includes(planState.automation?.status);
   const proposed = ready ? planState.proposal : null;
   const draft = proposed && savedDraft?.digest === planState.proposalDigest ? savedDraft.plan : proposed;
   const chosen = draft?.kind === 'existing' ? planState.scope.cards.find(card => card.id === draft.cardId) : null;
@@ -112,7 +142,12 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const sameStaffingScope = draft && draft.kind === proposed.kind && (draft.kind === 'existing'
     ? draft.cardId === proposed.cardId : projectName === proposed.projectName);
   const staffedOwnerId = sameStaffingScope ? planState.staffedOwnerId : null;
-  const ownerId = chosen?.responsibleAgentId || draft?.ownerId || staffedOwnerId;
+  const waitingForStaff = planState?.automation?.status === 'needs-staffing';
+  const approvalRole = planState?.automation?.approvalRole;
+  const staffingProject = proposed?.kind === 'existing'
+    ? planState.scope.cards.find(card => card.id === proposed.cardId)?.projectName : proposed?.projectName;
+  const canApproveStaffing = Boolean(approvalRole && staffingProject && proposed?.steps?.length && typeof onStaffing === 'function');
+  const ownerId = waitingForStaff ? staffedOwnerId || draft?.ownerId : chosen?.responsibleAgentId || draft?.ownerId || staffedOwnerId;
   const owner = owners.find(agent => agent.id === ownerId);
   const edit = patch => onDraftChange({ digest: planState.proposalDigest, plan: { ...draft, ...patch } });
   const editStep = (index, patch) => edit({ steps: draft.steps.map((step, ordinal) => ordinal === index ? { ...step, ...patch } : step) });
@@ -127,6 +162,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     <button type="button" className="button button-primary" disabled={blocked || disabled} onClick={onClick}>{label}</button>;
   const retryable = ['clarification', 'question', 'failed', 'invalid', 'stale'].includes(planState?.status);
   const decision = planState?.status === 'question' ? planState.proposal.decision : null;
+  const businessChoiceRequired = typeof adapter.beginCeoGoal === 'function' && canRetryCeoBusiness(planState)
+    && planState.scope.businessCardIds?.length > 1;
   const template = businessWorkflowTemplateForGoal(target.goal);
   const apply = (event) => {
     const trigger = event.currentTarget;
@@ -144,8 +181,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         if (result.status !== 'applied' || result.receipt?.requestId !== requestId) throw cause;
         receipt = result.receipt;
       }
-      if (receipt?.targetId !== targetId || !receipt?.firstTaskId) throw new Error('ceo-plan-receipt-invalid');
-      setPlanState({ status: 'applied', receipt });
+      if (receipt?.targetId !== targetId || !(receipt?.firstTaskId || receipt?.handoffId)) throw new Error('ceo-plan-receipt-invalid');
+      publishPlan({ status: 'applied', receipt });
       if (mounted.current) await onApplied(receipt, trigger);
     });
   };
@@ -153,11 +190,34 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   return <section className="ceo-goal-plan" aria-label="CEO 交办方案">
     <h3 data-ceo-plan-heading tabIndex={-1} ref={planHeading}>CEO 交办方案</h3>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {progressReadFailed && <p role="status">暂时无法读取方案进度，稍后自动重试。</p>}
+    {progressCheckedAt && <p role="status">已核对方案状态 · {progressStatusText(planState?.status)} · {progressCheckedAt.toLocaleTimeString()}</p>}
+    {planState?.routing && <p role="status">CEO 识别为{planState.routing.kind === 'video' ? '视频制作' : '软件开发'}任务。</p>}
+    {planState?.businessName && <p>业务归属 · {planState.businessName}</p>}
+    <CeoAutomationProgress automation={planState?.automation} staffing={planState?.staffingProgress} adapter={adapter} />
+    {canApproveStaffing && <section aria-label="补岗决定">
+      <h4>需你决定 · 是否新增岗位</h4>
+      <p>{staffingProject} · {approvalRole}。批准后由新成员接回原任务，文件操作仍需有效的工作区授权。</p>
+      {button('查看补岗建议', () => onStaffing({ projectName: staffingProject, missingRole: approvalRole, firstStep: proposed.steps[0],
+        plannedProject: { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest,
+          projectName: staffingProject, approvalRole } }))}
+    </section>}
     {!planState && !error && <p role="status">正在读取方案…</p>}
     {!planState && error && button('重新读取方案', () => operate(check))}
-    {(planState?.status === 'idle' || planState?.status === 'prepared' && !scopePreview) && <>
+    {(planState?.status === 'idle' || planState?.status === 'prepared' && !scopePreview
+      && !['planning', 'staffing'].includes(planState.automation?.status)) && <>
       <p>先核对拟案范围。CEO 会建议归属、负责人和验收步骤。</p>
       {button('请 CEO 拟方案', () => operate(() => prepare()))}
+    </>}
+    {planState?.status === 'prepared' && ['planning', 'staffing'].includes(planState.automation?.status) && <>
+      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheckedAt} adapter={adapter} label="CEO 拟案进度" />
+      {button('核对方案进度', () => operate(async () => {
+        if (typeof adapter.refreshHandoff === 'function' && planState.handoffId) {
+          await readWithDeadline(() => adapter.refreshHandoff(planState.handoffId));
+        }
+        await check();
+        setProgressCheckedAt(new Date());
+      }))}
     </>}
     {planState?.status === 'prepared' && scopePreview && <section aria-label="CEO 拟案授权范围">
       <h4 tabIndex={-1} ref={previewHeading}>核对本次拟案范围</h4>
@@ -178,10 +238,11 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {button('授权并请 CEO 拟方案', () => operate(requestPlan), !canRequest)}
     </section>}
     {planState?.status === 'working' && <>
-      <p role="status">CEO 正在拟定方案。你可以稍后回来查看。</p>
+      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheckedAt} adapter={adapter} label="CEO 拟案进度" />
       {button('核对方案进度', () => operate(async () => {
         if (typeof adapter.refreshHandoff === 'function') await readWithDeadline(() => adapter.refreshHandoff(planState.handoffId));
         await check();
+        setProgressCheckedAt(new Date());
       }))}
     </>}
     {planState?.status === 'unconfirmed' && <>
@@ -228,9 +289,18 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         : planState.status === 'invalid' ? 'CEO 未返回可核对的方案。' : '本次拟案未完成。'}</p>}
       {planState.status === 'clarification'
         ? button('确认改写并继续拟案', () => operate(() => prepare(true, planState.proposalDigest)))
-        : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
+        : businessChoiceRequired ? button('确认业务并继续', () => operate(async () => {
+          const state = await readWithDeadline(() => adapter.beginCeoGoal({ targetId,
+            previousHandoffId: planState.handoffId, clarification: clarification.trim() }));
+          publishPlan(state);
+        }), !clarification.trim())
+          : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !planState.proposal.businessConflict && !clarification.trim())}
     </>}
-    {draft && <>
+    {draft && planState.automation?.reason === 'video-output-unavailable' && <section aria-label="已保留的视频方案">
+      <p>拟归业务 · {staffingProject}</p>
+      <ol>{draft.steps.map((step, index) => <li key={index}>{step.title} · {step.acceptance}</li>)}</ol>
+    </section>}
+{draft && !canApproveStaffing && planState.automation?.reason !== 'video-output-unavailable' && <>
       <p>{draft.reason}</p>
       {template && <details>
         <summary>{template.title}流程模板</summary>
@@ -273,7 +343,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {draft.steps.length < GOAL_WORKFLOW_MAX_STEPS && <button className="button" type="button" disabled={blocked}
         onClick={() => edit({ steps: [...draft.steps, { title: '', acceptance: '', executionKind: 'local_text' }] })}>添加后续步骤</button>}
       {!owner && <p>缺少可用负责人{draft.missingRole ? ` · 建议岗位 ${draft.missingRole}` : ''}。</p>}
-      {!owner && !chosen?.responsibleAgentId && typeof onStaffing === 'function' && button('查看补岗建议',
+      {!owner && !planState.scope.automated && !chosen?.responsibleAgentId && typeof onStaffing === 'function' && button('查看补岗建议',
         () => onStaffing({ projectName, missingRole: draft.missingRole, firstStep: draft.steps[0],
           plannedProject: draft.kind === 'new' || sameStaffingScope ? { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest, projectName } : null }))}
       {!owner && chosen?.responsibleAgentId && <p>请在手动安排中处理卡片负责人，或改选业务归属。</p>}
@@ -282,8 +352,10 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {owner && button('确认方案并派发第一步', apply, !validPlan)}
     </>}
     {planState?.status === 'applied' && <>
-      <p role="status">方案已确认，第一步已派发。</p>
-      {button('查看第一步任务', event => {
+      <p role="status">{planState.receipt.firstTaskId ? '方案已落实到任务。' : '方案已保存，可查看任务和待处理事项。'}</p>
+      <CeoPlanProgress progress={planState.executionProgress} adapter={adapter} />
+      {planState.progress?.sessionId && <CeoPlanProgress progress={planState.progress} adapter={adapter} label="CEO 拟案会话" />}
+      {button(planState.receipt.firstTaskId ? '查看第一步任务' : '查看任务与方案', event => {
         const trigger = event.currentTarget;
         return operate(() => onApplied(planState.receipt, trigger));
       })}
@@ -292,8 +364,87 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   </section>;
 }
 
+function CeoPlanProgress({ progress, checkedAt = null, adapter, label = '任务进度' }) {
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState('');
+  if (!progress?.phase && !progress?.agentName && !progress?.sessionId) return null;
+  const phaseLabels = {
+    planning: 'CEO 正在判断业务并拟定分工',
+    staffing: '人事正在查找可复用的 Agent',
+    'needs-staffing': '现有 Agent 暂不匹配，正在整理补岗建议',
+    queued: '已派发，正在排队',
+    running: '正在执行',
+    starting: '正在启动 DSH 会话',
+    pending: '已分派，等待调度',
+    completed: '执行已完成，等待复核',
+    review: '正在复核',
+    awaiting_owner: '等待你验收',
+    failed: '执行遇到问题',
+    interrupted: '原会话中断，等待核对',
+    cancelled: '任务已取消',
+    queued_paused: '队列已暂停',
+    pending_authorization: '等待本任务所需授权',
+  };
+  const reviewPhase = progress.role === 'reviewer' ? { running: '正在复核', completed: '复核会话已结束' }[progress.phase] : null;
+  const staffingPhase = label === '人事查岗进度' && progress.phase === 'completed' ? '查岗已完成' : null;
+  return <section aria-label={label} className="ceo-plan-progress">
+    <p role="status">{staffingPhase ?? reviewPhase ?? phaseLabels[progress.phase] ?? progress.phase}{progress.agentName ? ` · ${progress.agentName}` : ''}</p>
+    {checkedAt && <small>已核对进度 · {checkedAt.toLocaleTimeString()}</small>}
+    {progress.sessionId && <>
+      <button type="button" className="button" disabled={opening || typeof adapter.openHandoffSession !== 'function'} onClick={async () => {
+        setOpening(true);
+        setOpenError('');
+        try { await adapter.openHandoffSession(progress.handoffId); }
+        catch { setOpenError('暂时无法打开此任务的 DSH 会话。'); }
+        finally { setOpening(false); }
+      }}>{opening ? '正在打开会话…' : '打开 DSH 会话'}</button>
+      {openError && <small role="alert">{openError}</small>}
+    </>}
+  </section>;
+}
+
+function CeoAutomationProgress({ automation, staffing, adapter }) {
+  if (!automation && !staffing) return null;
+  const messages = {
+    planning: 'CEO 正在判断业务归属并拟定任务。',
+    staffing: '人事正在查找可复用的 Agent。',
+    'needs-staffing': '人事未找到合适的现有 Agent，需要确认补岗安排。',
+    'needs-workspace': '该任务需要指定工作区后才能继续。',
+    'needs-approval': '当前步骤超出已有授权，等待你决定。',
+    'in-progress': 'CEO 正在安排执行与复核。',
+    'awaiting-acceptance': '独立复核已完成，结果待你验收。',
+    'needs-clarification': 'CEO 有一项会影响交付的事项需要确认。',
+    'native-not-ready': 'DSH 文本模型未就绪，任务目标已保存。',
+    'model-scope-changed': '模型线路与已核对范围不同，等待重新核对。',
+    'execution-budget': '本次交办达到模型请求上限，等待处理。',
+    'independent-reviewer-required': '没有可用的独立复核 Agent，等待补充安排。',
+    'needs-file-workspace': '该任务需要指定文件工作区后才能继续。',
+    'staffing-unavailable': '人事岗位暂不可用，CEO 会保留目标和当前进度。',
+    'staffing-no-match': '人事未找到可复用的 Agent，等待补岗决定。',
+    'staffing-expired': '补岗建议的有效期已结束，可在原任务手动安排。',
+    'execution-boundary': '执行步骤超出当前授权范围，等待你决定。',
+    'ceo-plan-business-changed': '原业务卡片已变化。请核对归属后从原交办继续。',
+    'video-output-unavailable': '当前 DSH 未连接可用的视频剪辑或渲染工具。原目标和方案已保留，成片任务尚未启动。',
+    'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',
+    'independent-review-result-unknown': '独立复核结果待核实，请查看原复核会话。',
+    'progress-unconfirmed': '执行状态暂时无法确认，可核对原任务记录。',
+  };
+  return <section aria-label="自动安排进度">
+    {automation?.status === 'blocked' && <h4>处理受阻</h4>}
+    {staffing && <CeoPlanProgress progress={staffing} adapter={adapter} label="人事查岗进度" />}
+    {automation && <p role="status">{messages[automation.reason] ?? messages[automation.status] ?? automation.reason ?? automation.status}</p>}
+    {automation?.advice && <p>{automation.advice}</p>}
+  </section>;
+}
+
+function progressStatusText(status) {
+  return ({ working: '仍在处理中', ready: '方案已就绪', applied: '方案已保存', unconfirmed: '结果待核实',
+    failed: '本次拟案失败', stale: '目标状态已变化', invalid: '方案需要检查', idle: '尚未开始' })[status] ?? '状态已更新';
+}
+
 function message(cause) {
   const code = cause?.message ?? '';
+  if (code === 'ceo-plan-business-choice-required') return '请填写上面列出的一个项目或卡片名称，原交办仍保留。';
   if (code === 'ceo-plan-card-changed' || code === 'ceo-plan-stale' || code === 'ceo-plan-card-owner-changed') return '方案或卡片已变化，请刷新核对，或手动安排。';
   if (code === 'ceo-plan-authorization-changed') return '已有授权与本次范围不同，请核对此任务的授权记录。';
   if (/route|model|模型|ceo/i.test(code) && /unavailable|unsupported|未就绪|不可用/i.test(code)) return '拟案条件尚未就绪，请核对 CEO 的 DSH 模型，或手动安排。';

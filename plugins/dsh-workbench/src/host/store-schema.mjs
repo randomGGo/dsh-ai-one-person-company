@@ -1,3 +1,11 @@
+export const WORKFLOW_DELIVERY_SNAPSHOT_DDL = `
+    CREATE TABLE IF NOT EXISTS workbench_workflow_delivery_snapshots (
+      id TEXT PRIMARY KEY,
+      source_handoff_id TEXT NOT NULL REFERENCES workbench_handoffs(id) ON DELETE CASCADE,
+      binding_json TEXT NOT NULL,
+      files_json TEXT NOT NULL
+    );`;
+
 export const WORKBENCH_SCHEMA_DDL = `
   CREATE TABLE IF NOT EXISTS workbench_cards (
     id TEXT PRIMARY KEY,
@@ -317,6 +325,29 @@ export const WORKBENCH_SCHEMA_DDL = `
     confirmation_digest TEXT,
     receipt_json TEXT
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_ceo_goal_automation (
+    target_id TEXT PRIMARY KEY REFERENCES workbench_ceo_goal_plans(target_id) ON DELETE CASCADE,
+    plan_handoff_id TEXT NOT NULL REFERENCES workbench_handoffs(id),
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    staff_handoff_id TEXT UNIQUE REFERENCES workbench_handoffs(id),
+    pause_reason TEXT
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_ceo_project_workspaces (
+    card_id TEXT PRIMARY KEY,
+    project_name TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    source_handoff_id TEXT NOT NULL,
+    source_grant_id TEXT NOT NULL,
+    selection_json TEXT NOT NULL,
+    selection_digest TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+  ${WORKFLOW_DELIVERY_SNAPSHOT_DDL}
   CREATE INDEX IF NOT EXISTS idx_workbench_handoffs_created ON workbench_handoffs(created_at DESC);
   CREATE TABLE IF NOT EXISTS workbench_review_requests (
     id TEXT PRIMARY KEY,

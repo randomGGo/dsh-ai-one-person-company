@@ -46,3 +46,36 @@ it('rolls back a product schema batch without discarding its caller transaction'
     db.close();
   }
 });
+
+it('initializes CEO automation, workspace grants and delivery copies in the same schema transaction', () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-ceo-storage-'));
+  const database = path.join(stateDir, 'dsh-workbench.sqlite3');
+  const tables = ['workbench_ceo_goal_automation', 'workbench_ceo_project_workspaces', 'workbench_workflow_delivery_snapshots'];
+  let reopened;
+  try {
+    const original = new WorkbenchStore(stateDir);
+    let card;
+    try { card = original.saveCard({ title: 'Existing project' }); }
+    finally { original.close(); }
+    const prepare = new DatabaseSync(database);
+    try {
+      for (const table of tables) prepare.exec(`DROP TABLE ${table}`);
+      prepare.exec('CREATE INDEX workbench_workflow_delivery_snapshots ON workbench_handoffs(goal)');
+    } finally { prepare.close(); }
+
+    expect(() => new WorkbenchStore(stateDir)).toThrow(/already an index named workbench_workflow_delivery_snapshots/u);
+    reopened = new DatabaseSync(database);
+    const listTables = () => reopened.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row => row.name);
+    const existingTitle = () => reopened.prepare('SELECT title FROM workbench_cards WHERE id=?').get(card.id)?.title;
+    expect(listTables().filter(name => tables.includes(name))).toEqual([]);
+    expect(existingTitle()).toBe(card.title);
+    reopened.exec('DROP INDEX workbench_workflow_delivery_snapshots');
+    new WorkbenchStore(stateDir).close();
+    expect(listTables().filter(name => tables.includes(name))).toEqual(tables);
+    expect(existingTitle()).toBe(card.title);
+    expect(reopened.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+  } finally {
+    reopened?.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});

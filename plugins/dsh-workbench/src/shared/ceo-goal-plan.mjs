@@ -12,6 +12,20 @@ function text(value, maximum) {
   return value.trim();
 }
 
+export const CEO_BUSINESS_CLARIFICATION = {
+  ambiguous: '目标匹配多张业务卡片',
+  conflict: '拟案归属与原目标冲突',
+};
+
+export function ceoBusinessChoiceNames(cards) {
+  return cards.map(card => [card.projectName, card.title].find(name => name
+    && !cards.some(other => other.id !== card.id && (other.title === name || other.projectName === name)))).filter(Boolean);
+}
+export function canRetryCeoBusiness(state) {
+  return state?.status === 'question' && state.scope?.automated && !state.scope.businessRetry
+    && !state.proposal?.decision && Object.values(CEO_BUSINESS_CLARIFICATION).includes(state.proposal?.reason)
+    && (state.proposal.reason !== CEO_BUSINESS_CLARIFICATION.ambiguous || ceoBusinessChoiceNames(state.scope.cards).length > 0);
+}
 export function normalizeCeoGoalPlan(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('ceo-plan-invalid');
   const reason = text(input.reason, 240);
@@ -82,7 +96,12 @@ export function normalizeCeoGoalPlan(input) {
 }
 
 export function parseCeoGoalPlan(summary) {
-  try { return normalizeCeoGoalPlan(JSON.parse(summary)); }
+  try {
+    const result = JSON.parse(summary);
+    const plan = normalizeCeoGoalPlan(result);
+    return result.businessConflict === true && plan.kind === 'question' && plan.reason === CEO_BUSINESS_CLARIFICATION.conflict
+      ? { ...plan, businessConflict: true } : plan;
+  }
   catch { return null; }
 }
 

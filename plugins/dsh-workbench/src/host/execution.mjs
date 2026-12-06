@@ -8,6 +8,7 @@ import { loadTaskResumeContext } from './context-loader.mjs';
 import { createWorkbenchSubagentTools } from './subagent-tools.mjs';
 import { DEFAULT_ARCHIVE_AGENT_ID } from '../shared/default-organization.mjs';
 import { buildCeoPlanPrompt, normalizeCeoPlanResponse } from './ceo-plan-response.mjs';
+import { buildCeoStaffingPrompt, normalizeCeoStaffingResponse } from './ceo-goal-routing.mjs';
 import { OS_RUNNER_ID } from './os-isolation-runner.mjs';
 import { nativeRequestFromInboxEvent } from './native-task-request-identity.mjs';
 
@@ -17,6 +18,7 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
   if (query && snapshot.card == null) {
     if (snapshot.queryScope?.version !== 1 || snapshot.queryScope?.kind !== 'question-only') throw new Error('query-question-only-scope-invalid');
     if (snapshot.ceoPlanScope) return buildCeoPlanPrompt(snapshot);
+    if (snapshot.ceoStaffingScope) return buildCeoStaffingPrompt(snapshot);
     const position = snapshot.agent?.position;
     const skills = Array.isArray(snapshot.agent?.skills) ? snapshot.agent.skills : [];
     const history = Array.isArray(snapshot.queryHistory) ? snapshot.queryHistory : [];
@@ -66,6 +68,7 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
     query
       ? '只返回一个 JSON 对象，不要 Markdown 代码围栏或其它文字。格式：{"version":1,"summary":"直接回答","metrics":[]}。查询只能返回空 metrics。'
       : '只返回一个 JSON 对象，不要 Markdown 代码围栏或其它文字。格式：{"version":1,"summary":"简短结果","metrics":[{"id":"已有指标ID","value":42,"period":"统计期间"}]}。',
+    ...(query ? [] : ['summary 只写任务要求的成果正文。省略任务未要求的执行过程、权限、连接状态和指标回写说明。业务限制可以作为成果正文说明。']),
     query
       ? '不要更新指标；无法从获准上下文确认时，在 summary 中说明。'
       : 'metrics 只可引用已有指标 ID；没有可回写的指标时返回空数组。数值必须来自冻结上下文的计算或已验证事实，不得编造；无法确认时在 summary 中说明。',
@@ -74,10 +77,11 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
 
 export function parseExecutionOutput(text, snapshot) {
   const trimmed = text.trim();
-  const fencedPlan = snapshot.ceoPlanScope && /^\x60\x60\x60(?:json)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(trimmed);
+  const fencedPlan = (snapshot.ceoPlanScope || snapshot.ceoStaffingScope) && /^\x60\x60\x60(?:json)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(trimmed);
   let value;
   try { value = JSON.parse(fencedPlan ? fencedPlan[1] : trimmed); }
   catch { throw new Error('Agent 返回的内容无法按 JSON 读取'); }
+  if (snapshot.ceoStaffingScope) return { summary: JSON.stringify(normalizeCeoStaffingResponse(value, snapshot.ceoStaffingScope)), metrics: [] };
   if (snapshot.ceoPlanScope && typeof value?.kind === 'string') {
     if (Object.hasOwn(value, 'metrics')) throw new Error('直接查询任务不得回写指标');
     const summary = JSON.stringify(normalizeCeoPlanResponse(value, snapshot));
@@ -86,6 +90,11 @@ export function parseExecutionOutput(text, snapshot) {
   }
   if (!value || Object.keys(value).some((key) => !['version', 'summary', 'metrics'].includes(key)) || value.version !== 1 || typeof value.summary !== 'string' || !value.summary.trim() || value.summary.length > 2000 || !Array.isArray(value.metrics)) {
     throw new Error('Agent 返回内容不符合结构化结果格式');
+  }
+  if (hasInternalDeliveryAppendix(value.summary, snapshot)) {
+    const error = new Error('Agent 结果包含内部执行说明。请核对会话原文并返工，只提交任务要求的成果正文。');
+    error.code = 'RESULT_INTERNAL_EXECUTION_APPENDIX';
+    throw error;
   }
   const metrics = new Map((snapshot.card?.metrics ?? []).map((metric) => [metric.id, metric]));
   if (snapshot.purpose === 'query' && value.metrics.length !== 0) throw new Error('直接查询任务不得回写指标');
@@ -98,6 +107,13 @@ export function parseExecutionOutput(text, snapshot) {
     seen.add(metric.id);
   }
   return { summary: value.summary.trim(), metrics: value.metrics.map(({ id, value: metricValue, period }) => ({ id, value: metricValue, ...(period === undefined ? {} : { period }) })) };
+}
+
+function hasInternalDeliveryAppendix(summary, snapshot) {
+  if (snapshot.purpose === 'query' || !snapshot.card || /过程记录|执行记录|运行记录|工作日志|执行复盘/.test(snapshot.goal ?? '')) return false;
+  const tail = summary.trim().split(/\r?\n/).at(-1).trim();
+  return /^\s*(?:\*\*)?说明\s*[:：]/.test(tail)
+    && /(?:本次未连接外部项目账号或数据源|没有可回写的指标\s*[，,；;]?\s*metrics\s*(?:为空|为\s*\[\s*\]))/i.test(tail);
 }
 
 function eventFromFrame(frame) {
@@ -308,7 +324,8 @@ export function createEventCollector({ requestId, snapshot, complete, fail, inte
         try {
           result = parseExecutionOutput(answer, snapshot);
         } catch (error) {
-          await fail(error?.message ?? 'Agent 返回内容校验失败', { ...diagnostic, code: 'RESULT_FORMAT_INVALID' });
+          const code = error?.code === 'RESULT_INTERNAL_EXECUTION_APPENDIX' ? error.code : 'RESULT_FORMAT_INVALID';
+          await fail(error?.message ?? 'Agent 返回内容校验失败', { ...diagnostic, code });
           return true;
         }
         try {
@@ -1119,13 +1136,64 @@ export class HandoffExecutor {
     };
   }
 
+  async reconcileColdWorkflowSlots() {
+    const { activeCount, maxConcurrent } = this.store.getExecutionSettings();
+    if (activeCount < maxConcurrent || this.closed || this.maintenance?.isActive()
+      || typeof this.sessionController?.follow !== 'function') return [];
+    const candidates = this.store.listColdInterruptedWorkflowExecutions();
+    const terminals = await Promise.all(candidates.map(task => this.#readColdWorkflowTerminal(task)));
+    return terminals.filter(Boolean);
+  }
+
+  async #readColdWorkflowTerminal(task) {
+    const { sessionId, requestId } = task.execution;
+    if (this.watches.has(task.id)) return;
+    const close = new AbortController();
+    const signal = AbortSignal.any([close.signal, AbortSignal.timeout(1500)]);
+    let iterator;
+    try {
+      iterator = this.sessionController.follow({ address: { kind: 'session', sessionId } }, signal)[Symbol.asyncIterator]();
+      const first = await iterator.next();
+      const snapshot = first.value;
+      if (first.done || snapshot?.type !== 'snapshot' || signal.aborted
+        || !Number.isSafeInteger(snapshot.cursor) || snapshot.cursor < 0) return;
+      const tail = eventFromFrame(snapshot).at(-1);
+      if (tail?.seq !== snapshot.cursor || tail?.type !== 'turn/end' || tail.data?.reason?.kind !== 'aborted') return;
+      const events = await snapshotHistory(this.sessionController, sessionId, requestId, snapshot, signal);
+      if (!events.length || events.some((event, index) => event.seq !== events[0].seq + index)) return;
+      let diagnostic;
+      const collect = createEventCollector({ requestId, snapshot: task.snapshot,
+        fail: (_message, value) => { diagnostic = value; },
+        complete: () => {} });
+      for (const event of events) {
+        if (await collect(event)) {
+          if (event.seq !== snapshot.cursor || diagnostic?.reasonKind !== 'aborted') return;
+          break;
+        }
+      }
+      if (diagnostic?.reasonKind !== 'aborted' || this.closed || this.maintenance?.isActive() || signal.aborted) return;
+      const latest = this.store.getHandoff(task.id);
+      if (latest?.execution.status !== 'interrupted' || latest.execution.requestId !== requestId
+        || latest.execution.sessionId !== sessionId || this.watches.has(task.id)) return;
+      const terminal = this.store.failHandoffExecution(task.id, '原 DSH 回合在重开前已中止。已释放执行名额，原会话可查。', 'failed', diagnostic, { sessionId, requestId });
+      if (terminal?.execution.status === 'failed' && terminal.execution.requestId === requestId) return { handoffId: task.id, diagnostic };
+    } catch {
+      // Unavailable or incomplete history is not proof that a slot can be released.
+    } finally {
+      close.abort();
+      try { await iterator?.return?.(); } catch {}
+    }
+  }
+
   async refresh(handoffId) {
     const activeWatch = this.watches.get(handoffId);
     if (activeWatch && this.store.getExecutionSlotPark?.(handoffId)?.status === 'parked') await activeWatch.promise;
     const handoff = this.store.getHandoff(handoffId);
     if (!handoff) throw new Error('handoff-not-found');
     const { sessionId, requestId, status, modelSelection } = handoff.execution;
-    if (!sessionId || !requestId || !['starting', 'running', 'interrupted'].includes(status) || this.closed || this.watches.has(handoffId)) return handoff;
+    // A live launch may have reserved its session ID before DSH has created it.
+    if (!sessionId || !requestId || !['starting', 'running', 'interrupted'].includes(status) || this.closed
+      || this.scheduler.isLaunching?.(handoffId) || this.watches.has(handoffId)) return handoff;
     if (!this.agentRegistry?.get?.(sessionId)) return this.reconcile(handoffId);
 
     const validated = modelSelection ? await this.#resolveExecutionModel(handoff.agentId, modelSelection) : null;
@@ -1143,7 +1211,8 @@ export class HandoffExecutor {
     const handoff = this.store.getHandoff(handoffId);
     if (!handoff) throw new Error('handoff-not-found');
     if (!handoff.execution.sessionId || !handoff.execution.requestId || handoff.execution.status === 'pending'
-      || handoff.execution.status === 'completed' || handoff.execution.status === 'failed') return handoff;
+      || handoff.execution.status === 'completed' || handoff.execution.status === 'failed'
+      || this.scheduler.isLaunching?.(handoffId)) return handoff;
     if (this.agentRegistry?.get?.(handoff.execution.sessionId)) return this.refresh(handoffId);
     let reader;
     try {
@@ -1465,7 +1534,11 @@ export class HandoffExecutor {
       throw new Error('continuation-managed-session-unavailable');
     }
     const needsRotation = governedNewSession || ready.length === 1 || !liveAgent || this.store.hasRequiredSessionGovernanceEvent?.(sourceSessionId) === true;
-    if (needsRotation && priorChoice?.nativeSessionSettings) throw new Error('continuation-native-session-settings-reselection-required');
+    const selection = authorizationJson.nativeReselection?.selection;
+    if (selection && (!needsRotation || this.nativeSessionSettings?.matches?.(selection) !== true)) {
+      throw new Error('continuation-native-session-settings-changed');
+    }
+    if (needsRotation && priorChoice?.nativeSessionSettings && !selection) throw new Error('continuation-native-session-settings-reselection-required');
     if (needsRotation) {
       const packet = ready[0]?.resumePacket ?? resumePacket;
       if (ready.length === 1 && (packet?.summaryDigest !== resumePacket.summaryDigest
@@ -1481,8 +1554,10 @@ export class HandoffExecutor {
         if (safeBoundary?.status !== 'ready') throw new Error(safeBoundary?.reason ?? 'continuation-governance-packet-stale');
       }
       sessionId = `session-${randomUUID()}`;
-      const created = await this.sessionController.create({ cwd: this.cwd, sessionId });
-      if (created?.sessionId !== sessionId) throw new Error('dsh-session-create-identity-mismatch');
+      if (!selection) {
+        const created = await this.sessionController.create({ cwd: this.cwd, sessionId });
+        if (created?.sessionId !== sessionId) throw new Error('dsh-session-create-identity-mismatch');
+      }
       managedSession = false;
     } else {
       const agent = this.#liveAgentForSession(sourceSessionId, true);
@@ -1501,7 +1576,7 @@ export class HandoffExecutor {
       fromRequestId: sourceRequestId, targetSessionId: sessionId, targetRequestId: requestId, switchIntentId: rotationIntentId });
     const boundSwitchIntent = this.store.getAgentSessionSwitchRequests?.({ taskId: handoffId })
       ?.some((item) => item.status === 'draining' && item.targetSessionId === sessionId && item.targetRequestId === requestId);
-    if (boundSwitchIntent) this.precreatedSessions.add(sessionId);
+    if (boundSwitchIntent && !selection) this.precreatedSessions.add(sessionId);
     const operation = Promise.resolve().then(() => this.#startClaimed(claim, { managedSession, resumePacket,
       sourceSessionId }));
     return operation;

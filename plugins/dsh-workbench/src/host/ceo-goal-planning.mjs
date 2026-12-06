@@ -2,12 +2,41 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { normalizeCeoGoalPlan, parseCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
 import { agentInput } from '../client/schemas.mjs';
+import { ceoGoalRouting } from './ceo-goal-routing.mjs';
+import { createCeoGoalAutomation } from './ceo-goal-automation.mjs';
 import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const canAnswerAgain = new Set(['clarification', 'question', 'invalid', 'failed', 'stale']);
 
-export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction }) {
+function namedBusinessCards(cards, goal, chosenCardId, clarification) {
+  const chosen = cards.find(card => card.id === chosenCardId);
+  const leading = goal.trim().replace(/^请\s*/u, '');
+  const addressed = leading.match(/^(?:帮我(?:给|为|在)?|帮|给|为|替|在|针对|沿用)\s*(.+)/u);
+  const labels = card => [card.title, card.projectName].filter(Boolean);
+  const names = [...new Set(cards.flatMap(labels))].sort((a, b) => b.length - a.length);
+  const named = new Set();
+  let remaining = addressed?.[1] ?? leading;
+  while (remaining) {
+    const quoted = remaining.match(/^[“「『"]([^”」』"]+)[”」』"]/u);
+    const name = quoted ? quoted[1].trim() : names.find(candidate => remaining.startsWith(candidate));
+    if (!name || !names.includes(name)) break;
+    const end = remaining.slice(quoted?.[0].length ?? name.length).trimStart();
+    const next = end.match(/^(?:以及|或者|和|与|及|或|、)\s*(.+)/u);
+    if (!addressed && !/^[:：]/u.test(end) || !quoted && !next && end
+      && !/^(?:[:：，,]|(?:(?:中|里|内|下)\s*)?(?:写|做|制作|剪|改|修|加|新增|添加|实现|开发|整理|准备|完成|编写|优化|输出|把))/u.test(end)) break;
+    named.add(name);
+    remaining = next?.[1] ?? '';
+  }
+  const matches = cards.filter(card => labels(card).some(label => named.has(label)));
+  if (chosen && (!matches.length || named.size === 1 && matches.includes(chosen))) return [chosen];
+  if (chosen && !matches.includes(chosen)) matches.push(chosen);
+  if (matches.length < 2 || !clarification) return matches;
+  const choice = matches.filter(card => labels(card).includes(clarification));
+  return choice.length === 1 ? choice : matches;
+}
+
+export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction, automationDependencies = null }) {
   const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_plans WHERE target_id=?');
   const targetRow = store.db.prepare('SELECT revision,card_id FROM workbench_unassigned_targets WHERE id=?');
   const findLegacyStaffing = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workbench_ceo_plan_staffing'").get()
@@ -20,11 +49,17 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
   };
   const cardOption = ({ id, title, projectName, responsibleAgentId }) => ({ id, title, projectName, responsibleAgentId });
   const memberOption = ({ id, name, projectName, roleLabel }) => ({ id, name, projectName, roleLabel });
+  const availableCards = chosenCardId => store.listCards().filter(card => card.id === chosenCardId || card.id !== 'dsh-workbench-default-card-v1-project');
 
   function read(targetId) {
+    const state = readPlan(targetId);
+    return automation ? automation.read(targetId, state) : state;
+  }
+
+  function readPlan(targetId) {
     const row = find.get(targetId);
     if (!row) return { status: 'idle' };
-    if (row.receipt_json) return { status: 'applied', receipt: JSON.parse(row.receipt_json) };
+    if (row.receipt_json) return { status: 'applied', handoffId: row.handoff_id, receipt: JSON.parse(row.receipt_json) };
     const { staffing, ...scope } = JSON.parse(row.scope_json);
     const task = store.getHandoff(row.handoff_id);
     const current = targetRow.get(targetId);
@@ -39,6 +74,8 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     const proposedCard = proposal?.kind === 'existing' ? store.getCard(proposal.cardId) : null;
     const cardChanged = proposal?.kind === 'existing' && (!proposedCard || proposedCard.archivedAt
       || digest(scope.cards.find(card => card.id === proposal.cardId)) !== digest(cardOption(proposedCard)));
+    const namedBusinessChanged = scope.businessCardIds?.length === 1 && proposal?.kind === 'existing'
+      && !sameNamedBusiness(task.goal, scope);
     let staffedOwnerId = null;
     const hire = proposal && (staffing ?? findLegacyStaffing?.get(row.handoff_id));
     const expectedProject = proposal?.kind === 'existing' ? proposedCard?.projectName : proposal?.projectName;
@@ -50,7 +87,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     }
     return { handoffId: row.handoff_id, scope,
       ...(staffedOwnerId && { staffedOwnerId }),
-      status: current?.revision !== row.target_revision || unassignedTargetHandoff.get(targetId) || cardChanged ? 'stale'
+      status: current?.revision !== row.target_revision || unassignedTargetHandoff.get(targetId) || cardChanged || namedBusinessChanged ? 'stale'
         : status === 'completed' ? proposal?.kind === 'clarification' ? 'clarification'
           : proposal?.kind === 'question' ? 'question' : proposal ? 'ready' : 'invalid'
           : status === 'pending' ? 'prepared' : ['queued', 'starting', 'running'].includes(status) ? 'working'
@@ -59,8 +96,12 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     };
   }
 
-  function prepare({ targetId, previousHandoffId = null, clarification = '', confirmedRewriteDigest = null }) {
-    requireOwner();
+  function sameNamedBusiness(goal, scope) {
+    const cards = namedBusinessCards(availableCards(scope.chosenCardId), goal, scope.chosenCardId, scope.clarification);
+    return cards.length === 1 && cards[0].id === scope.businessCardIds[0];
+  }
+  function prepare({ targetId, previousHandoffId = null, clarification = '', confirmedRewriteDigest = null }, automated = false) {
+    if (!automated) requireOwner();
     if (typeof clarification !== 'string' || clarification.trim().length > 500) throw new Error('ceo-plan-invalid-clarification');
     const answer = clarification.trim();
     return store.transaction(() => {
@@ -77,13 +118,27 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       const confirming = prior?.status === 'clarification';
       if (confirming && confirmedRewriteDigest !== prior.proposalDigest) throw new Error('ceo-plan-rewrite-confirmation-required');
       const confirmedRewrite = confirming ? prior.proposal.rewrite : prior?.status !== 'stale' ? prior?.scope?.confirmedRewrite : null;
-      const cards = store.listCards().sort((a, b) => Number(b.id === current.card_id) - Number(a.id === current.card_id)
-        || Number(target.goal.includes(b.title)) - Number(target.goal.includes(a.title))).slice(0, 24).map(cardOption);
+      const routing = automated ? ceoGoalRouting(target.goal) : null;
+      const activeCards = automated || prior?.scope?.businessCardIds?.length ? availableCards(current.card_id) : store.listCards();
+      if (automated && current.card_id && !activeCards.some(card => card.id === current.card_id)) throw new Error('ceo-plan-card-changed');
+      const businessCards = automated || prior?.scope?.businessCardIds?.length
+        ? namedBusinessCards(activeCards, target.goal, current.card_id, answer) : [];
+      if (automated && previous && prior?.proposal?.businessConflict && (businessCards.length !== 1
+        || businessCards[0].id !== prior.scope.businessCardIds?.[0])) throw new Error('ceo-plan-business-changed');
+      if (automated && previous && businessCards.length !== 1) throw new Error('ceo-plan-business-choice-required');
+      const cards = (businessCards.length ? businessCards : activeCards).sort((a, b) => Number(b.id === current.card_id) - Number(a.id === current.card_id)
+        || Number(target.goal.includes(b.title)) - Number(target.goal.includes(a.title))
+        || Number(b.projectName === routing?.projectName) - Number(a.projectName === routing?.projectName)).slice(0, 24).map(cardOption);
       const chosenOwners = new Set(cards.map(card => card.responsibleAgentId).filter(Boolean));
-      const members = store.listAgents().filter(agent => agent.id !== DEFAULT_CEO_AGENT_ID && agent.status === 'enabled')
+      const projectNames = new Set(businessCards.map(card => card.projectName));
+      const members = store.listAgents().filter(agent => agent.id !== DEFAULT_CEO_AGENT_ID && agent.status === 'enabled'
+        && (!businessCards.length || !agent.projectName || projectNames.has(agent.projectName)))
         .sort((a, b) => Number(chosenOwners.has(b.id)) - Number(chosenOwners.has(a.id)))
         .slice(0, 36).map(memberOption);
       const scope = { cards, members, chosenCardId: current.card_id, clarification: answer,
+        ...(businessCards.length && { businessCardIds: businessCards.map(card => card.id) }),
+        ...(automated && previous && { businessRetry: true }),
+        ...(automated ? { automated: true, routing, fallbackProjectName: routing?.projectName ?? '通用交办' } : {}),
         ...(confirmedRewrite && { confirmedRewrite, confirmedRewriteDigest: confirming ? prior.proposalDigest : prior.scope.confirmedRewriteDigest }) };
       const task = store.createHandoff({ requestId: randomUUID(), goal: target.goal, cardId: null,
         agentId: DEFAULT_CEO_AGENT_ID, query: true, queryScope: { version: 1, kind: 'question-only' } },
@@ -97,8 +152,8 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     });
   }
 
-  function apply({ targetId, handoffId, proposalDigest, requestId, plan: input }) {
-    requireOwner();
+  function apply({ targetId, handoffId, proposalDigest, requestId, plan: input }, automated = false, reviewerAgentId = null) {
+    if (!automated) requireOwner();
     if (requestId !== undefined && (typeof requestId !== 'string'
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) throw new Error('invalid-request-id');
     const plan = normalizeCeoGoalPlan(input);
@@ -122,7 +177,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         const live = store.getCard(plan.cardId);
         if (!frozen || !live || live.archivedAt || digest(frozen) !== digest(cardOption(live))) throw new Error('ceo-plan-card-changed');
         store.requireEligibleAgent(plan.ownerId, live.projectName);
-        if (live.responsibleAgentId && live.responsibleAgentId !== plan.ownerId) throw new Error('ceo-plan-card-owner-changed');
+        if (!automated && live.responsibleAgentId && live.responsibleAgentId !== plan.ownerId) throw new Error('ceo-plan-card-owner-changed');
         card = live.responsibleAgentId ? live : store.saveCard({ ...live, responsibleAgentId: plan.ownerId });
       } else {
         store.requireEligibleAgent(plan.ownerId, plan.projectName);
@@ -131,11 +186,15 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       }
       store.updateUnassignedTargetCard({ targetId, cardId: card.id, expectedCardId: expected.card_id });
       const root = unassignedTargetHandoff.create(targetId);
-      const workflow = goalWorkflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized', steps: plan.steps });
-      const dispatched = goalWorkflow.update({ handoffId: root.id, action: 'dispatch',
-        stepId: workflow.steps[0].id, agentId: plan.ownerId, attempt: 0 });
-      const firstTaskId = dispatched.steps[0].childHandoffId;
-      if (store.getHandoff(firstTaskId)?.execution.status !== 'pending') throw new Error('ceo-plan-dispatch-unconfirmed');
+      const steps = automated ? plan.steps.map(step => ({ ...step, assigneeId: plan.ownerId, reviewerAgentId })) : plan.steps;
+      const workflow = goalWorkflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized', steps });
+      let firstTaskId = null;
+      if (!automated) {
+        const dispatched = goalWorkflow.update({ handoffId: root.id, action: 'dispatch',
+          stepId: workflow.steps[0].id, agentId: plan.ownerId, attempt: 0 });
+        firstTaskId = dispatched.steps[0].childHandoffId;
+        if (store.getHandoff(firstTaskId)?.execution.status !== 'pending') throw new Error('ceo-plan-dispatch-unconfirmed');
+      }
       const receipt = { targetId, cardId: card.id, handoffId: root.id, firstTaskId, ...(requestId && { requestId }) };
       store.db.prepare('UPDATE workbench_ceo_goal_plans SET confirmation_digest=?, receipt_json=? WHERE target_id=?')
         .run(confirmationDigest, JSON.stringify(receipt), targetId);
@@ -148,9 +207,11 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     const project = typeof projectName === 'string' ? projectName.trim() : '';
     if (!project || project.length > 120 || input?.projectName !== project
       || typeof input?.requestId !== 'string') throw new Error('ceo-plan-staffing-project-mismatch');
+    const roleLabel = read(targetId).automation?.approvalRole;
     let staffingState;
-    return store.createAgent(agentInput().parse(input), { plannedProject: {
+    const save = store.createAgent(agentInput().parse(input), { plannedProject: {
       binding: [targetId, handoffId, proposalDigest, project],
+      roleLabel,
       admit(savedProject) {
         if (savedProject !== project) throw new Error('ceo-plan-staffing-project-mismatch');
         const current = read(targetId);
@@ -161,7 +222,11 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         const card = proposal.kind === 'existing' ? current.scope.cards.find(item => item.id === proposal.cardId) : null;
         const proposalProject = card ? card.projectName : proposal.projectName;
         if (card && proposalProject !== savedProject) throw new Error('ceo-plan-staffing-project-mismatch');
-        if (!proposal.ownerId && !card?.responsibleAgentId && proposalProject === savedProject) staffingState = current;
+        if (current.scope.automated) {
+          if (proposalProject !== savedProject) throw new Error('ceo-plan-staffing-project-mismatch');
+          if (!roleLabel || roleLabel !== current.automation?.approvalRole) throw new Error('ceo-plan-staffing-not-ready');
+          staffingState = current;
+        } else if (!proposal.ownerId && !card?.responsibleAgentId && proposalProject === savedProject) staffingState = current;
       },
       onSaved(agent) {
         if (!staffingState) return;
@@ -169,13 +234,24 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         if (saveStaffing.run(agent.id, project, targetId, handoffId).changes !== 1) throw new Error('ceo-plan-stale');
       },
     } });
+    return save.then(async saved => {
+      const current = readPlan(targetId);
+      if (current.scope?.automated && current.staffedOwnerId === saved.id) await automation?.resumeStaffing(targetId);
+      return saved;
+    });
   }
 
+  const automation = automationDependencies && createCeoGoalAutomation({ store, goalWorkflow, readPlan, prepare, apply,
+    ...automationDependencies });
+  if (automation) automationDependencies.attach?.(automation);
   return Object.freeze({
     saveCeoPlanningTarget(input) { requireOwner(); return store.saveUnassignedTarget(input); },
     getCeoGoalPlan({ targetId }) { requireOwner(); return read(targetId); },
-    prepareCeoGoalPlan: prepare,
+    prepareCeoGoalPlan: input => prepare(input),
     createCeoStaffingAgent,
-    applyCeoGoalPlan: apply,
+    applyCeoGoalPlan: input => apply(input),
+    ...(automation ? {
+      beginCeoGoal(input) { requireOwner(); return automation.begin(input); },
+    } : {}),
   });
 }

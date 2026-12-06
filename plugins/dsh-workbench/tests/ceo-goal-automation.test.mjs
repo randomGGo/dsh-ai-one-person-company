@@ -1,0 +1,543 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { afterEach, expect, it } from 'vitest';
+import { createDesktopProduct } from '../src/host/desktop-product.mjs';
+import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+import { HandoffExecutor, buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
+import { PREVIEW_HR_AGENT_ID } from '../src/host/preview-company-roles.mjs';
+import { WorkbenchStore } from '../src/host/store.mjs';
+import { canExecuteCeoSpecialty, ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
+import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
+import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../src/shared/default-organization.mjs';
+
+const fixtures = [];
+const model = 'fixed-model';
+
+async function fixture() {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ceo-automatic-handoff-'));
+  const store = new WorkbenchStore(stateDir);
+  const context = { stateDir, store };
+  fixtures.push(context);
+  ensureDefaultOrganization(store);
+  const workspacePath = fs.realpathSync.native(stateDir);
+  const workspaceSelection = { workspaceId: 'isolated-workspace', workspacePath, workspaceCanonicalPath: workspacePath,
+    permissionPreset: 'workspace-write', presetSpec: { sandbox: 'workspace-write', approval: 'ask' } };
+  const nativeSessionSettings = {
+    matches: (input) => input?.workspaceId === workspaceSelection.workspaceId && input.workspaceCanonicalPath === workspacePath,
+    bind: ({ workspaceId, permissionPreset }) => {
+      expect({ workspaceId, permissionPreset }).toEqual({ workspaceId: workspaceSelection.workspaceId, permissionPreset: 'workspace-write' });
+      return workspaceSelection;
+    },
+  };
+  const product = await createDesktopProduct({ store, stateDir, nativeSessionSettings, getModelCatalog: async () => ({
+    default: { provider: 'fixed-provider', model },
+    groups: [{ id: 'fixed-provider', name: 'Fixed', models: [{ id: model, name: 'Fixed' }] }],
+  }) });
+  context.product = product;
+  const starts = [];
+  store.setExecutionConcurrency(4);
+  const executor = {
+    isNativeExecutionReady: () => true,
+    start(handoffId) {
+      const authorization = store.getNativeTextAuthorization(handoffId);
+      expect(authorization).toMatchObject({ status: 'active', provider: 'fixed-provider', model, allowArchiveExcerpts: false });
+      store.queueHandoffExecution(handoffId);
+      const requestId = randomUUID();
+      const sessionId = `session-${randomUUID()}`;
+      const task = store.claimNextQueuedExecution(requestId, sessionId, handoffId);
+      expect(task.id).toBe(handoffId);
+      store.setHandoffExecutionModelSelection(handoffId, requestId, sessionId, authorization.modelSelection);
+      store.recordAgentSession({ employeeId: task.agentId, taskId: task.id, sessionId, modelSelection: authorization.modelSelection,
+        scopeDigest: createHash('sha256').update(task.id).digest('hex') });
+      store.markHandoffPromptIntent(task.id, requestId, sessionId, authorization.authorizationId);
+      store.markHandoffRunning(task.id);
+      starts.push(task.id);
+      return store.getHandoff(task.id);
+    },
+  };
+  product.attachExecutor(executor);
+  const call = (method, input) => product.invokeOwnerAction(method, [input]);
+  const save = goal => call('saveCeoPlanningTarget', { requestId: randomUUID(), goal });
+  const begin = targetId => call('beginCeoGoal', { targetId });
+  const read = targetId => call('getCeoGoalPlan', { targetId });
+  const complete = async (id, response) => {
+    const task = store.getHandoff(id);
+    const output = parseExecutionOutput(JSON.stringify(response), task.snapshot);
+    store.completeHandoffExecution(id, task.execution.sessionId, output, task.execution.requestId);
+    await product.onHandoffTerminal(id);
+  };
+  return { store, starts, begin, save, read, complete, call, workspaceSelection, product, executor };
+}
+
+afterEach(async () => {
+  for (const { product, store, stateDir } of fixtures.splice(0)) {
+    await product?.close();
+    store.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+const oneStep = [{ title: '完成本次交付', checks: ['覆盖已确认的目标'] }];
+
+it('leaves saved goals idle and deduplicates CEO start, then dispatches and launches without an Owner step', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  expect(store.listAgents()).toHaveLength(5);
+  const target = await save('替 AI一人公司 整理三条公开发布说明要点');
+  expect((await read(target.id)).status).toBe('idle');
+  const [first, duplicate] = await Promise.all([begin(target.id), begin(target.id)]);
+  expect(first).toMatchObject({ status: 'working', progress: { phase: 'running', sessionId: expect.any(String) } });
+  expect(duplicate.handoffId).toBe(first.handoffId);
+  expect(starts).toEqual([first.handoffId]);
+  await complete(first.handoffId, { kind: 'existing', reason: '沿用已有项目', cardRef: 'C1', steps: oneStep });
+  const dispatched = await read(target.id);
+  expect(dispatched).toMatchObject({ status: 'applied', automation: { status: 'in-progress' },
+    receipt: { firstTaskId: expect.any(String) }, executionProgress: { phase: 'running', sessionId: expect.any(String) } });
+  expect(starts).toEqual([first.handoffId, dispatched.receipt.firstTaskId]);
+  expect(store.db.prepare('SELECT max_dispatches,max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
+    .get(dispatched.receipt.handoffId)).toMatchObject({ max_dispatches: 4, max_model_requests: 8 });
+  await complete(dispatched.receipt.firstTaskId, { version: 1, summary: '合成交付内容', metrics: [] });
+  const review = await read(target.id);
+  expect(review.executionProgress).toMatchObject({ phase: 'running', agentName: '任务拆分与验收 Agent', sessionId: expect.any(String) });
+  expect(starts).toHaveLength(3);
+});
+
+it.each(['existing','new'])('retries a wrong %s plan once without asking when the original business is clear', async kind => {
+  const { store, save, begin, read, complete, starts, product } = await fixture();
+  const intended = store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
+  const other = store.saveCard({ title: '合成门店项目', projectName: '门店业务', description: '' });
+  const worker = await store.createAgent({ name: '通用助理', roleLabel: '综合执行' });
+  const target = await save('给「合成库存项目」整理一份接手要点');
+  const ceo = await begin(target.id);
+  const input = kind === 'existing' ? { cardId: other.id } : { title: '新交办', projectName: '通用交办' };
+  await complete(ceo.handoffId, { kind, ...input, ownerId: worker.id, reason: '模型选了其他业务', steps: oneStep });
+  const retry = await read(target.id);
+  expect(retry).toMatchObject({ status: 'working', scope: { businessCardIds: [intended.id], businessRetry: true } });
+  expect(retry.handoffId).not.toBe(ceo.handoffId);
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+  await Promise.all([begin(target.id), product.onHandoffTerminal(ceo.handoffId)]);
+  expect(starts).toEqual([ceo.handoffId, retry.handoffId]);
+  await complete(retry.handoffId, { kind: 'existing', cardId: intended.id, ownerId: worker.id, reason: '原业务', steps: oneStep });
+  const assigned = await read(target.id);
+  expect(assigned).toMatchObject({ status: 'applied', receipt: { targetId: target.id, cardId: intended.id }, automation: { status: 'in-progress' } });
+  expect(starts).toEqual([ceo.handoffId, retry.handoffId, assigned.receipt.firstTaskId]);
+  expect(store.listCards().some(card => card.title === '新交办')).toBe(false);
+  expect(store.db.prepare('SELECT max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
+    .get(assigned.receipt.handoffId)).toMatchObject({ max_model_requests: 7 });
+});
+
+it('stops a second conflicting proposal before staffing or dispatch', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const intended = store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
+  const target = await save('给「合成库存项目」整理一份接手要点');
+  const ceo = await begin(target.id);
+  const wrong = { kind: 'new', title: '错误新交办', projectName: '通用交办', reason: '错误业务', steps: oneStep };
+  await complete(ceo.handoffId, wrong);
+  const retry = await read(target.id);
+  await complete(retry.handoffId, wrong);
+  await begin(target.id);
+  expect(await read(target.id)).toMatchObject({ status: 'question', proposal: { businessConflict: true, question: expect.stringContaining(intended.title) },
+    automation: { status: 'needs-clarification' } });
+  expect(starts).toEqual([ceo.handoffId, retry.handoffId]);
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+});
+
+it.each([
+  ['major action', '给「合成库存项目」正式上线新版', 'execution-boundary'],
+  ['normal action', '给「合成库存项目」整理交接要点', 'ceo-plan-business-changed'],
+])('does not spend a retry when blocked by %s', async (label, goal, reason) => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const intended = store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  if (label === 'normal action') store.saveCard({ title: intended.title, projectName: '二期库存', description: '' });
+  await complete(ceo.handoffId, { kind: 'new', title: '错误新交办', projectName: '通用交办', reason: '错误业务', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ automation: { reason } });
+  expect(starts).toEqual([ceo.handoffId]);
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+});
+
+it('does not auto-retry a model question using the same label as a host conflict', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
+  const target = await save('给「合成库存项目」整理一份接手要点');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'question', reason: '拟案归属与原目标冲突', question: '谁使用这份交接要点？', businessConflict: true });
+  expect(await read(target.id)).toMatchObject({ status: 'question', proposal: { question: '谁使用这份交接要点？' } });
+  expect(starts).toEqual([ceo.handoffId]);
+});
+
+it('does not let a model break a title collision and accepts an explicit project choice', async () => {
+  const { store, save, begin, read, complete, starts, call } = await fixture();
+  const a = store.saveCard({ title: '合成库存项目', projectName: '合成一期库存', description: '' });
+  const b = store.saveCard({ title: '合成库存项目', projectName: '合成二期库存', description: '' });
+  const worker = await store.createAgent({ name: '综合助理', roleLabel: '综合执行' });
+  const target = await save('为合成库存项目整理一份接手要点');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', cardId: a.id, ownerId: worker.id, reason: '模型猜测归属', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ status: 'question', proposal: { question: expect.stringContaining('同名') } });
+  expect(starts).toEqual([ceo.handoffId]);
+  const selection = { targetId: target.id, previousHandoffId: ceo.handoffId };
+  await expect(call('beginCeoGoal', { ...selection, clarification: a.title })).rejects.toThrow('ceo-plan-business-choice-required');
+  expect(starts).toEqual([ceo.handoffId]);
+  const answer = { ...selection, clarification: b.projectName };
+  const [selected, repeated] = await Promise.all([call('beginCeoGoal', answer), call('beginCeoGoal', answer)]);
+  expect(selected.scope.cards.map(card => card.id)).toEqual([b.id]);
+  expect(repeated.handoffId).toBe(selected.handoffId);
+  expect(starts).toEqual([ceo.handoffId, selected.handoffId]);
+  await complete(selected.handoffId, { kind: 'existing', cardId: b.id, ownerId: worker.id, reason: '已明确所属项目', steps: oneStep });
+  const assigned = await read(target.id);
+  expect(assigned).toMatchObject({ status: 'applied', receipt: { targetId: target.id, cardId: b.id }, automation: { status: 'in-progress' } });
+  await call('beginCeoGoal', answer);
+  expect(starts).toEqual([ceo.handoffId, selected.handoffId, assigned.receipt.firstTaskId]);
+  expect(store.db.prepare('SELECT max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
+    .get(assigned.receipt.handoffId)).toMatchObject({ max_model_requests: 7 });
+});
+
+it('directs indistinguishable business names to explicit card selection instead of another guess', async () => {
+  const { store, save, begin, read, complete, starts, call } = await fixture();
+  const name = '合成同名库存';
+  const first = store.saveCard({ title: name, projectName: name, description: '同名卡甲' });
+  store.saveCard({ title: name, projectName: name, description: '同名卡乙' });
+  const target = await save('给「合成同名库存」整理一份接手要点');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', cardId: first.id, reason: '错误地猜测同名卡', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ status: 'question', proposal: { question: expect.stringContaining('手动安排') } });
+  await expect(call('beginCeoGoal', { targetId: target.id, previousHandoffId: ceo.handoffId, clarification: name }))
+    .rejects.toThrow('ceo-plan-retry-unavailable');
+  expect(starts).toEqual([ceo.handoffId]);
+});
+it('does not pick only the first of two explicitly named businesses', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const a = store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
+  store.saveCard({ title: '合成门店项目', projectName: '门店业务', description: '' });
+  const target = await save('给「合成库存项目」和「合成门店项目」整理一份接手要点');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'question', reason: '不明确', question: '该怎么做？' });
+  expect(await read(target.id)).toMatchObject({ status: 'question', proposal: {
+    question: expect.stringMatching(/(?:库存业务.*门店业务|门店业务.*库存业务)/u),
+  } });
+  expect(starts).toEqual([ceo.handoffId]);
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+  expect(store.getCard(a.id).responsibleAgentId).toBeNull();
+});
+it('asks when a previously selected card conflicts with a named business', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const previous = store.saveCard({ title: '合成旧归属', projectName: '合成旧项目', description: '' });
+  store.saveCard({ title: '合成库存项目', projectName: '合成库存业务', description: '' });
+  const target = await save('给「合成库存项目」整理一份接手要点');
+  store.updateUnassignedTargetCard({ targetId: target.id, cardId: previous.id, expectedCardId: null });
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', cardId: previous.id, reason: '错用旧归属', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ status: 'question', proposal: {
+    question: expect.stringMatching(/(?:合成库存业务.*合成旧项目|合成旧项目.*合成库存业务)/u),
+  } });
+  expect(store.getUnassignedTarget(target.id).cardId).toBe(previous.id);
+  expect(starts).toEqual([ceo.handoffId]);
+});
+it('rechecks a named business before dispatch when a second same-title card appears', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const requested = store.saveCard({ title: '合成库存项目', projectName: '合成一期库存', description: '' });
+  const worker = await store.createAgent({ name: '通用助理', roleLabel: '综合执行' });
+  const target = await save('为合成库存项目整理一份接手要点');
+  const ceo = await begin(target.id);
+  store.saveCard({ title: requested.title, projectName: '合成二期库存', description: '' });
+  await complete(ceo.handoffId, { kind: 'existing', cardId: requested.id, ownerId: worker.id, reason: '拟案开始时唯一', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ status: 'stale' });
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+  expect(starts).toEqual([ceo.handoffId]);
+});
+
+it('uses an independent HR query to reuse an existing specialist and stops file work before unapproved access', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const card = store.saveCard({ title: '合成库存项目', projectName: '合成库存项目', description: '' });
+  const programmer = await store.createAgent({ name: '合成开发者', projectName: '合成库存项目', roleLabel: '软件开发' });
+  const target = await save('给合成库存项目加一个导出按钮');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用库存项目并补足编码能力', cardRef: 'C1',
+    missingRole: '软件开发', steps: oneStep });
+  const staffing = await read(target.id);
+  expect(staffing).toMatchObject({ automation: { status: 'staffing' }, staffingProgress: { phase: 'running' }, routing: { kind: 'software' } });
+  const hr = store.getHandoff(staffing.staffingProgress.handoffId);
+  expect(hr.agentId).toBe(PREVIEW_HR_AGENT_ID);
+  expect(buildExecutionPrompt(hr.snapshot)).toContain('先查能否复用');
+  const ref = hr.snapshot.ceoStaffingScope.candidates.find(candidate => candidate.id === programmer.id).ref;
+  await complete(hr.id, { agentRef: ref, reason: '已有专职开发者' });
+  expect(await read(target.id)).toMatchObject({ status: 'applied', automation: { status: 'needs-workspace' },
+    businessName: '合成库存项目', receipt: { cardId: card.id, firstTaskId: null } });
+  expect(starts).toEqual([ceo.handoffId, hr.id]);
+  expect(store.listAgents()).toHaveLength(6);
+});
+
+it.each([
+  ['软件开发', '给合成库存项目写 Python CSV 去重脚本', '实现去重脚本', '软件开发 Agent', '视频剪辑 Agent'],
+  ['导演', '给合成库存项目写一段视频脚本与分镜', '写脚本与分镜', '视频导演 Agent', '软件开发 Agent'],
+])('checks HR when the CEO assigns specialist work to the project manager (%s)', async (role, goal, title, specialistName, unrelatedName) => {
+  const { store, save, begin, read, complete, starts, call, workspaceSelection } = await fixture();
+  const projectName = '合成库存项目';
+  const card = store.saveCard({ title: projectName, projectName, description: '', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const specialist = await store.createAgent({ name: specialistName });
+  const unrelated = await store.createAgent({ name: unrelatedName, projectName });
+  const otherProject = store.saveCard({ title: '隔离外部项目', projectName: '隔离外部项目', description: '' });
+  const outside = await store.createAgent({ name: specialistName, projectName: otherProject.projectName });
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  const step = { ...oneStep[0], title, ...(role === '软件开发' && { executionKind: 'file_write', requiredFiles: ['dedup_csv.py'] }) };
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用库存项目的负责人', cardId: card.id,
+    ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID, steps: [step] });
+  const staffing = await read(target.id);
+  expect(staffing).toMatchObject({ status: 'ready', automation: { status: 'staffing' } });
+  expect(starts).toHaveLength(2);
+  const hr = store.getHandoff(staffing.staffingProgress.handoffId);
+  expect(hr.agentId).toBe(PREVIEW_HR_AGENT_ID);
+  expect(hr.snapshot.ceoStaffingScope.role).toBe(role);
+  expect(hr.snapshot.ceoStaffingScope.candidates.map(member => member.id)).not.toContain(DEFAULT_PROJECT_MANAGER_AGENT_ID);
+  expect(hr.snapshot.ceoStaffingScope.candidates.map(member => member.id)).not.toContain(unrelated.id);
+  expect(hr.snapshot.ceoStaffingScope.candidates.map(member => member.id)).not.toContain(outside.id);
+  const candidate = hr.snapshot.ceoStaffingScope.candidates.find(member => member.id === specialist.id);
+  expect(candidate).toBeDefined();
+  await complete(hr.id, { agentRef: candidate.ref, reason: '复用当前适合交付的专岗' });
+  const assigned = await read(target.id);
+  expect(assigned).toMatchObject({ status: 'applied', receipt: { targetId: target.id, cardId: card.id } });
+  expect(store.getCard(card.id).responsibleAgentId).toBe(DEFAULT_PROJECT_MANAGER_AGENT_ID);
+  if (role === '软件开发') {
+    expect(assigned.automation.status).toBe('needs-workspace');
+    expect(starts).toHaveLength(2);
+    const root = assigned.receipt.handoffId;
+    const saved = JSON.parse(store.db.prepare('SELECT workflow_json FROM workbench_goal_workflows WHERE handoff_id=?').get(root).workflow_json);
+    expect(() => call('updateGoalWorkflow', { handoffId: root, action: 'dispatch', stepId: saved.steps[0].id, agentId: specialist.id }))
+      .toThrow('goal-workflow-assignee-project-required');
+    expect(() => createGoalWorkflowService(store).dispatchAuthorized(root, saved.steps[0].id, randomUUID(), specialist.id))
+      .toThrow('goal-workflow-assignee-project-required');
+    const { workspaceId, permissionPreset } = workspaceSelection;
+    const fileTools = { workspaceId, permissionPreset };
+    const preview = await call('previewGoalWorkflowContinuation', { handoffId: root, fileTools });
+    await call('issueGoalWorkflowContinuation', { handoffId: root, fileTools, expectedPreviewDigest: preview.previewDigest,
+      maxDispatches: preview.maxDispatches, maxModelRequests: 8, expiresAt: Date.now() + 60_000 });
+    expect(starts).toHaveLength(3);
+    expect(store.getHandoff(starts[2]).agentId).toBe(specialist.id);
+  } else {
+    expect(assigned).toMatchObject({ automation: { status: 'in-progress' },
+      executionProgress: { phase: 'running', agentName: specialistName } });
+    expect(starts).toHaveLength(3);
+    expect(store.getHandoff(assigned.receipt.firstTaskId).agentId).toBe(specialist.id);
+  }
+});
+
+it.each(['new', 'existing'])('binds an approved HR recommendation to the original %s project without granting file access', async (kind) => {
+  const { store, save, begin, read, complete, starts, call, workspaceSelection } = await fixture();
+  const projectName = '代码项目';
+  const card = kind === 'existing' && store.saveCard({ title: projectName, projectName, description: '',
+    responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const target = await save('给代码项目写一个 Python CSV 去重脚本');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind, reason: '需要开发岗', missingRole: '软件开发',
+    ...(card ? { cardId: card.id, ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID } : { projectName, title: projectName }),
+    steps: [{ ...oneStep[0], executionKind: 'file_write', requiredFiles: ['dedup_csv.py'] }] });
+  const staffing = await read(target.id);
+  const hrId = staffing.staffingProgress.handoffId;
+  expect(starts).toEqual([ceo.handoffId, hrId]);
+  const approval = { targetId: target.id, handoffId: staffing.handoffId, proposalDigest: staffing.proposalDigest,
+    projectName, input: { requestId: randomUUID(), name: '隔离开发岗', projectName } };
+  const hire = input => call('createCeoStaffingAgent', input);
+  await expect(hire(approval)).rejects.toThrow('ceo-plan-staffing-not-ready');
+  await complete(hrId, { agentRef: null, reason: '没有可复用的开发岗' });
+  expect((await read(target.id)).automation).toMatchObject({ reason: 'staffing-no-match', approvalRole: '软件开发' });
+  await expect(hire({ ...approval, projectName: '其他项目', input: { ...approval.input, projectName: '其他项目' } }))
+    .rejects.toThrow('ceo-plan-staffing-project-mismatch');
+  const expire = store.db.prepare('UPDATE workbench_ceo_goal_automation SET expires_at=? WHERE target_id=?');
+  expire.run(Date.now() - 1, target.id);
+  expect((await read(target.id)).automation).toMatchObject({ reason: 'staffing-expired' });
+  await expect(hire(approval)).rejects.toThrow('ceo-plan-staffing-not-ready');
+  expire.run(Date.now() + 60_000, target.id);
+  expect(store.listAgents()).toHaveLength(5);
+  const [approved, duplicate] = await Promise.all([hire(approval), hire(approval)]);
+  expect(approved).toMatchObject({ roleLabel: '软件开发', projectName });
+  expect(duplicate.id).toBe(approved.id);
+  expect((await hire(approval)).id).toBe(approved.id);
+  expect(store.listAgents()).toHaveLength(6);
+  const paused = await read(target.id);
+  expect(paused).toMatchObject({ status: 'applied', automation: { status: 'needs-workspace' },
+    receipt: { targetId: target.id, firstTaskId: null } });
+  expect(starts).toEqual([ceo.handoffId, hrId]);
+  expect(store.getCard(paused.receipt.cardId).responsibleAgentId).toBe(card ? DEFAULT_PROJECT_MANAGER_AGENT_ID : approved.id);
+  const root = paused.receipt.handoffId;
+  const { workspaceId, permissionPreset } = workspaceSelection;
+  const fileTools = { workspaceId, permissionPreset };
+  const preview = await call('previewGoalWorkflowContinuation', { handoffId: root, fileTools });
+  await call('issueGoalWorkflowContinuation', { handoffId: root, fileTools, expectedPreviewDigest: preview.previewDigest,
+    maxDispatches: preview.maxDispatches, maxModelRequests: 8, expiresAt: Date.now() + 60_000 });
+  expect(starts).toHaveLength(3);
+  expect(store.getHandoff(starts[2]).agentId).toBe(approved.id);
+});
+
+it('records a major boundary and keeps the execution stage unlaunched', async () => {
+  const { save, begin, read, complete, starts } = await fixture();
+  const target = await save('将 AI一人公司 新版本正式上线');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '请求来自当前业务', cardRef: 'C1', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ status: 'ready',
+    automation: { status: 'needs-approval', reason: 'execution-boundary' } });
+  expect(starts).toEqual([ceo.handoffId]);
+});
+
+it('recognizes code maintenance, scripts and video as work types without treating research as execution', () => {
+  for (const goal of ['写一个自动整理 CSV 的 Python 脚本', '给库存项目加一个导出按钮', '修一下登录报错并补测试', '开发一个库存管理小程序']) {
+    expect(ceoGoalRouting(goal)).toMatchObject({ kind: 'software', needsWorkspace: true });
+  }
+  expect(ceoGoalRouting('为青石门店写视频脚本和分镜')).toMatchObject({ kind: 'video', needsWorkspace: false });
+  expect(ceoGoalRouting('调研如何写 Python 脚本')).toBeNull();
+});
+
+
+it.each([
+  ['帮「合成门店」写一段视频脚本和分镜，内容介绍代码怎么启动', { kind: 'video', projectName: '合成门店', needsWorkspace: false }],
+  ['给「合成门店」做一支 30 秒宣传片', { kind: 'video', projectName: '合成门店', needsWorkspace: true, requiresVideoOutput: true }],
+  ['给「合成门店」把已有素材剪成 20 秒的 MP4', { kind: 'video', projectName: '合成门店', needsWorkspace: true, requiresVideoOutput: true }],
+  ['写一个 Python 脚本，把视频素材剪成片', { kind: 'software', projectName: '代码项目', needsWorkspace: true }],
+  ['给门店写视频脚本介绍 Python', { kind: 'video', needsWorkspace: false }],
+  ['开发一个合成短视频网站', { kind: 'software', needsWorkspace: true }],
+  ['给「合成门店」写一个视频处理脚本', { kind: 'software', needsWorkspace: true }],
+  ['给现有门店系统加一个导出 MP4 成片的按钮', { kind: 'software', needsWorkspace: true }],
+  ['给合成发货项目页面加一个 MP4 下载按钮，交付 download_preview.js。', { kind: 'software', needsWorkspace: true }],
+])('uses the requested deliverable to route %s', (goal, routing) => {
+  expect(ceoGoalRouting(goal)).toMatchObject(routing);
+});
+
+it('leaves negative requests and independent mixed deliverables to planning', () => {
+  expect(ceoGoalRouting('不要写视频脚本')).toBeNull();
+  expect(ceoGoalRouting('做一支合成宣传片，再开发一个门店登录系统')).toBeNull();
+});
+
+it('recognizes the previous video and code employee labels without crossing their specialties', () => {
+  const software = { kind: 'software' };
+  const video = { kind: 'video' };
+  const developer = { name: '代码项目 Agent', roleLabel: '' };
+  const producer = { name: '合成媒体服务', roleLabel: '视频制作' };
+  expect(canExecuteCeoSpecialty(developer, software)).toBe(true);
+  expect(canExecuteCeoSpecialty(producer, video)).toBe(true);
+  expect(canExecuteCeoSpecialty(developer, video)).toBe(false);
+  expect(canExecuteCeoSpecialty(producer, software)).toBe(false);
+});
+
+it.each([true, false])('keeps an MP4 delivery paused after HR checks for an editor (available: %s)', async available => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const editor = available && await store.createAgent({ name: '合成视频剪辑 Agent', roleLabel: '视频剪辑' });
+  const target = await save('给「合成门店」把已有素材剪成 20 秒的 MP4');
+  const ceo = await begin(target.id);
+  const before = store.listCards().length;
+  await complete(ceo.handoffId, { kind: 'new', reason: '保留原视频目标', title: '合成门店', projectName: '合成门店',
+    missingRole: '软件开发', steps: [{ title: '剪出 MP4', checks: ['核对时长及播放'] }] });
+  const staffing = await read(target.id);
+  expect(staffing).toMatchObject({ automation: { status: 'staffing' }, routing: { kind: 'video', requiresVideoOutput: true } });
+  const hr = store.getHandoff(staffing.staffingProgress.handoffId);
+  expect(hr.snapshot.ceoStaffingScope.role).toBe('视频剪辑');
+  const candidate = editor && hr.snapshot.ceoStaffingScope.candidates.find(item => item.id === editor.id);
+  if (editor) expect(candidate?.ref).toBeDefined();
+  await complete(hr.id, { agentRef: candidate?.ref ?? null, reason: '完成候选核对' });
+  expect(await read(target.id)).toMatchObject({ status: 'ready',
+    automation: { status: 'blocked', reason: 'video-output-unavailable' } });
+  expect(starts).toEqual([ceo.handoffId, hr.id]);
+  expect(store.listCards()).toHaveLength(before);
+});
+
+it('reuses the exact previously approved card workspace for a later code task and stops after revocation', async () => {
+  const { store, save, begin, read, complete, call, workspaceSelection } = await fixture();
+  const card = store.saveCard({ title: '合成代码业务', projectName: '合成代码业务', description: '' });
+  const developer = await store.createAgent({ name: '合成脚本开发者', projectName: '合成代码业务', roleLabel: '软件开发' });
+  store.saveCard({ ...card, responsibleAgentId: developer.id });
+  async function routedCode(suffix) {
+    const target = await save('给合成代码业务写一个 Python 脚本' + suffix);
+    const ceo = await begin(target.id);
+    await complete(ceo.handoffId, { kind: 'existing', reason: '沿用已有代码业务', cardRef: 'C1',
+      steps: [{ ...oneStep[0], executionKind: 'file_write', requiredFiles: ['fixture.py'] }] });
+    return { target, state: await read(target.id) };
+  }
+  const first = await routedCode('甲');
+  expect(first.state.automation.status).toBe('needs-workspace');
+  const root = first.state.receipt.handoffId;
+  const { workspaceId, permissionPreset } = workspaceSelection;
+  const fileTools = { workspaceId, permissionPreset };
+  const preview = await call('previewGoalWorkflowContinuation', { handoffId: root, fileTools });
+  const grant = await call('issueGoalWorkflowContinuation', { handoffId: root, fileTools, expectedPreviewDigest: preview.previewDigest,
+    maxDispatches: preview.maxDispatches, maxModelRequests: 8, expiresAt: Date.now() + 60_000 });
+  await call('approveCeoProjectWorkspace', { cardId: card.id, sourceHandoffId: root, sourceGrantId: grant.grantId,
+    expiresAt: Date.now() + 60_000 });
+  const second = await routedCode('乙');
+  expect(second.state).toMatchObject({ automation: { status: 'in-progress' }, executionProgress: { phase: 'running' } });
+  const taskId = second.state.receipt.firstTaskId;
+  expect(store.getNativeTextAuthorization(taskId).allowDshFileTools).toBe(true);
+  expect(store.getManagedSessionExecutionChoice(taskId).nativeSessionSettings).toMatchObject(workspaceSelection);
+  expect(await call('getVerifiedHandoffSession', { handoffId: taskId })).toEqual({ handoffId: taskId,
+    sessionId: second.state.executionProgress.sessionId });
+  await call('revokeCeoProjectWorkspace', { cardId: card.id });
+  const third = await routedCode('丙');
+  expect(third.state).toMatchObject({ automation: { status: 'needs-workspace' }, receipt: { firstTaskId: null } });
+});
+
+it('releases a cold workflow slot on the bound aborted turn and admits a new assignment without restarting the old task', async () => {
+  const { store, save, begin, read, complete, starts, product, executor } = await fixture();
+  store.setExecutionConcurrency(1);
+  const target = await save('替 AI一人公司 整理合成旧任务');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用已有业务', cardRef: 'C1', steps: oneStep });
+  const dispatched = await read(target.id);
+  await complete(dispatched.receipt.firstTaskId, { version: 1, summary: '旧任务隔离交付', metrics: [] });
+  const review = (await read(target.id)).executionProgress;
+  const old = store.getHandoff(review.handoffId);
+  const { sessionId, requestId } = old.execution;
+  store.failHandoffExecution(old.id, 'Host 停止', 'interrupted');
+  store.db.prepare("UPDATE workbench_handoffs SET execution_host_json=json_set(execution_host_json,'$.hostInstance',?) WHERE id=?")
+    .run(randomUUID(), old.id);
+  store.db.prepare("UPDATE workbench_goal_workflow_continuations SET status='paused',reason='host-restarted' WHERE root_handoff_id=?")
+    .run(dispatched.receipt.handoffId);
+  expect(store.getExecutionSettings().activeCount).toBe(1);
+  expect(store.listColdInterruptedWorkflowExecutions().map(task => task.id)).toEqual([old.id]);
+  let mode = 'missing-end';
+  const calls = [];
+  const cold = new HandoffExecutor({ store, cwd: 'isolated', sessionController: {
+    async *follow({ address }) {
+      calls.push(address.sessionId);
+      const events = [
+        { type: 'turn/start', seq: 0, data: { turn: 1 } },
+        { type: 'user/message', seq: 1, data: { source: { kind: 'user', rpcId: mode === 'wrong-request' ? randomUUID() : requestId } } },
+      ];
+      const paged = ['history-gap', 'verified-aborted'].includes(mode);
+      if (paged) {
+        for (let seq = 2; seq < 207; seq++) events.push({ type: 'turn/delta', seq, data: { turn: 1 } });
+      }
+      if (mode !== 'missing-end') events.push({ type: 'turn/end', seq: events.length, data: { turn: 1, reason: { kind: 'aborted' } } });
+      yield { type: 'snapshot', cursor: events.at(-1).seq, hasMore: paged, records: events.slice(paged ? 8 : 0).map(event => ({ event })) };
+    },
+    async page() {
+      const events = [
+        { type: 'turn/start', seq: 0, data: { turn: 1 } },
+        { type: 'user/message', seq: 1, data: { source: { kind: 'user', rpcId: requestId } } },
+      ];
+      for (let seq = 2; seq < 8; seq++) {
+        if (seq !== 5 || mode !== 'history-gap') events.push({ type: 'turn/delta', seq, data: { turn: 1 } });
+      }
+      return { hasMore: false, records: events.map(event => ({ event })) };
+    },
+  } });
+  try {
+    for (const invalid of ['missing-end', 'wrong-request', 'history-gap']) {
+      mode = invalid;
+      expect(await cold.reconcileColdWorkflowSlots()).toEqual([]);
+      expect(store.getHandoff(old.id).execution).toMatchObject({ status: 'interrupted', sessionId, requestId });
+      expect(store.getExecutionSettings().activeCount).toBe(1);
+    }
+    mode = 'verified-aborted';
+    product.attachExecutor({ ...executor, reconcileColdWorkflowSlots: () => cold.reconcileColdWorkflowSlots() });
+    const before = starts.length;
+    const fresh = await save('替 AI一人公司 整理重开后新任务');
+    expect(await begin(fresh.id)).toMatchObject({ progress: { phase: 'running' } });
+    expect(starts.slice(before)).toHaveLength(1);
+    expect(starts.filter(id => id === old.id)).toHaveLength(1);
+    expect(store.getHandoff(old.id).execution).toMatchObject({ status: 'failed', sessionId, requestId,
+      diagnostic: { reasonKind: 'aborted' }, queue: { state: 'done' } });
+    expect(product.goalWorkflowContinuation.get(dispatched.receipt.handoffId)).toMatchObject({ status: 'failed-result', reason: 'stage-failed' });
+    expect(calls).toEqual([sessionId, sessionId, sessionId, sessionId]);
+  } finally { await cold.dispose(); }
+});

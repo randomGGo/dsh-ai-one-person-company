@@ -1882,6 +1882,8 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
     expect(await page.evaluate(() => window.fixture.reads)).toBe(1);
     await delivery.getByText('交付小结 · 保留本轮回执', { exact: true }).waitFor();
 
+    await page.close();
+
     const unboundWorkflow = await openTodo('workflow-unbound');
     await unboundWorkflow.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }).click();
     await unboundWorkflow.getByText(/^工作流读取失败：/).waitFor({ timeout: 3500 });
@@ -1906,6 +1908,7 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       accepted: null,
       archives: [{ handoffId: 'fixture-task', action: 'archive' }],
     });
+    await skip.close();
     for (const scenario of ['archive-lost', 'archive-unsent', 'archive-wrong-workflow']) {
       const recovery = await openTask(scenario);
       const flow = recovery.getByRole('region', { name: '目标工作流' });

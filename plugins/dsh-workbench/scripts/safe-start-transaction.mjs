@@ -63,9 +63,30 @@ function cleanDatabase(report) {
     && HEX.test(report.dataHash ?? '') && Array.isArray(report.blockers) && report.blockers.length === 0;
 }
 
-function eligible(candidate, installed, rootContractHash) {
+function validCeoStorageMigration(migration) {
+  return HEX.test(migration?.schemaHash ?? '') && HEX.test(migration?.migratedSchemaHash ?? '')
+    && migration.schemaHash !== migration.migratedSchemaHash;
+}
+
+function matchesMigratedSchema(report, migration) {
+  return report.schemaHash === migration.migratedSchemaHash && report.ceoStorageTables === 3
+    && report.ceoStorageBaselineSchemaHash === migration.schemaHash && HEX.test(report.ceoStorageBaselineDataHash ?? '');
+}
+
+function matchesOriginalSchema(report, policy) {
+  return report.schemaHash === policy.schemaHash && report.ceoStorageTables === 0;
+}
+
+function sameBaselineData(before, after, migration) {
+  if (!migration || before.schemaHash === after.schemaHash) return before.dataHash === after.dataHash;
+  return before.dataHash === after.ceoStorageBaselineDataHash;
+}
+
+function eligible(candidate, installed, rootContractHash, direct = false) {
   const policy = candidate.manifest.installPolicy;
-  return policy?.formatVersion === 1 && policy.databaseSchemaEffect === 'none'
+  return policy?.formatVersion === 1
+    && (policy.databaseSchemaEffect === 'none' || (direct && policy.databaseSchemaEffect === 'ceo-storage-additive'
+      && validCeoStorageMigration(policy)))
     && policy.onFailure === 'asset-only-rollback-preserve-database'
     && policy.previousVersion === installed.version && policy.previousCommit === installed.commit
     && policy.rootContractHash === rootContractHash && HEX.test(policy.schemaHash ?? '');
@@ -78,6 +99,8 @@ function readJournal(file, pluginRoot) {
   if (value?.formatVersion !== 1 || !UUID.test(value.id ?? '') || !PHASES.has(value.phase) || value.pluginRoot !== pluginRoot
     || !HEX.test(value.rootContractHash ?? '') || !HEX.test(value.bootConfigurationHash ?? '') || !cleanDatabase(value.database)
     || !/^sha256:[a-f0-9]{64}$/.test(value.archiveDigest ?? '')
+    || (value.schemaMigration !== undefined && (!value.directRelease || !validCeoStorageMigration(value.schemaMigration)
+      || !(matchesOriginalSchema(value.database, value.schemaMigration) || matchesMigratedSchema(value.database, value.schemaMigration))))
     || ![value.previousAssets, value.candidateAssets].every((hashes) => hashes
       && INSTALL_ASSETS.every((name) => HEX.test(hashes[name] ?? '')))) throw new Error('safe-start-journal-invalid');
   return value;
@@ -169,7 +192,10 @@ async function runLocked(layout, system, control, direct) {
     await verifyLayout();
     await assertStopped();
     const inspect = () => system.inspectDatabase().catch(() => null);
-    const canRestore = (live) => cleanDatabase(live) && live.schemaHash === journal.database.schemaHash;
+    const migration = journal.schemaMigration;
+    const canRestore = (live) => cleanDatabase(live) && (migration
+      ? matchesMigratedSchema(live, migration) || (matchesOriginalSchema(journal.database, migration) && matchesOriginalSchema(live, migration))
+      : live.schemaHash === journal.database.schemaHash);
     const blockRecovery = live => pauseRecovery(journal, cleanDatabase(live) ? 'schema-changed' : 'database-check-failed',
       'safe-start-database-needs-review', live?.blockers ?? []);
     const initial = await inspect();
@@ -207,7 +233,8 @@ async function runLocked(layout, system, control, direct) {
     verifyAssets(dist, journal.previousAssets);
     const pid = await system.startDsh();
     const terminal = { ...journal, phase: 'rolled-back', finishedAt: new Date().toISOString(),
-      observedDataChange: beforeStart.dataHash !== journal.database.dataHash, databaseRestored: false };
+      observedDataChange: !sameBaselineData(journal.database, beforeStart, migration)
+        || (migration !== undefined && beforeStart.rowCount !== journal.database.rowCount), databaseRestored: false };
     delete terminal.recoveryBlock;
     writeJson(journalFile, terminal);
     writeJson(path.join(paths.run, 'result.json'), terminal);
@@ -242,7 +269,7 @@ async function runLocked(layout, system, control, direct) {
     if (rolledBackDigest && rolledBackDigest === candidate.archiveDigest) {
       return candidateUnavailable('safe-start-candidate-previously-rolled-back');
     }
-    if (!eligible(candidate, installed, rootContractHash)) return candidateUnavailable('safe-start-review-evidence-required');
+    if (!eligible(candidate, installed, rootContractHash, direct)) return candidateUnavailable('safe-start-review-evidence-required');
   } catch (error) {
     return candidateUnavailable(error.message, error.releaseRetryAt);
   }
@@ -251,7 +278,12 @@ async function runLocked(layout, system, control, direct) {
   await assertStopped();
   const before = await system.inspectDatabase();
   if (!cleanDatabase(before)) return { status: 'startup-gate-blocked', blockers: before?.blockers ?? [] };
-  if (before.schemaHash !== candidate.manifest.installPolicy.schemaHash) return candidateUnavailable('safe-start-database-schema-unmatched');
+  const policy = candidate.manifest.installPolicy;
+  const migration = policy.databaseSchemaEffect === 'ceo-storage-additive'
+    ? { schemaHash: policy.schemaHash, migratedSchemaHash: policy.migratedSchemaHash } : null;
+  const preflightMatches = migration ? matchesOriginalSchema(before, migration) || matchesMigratedSchema(before, migration)
+    : before.schemaHash === policy.schemaHash;
+  if (!preflightMatches) return candidateUnavailable('safe-start-database-schema-unmatched');
 
   const id = randomUUID();
   ensureDirectory(runs);
@@ -270,6 +302,7 @@ async function runLocked(layout, system, control, direct) {
     previousVersion: installed.version, nextVersion: candidate.manifest.package.version, archiveDigest: candidate.archiveDigest,
     ...(direct ? { directRelease: { tag: candidate.manifest.source.tagName, assetName: candidate.releaseAssetName,
       previousCommit: installed.commit, nextCommit: candidate.provenance.source.commit } } : {}),
+    ...(migration && { schemaMigration: migration }),
     previousAssets: installed.hashes, candidateAssets, database: before, preparedAt: new Date().toISOString() };
   writeJson(path.join(paths.run, 'prepared.json'), journal);
   await assertUpdateLayout(rootContractHash, bootConfigurationHash);
@@ -295,7 +328,8 @@ async function runLocked(layout, system, control, direct) {
     const health = await system.waitForHealth({ challenge: id, runDir: paths.run, version: journal.nextVersion, hostHash: candidateAssets['index.mjs'] });
     await assertUpdateLayout(rootContractHash, bootConfigurationHash);
     const after = await system.inspectDatabase();
-    if (!cleanDatabase(after) || after.schemaHash !== before.schemaHash || after.dataHash !== before.dataHash) throw new Error('safe-start-database-readback-changed');
+    if (!cleanDatabase(after) || (migration ? !matchesMigratedSchema(after, migration) : after.schemaHash !== before.schemaHash)
+      || !sameBaselineData(before, after, migration)) throw new Error('safe-start-database-readback-changed');
     verifyAssets(dist, candidateAssets);
     if (!(await system.listProcesses()).includes(health.pid)) throw new Error('safe-start-verified-host-exited');
     const terminal = { ...journal, phase: 'accepted', finishedAt: new Date().toISOString(), health };

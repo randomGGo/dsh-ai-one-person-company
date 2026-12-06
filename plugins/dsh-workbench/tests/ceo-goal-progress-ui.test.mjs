@@ -1,0 +1,124 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
+import { it } from 'vitest';
+
+async function withPlanPage(contents, run, { clock = false } = {}) {
+  const { outputFiles } = await build({
+    stdin: {
+      contents,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true, write: false, platform: 'browser', format: 'iife', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage();
+    if (clock) await page.clock.install();
+    await page.setContent('<div id="root"></div>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await run(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+it('keeps progress visible after a status check and opens the linked DSH session', async () => {
+  await withPlanPage(`
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+        const progress = { handoffId: 'planning-task', phase: 'running', agentName: 'CEO Agent', sessionId: 'session-123' };
+        const routing = { kind: 'software', projectName: '代码项目' };
+        let state = { status: 'working', handoffId: progress.handoffId, progress, routing };
+        window.applyPlan = () => { state = { ...state, status: 'applied', businessName: '合成库存项目', receipt: { firstTaskId: 'first-task' } }; };
+        const adapter = {
+          getCeoGoalPlan: async () => state,
+          refreshHandoff: async () => ({}),
+          openHandoffSession: async (handoffId) => { window.openedHandoffId = handoffId; },
+        };
+        createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
+          target={{ id: 'target-1', goal: '合成任务' }} agents={[]} busy={false} canRequest={true}
+          onDraftChange={() => {}} onApplied={() => {}} />);
+  `, async page => {
+    const planning = page.getByRole('region', { name: 'CEO 拟案进度' });
+    await planning.getByRole('status').filter({ hasText: '正在执行 · CEO Agent' }).waitFor();
+    await page.getByText('CEO 识别为软件开发任务。', { exact: true }).waitFor();
+    await planning.getByRole('button', { name: '打开 DSH 会话' }).click();
+    await page.waitForFunction(() => window.openedHandoffId === 'planning-task');
+    await page.getByRole('button', { name: '核对方案进度' }).click();
+    await page.getByRole('status').filter({ hasText: '已核对方案状态 · 仍在处理中' }).waitFor();
+    await page.getByText('已核对进度').waitFor();
+    await page.evaluate(() => window.applyPlan());
+    await page.getByRole('button', { name: '核对方案进度' }).click();
+    await page.getByText('业务归属 · 合成库存项目', { exact: true }).waitFor();
+  });
+});
+
+it('keeps the newer receipt when an initial read and a submission hint arrive late', async () => {
+  await withPlanPage(`
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+        const planning = { handoffId: 'planning-task', phase: 'running', agentName: 'CEO Agent', sessionId: 'ceo-session' };
+        const working = { status: 'working', handoffId: planning.handoffId, progress: planning };
+        const applied = { status: 'applied', businessName: '合成库存项目', receipt: { handoffId: 'root', firstTaskId: 'executor' },
+          executionProgress: { handoffId: 'executor', phase: 'running', agentName: '执行 Agent', sessionId: 'exec-session' } };
+        let reads = 0;
+        const adapter = {
+          getCeoGoalPlan: () => ++reads === 1 ? new Promise(resolve => { window.finishInitialRead = () => resolve(working); }) : Promise.resolve(applied),
+          refreshHandoff: async () => ({}),
+          openHandoffSession: async (id) => { window.openedHandoffId = id; },
+        };
+        const root = createRoot(document.getElementById('root'));
+        const render = hint => root.render(<CeoGoalPlan adapter={adapter}
+          target={{ id: 'target-1', goal: '合成任务', ceoGoalProgress: hint }} agents={[]} busy={false} canRequest={true}
+          onDraftChange={() => {}} onApplied={() => {}} />);
+        window.pushOldHint = () => render({ ...working });
+        render(working);
+  `, async page => {
+    await page.waitForFunction(() => typeof window.finishInitialRead === 'function');
+    await page.getByRole('button', { name: '核对方案进度' }).click();
+    await page.getByText('业务归属 · 合成库存项目', { exact: true }).waitFor();
+    await page.evaluate(async () => {
+      window.finishInitialRead();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      window.pushOldHint();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    const execution = page.getByRole('region', { name: '任务进度', exact: true });
+    await execution.getByRole('button', { name: '打开 DSH 会话' }).click({ timeout: 1500 });
+    await page.waitForFunction(() => window.openedHandoffId === 'executor');
+    await page.getByRole('status').filter({ hasText: '已核对方案状态 · 方案已保存' }).waitFor();
+  });
+});
+
+it('recovers progress automatically after a transient read failure', async () => {
+  await withPlanPage(`
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+        const working = { status: 'working', handoffId: 'planning-task',
+          progress: { handoffId: 'planning-task', phase: 'running', agentName: 'CEO Agent' } };
+        let calls = 0;
+        const adapter = { getCeoGoalPlan: async () => {
+          if (++calls === 1) return working;
+          if (calls === 2) throw new Error('test transient read error');
+          return { status: 'applied', receipt: { handoffId: 'root', firstTaskId: 'executor' },
+            businessName: '合成库存项目', executionProgress: { handoffId: 'executor', phase: 'running', agentName: '执行 Agent', sessionId: 'exec-session' } };
+        } };
+        createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
+          target={{ id: 'target-1', goal: '合成任务' }} agents={[]} busy={false} canRequest={true}
+          onDraftChange={() => {}} onApplied={() => {}} />);
+  `, async page => {
+    const planning = page.getByRole('region', { name: 'CEO 拟案进度' });
+    await planning.getByRole('status').filter({ hasText: '正在执行 · CEO Agent' }).waitFor();
+    await page.clock.runFor(2600);
+    await page.getByText(/暂时无法读取方案进度/u).waitFor({ timeout: 1500 });
+    await page.clock.runFor(2600);
+    await page.getByRole('region', { name: '任务进度', exact: true }).getByText(/执行 Agent/u).waitFor({ timeout: 1500 });
+  }, { clock: true });
+});

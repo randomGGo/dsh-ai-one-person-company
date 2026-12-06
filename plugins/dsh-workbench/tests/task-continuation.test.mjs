@@ -33,7 +33,7 @@ afterEach(() => {
 
 async function fixture({ events = turnEvents(), maxConcurrent = 1, park = false, extraUsage = false,
   checkpointVersion = 2, authorizationValid = true, executorThrows = false, snapshotLimit = Number.POSITIVE_INFINITY,
-  executionSourceId = null, realStoreContinuation = false, executorLaunch = null, nativeSessionSettings = null } = {}) {
+  executionSourceId = null, realStoreContinuation = false, executorLaunch = null, nativeSessionSettings = null, sessionSettingsService = null } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'task-continuation-'));
   directories.push(directory);
   const store = new WorkbenchStore(directory, { syntheticExecutionIsolation: () => true });
@@ -142,6 +142,7 @@ async function fixture({ events = turnEvents(), maxConcurrent = 1, park = false,
   let promptCount = 0;
   let shouldThrowAfterStart = executorThrows;
   const service = createTaskContinuationService({ store, sessionController: historyController, agentRegistry, contextGovernance,
+    nativeSessionSettings: sessionSettingsService,
     now: () => clockNow,
     isOwnerAction: () => ({ authorized: true, actorId: ownerActorId }),
     authorizeOwnerContinuation: async ({ phase, authorizationId }) => grantArgs({ authorizationId: phase === 'validate' ? authorizationId : undefined }),
@@ -446,6 +447,51 @@ describe('Owner approved cold task continuation', () => {
     f.store.setCheckpointVersion(1);
     expect(await inspect()).toMatchObject({ status: 'blocked', blockedReason: 'continuation-native-session-settings-reselection-required' });
     expect(f.calls).toEqual({ createCount: 0, promptCount: 0 });
+  });
+
+  it('requires an explicit offline selection and rejects changed settings before claiming a launch', async () => {
+    const presetSpec = { sandbox: 'read-only', approval: 'ask' };
+    const original = { workspaceId: 'one', workspacePath: '/one', workspaceCanonicalPath: '/one', permissionPreset: 'read-only', presetSpec };
+    let destination = '/two';
+    const nativeSessionSelection = { workspaceId: 'two', permissionPreset: 'read-only' };
+    let f;
+    f = await fixture({ realStoreContinuation: true, nativeSessionSettings: original,
+      executorLaunch: ({ receiptId }) => {
+        f.store.db.prepare("UPDATE workbench_owner_task_continuation_receipts SET status='bound' WHERE receipt_id=?").run(receiptId);
+        return { status: 'accepted' };
+      }, sessionSettingsService: {
+      options: () => ({ workspaces: [{ id: 'two', title: 'Replacement' }], permissionPresets: [{ value: 'read-only' }] }),
+      bind: input => ({ ...input, workspacePath: destination, workspaceCanonicalPath: destination, presetSpec }),
+    } });
+    const request = { handoffId: f.handoff.id };
+    const first = await f.service.inspect(request);
+    expect(first).toMatchObject({ status: 'reviewable', nativeSessionSettingsOptions: { workspaces: [{ id: 'two' }] } });
+    const input = { ...request, expectedEvidence: expected(first.review), confirmOriginalResultReviewed: true };
+    expect(await f.service.approve(input)).toMatchObject({ status: 'blocked',
+      blockedReason: 'continuation-native-session-settings-reselection-required' });
+    const approved = await f.service.approve({ ...input, nativeSessionSelection });
+    expect(approved.status).toBe('approved');
+    const receipt = f.service.getReceipt(approved.receiptId);
+    expect(receipt.authorization.nativeReselection).toMatchObject({
+      selection: { ...nativeSessionSelection, workspaceCanonicalPath: '/two', nativeAuthorizationId: receipt.authorizationId },
+      sourceSelection: original,
+    });
+    expect(await f.service.inspect(request)).toMatchObject({ existingNativeSelection: nativeSessionSelection, existingReceiptEvidenceMatches: true });
+    expect(f.store.getManagedSessionExecutionChoice(f.handoff.id).nativeSessionSettings).toMatchObject(original);
+    destination = '/changed';
+    expect(await f.service.inspect(request)).toMatchObject({ existingReceiptEvidenceMatches: false });
+    expect(await f.service.continue({ receiptId: approved.receiptId })).toMatchObject({
+      status: 'blocked', blockedReason: 'continuation-native-session-settings-changed',
+    });
+    expect(f.service.getReceipt(approved.receiptId).status).toBe('approved');
+    expect(f.calls).toEqual({ createCount: 0, promptCount: 0 });
+
+    expect(receipt.authorization.explicitDataScope.nativeReselectionDigest).toMatch(/^[a-f0-9]{64}$/);
+    destination = '/two';
+    const launch = () => f.service.continue({ receiptId: approved.receiptId });
+    const results = await Promise.all([launch(), launch()]);
+    expect(results.map(result => result.status).sort()).toEqual(['blocked', 'started']);
+    expect(f.calls.createCount).toBe(1);
   });
 
   it.each([false, true])('requires a separate continuation grant after exhaustion (explicit session settings: %s)', async (explicitSettings) => {

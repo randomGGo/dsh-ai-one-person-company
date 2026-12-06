@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { WORKFLOW_DELIVERY_SNAPSHOT_DDL } from '../src/host/store-schema.mjs';
+import { createWorkflowDeliverySnapshots } from '../src/host/workflow-delivery-snapshot.mjs';
 
 import { inspectRequiredFiles, normalizeRequiredFiles } from '../src/host/workflow-file-delivery.mjs';
 
@@ -46,6 +49,49 @@ describe('workflow required file metadata checks', () => {
     ], assurance: 'existence-only-not-authorship-or-content' });
     expect(readFile).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('keeps each CEO delivery copy bound to its task, round, request and exact declared files', () => {
+    const root = createRoot();
+    fs.writeFileSync(path.join(root, 'deliverable.txt'), 'first round');
+    fs.writeFileSync(path.join(root, 'other.txt'), 'not a deliverable');
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec(`
+        CREATE TABLE workbench_handoffs (id TEXT PRIMARY KEY);
+        CREATE TABLE workbench_ceo_goal_plans (target_id TEXT, handoff_id TEXT, receipt_json TEXT);
+        CREATE TABLE workbench_ceo_goal_automation (target_id TEXT, plan_handoff_id TEXT);
+        CREATE TABLE workbench_task_workspace_bindings (handoff_id TEXT);
+        INSERT INTO workbench_handoffs VALUES ('child');
+        INSERT INTO workbench_ceo_goal_plans VALUES ('target','ceo','{"handoffId":"root"}');
+      `);
+      db.exec(WORKFLOW_DELIVERY_SNAPSHOT_DDL);
+      const delivery = createWorkflowDeliverySnapshots({ db });
+      const first = { root, requiredFiles: ['deliverable.txt'], sourceHandoffId: 'child', rootHandoffId: 'root',
+        sourceSessionId: 'session-one', sourceRequestId: 'request-one', stepId: 'step', attempt: 1, resultDigest: 'result-one' };
+      expect(delivery.capture(first)).toBeNull();
+      db.exec("INSERT INTO workbench_ceo_goal_automation VALUES ('target','ceo')");
+      db.exec("INSERT INTO workbench_task_workspace_bindings VALUES ('child')");
+      expect(delivery.capture(first)).toBeNull();
+      db.exec('DELETE FROM workbench_task_workspace_bindings');
+      expect(delivery.capture({ ...first, requiredFiles: ['../outside.txt'] })).toBeNull();
+      const saved = { ...first, ...delivery.capture(first) };
+      expect(saved.snapshotId).toBeTruthy();
+      fs.writeFileSync(path.join(root, 'deliverable.txt'), 'second round');
+      const second = { ...first, attempt: 2, sourceSessionId: 'session-two', sourceRequestId: 'request-two', resultDigest: 'result-two' };
+      const revised = { ...second, ...delivery.capture(second) };
+      const original = delivery.read(saved, 'deliverable.txt');
+      expect(original).toMatchObject({ preview: 'first round' });
+      expect(delivery.read(revised, 'deliverable.txt')).toMatchObject({ preview: 'second round' });
+      expect(delivery.read(saved, 'other.txt')).toBeNull();
+      for (const wrongBinding of [{ attempt: 2 }, { rootHandoffId: 'other' }, { sourceHandoffId: 'other' },
+        { sourceSessionId: 'session-two' }, { sourceRequestId: 'request-two' }, { resultDigest: 'result-two' },
+        { snapshotId: revised.snapshotId }]) {
+        expect(delivery.read({ ...saved, ...wrongBinding }, 'deliverable.txt')).toBeNull();
+      }
+      expect(delivery.verify(saved, [{ path: original.path, digest: original.digest }])).toBe(true);
+      expect(delivery.verify(revised, [{ path: original.path, digest: original.digest }])).toBe(false);
+    } finally { db.close(); }
   });
 
   it('reports missing files separately from directories and unavailable roots', () => {
