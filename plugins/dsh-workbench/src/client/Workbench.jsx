@@ -3165,6 +3165,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return {
         ...old, pendingDeliveryAcceptances: [...current, ...old.pendingDeliveryAcceptances.filter(item => item.handoffId !== workflow.handoffId)],
         completedWorkflowDeliverySummaries: summaries, activeWorkflowSteps: activeSteps,
+        // Keep the Host's projection for live refreshes. Publishing a detail read or a write receipt
+        // to the task list must not start another read of that same workflow.
+        workflowReadSource: old.workflowReadSource ?? {
+          activeWorkflowSteps: old.activeWorkflowSteps,
+          pendingDeliveryAcceptances: old.pendingDeliveryAcceptances,
+          completedWorkflowDeliverySummaries: old.completedWorkflowDeliverySummaries,
+        },
         ...(completed ? { completedWorkflowHandoffIds: completed } : {}),
       };
     });
@@ -4226,6 +4233,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (changeTab('todo')) openTodoComposer();
   };
 
+  useEffect(() => {
+    if (activeTab === 'agentSettings' && workflowAgentReturn?.adapter === adapter && document.activeElement === document.body) {
+      workbenchNav.current?.querySelector('[aria-current="page"]')?.focus();
+    }
+  }, [activeTab, adapter, workflowAgentReturn]);
+
   const configureWorkflowAgent = (task, stepId, role) => {
     if (role === 'execution' && companyHierarchyEnabled) {
       const proposal = teamWorkflowForGoal(task.goal, task.snapshot?.card?.projectName, staffingRoster);
@@ -4236,7 +4249,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (!changeTab('agentSettings')) return;
     setWorkflowAgentReturn({ adapter, task, stepId });
-    requestAnimationFrame(() => workbenchNav.current?.querySelector('[aria-current="page"]')?.focus());
   };
 
   const returnToWorkflowStep = async (event) => {
@@ -4562,9 +4574,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         () => adapter.openHandoffSession(task.id), '已打开 DSH 会话')}>{action}</button>}
     </p>;
   };
+  const workflowReadSource = workspace.workflowReadSource ?? workspace;
+  const selectedWorkflowStep = selectedTask && workflowReadSource.activeWorkflowSteps?.find(step => step.handoffId === selectedTask.id);
   const selectedWorkflowRevision = JSON.stringify([
-    activeSessionStep?.stepId, activeSessionStep?.attempt, activeSessionStep?.status,
-    selectedWorkflow?.completedDelivery?.acceptedAt,
+    selectedWorkflowStep?.stepId, selectedWorkflowStep?.attempt, selectedWorkflowStep?.status, selectedWorkflowStep?.reviewProgress,
+    selectedTask && workflowReadSource.pendingDeliveryAcceptances?.filter(step => step.handoffId === selectedTask.id)
+      .map(step => [step.stepId, step.attempt]),
+    selectedTask && workflowReadSource.completedWorkflowDeliverySummaries?.find(receipt => receipt.handoffId === selectedTask.id)?.acceptedAt,
     (workspace.workflowTaskRelations ?? []).filter(relation => relation.parentHandoffId === selectedTask?.id)
       .map(relation => [relation.handoffId, relatedHandoffs.find(item => item.id === relation.handoffId)?.execution?.status]),
   ]);

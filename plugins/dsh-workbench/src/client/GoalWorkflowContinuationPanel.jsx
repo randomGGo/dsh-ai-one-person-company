@@ -487,6 +487,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const invalidModelRequests = !integerInRange(maxModelRequests, minModelRequests, 100);
   const invalidDispatches = !integerInRange(maxDispatches, minDispatches, maxPreviewDispatches);
   const plannedParticipants = !missingRoles;
+  const [participantsOpen, setParticipantsOpen] = useState(null);
   const plannedParticipantSummary = workflow.steps.map((step, index) => `阶段 ${index + 1}：${participantName(assignments.assigneeAgentIds[step.id])} 执行，${participantName(assignments.reviewerAgentIds[step.id])} 复核`).join('；');
   useLayoutEffect(() => {
     if (!fileChoicesAvailable || busy || fileOptionsRetryFocus.current !== fileOptionsRequest.current) return;
@@ -557,7 +558,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       <p>默认处理任务文本。可另选 DSH 文本文件工具，复核保持只读。档案、终端、网络、外发和指标写回沿各自的授权流程。</p>
       <p>请求上限按 DSH 发起请求的次数计算。费用、Token 和服务商内部重试单独计算。</p>
       {plannedParticipants && <p>已按任务方案预设执行与复核人员：{plannedParticipantSummary}。</p>}
-      <details open={!plannedParticipants || undefined}>
+      <details open={participantsOpen ?? !plannedParticipants} onToggle={event => setParticipantsOpen(event.currentTarget.open)}>
         <summary>{plannedParticipants ? '查看或调整执行与复核人员' : '选择执行人与独立复核人'}</summary>
       {workflow.steps.map((step, index) => {
         const executor = assignments.assigneeAgentIds[step.id];
