@@ -18,6 +18,11 @@ SAFE_STATES = (
     ("workbench_ceo_schedule_occurrences", "status", ("processed", "stale", "failed")),
 )
 PATROL_TABLE = "workbench_ceo_lifecycle_patrol"
+CEO_STORAGE_TABLES = {
+    "workbench_ceo_goal_automation",
+    "workbench_ceo_project_workspaces",
+    "workbench_workflow_delivery_snapshots",
+}
 
 
 def digest(value):
@@ -102,6 +107,10 @@ def inspect_database(database):
             "foreignKeys": 0,
             "schemaHash": digest([user_version, schema]),
             "dataHash": digest(table_summaries),
+            "ceoStorageTables": sum(kind == "table" and name in CEO_STORAGE_TABLES for kind, name, _, _ in schema),
+            "ceoStorageBaselineSchemaHash": digest([user_version, [row for row in schema
+                                                    if row[0] != "table" or row[1] not in CEO_STORAGE_TABLES]]),
+            "ceoStorageBaselineDataHash": digest([summary for summary in table_summaries if summary[0] not in CEO_STORAGE_TABLES]),
             "liveUpdateDataHash": digest([live_patrol_summary if live_patrol_summary and summary[0] == PATROL_TABLE
                                           else summary for summary in table_summaries]),
             "rowCount": sum(table[1] for table in table_summaries),

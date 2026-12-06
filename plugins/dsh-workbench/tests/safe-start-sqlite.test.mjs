@@ -47,6 +47,22 @@ it('creates a consistent distinct SQLite snapshot and rejects startup when the q
     expect(saved).toEqual({ ...before, backupCreated: true });
     expect(run('inspect', snapshot)).toEqual(before);
     expect(run('inspect', database)).toEqual(before);
+    expect(before.ceoStorageTables).toBe(0);
+    db.exec(`CREATE TABLE workbench_ceo_goal_automation(id TEXT);
+      CREATE TABLE workbench_ceo_project_workspaces(id TEXT);
+      CREATE TABLE workbench_workflow_delivery_snapshots(id TEXT);
+      INSERT INTO workbench_ceo_goal_automation VALUES ('post-backup')`);
+    const migrated = run('inspect', database);
+    expect(migrated.schemaHash).not.toBe(before.schemaHash);
+    expect(migrated.dataHash).not.toBe(before.dataHash);
+    expect(migrated).toMatchObject({ ceoStorageTables: 3,
+      ceoStorageBaselineSchemaHash: before.schemaHash, ceoStorageBaselineDataHash: before.dataHash });
+    db.exec('CREATE INDEX unexpected_migration_index ON workbench_ceo_goal_automation(id)');
+    expect(run('inspect', database).ceoStorageBaselineSchemaHash).not.toBe(before.schemaHash);
+    db.exec(`DROP INDEX unexpected_migration_index;
+      DROP TABLE workbench_ceo_goal_automation;
+      DROP TABLE workbench_ceo_project_workspaces;
+      DROP TABLE workbench_workflow_delivery_snapshots;`);
     db.exec("UPDATE workbench_ceo_lifecycle_patrol SET stopped_at='2026-11-22' WHERE slot=1");
     const stopped = run('inspect', database);
     expect(stopped.dataHash).not.toBe(before.dataHash);

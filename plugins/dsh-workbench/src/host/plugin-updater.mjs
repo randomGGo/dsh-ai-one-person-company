@@ -12,6 +12,7 @@ const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES = 64 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 48 * 1024 * 1024;
 const UPDATE_ASSET = 'ai-workbench-update.zip';
+const COLD_UPDATE_BASELINE_LABEL_PREFIX = 'workbench-cold-from:';
 const AUTHENTICATED_ARCHIVE = 'release-source.zip';
 const OFFLINE_ARCHIVE = 'offline-source.zip';
 const ALLOWED_FILES = new Set([
@@ -140,11 +141,13 @@ function validateReleaseMetadata(release, channel, assetName = UPDATE_ASSET) {
   if (typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('update-release-digest-missing');
   const asset = matches[0];
   let baseline = null;
-  if (typeof asset.label === 'string' && asset.label.startsWith(UPDATE_BASELINE_LABEL_PREFIX)) {
-    const [version, commit, dshCompatibility, ...extra] = asset.label.slice(UPDATE_BASELINE_LABEL_PREFIX.length).split('/');
+  const coldOnly = typeof asset.label === 'string' && asset.label.startsWith(COLD_UPDATE_BASELINE_LABEL_PREFIX);
+  const baselinePrefix = coldOnly ? COLD_UPDATE_BASELINE_LABEL_PREFIX : UPDATE_BASELINE_LABEL_PREFIX;
+  if (typeof asset.label === 'string' && (coldOnly || asset.label.startsWith(UPDATE_BASELINE_LABEL_PREFIX))) {
+    const [version, commit, dshCompatibility, ...extra] = asset.label.slice(baselinePrefix.length).split('/');
     if (extra.length || !validVersion(version) || !/^[a-f0-9]{40}$/.test(commit ?? '') || !validVersion(dshCompatibility)
       || compareVersions(version, published.version) >= 0) throw new Error('update-release-baseline-invalid');
-    baseline = { version, commit, dshCompatibility };
+    baseline = { version, commit, dshCompatibility, ...(coldOnly ? { coldOnly: true } : {}) };
   }
   return { ...published, asset, baseline };
 }
@@ -281,7 +284,7 @@ function zipEntryBytes(yauzl, archiveBytes, signal) {
   });
 }
 
-function validateManifest(files, { currentVersion, dshCompatibility, channel, expectedSource, expectedDigest }) {
+function validateManifest(files, { currentVersion, dshCompatibility, channel, expectedSource, expectedDigest, allowColdOnly = false }) {
   if ([...files.keys()].length !== ALLOWED_FILES.size) throw new Error('update-package-files-incomplete');
   const manifest = safeJson(files.get('update-manifest.json'));
   if (manifest.format !== FORMAT || manifest.formatVersion !== 1 || manifest.package?.name !== '@local/dsh-workbench'
@@ -318,8 +321,17 @@ function validateManifest(files, { currentVersion, dshCompatibility, channel, ex
   if (expectedSource && (expectedSource.tag !== source.tagName || expectedSource.version !== manifest.package.version)) throw new Error('update-release-metadata-mismatch');
   const baseline = expectedSource?.baseline;
   const policy = manifest.installPolicy;
+  if (policy?.databaseSchemaEffect === 'ceo-storage-additive' && (!allowColdOnly || baseline?.coldOnly !== true)) {
+    throw new Error('update-cold-only-route-required');
+  }
+  if (baseline?.coldOnly && !allowColdOnly) throw new Error('update-cold-only-route-required');
   if (baseline && (manifest.dshCompatibility !== baseline.dshCompatibility || policy?.formatVersion !== 1
-    || policy.databaseSchemaEffect !== 'none' || policy.onFailure !== 'asset-only-rollback-preserve-database'
+    || !['none', 'ceo-storage-additive'].includes(policy.databaseSchemaEffect)
+    || (policy.databaseSchemaEffect === 'ceo-storage-additive' && (!allowColdOnly
+      || !/^[a-f0-9]{64}$/.test(policy.schemaHash ?? '') || !/^[a-f0-9]{64}$/.test(policy.migratedSchemaHash ?? '')
+      || policy.migratedSchemaHash === policy.schemaHash))
+    || (Boolean(baseline.coldOnly) !== (policy.databaseSchemaEffect === 'ceo-storage-additive'))
+    || policy.onFailure !== 'asset-only-rollback-preserve-database'
     || policy.previousVersion !== baseline.version || policy.previousCommit !== baseline.commit)) {
     throw new Error('update-release-baseline-mismatch');
   }
@@ -424,9 +436,9 @@ async function downloadReleaseArchive(fetchImpl, release, signal, responses, onP
   return bytes;
 }
 
-async function authenticatedCandidate(archive, release, { currentVersion, dshCompatibility, channel }, signal) {
+async function authenticatedCandidate(archive, release, { currentVersion, dshCompatibility, channel }, signal, { allowColdOnly = false } = {}) {
   const verified = await importZip(archive, { currentVersion, dshCompatibility, channel,
-    expectedSource: release, expectedDigest: release.asset.digest }, null, signal);
+    expectedSource: release, expectedDigest: release.asset.digest, allowColdOnly }, null, signal);
   const provenance = verifyReleaseProvenanceBytes(verified.provenance, verified.provenanceSidecar, (name) => verified.files.get(name));
   if (provenance.package?.name !== '@local/dsh-workbench' || provenance.package.version !== release.version || provenance.source?.dirty !== false
     || !/^[a-f0-9]{40}$/.test(provenance.source?.commit ?? '')) throw new Error('update-provenance-mismatch');
@@ -450,7 +462,7 @@ export async function readDirectPublishedUpdate({ tag, currentVersion, currentCo
     if (release.asset.digest === rolledBackDigest) return null;
     const signal = AbortSignal.timeout(60_000);
     const bytes = await downloadReleaseArchive(fetchImpl, release, signal, responses);
-    const candidate = await authenticatedCandidate(bytes, release, { currentVersion, dshCompatibility, channel: 'stable' }, signal);
+    const candidate = await authenticatedCandidate(bytes, release, { currentVersion, dshCompatibility, channel: 'stable' }, signal, { allowColdOnly: true });
     return { ...candidate, releaseAssetName: release.asset.name };
   } catch (error) {
     if (error?.message === 'update-release-rate-limited') error.releaseRetryAt = nextReleaseRetryAt(error, Date.now());
@@ -792,7 +804,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         let checked;
         try { checked = validateReleaseMetadata(candidate, channel); }
         catch { continue; }
-        if (matchesInstalledBaseline(checked, installedBuild) && compareVersions(checked.version, currentVersion) > 0
+        if (!checked.baseline?.coldOnly && matchesInstalledBaseline(checked, installedBuild) && compareVersions(checked.version, currentVersion) > 0
           && (!compatible || compareVersions(checked.version, compatible.version) > 0)) compatible = checked;
       }
       if (compatible) return { release: compatible, complete: false };
@@ -809,7 +821,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         if (error.message === 'update-http-404' || error.message === 'update-release-asset-missing') return null;
         throw error;
       });
-      if (adjacent && matchesInstalledBaseline(adjacent, installedBuild)) return adjacent;
+      if (adjacent && !adjacent.baseline?.coldOnly && matchesInstalledBaseline(adjacent, installedBuild)) return adjacent;
     }
     const { release } = await findCompatibleRelease(installedBuild, signal, responses);
     if (!release) throw new Error('update-no-compatible-baseline');
