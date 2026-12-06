@@ -393,7 +393,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     return Boolean(evidence && JSON.stringify(captureFailedRework(step, source)) === JSON.stringify(evidence));
   }
 
-  function fileDeliveryFor(step, reviewHandoffId = null) {
+  function fileDeliveryFor(step, reviewHandoffId = null, snapshotScope = null) {
     const requiredFiles = normalizeRequiredFiles(step.requiredFiles);
     if (!requiredFiles) return null;
     const source = store.getHandoff(step.childHandoffId);
@@ -411,7 +411,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           && assignment.resultDigest === attempt.resultDigest && assignment.reviewerAgentId !== source.agentId
           ? { ...assignment, recoveredFiles } : null;
         if (source.execution.status === 'completed' || recoveredFiles) {
-          observed = inspectFileDelivery?.({ ...binding, reviewHandoffId, requiredFiles, ownerAssignedReview }) ?? unavailable;
+          observed = inspectFileDelivery?.({ ...binding, reviewHandoffId, requiredFiles, ownerAssignedReview, snapshotScope }) ?? unavailable;
         }
       }
       catch { observed = unavailable; }
@@ -423,7 +423,8 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     });
     return { ...binding, status: observed.status === 'present' && files.every((item) => item.status === 'present') ? 'present'
       : observed.status === 'incomplete' ? 'incomplete' : 'unavailable', files,
-      assurance: 'existence-only-not-authorship-or-content', observedAt: new Date().toISOString() };
+      assurance: 'existence-only-not-authorship-or-content', observedAt: new Date().toISOString(),
+      ...(typeof observed.snapshotId === 'string' && { snapshotId: observed.snapshotId }) };
   }
 
   function suggest(handoffId) {
@@ -1398,7 +1399,9 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
             }
           }
         }
-        const fileDelivery = fileDeliveryFor(step, actor.reviewTask?.handoffId ?? null);
+        const snapshotScope = actor.source === 'agent' && ['accept', 'rework'].includes(input.decision)
+          ? { rootHandoffId: binding.handoffId, stepId: step.id, resultDigest: currentAttempt.resultDigest } : null;
+        const fileDelivery = fileDeliveryFor(step, actor.reviewTask?.handoffId ?? null, snapshotScope);
         if (input.decision === 'accept' && fileDelivery && fileDelivery.status !== 'present') {
           throw new Error('goal-workflow-required-files-not-verified');
         }
@@ -1565,8 +1568,10 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       let fileEvidence = null;
       if (input.fileEvidence !== undefined) {
         const fields = ['revision', 'files'];
-        if (fileVersion || !ownKeysAre(input.fileEvidence, fields, fields)) throw new Error(invalid);
-        const { revision, files } = input.fileEvidence;
+        if (fileVersion || !ownKeysAre(input.fileEvidence, [...fields, 'snapshotId'], fields)) throw new Error(invalid);
+        const { revision, files, snapshotId } = input.fileEvidence;
+        if (snapshotId !== undefined && (typeof snapshotId !== 'string' || snapshotId !== attempt.review.fileDelivery?.snapshotId
+          || revision !== input.attempt || attempt.result.recoveredFiles)) throw new Error(invalid);
         if (!requiredFiles.length || !Number.isSafeInteger(revision) || revision < 1
           || !Array.isArray(files) || files.length !== requiredFiles.length) throw new Error(invalid);
         fileEvidence = { revision, files: requiredFiles.map((path, index) => {
@@ -1574,7 +1579,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           if (!ownKeysAre(file, ['path', 'digest'], ['path', 'digest']) || file.path !== path
             || typeof file.digest !== 'string' || !/^[a-f0-9]{64}$/.test(file.digest)) throw new Error(invalid);
           return { path, digest: file.digest };
-        }) };
+        }), ...(snapshotId !== undefined && { snapshotId }) };
       }
       const prior = attempt.deliveryAcceptance;
       if (prior) {
@@ -1598,7 +1603,9 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           if (log.digest) registeredDigests.set(file, log.digest);
         }
         if (step.childHandoffId !== attempt.childHandoffId || !attempt.childHandoffId
-          || verifyFiles?.(attempt.childHandoffId, fileEvidence, registeredDigests) !== true) throw new Error('goal-workflow-delivery-file-version-changed');
+          || verifyFiles?.(attempt.childHandoffId, fileEvidence, registeredDigests, {
+            rootHandoffId: handoffId, stepId, attempt: input.attempt, resultDigest: digest, fileDelivery: attempt.review.fileDelivery,
+          }) !== true) throw new Error('goal-workflow-delivery-file-version-changed');
       }
       attempt.deliveryAcceptance = { acceptedAt: new Date().toISOString(), resultDigest: digest, fileVersion, note,
         ...(fileEvidence ? { fileEvidence } : {}) };

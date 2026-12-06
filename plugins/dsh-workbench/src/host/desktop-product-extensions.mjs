@@ -42,7 +42,7 @@ function millisecondsUntilNextShanghaiDay(now = new Date()) {
   return Math.max(1000, next.getTime() - now.getTime());
 }
 
-export async function createDesktopProductExtensions({ store, stateDir, goalWorkflow, archiveWorkspace: suppliedArchiveWorkspace = null, scopedRunners, getModelCatalog, isOwnerAction, localTextExecutionEnv = process.env, localTextRequestJson, ocrTessdataDir = process.env.WORKBENCH_OCR_TESSDATA_DIR } = {}) {
+export async function createDesktopProductExtensions({ store, stateDir, goalWorkflow, workflowDeliverySnapshots, archiveWorkspace: suppliedArchiveWorkspace = null, scopedRunners, getModelCatalog, isOwnerAction, localTextExecutionEnv = process.env, localTextRequestJson, ocrTessdataDir = process.env.WORKBENCH_OCR_TESSDATA_DIR } = {}) {
   if (!store?.db || typeof stateDir !== 'string' || !path.isAbsolute(stateDir)) throw new Error('desktop-product-extension-dependencies-invalid');
   const workspaceBindings = createWorkspaceBindingService({ store, isOwnerAction });
   const taskDeliverables = createTaskDeliverablesService({ store, resolveWorkspace: workspaceBindings.inspect,
@@ -473,6 +473,11 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
         if (input.reportReference && !historical && !/^[a-f0-9]{64}$/.test(acceptedFileDigest ?? '')) return null;
         const evidenceInput = input.reportReference ? { ...input, file: input.reportReference } : input;
         const { registered, digest } = workflowRunFileEvidence(review, evidenceInput);
+        const snapshot = review?.fileDelivery;
+        if (!input.reportReference && input.logDigest === undefined && step.requiredFiles?.includes(file)
+          && snapshot?.snapshotId && snapshot.sourceHandoffId === attempt.childHandoffId && snapshot.attempt === input.attempt) {
+          return { snapshot: { ...snapshot, rootHandoffId: handoffId, stepId, resultDigest: input.resultDigest } };
+        }
         const matchingReport = input.reportReference ? workflowHistoricalFileReports(review, input)
           .find(report => report.reference === input.reportReference && report.logDigest === input.logDigest) : null;
         if ((historical || input.logDigest !== undefined) && !digest) return null;
@@ -484,6 +489,11 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
       const changed = { status: 'changed', reason: 'workflow-delivery-file-binding-changed', file: null };
       const source = findSource();
       if (!source) return changed;
+      if (source.snapshot) {
+        const artifact = workflowDeliverySnapshots?.read(source.snapshot, file);
+        return artifact ? { status: 'verified', reason: null, file: artifact,
+          version: { revision: input.attempt, snapshotId: source.snapshot.snapshotId } } : changed;
+      }
       const inspection = source.reportReference
         ? taskDeliverables.inspectHistoricalRequiredFile(source.handoffId, file,
           { reportReference: source.reportReference, logDigest: source.registeredTestEvidenceDigest, fileVersion: source.fileVersion })
@@ -576,7 +586,12 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
       taskWorkspaceBindingCapability: true,
     }),
     actions: dispatch,
-    verifyDeliveryAcceptanceFiles: taskDeliverables.verifyAcceptanceFiles,
+    verifyDeliveryAcceptanceFiles: (sourceHandoffId, evidence, registeredDigests, binding) => {
+      if (!evidence.snapshotId) return taskDeliverables.verifyAcceptanceFiles(sourceHandoffId, evidence, registeredDigests);
+      return binding.fileDelivery?.sourceHandoffId === sourceHandoffId
+        && binding.fileDelivery.snapshotId === evidence.snapshotId
+        && workflowDeliverySnapshots?.verify({ ...binding, ...binding.fileDelivery }, evidence.files) === true;
+    },
     captureReworkFiles: taskDeliverables.captureReworkFiles,
     readVerifiedWorkflowRunReports: taskDeliverables.readVerifiedWorkflowRunReports,
     readWorkspaceBinding: workspaceBindings.get,

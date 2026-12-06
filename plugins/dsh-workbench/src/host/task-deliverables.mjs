@@ -206,7 +206,7 @@ function readBounded(absolute, maxBytes, expected = null) {
   } finally { fs.closeSync(fd); }
 }
 
-function readStableFile(root, file, maxBytes = MAX_FILE_BYTES, requireSingleLink = false) {
+export function readStableFile(root, file, maxBytes = MAX_FILE_BYTES, requireSingleLink = false) {
   const safe = safeFilePath(root, file);
   if (!safe) return { path: file, status: 'unverified', reason: 'path-or-reparse-point' };
   if (safe.missing) return { path: file, status: 'deleted', change: 'deleted', preview: null, digest: null };

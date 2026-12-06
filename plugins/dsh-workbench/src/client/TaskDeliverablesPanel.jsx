@@ -78,7 +78,8 @@ function WorkflowFilePreview({ file, onPreview, label, fileControlId, olderRevis
       setResult(observation);
       if (observation.status === 'verified' && observation.file?.status === 'verified' && /^[a-f0-9]{64}$/.test(observation.file.digest ?? '')
         && Number.isSafeInteger(observation.version?.revision) && observation.version.revision > 0) {
-        onObservation?.(file, { path: file, digest: observation.file.digest, revision: observation.version.revision });
+        onObservation?.(file, { path: file, digest: observation.file.digest, revision: observation.version.revision,
+          ...(observation.version.snapshotId && { snapshotId: observation.version.snapshotId }) });
       }
     } catch (error) {
       if (pending.current === controller) setResult({ status: 'unavailable',
@@ -130,7 +131,8 @@ function WorkflowFilePreview({ file, onPreview, label, fileControlId, olderRevis
         label={hasStructuredReport ? '查看原始报告（只读）' : '只读文本预览'} />
       {(version || observed.digest) && <details>
         <summary>文件版本与校验信息</summary>
-        {version && <>
+        {version?.snapshotId && <p>第 {version.revision} 轮复核时保存的必交文件</p>}
+        {version && !version.snapshotId && <>
           <p>绑定版本 {version.revision} · {version.branch}</p>
           {version.baseCommit === version.currentCommit
             ? <p>基线与登记提交相同 <code>{version.baseCommit}</code></p>
@@ -245,20 +247,21 @@ function HistoricalRequiredFiles({ attempt, files, onPreview, acceptance = false
   const [selectedReportId, setSelectedReportId] = useState(null);
   if (!files?.length || !onPreview || !attempt.childHandoffId) return null;
   const reports = workflowHistoricalFileReports(attempt.review, attempt);
-  if (!reports.length) return acceptance ? null : <p>该轮没有可用于核对原文件的已登记报告。</p>;
+  const snapshot = attempt.review?.fileDelivery?.snapshotId;
+  if (!snapshot && !reports.length) return acceptance ? null : <p>该轮没有可用于核对原文件的已登记报告。</p>;
   const report = reports.find(item => item.id === selectedReportId) ?? reports[0];
   return <details>
     <summary>{acceptance ? `预览第 ${attempt.attempt} 轮终验原文件` : `预览第 ${attempt.attempt} 轮必交原文件`}</summary>
-    {reports.length > 1 && <label>用于核对原文件的报告
+    {!snapshot && reports.length > 1 && <label>用于核对原文件的报告
       <select style={{ maxInlineSize: '100%' }} value={report.id} onChange={event => setSelectedReportId(event.target.value)}>
         {reports.map(item => <option key={item.id} value={item.id}>
           {item.reference.split('/').at(-2)} · 指纹 {item.logDigest.slice(0, 12)}
         </option>)}
       </select>
     </label>}
-    <section key={report.id} aria-label="所选报告登记的必交文件">
+    <section key={snapshot ?? report.id} aria-label={snapshot ? '复核时保存的必交文件' : '所选报告登记的必交文件'}>
       {files.map((file, index) => <WorkflowFilePreview key={file} file={file} fileControlId={`${id}-${index}`}
-        label="预览此轮原文件" onPreview={() => onPreview({ file, reportReference: report.reference, logDigest: report.logDigest,
+        label="预览此轮原文件" onPreview={() => onPreview({ file, ...(!snapshot && { reportReference: report.reference, logDigest: report.logDigest }),
           attempt: attempt.attempt, resultDigest: attempt.resultDigest })} />)}
     </section>
   </details>;
@@ -404,7 +407,7 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
     setSubmitting(true);
     try {
       await onAccept({ stepId: step.id, attempt: attempt.attempt, resultDigest: attempt.resultDigest,
-        ...(files.length ? { fileEvidence: { revision: files[0].revision, files: files.map(({ path, digest }) => ({ path, digest })) } } : {}),
+        ...(files.length ? { fileEvidence: { revision: files[0].revision, ...(files[0].snapshotId && { snapshotId: files[0].snapshotId }), files: files.map(({ path, digest }) => ({ path, digest })) } } : {}),
         ...(note.trim() ? { note: note.trim() } : {}) }, control);
     } catch (reason) {
       setError(reason?.name === 'TimeoutError' ? 'delivery-save-timeout'
@@ -489,7 +492,7 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
   const files = requiredFiles.map(file => fileObservations.get(file));
   const previewedFiles = files.filter(Boolean).length;
   const latestRevision = Math.max(0, ...files.map(file => file?.revision ?? 0));
-  const filesReady = files.every(file => file?.revision === latestRevision);
+  const filesReady = files.every(file => file?.revision === latestRevision && file?.snapshotId === files[0]?.snapshotId);
   const missingCount = requiredFiles.length - previewedFiles;
   const olderCount = files.filter(file => file && file.revision < latestRevision).length;
   const needsPreview = missingCount

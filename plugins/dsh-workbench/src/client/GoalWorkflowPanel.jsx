@@ -1067,7 +1067,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
               })}>提交结果供复核</button>
             </details>}
           </div>}
-          {step.status !== 'planned' && <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
+          {step.status !== 'planned' && <WorkflowDeliveryDetail key={`${step.attempt}:${resultDigest}:${currentReview?.fileDelivery?.snapshotId ?? ''}:${workspaceBindingVersions[child?.id] ?? 0}:${refreshToken}:${deliveryReadVersions[step.id] ?? 0}`} step={step} review={currentReview}
             source={child} agents={agents} statusText={statusText} busy={busy}
             allowInlineAcceptance={unconfirmedDeliveries.length === 1}
             nextDeliveryAction={nextDeliveryAction}

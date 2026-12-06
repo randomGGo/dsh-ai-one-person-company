@@ -4,6 +4,7 @@ import { createAgentTemplateService } from './agent-template-service.mjs';
 import { createGoalWorkflowService } from './goal-workflow.mjs';
 import { createWorkflowFileDeliveryInspector } from './workflow-file-delivery.mjs';
 import { createGoalWorkflowContinuation } from './goal-workflow-continuation.mjs';
+import { createWorkflowDeliverySnapshots } from './workflow-delivery-snapshot.mjs';
 import { createGoalWorkflowChangeDriver } from './goal-workflow-change-driver.mjs';
 import { createContextGovernanceService } from './context-governance.mjs';
 import { createUnassignedTargetHandoffService } from './unassigned-target-handoff.mjs';
@@ -1073,8 +1074,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     return mapWorkflowAgentContext(request, { handoffId: handoff.id, taskId: handoff.id, actorId: request.actorId,
       sessionId: request.sessionId, requestId: request.requestId, projectName: handoff.snapshot.card?.projectName ?? null });
   };
+  const workflowDeliverySnapshots = createWorkflowDeliverySnapshots(store);
   goalWorkflow = createGoalWorkflowService(store, { resolveAgentContext: resolveWorkflowAgentContext, nativeSessionSettings,
-    inspectFileDelivery: createWorkflowFileDeliveryInspector({ store, nativeSessionSettings }),
+    inspectFileDelivery: createWorkflowFileDeliveryInspector({ store, nativeSessionSettings, captureFileSnapshot: workflowDeliverySnapshots.capture }),
     captureReworkFiles: (...args) => extensionProduct.captureReworkFiles(...args) });
   const cooperativeArchiveWriter = createCooperativeArchiveMaintenanceWriter({ store, archiveWorkspace });
   let taskMemoryService = null;
@@ -1144,6 +1146,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     archiveWorkspace,
     goalWorkflow,
     goalWorkflowContinuation,
+    workflowDeliverySnapshots,
     resolveRuntimePackage,
     getModelCatalog,
     scopedRunners,
