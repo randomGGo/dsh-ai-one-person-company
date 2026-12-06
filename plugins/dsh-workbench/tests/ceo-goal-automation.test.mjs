@@ -400,6 +400,7 @@ it.each([
   ['开发一个合成短视频网站', { kind: 'software', needsWorkspace: true }],
   ['给「合成门店」写一个视频处理脚本', { kind: 'software', needsWorkspace: true }],
   ['给现有门店系统加一个导出 MP4 成片的按钮', { kind: 'software', needsWorkspace: true }],
+  ['给合成发货项目页面加一个 MP4 下载按钮，交付 download_preview.js。', { kind: 'software', needsWorkspace: true }],
 ])('uses the requested deliverable to route %s', (goal, routing) => {
   expect(ceoGoalRouting(goal)).toMatchObject(routing);
 });
