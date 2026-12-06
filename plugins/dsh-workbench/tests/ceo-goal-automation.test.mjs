@@ -103,8 +103,8 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(starts).toHaveLength(3);
 });
 
-it.each(['existing','new'])('holds a wrong %s plan for a uniquely named business before staffing or dispatch', async kind => {
-  const { store, save, begin, read, complete, starts } = await fixture();
+it.each(['existing','new'])('retries a wrong %s plan once without asking when the original business is clear', async kind => {
+  const { store, save, begin, read, complete, starts, product } = await fixture();
   const intended = store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
   const other = store.saveCard({ title: '合成门店项目', projectName: '门店业务', description: '' });
   const worker = await store.createAgent({ name: '通用助理', roleLabel: '综合执行' });
@@ -112,12 +112,60 @@ it.each(['existing','new'])('holds a wrong %s plan for a uniquely named business
   const ceo = await begin(target.id);
   const input = kind === 'existing' ? { cardId: other.id } : { title: '新交办', projectName: '通用交办' };
   await complete(ceo.handoffId, { kind, ...input, ownerId: worker.id, reason: '模型选了其他业务', steps: oneStep });
-  const blocked = await read(target.id);
-  expect(blocked).toMatchObject({ status: 'question', proposal: { question: expect.stringContaining(intended.title) },
-    automation: { status: 'needs-clarification' } });
+  const retry = await read(target.id);
+  expect(retry).toMatchObject({ status: 'working', scope: { businessCardIds: [intended.id], businessRetry: true } });
+  expect(retry.handoffId).not.toBe(ceo.handoffId);
   expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
-  expect(starts).toEqual([ceo.handoffId]);
+  await Promise.all([begin(target.id), product.onHandoffTerminal(ceo.handoffId)]);
+  expect(starts).toEqual([ceo.handoffId, retry.handoffId]);
+  await complete(retry.handoffId, { kind: 'existing', cardId: intended.id, ownerId: worker.id, reason: '原业务', steps: oneStep });
+  const assigned = await read(target.id);
+  expect(assigned).toMatchObject({ status: 'applied', receipt: { targetId: target.id, cardId: intended.id }, automation: { status: 'in-progress' } });
+  expect(starts).toEqual([ceo.handoffId, retry.handoffId, assigned.receipt.firstTaskId]);
   expect(store.listCards().some(card => card.title === '新交办')).toBe(false);
+  expect(store.db.prepare('SELECT max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
+    .get(assigned.receipt.handoffId)).toMatchObject({ max_model_requests: 7 });
+});
+
+it('stops a second conflicting proposal before staffing or dispatch', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const intended = store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
+  const target = await save('给「合成库存项目」整理一份接手要点');
+  const ceo = await begin(target.id);
+  const wrong = { kind: 'new', title: '错误新交办', projectName: '通用交办', reason: '错误业务', steps: oneStep };
+  await complete(ceo.handoffId, wrong);
+  const retry = await read(target.id);
+  await complete(retry.handoffId, wrong);
+  await begin(target.id);
+  expect(await read(target.id)).toMatchObject({ status: 'question', proposal: { businessConflict: true, question: expect.stringContaining(intended.title) },
+    automation: { status: 'needs-clarification' } });
+  expect(starts).toEqual([ceo.handoffId, retry.handoffId]);
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+});
+
+it.each([
+  ['major action', '给「合成库存项目」正式上线新版', 'execution-boundary'],
+  ['normal action', '给「合成库存项目」整理交接要点', 'ceo-plan-business-changed'],
+])('does not spend a retry when blocked by %s', async (label, goal, reason) => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const intended = store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  if (label === 'normal action') store.saveCard({ title: intended.title, projectName: '二期库存', description: '' });
+  await complete(ceo.handoffId, { kind: 'new', title: '错误新交办', projectName: '通用交办', reason: '错误业务', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ automation: { reason } });
+  expect(starts).toEqual([ceo.handoffId]);
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+});
+
+it('does not auto-retry a model question using the same label as a host conflict', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
+  const target = await save('给「合成库存项目」整理一份接手要点');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'question', reason: '拟案归属与原目标冲突', question: '谁使用这份交接要点？', businessConflict: true });
+  expect(await read(target.id)).toMatchObject({ status: 'question', proposal: { question: '谁使用这份交接要点？' } });
+  expect(starts).toEqual([ceo.handoffId]);
 });
 
 it('does not let a model break a title collision and accepts an explicit project choice', async () => {

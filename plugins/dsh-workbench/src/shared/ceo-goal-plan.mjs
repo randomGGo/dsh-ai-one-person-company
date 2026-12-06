@@ -96,7 +96,12 @@ export function normalizeCeoGoalPlan(input) {
 }
 
 export function parseCeoGoalPlan(summary) {
-  try { return normalizeCeoGoalPlan(JSON.parse(summary)); }
+  try {
+    const result = JSON.parse(summary);
+    const plan = normalizeCeoGoalPlan(result);
+    return result.businessConflict === true && plan.kind === 'question' && plan.reason === CEO_BUSINESS_CLARIFICATION.conflict
+      ? { ...plan, businessConflict: true } : plan;
+  }
   catch { return null; }
 }
 

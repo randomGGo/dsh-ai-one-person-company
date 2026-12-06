@@ -101,7 +101,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     return cards.length === 1 && cards[0].id === scope.businessCardIds[0];
   }
   function prepare({ targetId, previousHandoffId = null, clarification = '', confirmedRewriteDigest = null }, automated = false) {
-    requireOwner();
+    if (!automated) requireOwner();
     if (typeof clarification !== 'string' || clarification.trim().length > 500) throw new Error('ceo-plan-invalid-clarification');
     const answer = clarification.trim();
     return store.transaction(() => {
@@ -123,6 +123,8 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       if (automated && current.card_id && !activeCards.some(card => card.id === current.card_id)) throw new Error('ceo-plan-card-changed');
       const businessCards = automated || prior?.scope?.businessCardIds?.length
         ? namedBusinessCards(activeCards, target.goal, current.card_id, answer) : [];
+      if (automated && previous && prior?.proposal?.businessConflict && (businessCards.length !== 1
+        || businessCards[0].id !== prior.scope.businessCardIds?.[0])) throw new Error('ceo-plan-business-changed');
       if (automated && previous && businessCards.length !== 1) throw new Error('ceo-plan-business-choice-required');
       const cards = (businessCards.length ? businessCards : activeCards).sort((a, b) => Number(b.id === current.card_id) - Number(a.id === current.card_id)
         || Number(target.goal.includes(b.title)) - Number(target.goal.includes(a.title))

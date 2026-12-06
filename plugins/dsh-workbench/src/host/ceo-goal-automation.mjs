@@ -199,6 +199,15 @@ export function createCeoGoalAutomation({
       await progressWorkflow(row, state, ownerId, store.getCard(state.receipt.cardId)?.projectName, workspaceNeeded);
       return;
     }
+    if (state.handoffId === row.plan_handoff_id && state.proposal?.businessConflict && canRetryCeoBusiness(state)) {
+      if (ceoGoalRequiresDecision(store.getUnassignedTarget(targetId).goal)) {
+        markPaused.run('execution-boundary', targetId);
+        return;
+      }
+      const retried = prepareBusinessRetry(targetId, row.plan_handoff_id, '');
+      await startTextStage(targetId, find.get(targetId), retried.handoffId);
+      return;
+    }
     if (state.status !== 'ready' || state.handoffId !== row.plan_handoff_id) return;
     const { proposal, scope } = state;
     const existing = proposal.kind === 'existing' ? store.getCard(proposal.cardId) : null;
@@ -234,23 +243,31 @@ export function createCeoGoalAutomation({
     if (advancing.has(targetId)) return advancing.get(targetId);
     const operation = drive(targetId).catch(error => {
       const reason = error?.message;
-      markPaused.run(['model-scope-changed', 'needs-file-workspace'].includes(reason) ? reason : 'progress-unconfirmed', targetId);
+      markPaused.run(['model-scope-changed', 'needs-file-workspace', 'ceo-plan-business-changed'].includes(reason) ? reason : 'progress-unconfirmed', targetId);
     }).finally(() => { advancing.delete(targetId); });
     advancing.set(targetId, operation);
     return operation;
+  }
+
+  function prepareBusinessRetry(targetId, previousHandoffId, clarification) {
+    return store.transaction(() => {
+      const prepared = prepare({ targetId, previousHandoffId, clarification }, true);
+      const changed = store.db.prepare(`UPDATE workbench_ceo_goal_automation SET plan_handoff_id=?, staff_handoff_id=NULL, pause_reason=NULL
+        WHERE target_id=? AND plan_handoff_id=?`).run(prepared.handoffId, targetId, previousHandoffId);
+      if (changed.changes !== 1) throw new Error('ceo-plan-stale');
+      return prepared;
+    });
   }
 
   async function retryBusiness(targetId, previousHandoffId, clarification) {
     const row = find.get(targetId);
     if (!row) throw new Error('ceo-plan-retry-unavailable');
     if (row.plan_handoff_id !== previousHandoffId) return read(targetId);
-    if (row.expires_at <= Date.now() || !canRetryCeoBusiness(readPlan(targetId))) throw new Error('ceo-plan-retry-unavailable');
-    store.transaction(() => {
-      const prepared = prepare({ targetId, previousHandoffId, clarification }, true);
-      const changed = store.db.prepare(`UPDATE workbench_ceo_goal_automation SET plan_handoff_id=?, staff_handoff_id=NULL, pause_reason=NULL
-        WHERE target_id=? AND plan_handoff_id=?`).run(prepared.handoffId, targetId, previousHandoffId);
-      if (changed.changes !== 1) throw new Error('ceo-plan-stale');
-    });
+    const state = readPlan(targetId);
+    if (row.expires_at <= Date.now() || !canRetryCeoBusiness(state) || (state.scope?.businessCardIds?.length ?? 0) < 2) {
+      throw new Error('ceo-plan-retry-unavailable');
+    }
+    prepareBusinessRetry(targetId, previousHandoffId, clarification);
     await advance(targetId);
     return read(targetId);
   }

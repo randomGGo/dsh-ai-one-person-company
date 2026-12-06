@@ -139,8 +139,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     <button type="button" className="button button-primary" disabled={blocked || disabled} onClick={onClick}>{label}</button>;
   const retryable = ['clarification', 'question', 'failed', 'invalid', 'stale'].includes(planState?.status);
   const decision = planState?.status === 'question' ? planState.proposal.decision : null;
-  const businessRetry = typeof adapter.beginCeoGoal === 'function' && canRetryCeoBusiness(planState);
-  const businessChoiceRequired = businessRetry && planState.scope.businessCardIds?.length > 1;
+  const businessChoiceRequired = typeof adapter.beginCeoGoal === 'function' && canRetryCeoBusiness(planState)
+    && planState.scope.businessCardIds?.length > 1;
   const template = businessWorkflowTemplateForGoal(target.goal);
   const apply = (event) => {
     const trigger = event.currentTarget;
@@ -265,12 +265,12 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         : planState.status === 'invalid' ? 'CEO 未返回可核对的方案。' : '本次拟案未完成。'}</p>}
       {planState.status === 'clarification'
         ? button('确认改写并继续拟案', () => operate(() => prepare(true, planState.proposalDigest)))
-        : businessRetry ? button(businessChoiceRequired ? '确认业务并继续' : '按原业务重新拟案', () => operate(async () => {
+        : businessChoiceRequired ? button('确认业务并继续', () => operate(async () => {
           const state = await readWithDeadline(() => adapter.beginCeoGoal({ targetId,
             previousHandoffId: planState.handoffId, clarification: clarification.trim() }));
           setPlanState(state);
-        }), businessChoiceRequired && !clarification.trim())
-          : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
+        }), !clarification.trim())
+          : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !planState.proposal.businessConflict && !clarification.trim())}
     </>}
     {draft && planState.automation?.reason === 'video-output-unavailable' && <section aria-label="已保留的视频方案">
       <p>拟归业务 · {staffingProject}</p>
@@ -399,6 +399,7 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'staffing-no-match': '人事未找到可复用的 Agent，等待补岗决定。',
     'staffing-expired': '补岗建议的有效期已结束，可在原任务手动安排。',
     'execution-boundary': '执行步骤超出当前授权范围，等待你决定。',
+    'ceo-plan-business-changed': '原业务卡片已变化。请核对归属后从原交办继续。',
     'video-output-unavailable': '当前 DSH 未连接可用的视频剪辑或渲染工具。原目标和方案已保留，成片任务尚未启动。',
     'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',
     'independent-review-result-unknown': '独立复核结果待核实，请查看原复核会话。',

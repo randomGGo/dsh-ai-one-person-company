@@ -77,7 +77,7 @@ export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
   const card = value.kind === 'existing' ? cardFromRef ?? cardFromId ?? misplacedCard : null;
   if (scope.businessCardIds?.length === 1 && card?.id !== scope.businessCardIds[0]) {
     const title = scope.cards.find(item => item.id === scope.businessCardIds[0])?.title ?? '原业务卡片';
-    return clarify(CEO_BUSINESS_CLARIFICATION.conflict, `原目标指向「${title}」。请核对后在原目标重新拟案，或手动安排。`);
+    return { ...clarify(CEO_BUSINESS_CLARIFICATION.conflict, `原目标指向「${title}」。请核对原任务的业务归属。`), businessConflict: true };
   }
   if (value.kind === 'existing' && (!card || (value.cardRef != null && !cardFromRef) || (value.cardId != null && cardFromId !== card))) {
     return clarify('现有业务的归属还需要确认', '这项交办要沿用哪张业务卡片？');
