@@ -99,7 +99,6 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const fileWriteSteps = workflow.steps.filter(step => step.executionKind === 'file_write');
   const requiredFiles = fileWriteSteps.flatMap(step => step.requiredFiles ?? []);
   const requiresFileWorkspace = ceoWorkspaceRequired || fileWriteSteps.length > 0;
-  const fileWriteSignature = fileWriteSteps.map(step => `${step.id}:${(step.requiredFiles ?? []).join(',')}`).join('|');
   const boundsHintId = useId();
   const localIssueAttempts = useRef(new Map());
   const [, refreshLocalIssue] = useState(0);
@@ -402,7 +401,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
 
   useEffect(() => {
     if (requiresFileWorkspace) void chooseFileTools(true);
-  }, [adapter, handoff.id, requiresFileWorkspace, fileWriteSignature]);
+  }, [adapter, handoff.id, workflow, requiresFileWorkspace]);
 
   const answerDecision = async (decision) => {
     const selection = decisionAnswers[decision.decisionId];
@@ -467,6 +466,9 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   });
   const stageTitles = new Map(workflow.steps.map((step, index) => [step.id, { title: step.title, number: index + 1 }]));
   const participantName = id => agents.find(agent => agent.id === id)?.name ?? id ?? '未记录';
+  const reworkNeedsAuthorization = grant?.status === 'paused'
+    && ['independent-review-did-not-accept', 'independent-review-requested-rework'].includes(grant.reason)
+    && workflow.steps.some(step => step.status === 'rework');
   const stageBusy = busy || issueLocked || loading || refreshingGrant || Boolean(answeringDecision);
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
@@ -512,7 +514,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         <p>建议先核对当前结果和剩余步骤。追加额度前，后续步骤保持暂停。</p>
       </section>}
       {grant.policy?.fileTools?.selection && <p>文件工作区：{grant.policy.fileTools.selection.workspaceCanonicalPath}；执行者按DSH预设处理，独立审核者只读。</p>}
-      {grant.reason && <p>{grant.reason === 'stage-result-unknown' ? '阶段结果未知；系统不会自动重发。请先核对原任务。'
+      {grant.reason && <p>{reworkNeedsAuthorization ? '独立复核已退回。重新授权后才能启动返工与下一次复核。'
+        : grant.reason === 'stage-result-unknown' ? '阶段结果未知；系统不会自动重发。请先核对原任务。'
         : grant.reason === 'goal-workflow-controlled-wait' ? '受控Native额度已用尽，来源任务仍未完成；请核对原终态和B07续作包。'
           : `暂停原因：${grant.reason}`}</p>}
       {grant.tasks?.length > 0 && <ol>{grant.tasks.map((task) => {
@@ -523,7 +526,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       })}</ol>}
       <div className="button-row">
         {grant.status === 'active' && <button className="button" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.pauseGoalWorkflowContinuation(handoff.id))}>暂停后续阶段</button>}
-        {!grant.policy?.failedReviewRecovery && ['paused','active'].includes(grant.status) && <button className="button button-primary" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.resumeGoalWorkflowContinuation(handoff.id))}>继续已授权流程</button>}
+        {!grant.policy?.failedReviewRecovery && !reworkNeedsAuthorization && ['paused','active'].includes(grant.status) && <button className="button button-primary" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.resumeGoalWorkflowContinuation(handoff.id))}>继续已授权流程</button>}
         {['active','paused','controlled-wait'].includes(grant.status) && <button className="button" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.cancelGoalWorkflowContinuation(handoff.id))}>取消剩余阶段</button>}
         {!grant.policy?.failedReviewRecovery && !['complete','cancelled','revoked'].includes(grant.status)
           && workflow.steps.some((step) => step.status !== 'accepted')

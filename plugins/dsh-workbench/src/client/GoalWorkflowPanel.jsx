@@ -130,9 +130,11 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
 }
 
 export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, useGoalAsPlanTitle, ceoWorkspaceRequired = false, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
-  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, onConfigureStepAgent, renderRelatedSections }) {
+  onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, liveRevision, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, onConfigureStepAgent, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
+  const latestWorkflowRead = useRef(null);
+  latestWorkflowRead.current = workflowRead;
   const [retryRevision, setRetryRevision] = useState(0);
   const localPlanDrafts = useMemo(() => new Map(), [adapter]);
   const taskPlanDrafts = planDrafts ?? localPlanDrafts;
@@ -286,8 +288,11 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     const controller = new AbortController();
     let disposed = false;
     const { adapter, handoffId } = scope;
-    setError(''); setSuggestion(null);
-    setDeliveryFocusMessage(''); setSuggestionUnavailable(false); setAssignedControls(undefined);
+    const background = latestWorkflowRead.current?.scope === scope && Boolean(latestWorkflowRead.current.workflow);
+    if (!background) {
+      setError(''); setSuggestion(null);
+      setDeliveryFocusMessage(''); setSuggestionUnavailable(false); setAssignedControls(undefined);
+    }
     const load = async () => {
       let value;
       try {
@@ -296,7 +301,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           throw new Error('返回的工作流与当前任务不匹配。');
         }
       } catch (reason) {
-        if (request === sequence.current) {
+        if (request === sequence.current && !background) {
           setWorkflowRead({ scope, error: messageOf(reason) || '暂时无法连接工作流', timedOut: reason?.name === 'TimeoutError' });
         }
         return;
@@ -307,8 +312,11 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         writePlanDraft(null);
         if (restored.needsReadback) setPlanSave({ scope, phase: 'complete', message: '已核对保存结果，计划与原草稿一致。' });
       }
-      setWorkflowRead({ scope, workflow: value });
-      if (value) onDeliveryRead?.(value);
+      const previous = latestWorkflowRead.current;
+      if (previous?.scope !== scope || JSON.stringify(previous.workflow) !== JSON.stringify(value)) {
+        setWorkflowRead({ scope, workflow: value });
+        if (value) onDeliveryRead?.(value);
+      }
       if (!value && typeof adapter.getGoalWorkflowSuggestion === 'function') {
         try {
           const suggested = await readWithDeadline(() => adapter.getGoalWorkflowSuggestion(handoffId), controller);
@@ -325,7 +333,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     };
     void load();
     return () => { disposed = true; sequence.current += 1; controller.abort(); };
-  }, [scope, taskPlanDrafts, onDeliveryRead]);
+  }, [scope, taskPlanDrafts, onDeliveryRead, liveRevision]);
   const openDeliveryAcceptance = (stepId) => {
     const target = document.getElementById(deliveryAcceptanceId(stepId));
     return Boolean(target && workflowRegion.current?.contains(target) && focusDeliveryAcceptance(target, onFocusDeliveryReceipt));

@@ -4558,6 +4558,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         () => adapter.openHandoffSession(task.id), '已打开 DSH 会话')}>{action}</button>}
     </p>;
   };
+  const selectedWorkflowRevision = JSON.stringify([
+    activeSessionStep?.stepId, activeSessionStep?.attempt, activeSessionStep?.status,
+    selectedWorkflow?.completedDelivery?.acceptedAt,
+    (workspace.workflowTaskRelations ?? []).filter(relation => relation.parentHandoffId === selectedTask?.id)
+      .map(relation => [relation.handoffId, relatedHandoffs.find(item => item.id === relation.handoffId)?.execution?.status]),
+  ]);
   const pendingWorkflowDeliveries = selectedWorkflow?.deliveries ?? [];
   const hasWorkflowReceipt = selectedTaskWorkflowAvailable && Boolean(selectedWorkflow?.completedDelivery)
     && pendingWorkflowDeliveries.length === 0;
@@ -5866,7 +5872,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   onOpenStaffingProposal={activeTab !== 'agentSettings' && item.snapshot.card.projectName && (preview || workspace.companyRolesCapability === true)
                     ? () => openTeamProposal(teamWorkflow, item.goal, { task: item }) : undefined} />;
               })()}
-              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions} ceoWorkspaceRequired={workspace.unassignedTargets.some(target => target.handoffId === item.id && target.ceoWorkspaceRequired === true)}
+              {workflowAvailable ? <GoalWorkflowPanel liveRevision={!preview && hasFirstActions ? selectedWorkflowRevision : undefined} adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions} ceoWorkspaceRequired={workspace.unassignedTargets.some(target => target.handoffId === item.id && target.ceoWorkspaceRequired === true)}
                 useGoalAsPlanTitle={workspace.unassignedTargets.some(target => target.handoffId === item.id)}
                 workspaceBindingAvailable={workspace.taskWorkspaceBindingCapability === true}
                 issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
