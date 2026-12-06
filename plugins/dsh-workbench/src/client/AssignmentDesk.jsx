@@ -268,6 +268,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const [previewRetry, setPreviewRetry] = useState(0);
   const waiting = useRef(false);
   const archiveRead = useRef(null);
+  const deferredArchiveRead = useRef(false);
   const returningTarget = useRef(null);
   const returningEntry = useRef(null);
   const originalTaskButton = useRef(null);
@@ -394,6 +395,14 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     });
   }
 
+  function finishPreferenceOperation() {
+    waiting.current = false;
+    setPending(false);
+    if (!deferredArchiveRead.current) return;
+    deferredArchiveRead.current = false;
+    setRetry(value => value + 1);
+  }
+
   async function savePreference(event) {
     event.preventDefault();
     const proposed = preference.trim();
@@ -414,8 +423,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
       setPreferenceFeedback('暂时无法确认是否保存。请核对档案中的记录。');
       movePreferenceFocus(control, checkPreferenceButton);
     } finally {
-      setPending(false);
-      waiting.current = false;
+      finishPreferenceOperation();
     }
   }
 
@@ -443,8 +451,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
       setPreferenceFeedback('暂时无法读取已保存的偏好。草稿已保留，可再次核对。');
       movePreferenceFocus(control, checkPreferenceButton);
     } finally {
-      setPending(false);
-      waiting.current = false;
+      finishPreferenceOperation();
     }
   }
 
@@ -548,7 +555,10 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
       </div>
     </section>}
     <details className="assignment-generic" open={expanded} onToggle={(event) => {
-      if (event.target === event.currentTarget) setExpanded(event.currentTarget.open);
+      if (event.target !== event.currentTarget) return;
+      const open = event.currentTarget.open;
+      if (open && waiting.current) deferredArchiveRead.current = true;
+      setExpanded(open);
     }}>
       <summary ref={archiveDisclosure}>{archiveState === 'ready' ? '查看通用档案历史' : '查看通用协作档案'}</summary>
       {expanded && <>
