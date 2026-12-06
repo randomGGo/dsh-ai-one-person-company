@@ -6386,6 +6386,7 @@ const NATIVE_START_PRECHECK_FAILURES = new Set([
   'manual-workflow-file-executor-workspace-required', 'manual-workflow-file-review-workspace-required',
   'manual-workflow-file-review-source-unavailable', 'manual-workflow-file-review-report-changed',
   'native-retry-new-session-choice-required', 'native-text-host-controls-not-ready', 'workbench-update-maintenance-active',
+  'workbench-start-database-busy',
 ]);
 
 function matchesQueueTask(source, latest) {

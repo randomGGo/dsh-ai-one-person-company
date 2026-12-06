@@ -66,6 +66,7 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
     query
       ? '只返回一个 JSON 对象，不要 Markdown 代码围栏或其它文字。格式：{"version":1,"summary":"直接回答","metrics":[]}。查询只能返回空 metrics。'
       : '只返回一个 JSON 对象，不要 Markdown 代码围栏或其它文字。格式：{"version":1,"summary":"简短结果","metrics":[{"id":"已有指标ID","value":42,"period":"统计期间"}]}。',
+    ...(query ? [] : ['summary 只写任务要求的成果正文。省略任务未要求的执行过程、权限、连接状态和指标回写说明。业务限制可以作为成果正文说明。']),
     query
       ? '不要更新指标；无法从获准上下文确认时，在 summary 中说明。'
       : 'metrics 只可引用已有指标 ID；没有可回写的指标时返回空数组。数值必须来自冻结上下文的计算或已验证事实，不得编造；无法确认时在 summary 中说明。',
@@ -87,6 +88,11 @@ export function parseExecutionOutput(text, snapshot) {
   if (!value || Object.keys(value).some((key) => !['version', 'summary', 'metrics'].includes(key)) || value.version !== 1 || typeof value.summary !== 'string' || !value.summary.trim() || value.summary.length > 2000 || !Array.isArray(value.metrics)) {
     throw new Error('Agent 返回内容不符合结构化结果格式');
   }
+  if (hasInternalDeliveryAppendix(value.summary, snapshot)) {
+    const error = new Error('Agent 结果包含内部执行说明。请核对会话原文并返工，只提交任务要求的成果正文。');
+    error.code = 'RESULT_INTERNAL_EXECUTION_APPENDIX';
+    throw error;
+  }
   const metrics = new Map((snapshot.card?.metrics ?? []).map((metric) => [metric.id, metric]));
   if (snapshot.purpose === 'query' && value.metrics.length !== 0) throw new Error('直接查询任务不得回写指标');
   const seen = new Set();
@@ -98,6 +104,13 @@ export function parseExecutionOutput(text, snapshot) {
     seen.add(metric.id);
   }
   return { summary: value.summary.trim(), metrics: value.metrics.map(({ id, value: metricValue, period }) => ({ id, value: metricValue, ...(period === undefined ? {} : { period }) })) };
+}
+
+function hasInternalDeliveryAppendix(summary, snapshot) {
+  if (snapshot.purpose === 'query' || !snapshot.card || /过程记录|执行记录|运行记录|工作日志|执行复盘/.test(snapshot.goal ?? '')) return false;
+  const tail = summary.trim().split(/\r?\n/).at(-1).trim();
+  return /^\s*(?:\*\*)?说明\s*[:：]/.test(tail)
+    && /(?:本次未连接外部项目账号或数据源|没有可回写的指标\s*[，,；;]?\s*metrics\s*(?:为空|为\s*\[\s*\]))/i.test(tail);
 }
 
 function eventFromFrame(frame) {
@@ -308,7 +321,8 @@ export function createEventCollector({ requestId, snapshot, complete, fail, inte
         try {
           result = parseExecutionOutput(answer, snapshot);
         } catch (error) {
-          await fail(error?.message ?? 'Agent 返回内容校验失败', { ...diagnostic, code: 'RESULT_FORMAT_INVALID' });
+          const code = error?.code === 'RESULT_INTERNAL_EXECUTION_APPENDIX' ? error.code : 'RESULT_FORMAT_INVALID';
+          await fail(error?.message ?? 'Agent 返回内容校验失败', { ...diagnostic, code });
           return true;
         }
         try {

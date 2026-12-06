@@ -52,6 +52,13 @@ describe('task failure summaries only use recorded evidence', () => {
     expect(summarizeTaskFailure({ status: 'failed', diagnostic: { reasonKind: 'completed', code: 'RESULT_FORMAT_INVALID' } })).toEqual(terminal);
     expect(summarizeTaskFailure({ status: 'failed', error: 'native-text-model-route-not-authorized' }).category).toBe('unknown');
   });
+  it('explains the specific content rejection from the recorded completion diagnostic', () => {
+    const execution = { status: 'failed', diagnostic: { reasonKind: 'completed', code: 'RESULT_INTERNAL_EXECUTION_APPENDIX' } };
+    expect(summarizeTaskFailure(execution)).toMatchObject({
+      category: 'result-format', step: '交付包含内部执行说明',
+      recoveryCondition: expect.stringContaining('从原任务返工'),
+    });
+  });
   it('renders no failure summary for completed, running or unavailable execution data', () => {
     for (const status of ['completed', 'running', 'queued', undefined]) {
       expect(summarizeTaskFailure({ status })).toBeNull();

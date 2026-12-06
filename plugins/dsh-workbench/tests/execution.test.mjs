@@ -583,6 +583,25 @@ describe('DSH execution adapter', () => {
       agentId: handoff.agentId, purpose: 'query' })).toThrow('invalid-handoff-query');
   });
 
+  it('rejects the known internal execution appendix only on ordinary customer deliveries', async () => {
+    const { store } = openStore();
+    const { handoff } = await createHandoff(store);
+    expect(buildExecutionPrompt(handoff.snapshot)).toContain('summary 只写任务要求的成果正文');
+    const appendix = '说明：资料未给出具体按钮名称，第 1 条只按操作目的描述入口；本次未连接外部项目账号或数据源，也没有可回写的指标，metrics 为空。';
+    for (const separator of ['\n', '\n\n', '\r\n']) {
+      const response = JSON.stringify({ version: 1, summary: '操作步骤' + separator + appendix, metrics: [] });
+      expect(() => parseExecutionOutput(response, handoff.snapshot)).toThrow('内部执行说明');
+    }
+    expect(parseExecutionOutput(JSON.stringify({ version: 1, summary: '说明：本功能需由管理员启用。', metrics: [] }), handoff.snapshot))
+      .toEqual({ summary: '说明：本功能需由管理员启用。', metrics: [] });
+    expect(parseExecutionOutput(JSON.stringify({ version: 1, summary: appendix, metrics: [] }), {
+      ...handoff.snapshot, purpose: 'query', queryScope: { version: 1, kind: 'question-only' },
+    })).toMatchObject({ summary: appendix, metrics: [] });
+    expect(parseExecutionOutput(JSON.stringify({ version: 1, summary: appendix, metrics: [] }), {
+      ...handoff.snapshot, goal: '请记录完整执行过程和运行记录',
+    })).toMatchObject({ summary: appendix, metrics: [] });
+  });
+
   it('binds snapshot compaction events only to the matching request turn', async () => {
     const { store } = openStore();
     const { handoff } = await createHandoff(store);

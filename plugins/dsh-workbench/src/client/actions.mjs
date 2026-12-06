@@ -15,6 +15,7 @@ export function readableNativeSessionSettingsError(error, fallback = 'DSH 原生
 export function messageOf(reason) {
   const message = reason instanceof Error ? reason.message : String(reason);
   if (message === 'native-retry-new-session-choice-required') return readableNativeSessionSettingsError(message);
+  if (message === 'workbench-start-database-busy') return '工作库正在写入。任务尚未启动，稍后可以再次点击启动。';
   if (message === 'manual-workflow-file-executor-workspace-required') return '有必交文件的手工分步需要文件授权和新会话。请选择目标 DSH 工作区及「工作区内修改」。任务尚未启动。';
   if (message === 'manual-workflow-file-review-workspace-required') return '独立复核需要文件授权和新会话。请选择原执行任务的 DSH 工作区及「仅可查看」。任务尚未启动。';
   if (message === 'manual-workflow-file-review-source-unavailable') return '原执行会话、工作区或文件授权当前无法核验。请先核对原任务的执行与授权记录。复核尚未启动。';

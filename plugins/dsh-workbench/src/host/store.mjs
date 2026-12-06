@@ -717,7 +717,8 @@ export class WorkbenchStore {
     if (!path.isAbsolute(stateDir)) throw new Error('state-dir-must-be-absolute');
     fs.mkdirSync(stateDir, { recursive: true });
     this.databasePath = path.join(stateDir, 'dsh-workbench.sqlite3');
-    this.db = new DatabaseSync(this.databasePath);
+    // Brief reads by another connection can overlap the commit of a start request.
+    this.db = new DatabaseSync(this.databasePath, { timeout: 1000 });
     this.closed = false;
     this.reviewers = reviewers;
     this.syntheticExecutionIsolation = syntheticExecutionIsolation;
