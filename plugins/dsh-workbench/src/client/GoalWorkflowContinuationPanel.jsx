@@ -583,7 +583,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         {requiresFileWorkspace && <>
           <p>此任务需要文件工作区。已按方案预设工作区内修改权限；请明确选择工作区，再预览授权范围并确认一次。</p>
           {requiredFiles.length > 0 && <p>必交文件：{requiredFiles.join('、')}</p>}
-          {ceoWorkspaceRequired && requiredFiles.length > 0 && <p>工作台在复核时保存必交文本文件的本地只读副本，供返工对照和终验。</p>}
+          {ceoWorkspaceRequired && requiredFiles.length > 0 && <p>工作台在复核时随任务记录保存必交文本文件的本地只读副本（UTF-8，单份最多 64 KiB），供返工对照和终验。</p>}
         </>}
         {!requiresFileWorkspace && <label><input type="checkbox" checked={fileToolsEnabled} disabled={formBusy || fileOptionsLoading}
           onChange={(event) => { void chooseFileTools(event.target.checked); }} />允许本计划在指定DSH工作区处理文本文件</label>}

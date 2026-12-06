@@ -1602,10 +1602,13 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           const log = workflowRunFileEvidence(attempt.review, { attempt: input.attempt, resultDigest: digest, file });
           if (log.digest) registeredDigests.set(file, log.digest);
         }
+        const snapshotBinding = fileEvidence.snapshotId ? [{
+          rootHandoffId: handoffId, stepId, attempt: input.attempt, resultDigest: digest, fileDelivery: attempt.review.fileDelivery,
+        }] : [];
         if (step.childHandoffId !== attempt.childHandoffId || !attempt.childHandoffId
-          || verifyFiles?.(attempt.childHandoffId, fileEvidence, registeredDigests, {
-            rootHandoffId: handoffId, stepId, attempt: input.attempt, resultDigest: digest, fileDelivery: attempt.review.fileDelivery,
-          }) !== true) throw new Error('goal-workflow-delivery-file-version-changed');
+          || verifyFiles?.(attempt.childHandoffId, fileEvidence, registeredDigests, ...snapshotBinding) !== true) {
+          throw new Error('goal-workflow-delivery-file-version-changed');
+        }
       }
       attempt.deliveryAcceptance = { acceptedAt: new Date().toISOString(), resultDigest: digest, fileVersion, note,
         ...(fileEvidence ? { fileEvidence } : {}) };

@@ -5079,7 +5079,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             <button ref={ceoGoalSaveButton} className="button button-primary" type="submit" aria-disabled={busy || undefined}
               disabled={!ceoGoal.trim() || ceoGoal.trim().length > 500}>交给 CEO</button>
           </form>
-          <p id={`${overviewSupportId}-goal-hint`}>CEO 会判断业务归属和岗位，并在现有授权范围内安排任务。普通任务最多使用 10 次模型请求，可能按 DSH 账户计费。使用任务和相关业务卡、岗位配置。项目文件仅在已有单独授权时使用，也不会启用终端、联网或外发。需要新增权限、额外投入或超出范围时会暂停并说明原因。</p>
+          <p id={`${overviewSupportId}-goal-hint`}>CEO 会判断业务归属和岗位，并在现有授权范围内安排任务。普通任务最多使用 10 次模型请求，可能按 DSH 账户计费。使用任务和相关业务卡、岗位配置。项目文件仅在单独授权后使用。复核时可随任务保存必交文本的本地只读副本。此入口不会启用终端、联网或外发。需要新增权限、额外投入或超出范围时会暂停并说明原因。</p>
           <p className="task-save-feedback" role="status" aria-atomic="true">
             {ceoGoalSaveFeedback?.saving ? '正在保存目标…' : ceoGoalSaveFeedback?.checking ? '正在核对本次保存…' : ceoSavedTargetId ? '目标已记录。' : null}
           </p>
