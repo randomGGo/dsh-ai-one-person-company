@@ -635,6 +635,36 @@ describe('DSH execution adapter', () => {
     await executor.dispose();
   });
 
+  it('does not follow a reserved DSH session while its live launch is still creating it', async () => {
+    const { store } = openStore();
+    const { handoff } = await createHandoff(store);
+    let completeCreate;
+    const creating = new Promise(resolve => { completeCreate = resolve; });
+    const followed = [];
+    let created = false;
+    let prompts = 0;
+    const executor = new HandoffExecutor({ store, cwd: 'isolated', sessionController: {
+      async create({ sessionId }) { await creating; created = true; return { sessionId }; },
+      async prompt() { prompts++; return { accepted: true }; },
+      async *follow({ address }) {
+        followed.push(address.sessionId);
+        if (!created) throw new Error('session not found');
+      },
+    } });
+    try {
+      const launch = executor.start(handoff.id);
+      expect((await executor.refresh(handoff.id)).execution.status).toBe('starting');
+      expect((await executor.reconcile(handoff.id)).execution.status).toBe('starting');
+      expect(followed).toEqual([]);
+      completeCreate();
+      await launch;
+      expect(prompts).toBe(1);
+    } finally {
+      completeCreate();
+      await executor.dispose();
+    }
+  });
+
   it('does not create a second DSH Session when execution is clicked concurrently', async () => {
     const { store } = openStore();
     const { handoff } = await createHandoff(store);

@@ -84,6 +84,10 @@ export class HandoffScheduler {
     this.scannedCapacityRevision = revision;
   }
 
+  isLaunching(handoffId) {
+    return this.launches.has(handoffId);
+  }
+
   getExecutionQueueWait() {
     const wait = this.queueWait;
     if (!wait || this.closed) return null;

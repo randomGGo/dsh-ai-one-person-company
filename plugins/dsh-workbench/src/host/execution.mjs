@@ -1191,7 +1191,9 @@ export class HandoffExecutor {
     const handoff = this.store.getHandoff(handoffId);
     if (!handoff) throw new Error('handoff-not-found');
     const { sessionId, requestId, status, modelSelection } = handoff.execution;
-    if (!sessionId || !requestId || !['starting', 'running', 'interrupted'].includes(status) || this.closed || this.watches.has(handoffId)) return handoff;
+    // A live launch may have reserved its session ID before DSH has created it.
+    if (!sessionId || !requestId || !['starting', 'running', 'interrupted'].includes(status) || this.closed
+      || this.scheduler.isLaunching?.(handoffId) || this.watches.has(handoffId)) return handoff;
     if (!this.agentRegistry?.get?.(sessionId)) return this.reconcile(handoffId);
 
     const validated = modelSelection ? await this.#resolveExecutionModel(handoff.agentId, modelSelection) : null;
@@ -1209,7 +1211,8 @@ export class HandoffExecutor {
     const handoff = this.store.getHandoff(handoffId);
     if (!handoff) throw new Error('handoff-not-found');
     if (!handoff.execution.sessionId || !handoff.execution.requestId || handoff.execution.status === 'pending'
-      || handoff.execution.status === 'completed' || handoff.execution.status === 'failed') return handoff;
+      || handoff.execution.status === 'completed' || handoff.execution.status === 'failed'
+      || this.scheduler.isLaunching?.(handoffId)) return handoff;
     if (this.agentRegistry?.get?.(handoff.execution.sessionId)) return this.refresh(handoffId);
     let reader;
     try {
