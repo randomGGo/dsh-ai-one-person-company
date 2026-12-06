@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createDshNativeSessionSettings, inspectDshSessionSettings } from '../src/host/dsh-session-settings.mjs';
+import { createDshNativeSessionSettings, inspectDshSessionSettings, withinNativeFileContinuationScope } from '../src/host/dsh-session-settings.mjs';
 
 const temporary = [];
 function workspacePath() {
@@ -68,6 +68,37 @@ describe('native DSH session settings metadata', () => {
     expect(current).toHaveBeenCalledWith(session);
     expect(settings.matches(selection)).toBe(true);
     expect(settings.verify({ selection, sessionId: session.id })).toBe(true);
+  });
+
+  it('limits file continuation to the original canonical directory and permission ceiling', () => {
+    const original = { id: 'original', path: workspacePath(), title: 'Original' };
+    const alias = { ...original, id: 'alias' };
+    const outside = { ...original, id: 'outside', path: workspacePath() };
+    const presets = {
+      'read-only': { sandbox: 'read-only', approval: 'ask' },
+      'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
+      'write-without-approval': { sandbox: 'workspace-write', approval: 'never' },
+      'full-access': { sandbox: 'danger-full-access', approval: 'never' },
+    };
+    const workspaces = [original, alias, outside];
+    const services = {
+      workspaceRegistry: { list: () => workspaces, get: (id) => workspaces.find((workspace) => workspace.id === id) },
+      permissionPresets: { catalog: () => ({ options: Object.keys(presets).map((value) => ({ value })) }),
+        resolve: (value) => presets[value] },
+    };
+    const settings = createDshNativeSessionSettings({ getService: (name) => services[name] });
+    const select = (workspaceId, permissionPreset) => settings.bind({ workspaceId, permissionPreset });
+    const fileScope = select('original', 'workspace-write');
+    const options = settings.options({ fileScope });
+    expect(options.workspaces.map((workspace) => workspace.id)).toEqual(['original', 'alias']);
+    expect(options.permissionPresets.map((preset) => preset.value)).toEqual(['read-only', 'workspace-write']);
+    expect(settings.options({ fileScope, requiredSandbox: 'read-only' }).permissionPresets.map(preset => preset.value)).toEqual(['read-only']);
+    const narrower = select('alias', 'read-only');
+    expect(withinNativeFileContinuationScope(fileScope, narrower)).toBe(true);
+    expect(withinNativeFileContinuationScope(narrower, fileScope)).toBe(false);
+    expect(withinNativeFileContinuationScope(fileScope, select('outside', 'workspace-write'))).toBe(false);
+    expect(withinNativeFileContinuationScope(fileScope, select('alias', 'write-without-approval'))).toBe(false);
+    expect(withinNativeFileContinuationScope(fileScope, select('alias', 'full-access'))).toBe(false);
   });
 
   it('rejects changed workspace identity and permission readback mismatch', async () => {

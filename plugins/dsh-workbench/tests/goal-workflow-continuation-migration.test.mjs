@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
@@ -85,6 +85,42 @@ function migrate(f) {
 }
 
 describe('goal workflow continuation task schema migration', () => {
+  it('keeps the original file permission bound to its session and request after renewal', () => {
+    const { store, root, task, grantId } = fixture();
+    const folder = path.join(directories.at(-1), 'synthetic-inventory');
+    const selection = { workspaceId: 'inventory', workspacePath: folder, workspaceCanonicalPath: folder,
+      permissionPreset: 'workspace-write', presetSpec: { sandbox: 'workspace-write', approval: 'ask' } };
+    const fileTools = { version: 1, selection, digest: createHash('sha256').update(JSON.stringify(selection)).digest('hex') };
+    store.db.prepare('UPDATE workbench_goal_workflow_continuations SET policy_json=? WHERE grant_id=?')
+      .run(JSON.stringify({ rootHandoffId: root.id, plan: [{ id: 'step-file', executionKind: 'file_write', assigneeId: task.agentId }], fileTools }), grantId);
+    store.db.prepare(`INSERT INTO workbench_goal_workflow_continuation_tasks
+      (request_id,handoff_id,root_handoff_id,grant_id,step_id,attempt,role,agent_id,authorization_id,session_id,status)
+      VALUES('workflow-request',?,?,?,'step-file',1,'executor',?,'old-file-grant','source-session','unknown')`)
+      .run(task.id, root.id, grantId, task.agentId);
+    const addGrant = store.db.prepare(`INSERT INTO workbench_native_text_authorizations
+      (authorization_id,handoff_id,employee_id,snapshot_digest,instructions_digest,model_selection_json,provider_id,model_id,
+        allow_archive_excerpts,allow_dsh_file_tools,max_model_requests,expires_at,issued_at,revoked_at)
+      VALUES(?,?,?,?,?,?,'synthetic','test',0,1,4,?,?,?)`);
+    const route = JSON.stringify({ source: 'dsh-default', selection: null });
+    addGrant.run('old-file-grant', task.id, task.agentId, 'a'.repeat(64), 'b'.repeat(64), route, Date.now() + 60_000,
+      '2026-12-07T00:00:00.000Z', '2026-12-07T00:01:00.000Z');
+    addGrant.run('renewed-file-grant', task.id, task.agentId, 'a'.repeat(64), 'b'.repeat(64), route, Date.now() + 60_000,
+      '2026-12-07T00:01:01.000Z', null);
+    store.db.prepare(`UPDATE workbench_handoffs SET execution_status='interrupted',execution_session_id='source-session',
+      execution_request_id='original-request',execution_prompt_intent_at='2026-12-07T00:00:01.000Z',
+      execution_prompt_intent_authorization_id='old-file-grant',execution_prompt_intent_session_id='source-session',
+      execution_prompt_intent_request_id='original-request' WHERE id=?`).run(task.id);
+    store.db.prepare(`INSERT INTO workbench_managed_session_execution_choices
+      (handoff_id,employee_id,mode,native_authorization_id,native_session_settings_json,choice_source,chosen_at)
+      VALUES(?,?,'new','renewed-file-grant',?,'owner','2026-12-07T00:01:01.000Z')`)
+      .run(task.id, task.agentId, JSON.stringify({ ...selection, nativeAuthorizationId: 'renewed-file-grant' }));
+    const interrupted = store.getHandoff(task.id);
+    expect(interrupted.execution.promptIntentAuthorizationId).toBeNull();
+    expect(store.getOfflineWorkflowFileScope(interrupted)).toMatchObject({ settings: selection, sourceAuthorizationId: 'old-file-grant' });
+    expect(() => store.getOfflineWorkflowFileScope({ ...interrupted,
+      execution: { ...interrupted.execution, requestId: 'different-request' } })).toThrow('continuation-native-file-scope-reselection-unavailable');
+  });
+
   it.each([{ withAppendedSessionId: false, sessionId: null },
     { withAppendedSessionId: true, sessionId: 'session-legacy-layout' }])(
   'preserves task values and recreates the root index for the 5b legacy column layout ($withAppendedSessionId)', ({ withAppendedSessionId, sessionId }) => {

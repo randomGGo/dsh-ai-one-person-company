@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { parseExecutionOutput } from './execution.mjs';
+import { withinNativeFileContinuationScope } from './dsh-session-settings.mjs';
 import { goalWorkflowPlanDigest } from '../shared/goal-workflow-plan.mjs';
 import { runtimeCheckpointForRequest } from '../shared/runtime-checkpoint.mjs';
 import { stableJsonString as stableJson } from '../shared/stable-json.mjs';
@@ -84,7 +85,7 @@ function decodeReceipt(row) {
 }
 
 export function createTaskContinuationService({ store, sessionController, agentRegistry, contextGovernance,
-  isOwnerAction, authorizeOwnerContinuation, startOwnerApprovedContinuation, onOriginalResultCaptured = async () => {}, now = Date.now } = {}) {
+  nativeSessionSettings = null, inspectManualFileSession = null, isOwnerAction, authorizeOwnerContinuation, startOwnerApprovedContinuation, onOriginalResultCaptured = async () => {}, now = Date.now } = {}) {
   if (!store?.db?.exec || !store.db.prepare || typeof store.getHandoff !== 'function'
     || typeof store.getAgentSessionState !== 'function' || typeof store.getExecutionSettings !== 'function'
     || typeof store.getExecutionSlotPark !== 'function' || typeof store.getExecutionSourceId !== 'function'
@@ -455,11 +456,21 @@ export function createTaskContinuationService({ store, sessionController, agentR
     const checkpoint = contextGovernance.get(handoffId);
     if (!checkpoint || !Number.isSafeInteger(checkpoint.version)) throw new Error('task-continuation-checkpoint-missing');
     const sourceSessionId = handoff.execution.sessionId;
-    if (store.getManagedSessionExecutionChoice?.(handoffId)?.nativeSessionSettings
-      && (!agentRegistry.get(sourceSessionId) || store.hasRequiredSessionGovernanceEvent?.(sourceSessionId) === true
-        || store.getAgentSessionSwitchRequests?.({ taskId: handoffId })?.some((request) => request.fromSessionId === sourceSessionId && request.status === 'ready'))) {
-      throw new Error('continuation-native-session-settings-reselection-required');
+    const choice = store.getManagedSessionExecutionChoice?.(handoffId);
+    if (choice?.nativeSessionSettingsInvalid) throw new Error('managed-session-native-settings-invalid');
+    const sourceActor = agentRegistry.get(sourceSessionId);
+    const nativeReselection = choice?.nativeSessionSettings && (!sourceActor
+      || store.hasRequiredSessionGovernanceEvent?.(sourceSessionId) === true
+      || store.getAgentSessionSwitchRequests?.({ taskId: handoffId })?.some((request) => request.fromSessionId === sourceSessionId && request.status === 'ready'))
+      ? choice : null;
+    if (nativeReselection) {
+      if (!nativeSessionSettings || choice.mode !== 'new' || choice.choiceSource !== 'owner' || controlledWait) {
+        throw new Error('continuation-native-session-settings-reselection-required');
+      }
     }
+    const fileScope = nativeReselection
+      ? store.getOfflineWorkflowFileScope(handoff) ?? store.getNativeFileContinuationScope(handoff) : null;
+    if (fileScope?.workflow && sourceActor) throw new Error('continuation-native-session-settings-reselection-required');
     let selectedPacketVersion = packetVersion;
     let preparedDigest = null;
     if (selectedPacketVersion === null) {
@@ -495,7 +506,59 @@ export function createTaskContinuationService({ store, sessionController, agentR
       || latestEvidence.cursor !== evidence.cursor || latestEvidence.sourceEvidenceDigest !== evidence.sourceEvidenceDigest) {
       throw new Error('task-continuation-evidence-changed-during-read');
     }
-    return { handoff, binding, park, checkpoint, packet, evidence, controlledWait };
+    return { handoff, binding, park, checkpoint, packet, evidence, controlledWait, nativeReselection, fileScope };
+  }
+
+  function bindNativeReselection(current, input, authorization, previous = null) {
+    const prior = current.nativeReselection;
+    if (!prior) {
+      if (input || previous) throw new Error('continuation-native-session-settings-changed');
+      return null;
+    }
+    if (!input || Object.keys(input).some(key => !['workspaceId','permissionPreset'].includes(key))
+      || !validId(input.workspaceId) || !validId(input.permissionPreset)) {
+      throw new Error('continuation-native-session-settings-reselection-required');
+    }
+    if (Boolean(current.fileScope) !== Boolean(authorization.allowDshFileTools)) {
+      throw new Error('continuation-native-file-authorization-required');
+    }
+    if (authorization.controlledRecovery || authorization.goalWorkflowRecovery && !current.fileScope?.workflow
+      || authorization.managedSessionRecovery || authorization.managedSessionRotation) {
+      throw new Error('continuation-native-file-scope-reselection-unavailable');
+    }
+    const { workspaceTitle, ...settings } = nativeSessionSettings.bind(input);
+    if (settings.presetSpec.sandbox === 'danger-full-access') throw new Error('continuation-native-full-access-unavailable');
+    if (current.fileScope && (!withinNativeFileContinuationScope(current.fileScope.settings, settings)
+      || authorization.allowArchiveExcerpts && authorization.archiveScopeDigest !== current.fileScope.archiveScopeDigest
+      || (!current.fileScope.workflow && inspectManualFileSession?.(current.handoff.id, settings)?.issue))) {
+      throw new Error('continuation-native-file-selection-outside-scope');
+    }
+    if (current.fileScope?.workflow) {
+      const frozen = current.fileScope.settings;
+      if (stableJson(authorization.goalWorkflowRecovery?.fileTools?.selection ?? null) !== stableJson(frozen)
+        || settings.workspaceId !== frozen.workspaceId || settings.workspacePath !== frozen.workspacePath
+        || settings.permissionPreset !== frozen.permissionPreset || stableJson(settings.presetSpec) !== stableJson(frozen.presetSpec)) {
+        throw new Error('continuation-native-file-selection-outside-scope');
+      }
+    }
+    const bound = { selection: { ...settings, nativeAuthorizationId: authorization.authorizationId },
+      sourceSelection: prior.nativeSessionSettings, sourceChosenAt: prior.chosenAt,
+      ...(current.fileScope ? { sourceFileAuthorizationId: current.fileScope.sourceAuthorizationId } : {}) };
+    if (previous && stableJson(previous) !== stableJson(bound)) throw new Error('continuation-native-session-settings-changed');
+    return bound;
+  }
+
+  function withNativeReselection(authorization, current, input, previous = null) {
+    const nativeReselection = bindNativeReselection(current, input, authorization, previous);
+    if (!nativeReselection) return authorization;
+    const explicitDataScope = { ...authorization.explicitDataScope, nativeReselectionDigest: digest(nativeReselection) };
+    return { ...authorization, nativeReselection, explicitDataScope, scopeDigest: digest(explicitDataScope) };
+  }
+
+  function recheckNativeReselection(current, authorization, previous) {
+    return withNativeReselection(authorization, current, previous && {
+      workspaceId: previous.selection.workspaceId, permissionPreset: previous.selection.permissionPreset,
+    }, previous);
   }
 
   function publicReview(value) {
@@ -539,8 +602,10 @@ export function createTaskContinuationService({ store, sessionController, agentR
 
   function inspectExistingApproval(receipt, actor, review = null) {
     if (receipt?.status !== 'approved' || receipt.ownerActorId !== actor.actorId) return {};
+    const selected = receipt.authorization?.nativeReselection?.selection;
     return {
       existingReceipt: receipt.receiptId, existingReceiptStatus: 'approved',
+      ...(selected ? { existingNativeSelection: { workspaceId: selected.workspaceId, permissionPreset: selected.permissionPreset } } : {}),
       existingReceiptSessionMode: receipt.authorization?.managedSessionRotation?.sessionMode === 'governed-new-session'
         ? 'governed-new-session' : 'same-session',
       existingReceiptEvidenceMatches: review !== null && (!review.originalResultReviewRequired || receipt.originalResultReviewed === true)
@@ -669,6 +734,7 @@ export function createTaskContinuationService({ store, sessionController, agentR
     const explicitDataScope = { kind: 'native-text-task-only', handoffId: handoff.id, employeeId: handoff.agentId,
       snapshotDigest: grant.snapshotDigest, instructionsDigest: grant.instructionsDigest,
       allowArchiveExcerpts: grant.allowArchiveExcerpts, archiveScopeDigest: grant.archiveScopeDigest,
+      ...(grant.allowDshFileTools === true && !workflowRecovery ? { allowDshFileTools: true } : {}),
       ...(recovery ? { controlledRecovery: recovery } : {}), ...(workflowRecovery ? { goalWorkflowRecovery: workflowRecovery } : {}),
       ...(managedSessionRecovery ? { managedSessionRecovery } : {}), ...(managedSessionRotation ? { managedSessionRotation } : {}) };
     return { ...grant, ...(recovery ? { controlledRecovery: recovery } : {}),
@@ -692,15 +758,32 @@ export function createTaskContinuationService({ store, sessionController, agentR
       }
       try {
         const packetVersion = prior?.status === 'approved' ? prior.packetVersion : null;
-        const review = publicReview(await currentEvidence(handoffId, { packetVersion }));
+        const current = await currentEvidence(handoffId, { packetVersion });
+        const review = publicReview(current);
         const receipt = latestOpenReceipt(handoffId);
         if (receipt?.status === 'approved' && receipt.ownerActorId !== actor.actorId) {
           return { status: 'blocked', blockedReason: 'task-continuation-owner-changed' };
         }
+        const approval = inspectExistingApproval(receipt, actor, review);
+        if (approval.existingReceiptEvidenceMatches) {
+          try { recheckNativeReselection(current, receipt.authorization, receipt.authorization.nativeReselection); }
+          catch { approval.existingReceiptEvidenceMatches = false; }
+        }
+        const fileRole = current.fileScope?.workflow ? 'executor'
+          : current.fileScope ? inspectManualFileSession?.(handoffId, current.fileScope.settings)?.role : null;
+        const nativeOptions = current.nativeReselection ? nativeSessionSettings.options({ excludeFullAccess: true,
+          fileScope: current.fileScope?.settings ?? null,
+          requiredSandbox: fileRole === 'executor' ? 'workspace-write' : fileRole === 'reviewer' ? 'read-only' : null }) : null;
+        if (nativeOptions && current.fileScope?.workflow) {
+          nativeOptions.workspaces = nativeOptions.workspaces.filter(item => item.id === current.fileScope.settings.workspaceId);
+          nativeOptions.permissionPresets = nativeOptions.permissionPresets.filter(item => item.value === current.fileScope.settings.permissionPreset);
+        }
         return { status: 'reviewable', review, ownerActorId: actor.actorId,
           existingReceipt: receipt?.receiptId ?? null, existingReceiptStatus: receipt?.status ?? null, existingReceiptSessionMode: null,
           recoveryRequired: Boolean(receipt && ['launch_claimed','bound','outcome_unknown'].includes(receipt.status)),
-          ...inspectExistingApproval(receipt, actor, review) };
+          ...approval,
+          ...(nativeOptions ? { nativeSessionSettingsOptions: nativeOptions } : {}),
+          ...(current.fileScope ? { preserveDshFileTools: true } : {}) };
       } catch (error) {
         if (error?.originalResult) return { status: 'original_result_found', originalResult: error.originalResult };
         return { status: 'blocked', blockedReason: error?.message ?? 'task-continuation-evidence-unknown',
@@ -751,7 +834,7 @@ export function createTaskContinuationService({ store, sessionController, agentR
       return this.continue({ receiptId: approved.receiptId });
     },
 
-    async approve({ handoffId, expectedEvidence, confirmOriginalResultReviewed = false, continuationSessionMode = 'same-session' } = {}) {
+    async approve({ handoffId, expectedEvidence, confirmOriginalResultReviewed = false, continuationSessionMode = 'same-session', nativeSessionSelection = null } = {}) {
       const actor = owner('approve', handoffId);
       if (!validId(handoffId)) throw new Error('task-continuation-handoff-id-invalid');
       const existing = latestOpenReceipt(handoffId);
@@ -789,6 +872,9 @@ export function createTaskContinuationService({ store, sessionController, agentR
       try { confirmed = await currentEvidence(handoffId, { packetVersion: expectedEvidence.packetVersion }); }
       catch (error) { return { status: 'blocked', blockedReason: error?.message ?? 'task-continuation-evidence-changed' }; }
       if (!expectedMatches(expectedEvidence, publicReview(confirmed))) return { status: 'blocked', blockedReason: 'task-continuation-evidence-changed' };
+      try {
+        authorization = withNativeReselection(authorization, confirmed, nativeSessionSelection);
+      } catch (error) { return { status: 'blocked', blockedReason: error.message }; }
       const receiptId = randomUUID();
       const at = new Date(now()).toISOString();
       try {
@@ -857,6 +943,7 @@ export function createTaskContinuationService({ store, sessionController, agentR
           sourceEvidence: current.evidence, ownerActorId: actor.actorId, authorizationId: stored.authorizationId,
           previousAuthorization: stored.authorization, receiptId: stored.receiptId,
           continuationSessionMode: stored.authorization.managedSessionRotation ? 'governed-new-session' : 'same-session' }), current.handoff);
+        renewed = recheckNativeReselection(current, renewed, stored.authorization.nativeReselection);
       } catch (error) { return { status: 'blocked', blockedReason: error?.message ?? 'task-continuation-authorization-stale', receiptId }; }
       if (renewed.authorizationId !== stored.authorizationId || renewed.scopeDigest !== stored.authorization.scopeDigest
         || stableJson(renewed.explicitDataScope) !== stableJson(stored.authorization.explicitDataScope)
@@ -892,11 +979,12 @@ export function createTaskContinuationService({ store, sessionController, agentR
           || afterReview.checkpointVersion !== stored.checkpointVersion || afterReview.summaryDigest !== stored.summaryDigest) {
           throw new Error('task-continuation-evidence-changed-after-reserve');
         }
-        const finalAuthorization = validateAuthorization(await authorizeOwnerContinuation({ phase: 'launch', handoff: afterReserve.handoff,
+        const launchAuthorization = validateAuthorization(await authorizeOwnerContinuation({ phase: 'launch', handoff: afterReserve.handoff,
           binding: afterReserve.binding, checkpoint: afterReserve.checkpoint, packet: afterReserve.packet,
           sourceEvidence: afterReserve.evidence, ownerActorId: actor.actorId, authorizationId: stored.authorizationId,
           previousAuthorization: stored.authorization, receiptId: stored.receiptId,
           continuationSessionMode: stored.authorization.managedSessionRotation ? 'governed-new-session' : 'same-session' }), afterReserve.handoff);
+        const finalAuthorization = recheckNativeReselection(afterReserve, launchAuthorization, stored.authorization.nativeReselection);
         if (finalAuthorization.authorizationId !== stored.authorizationId
           || finalAuthorization.scopeDigest !== stored.authorization.scopeDigest
           || stableJson(finalAuthorization.modelSelection) !== stableJson(stored.authorization.modelSelection)

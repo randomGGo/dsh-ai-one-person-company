@@ -278,12 +278,15 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
     },
     approveTaskContinuation(...args) {
       if (args.length !== 1 || !(hasExactKeys(args[0], ['handoffId', 'expectedEvidence', 'confirmOriginalResultReviewed'])
-        || hasExactKeys(args[0], ['handoffId', 'expectedEvidence', 'confirmOriginalResultReviewed', 'continuationSessionMode']))) throw new Error('invalid-task-continuation-approve');
+        || hasExactKeys(args[0], ['handoffId', 'expectedEvidence', 'confirmOriginalResultReviewed', 'continuationSessionMode'])
+        || hasExactKeys(args[0], ['handoffId', 'expectedEvidence', 'confirmOriginalResultReviewed', 'continuationSessionMode', 'nativeSessionSelection'])
+          && hasExactKeys(args[0].nativeSessionSelection, ['workspaceId', 'permissionPreset']))) throw new Error('invalid-task-continuation-approve');
       if (!taskContinuation) throw new Error('task-continuation-unavailable');
       const handoffId = requireString(args[0].handoffId, 'invalid-handoff-id');
       return taskContinuation.approve({ handoffId,
         expectedEvidence: args[0].expectedEvidence, confirmOriginalResultReviewed: args[0].confirmOriginalResultReviewed,
-        continuationSessionMode: args[0].continuationSessionMode ?? 'same-session' });
+        continuationSessionMode: args[0].continuationSessionMode ?? 'same-session',
+        nativeSessionSelection: args[0].nativeSessionSelection ?? null });
     },
     continueTaskContinuation(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['receiptId'])) throw new Error('invalid-task-continuation-start');
@@ -1233,7 +1236,10 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   function verifyWorkflowFileRecovery(handoffId, recovery, authorizationId) {
     if (!recovery?.fileTools) return;
     const selection = store.getWorkflowFileRecoverySelection(handoffId, recovery, authorizationId);
-    if (!selection || nativeSessionSettings?.verify?.({ selection, sessionId: recovery.sessionId }) !== true) {
+    const live = agentRegistry.get(recovery.sessionId);
+    const valid = selection && (live ? nativeSessionSettings?.verify?.({ selection, sessionId: recovery.sessionId })
+      : store.getOfflineWorkflowFileScope(store.getHandoff(handoffId))?.workflow && nativeSessionSettings?.matches?.(selection));
+    if (valid !== true) {
       throw new Error('goal-workflow-continuation-file-recovery-scope-changed');
     }
   }
@@ -1279,8 +1285,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
       const routeDigest = modelRouteDigest(route.provider, route.model);
       const { previewDigest: _previewDigest, ...previewDto } = preview;
-      const archiveDocumentPreview = archiveBindingId && handoff.cardId && taskMemoryService
-        && !workflowRecovery?.binding?.controlledWait && !workflowRecovery?.binding?.fileTools
+      const archiveExcerptsAvailable = Boolean(archiveBindingId && handoff.cardId
+        && !workflowRecovery?.binding?.fileTools && (!preview.preserveDshFileTools || preview.fileContinuationArchiveAvailable));
+      const archiveDocumentPreview = archiveExcerptsAvailable && taskMemoryService && !workflowRecovery?.binding?.controlledWait
         ? await taskMemoryService.previewAllowedDocuments({ handoffId, archiveBindingId, forContinuation })
         : { documents: [], truncated: false };
       return { mode: 'native-text-only', platformIsolationRequired: false,
@@ -1297,7 +1304,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         managedSessionHistoryGrantExpiresAt: managedRecovery?.grantExpiresAt ?? null,
         continuationSessionMode: managedRecovery?.sessionMode ?? 'same-session',
         targetAttributionScope: targetAttribution?.scope ?? null,
-        archiveExcerptsAvailable: Boolean(archiveBindingId && handoff.cardId && !workflowRecovery?.binding?.fileTools), archiveDocumentPreview,
+        archiveExcerptsAvailable, archiveDocumentPreview,
         dshFileToolsAvailable,
         previewDigestWithoutArchive: preview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: false }),
         previewDigestWithArchive: preview.previewDigest({ allowArchiveExcerpts: true, allowDshFileTools: false }),
@@ -1853,7 +1860,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       ceoScheduleAdapter.readOccurrenceBusinessFingerprint),
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL
       ? { authorized: true, actorId: LOCAL_OWNER_PRINCIPAL } : null });
-  taskContinuation = sessionController && agentRegistry ? createTaskContinuationService({ store, sessionController, agentRegistry, contextGovernance,
+  taskContinuation = sessionController && agentRegistry ? createTaskContinuationService({ store, sessionController, agentRegistry, contextGovernance, nativeSessionSettings,
+    inspectManualFileSession: (handoffId, settings) => goalWorkflow.inspectManualFileSession(handoffId, settings),
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner'
       ? { authorized: true, actorId: LOCAL_OWNER_PRINCIPAL } : null,
     onOriginalResultCaptured: async ({ handoff }) => {

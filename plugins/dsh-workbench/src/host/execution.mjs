@@ -1534,7 +1534,11 @@ export class HandoffExecutor {
       throw new Error('continuation-managed-session-unavailable');
     }
     const needsRotation = governedNewSession || ready.length === 1 || !liveAgent || this.store.hasRequiredSessionGovernanceEvent?.(sourceSessionId) === true;
-    if (needsRotation && priorChoice?.nativeSessionSettings) throw new Error('continuation-native-session-settings-reselection-required');
+    const selection = authorizationJson.nativeReselection?.selection;
+    if (selection && (!needsRotation || this.nativeSessionSettings?.matches?.(selection) !== true)) {
+      throw new Error('continuation-native-session-settings-changed');
+    }
+    if (needsRotation && priorChoice?.nativeSessionSettings && !selection) throw new Error('continuation-native-session-settings-reselection-required');
     if (needsRotation) {
       const packet = ready[0]?.resumePacket ?? resumePacket;
       if (ready.length === 1 && (packet?.summaryDigest !== resumePacket.summaryDigest
@@ -1550,8 +1554,10 @@ export class HandoffExecutor {
         if (safeBoundary?.status !== 'ready') throw new Error(safeBoundary?.reason ?? 'continuation-governance-packet-stale');
       }
       sessionId = `session-${randomUUID()}`;
-      const created = await this.sessionController.create({ cwd: this.cwd, sessionId });
-      if (created?.sessionId !== sessionId) throw new Error('dsh-session-create-identity-mismatch');
+      if (!selection) {
+        const created = await this.sessionController.create({ cwd: this.cwd, sessionId });
+        if (created?.sessionId !== sessionId) throw new Error('dsh-session-create-identity-mismatch');
+      }
       managedSession = false;
     } else {
       const agent = this.#liveAgentForSession(sourceSessionId, true);
@@ -1570,7 +1576,7 @@ export class HandoffExecutor {
       fromRequestId: sourceRequestId, targetSessionId: sessionId, targetRequestId: requestId, switchIntentId: rotationIntentId });
     const boundSwitchIntent = this.store.getAgentSessionSwitchRequests?.({ taskId: handoffId })
       ?.some((item) => item.status === 'draining' && item.targetSessionId === sessionId && item.targetRequestId === requestId);
-    if (boundSwitchIntent) this.precreatedSessions.add(sessionId);
+    if (boundSwitchIntent && !selection) this.precreatedSessions.add(sessionId);
     const operation = Promise.resolve().then(() => this.#startClaimed(claim, { managedSession, resumePacket,
       sourceSessionId }));
     return operation;

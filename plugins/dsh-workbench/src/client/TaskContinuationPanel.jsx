@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { NativeTextAuthorizationPanel } from './NativeSessionPanels.jsx';
+import { NativeTextAuthorizationPanel, permissionPresetLabel } from './NativeSessionPanels.jsx';
 import { buildTaskContinuationEvidence, taskContinuationProgressIssue } from './task-continuation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
@@ -10,6 +10,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
   const [receiptId, setReceiptId] = useState(null);
   const [confirmOriginalResultReviewed, setConfirmOriginalResultReviewed] = useState(false);
   const [continuationSessionMode, setContinuationSessionMode] = useState('same-session');
+  const [nativeSelection, setNativeSelection] = useState({ workspaceId: '', permissionPreset: '' });
   const [reviewedOriginalEvidenceKey, setReviewedOriginalEvidenceKey] = useState(null);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState('');
@@ -22,10 +23,15 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
     ? taskContinuationProgressIssue(review.blockedReason) : null;
   const progressIssue = operationBlock ?? inspectedProgressIssue;
   const receiptEvidenceMatches = review?.existingReceipt !== receiptId || review?.existingReceiptEvidenceMatches === true;
-  const authorizationReady = authorization?.status === 'active' && authorization.modelRequests < authorization.maxModelRequests;
+  const authorizationReady = authorization?.status === 'active' && authorization.modelRequests < authorization.maxModelRequests
+    && (!review?.preserveDshFileTools || authorization.allowDshFileTools === true);
   const controlledRecovery = review?.controlledRecovery;
   const workflowRecovery = review?.workflowRecovery;
   const managedRecovery = review?.managedSessionChoice;
+  const nativeOptions = review?.nativeSessionSettingsOptions;
+  const workspace = nativeOptions?.workspaces.find(item => item.id === nativeSelection.workspaceId);
+  const preset = nativeOptions?.permissionPresets.find(item => item.value === nativeSelection.permissionPreset);
+  const nativeSelectionReady = !nativeOptions || Boolean(workspace && preset);
   const managedRecoveryNeedsNewNative = managedRecovery?.status === 'unknown'
     && continuationSessionMode === 'governed-new-session'
     && authorization?.authorizationId === managedRecovery.nativeAuthorizationId;
@@ -86,6 +92,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       setReview(result);
       if (result.existingReceiptStatus === 'approved') {
         setReceiptId(result.existingReceipt);
+        if (result.existingNativeSelection) setNativeSelection(result.existingNativeSelection);
         setContinuationSessionMode(result.existingReceiptSessionMode === 'governed-new-session' ? 'governed-new-session' : 'same-session');
       } else setReceiptId(null);
       setConfirmOriginalResultReviewed(false);
@@ -98,7 +105,8 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
   };
   const approve = async () => {
     const result = await runAction(() => adapter.approveTaskContinuation({ handoffId: handoff.id,
-      expectedEvidence: buildTaskContinuationEvidence(review.review), confirmOriginalResultReviewed, continuationSessionMode }),
+      expectedEvidence: buildTaskContinuationEvidence(review.review), confirmOriginalResultReviewed, continuationSessionMode,
+      ...(nativeOptions ? { nativeSessionSelection: nativeSelection } : {}) }),
       '续作已批准。点「开始续作」后，Agent 才会继续。', 'approved');
     if (result?.receiptId) setReceiptId(result.receiptId);
     else clearReview();
@@ -177,7 +185,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       {continuationSessionMode === 'governed-new-session' && <small>如需读取协作档案，请在下方的本次授权里勾选。</small>}
       {((workflowRecovery && workflowRecovery.nativeRenewed !== true)
         || (controlledRecovery && controlledRecovery.nativeRenewed !== true)
-        || (!controlledRecovery && (!authorization || authorization.status !== 'active' || authorization.modelRequests >= authorization.maxModelRequests))
+        || (!controlledRecovery && !authorizationReady)
         || managedRecovery?.status === 'unknown')
         && (!review.review.originalResultReviewRequired || confirmOriginalResultReviewed)
         && <NativeTextAuthorizationPanel key={`${handoff.id}-${continuationSessionMode}`} adapter={adapter} handoff={handoff} authorization={authorization} continuation
@@ -189,7 +197,25 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
             setMessage(action === 'revocation' ? '授权状态已核对，正在重新检查续作条件。' : '已保存授权，正在重新检查续作条件。');
             await inspect();
           }} />}
-      {!receiptId && <button className={continuationAuthorizationReady ? 'button button-primary' : 'button'} type="button" disabled={blocked || !continuationAuthorizationReady
+      {nativeOptions && <fieldset className="handoff-help">
+        <legend>新会话的工作区与权限</legend>
+        <p>这次续作会使用新会话，接在原任务上，只带入核对过的接续资料。批准后仍须手动开始。</p>
+        {review.preserveDshFileTools && <p>文件访问沿用原授权目录。可选的权限不会超过原授权。</p>}
+        {receiptId ? <p>已确认：{workspace?.label ?? workspace?.title ?? '工作区已变更'} · {preset ? permissionPresetLabel(preset) : '权限预设已变更'}</p>
+          : nativeOptions.workspaces.length && nativeOptions.permissionPresets.length ? <div className="managed-session-choice-fields">
+            <label>工作区<select disabled={blocked} value={workspace?.id ?? ''}
+              onChange={event => setNativeSelection(current => ({ ...current, workspaceId: event.target.value }))}>
+              <option value="">选择工作区</option>
+              {nativeOptions.workspaces.map(item => <option key={item.id} value={item.id}>{item.label ?? item.title}</option>)}
+            </select></label>
+            <label>权限预设<select disabled={blocked} value={preset?.value ?? ''}
+              onChange={event => setNativeSelection(current => ({ ...current, permissionPreset: event.target.value }))}>
+              <option value="">选择权限预设</option>
+              {nativeOptions.permissionPresets.map(item => <option key={item.value} value={item.value}>{permissionPresetLabel(item)}</option>)}
+            </select></label>
+          </div> : <p>当前没有可用于续作的工作区或权限预设。</p>}
+      </fieldset>}
+      {!receiptId && <button className={continuationAuthorizationReady && nativeSelectionReady ? 'button button-primary' : 'button'} type="button" disabled={blocked || !continuationAuthorizationReady || !nativeSelectionReady
         || (review.review.originalResultReviewRequired && (!originalResultChecked || !confirmOriginalResultReviewed))} onClick={approve}>{review.recoveryRequired ? '结束上次尝试并批准续作' : '批准这次续作'}</button>}
     </>}
     {receiptId && <>
@@ -223,7 +249,16 @@ function continuationErrorMessage(code) {
     'task-continuation-authorization-stale': '授权已过期、撤回或用尽。请在核对成果后更新授权。',
     'task-continuation-authorization-changed': '授权范围或使用的模型已改变。请重新检查、授权和批准。',
     'goal-workflow-continuation-file-recovery-scope-changed': '原 DSH 会话的工作区或权限已变化，请核对原会话和原目录后再续作。',
-    'continuation-native-session-settings-reselection-required': '在新会话继续前，需要重新选择 DSH 工作区和权限预设。当前续作入口无法保存这项选择。可先回主任务核对进展和已有成果。',
+    'continuation-native-session-settings-reselection-required': '在新会话继续前，需要重新选择 DSH 工作区和权限预设。请检查当前 DSH 是否提供可用设置，再核对原任务。',
+    'continuation-native-session-settings-changed': '工作区、权限预设或原会话已变化。请重新检查续作条件和批准状态。',
+    'continuation-native-file-scope-reselection-unavailable': '暂时无法核对这项任务的原文件权限。请返回原任务查看授权和已有成果。',
+    'continuation-native-file-selection-outside-scope': '请选择与原授权指向同一目录的工作区，并选原权限或更严格的权限。',
+    'continuation-native-file-authorization-required': '请先保存沿用原文件权限范围的续作授权。',
+    'continuation-native-file-authorization-revoked': '原文件授权已撤回，无法沿用。可返回原任务核对已保存的进展和成果。',
+    'continuation-native-full-access-unavailable': '续作请选择「仅可查看」或「工作区内修改」。',
+    'dsh-native-session-settings-unavailable': '暂时无法读取 DSH 工作区或权限，请重新检查续作条件。',
+    'dsh-native-workspace-unavailable': '所选工作区已不可用，请重新检查后选择可用的工作区。',
+    'dsh-native-permission-preset-unavailable': '所选权限预设已不可用，请重新检查后选择可用的权限预设。',
     'task-continuation-original-result-review-required': '请核对上次的执行结果后再确认。',
     'task-continuation-original-result-found': '已找回并保存上次的成果，可在任务详情查看。',
     'task-continuation-outcome-unknown': '本次操作的结果待核对。请重新检查原会话与续作条件，再决定下一步。',

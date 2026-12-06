@@ -32,21 +32,45 @@ export function inspectDshSessionSettings({ sessionController, getService = () =
   return result;
 }
 
+export function withinNativeFileContinuationScope(source, candidate) {
+  const original = source?.presetSpec;
+  const next = candidate?.presetSpec;
+  return typeof source?.workspaceCanonicalPath === 'string' && Boolean(source.workspaceCanonicalPath)
+    && candidate?.workspaceCanonicalPath === source.workspaceCanonicalPath
+    && ['read-only', 'workspace-write'].includes(original?.sandbox)
+    && (next?.sandbox === original.sandbox || next?.sandbox === 'read-only')
+    && ['ask', 'never'].includes(original.approval)
+    && (next?.approval === original.approval || next?.approval === 'ask');
+}
+
 export function createDshNativeSessionSettings({ sessionController, agentRegistry, getService = () => null } = {}) {
   const optionalService = (name) => { try { return getService(name); } catch { return null; } };
-  function options() {
+  function options({ excludeFullAccess = false, fileScope = null, requiredSandbox = null } = {}) {
     const workspaces = optionalService('workspaceRegistry');
     const permissions = optionalService('permissionPresets');
     if (typeof workspaces?.list !== 'function' || typeof workspaces?.get !== 'function'
       || typeof permissions?.catalog !== 'function' || typeof permissions?.resolve !== 'function') throw new Error('dsh-native-session-settings-unavailable');
     const catalog = permissions.catalog();
-    const entries = workspaces.list();
+    const entries = workspaces.list().filter(({ path }) => {
+      if (!fileScope) return true;
+      try { return fs.realpathSync.native(path) === fileScope.workspaceCanonicalPath; }
+      catch { return false; }
+    });
     const titleCounts = new Map();
     for (const { title } of entries) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
     return {
       workspaces: entries.map(({ id, title, path }) => ({ id, title,
         ...(titleCounts.get(title) > 1 ? { label: `${title} · ${path || id}` } : {}) })),
-      permissionPresets: catalog.options.map(({ value, name, description }) => ({ value, name, description })),
+      permissionPresets: catalog.options.filter(({ value }) => {
+        if (!excludeFullAccess && !fileScope) return true;
+        try {
+          const presetSpec = permissions.resolve(value);
+          if (requiredSandbox && presetSpec?.sandbox !== requiredSandbox) return false;
+          return fileScope ? withinNativeFileContinuationScope(fileScope, {
+            workspaceCanonicalPath: fileScope.workspaceCanonicalPath, presetSpec,
+          }) : ['read-only', 'workspace-write'].includes(presetSpec?.sandbox);
+        } catch { return false; }
+      }).map(({ value, name, description }) => ({ value, name, description })),
     };
   }
   function bind({ workspaceId, permissionPreset } = {}) {
