@@ -5663,6 +5663,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             const detailMissing = Array.isArray(workspace.detailHandoffIds) && typeof item.requestId !== 'string';
             const sessionReadback = SESSION_READBACK_COPY[getSessionReadback(item)];
             const sessionProgress = sessionFollowupProgress?.id === item.id ? sessionFollowupProgress.message : null;
+            const sessionId = item.execution?.sessionId;
+            const openableDshSession = sessionId && !sessionId.startsWith('synthetic-')
+              && !['local-text', 'archive-summary'].includes(item.execution.sessionKind)
+              && typeof adapter.openHandoffSession === 'function';
             const canFollowSession = adapter.sharedBridge !== true && typeof adapter.refreshHandoff === 'function'
               && !(hasFirstActions && selectedSessionReadback)
               && (sessionReadback || ['starting', 'running'].includes(executionPhase) || (!hasFirstActions && executionPhase === 'interrupted'))
@@ -5789,6 +5793,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {isTask && <p><b>验收记录：</b>{reviewSummary}</p>}
                 <p><b>下一步：</b>{taskNext}</p>
               </div>}
+              {sessionId && <p className="task-session-entry"><b>{sessionId.startsWith('synthetic-project-pilot:') ? '合成会话' : item.execution.sessionKind === 'local-text' ? '本机文本会话' : item.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话'}：</b>{sessionId.startsWith('synthetic-project-pilot:') ? '合成试点，不连接 DSH' : <code>{sessionId}</code>}
+                {openableDshSession && <button type="button" className="button" onClick={() => run(
+                  () => adapter.openHandoffSession(item.id), '已打开 DSH 会话')}>打开 DSH 会话</button>}
+              </p>}
               <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment}
                 continuationAvailable={continuationAvailable} onOpenContinuation={() => focusTaskSection('continuation', item.id)}
                 onReturnToOverview={hasFirstActions ? () => returnFromTaskSection('failure') : undefined} />
@@ -5841,7 +5849,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   onOpenStaffingProposal={activeTab !== 'agentSettings' && item.snapshot.card.projectName && (preview || workspace.companyRolesCapability === true)
                     ? () => openTeamProposal(teamWorkflow, item.goal, { task: item }) : undefined} />;
               })()}
-              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions}
+              {workflowAvailable ? <GoalWorkflowPanel adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions} ceoWorkspaceRequired={workspace.unassignedTargets.some(target => target.handoffId === item.id && target.ceoWorkspaceRequired === true)}
                 useGoalAsPlanTitle={workspace.unassignedTargets.some(target => target.handoffId === item.id)}
                 workspaceBindingAvailable={workspace.taskWorkspaceBindingCapability === true}
                 issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
@@ -5876,11 +5884,6 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {archiveMaintenanceAvailable && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
               {item.snapshot?.purpose !== 'query' && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}
               {!item.snapshot.card && <small>冻结于 {formatDate(item.snapshot.capturedAt)}</small>}
-              {item.execution?.sessionId && <p><b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成会话' : item.execution.sessionKind === 'local-text' ? '本机文本会话' : item.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话'}：</b>{item.execution.sessionId.startsWith('synthetic-project-pilot:') ? '合成试点，不连接 DSH' : <code>{item.execution.sessionId}</code>}
-                {!item.execution.sessionId.startsWith('synthetic-') && !['local-text', 'archive-summary'].includes(item.execution.sessionKind)
-                  && typeof adapter.openHandoffSession === 'function' && <button type="button" className="button" onClick={() => run(
-                  () => adapter.openHandoffSession(item.id), '已打开 DSH 会话')}>打开 DSH 会话</button>}
-              </p>}
               {!hasFirstActions && (() => {
                 const result = completedResultForHandoff(item);
                 if (!result) return null;

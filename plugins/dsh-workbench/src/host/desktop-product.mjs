@@ -2174,7 +2174,13 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       resolveRoute: agentId => extensionProduct.resolveExecutionRoute(agentId),
       nativeAuthorization: nativeTextAuthorization,
       isReady: () => attachedExecutor?.isNativeExecutionReady() === true,
-      start: handoffId => attachedExecutor.start(handoffId),
+      start: async handoffId => {
+        const recovered = await attachedExecutor.reconcileColdWorkflowSlots?.() ?? [];
+        for (const { handoffId: original, diagnostic } of recovered) {
+          await goalWorkflowContinuation.onTerminal(original, { reliableTerminal: true, terminalDiagnostic: diagnostic });
+        }
+        return attachedExecutor.start(handoffId);
+      },
       continuation: goalWorkflowContinuation,
       getWorkspaceSelection: cardId => cardId ? projectWorkspace.get(cardId) : null,
     } });

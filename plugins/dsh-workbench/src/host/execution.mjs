@@ -1136,6 +1136,55 @@ export class HandoffExecutor {
     };
   }
 
+  async reconcileColdWorkflowSlots() {
+    const { activeCount, maxConcurrent } = this.store.getExecutionSettings();
+    if (activeCount < maxConcurrent || this.closed || this.maintenance?.isActive()
+      || typeof this.sessionController?.follow !== 'function') return [];
+    const candidates = this.store.listColdInterruptedWorkflowExecutions();
+    const terminals = await Promise.all(candidates.map(task => this.#readColdWorkflowTerminal(task)));
+    return terminals.filter(Boolean);
+  }
+
+  async #readColdWorkflowTerminal(task) {
+    const { sessionId, requestId } = task.execution;
+    if (this.watches.has(task.id)) return;
+    const close = new AbortController();
+    const signal = AbortSignal.any([close.signal, AbortSignal.timeout(1500)]);
+    let iterator;
+    try {
+      iterator = this.sessionController.follow({ address: { kind: 'session', sessionId } }, signal)[Symbol.asyncIterator]();
+      const first = await iterator.next();
+      const snapshot = first.value;
+      if (first.done || snapshot?.type !== 'snapshot' || signal.aborted
+        || !Number.isSafeInteger(snapshot.cursor) || snapshot.cursor < 0) return;
+      const tail = eventFromFrame(snapshot).at(-1);
+      if (tail?.seq !== snapshot.cursor || tail?.type !== 'turn/end' || tail.data?.reason?.kind !== 'aborted') return;
+      const events = await snapshotHistory(this.sessionController, sessionId, requestId, snapshot, signal);
+      if (!events.length || events.some((event, index) => event.seq !== events[0].seq + index)) return;
+      let diagnostic;
+      const collect = createEventCollector({ requestId, snapshot: task.snapshot,
+        fail: (_message, value) => { diagnostic = value; },
+        complete: () => {} });
+      for (const event of events) {
+        if (await collect(event)) {
+          if (event.seq !== snapshot.cursor || diagnostic?.reasonKind !== 'aborted') return;
+          break;
+        }
+      }
+      if (diagnostic?.reasonKind !== 'aborted' || this.closed || this.maintenance?.isActive() || signal.aborted) return;
+      const latest = this.store.getHandoff(task.id);
+      if (latest?.execution.status !== 'interrupted' || latest.execution.requestId !== requestId
+        || latest.execution.sessionId !== sessionId || this.watches.has(task.id)) return;
+      const terminal = this.store.failHandoffExecution(task.id, '原 DSH 回合在重开前已中止。已释放执行名额，原会话可查。', 'failed', diagnostic, { sessionId, requestId });
+      if (terminal?.execution.status === 'failed' && terminal.execution.requestId === requestId) return { handoffId: task.id, diagnostic };
+    } catch {
+      // Unavailable or incomplete history is not proof that a slot can be released.
+    } finally {
+      close.abort();
+      try { await iterator?.return?.(); } catch {}
+    }
+  }
+
   async refresh(handoffId) {
     const activeWatch = this.watches.get(handoffId);
     if (activeWatch && this.store.getExecutionSlotPark?.(handoffId)?.status === 'parked') await activeWatch.promise;

@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, expect, it } from 'vitest';
 import { createDesktopProduct } from '../src/host/desktop-product.mjs';
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
-import { buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
+import { HandoffExecutor, buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
 import { PREVIEW_HR_AGENT_ID } from '../src/host/preview-company-roles.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
@@ -36,7 +36,7 @@ async function fixture() {
   context.product = product;
   const starts = [];
   store.setExecutionConcurrency(4);
-  product.attachExecutor({
+  const executor = {
     isNativeExecutionReady: () => true,
     start(handoffId) {
       const authorization = store.getNativeTextAuthorization(handoffId);
@@ -54,7 +54,8 @@ async function fixture() {
       starts.push(task.id);
       return store.getHandoff(task.id);
     },
-  });
+  };
+  product.attachExecutor(executor);
   const call = (method, input) => product.invokeOwnerAction(method, [input]);
   const save = goal => call('saveCeoPlanningTarget', { requestId: randomUUID(), goal });
   const begin = targetId => call('beginCeoGoal', { targetId });
@@ -65,7 +66,7 @@ async function fixture() {
     store.completeHandoffExecution(id, task.execution.sessionId, output, task.execution.requestId);
     await product.onHandoffTerminal(id);
   };
-  return { store, starts, begin, save, read, complete, call, workspaceSelection };
+  return { store, starts, begin, save, read, complete, call, workspaceSelection, product, executor };
 }
 
 afterEach(async () => {
@@ -170,4 +171,70 @@ it('reuses the exact previously approved card workspace for a later code task an
   await call('revokeCeoProjectWorkspace', { cardId: card.id });
   const third = await routedCode('丙');
   expect(third.state).toMatchObject({ automation: { status: 'needs-workspace' }, receipt: { firstTaskId: null } });
+});
+
+it('releases a cold workflow slot on the bound aborted turn and admits a new assignment without restarting the old task', async () => {
+  const { store, save, begin, read, complete, starts, product, executor } = await fixture();
+  store.setExecutionConcurrency(1);
+  const target = await save('替 AI一人公司 整理合成旧任务');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用已有业务', cardRef: 'C1', steps: oneStep });
+  const dispatched = await read(target.id);
+  await complete(dispatched.receipt.firstTaskId, { version: 1, summary: '旧任务隔离交付', metrics: [] });
+  const review = (await read(target.id)).executionProgress;
+  const old = store.getHandoff(review.handoffId);
+  const { sessionId, requestId } = old.execution;
+  store.failHandoffExecution(old.id, 'Host 停止', 'interrupted');
+  store.db.prepare("UPDATE workbench_handoffs SET execution_host_json=json_set(execution_host_json,'$.hostInstance',?) WHERE id=?")
+    .run(randomUUID(), old.id);
+  store.db.prepare("UPDATE workbench_goal_workflow_continuations SET status='paused',reason='host-restarted' WHERE root_handoff_id=?")
+    .run(dispatched.receipt.handoffId);
+  expect(store.getExecutionSettings().activeCount).toBe(1);
+  expect(store.listColdInterruptedWorkflowExecutions().map(task => task.id)).toEqual([old.id]);
+  let mode = 'missing-end';
+  const calls = [];
+  const cold = new HandoffExecutor({ store, cwd: 'isolated', sessionController: {
+    async *follow({ address }) {
+      calls.push(address.sessionId);
+      const events = [
+        { type: 'turn/start', seq: 0, data: { turn: 1 } },
+        { type: 'user/message', seq: 1, data: { source: { kind: 'user', rpcId: mode === 'wrong-request' ? randomUUID() : requestId } } },
+      ];
+      const paged = ['history-gap', 'verified-aborted'].includes(mode);
+      if (paged) {
+        for (let seq = 2; seq < 207; seq++) events.push({ type: 'turn/delta', seq, data: { turn: 1 } });
+      }
+      if (mode !== 'missing-end') events.push({ type: 'turn/end', seq: events.length, data: { turn: 1, reason: { kind: 'aborted' } } });
+      yield { type: 'snapshot', cursor: events.at(-1).seq, hasMore: paged, records: events.slice(paged ? 8 : 0).map(event => ({ event })) };
+    },
+    async page() {
+      const events = [
+        { type: 'turn/start', seq: 0, data: { turn: 1 } },
+        { type: 'user/message', seq: 1, data: { source: { kind: 'user', rpcId: requestId } } },
+      ];
+      for (let seq = 2; seq < 8; seq++) {
+        if (seq !== 5 || mode !== 'history-gap') events.push({ type: 'turn/delta', seq, data: { turn: 1 } });
+      }
+      return { hasMore: false, records: events.map(event => ({ event })) };
+    },
+  } });
+  try {
+    for (const invalid of ['missing-end', 'wrong-request', 'history-gap']) {
+      mode = invalid;
+      expect(await cold.reconcileColdWorkflowSlots()).toEqual([]);
+      expect(store.getHandoff(old.id).execution).toMatchObject({ status: 'interrupted', sessionId, requestId });
+      expect(store.getExecutionSettings().activeCount).toBe(1);
+    }
+    mode = 'verified-aborted';
+    product.attachExecutor({ ...executor, reconcileColdWorkflowSlots: () => cold.reconcileColdWorkflowSlots() });
+    const before = starts.length;
+    const fresh = await save('替 AI一人公司 整理重开后新任务');
+    expect(await begin(fresh.id)).toMatchObject({ progress: { phase: 'running' } });
+    expect(starts.slice(before)).toHaveLength(1);
+    expect(starts.filter(id => id === old.id)).toHaveLength(1);
+    expect(store.getHandoff(old.id).execution).toMatchObject({ status: 'failed', sessionId, requestId,
+      diagnostic: { reasonKind: 'aborted' }, queue: { state: 'done' } });
+    expect(product.goalWorkflowContinuation.get(dispatched.receipt.handoffId)).toMatchObject({ status: 'failed-result', reason: 'stage-failed' });
+    expect(calls).toEqual([sessionId, sessionId, sessionId, sessionId]);
+  } finally { await cold.dispose(); }
 });

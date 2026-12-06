@@ -2787,7 +2787,11 @@ export class WorkbenchStore {
       FROM workbench_unassigned_target_attribution_handoffs attribution WHERE attribution.target_id=target.id
     ) AS attribution_handoff_ids, EXISTS(
       SELECT 1 FROM workbench_ceo_goal_plans plan WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
-    ) AS ceo_plan_applied` : '';
+    ) AS ceo_plan_applied, EXISTS(
+      SELECT 1 FROM workbench_ceo_goal_automation automation
+      JOIN workbench_ceo_goal_plans plan ON plan.target_id=automation.target_id AND plan.handoff_id=automation.plan_handoff_id
+      WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL AND automation.pause_reason='needs-file-workspace'
+    ) AS ceo_workspace_required` : '';
     const join = includeHandoffIds ? 'LEFT JOIN workbench_unassigned_target_handoffs link ON link.target_id=target.id' : '';
     return this.db.prepare(`SELECT target.*${projection} FROM workbench_unassigned_targets target
       ${join} ORDER BY target.created_at DESC`).all()
@@ -2796,7 +2800,7 @@ export class WorkbenchStore {
         if (!includeHandoffIds) return target;
         const attributionHandoffIds = JSON.parse(row.attribution_handoff_ids);
         return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds,
-          ...(row.ceo_plan_applied && { ceoPlanApplied: true }) };
+          ...(row.ceo_plan_applied && { ceoPlanApplied: true }), ...(row.ceo_workspace_required && { ceoWorkspaceRequired: true }) };
       });
   }
 
@@ -5657,6 +5661,24 @@ export class WorkbenchStore {
       }
       return row.handoff_id;
     }
+  }
+
+  listColdInterruptedWorkflowExecutions() {
+    return this.db.prepare(`SELECT h.id,h.execution_request_id AS requestId
+      FROM workbench_handoffs h
+      JOIN workbench_execution_queue q ON q.handoff_id=h.id AND q.state='claimed'
+      JOIN workbench_goal_workflow_continuation_tasks t ON t.handoff_id=h.id
+      JOIN workbench_goal_workflow_continuations w ON w.grant_id=t.grant_id AND w.root_handoff_id=t.root_handoff_id
+      WHERE h.execution_status='interrupted' AND h.execution_source_id IS NULL
+        AND w.status='paused' AND w.reason='host-restarted'
+        AND json_extract(w.policy_json,'$.failedReviewRecovery') IS NULL
+        AND json_extract(w.policy_json,'$.deferDiscoveryUntilClaim') IS NOT 1
+        AND h.execution_session_id=t.session_id
+        AND h.execution_request_id=h.execution_prompt_intent_request_id
+        AND h.execution_session_id=h.execution_prompt_intent_session_id
+        AND h.execution_prompt_intent_authorization_id=t.authorization_id
+      ORDER BY q.seq LIMIT 8`).all().filter(({id,requestId}) => this.inspectTaskExecutionHost(id,requestId).host === 'different_instance')
+      .map(({id}) => this.getHandoff(id));
   }
 
   claimedHandoffIds() {
