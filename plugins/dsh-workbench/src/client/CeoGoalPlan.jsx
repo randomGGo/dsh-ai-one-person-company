@@ -162,8 +162,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     <h3 data-ceo-plan-heading tabIndex={-1} ref={planHeading}>CEO 交办方案</h3>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     {progressCheckedAt && <p role="status">已核对方案状态 · {progressStatusText(planState?.status)} · {progressCheckedAt.toLocaleTimeString()}</p>}
-    {planState?.routing && <p role="status">CEO 识别为{planState.routing.kind === 'video' ? '视频制作' : '软件开发'}任务
-      {planState.routing.projectName ? ` · ${planState.routing.projectName}` : ''}。</p>}
+    {planState?.routing && <p role="status">CEO 识别为{planState.routing.kind === 'video' ? '视频制作' : '软件开发'}任务。</p>}
+    {planState?.businessName && <p>业务归属 · {planState.businessName}</p>}
     <CeoAutomationProgress automation={planState?.automation} staffing={planState?.staffingProgress} adapter={adapter} />
     {!planState && !error && <p role="status">正在读取方案…</p>}
     {!planState && error && button('重新读取方案', () => operate(check))}
@@ -173,7 +173,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {button('请 CEO 拟方案', () => operate(() => prepare()))}
     </>}
     {planState?.status === 'prepared' && ['planning', 'staffing'].includes(planState.automation?.status) && <>
-      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheckedAt} adapter={adapter} />
+      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheckedAt} adapter={adapter} label="CEO 拟案进度" />
       {button('核对方案进度', () => operate(async () => {
         if (typeof adapter.refreshHandoff === 'function' && planState.handoffId) {
           await readWithDeadline(() => adapter.refreshHandoff(planState.handoffId));
@@ -201,7 +201,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {button('授权并请 CEO 拟方案', () => operate(requestPlan), !canRequest)}
     </section>}
     {planState?.status === 'working' && <>
-      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheckedAt} adapter={adapter} />
+      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheckedAt} adapter={adapter} label="CEO 拟案进度" />
       {button('核对方案进度', () => operate(async () => {
         if (typeof adapter.refreshHandoff === 'function') await readWithDeadline(() => adapter.refreshHandoff(planState.handoffId));
         await check();
@@ -340,8 +340,9 @@ function CeoPlanProgress({ progress, checkedAt = null, adapter, label = '任务�
     pending_authorization: '等待本任务所需授权',
   };
   const reviewPhase = progress.role === 'reviewer' ? { running: '正在复核', completed: '复核会话已结束' }[progress.phase] : null;
+  const staffingPhase = label === '人事查岗进度' && progress.phase === 'completed' ? '查岗已完成' : null;
   return <section aria-label={label} className="ceo-plan-progress">
-    <p role="status">{reviewPhase ?? phaseLabels[progress.phase] ?? progress.phase}{progress.agentName ? ` · ${progress.agentName}` : ''}</p>
+    <p role="status">{staffingPhase ?? reviewPhase ?? phaseLabels[progress.phase] ?? progress.phase}{progress.agentName ? ` · ${progress.agentName}` : ''}</p>
     {checkedAt && <small>已核对进度 · {checkedAt.toLocaleTimeString()}</small>}
     {progress.sessionId && <>
       <button type="button" className="button" disabled={opening || typeof adapter.openHandoffSession !== 'function'} onClick={async () => {

@@ -117,7 +117,7 @@ it('uses an independent HR query to reuse an existing specialist and stops file 
   const ref = hr.snapshot.ceoStaffingScope.candidates.find(candidate => candidate.id === programmer.id).ref;
   await complete(hr.id, { agentRef: ref, reason: '已有专职开发者' });
   expect(await read(target.id)).toMatchObject({ status: 'applied', automation: { status: 'needs-workspace' },
-    receipt: { cardId: card.id, firstTaskId: null } });
+    businessName: '合成库存项目', receipt: { cardId: card.id, firstTaskId: null } });
   expect(starts).toEqual([ceo.handoffId, hr.id]);
   expect(store.listAgents()).toHaveLength(6);
 });

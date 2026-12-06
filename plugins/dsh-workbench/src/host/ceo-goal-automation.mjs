@@ -68,7 +68,9 @@ export function createCeoGoalAutomation({
       } else if (row.pause_reason === 'needs-file-workspace') {
         automationState = { status: 'needs-workspace', reason: row.pause_reason };
       }
-      state = { ...state, receipt: { ...state.receipt, firstTaskId }, executionProgress };
+      const card = store.getCard(state.receipt.cardId);
+      state = { ...state, receipt: { ...state.receipt, firstTaskId }, executionProgress,
+        businessName: card?.projectName ?? card?.title ?? null };
     }
     return { ...state, automation: automationState, progress: progress(row.plan_handoff_id),
       staffingProgress, routing: planTask?.snapshot.ceoPlanScope?.routing ?? null };

@@ -12,7 +12,9 @@ it('keeps progress visible after a status check and opens the linked DSH session
         import { createRoot } from 'react-dom/client';
         import { CeoGoalPlan } from './CeoGoalPlan.jsx';
         const progress = { handoffId: 'planning-task', phase: 'running', agentName: 'CEO Agent', sessionId: 'session-123' };
-        const state = { status: 'working', handoffId: progress.handoffId, progress };
+        const routing = { kind: 'software', projectName: '代码项目' };
+        let state = { status: 'working', handoffId: progress.handoffId, progress, routing };
+        window.applyPlan = () => { state = { ...state, status: 'applied', businessName: '合成库存项目', receipt: { firstTaskId: 'first-task' } }; };
         const adapter = {
           getCeoGoalPlan: async () => state,
           refreshHandoff: async () => ({}),
@@ -37,12 +39,17 @@ it('keeps progress visible after a status check and opens the linked DSH session
     const page = await browser.newPage();
     await page.setContent('<div id="root"></div>');
     await page.addScriptTag({ content: outputFiles[0].text });
-    await page.getByRole('status').filter({ hasText: '正在执行 · CEO Agent' }).waitFor();
-    await page.getByRole('button', { name: '打开 DSH 会话' }).click();
+    const planning = page.getByRole('region', { name: 'CEO 拟案进度' });
+    await planning.getByRole('status').filter({ hasText: '正在执行 · CEO Agent' }).waitFor();
+    await page.getByText('CEO 识别为软件开发任务。', { exact: true }).waitFor();
+    await planning.getByRole('button', { name: '打开 DSH 会话' }).click();
     await page.waitForFunction(() => window.openedHandoffId === 'planning-task');
     await page.getByRole('button', { name: '核对方案进度' }).click();
     await page.getByRole('status').filter({ hasText: '已核对方案状态 · 仍在处理中' }).waitFor();
     await page.getByText('已核对进度').waitFor();
+    await page.evaluate(() => window.applyPlan());
+    await page.getByRole('button', { name: '核对方案进度' }).click();
+    await page.getByText('业务归属 · 合成库存项目', { exact: true }).waitFor();
   } finally {
     await browser.close();
   }
