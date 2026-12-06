@@ -14,6 +14,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const [clarification, setClarification] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const [progressReadFailed, setProgressReadFailed] = useState(false);
   const [progressCheckedAt, setProgressCheckedAt] = useState(null);
   const lock = useRef(false);
   const applyAttempt = useRef(null);
@@ -21,36 +22,63 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const previewHeading = useRef(null);
   const planHeading = useRef(null);
 
+  const latestPlan = useRef(planState);
+  const planRequest = useRef(0);
+  const phase = planState?.automation?.status;
+  const shouldPoll = planState?.status === 'working' || ['staffing', 'in-progress'].includes(phase)
+    || phase === 'planning' && ['prepared', 'ready'].includes(planState?.status);
+
+  function publishPlan(value) {
+    planRequest.current += 1;
+    latestPlan.current = value;
+    setPlanState(value);
+    setProgressReadFailed(false);
+  }
+
+  async function check(controller) {
+    const request = ++planRequest.current;
+    try {
+      const value = await readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }), controller);
+      if (mounted.current && request === planRequest.current) publishPlan(value);
+    } catch (cause) {
+      if (mounted.current && request === planRequest.current) throw cause;
+    }
+    return latestPlan.current;
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     mounted.current = true;
-    readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }), controller).then(value => {
-      if (!controller.signal.aborted) setPlanState(value);
-    }, () => {
-      if (!controller.signal.aborted) setError('暂时无法读取 CEO 方案，可重试或手动安排。');
+    void check(controller).catch(() => {
+      if (!latestPlan.current) setError('暂时无法读取 CEO 方案，可重试或手动安排。');
     });
     return () => { mounted.current = false; controller.abort(); };
   }, [adapter, targetId]);
 
   useEffect(() => {
-    if (target.ceoGoalProgress) setPlanState(target.ceoGoalProgress);
+    if (target.ceoGoalProgress && (!latestPlan.current || latestPlan.current.status === 'idle')) {
+      publishPlan(target.ceoGoalProgress);
+      setError('');
+    }
   }, [target.ceoGoalProgress]);
 
   useEffect(() => {
-    const phase = planState?.automation?.status;
-    if (planState?.status !== 'working' && !['staffing', 'in-progress'].includes(phase)
-      && !(phase === 'planning' && ['prepared', 'ready'].includes(planState.status))) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }), controller).then(value => {
-        if (!controller.signal.aborted) setPlanState(value);
-      }, () => {
-        if (!controller.signal.aborted) setError('暂时无法读取方案进度，请核对当前请求。');
-      });
-    }, 2500);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [adapter, planState, targetId]);
-
+    if (!shouldPoll || working) return;
+    let cancelled = false;
+    let controller;
+    let timer = setTimeout(poll, 2500);
+    async function poll() {
+      controller = new AbortController();
+      try { await check(controller); }
+      catch { if (!cancelled) setProgressReadFailed(true); }
+      if (!cancelled) timer = setTimeout(poll, 2500);
+    }
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [adapter, targetId, shouldPoll, working]);
   useEffect(() => { if (scopePreview) previewHeading.current?.focus(); }, [scopePreview]);
   useEffect(() => {
     if (['ready', 'clarification', 'question', 'stale', 'unconfirmed'].includes(planState?.status)) planHeading.current?.focus();
@@ -59,6 +87,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   async function operate(action) {
     if (busy || lock.current) return;
     lock.current = true;
+    planRequest.current += 1;
     setWorking(true);
     setError('');
     try { await action(); }
@@ -66,18 +95,12 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     finally { lock.current = false; setWorking(false); }
   }
 
-  async function check() {
-    const result = await readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }));
-    setPlanState(result);
-    return result;
-  }
-
   async function prepare(retry = false, confirmedRewriteDigest = null) {
     setScopePreview(null);
     const state = await readWithDeadline(() => adapter.prepareCeoGoalPlan({ targetId,
       ...(retry && { previousHandoffId: planState.handoffId, clarification: confirmedRewriteDigest ? '' : clarification.trim(),
         ...(confirmedRewriteDigest && { confirmedRewriteDigest }) }) }));
-    setPlanState(state);
+    publishPlan(state);
     if (state.status !== 'prepared') return;
     const preview = await readWithDeadline(() => adapter.getNativeTextAuthorizationPreview({ handoffId: state.handoffId }));
     setScopePreview(preview);
@@ -159,7 +182,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         receipt = result.receipt;
       }
       if (receipt?.targetId !== targetId || !(receipt?.firstTaskId || receipt?.handoffId)) throw new Error('ceo-plan-receipt-invalid');
-      setPlanState({ status: 'applied', receipt });
+      publishPlan({ status: 'applied', receipt });
       if (mounted.current) await onApplied(receipt, trigger);
     });
   };
@@ -167,6 +190,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   return <section className="ceo-goal-plan" aria-label="CEO 交办方案">
     <h3 data-ceo-plan-heading tabIndex={-1} ref={planHeading}>CEO 交办方案</h3>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {progressReadFailed && <p role="status">暂时无法读取方案进度，稍后自动重试。</p>}
     {progressCheckedAt && <p role="status">已核对方案状态 · {progressStatusText(planState?.status)} · {progressCheckedAt.toLocaleTimeString()}</p>}
     {planState?.routing && <p role="status">CEO 识别为{planState.routing.kind === 'video' ? '视频制作' : '软件开发'}任务。</p>}
     {planState?.businessName && <p>业务归属 · {planState.businessName}</p>}
@@ -268,7 +292,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         : businessChoiceRequired ? button('确认业务并继续', () => operate(async () => {
           const state = await readWithDeadline(() => adapter.beginCeoGoal({ targetId,
             previousHandoffId: planState.handoffId, clarification: clarification.trim() }));
-          setPlanState(state);
+          publishPlan(state);
         }), !clarification.trim())
           : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !planState.proposal.businessConflict && !clarification.trim())}
     </>}
