@@ -102,17 +102,20 @@ def inspect_database(database):
                     live_hashes = sorted(digest(row[:stopped_at] + (None,) + row[stopped_at + 1:])
                                          if row[slot] == 1 and row[enabled] == 0 else digest(row) for row in rows)
                     live_patrol_summary = [name, len(live_hashes), digest(live_hashes)]
+        baseline_schema = [row for row in schema if row[0] != "table" or row[1] not in CEO_STORAGE_TABLES]
+        baseline_summaries = [summary for summary in table_summaries if summary[0] not in CEO_STORAGE_TABLES]
+        live_summaries = [live_patrol_summary if live_patrol_summary and summary[0] == PATROL_TABLE else summary
+                          for summary in table_summaries]
         return {
             "integrity": "ok",
             "foreignKeys": 0,
             "schemaHash": digest([user_version, schema]),
             "dataHash": digest(table_summaries),
             "ceoStorageTables": sum(kind == "table" and name in CEO_STORAGE_TABLES for kind, name, _, _ in schema),
-            "ceoStorageBaselineSchemaHash": digest([user_version, [row for row in schema
-                                                    if row[0] != "table" or row[1] not in CEO_STORAGE_TABLES]]),
-            "ceoStorageBaselineDataHash": digest([summary for summary in table_summaries if summary[0] not in CEO_STORAGE_TABLES]),
-            "liveUpdateDataHash": digest([live_patrol_summary if live_patrol_summary and summary[0] == PATROL_TABLE
-                                          else summary for summary in table_summaries]),
+            "ceoStorageBaselineSchemaHash": digest([user_version, baseline_schema]),
+            "ceoStorageBaselineDataHash": digest(baseline_summaries),
+            "ceoStorageBaselineLiveDataHash": digest([summary for summary in live_summaries if summary[0] not in CEO_STORAGE_TABLES]),
+            "liveUpdateDataHash": digest(live_summaries),
             "rowCount": sum(table[1] for table in table_summaries),
             "tables": len(table_summaries),
             "blockers": gate(connection),

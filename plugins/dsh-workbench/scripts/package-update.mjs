@@ -110,11 +110,12 @@ function safeInstallPolicy(evidence, provenance, dshCompatibility, rootContractH
     || (effect === 'none' && checkpoints.some((entry) => entry.schemaHash !== previous.schemaHash || entry.dataHash !== previous.dataHash))
     || (effect === 'ceo-storage-additive' && (!/^[a-f0-9]{64}$/.test(evidence.migratedSchemaHash ?? '')
       || evidence.migratedSchemaHash === previous.schemaHash
+      || !/^[a-f0-9]{64}$/.test(previous.liveUpdateDataHash ?? '')
       || previous.ceoStorageTables !== 0 || candidate.ceoStorageTables !== 3 || restored.ceoStorageTables !== 3
       || candidate.rowCount !== previous.rowCount || restored.rowCount !== previous.rowCount
       || candidate.schemaHash !== evidence.migratedSchemaHash || restored.schemaHash !== evidence.migratedSchemaHash
       || [candidate, restored].some((entry) => entry.ceoStorageBaselineSchemaHash !== previous.schemaHash
-        || entry.ceoStorageBaselineDataHash !== previous.dataHash)))) {
+        || entry.ceoStorageBaselineLiveDataHash !== previous.liveUpdateDataHash)))) {
     throw new Error('update-safe-install-evidence-invalid');
   }
   return {

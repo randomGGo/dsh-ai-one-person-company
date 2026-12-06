@@ -57,6 +57,14 @@ it('creates a consistent distinct SQLite snapshot and rejects startup when the q
     expect(migrated.dataHash).not.toBe(before.dataHash);
     expect(migrated).toMatchObject({ ceoStorageTables: 3,
       ceoStorageBaselineSchemaHash: before.schemaHash, ceoStorageBaselineDataHash: before.dataHash });
+    db.exec("UPDATE workbench_ceo_lifecycle_patrol SET stopped_at='2026-11-22' WHERE slot=1");
+    expect(run('inspect', database)).toMatchObject({
+      ceoStorageBaselineLiveDataHash: before.liveUpdateDataHash,
+    });
+    expect(run('inspect', database).ceoStorageBaselineDataHash).not.toBe(before.dataHash);
+    db.exec("UPDATE workbench_ceo_lifecycle_patrol SET last_reason='business-relevant change' WHERE slot=1");
+    expect(run('inspect', database).ceoStorageBaselineLiveDataHash).not.toBe(before.liveUpdateDataHash);
+    db.exec('UPDATE workbench_ceo_lifecycle_patrol SET stopped_at=NULL,last_reason=NULL WHERE slot=1');
     db.exec('CREATE INDEX unexpected_migration_index ON workbench_ceo_goal_automation(id)');
     expect(run('inspect', database).ceoStorageBaselineSchemaHash).not.toBe(before.schemaHash);
     db.exec(`DROP INDEX unexpected_migration_index;

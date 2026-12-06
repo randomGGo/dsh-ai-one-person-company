@@ -107,8 +107,9 @@ try {
   assert.equal(safePackage.manifest.installPolicy.rootContractHash, taggedRootContractHash);
   const migratedSchemaHash = 'c'.repeat(64);
   const additiveCheckpoint = (entry) => ({ ...entry, schemaHash: migratedSchemaHash, dataHash: 'd'.repeat(64), ceoStorageTables: 3, rowCount: 10,
-    ceoStorageBaselineSchemaHash: previous.schemaHash, ceoStorageBaselineDataHash: previous.dataHash });
-  const coldPrevious = { ...previous, commit: '1'.repeat(40), ceoStorageTables: 0, rowCount: 10 };
+    ceoStorageBaselineSchemaHash: previous.schemaHash, ceoStorageBaselineDataHash: 'e'.repeat(64),
+    ceoStorageBaselineLiveDataHash: entry.liveUpdateDataHash });
+  const coldPrevious = { ...previous, commit: '1'.repeat(40), ceoStorageTables: 0, rowCount: 10, liveUpdateDataHash: 'f'.repeat(64) };
   const coldEvidence = { dshCompatibility, fixtureOnly: true, databaseSchemaEffect: 'ceo-storage-additive', migratedSchemaHash,
     previous: coldPrevious, candidate: additiveCheckpoint({ ...coldPrevious, version: '0.1.0', commit: taggedCommit }), restored: additiveCheckpoint(coldPrevious) };
   const coldPackage = buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
@@ -122,7 +123,7 @@ try {
   assert.throws(() => writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
     outputPath: path.join(root, 'cold-update-copy.zip'), safeInstallEvidence: coldEvidence }), /update-package-output-name-invalid/);
   assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
-    safeInstallEvidence: { ...coldEvidence, candidate: { ...coldEvidence.candidate, ceoStorageBaselineDataHash: 'f'.repeat(64) } } }),
+    safeInstallEvidence: { ...coldEvidence, restored: { ...coldEvidence.restored, ceoStorageBaselineLiveDataHash: '0'.repeat(64) } } }),
   /update-safe-install-evidence-invalid/);
   assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
     safeInstallEvidence: { ...coldEvidence, restored: { ...coldEvidence.restored, ceoStorageTables: 2 } } }), /update-safe-install-evidence-invalid/);
