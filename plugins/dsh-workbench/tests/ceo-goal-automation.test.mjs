@@ -8,7 +8,7 @@ import { ensureDefaultOrganization } from '../src/host/default-organization.mjs'
 import { HandoffExecutor, buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
 import { PREVIEW_HR_AGENT_ID } from '../src/host/preview-company-roles.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
-import { ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
+import { canExecuteCeoSpecialty, ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../src/shared/default-organization.mjs';
 
@@ -244,6 +244,54 @@ it('recognizes code maintenance, scripts and video as work types without treatin
   expect(ceoGoalRouting('调研如何写 Python 脚本')).toBeNull();
 });
 
+
+it.each([
+  ['帮「合成门店」写一段视频脚本和分镜，内容介绍代码怎么启动', { kind: 'video', projectName: '合成门店', needsWorkspace: false }],
+  ['给「合成门店」做一支 30 秒宣传片', { kind: 'video', projectName: '合成门店', needsWorkspace: true, requiresVideoOutput: true }],
+  ['给「合成门店」把已有素材剪成 20 秒的 MP4', { kind: 'video', projectName: '合成门店', needsWorkspace: true, requiresVideoOutput: true }],
+  ['写一个 Python 脚本，把视频素材剪成片', { kind: 'software', projectName: '代码项目', needsWorkspace: true }],
+  ['给门店写视频脚本介绍 Python', { kind: 'video', needsWorkspace: false }],
+  ['开发一个合成短视频网站', { kind: 'software', needsWorkspace: true }],
+])('uses the requested deliverable to route %s', (goal, routing) => {
+  expect(ceoGoalRouting(goal)).toMatchObject(routing);
+});
+
+it('leaves negative requests and independent mixed deliverables to planning', () => {
+  expect(ceoGoalRouting('不要写视频脚本')).toBeNull();
+  expect(ceoGoalRouting('做一支合成宣传片，再开发一个门店登录系统')).toBeNull();
+});
+
+it('recognizes the previous video and code employee labels without crossing their specialties', () => {
+  const software = { kind: 'software' };
+  const video = { kind: 'video' };
+  const developer = { name: '代码项目 Agent', roleLabel: '' };
+  const producer = { name: '合成媒体服务', roleLabel: '视频制作' };
+  expect(canExecuteCeoSpecialty(developer, software)).toBe(true);
+  expect(canExecuteCeoSpecialty(producer, video)).toBe(true);
+  expect(canExecuteCeoSpecialty(developer, video)).toBe(false);
+  expect(canExecuteCeoSpecialty(producer, software)).toBe(false);
+});
+
+it.each([true, false])('keeps an MP4 delivery paused after HR checks for an editor (available: %s)', async available => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const editor = available && await store.createAgent({ name: '合成视频剪辑 Agent', roleLabel: '视频剪辑' });
+  const target = await save('给「合成门店」把已有素材剪成 20 秒的 MP4');
+  const ceo = await begin(target.id);
+  const before = store.listCards().length;
+  await complete(ceo.handoffId, { kind: 'new', reason: '保留原视频目标', title: '合成门店', projectName: '合成门店',
+    missingRole: '软件开发', steps: [{ title: '剪出 MP4', checks: ['核对时长及播放'] }] });
+  const staffing = await read(target.id);
+  expect(staffing).toMatchObject({ automation: { status: 'staffing' }, routing: { kind: 'video', requiresVideoOutput: true } });
+  const hr = store.getHandoff(staffing.staffingProgress.handoffId);
+  expect(hr.snapshot.ceoStaffingScope.role).toBe('视频剪辑');
+  const candidate = editor && hr.snapshot.ceoStaffingScope.candidates.find(item => item.id === editor.id);
+  if (editor) expect(candidate?.ref).toBeDefined();
+  await complete(hr.id, { agentRef: candidate?.ref ?? null, reason: '完成候选核对' });
+  expect(await read(target.id)).toMatchObject({ status: 'ready',
+    automation: { status: 'blocked', reason: 'video-output-unavailable' } });
+  expect(starts).toEqual([ceo.handoffId, hr.id]);
+  expect(store.listCards()).toHaveLength(before);
+});
 
 it('reuses the exact previously approved card workspace for a later code task and stops after revocation', async () => {
   const { store, save, begin, read, complete, call, workspaceSelection } = await fixture();

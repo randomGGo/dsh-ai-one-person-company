@@ -132,7 +132,7 @@ export function createCeoGoalAutomation({
       const task = store.createHandoff({ requestId: randomUUID(), goal: '核对交办岗位是否能复用现有成员',
         cardId: null, agentId: hr.id, query: true, queryScope: { version: 1, kind: 'question-only' } }, null, {
         ceoStaffingScope: { targetId: row.target_id, planHandoffId: row.plan_handoff_id, projectName,
-          goal, role: state.proposal.missingRole ?? ceoStaffingRole(state.scope.routing) ?? '项目执行', candidates },
+          goal, role: ceoStaffingRole(state.scope.routing, state.proposal.missingRole) ?? '项目执行', candidates },
       });
       store.db.prepare('UPDATE workbench_ceo_goal_automation SET staff_handoff_id=? WHERE target_id=?').run(task.id, row.target_id);
       return task.id;
@@ -192,6 +192,7 @@ export function createCeoGoalAutomation({
       const routing = store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope?.routing;
       const workspaceNeeded = Boolean(routing?.needsWorkspace || committed.steps.some(step => step.executionKind === 'file_write'));
       if (ceoGoalRequiresDecision(goal)) { markPaused.run('execution-boundary', targetId); return; }
+      if (routing?.requiresVideoOutput) { markPaused.run('video-output-unavailable', targetId); return; }
       await progressWorkflow(row, state, ownerId, store.getCard(state.receipt.cardId)?.projectName, workspaceNeeded);
       return;
     }
@@ -211,6 +212,7 @@ export function createCeoGoalAutomation({
       const staffTask = store.getHandoff(staffId);
       if (staffTask.execution.status === 'pending') { await startTextStage(targetId, row, staffId); return; }
       if (['queued', 'starting', 'running'].includes(staffTask.execution.status)) return;
+      if (scope.routing?.requiresVideoOutput) { markPaused.run('video-output-unavailable', targetId); return; }
       const advice = staffTask.execution.status === 'completed' && parseStaffingResult(staffTask.execution.result?.summary);
       const candidate = staffTask.snapshot.ceoStaffingScope.candidates.find(agent => agent.id === advice?.agentId);
       const current = candidate && store.getEnabledAgentProfile(candidate.id);
@@ -221,6 +223,7 @@ export function createCeoGoalAutomation({
       }
       ownerId = current.id;
     }
+    if (scope.routing?.requiresVideoOutput) { markPaused.run('video-output-unavailable', targetId); return; }
     await progressWorkflow(row, state, ownerId, projectName, workspaceNeeded);
   }
 

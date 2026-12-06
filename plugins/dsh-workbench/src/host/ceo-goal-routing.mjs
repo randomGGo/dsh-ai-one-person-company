@@ -12,27 +12,48 @@ function executionRoles(routing) {
   return specialistRoles[routing?.kind === 'video' && routing.needsWorkspace ? 'editing' : routing?.kind] ?? [];
 }
 
-export function ceoStaffingRole(routing) {
-  return ROLE_SET[executionRoles(routing)[0]]?.roleLabel;
+export function ceoStaffingRole(routing, proposedRole) {
+  const roles = executionRoles(routing).map(role => ROLE_SET[role].roleLabel);
+  return roles.includes(proposedRole) ? proposedRole : roles[0] ?? proposedRole;
 }
+
+const legacySpecialties = new Map([['代码项目', 'software'], ['视频制作', 'video']]);
 
 export function canExecuteCeoSpecialty(agent, routing) {
   if (!agent) return false;
   const roles = executionRoles(routing);
   if (!roles.length) return true;
   if (coordinationRoles.has(agent.roleLabel)) return false;
-  return roles.some(role => teamAgentMatchesRole(agent, role))
-    || !Object.keys(ROLE_SET).some(role => teamAgentMatchesRole(agent, role));
+  if (roles.some(role => teamAgentMatchesRole(agent, role))) return true;
+  if (Object.keys(ROLE_SET).some(role => teamAgentMatchesRole(agent, role))) return false;
+  const specialty = legacySpecialties.get(agent.roleLabel) ?? legacySpecialties.get(agent.name?.replace(/\s*Agent$/iu, ''));
+  return !specialty || specialty === routing.kind;
 }
 
+const nonExecution = /^(?:请\s*)?(?:调研|研究|评估|比较|解释|了解|只做.*(?:分析|方案)|先看|看看)/u;
+const negated = /^(?:请\s*)?(?:(?:先|暂时|暂)不|不要|无需|不必|不需要|禁止)/u;
+const codeArtifact = /(?:写|实现|开发|编写|生成).{0,30}(?:Python|JavaScript|TypeScript|SQL|PowerShell|Bash).{0,20}脚本|(?:写|编写|开发|做)(?:一个|个|一段)?\s*(?:程序|命令行工具|脚本$)|\b(?:write|implement|build)\b.{0,45}\b(?:script|program|code)\b/iu;
+const codeWork = /(?:改|修|加|补|写|实现|开发|重构|优化|编写|生成).{0,25}(?:代码|(?<!视频)脚本|函数|组件|接口|单元测试|测试用例|导出按钮|报错|异常|bug|Python|JavaScript|TypeScript|SQL)|\b(?:write|fix|implement|refactor|add)\b.{0,45}\b(?:script|code|test|bug|api|function)\b/iu;
+const videoPlanning = /(?:写|做|制作|编排|设计|画).{0,20}(?:(?:视频|短片|宣传片|口播).{0,6}脚本|分镜)|脚本与分镜/u;
+const videoOutput = /(?:做|制作|拍摄|生成|剪(?:辑|出)?|渲染|输出|导出).{0,24}(?:短视频|宣传视频|宣传片|短片|成片|视频文件|MP4)|剪成片/iu;
+
 export function ceoGoalRouting(goal) {
-  const software = softwareProjectFromGoal(goal);
-  const video = videoWorkflowForGoal(goal);
-  const researchOnly = /^(?:请\s*)?(?:调研|研究|评估|比较|解释|了解|只做.*(?:分析|方案)|先看|看看)/u.test(goal);
-  const code = !researchOnly && (software
-    || /(?:改|修|加|补|写|实现|开发|重构|优化|编写|生成).{0,25}(?:代码|(?<!视频)脚本|函数|组件|接口|单元测试|测试用例|导出按钮|报错|异常|bug|Python|JavaScript|TypeScript|SQL)|(?:\b(?:write|fix|implement|refactor|add)\b).{0,45}\b(?:script|code|test|bug|api|function)\b/iu.test(goal));
-  const videoTask = !researchOnly && (video || /(?:写|做|剪|制作|编排).{0,20}(?:视频脚本|分镜|短视频|剪辑|成片)/u.test(goal));
-  if (Boolean(code) === Boolean(videoTask)) return null;
+  const trimmed = goal.trim();
+  if (nonExecution.test(trimmed)) return null;
+  const clauses = trimmed.split(/[，,。！？；;\n]/u).map(clause => clause.trim())
+    .filter(clause => clause && !negated.test(clause) && !nonExecution.test(clause));
+  const softwareProjects = clauses.map(softwareProjectFromGoal);
+  const software = softwareProjects.find(Boolean);
+  const code = Boolean(software || clauses.some(clause => codeArtifact.test(clause) || !videoPlanning.test(clause) && codeWork.test(clause)));
+  const codeIsDeliverable = codeArtifact.test(clauses[0] ?? '') || Boolean(softwareProjects[0]);
+  const videoClauses = clauses.filter((clause, index) => !softwareProjects[index] && !codeArtifact.test(clause)
+    && !(codeIsDeliverable && index > 0 && /^(?:用(?:它|这个脚本|该脚本)|用于|把|将)/u.test(clause)));
+  const videoWorkflows = videoClauses.map(clause => videoWorkflowForGoal(clause));
+  const video = videoWorkflows.find(Boolean);
+  const requiresVideoOutput = videoClauses.some((clause, index) => !videoPlanning.test(clause)
+    && (videoOutput.test(clause) || videoWorkflows[index]?.id === 'video-existing-footage-edit'));
+  const videoTask = Boolean(video || requiresVideoOutput || videoClauses.some(clause => videoPlanning.test(clause)));
+  if (code === videoTask) return null;
   if (code) {
     return {
       kind: 'software',
@@ -40,8 +61,9 @@ export function ceoGoalRouting(goal) {
       needsWorkspace: !/(?:只|仅|直接)(?:需|要|给我|输出|提供|贴出|贴)?\s*(?:给一段|给出|文本|代码片段|示例代码|代码示例)|不(?:用|要)落盘/u.test(goal),
     };
   }
-  return { kind: 'video', projectName: video?.projectName ?? '视频制作',
-    needsWorkspace: /剪成片|输出视频文件|渲染成片|剪出|剪辑.*素材/u.test(goal) };
+  const topic = videoClauses[0]?.match(/[“「『]([^”」』]{2,50})[”」』]/u)?.[1]?.trim();
+  return { kind: 'video', projectName: video?.projectName ?? topic ?? '视频制作',
+    needsWorkspace: requiresVideoOutput, ...(requiresVideoOutput && { requiresVideoOutput: true }) };
 }
 
 export function ceoGoalRequiresDecision(goal) {

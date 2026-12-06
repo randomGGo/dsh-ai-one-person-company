@@ -265,7 +265,11 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         ? button('确认改写并继续拟案', () => operate(() => prepare(true, planState.proposalDigest)))
         : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !clarification.trim())}
     </>}
-    {draft && !canApproveStaffing && <>
+    {draft && planState.automation?.reason === 'video-output-unavailable' && <section aria-label="已保留的视频方案">
+      <p>拟归业务 · {staffingProject}</p>
+      <ol>{draft.steps.map((step, index) => <li key={index}>{step.title} · {step.acceptance}</li>)}</ol>
+    </section>}
+{draft && !canApproveStaffing && planState.automation?.reason !== 'video-output-unavailable' && <>
       <p>{draft.reason}</p>
       {template && <details>
         <summary>{template.title}流程模板</summary>
@@ -388,6 +392,7 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'staffing-no-match': '人事未找到可复用的 Agent，等待补岗决定。',
     'staffing-expired': '补岗建议的有效期已结束，可在原任务手动安排。',
     'execution-boundary': '执行步骤超出当前授权范围，等待你决定。',
+    'video-output-unavailable': '当前 DSH 未连接可用的视频剪辑或渲染工具。原目标和方案已保留，成片任务尚未启动。',
     'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',
     'independent-review-result-unknown': '独立复核结果待核实，请查看原复核会话。',
     'progress-unconfirmed': '执行状态暂时无法确认，可核对原任务记录。',
