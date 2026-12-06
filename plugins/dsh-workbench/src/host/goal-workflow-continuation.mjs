@@ -92,7 +92,7 @@ const decisionBindingDigest = (row, version = row.version) => digest({ decisionI
 const profileDigest = (employee) => createHash('sha256').update(employee?.instructions ?? '', 'utf8').digest('hex');
 const RULE_VERSION = 'goal-workflow-continuation-v1';
 
-export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, issueNativeAuthorization, startHandoff, resumeControlledWait = null, isOwnerAction = () => false, workspaceMatches = () => false }) {
+export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, issueNativeAuthorization, startHandoff, resumeControlledWait = null, isOwnerAction = () => false, workspaceMatches = () => false, getRememberedWorkspace = () => null }) {
   if (!store?.db || !workflow || typeof resolveRoute !== 'function' || typeof issueNativeAuthorization !== 'function'
     || typeof startHandoff !== 'function') throw new Error('goal-workflow-continuation-dependencies-invalid');
   execAtomicSchema(store.db, DDL);
@@ -246,7 +246,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
   }
 
   async function preview(handoffId, { assigneeAgentIds = {}, reviewerAgentIds = {}, ownerRecoveryEvidence = null, fileTools = null,
-    deferDiscoveryUntilClaim = false } = {}) {
+    deferDiscoveryUntilClaim = false, rememberedWorkspaceScopeId = null } = {}) {
     const root = store.getHandoff(handoffId);
     const plan = workflow.get(handoffId);
     const previous = getRow(handoffId);
@@ -453,6 +453,13 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       return { stepId: step.id, sourceAttempt: sourceAttempt.attempt, sourceChildHandoffId: sourceAttempt.childHandoffId,
         sourceResultDigest: sourceAttempt.resultDigest, sourceReviewDigest: digest(sourceAttempt.review) };
     });
+    const routineRework = !previous && !deferDiscovery && !ownerRecoveryEvidence
+      && plan.steps.every(step => step.status === 'planned' && step.attempt === 0)
+      && store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_ceo_goal_automation'").get()
+      && store.db.prepare(`SELECT 1 FROM workbench_ceo_goal_plans p
+        JOIN workbench_ceo_goal_automation a ON a.target_id=p.target_id AND a.plan_handoff_id=p.handoff_id
+        WHERE json_extract(p.receipt_json,'$.handoffId')=? AND (a.pause_reason IS NULL OR a.pause_reason='needs-file-workspace')`).get(root.id)
+      ? { ...(rememberedWorkspaceScopeId ? { rememberedWorkspaceScopeId } : {}) } : null;
     const policy = { version: 1, rootHandoffId: root.id, goal: root.goal, cardId: root.cardId,
       projectName: root.snapshot.card?.projectName ?? null, agentId: root.agentId,
       snapshotDigest: digest(root.snapshot), plan: boundPlan, participants,
@@ -460,6 +467,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       acceptedResultDigests: plan.steps.filter((step) => step.status === 'accepted').map((step) => ({ stepId: step.id,
         resultDigest: step.attempts?.at(-1)?.resultDigest ?? null, reviewDigest: digest(step.review ?? null) })),
       ...(reworkBindings.length ? { reworkBindings } : {}),
+      ...(routineRework ? { routineRework } : {}),
       ...(fileToolsBinding ? { fileTools: fileToolsBinding } : {}),
       operations: ['native_text', 'independent_review'], archiveExcerpts: false, metrics: false,
       osFiles: false, terminal: false, network: false, externalSend: false,
@@ -470,7 +478,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const remainingDispatches = plan.steps.filter((step) => ['planned','rework'].includes(step.status)).length * 2
       + plan.steps.filter((step) => step.status === 'dispatched' || step.status === 'submitted').length;
     const previousStamp = previousGrantStamp(previous);
-    return { ...policy, planDigest, usedDispatches, usedModelRequests, maxDispatches: usedDispatches + remainingDispatches,
+    return { ...policy, planDigest, usedDispatches, usedModelRequests, maxDispatches: usedDispatches + remainingDispatches + (routineRework ? 2 : 0),
       previousGrant: previousStamp, ...(ownerRecoveryEvidence ? { ownerRecoveryEvidence } : {}),
       previewDigest: digest({ policy, planDigest, previousGrant: previousStamp, ownerRecoveryEvidence }) };
   }
@@ -1085,8 +1093,9 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
   }
 
   async function issue({ handoffId, expectedPreviewDigest, expiresAt, maxModelRequests, maxDispatches, assigneeAgentIds, reviewerAgentIds, fileTools = null,
-    ownerRecoveryEvidence = null, deferDiscoveryUntilClaim = false, verifyIssueScope = null }) {
-    const current = await preview(handoffId, { assigneeAgentIds, reviewerAgentIds, ownerRecoveryEvidence, deferDiscoveryUntilClaim, fileTools });
+    ownerRecoveryEvidence = null, deferDiscoveryUntilClaim = false, verifyIssueScope = null, rememberedWorkspaceScopeId = null }) {
+    const current = await preview(handoffId, { assigneeAgentIds, reviewerAgentIds, ownerRecoveryEvidence,
+      deferDiscoveryUntilClaim, fileTools, rememberedWorkspaceScopeId });
     if (current.previewDigest !== expectedPreviewDigest) throw new Error('goal-workflow-continuation-preview-stale');
     const now = new Date().toISOString();
     const previousStamp = current.previousGrant;
@@ -1275,8 +1284,16 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const existingGrant = store.getNativeTextAuthorization(handoff.id);
     if (existingGrant?.status === 'active' && !existingGrant.revokedAt) authorizationId = existingGrant.authorizationId;
     else if (!authorizationId) {
-      const participant = JSON.parse(row.policy_json).participants[agentId];
-      const issued = await issueNativeAuthorization({ handoff, grant: publicGrant(row), participant,
+      const policy = JSON.parse(row.policy_json);
+      const participant = policy.participants[agentId];
+      let stageModelLimit;
+      if (policy.routineRework && attempt > 1) {
+        const laterSteps = workflow.get(row.root_handoff_id).steps.filter(item => item.id !== step.id && item.status !== 'accepted').length;
+        const reserved = laterSteps * minimumStepRequests(policy) + (role === 'executor' ? minimumReviewRequests(policy) : 0);
+        stageModelLimit = row.max_model_requests - row.model_requests - reserved;
+        if (stageModelLimit < 1) throw new Error('goal-workflow-continuation-budget-blocked');
+      }
+      const issued = await issueNativeAuthorization({ handoff, grant: publicGrant(row), participant, stageModelLimit,
         goalWorkflowStage: { grantId: row.grant_id, rootHandoffId: row.root_handoff_id, parentStatus: row.status,
           parentExpiresAt: row.expires_at, parentMaxDispatches: row.max_dispatches, parentDispatches: row.dispatches,
           parentMaxModelRequests: row.max_model_requests, parentModelRequests: row.model_requests,
@@ -1338,6 +1355,47 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     } else store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks
       SET status=CASE WHEN status='completed' THEN 'completed' WHEN ?=1 THEN 'queued' ELSE 'running' END,session_id=?
       WHERE request_id=? AND status IN ('queued','running','completed')`).run(Number(queued), launched.execution.sessionId ?? null, requestId);
+  }
+
+  const minimumReviewRequests = policy => policy.fileTools ? 3 : 2;
+  const minimumStepRequests = policy => (policy.fileTools ? 2 : 1) + minimumReviewRequests(policy);
+
+  function routineReworkBlock(row, plan, step, policy) {
+    const prior = step.attempts?.at(-1);
+    const review = prior?.review;
+    const reviewTask = review?.reviewTask;
+    const assigned = policy.plan.find(item => item.id === step.id);
+    if (!policy.routineRework || step.attempt !== 1 || prior?.attempt !== 1 || prior.status !== 'rework'
+      || review?.decision !== 'rework' || review.reviewedBy?.source !== 'agent'
+      || !assigned || prior.assigneeId !== assigned.assigneeId || step.childHandoffId !== prior.childHandoffId
+      || reviewTask?.reviewerAgentId !== assigned.reviewerAgentId || assigned.reviewerAgentId === assigned.assigneeId
+      || prior.dispatchedBy?.grantId !== row.grant_id || prior.result?.submittedBy?.grantId !== row.grant_id
+      || review.resultDigest !== prior.resultDigest || digest(prior.result) !== prior.resultDigest || digest(review) !== digest(step.review)
+      || store.db.prepare(`SELECT 1 FROM workbench_goal_workflow_continuation_tasks
+        WHERE grant_id=? AND role='executor' AND attempt>1 LIMIT 1`).get(row.grant_id)) {
+      return 'independent-review-requested-rework';
+    }
+    const reviewStage = store.db.prepare(`SELECT t.authorization_id AS grantId, t.session_id AS sessionId, h.execution_request_id AS requestId
+      FROM workbench_goal_workflow_continuation_tasks t JOIN workbench_handoffs h ON h.id=t.handoff_id
+      WHERE t.grant_id=? AND t.handoff_id=? AND t.step_id=? AND t.attempt=1 AND t.role='reviewer'
+        AND t.agent_id=? AND t.status='completed' AND h.execution_status='completed'
+        AND h.execution_prompt_intent_request_id=h.execution_request_id AND h.execution_prompt_intent_session_id=t.session_id
+        AND h.execution_prompt_intent_authorization_id=t.authorization_id AND h.execution_session_id=t.session_id`)
+      .get(row.grant_id, reviewTask.handoffId, step.id, assigned.reviewerAgentId);
+    const native = reviewStage && store.getNativeTextAuthorization(reviewTask.handoffId);
+    if (!reviewStage || reviewStage.sessionId !== reviewTask.sessionId || reviewStage.requestId !== reviewTask.requestId
+      || native?.authorizationId !== reviewStage.grantId || native.revokedAt) return 'independent-review-requested-rework';
+    if (policy.fileTools && !workspaceMatches(policy.fileTools.selection)
+      || policy.routineRework.rememberedWorkspaceScopeId
+        && getRememberedWorkspace(policy.cardId)?.scopeId !== policy.routineRework.rememberedWorkspaceScopeId) {
+      return 'routine-rework-scope-changed';
+    }
+    const unfinishedSteps = plan.steps.filter(item => item.status !== 'accepted').length;
+    if (row.max_dispatches - row.dispatches < unfinishedSteps * 2
+      || row.max_model_requests - row.model_requests < unfinishedSteps * minimumStepRequests(policy)) {
+      return 'routine-rework-budget-insufficient';
+    }
+    return null;
   }
 
   async function advance(handoffId) {
@@ -1423,6 +1481,24 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         const policy = JSON.parse(row.policy_json);
         const binding = policy.reworkBindings?.find((item) => item.stepId === step.id);
         const sourceAttempt = step.attempts?.at(-1);
+        const authorizedStep = policy.plan.find((item) => item.id === step.id);
+        if (!binding && policy.routineRework) {
+          const block = store.transaction(() => {
+            const live = getRow(handoffId);
+            if (live?.grant_id !== row.grant_id || live.status !== 'active' || live.expires_at <= Date.now()
+              || hasCurrentDecisionGate(handoffId, live)) return 'not-current';
+            const livePlan = workflow.get(handoffId);
+            const liveStep = livePlan?.steps.find(item => item.id === step.id);
+            if (livePlan?.status !== 'active' || goalWorkflowPlanDigest(livePlan) !== live.plan_digest
+              || liveStep?.status !== 'rework' || JSON.stringify(liveStep) !== JSON.stringify(step)) return 'not-current';
+            const reason = routineReworkBlock(live, livePlan, liveStep, policy);
+            if (!reason) claimDispatchInTransaction(live, liveStep, 'executor', authorizedStep.assigneeId, liveStep.attempt + 1);
+            return reason;
+          });
+          if (block && block !== 'not-current') setStatus(handoffId, 'paused', block);
+          if (!block) await bindAndStart(row, step, 'executor', authorizedStep.assigneeId, step.attempt + 1);
+          return get(handoffId);
+        }
         if (!binding || binding.sourceAttempt !== step.attempt || binding.sourceChildHandoffId !== sourceAttempt?.childHandoffId
           || binding.sourceResultDigest !== sourceAttempt?.resultDigest || binding.sourceReviewDigest !== digest(sourceAttempt?.review)
           || sourceAttempt?.status !== 'rework' || sourceAttempt.review?.decision !== 'rework'
@@ -1430,7 +1506,6 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
           setStatus(handoffId, 'paused', 'independent-review-requested-rework');
           return get(handoffId);
         }
-        const authorizedStep = policy.plan.find((item) => item.id === step.id);
         await bindAndStart(row, step, 'executor', authorizedStep.assigneeId, step.attempt + 1);
         return get(handoffId);
       }
@@ -1504,8 +1579,9 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         }
       } else {
         const step = workflow.get(task.root_handoff_id)?.steps?.find((item) => item.id === task.step_id);
-        if (step?.status !== 'accepted' || step.review?.reviewTask?.handoffId !== handoff.id
-          || step.review.reviewTask.reviewerAgentId !== handoff.agentId || handoff.agentId === step.assigneeId) {
+        const routineReturn = step?.status === 'rework' && JSON.parse(row.policy_json).routineRework;
+        if (!routineReturn && (step?.status !== 'accepted' || step.review?.reviewTask?.handoffId !== handoff.id
+          || step.review.reviewTask.reviewerAgentId !== handoff.agentId || handoff.agentId === step.assigneeId)) {
           setStatus(task.root_handoff_id, 'paused', 'independent-review-did-not-accept');
           store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks SET status='completed' WHERE request_id=?`).run(task.request_id);
           return get(task.root_handoff_id);

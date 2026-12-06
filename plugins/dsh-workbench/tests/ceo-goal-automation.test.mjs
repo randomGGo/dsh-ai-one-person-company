@@ -93,6 +93,8 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(dispatched).toMatchObject({ status: 'applied', automation: { status: 'in-progress' },
     receipt: { firstTaskId: expect.any(String) }, executionProgress: { phase: 'running', sessionId: expect.any(String) } });
   expect(starts).toEqual([first.handoffId, dispatched.receipt.firstTaskId]);
+  expect(store.db.prepare('SELECT max_dispatches,max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
+    .get(dispatched.receipt.handoffId)).toMatchObject({ max_dispatches: 4, max_model_requests: 8 });
   await complete(dispatched.receipt.firstTaskId, { version: 1, summary: '合成交付内容', metrics: [] });
   const review = await read(target.id);
   expect(review.executionProgress).toMatchObject({ phase: 'running', agentName: '任务拆分与验收 Agent', sessionId: expect.any(String) });

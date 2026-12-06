@@ -1347,7 +1347,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         maxModelRequestsDescription: 'DSH llm/stream dispatch attempts; not a money, token, or provider-internal retry limit.' } : null;
     },
     revoke({ handoffId, authorizationId }) { return store.revokeNativeTextAuthorization(handoffId, authorizationId); },
-    async issueWorkflowStageAuthorization({ handoff, grant, participant, goalWorkflowStage }) {
+    async issueWorkflowStageAuthorization({ handoff, grant, participant, goalWorkflowStage, stageModelLimit }) {
       const parent = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(grant.grantId);
       const task = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(handoff.id);
       const employee = store.getEnabledAgentProfile(handoff.agentId);
@@ -1368,7 +1368,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       return store.issueNativeTextAuthorization({ handoffId: handoff.id, authorizationId: randomUUID(),
         provider: route.provider, model: route.model, modelSelection: nativePreview.modelSelection,
         expectedPreviewDigest: nativePreview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: Boolean(fileTools) }), expiresAt: grant.expiresAt,
-        maxModelRequests: grant.maxModelRequests, allowArchiveExcerpts: false, allowDshFileTools: Boolean(fileTools), archiveBindingId: null, archiveScopeDigest: null,
+        maxModelRequests: stageModelLimit ?? grant.maxModelRequests, allowArchiveExcerpts: false, allowDshFileTools: Boolean(fileTools), archiveBindingId: null, archiveScopeDigest: null,
         snapshotDigest: nativePreview.snapshotDigest, instructionsDigest: nativePreview.instructionsDigest,
         goalWorkflowStage: stageAuthorization });
     },
@@ -1636,6 +1636,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   goalWorkflowContinuation = createGoalWorkflowContinuation({ store, workflow: goalWorkflow,
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
     workspaceMatches: (selection) => nativeSessionSettings?.matches?.(selection) === true,
+    getRememberedWorkspace: cardId => projectWorkspace?.get(cardId),
     resolveRoute: (agentId) => extensionProduct.resolveExecutionRoute(agentId),
     issueNativeAuthorization: (input) => nativeTextAuthorization.issueWorkflowStageAuthorization(input),
     resumeControlledWait: (input) => taskContinuation?.continueGoalWorkflowControlledWait(input)

@@ -467,7 +467,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const stageTitles = new Map(workflow.steps.map((step, index) => [step.id, { title: step.title, number: index + 1 }]));
   const participantName = id => agents.find(agent => agent.id === id)?.name ?? id ?? '未记录';
   const reworkNeedsAuthorization = grant?.status === 'paused'
-    && ['independent-review-did-not-accept', 'independent-review-requested-rework'].includes(grant.reason)
+    && ['independent-review-did-not-accept', 'independent-review-requested-rework', 'routine-rework-budget-insufficient',
+      'routine-rework-scope-changed', 'model-request-budget-exhausted', 'dispatch-budget-exhausted'].includes(grant.reason)
     && workflow.steps.some(step => step.status === 'rework');
   const stageBusy = busy || issueLocked || loading || refreshingGrant || Boolean(answeringDecision);
   const stageActionsDisabled = stageBusy || Boolean(readError);
@@ -514,7 +515,9 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         <p>建议先核对当前结果和剩余步骤。追加额度前，后续步骤保持暂停。</p>
       </section>}
       {grant.policy?.fileTools?.selection && <p>文件工作区：{grant.policy.fileTools.selection.workspaceCanonicalPath}；执行者按DSH预设处理，独立审核者只读。</p>}
-      {grant.reason && <p>{reworkNeedsAuthorization ? '独立复核已退回。重新授权后才能启动返工与下一次复核。'
+      {grant.reason && <p>{grant.reason === 'routine-rework-budget-insufficient' ? '剩余请求或派发额度不足。在追加授权前，返工和复核保持暂停。'
+        : grant.reason === 'routine-rework-scope-changed' ? '文件工作区授权已变化。核对工作区后重新授权才能继续。'
+        : reworkNeedsAuthorization ? '独立复核已退回。重新授权后才能启动返工与下一次复核。'
         : grant.reason === 'stage-result-unknown' ? '阶段结果未知；系统不会自动重发。请先核对原任务。'
         : grant.reason === 'goal-workflow-controlled-wait' ? '受控Native额度已用尽，来源任务仍未完成；请核对原终态和B07续作包。'
           : `暂停原因：${grant.reason}`}</p>}
@@ -627,6 +630,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       {previewRead.pending && <p role="status">正在预览授权范围…</p>}
       {previewRead.error && <p role="alert">{previewRead.error}</p>}
       {preview && <div className="execution-isolation-note">
+        {preview.routineRework && <p>额度够用时，同一执行人与独立复核人可在原范围内完成一次返工。费用和请求上限按本次授权执行。</p>}
         <p>将固定此根任务、计划和参与 Agent 当前的指令版本与模型路线。执行阶段会创建独立 Native 授权，每次分发同时计入本任务和母授权次数。</p>
         {fileToolsEnabled && <p>文件范围：{fileOptions?.workspaces?.find((item) => item.id === workspaceId)?.title ?? workspaceId}；权限预设：{permissionPreset}。审核只读，不继承执行者写权限。</p>}
         {(preview.carriedDecisions ?? []).length > 0 && <section aria-label="续签后绑定的既有决定">

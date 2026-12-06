@@ -146,7 +146,8 @@ export function createCeoGoalAutomation({
     const committed = goalWorkflow.get(receipt.handoffId);
     const assigneeAgentIds = Object.fromEntries(committed.steps.map(step => [step.id, ownerId]));
     const reviewerAgentIds = Object.fromEntries(committed.steps.map(step => [step.id, reviewer.id]));
-    const input = { handoffId: receipt.handoffId, assigneeAgentIds, reviewerAgentIds, fileTools };
+    const input = { handoffId: receipt.handoffId, assigneeAgentIds, reviewerAgentIds, fileTools,
+      rememberedWorkspaceScopeId: workspace?.scopeId ?? null };
     const preview = await continuation.preview(receipt.handoffId, input);
     if (Object.values(preview.participants).some(participant => !matchesRoute(row, participant))) {
       markPaused.run('model-scope-changed', targetId);
