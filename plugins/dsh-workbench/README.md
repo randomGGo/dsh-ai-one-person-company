@@ -76,6 +76,8 @@
 
 使用 `scripts/package-update.mjs` 的 `--safe-install-evidence` 可从已审核的隔离演练记录提取安装条件。JSON 需要 `fixtureOnly: true`、`dshCompatibility` 及 `previous`、`candidate`、`restored` 三个检查点。每个检查点包含资产 `version`、`commit`、工作库检查所得的 `schemaHash`、`dataHash`、`integrity`、`foreignKeys`，以及 `safe-start-layout.mjs` 的 `pluginRootContract` 得出的 `rootContractHash`。打包器核对三个检查点和实际候选提交，写入与旧版本、旧提交、加载配置及库结构绑定的条件。
 
+为 CEO 三表冷迁移打包时，证据还须注明 `databaseSchemaEffect` 为 `ceo-storage-additive`，并提供 `migratedSchemaHash`。三个检查点使用 SQLite 助手生成的 `ceoStorageTables`、`ceoStorageBaselineSchemaHash`、`ceoStorageBaselineDataHash` 和 `rowCount`。回退检查点应使用旧版资产和已迁移的工作库。静置演练确认原表和行数一致后，打包器生成 `ai-workbench-update-from-<上一版本>.zip` 及专用附件标签。此包使用维护入口 `--upgrade-to`，发行说明应附匹配的安全启动维护包和适用的上一版本。
+
 打包器还会输出 `release-asset-label`。在 GitHub Release 上传 `ai-workbench-update.zip` 时，将这行等号后的值用作附件标签，例如 `gh release upload <标签> "ai-workbench-update.zip#<附件标签>"`。将公开附件的标签与摘要一并读回核对。新版插件发现最新版带标签且不适用时，会在近期已发布版本里找符合本机构建的更新；检查版本只读取版本信息，下载后另外核对标签和包内条件。旧版本仍使用原有的更新检查方式。
 
 Windows 独立入口由维护者交付。可在干净源码工作区运行 `node plugins/dsh-workbench/scripts/package-safe-start.mjs --output <新ZIP的绝对路径>` 生成维护包和 SHA-256。按维护包内的 `README.md` 解压、配置和预检，再运行 `safe-start.bat`。源码工作区也可使用 `scripts/AI一人公司（安全启动）.bat`。两个入口均读取同目录 `safe-start.local.json`，使用 Node 24 和 Python 3。原 DSH 快捷方式继续可用。

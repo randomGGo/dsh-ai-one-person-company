@@ -94,6 +94,9 @@ try {
   assert.deepEqual(fs.readFileSync(zipPath), packaged.archive);
   assert.equal(written.sha256, packaged.sha256);
   assert.throws(() => writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', outputPath: zipPath, repositoryPath: root }), /output-must-not-exist/);
+  const ordinaryCopy = path.join(root, 'ordinary-update-copy.zip');
+  assert.equal(writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0',
+    outputPath: ordinaryCopy, repositoryPath: root }).sha256, packaged.sha256);
   const previous = { version: '0.0.9', commit: 'e'.repeat(40), schemaHash: 'a'.repeat(64), dataHash: 'b'.repeat(64),
     integrity: 'ok', foreignKeys: 0, rootContractHash: taggedRootContractHash };
   const evidence = { dshCompatibility, fixtureOnly: true, previous, restored: previous,
@@ -114,6 +117,10 @@ try {
   assert.equal(coldPackage.manifest.installPolicy.databaseSchemaEffect, 'ceo-storage-additive');
   assert.equal(coldPackage.manifest.installPolicy.schemaHash, previous.schemaHash);
   assert.equal(coldPackage.manifest.installPolicy.migratedSchemaHash, migratedSchemaHash);
+  assert.equal(writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    outputPath: path.join(root, coldPackage.fileName), safeInstallEvidence: coldEvidence }).sha256, coldPackage.sha256);
+  assert.throws(() => writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    outputPath: path.join(root, 'cold-update-copy.zip'), safeInstallEvidence: coldEvidence }), /update-package-output-name-invalid/);
   assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
     safeInstallEvidence: { ...coldEvidence, candidate: { ...coldEvidence.candidate, ceoStorageBaselineDataHash: 'f'.repeat(64) } } }),
   /update-safe-install-evidence-invalid/);

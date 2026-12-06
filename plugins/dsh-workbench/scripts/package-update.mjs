@@ -198,7 +198,9 @@ export function writeUpdatePackage({ distPath, channel, tagName, outputPath, rep
   const formalDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
   if (parent === formalDist || parent.startsWith(`${formalDist}${path.sep}`)) throw new Error('update-package-formal-dist-forbidden');
   const result = buildUpdatePackage({ distPath, channel, tagName, repositoryPath, safeInstallEvidence });
-  if (path.basename(outputPath) !== result.fileName) throw new Error('update-package-output-name-invalid');
+  if (result.manifest.installPolicy?.databaseSchemaEffect === 'ceo-storage-additive' && path.basename(outputPath) !== result.fileName) {
+    throw new Error('update-package-output-name-invalid');
+  }
   fs.writeFileSync(outputPath, result.archive, { flag: 'wx', mode: 0o600 });
   return { ...result, outputPath };
 }
