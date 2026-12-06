@@ -252,6 +252,8 @@ it.each([
   ['写一个 Python 脚本，把视频素材剪成片', { kind: 'software', projectName: '代码项目', needsWorkspace: true }],
   ['给门店写视频脚本介绍 Python', { kind: 'video', needsWorkspace: false }],
   ['开发一个合成短视频网站', { kind: 'software', needsWorkspace: true }],
+  ['给「合成门店」写一个视频处理脚本', { kind: 'software', needsWorkspace: true }],
+  ['给现有门店系统加一个导出 MP4 成片的按钮', { kind: 'software', needsWorkspace: true }],
 ])('uses the requested deliverable to route %s', (goal, routing) => {
   expect(ceoGoalRouting(goal)).toMatchObject(routing);
 });
