@@ -147,6 +147,15 @@ afterEach(() => {
 });
 
 describe('Owner task continuation panel interactions', () => {
+  it.each([false, true])('shows workflow renewal guidance only until the new authorization is ready (%s)', async (nativeRenewed) => {
+    const adapter = { inspectTaskContinuation: async () => ({ ...review, workflowRecovery: { nativeRenewed } }) };
+    const props = { adapter, handoff, authorization, busy: false };
+    await button(render(props), '检查续作条件').props.onClick();
+    const tree = render(props);
+    expect(textContent(tree).includes('继续这个阶段需要新授权')).toBe(!nativeRenewed);
+    expect(button(tree, '批准这次续作').props.disabled).toBe(!nativeRenewed);
+  });
+
   it('shows missing resume materials and expired authorization as conditions on the original task', async () => {
     for (const [blockedReason, expected] of [
       ['task-continuation-resume-packet-not-ready', '接续资料还未通过核对'],

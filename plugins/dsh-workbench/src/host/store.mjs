@@ -3584,6 +3584,25 @@ export class WorkbenchStore {
     return getNativeTextAuthorizationRow(this.db, handoffId);
   }
 
+  getWorkflowFileRecoverySelection(handoffId, recovery, authorizationId) {
+    if (recovery?.role !== 'executor' || recovery.handoffId !== handoffId || recovery.controlledWait
+      || recovery.fileTools?.version !== 1 || !recovery.fileTools.selection) return null;
+    const parent = this.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(recovery.grantId);
+    const policy = parent && JSON.parse(parent.policy_json);
+    const fileTools = policy?.fileTools;
+    const selection = recovery.fileTools.selection;
+    const choice = this.getManagedSessionExecutionChoice(handoffId);
+    const settings = choice?.nativeSessionSettings;
+    return fileTools?.digest === createHash('sha256').update(JSON.stringify(selection), 'utf8').digest('hex')
+      && JSON.stringify(fileTools) === JSON.stringify(recovery.fileTools)
+      && choice?.mode === 'new' && choice.choiceSource === 'owner' && !choice.nativeSessionSettingsInvalid
+      && choice.nativeAuthorizationId === authorizationId && settings?.nativeAuthorizationId === authorizationId
+      && settings.workspaceId === selection.workspaceId && settings.workspacePath === selection.workspacePath
+      && settings.workspaceCanonicalPath === selection.workspaceCanonicalPath && settings.permissionPreset === selection.permissionPreset
+      && JSON.stringify(settings.presetSpec) === JSON.stringify(selection.presetSpec)
+      ? selection : null;
+  }
+
   listNativeTextAuthorizations(handoffIds, detailHandoffIds) {
     return listNativeTextAuthorizations(this.db, handoffIds, detailHandoffIds);
   }
@@ -3771,8 +3790,10 @@ export class WorkbenchStore {
             .update(JSON.stringify(policy.fileTools.selection), 'utf8').digest('hex')) workflowStageFileTools = policy.fileTools;
       } catch {}
     }
+    const fileRecoverySelection = forContinuation && isWorkflowContinuationTask && previous?.allowDshFileTools
+      ? this.getWorkflowFileRecoverySelection(handoffId, goalWorkflowRecovery, previous.authorizationId) : null;
     const dshFileToolsAvailable = Boolean(handoff.cardId && handoff.snapshot?.purpose !== 'query' && !handoff.snapshot.temporaryAssignment
-      && !forContinuation && !goalWorkflowRecovery && (!isWorkflowContinuationTask || workflowStageFileTools) && !isControlledTask);
+      && !isControlledTask && (fileRecoverySelection || !forContinuation && !goalWorkflowRecovery && (!isWorkflowContinuationTask || workflowStageFileTools)));
     if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
     const previewDigest = ({ allowArchiveExcerpts, allowDshFileTools = false }) => createHash('sha256').update(JSON.stringify({ handoffId,
       employeeId: handoff.agentId, snapshotDigest, instructionsDigest, modelSelection, provider, model,
@@ -3781,6 +3802,7 @@ export class WorkbenchStore {
       targetAttributionScopeDigest,
       ...(goalWorkflowStage ? { goalWorkflowStage: { grantId: goalWorkflowStage.grantId, requestId: goalWorkflowStage.requestId,
         role: goalWorkflowStage.role, stepId: goalWorkflowStage.stepId, fileToolsDigest: workflowStageFileTools?.digest ?? null } } : {}),
+      ...(fileRecoverySelection ? { fileRecoveryDigest: goalWorkflowRecovery.fileTools.digest } : {}),
       ...(forContinuation ? { continuationBinding: { sessionId: handoff.execution.sessionId, requestId: handoff.execution.requestId,
         bindingVersion: this.db.prepare('SELECT binding_version AS bindingVersion FROM workbench_agent_session_bindings WHERE employee_id=? AND task_id=?')
           .get(handoff.agentId, handoffId)?.bindingVersion ?? null } } : {}),
@@ -3832,7 +3854,7 @@ export class WorkbenchStore {
       'stepId','attempt','role','agentId','sessionId','sourceRequestId','terminalSeq','terminalReason','terminalTurn','snapshotCursor',
       'sourceEvidenceDigest','originalTurnDigest','checkpointVersion','packetVersion','summaryDigest','planDigest','rootSnapshotDigest',
       'policyDigest','parentExpiresAt','parentMaxDispatches','parentDispatches','parentMaxModelRequests','parentModelRequests',
-      'previousAuthorizationId','authorizationId','participantDigest','provider','model','modelSelection','controlledWait'].includes(key))
+      'previousAuthorizationId','authorizationId','participantDigest','provider','model','modelSelection','controlledWait','fileTools'].includes(key))
       || workflowRecovery.version !== 1 || workflowRecovery.handoffId !== handoffId || !workflowRecovery.rootHandoffId
       || !workflowRecovery.grantId || !workflowRecovery.taskRequestId || !workflowRecovery.stepId
       || !Number.isSafeInteger(workflowRecovery.attempt) || !['executor','reviewer'].includes(workflowRecovery.role)
@@ -3900,6 +3922,12 @@ export class WorkbenchStore {
       const targetAttributionScope = input.targetAttributionScope ?? null;
       const targetAttributionScopeDigest = input.targetAttributionScopeDigest ?? null;
       const allowDshFileTools = input.allowDshFileTools === true;
+      const previousAuthorization = this.getNativeTextAuthorization(handoffId);
+      const fileRecoverySelection = workflowRecovery?.fileTools && input.forContinuation === true && previousAuthorization?.allowDshFileTools
+        ? this.getWorkflowFileRecoverySelection(handoffId, workflowRecovery, previousAuthorization.authorizationId) : null;
+      if (workflowRecovery?.fileTools && (!fileRecoverySelection || !allowDshFileTools)) {
+        throw new Error('goal-workflow-continuation-file-recovery-scope-changed');
+      }
       const workflowFileToolsAuthorized = Boolean(workflowStage && (() => {
         try {
           const parent = this.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(workflowStage.grantId);
@@ -3909,10 +3937,10 @@ export class WorkbenchStore {
         } catch { return false; }
       })());
       if (allowDshFileTools && (!handoff.cardId || handoff.snapshot?.purpose === 'query' || handoff.snapshot.temporaryAssignment
-        || input.forContinuation === true || workflowRecovery || managedSessionRecovery
+        || managedSessionRecovery || (!fileRecoverySelection && (input.forContinuation === true || workflowRecovery
         || (workflowStage ? !workflowFileToolsAuthorized
           : this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get()
-            && this.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=? LIMIT 1').get(handoffId))
+            && this.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=? LIMIT 1').get(handoffId))))
         || this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_ceo_controlled_occurrences'").get()
           && this.db.prepare('SELECT 1 FROM workbench_ceo_controlled_occurrences WHERE handoff_id=? LIMIT 1').get(handoffId))) {
         throw new Error('native-dsh-file-tools-unavailable');
@@ -3977,7 +4005,6 @@ export class WorkbenchStore {
         || input.instructionsDigest !== createHash('sha256').update(employee.instructions ?? '', 'utf8').digest('hex')) {
         throw new Error('native-text-authorization-binding-invalid');
       }
-      const previousAuthorization = this.getNativeTextAuthorization(handoffId);
       let managedRecoverySourceRow = null;
       if (managedSessionRecovery) {
         const assignment = this.db.prepare(`SELECT * FROM workbench_managed_session_reuse_assignments WHERE target_handoff_id=?`).get(handoffId);
@@ -4065,6 +4092,7 @@ export class WorkbenchStore {
           || parent.max_model_requests !== workflowRecovery.parentMaxModelRequests || parent.model_requests !== workflowRecovery.parentModelRequests
           || parent.model_requests >= parent.max_model_requests || input.maxModelRequests > parent.max_model_requests - parent.model_requests
           || input.expiresAt > parent.expires_at || !currentSourceDigestValid || assignee !== workflowRecovery.agentId
+          || (fileRecoverySelection ? step.executionKind !== 'file_write' : step.executionKind !== 'local_text')
           || createHash('sha256').update(JSON.stringify(policy), 'utf8').digest('hex') !== workflowRecovery.policyDigest
           || createHash('sha256').update(JSON.stringify(root.snapshot), 'utf8').digest('hex') !== workflowRecovery.rootSnapshotDigest
           || createHash('sha256').update(JSON.stringify(participant), 'utf8').digest('hex') !== workflowRecovery.participantDigest
@@ -5398,6 +5426,9 @@ export class WorkbenchStore {
           || workflowRecovery.summaryDigest !== input.summaryDigest || grant.authorizationId !== workflowRecovery.authorizationId
           || grant.authorizationId !== input.authorizationId || grant.provider !== workflowRecovery.provider || grant.model !== workflowRecovery.model
           || JSON.stringify(grant.modelSelection) !== JSON.stringify(workflowRecovery.modelSelection)
+          || Boolean(workflowRecovery.fileTools) !== grant.allowDshFileTools
+          || workflowRecovery.fileTools && (step.executionKind !== 'file_write'
+            || !this.getWorkflowFileRecoverySelection(input.handoffId, workflowRecovery, grant.authorizationId))
           || !controlledWaitValid && grant.maxModelRequests > parent.max_model_requests - parent.model_requests || grant.expiresAt > parent.expires_at
           || grant.allowArchiveExcerpts || grant.archiveScopeDigest !== null) {
           return { reserved: false, reason: 'goal-workflow-continuation-recovery-binding-stale' };
@@ -5534,6 +5565,9 @@ export class WorkbenchStore {
         && workflowTask.status === 'queued' && workflowTask.authorization_id === workflowRecovery.authorizationId
         && (!workflowRecovery.controlledWait || controlledWaitStartValid)
         && workflowAgentId === workflowRecovery.agentId && this.getNativeTextAuthorization(taskKey)?.authorizationId === workflowRecovery.authorizationId
+        && Boolean(workflowRecovery.fileTools) === grant?.allowDshFileTools
+        && (!workflowRecovery.fileTools || workflowStep.executionKind === 'file_write'
+          && this.getWorkflowFileRecoverySelection(taskKey, workflowRecovery, grant.authorizationId))
         && createHash('sha256').update(JSON.stringify(workflowPolicy), 'utf8').digest('hex') === workflowRecovery.policyDigest
         && createHash('sha256').update(JSON.stringify(this.getHandoff(workflowRecovery.rootHandoffId)?.snapshot), 'utf8').digest('hex') === workflowRecovery.rootSnapshotDigest
         && createHash('sha256').update(JSON.stringify(workflowParticipant), 'utf8').digest('hex') === workflowRecovery.participantDigest

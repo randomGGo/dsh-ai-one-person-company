@@ -1227,7 +1227,15 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     if (!current) throw new Error('goal-workflow-continuation-owner-recovery-native-missing');
     const binding = goalWorkflowContinuation.ownerRecoveryBinding(handoffId, { authorizationId: current.authorizationId,
       sourceEvidence: review, allowInactiveNative: true });
+    verifyWorkflowFileRecovery(handoffId, binding, current.authorizationId);
     return binding ? { binding, digest: createHash('sha256').update(JSON.stringify(binding), 'utf8').digest('hex') } : null;
+  }
+  function verifyWorkflowFileRecovery(handoffId, recovery, authorizationId) {
+    if (!recovery?.fileTools) return;
+    const selection = store.getWorkflowFileRecoverySelection(handoffId, recovery, authorizationId);
+    if (!selection || nativeSessionSettings?.verify?.({ selection, sessionId: recovery.sessionId }) !== true) {
+      throw new Error('goal-workflow-continuation-file-recovery-scope-changed');
+    }
   }
   async function managedSessionRecoveryPreview(handoffId, forContinuation, continuationSessionMode = 'same-session') {
     const reuse = store.getManagedSessionReuseForHandoff(handoffId);
@@ -1271,7 +1279,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
       const routeDigest = modelRouteDigest(route.provider, route.model);
       const { previewDigest: _previewDigest, ...previewDto } = preview;
-      const archiveDocumentPreview = archiveBindingId && handoff.cardId && taskMemoryService && !workflowRecovery?.binding?.controlledWait
+      const archiveDocumentPreview = archiveBindingId && handoff.cardId && taskMemoryService
+        && !workflowRecovery?.binding?.controlledWait && !workflowRecovery?.binding?.fileTools
         ? await taskMemoryService.previewAllowedDocuments({ handoffId, archiveBindingId, forContinuation })
         : { documents: [], truncated: false };
       return { mode: 'native-text-only', platformIsolationRequired: false,
@@ -1288,7 +1297,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         managedSessionHistoryGrantExpiresAt: managedRecovery?.grantExpiresAt ?? null,
         continuationSessionMode: managedRecovery?.sessionMode ?? 'same-session',
         targetAttributionScope: targetAttribution?.scope ?? null,
-        archiveExcerptsAvailable: Boolean(archiveBindingId && handoff.cardId), archiveDocumentPreview,
+        archiveExcerptsAvailable: Boolean(archiveBindingId && handoff.cardId && !workflowRecovery?.binding?.fileTools), archiveDocumentPreview,
         dshFileToolsAvailable,
         previewDigestWithoutArchive: preview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: false }),
         previewDigestWithArchive: preview.previewDigest({ allowArchiveExcerpts: true, allowDshFileTools: false }),
@@ -1901,6 +1910,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         goalWorkflowRecovery = goalWorkflowContinuation.ownerRecoveryBinding(handoff.id, { authorizationId: grant.authorizationId,
           sourceEvidence: ownerRecoveryEvidence,
           expectedRecovery: previousAuthorization?.goalWorkflowRecovery ?? null });
+        verifyWorkflowFileRecovery(handoff.id, goalWorkflowRecovery, grant.authorizationId);
       }
       let managedSessionRotation;
       const selectedSessionMode = continuationSessionMode ?? 'same-session';

@@ -82,6 +82,20 @@ CREATE TABLE IF NOT EXISTS workbench_goal_workflow_continuation_events (
 `;
 
 const digest = (value) => createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex');
+function validFileToolsBinding(fileTools) {
+  const selection = fileTools?.selection;
+  return Boolean(fileTools?.version === 1 && Object.keys(fileTools).sort().join(',') === 'digest,selection,version'
+    && selection && Object.keys(selection).sort().join(',')
+      === 'permissionPreset,presetSpec,workspaceCanonicalPath,workspaceId,workspacePath'
+    && typeof selection.workspaceId === 'string' && selection.workspaceId
+    && typeof selection.workspacePath === 'string' && selection.workspacePath
+    && typeof selection.workspaceCanonicalPath === 'string' && selection.workspaceCanonicalPath
+    && typeof selection.permissionPreset === 'string' && selection.permissionPreset
+    && selection.presetSpec?.sandbox === 'workspace-write'
+    && ['ask','never'].includes(selection.presetSpec?.approval)
+    && Object.keys(selection.presetSpec ?? {}).sort().join(',') === 'approval,sandbox'
+    && fileTools.digest === digest(selection));
+}
 const decisionBindingDigest = (row, version = row.version) => digest({ decisionId: row.decision_id,
   rootHandoffId: row.root_handoff_id, sourceGrantId: row.source_grant_id ?? row.grant_id, planDigest: row.plan_digest,
   stepId: row.step_id, attempt: row.attempt, taskHandoffId: row.task_handoff_id, taskRequestId: row.task_request_id,
@@ -141,6 +155,38 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
   }
   store.db.prepare(`UPDATE workbench_goal_workflow_continuations SET status='paused',reason='host-restarted',updated_at=?
     WHERE status='active'`).run(new Date().toISOString());
+  // Keep the interrupted request and claim. The Owner can review them before starting a new request.
+  store.transaction(() => {
+    const interruptedFileWriteTasks = store.db.prepare(`SELECT t.*, w.policy_json, w.plan_digest
+    FROM workbench_goal_workflow_continuation_tasks t
+    JOIN workbench_goal_workflow_continuations w ON w.grant_id=t.grant_id AND w.root_handoff_id=t.root_handoff_id
+    JOIN workbench_handoffs h ON h.id=t.handoff_id
+    JOIN workbench_execution_queue q ON q.handoff_id=h.id
+    WHERE t.status='running' AND t.role='executor' AND t.pending_only=0 AND t.activation_state IS NULL
+      AND h.execution_status='interrupted' AND h.execution_source_id IS NULL
+      AND (h.execution_result_json IS NULL OR h.execution_result_json='null')
+      AND h.execution_prompt_intent_at IS NOT NULL AND h.execution_prompt_intent_request_id=h.execution_request_id
+      AND h.execution_prompt_intent_session_id=h.execution_session_id AND h.execution_prompt_intent_authorization_id=t.authorization_id
+      AND h.execution_session_id=t.session_id AND q.state='claimed'
+      AND w.status='paused' AND w.reason='host-restarted'
+      AND json_extract(w.policy_json,'$.failedReviewRecovery') IS NULL
+      AND json_extract(w.policy_json,'$.deferDiscoveryUntilClaim') IS NOT 1`).all();
+    const markUnknown = store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks SET status='unknown' WHERE request_id=?`);
+    for (const task of interruptedFileWriteTasks) {
+      const policy = JSON.parse(task.policy_json);
+      const policyStep = policy.plan?.find((step) => step.id === task.step_id);
+      const plan = workflow.get(task.root_handoff_id);
+      const step = plan?.steps?.find((item) => item.id === task.step_id);
+      const handoff = store.getHandoff(task.handoff_id);
+      const native = store.getNativeTextAuthorization(task.handoff_id);
+      if (policyStep?.executionKind !== 'file_write' || policyStep.assigneeId !== task.agent_id
+        || !validFileToolsBinding(policy.fileTools) || !plan || goalWorkflowPlanDigest(plan) !== task.plan_digest
+        || step?.status !== 'dispatched' || step.childHandoffId !== task.handoff_id || step.attempt !== task.attempt
+        || handoff?.agentId !== task.agent_id || native?.authorizationId !== task.authorization_id
+        || native.employeeId !== task.agent_id || !native.allowDshFileTools) continue;
+      markUnknown.run(task.request_id);
+    }
+  });
   for (const task of store.db.prepare(`SELECT * FROM workbench_goal_workflow_continuation_tasks
     WHERE activation_state='claimed' AND pending_only=1`).all()) {
     const child = task.handoff_id && store.getHandoff(task.handoff_id);
@@ -530,6 +576,10 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     let controlledWait = null;
     try { controlledWait = decision?.controlled_wait_json ? JSON.parse(decision.controlled_wait_json) : null; } catch {}
     const expectedAgentId = task.role === 'executor' ? step?.assigneeId : step?.reviewerAgentId;
+    const fileTools = policy?.fileTools;
+    const fileWriteRecovery = step?.executionKind === 'file_write' && task.role === 'executor'
+      && Array.isArray(step.requiredFiles) && step.requiredFiles.length > 0
+      && validFileToolsBinding(fileTools) && native?.allowDshFileTools === true;
     const employee = store.getEnabledAgentProfile(task.agent_id);
     const org = store.getOrganizationCatalog();
     const context = employee && { id: employee.id, name: employee.name, description: employee.description,
@@ -565,7 +615,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       || (decision && !controlledWaitRecovery && decision.source_authorization_id !== task.authorization_id)
       || employee.status !== 'enabled' || profileDigest(employee) !== participant.instructionsDigest
       || currentContextDigest !== participant.contextDigest
-      || goalWorkflowPlanDigest(plan) !== row.plan_digest || step.executionKind !== 'local_text'
+      || goalWorkflowPlanDigest(plan) !== row.plan_digest || !(step.executionKind === 'local_text' || fileWriteRecovery)
       || step.status === 'accepted' || !sourceEvidence || sourceEvidence.handoffId !== handoffId
       || sourceEvidence.sessionId !== handoff.execution.sessionId || sourceEvidence.requestId !== handoff.execution.requestId
       || !Number.isSafeInteger(sourceEvidence.terminalSeq)
@@ -588,6 +638,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       parentMaxModelRequests: row.max_model_requests, parentModelRequests: row.model_requests,
       previousAuthorizationId: task.authorization_id ?? null, authorizationId,
       participantDigest: digest(participant), provider: native.provider, model: native.model, modelSelection: native.modelSelection };
+    if (fileWriteRecovery) binding.fileTools = fileTools;
     if (expectedRecovery) {
       if (task.authorization_id !== expectedRecovery.previousAuthorizationId && task.authorization_id !== authorizationId) {
         throw new Error('goal-workflow-continuation-owner-recovery-authorization-raced');

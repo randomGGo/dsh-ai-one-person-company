@@ -585,7 +585,7 @@ export function createTaskContinuationService({ store, sessionController, agentR
       'stepId','attempt','role','agentId','sessionId','sourceRequestId','terminalSeq','terminalReason','terminalTurn','snapshotCursor',
       'sourceEvidenceDigest','originalTurnDigest','checkpointVersion','packetVersion','summaryDigest','planDigest','rootSnapshotDigest',
       'policyDigest','parentExpiresAt','parentMaxDispatches','parentDispatches','parentMaxModelRequests','parentModelRequests',
-      'previousAuthorizationId','authorizationId','participantDigest','provider','model','modelSelection','controlledWait'].includes(key))
+      'previousAuthorizationId','authorizationId','participantDigest','provider','model','modelSelection','controlledWait','fileTools'].includes(key))
       || workflowRecovery.version !== 1 || workflowRecovery.handoffId !== handoff.id || workflowRecovery.agentId !== handoff.agentId
       || workflowRecovery.sessionId !== handoff.execution.sessionId || workflowRecovery.sourceRequestId !== handoff.execution.requestId
       || workflowRecovery.authorizationId !== grant.authorizationId || !validId(workflowRecovery.rootHandoffId)
@@ -602,6 +602,8 @@ export function createTaskContinuationService({ store, sessionController, agentR
       || grant.expiresAt > workflowRecovery.parentExpiresAt
       || grant.maxModelRequests - (workflowRecovery.controlledWait ? grant.modelRequests : 0)
         > workflowRecovery.parentMaxModelRequests - workflowRecovery.parentModelRequests
+      || Boolean(workflowRecovery.fileTools) !== (grant.allowDshFileTools === true)
+      || workflowRecovery.fileTools && !store.getWorkflowFileRecoverySelection?.(handoff.id, workflowRecovery, grant.authorizationId)
       || grant.allowArchiveExcerpts || grant.archiveScopeDigest !== null || grant.provider !== workflowRecovery.provider
       || grant.model !== workflowRecovery.model || stableJson(grant.modelSelection) !== stableJson(workflowRecovery.modelSelection))) {
       throw new Error('task-continuation-goal-workflow-binding-invalid');

@@ -166,7 +166,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
       </button>
       {review.review.originalResultReviewRequired && <label className="handoff-help"><input type="checkbox" checked={confirmOriginalResultReviewed}
         onChange={(event) => setConfirmOriginalResultReviewed(event.target.checked)} disabled={blocked || !originalResultChecked} />我已核对上次的执行情况，确认没有已保存的成果。只继续剩余工作。</label>}
-      {workflowRecovery && <p className="execution-isolation-note">继续这个阶段需要新授权。请先撤回仍有效的旧授权。如果工作流授权已过期或次数不足，回到原工作流确认剩余阶段。</p>}
+      {workflowRecovery && !workflowRecovery.nativeRenewed && <p className="execution-isolation-note">继续这个阶段需要新授权。请先撤回仍有效的旧授权。如果工作流授权已过期或次数不足，回到原工作流确认剩余阶段。</p>}
       {review.managedSessionChoice?.status === 'unknown' && <fieldset className="handoff-help">
         <legend>选择如何继续</legend>
         <label><input type="radio" name={`continuation-session-${handoff.id}`} checked={continuationSessionMode === 'same-session'}
@@ -222,6 +222,7 @@ function continuationErrorMessage(code) {
     'task-continuation-authorization-invalid': '此任务需要续作授权。请先核对上次的成果，再填写本次授权。',
     'task-continuation-authorization-stale': '授权已过期、撤回或用尽。请在核对成果后更新授权。',
     'task-continuation-authorization-changed': '授权范围或使用的模型已改变。请重新检查、授权和批准。',
+    'goal-workflow-continuation-file-recovery-scope-changed': '原 DSH 会话的工作区或权限已变化，请核对原会话和原目录后再续作。',
     'continuation-native-session-settings-reselection-required': '在新会话继续前，需要重新选择 DSH 工作区和权限预设。当前续作入口无法保存这项选择。可先回主任务核对进展和已有成果。',
     'task-continuation-original-result-review-required': '请核对上次的执行结果后再确认。',
     'task-continuation-original-result-found': '已找回并保存上次的成果，可在任务详情查看。',

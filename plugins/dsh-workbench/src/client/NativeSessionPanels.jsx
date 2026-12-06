@@ -20,6 +20,7 @@ export function nativeTextAuthorizationErrorMessage(error) {
     'native-text-authorization-already-active': '当前已有有效授权，请先撤回后再签发新授权。',
     'native-text-authorization-preview-stale': '冻结摘要已变化，请重新查看后再签发。',
     'native-text-authorization-unavailable': '当前任务状态不支持此授权操作。',
+    'goal-workflow-continuation-file-recovery-scope-changed': '无法核实原 DSH 会话的文件工作区和权限。请先核对原会话与目录。',
     'ceo-controlled-interrupted-recovery-preview-stale': '受控续作的母授权或巡查绑定已变化，请重新查看后再签发。',
     'ceo-controlled-interrupted-recovery-authorization-stale': '母授权已撤回、过期、用尽或范围变化；请重新核对授权条件。',
   };
@@ -429,6 +430,11 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
       }), controller);
       if (previewReadController.current !== controller) return;
       setPreview(value);
+      if (value.goalWorkflowRecovery?.fileTools) {
+        setAllowDshFileTools(true);
+        setAllowArchiveExcerpts(false);
+        setMaximum(String(value.goalWorkflowRecovery.parentMaxModelRequests - value.goalWorkflowRecovery.parentModelRequests));
+      }
       setPreviewRead('idle');
     } catch (cause) {
       if (previewReadController.current === controller) {
@@ -505,11 +511,16 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     : handoff.execution?.status === 'pending' && !handoff.snapshot?.temporaryAssignment
       && !(directQuery && handoff.snapshot?.queryThread?.turnNumber > 1 && currentStatus === 'active'));
   const controlledContinuation = Boolean(continuation && preview?.controlledContinuation);
-  const durationValue = Number(controlledContinuation ? minutes : hours);
-  const requestedExpiresAt = Date.now() + durationValue * (controlledContinuation ? 60_000 : 60 * 60 * 1000);
+  const fileRecovery = continuation && preview?.goalWorkflowRecovery?.fileTools ? preview.goalWorkflowRecovery : null;
+  const useMinutes = controlledContinuation || Boolean(fileRecovery);
+  const durationValue = Number(useMinutes ? minutes : hours);
+  const proposedExpiresAt = Date.now() + durationValue * (useMinutes ? 60_000 : 60 * 60 * 1000);
+  const requestedExpiresAt = fileRecovery ? Math.min(proposedExpiresAt, fileRecovery.parentExpiresAt) : proposedExpiresAt;
   const durationValid = Number.isSafeInteger(durationValue) && durationValue >= 1
-    && durationValue <= (controlledContinuation ? 43_200 : 720);
+    && durationValue <= (useMinutes ? 43_200 : 720);
   const withinControlledExpiry = !preview?.controlledContinuation || requestedExpiresAt <= preview.controlledContinuation.expiresAt;
+  const withinFileRecoveryBudget = !fileRecovery || requestedExpiresAt > Date.now()
+    && Number(maximum) <= fileRecovery.parentMaxModelRequests - fileRecovery.parentModelRequests;
   if (!adapter || typeof adapter.getNativeTextAuthorization !== 'function') return null;
   const authorizationReadFailed = ['timeout', 'failed'].includes(authorizationRead);
   if (!allowNewAuthorization && !authorization && !error && !authorizationReadFailed && !authorizationReadRetried) return null;
@@ -525,7 +536,13 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   const ordinaryAuthorization = !continuation && !query && !targetAttribution && handoff.agentId !== DEFAULT_CEO_AGENT_ID;
   const scopeLabel = continuation ? '续作授权范围' : targetAttribution ? '本次归属范围'
     : directQuery || ordinaryAuthorization ? '本次授权范围' : '冻结授权摘要';
-  const fileOptions = preview && !directQuery && (!continuation || preview.dshFileToolsAvailable) && <section>
+  const fileOptions = fileRecovery ? <section aria-label="原文件工作区">
+    <h4>原文件工作区</h4>
+    <p>{permissionPresetLabel(fileRecovery.fileTools.selection.permissionPreset)}</p>
+    <p><code>{fileRecovery.fileTools.selection.workspaceCanonicalPath}</code></p>
+    <p>续作沿用该目录的读、写、编辑权限。</p>
+    <label><input type="checkbox" checked readOnly disabled />沿用原工作区读取、写入、编辑文本</label>
+  </section> : preview && !directQuery && (!continuation || preview.dshFileToolsAvailable) && <section>
     <h4>本地文本文件工具</h4>
     {preview.dshFileToolsAvailable ? <>
       <p>勾选后仅授权读取、写入、编辑（<code>read</code>、<code>write</code>、<code>edit</code>）。<code>glob</code> 和 <code>grep</code> 暂不开放，当前原生搜索工具无法证明链接边界。此预览尚未冻结工作区路径；任务首次明确选择 DSH 工作区后才绑定实际路径。读取内容与工具结果会发送给上方所选模型。</p>
@@ -545,9 +562,9 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
   </>;
   const requestLimits = <>
     <label>{ordinaryAuthorization || continuation ? '模型请求次数上限' : '最大 DSH 模型请求尝试'}<input type="number" min="1" max="100" value={maximum} disabled={busy || working} onChange={(event) => setMaximum(event.target.value)} /></label>
-    <label>{controlledContinuation ? '本次续作授权有效分钟数' : ordinaryAuthorization ? '有效期（小时）' : '授权有效小时数'}<input type="number"
-      min="1" max={controlledContinuation ? '43200' : '720'} value={controlledContinuation ? minutes : hours}
-      disabled={busy || working} onChange={(event) => controlledContinuation
+    <label>{useMinutes ? '本次续作授权有效分钟数' : ordinaryAuthorization ? '有效期（小时）' : '授权有效小时数'}<input type="number"
+      min="1" max={useMinutes ? '43200' : '720'} value={useMinutes ? minutes : hours}
+      disabled={busy || working} onChange={(event) => useMinutes
         ? setMinutes(event.target.value) : setHours(event.target.value)} /></label>
   </>;
   return <details id={continuation ? undefined : `task-diagnostic-authorization-${handoff.id}`} open={continuation || undefined}
@@ -659,8 +676,8 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
           <p>项目文件 · {allowDshFileTools ? '已选工作区内读写文本' : '未选'}。档案片段 · {allowArchiveExcerpts ? '已选读取关联片段' : '未选'}。</p>
         </> : <>{archivePaths}{requestLimits}</>}
         {preview.controlledContinuation && !withinControlledExpiry && <small role="note">输入的有效期超过 CEO 母授权到期时间，请缩短后再签发。</small>}
-        {!ordinaryAuthorization && archiveConsent}
-        <button className="button button-primary" type="button" disabled={controlsBlocked || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={(event) => { void issue(event.currentTarget); }}>{continuation ? '保存续作授权' : directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
+        {!ordinaryAuthorization && !fileRecovery && archiveConsent}
+        <button className="button button-primary" type="button" disabled={controlsBlocked || directQuery && !canIssueAndAnswer || allowDshFileTools && !preview.dshFileToolsAvailable || !Number.isSafeInteger(Number(maximum)) || Number(maximum) < 1 || Number(maximum) > 100 || !durationValid || !withinControlledExpiry || !withinFileRecoveryBudget || allowArchiveExcerpts && !preview.archiveExcerptsAvailable} onClick={(event) => { void issue(event.currentTarget); }}>{continuation ? '保存续作授权' : directQuery ? '明确授权并回答' : '明确授权此任务'}</button>
       </div>}
     </>}
     {directQuery && handoff.execution?.status === 'pending' && currentStatus === 'active' && typeof onIssuedAndAnswer === 'function'
