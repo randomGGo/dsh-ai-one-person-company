@@ -1251,7 +1251,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}
         </li>;
       })}</ol>
-      {workflow.steps.map(step => <RecoveredReviewReworkPanel key={`${handoff.id}:${step.id}`}
+      {workflow.steps.filter(step => step.requiredFiles?.length).map(step => <RecoveredReviewReworkPanel key={`${handoff.id}:${step.id}`}
         adapter={adapter} handoffId={handoff.id} step={step} initialRead={initialReworkRead} agents={agents} busy={busy}
         onViewHandoff={typeof onViewHandoff === 'function' ? (id, expectedAgentId, trigger) => onViewHandoff({ id, cardId: handoff.cardId },
           { preserveSameCardDraft: true, expectedAgentId, trigger }) : undefined} />)}

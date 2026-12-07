@@ -192,6 +192,58 @@ describe('failed independent review recovery integration (synthetic only)', () =
       .get(f.oldGrantId).policy_json)).toEqual(prior);
   });
 
+  it.each([false, true])('renews only a terminal pure-text return on the original step, including legacy unrevoked receipt=%s', async (legacy) => {
+    const f = await fixture({ textOnly: true });
+    const expiresAt = Date.now() + 60_000;
+    f.deps.resolveRoute.mockResolvedValue(alternateRoute);
+    const recoveryPreview = await f.recovery.preview(f.input);
+    const { handoffId, recoveryId } = await f.recovery.approve({ ...f.input, expectedPreviewDigest: recoveryPreview.previewDigest,
+      maxModelRequests: 1, expiresAt });
+    await f.recovery.start({ recoveryId });
+    const step = f.workflow.get(f.root.id).steps[0];
+    const returned = { decision: 'rework', note: '补上恢复分支',
+      checks: step.acceptanceItems.map(item => ({ itemId: item.id, status: 'rework', evidence: '缺少恢复操作' })) };
+    const { sessionId, requestId } = f.store.getHandoff(handoffId).execution;
+    f.store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'claimed',?)")
+      .run(handoffId, new Date().toISOString());
+    f.store.db.prepare('UPDATE workbench_native_text_authorizations SET model_requests=1 WHERE handoff_id=?').run(handoffId);
+    f.continuation.completeNativeExecutionResult(handoffId, sessionId, { summary: JSON.stringify(returned), metrics: [] }, requestId);
+    await f.continuation.onTerminal(handoffId, { reliableTerminal: true });
+    expect(f.store.getNativeTextAuthorization(handoffId).revokedAt).toBeTruthy();
+    const prior = f.continuation.get(f.root.id);
+    expect(prior).toMatchObject({ status: 'paused', reason: 'independent-review-did-not-accept' });
+    if (legacy) {
+      f.store.db.prepare('UPDATE workbench_native_text_authorizations SET revoked_at=NULL WHERE handoff_id=?').run(handoffId);
+      await f.reopen();
+    }
+    await expect(f.continuation.preview(f.root.id, { ...f.assigned, reviewerAgentIds: { [step.id]: 'other-reviewer' } }))
+      .rejects.toThrow('failed-review-recovery-explicit-scope-required');
+    await expect(f.continuation.preview(f.root.id, { ...f.assigned, fileTools: {} }))
+      .rejects.toThrow('failed-review-recovery-explicit-scope-required');
+    const oldExecution = f.store.getHandoff(handoffId).execution;
+    const renewal = await f.continuation.preview(f.root.id, f.assigned);
+    expect(renewal).toMatchObject({ finalTextReview: true, archiveExcerpts: false, terminal: false, network: false,
+      maxDispatches: prior.dispatches + 2,
+      participants: { [step.assigneeId]: alternateRoute, [f.reviewer.id]: alternateRoute },
+      recoveredTextRework: { stepId: step.id, handoffId }, reworkBindings: [{ stepId: step.id, sourceAttempt: step.attempt }] });
+    expect(renewal.fileTools).toBeUndefined();
+    const input = { handoffId: f.root.id, ...f.assigned, expectedPreviewDigest: renewal.previewDigest, expiresAt,
+      maxModelRequests: renewal.usedModelRequests + 2, maxDispatches: renewal.maxDispatches };
+    f.store.db.prepare("UPDATE workbench_goal_workflow_continuation_tasks SET session_id='stale' WHERE handoff_id=?").run(handoffId);
+    await expect(f.continuation.issue(input)).rejects.toThrow('failed-review-recovery-explicit-scope-required');
+    f.store.db.prepare('UPDATE workbench_goal_workflow_continuation_tasks SET session_id=? WHERE handoff_id=?').run(sessionId, handoffId);
+    await f.continuation.issue(input);
+    const revised = f.workflow.get(f.root.id).steps[0];
+    expect(revised).toMatchObject({ status: 'dispatched', attempt: step.attempt + 1 });
+    expect(revised.childHandoffId).not.toBe(step.childHandoffId);
+    expect(revised.attempts[0].review).toMatchObject({ decision: 'rework', note: returned.note });
+    expect(f.store.getHandoff(handoffId).execution).toEqual(oldExecution);
+    expect(f.store.getNativeTextAuthorization(handoffId).revokedAt).toBeTruthy();
+    expect(f.store.getNativeTextAuthorization(revised.childHandoffId)).toMatchObject({ ...alternateRoute,
+      allowDshFileTools: false, allowArchiveExcerpts: false, goalWorkflowStage: { recoveredTextRework: true } });
+    expect(f.deps.startHandoff.mock.calls.at(-1)).toEqual([revised.childHandoffId]);
+  });
+
   it('keeps a file review bound to the original route', async () => {
     const f = await fixture();
     f.deps.resolveRoute.mockResolvedValue(alternateRoute);
@@ -269,7 +321,7 @@ describe('failed independent review recovery integration (synthetic only)', () =
     const laterReview = f.store.getHandoff(f.workflow.get(f.root.id).steps[1].reviewAssignment.handoffId);
     const getReviewPrompt = () => f.workflow.getTaskContextForPrompt({ handoff: laterReview,
       sessionId: laterReview.execution.sessionId, requestId: laterReview.execution.requestId });
-    const packet = JSON.parse(getReviewPrompt().split('\n')[1]);
+    const packet = JSON.parse(getReviewPrompt().split('\n').find(line => line.startsWith('{')));
     expect(packet.precedingStep).toMatchObject({ summary: '合成文字已提交', separateExecutionSession: true });
     f.store.db.prepare("UPDATE workbench_goal_workflow_continuation_tasks SET session_id='changed-proof' WHERE handoff_id=?").run(approved.handoffId);
     expect(getReviewPrompt).toThrow('goal-workflow-predecessor-grant-changed');
@@ -548,7 +600,7 @@ describe('failed independent review recovery integration (synthetic only)', () =
     expect(f.workflow.get(f.root.id).steps[0].review.decision).toBe(decision);
     expect(f.deps.startHandoff).toHaveBeenCalledTimes(1);
   });
-  it.each([false, true])('keeps recovered rework blocked from ordinary renewal, including after reopen=%s (explicit rework authorization not implemented)', async (reopen) => {
+  it.each([false, true])('keeps recovered file rework blocked from ordinary renewal, including after reopen=%s', async (reopen) => {
     const f = await fixture(); const { approved } = await approval(f);
     await f.recovery.start({ recoveryId: approved.recoveryId });
     const step = f.workflow.get(f.root.id).steps[0];

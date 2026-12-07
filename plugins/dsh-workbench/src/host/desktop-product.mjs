@@ -1473,6 +1473,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (continuationTask) {
         if (!store.isGoalWorkflowContinuationTaskValid(continuationTask, handoff, grant, { allowBudgetExhausted: true })) return false;
         if (input.handoffId !== handoff.id) return false;
+        if (grant.goalWorkflowStage?.recoveredTextRework) {
+          return workflowTool && ['read','ask-owner','wait-external'].includes(input.operation);
+        }
         const pendingDecision = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_decisions'").get()
           ? store.db.prepare(`SELECT 1 FROM workbench_goal_workflow_decisions WHERE task_handoff_id=? AND task_request_id=?
             AND source_execution_request_id=? AND source_authorization_id=? AND session_id=? AND status='pending_user' LIMIT 1`)

@@ -536,5 +536,5 @@ export function createGoalWorkflowTools({ store, goalWorkflow, goalWorkflowConti
     };
   };
 
-  return Object.freeze({ install, allows, nativeTextAccess: true });
+  return Object.freeze({ install, allows, nativeTextAccess: true, recoveredTextReworkAccess: true });
 }

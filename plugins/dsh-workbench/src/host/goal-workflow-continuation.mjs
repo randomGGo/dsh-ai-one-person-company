@@ -298,6 +298,36 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     return store.getExecutionSourceId(handoffId, requestId, sessionId);
   }
 
+  function verifyRecoveredTextRenewal(previous, policy, plan) {
+    const recovered = policy.failedReviewRecovery;
+    const reviewTask = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(recovered.handoffId);
+    const stage = plan?.steps?.find(step => step.id === recovered.stepId);
+    const native = store.getNativeTextAuthorization(recovered.handoffId);
+    const handoff = store.getHandoff(recovered.handoffId);
+    const execution = handoff?.execution;
+    const review = stage?.review?.reviewTask;
+    const rework = previous.status === 'paused' && previous.reason === 'independent-review-did-not-accept'
+      && stage?.status === 'rework' && stage.review?.decision === 'rework'
+      && plan.steps.every(step => step.id === stage.id || step.status === 'accepted');
+    const accepted = previous.reason === 'failed-review-recovery-finished'
+      && stage?.status === 'accepted' && stage.review?.decision === 'accept';
+    if (!recovered.textOnly || !(accepted || rework) || review?.handoffId !== recovered.handoffId
+      || review.reviewerAgentId !== recovered.reviewerAgentId || handoff?.agentId !== recovered.reviewerAgentId
+      || reviewTask?.status !== 'completed' || reviewTask.activation_state !== 'started' || reviewTask.grant_id !== previous.grant_id
+      || reviewTask.step_id !== stage.id || reviewTask.attempt !== stage.attempt || reviewTask.role !== 'reviewer'
+      || native?.authorizationId !== reviewTask.authorization_id || !native?.goalWorkflowStage?.finalTextReview
+      || (!native.revokedAt && !(rework && native.maxModelRequests === 1 && native.modelRequests === 1))
+      || execution?.status !== 'completed' || execution.queue?.state !== 'done' || !execution.promptIntentAt
+      || execution.sessionId !== reviewTask.session_id || execution.sessionId !== review.sessionId
+      || execution.requestId !== review.requestId || execution.promptIntentSessionId !== execution.sessionId
+      || execution.promptIntentRequestId !== execution.requestId || execution.promptIntentAuthorizationId !== native.authorizationId) {
+      throw new Error('failed-review-recovery-explicit-scope-required');
+    }
+    verifyFailedReviewRecoveryBinding(store, policy, recovered.handoffId, { allowDecided: true });
+    return rework ? { stepId: stage.id, handoffId: recovered.handoffId, authorizationId: native.authorizationId,
+      evidenceDigest: digest({ task: reviewTask, execution, review: stage.review }) } : null;
+  }
+
   async function preview(handoffId, { assigneeAgentIds = {}, reviewerAgentIds = {}, ownerRecoveryEvidence = null, fileTools = null,
     deferDiscoveryUntilClaim = false, rememberedWorkspaceScopeId = null } = {}) {
     const root = store.getHandoff(handoffId);
@@ -305,22 +335,14 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const previous = getRow(handoffId);
     const previousPolicy = previous ? JSON.parse(previous.policy_json) : null;
     const recovered = previousPolicy?.failedReviewRecovery;
-    if (recovered) {
-      const reviewTask = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(recovered.handoffId);
-      const stage = plan?.steps?.find(step => step.id === recovered.stepId);
-      const native = store.getNativeTextAuthorization(recovered.handoffId);
-      const execution = store.getHandoff(recovered.handoffId)?.execution;
-      if (!recovered.textOnly || fileTools || previous.reason !== 'failed-review-recovery-finished'
-        || stage?.status !== 'accepted' || stage.review?.decision !== 'accept' || stage.review?.reviewTask?.handoffId !== recovered.handoffId
-        || reviewTask?.status !== 'completed' || reviewTask.activation_state !== 'started' || reviewTask.grant_id !== previous.grant_id
-        || native?.authorizationId !== reviewTask.authorization_id || !native.revokedAt || !native.goalWorkflowStage?.finalTextReview
-        || execution?.status !== 'completed' || execution.queue?.state !== 'done' || !execution.promptIntentAt
-        || execution.sessionId !== reviewTask.session_id || execution.sessionId !== stage.review.reviewTask.sessionId
-        || execution.requestId !== stage.review.reviewTask.requestId || execution.promptIntentSessionId !== execution.sessionId
-        || execution.promptIntentRequestId !== execution.requestId || execution.promptIntentAuthorizationId !== native.authorizationId) {
-        throw new Error('failed-review-recovery-explicit-scope-required');
-      }
-      verifyFailedReviewRecoveryBinding(store, previousPolicy, recovered.handoffId, { allowDecided: true });
+    if (recovered && fileTools) throw new Error('failed-review-recovery-explicit-scope-required');
+    const recoveredTextRework = recovered ? verifyRecoveredTextRenewal(previous, previousPolicy, plan) : null;
+    const reworkStage = recoveredTextRework && previousPolicy.plan.find(step => step.id === recoveredTextRework.stepId);
+    const reworkAgents = reworkStage ? [reworkStage.assigneeId, reworkStage.reviewerAgentId] : [];
+    if (reworkStage && (ownerRecoveryEvidence || deferDiscoveryUntilClaim || rememberedWorkspaceScopeId
+      || (assigneeAgentIds[reworkStage.id] ?? reworkStage.assigneeId) !== reworkStage.assigneeId
+      || (reviewerAgentIds[reworkStage.id] ?? reworkStage.reviewerAgentId) !== reworkStage.reviewerAgentId)) {
+      throw new Error('failed-review-recovery-explicit-scope-required');
     }
     const recoveryTask = verifyOwnerRecoveryEvidence(handoffId, ownerRecoveryEvidence);
     const unopenedRoot = root?.execution?.status === 'pending' && !root.execution.sessionId && !root.execution.requestId
@@ -334,6 +356,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       JOIN workbench_agent_discovery_review_subjects s ON s.subject_id=i.subject_id
       WHERE i.handoff_id=? ORDER BY s.subject_id`).all(handoffId) : [];
     const deferDiscovery = deferDiscoveryUntilClaim === true || discoverySubjects.length > 0;
+    if (reworkStage && deferDiscovery) throw new Error('failed-review-recovery-explicit-scope-required');
     if (deferDiscovery && !discoverySubjects.length) throw new Error('goal-workflow-discovery-inbox-required');
     if (plan.steps.some((step) => !['planned','accepted','dispatched','submitted','rework'].includes(step.status)
       || !['local_text', 'file_write'].includes(step.executionKind))) {
@@ -399,12 +422,12 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         for (const agentId of [priorStep.assigneeId, priorStep.reviewerAgentId]) {
           const participant = previousPolicy.participants?.[agentId];
           if (!participant) throw new Error('goal-workflow-continuation-accepted-stage-binding-missing');
-          participants[agentId] = participant;
+          if (!reworkAgents.includes(agentId)) participants[agentId] = participant;
         }
         continue;
       }
-      const assigneeId = assigneeAgentIds[step.id] ?? step.assigneeId ?? root.agentId;
-      const reviewerId = reviewerAgentIds[step.id] ?? step.reviewerAgentId;
+      const assigneeId = reworkStage?.assigneeId ?? assigneeAgentIds[step.id] ?? step.assigneeId ?? root.agentId;
+      const reviewerId = reworkStage?.reviewerAgentId ?? reviewerAgentIds[step.id] ?? step.reviewerAgentId;
       if (!reviewerId || reviewerId === assigneeId) throw new Error('goal-workflow-continuation-reviewer-required');
       boundPlan.push({ id: step.id, title: step.title, acceptance: step.acceptance, executionKind: step.executionKind,
         assigneeId, reviewerAgentId: reviewerId, ...(step.requiredFiles ? { requiredFiles: step.requiredFiles } : {}) });
@@ -423,6 +446,19 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         const binding = { agentId, projectName: employee.projectName, instructionsDigest: profileDigest(employee),
           contextDigest: goalWorkflowAgentContextDigest(agentContext),
           provider: route.provider, model: route.model, modelSelection: route.modelSelection };
+        if (reworkStage) {
+          const prior = previousPolicy.participants[agentId];
+          const reviewer = previousPolicy.participants[reworkStage.reviewerAgentId];
+          if (!prior || prior.projectName !== binding.projectName || prior.instructionsDigest !== binding.instructionsDigest
+            || prior.contextDigest !== binding.contextDigest
+            || !(prior.provider === route.provider && prior.model === route.model
+                && digest(prior.modelSelection) === digest(route.modelSelection)
+              || role === 'executor' && recovered.routeChange && prior.modelSelection?.source === 'dsh-default'
+                && route.provider === reviewer?.provider && route.model === reviewer?.model
+                && digest(route.modelSelection) === digest(reviewer.modelSelection))) {
+            throw new Error('goal-workflow-continuation-participant-route-conflict');
+          }
+        }
         if (participants[agentId] && JSON.stringify({ ...participants[agentId], roles: undefined }) !== JSON.stringify(binding)) {
           throw new Error('goal-workflow-continuation-participant-route-conflict');
         }
@@ -542,6 +578,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       acceptedResultDigests: plan.steps.filter((step) => step.status === 'accepted').map((step) => ({ stepId: step.id,
         resultDigest: step.attempts?.at(-1)?.resultDigest ?? null, reviewDigest: digest(step.review ?? null) })),
       ...(reworkBindings.length ? { reworkBindings } : {}),
+      ...(recoveredTextRework ? { recoveredTextRework } : {}),
       ...(finalTextReview ? { finalTextReview: true } : {}),
       ...(routineRework ? { routineRework } : {}),
       ...(fileToolsBinding ? { fileTools: fileToolsBinding } : {}),
@@ -1196,6 +1233,11 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         throw new Error('goal-workflow-continuation-recovery-evidence-stale');
       }
       const liveRecoveryTask = verifyOwnerRecoveryEvidence(handoffId, current.ownerRecoveryEvidence);
+      if (current.recoveredTextRework) {
+        const liveRework = verifyRecoveredTextRenewal(livePrevious, JSON.parse(livePrevious.policy_json), workflow.get(handoffId));
+        if (digest(liveRework) !== digest(current.recoveredTextRework)) throw new Error('goal-workflow-continuation-preview-stale');
+        store.revokeNativeTextAuthorization(liveRework.handoffId, liveRework.authorizationId);
+      }
       if (livePrevious) {
         const changed = store.db.prepare(`UPDATE workbench_goal_workflow_continuations SET status='superseded',updated_at=?
           WHERE grant_id=? AND status=? AND expires_at=? AND max_dispatches=? AND dispatches=?
@@ -1691,8 +1733,14 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         const routineReturn = step?.status === 'rework' && JSON.parse(row.policy_json).routineRework;
         if (!routineReturn && (step?.status !== 'accepted' || step.review?.reviewTask?.handoffId !== handoff.id
           || step.review.reviewTask.reviewerAgentId !== handoff.agentId || handoff.agentId === step.assigneeId)) {
-          setStatus(task.root_handoff_id, 'paused', 'independent-review-did-not-accept');
-          store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks SET status='completed' WHERE request_id=?`).run(task.request_id);
+          store.transaction(() => {
+            const recovery = JSON.parse(row.policy_json).failedReviewRecovery;
+            if (recovery?.textOnly && recovery.handoffId === handoffId) {
+              store.revokeNativeTextAuthorization(handoffId, task.authorization_id);
+            }
+            setStatus(task.root_handoff_id, 'paused', 'independent-review-did-not-accept');
+            store.db.prepare("UPDATE workbench_goal_workflow_continuation_tasks SET status='completed' WHERE request_id=?").run(task.request_id);
+          });
           return get(task.root_handoff_id);
         }
         store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks SET status='completed' WHERE request_id=?`).run(task.request_id);

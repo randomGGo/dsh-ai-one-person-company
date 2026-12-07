@@ -293,6 +293,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       }
       setPreview(value);
       const usedDispatches = value.usedDispatches ?? grant?.dispatches ?? 0;
+      if (value.recoveredTextRework) setMaxModelRequests(String(Math.min(100, value.usedModelRequests + 4)));
       setMaxDispatches((current) => Number.isSafeInteger(Number(current)) && Number(current) > usedDispatches
         && Number(current) <= value.maxDispatches ? current : String(value.maxDispatches));
     } catch (reason) {
@@ -472,6 +473,10 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     && workflow.steps.some(step => step.status === 'rework');
   const textReviewRecovered = grant?.reason === 'failed-review-recovery-finished' && grant.policy?.failedReviewRecovery?.textOnly
     && workflow.steps.some(step => step.status === 'accepted' && step.review?.reviewTask?.handoffId === grant.policy.failedReviewRecovery.handoffId);
+  const recoveredTextRework = grant?.status === 'paused' && grant.reason === 'independent-review-did-not-accept'
+    && grant.policy?.failedReviewRecovery?.textOnly && workflow.steps.filter(step => step.status !== 'accepted').length === 1
+    && workflow.steps.some(step => step.status === 'rework' && step.review?.decision === 'rework'
+      && step.review?.reviewTask?.handoffId === grant.policy.failedReviewRecovery.handoffId);
   const stageBusy = busy || issueLocked || loading || refreshingGrant || Boolean(answeringDecision);
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
@@ -542,10 +547,10 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         {grant.status === 'active' && <button className="button" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.pauseGoalWorkflowContinuation(handoff.id))}>暂停后续阶段</button>}
         {!grant.policy?.failedReviewRecovery && !reworkNeedsAuthorization && ['paused','active'].includes(grant.status) && <button className="button button-primary" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.resumeGoalWorkflowContinuation(handoff.id))}>继续已授权流程</button>}
         {['active','paused','controlled-wait'].includes(grant.status) && <button className="button" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.cancelGoalWorkflowContinuation(handoff.id))}>取消剩余阶段</button>}
-        {(!grant.policy?.failedReviewRecovery || textReviewRecovered) && !['complete','cancelled','revoked'].includes(grant.status)
+        {(!grant.policy?.failedReviewRecovery || textReviewRecovered || recoveredTextRework) && !['complete','cancelled','revoked'].includes(grant.status)
           && workflow.steps.some((step) => step.status !== 'accepted')
           && <button className="button" type="button" disabled={stageActionsDisabled || grant.status === 'active' && grant.expiresAt > Date.now() && grant.modelRequests < grant.maxModelRequests && grant.dispatches < grant.maxDispatches}
-            onClick={beginRenewal}>{refreshingGrant ? '正在读取最新用量…' : '预览并重新授权剩余阶段'}</button>}
+            onClick={beginRenewal}>{refreshingGrant ? '正在读取最新用量…' : recoveredTextRework ? '预览并授权本步文字返工' : '预览并重新授权剩余阶段'}</button>}
       </div>
       {(grant.decisions ?? []).length > 0 && <WorkflowDecisionCards decisions={grant.decisions} rootHandoffId={handoff.id}
         answers={decisionAnswers} decisionCapability={decisionCapability} busy={stageActionsDisabled} answeringDecision={answeringDecision}
@@ -570,7 +575,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         const bound = priorStages.get(step.id);
         return <fieldset className="workflow-continuation-participants" key={step.id}>
           <legend>阶段 {index + 1} · {step.title || '未命名'}</legend>
-          {usesPriorStageBinding(step) ? <p>沿用已绑定人员。执行 {participantName(bound?.assigneeId)}，独立复核 {participantName(bound?.reviewerAgentId)}。</p> : <>
+          {(usesPriorStageBinding(step) || recoveredTextRework) ? <p>沿用已绑定人员。执行 {participantName(bound?.assigneeId)}，独立复核 {participantName(bound?.reviewerAgentId)}。</p> : <>
             <label>连续推进执行人<select aria-label={`连续推进执行人 · 阶段 ${index + 1}`} disabled={formBusy || !eligible.length} value={eligibleIds.has(executor) ? executor : ''}
               onChange={(event) => {
                 const next = event.target.value;
@@ -592,7 +597,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         </fieldset>;
       })}
       </details>
-      <fieldset>
+      {recoveredTextRework ? <p>仅重新执行退回的文字步骤，再由原独立审核者复核。已通过步骤和原会话记录保留。</p> : <fieldset>
         <legend>{requiresFileWorkspace ? '必需的DSH文件工作区' : 'DSH文本文件工具'}</legend>
         {requiresFileWorkspace && <>
           <p>{automaticPreview ? '选择工作区后会显示授权范围。确认后开始执行。'
@@ -624,7 +629,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
               if (!formBusy && !fileOptionsLoading) return chooseFileTools(true, event?.currentTarget);
             }}>重新读取工作区和权限</button>}
         </>}
-      </fieldset>
+      </fieldset>}
       <div className="goal-workflow-continuation-bounds">
         <label>有效期（分钟）<input type="number" min="1" max="43200" value={ttlMinutes} disabled={formBusy} aria-invalid={preview && invalidTtl || undefined}
           aria-describedby={preview ? boundsHintId : undefined} onChange={(event) => setTtlMinutes(event.target.value)} /></label>

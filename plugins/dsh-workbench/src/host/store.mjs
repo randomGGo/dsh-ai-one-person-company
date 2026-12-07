@@ -3676,7 +3676,10 @@ export class WorkbenchStore {
             requestId: task.request_id, handoffId, stepId: task.step_id, attempt: task.attempt, role: task.role,
             agentId: task.agent_id, ...(authorization.allowDshFileTools && policy.fileTools ? { fileTools: policy.fileTools } : {}),
             ...(task.role === 'reviewer' && (policy.finalTextReview === true || policy.routineRework?.finalTextReview === true) && !policy.fileTools
-              && !authorization.allowDshFileTools && !authorization.allowArchiveExcerpts ? { finalTextReview: true } : {}) };
+              && !authorization.allowDshFileTools && !authorization.allowArchiveExcerpts ? { finalTextReview: true } : {}),
+            ...(task.role === 'executor' && policy.recoveredTextRework?.stepId === task.step_id && !policy.fileTools
+              && policy.reworkBindings?.some(binding => binding.stepId === task.step_id && task.attempt === binding.sourceAttempt + 1)
+              && !authorization.allowDshFileTools && !authorization.allowArchiveExcerpts ? { recoveredTextRework: true } : {}) };
         }
       }
     } catch { /* Legacy or partial workflow rows remain without stage context. */ }
