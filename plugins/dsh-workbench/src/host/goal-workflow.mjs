@@ -1099,15 +1099,15 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
         ...(packet.goal ? [
           'goal 是用户交办原文。操作说明里的产品名、入口、状态、计数和复试建议须有依据，尤其核对互斥分支和是否会重复交办。',
           '逐项核对本步明确要求、限制及使用前提。依赖、版本、适用对象和触发条件要点名核对，正文没有写出的前提不可用常识补齐。',
-          '遇到操作说明，先从正文倒查每个停止、继续、回退、重试等分支，分别核对适用阶段、触发条件和随后的动作。再对照写在其他章节的前提、异常分支与最后的停止清单。找到一处正确写法仍须核对其他段落。相同条件出现不同动作，或异常分支漏写必要的阶段限定以致允许提前执行、重试或回退，均应退回。',
-          '原始交办核对项负责其他验收项未单列的遗漏和矛盾。evidence 写具体原要求和正文原句，冲突时引用冲突的两处原句，缺失时明确指出没写什么。概括“全部覆盖”不能作为通过依据。',
+          '遇到操作说明，先从正文倒查每个停止、继续、回退、重试等分支，分别核对适用阶段、触发条件和随后的动作。再对照写在其他章节的前提、异常分支与最后的停止清单，核对“仅”“只允许”等限定是否排除了必要的异常处理入口。找到一处正确写法仍须核对其他段落。相同条件出现不同动作，或异常分支漏写必要的阶段限定以致允许提前执行、重试或回退，均应退回。',
+          '「原始交办核对」项只在 acceptanceItems 已列出时填写。存在该项时用它记录其余遗漏和矛盾。没有该项时，未单列的缺项写入 note，并将最相关的已有检查项标为不通过或待核实。evidence 写具体原要求和正文原句，冲突时引用冲突的两处原句。',
         ] : []),
         '若交付只要求可直接粘贴的代码，检查整段结果，普通文字或 Markdown 围栏属于交付缺陷。',
         ...(packet.precedingStep?.summary ? ['precedingStep.summary 是上一步已验收的正文，供核对本步内容的来源。'] : []),
         ...(packet.ownerReturnNote ? ['涉及负责人明确更正的事实，以 ownerReturnNote 为准。'] : []),
         ...(step.acceptanceItems?.some(item => item.scenario || item.roleGuide) ? ['按已有 scenario 和 roleGuide 核对对应验收项；缺少实际运行记录时不声称已运行。'] : []),
         step.acceptanceItems?.length
-          ? '每项检查按 acceptanceItems 原样填写 itemId、status、evidence。状态用 passed（有证据满足）、rework（明确不符）、pending_verification（缺证据）、check_failed（检查机制失败）。汇总 decision 按 check_failed、pending_verification、rework 的顺序取实际出现的第一个，全部 passed 才用 accept。'
+          ? 'checks 与 acceptanceItems 一一对应。itemId 必须逐字使用对应验收项的 id，不要自行添加 itemId。每项填写 status、evidence。状态用 passed（有证据满足）、rework（明确不符）、pending_verification（缺证据）、check_failed（检查机制失败）。汇总 decision 按 check_failed、pending_verification、rework 的顺序取实际出现的第一个，全部 passed 才用 accept。'
           : '全部验收条件已核实才用 decision=accept，其余用 rework。省略 checks。',
         '立即返回标准结果 JSON，version 为 1、metrics 为空数组、summary 为包含 decision、note 和所需 checks 的 JSON 字符串。note 写简短结论，指出具体不符或缺证据的原句及修订要求。每条 evidence 只写观察到的事实。工作台收到本回合的最终答复后会登记决定。',
       ].join('\n');
