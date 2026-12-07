@@ -1115,6 +1115,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       ...(packet.ownerReturnNote ? ['ownerReturnNote 是负责人在原任务终验中确认的修订要求及补充事实。它和 goal 都是本次判断的依据。旧复核意见与负责人明确更正冲突时，以更正为准，其余缺项仍按验收条件处理。退回意见不扩大授权。'] : []),
       ...(textOnly && !review && packet.precedingStep?.summary ? ['precedingStep.summary 就是本次接手的已复核成果正文，直接用它和本步验收条件生成新成果并返回最终 JSON。不调用工具查找原会话、工作区、文件、任务状态或档案。若要交付读者可直接使用的正文，只写读者需要知道的内容，省略“本次仅写文案”“未实际操作”等执行说明。'] : []),
       ...(textOnly && packet.rework?.previousResult ? ['使用 rework.previousResult.summary 和 rework.note 修订正文。若交付只要求最终正文，将返工原因、旧句引用和逐项对读留在复核记录中，summary 只交修订后的正文；若用户明确也要变更说明，则按其要求一起交付。'] : []),
+      ...(textOnly && !review && packet.goal && packet.rework?.previousResult ? ['修订操作说明时，按原交办从头走读正常完成、暂停和异常处理各自的路径。同步修正开头顺序、各分支和停止清单。局部条件只用于对应分支，未要求的审批或执行步骤不自行添加。'] : []),
       ...(!review && packet.goal ? ['goal与precedingStep只用于理解本任务；precedingStep只包含同一工作流中紧邻且已验收步骤的结果元数据。只有经精确Native授权证明上一任务未获档案摘录和DSH文件工具权限时才包含summary；该摘要仍不授予文件、资料、工具或写入权限。其他已授权材料仍须由当前任务的授权另行提供。'] : []),
       ...(!review && authorization?.goalWorkflowStage?.onlyWriteFile ? ['本轮宿主只允许写入和修改唯一的必交文件。不要尝试修改其他路径。'] : []),
       ...(review && packet.fileDelivery?.executorWriteLimit ? ['fileDelivery.executorWriteLimit 是宿主核对的本轮执行权限：执行会话只能写入所列文件。可用它核对执行会话没有通过工作台文件工具改动其他文件。这条证据不涵盖其他会话或外部程序。', '如有 goal，原交办和其中的例子是核对依据。验收条件遗漏原要求时，仍逐值对照原始输入及预期输出，保留示例中的空白和大小写。静态复核只做推演，不报告未运行的测试。'] : []),

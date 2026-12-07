@@ -85,17 +85,20 @@ describe('goal workflow decision submission', () => {
     expect(textContent(content())).toContain('阶段 1 · 合成验收 · 独立复核 · 已完成');
   });
 
-  it('prepares the preview and minimum request count for one returned text step and waits for confirmation', async () => {
-    const grant = { grantId: 'original', status: 'failed-result', reason: 'owner-delivery-returned',
+  it.each(['owner-delivery-returned', 'dispatch-budget-exhausted'])('prepares one returned text step with %s and waits for confirmation', async reason => {
+    const ownerReturned = reason === 'owner-delivery-returned';
+    const grant = { grantId: 'original', status: ownerReturned ? 'failed-result' : 'paused', reason,
       dispatches: 6, maxDispatches: 6, modelRequests: 9, maxModelRequests: 9, expiresAt: 0,
       policy: { finalTextReview: true, plan: [{ id: 'already', assigneeId: 'past-worker', reviewerAgentId: 'past-reviewer' }] } };
     const adapter = { getGoalWorkflowContinuation: vi.fn(async () => grant),
       previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'returned-preview', maxDispatches: 8,
-        usedDispatches: 6, usedModelRequests: 9, participants: {}, ownerReturnedTextSteps: ['next'] })),
+        usedDispatches: 6, usedModelRequests: 9, participants: {},
+        ...(ownerReturned ? { ownerReturnedTextSteps: ['next'] } : { recommendedModelRequests: 11 }) })),
       issueGoalWorkflowContinuation: vi.fn(async () => null) };
     const props = { adapter, handoff: { id: 'returned-plan', agentId: 'worker', snapshot: { card: {} } }, agents: availableParticipants,
       workflow: { steps: [{ id: 'already', status: 'accepted', executionKind: 'local_text' },
-        { id: 'next', status: 'rework', executionKind: 'local_text', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] } };
+        { id: 'next', status: 'rework', executionKind: 'local_text', assigneeId: 'worker', reviewerAgentId: 'reviewer',
+          ...(!ownerReturned && { review: { reviewedBy: { source: 'agent' }, reviewTask: { handoffId: 'previous-review' } } }) }] } };
     const content = () => elements(renderComponent(props));
     const button = name => content().find(item => item.type === 'button' && item.props.children[0] === name);
     renderComponent(props);
