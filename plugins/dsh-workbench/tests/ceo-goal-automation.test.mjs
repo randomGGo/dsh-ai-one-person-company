@@ -192,6 +192,12 @@ it('finishes two plain-text steps and one routine rework with six native model d
   expect(next.snapshot.workflowContext.precedingStep.summary).toBe('安装 AI一人公司。');
   expect(next.execution.sessionId).not.toBe(store.getHandoff(accepted.childHandoffId).execution.sessionId);
   await finish('工作台检查 AI一人公司 插件。', 'executor');
+  const secondReviewer = store.getHandoff(starts.at(-1));
+  const context = workflow.getTaskContextForPrompt({ handoff: secondReviewer,
+    sessionId: secondReviewer.execution.sessionId, requestId: secondReviewer.execution.requestId });
+  expect(context).toContain('宿主已核对：上一步和本步的执行使用了不同的 DSH 会话。内容是否承接上一步，仍需对照两份正文。');
+  const packet = JSON.parse(context.split('\n').find(line => line.startsWith('{"rootHandoffId":')));
+  expect(packet.precedingStep).toMatchObject({ separateExecutionSession: true, summary: '安装 AI一人公司。' });
   await finish(assessment(1, 'accept'), 'reviewer');
   await product.onHandoffTerminal(revisedReviewer);
   expect(workflow.get(root).steps.map(step => step.status)).toEqual(['accepted','accepted']);
