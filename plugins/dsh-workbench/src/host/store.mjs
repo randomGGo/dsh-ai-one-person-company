@@ -34,7 +34,7 @@ import { normalizeAgentProfile, agentInstructionsRelativePath } from '../shared/
 import { ACTIVE_PROJECT_NAME, LEGACY_ACTIVE_PROJECT_NAMES, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { ROLE_SET, teamRoleMarkersFromInstructions } from '../shared/team-workflows.mjs';
 import { goalWorkflowAgentContextDigest, goalWorkflowPlanDigest } from '../shared/goal-workflow-plan.mjs';
-import { GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, handoffResultSummaryLimit } from '../shared/goal-workflow-acceptance.mjs';
+import { GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, GOAL_WORKFLOW_REVIEW_NOTE_LIMIT, GOAL_WORKFLOW_REVIEW_EVIDENCE_LIMIT, handoffResultSummaryLimit } from '../shared/goal-workflow-acceptance.mjs';
 import { captureOsExecutionEvidence, OS_RUNNER_ID, OS_RUNNER_POLICY_SIGNATURE } from '../shared/os-execution-evidence.mjs';
 import { modelTrialDigest } from './dsh-model-trial-cost-proof.mjs';
 import { normalizeDshStreamUsage, nativeObservedOutputRate } from '../shared/task-telemetry.mjs';
@@ -6321,6 +6321,23 @@ export class WorkbenchStore {
         )`).run(new Date().toISOString(), receiptId);
   }
 
+  getNativeReviewResultSummaryLimit(id, sessionId, requestId) {
+    const authorization = this.getNativeTextAuthorization(id);
+    const review = authorization?.goalWorkflowStage;
+    if (review?.role !== 'reviewer' || review.finalTextReview !== true || review.handoffId !== id || authorization.grantHandoffId !== id) return null;
+    const binding = this.getHandoff(id)?.execution;
+    if (!sessionId || !requestId || binding?.sessionId !== sessionId || binding.requestId !== requestId
+      || binding.promptIntentAuthorizationId !== authorization.authorizationId
+      || binding.promptIntentSessionId !== sessionId || binding.promptIntentRequestId !== requestId) return null;
+    const row = this.db.prepare('SELECT workflow_json FROM workbench_goal_workflows WHERE handoff_id=?').get(review.rootHandoffId);
+    const step = row && JSON.parse(row.workflow_json).steps.find(item => item.id === review.stepId);
+    if (!step || step.status !== 'submitted' || step.attempt !== review.attempt) return null;
+    // JSON escaping can take six wire characters per stored character. Include the fixed fields for each frozen item.
+    const checks = step.acceptanceItems ?? [];
+    return 128 + 6 * GOAL_WORKFLOW_REVIEW_NOTE_LIMIT
+      + checks.reduce((size, item) => size + 128 + 6 * (item.id.length + GOAL_WORKFLOW_REVIEW_EVIDENCE_LIMIT), 0);
+  }
+
   completeHandoffExecution(id, sessionId, result, expectedRequestId = null, { ownerReviewedSourceEvidence = null } = {}) {
     this.assertNotReservedReviewReworkHandoff(id);
     const handoff = this.getHandoff(id);
@@ -6339,7 +6356,8 @@ export class WorkbenchStore {
       throw new Error('owner-reviewed-result-evidence-invalid');
     }
     if (Object.keys(result).some((key) => !['summary', 'metrics'].includes(key))) throw new Error('invalid-execution-result');
-    const summary = requiredText(result.summary, 'result-summary', handoffResultSummaryLimit(handoff.snapshot));
+    const summary = requiredText(result.summary, 'result-summary', this.getNativeReviewResultSummaryLimit(id, sessionId, expectedRequestId)
+      ?? handoffResultSummaryLimit(handoff.snapshot));
     if (!Array.isArray(result.metrics)) throw new Error('invalid-result-metrics');
     if (handoff.snapshot?.purpose === 'query' && result.metrics.length > 0) throw new Error('query-metric-write-forbidden');
     const workflowContinuationSchema = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get();

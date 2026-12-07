@@ -76,7 +76,7 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
   ].join('\n');
 }
 
-export function parseExecutionOutput(text, snapshot) {
+export function parseExecutionOutput(text, snapshot, summaryLimit = null) {
   const trimmed = text.trim();
   const fencedPlan = (snapshot.ceoPlanScope || snapshot.ceoStaffingScope) && /^\x60\x60\x60(?:json)?\s*\n([\s\S]+?)\n\x60\x60\x60$/i.exec(trimmed);
   let value;
@@ -92,7 +92,7 @@ export function parseExecutionOutput(text, snapshot) {
   if (!value || Object.keys(value).some((key) => !['version', 'summary', 'metrics'].includes(key)) || value.version !== 1 || typeof value.summary !== 'string' || !value.summary.trim() || !Array.isArray(value.metrics)) {
     throw new Error('Agent 返回内容不符合结构化结果格式');
   }
-  const limit = handoffResultSummaryLimit(snapshot);
+  const limit = summaryLimit ?? handoffResultSummaryLimit(snapshot);
   if (value.summary.length > limit) {
     throw new Error(`Agent 成果正文超过 ${limit} 字符，请缩短正文后提交。`);
   }
@@ -210,7 +210,7 @@ function taskScopeDigest(handoff, modelSelection) {
   }), 'utf8').digest('hex');
 }
 
-export function createEventCollector({ requestId, snapshot, complete, fail, interrupt, rotate, park, pressure, firstVisible }) {
+export function createEventCollector({ requestId, snapshot, readSummaryLimit, complete, fail, interrupt, rotate, park, pressure, firstVisible }) {
   let currentTurn = null;
   let requestSeen = false;
   let inboxCandidate = null;
@@ -331,7 +331,7 @@ export function createEventCollector({ requestId, snapshot, complete, fail, inte
         }
         let result;
         try {
-          result = parseExecutionOutput(answer, snapshot);
+          result = parseExecutionOutput(answer, snapshot, readSummaryLimit?.());
         } catch (error) {
           const code = error?.code === 'RESULT_INTERNAL_EXECUTION_APPENDIX' ? error.code : 'RESULT_FORMAT_INVALID';
           await fail(error?.message ?? 'Agent 返回内容校验失败', { ...diagnostic, code });
@@ -1278,6 +1278,7 @@ export class HandoffExecutor {
     const collect = createEventCollector({
       requestId,
       snapshot,
+      readSummaryLimit: () => this.store.getNativeReviewResultSummaryLimit?.(handoffId, sessionId, requestId),
       complete: (result) => {
         if (!isCurrentWatch()) return this.store.getHandoff(handoffId);
         const completed = this.completeNativeExecutionResult(handoffId, sessionId, result, requestId);
