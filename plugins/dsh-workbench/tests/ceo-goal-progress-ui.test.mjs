@@ -189,6 +189,35 @@ it('recovers progress automatically after a transient read failure', async () =>
   }, { clock: true });
 });
 
+it('opens the real CEO planning session while external delivery remains pending', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+    const plan = { status: 'ready', handoffId: 'plan-handoff', proposalDigest: 'draft',
+      progress: { handoffId: 'plan-handoff', phase: 'completed', agentName: 'CEO Agent', sessionId: 'original-ceo-session' },
+      automation: { status: 'needs-approval', reason: 'execution-boundary' },
+      scope: { cards: [{ id: 'card', title: '合成试用', projectName: '合成试用' }] },
+      proposal: { kind: 'existing', reason: '需要确认对外发送', cardId: 'card',
+        steps: [{ title: '拟写通知', acceptance: '只出文字' }] }
+    };
+    const adapter = { getCeoGoalPlan: async () => plan,
+      openHandoffSession: async id => { window.openedHandoff = id; } };
+    createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
+      target={{ id: 'target', goal: '写一份通知并对外发送' }} agents={[]} busy={false} canRequest={true}
+      onDraftChange={() => {}} onApplied={() => { throw new Error('Must stay pending'); }} />);
+  `, async page => {
+    await page.getByText('执行步骤超出当前授权范围，等待你决定。', { exact: true }).waitFor();
+    const session = page.getByRole('region', { name: 'CEO 拟案会话', exact: true });
+    await session.getByText(/CEO 拟案已完成/u).waitFor({ timeout: 1500 });
+    await session.getByRole('button', { name: '打开 DSH 会话', exact: true }).click();
+    await page.waitForFunction(() => window.openedHandoff === 'plan-handoff');
+    if (await page.getByRole('button', { name: '确认方案并派发第一步' }).count()) {
+      throw new Error('A decision-pending plan exposes a dispatch action');
+    }
+  });
+});
+
 it('opens first workspace approval only for the still-open new submission and keeps the manual fallback', async () => {
   await withPlanPage(`
     import React from 'react';
