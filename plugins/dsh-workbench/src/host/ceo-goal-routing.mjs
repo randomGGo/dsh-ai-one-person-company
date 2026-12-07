@@ -66,10 +66,15 @@ export function ceoGoalRouting(goal) {
     needsWorkspace: requiresVideoOutput, ...(requiresVideoOutput && { requiresVideoOutput: true }) };
 }
 
+const externalDelivery = /对外\s*发(?:送|给|放)|发给(?:客户|试用者|外部(?:用户|人员|试用者))|发邮件|send\s+email/iu;
+const outboundDraft = /^(?:请\s*)?(?:(?:只|仅)(?:需|要)?\s*)?(?:写|起草|拟写|准备).*(?:草稿|初稿|样稿|模板)\s*$/u;
+const sendAfterDraft = /(?:并(?:且)?|再|然后|随后|完成后|写好后)\s*.*(?:对外\s*发|发给|发邮件)/u;
+
 export function ceoGoalRequiresDecision(goal) {
-  const actions = goal.split(/[。！？；;\n，,]/u);
-  return actions.some(part => !/^(?:请)?(?:先)?(?:不要|无需|禁止|不必|不需要|不做|暂不|不能|不允许)/u.test(part.trim())
-    && /部署到|部署生产|正式上线|上线发布|发布到|上架|对外发送|发给客户|发邮件|付款|充值|追加预算|扩大权限|删除(?:真实|数据库|目录|项目|仓库)|清空(?:数据库|目录|工作库)|重置数据|格式化磁盘|不可逆|git\s+push|push\s+to|send\s+email|production\s+deploy/iu.test(part));
+  const actions = goal.split(/[。！？；;\n，,]/u).map(part => part.trim());
+  return actions.some(part => !/^(?:请\s*)?(?:先\s*)?(?:不(?:要|必|需要|做|能|允许|发送|发给|对外发)|无需|禁止|暂不)/u.test(part)
+    && (/部署到|部署生产|正式上线|上线发布|发布到|上架|付款|充值|追加预算|扩大权限|删除(?:真实|数据库|目录|项目|仓库)|清空(?:数据库|目录|工作库)|重置数据|格式化磁盘|不可逆|git\s+push|push\s+to|production\s+deploy/iu.test(part)
+      || (externalDelivery.test(part) && (!outboundDraft.test(part) || sendAfterDraft.test(part)))));
 }
 
 export function buildCeoStaffingPrompt({ ceoStaffingScope: scope }) {
