@@ -34,6 +34,7 @@ const nonExecution = /^(?:请\s*)?(?:调研|研究|评估|比较|解释|了解|�
 const negated = /^(?:请\s*)?(?:(?:先|暂时|暂)不|不要|无需|不用|不必|不需要|不(?:读(?:取)?|查看|检查|修改|编辑|写入|保存|落盘)|禁止)/u;
 const codeArtifact = /(?:写|实现|开发|编写|生成).{0,30}(?:Python|JavaScript|TypeScript|SQL|PowerShell|Bash).{0,20}脚本|(?:写|编写|开发|做)(?:一个|个|一段)?\s*(?:程序|命令行工具|脚本$)|\b(?:write|implement|build)\b.{0,45}\b(?:script|program|code)\b|(?:写|编写|开发).{0,20}(?:视频处理|转码|压缩|批处理|去重).{0,8}脚本|(?:加|添加|增加|修复|实现).{0,18}(?:导出|下载).{0,18}(?:按钮|接口|控件)/iu;
 const codeWork = /(?:改|修|加|补|写|实现|开发|重构|优化|编写|生成).{0,25}(?:代码|(?<!视频)脚本|函数|组件|接口|单元测试|测试用例|导出按钮|报错|bug|Python|JavaScript|TypeScript|SQL)|\b(?:write|fix|implement|refactor|add)\b.{0,45}\b(?:script|code|test|bug|api|function)\b/iu;
+const codeFileDeliverable = /(?:交付|写入|保存(?:到|为)|生成)\s*[「“"‘'\x60]?[\w./\\-]+\.(?:[cm]?[jt]s|[jt]sx|py|sql|ps1|sh)(?![\w.-])/iu;
 const softwareFault = /(?:修复|修一下)[^：:]{0,18}(?:登录|启动|运行|编译|构建|导入|导出|程序|系统|页面|服务|数据库)[^：:]{0,8}异常/u;
 const videoPlanning = /(?:写|做|制作|编排|设计|画).{0,20}(?:(?:视频|短片|宣传片|口播).{0,6}脚本|分镜)|脚本与分镜/u;
 const videoOutput = /(?:做|制作|拍摄|生成|剪(?:辑|出)?|渲染|输出|导出).{0,24}(?:短视频|宣传视频|宣传片|短片|成片|视频文件|MP4)|剪成片/iu;
@@ -48,7 +49,7 @@ export function ceoGoalRouting(goal) {
     .filter(clause => clause && !negated.test(clause) && !nonExecution.test(clause));
   const softwareProjects = clauses.map(softwareProjectFromGoal);
   const software = softwareProjects.find(Boolean);
-  const code = Boolean(software || clauses.some(clause => codeArtifact.test(clause)
+  const code = Boolean(software || clauses.some(clause => codeArtifact.test(clause) || codeFileDeliverable.test(clause)
     || !videoPlanning.test(clause) && (codeWork.test(clause) || softwareFault.test(clause))));
   const codeIsDeliverable = codeArtifact.test(clauses[0] ?? '') || Boolean(softwareProjects[0]);
   const videoClauses = clauses.filter((clause, index) => !softwareProjects[index] && !codeArtifact.test(clause)
@@ -61,7 +62,7 @@ export function ceoGoalRouting(goal) {
   if (code === videoTask) return null;
   if (code) {
     const inlineSource = clauses.some(clause => inlineCodeOnly.test(clause))
-      && !clauses.some(clause => codeWorkspaceAction.test(clause));
+      && !clauses.some(clause => codeWorkspaceAction.test(clause) || codeFileDeliverable.test(clause));
     return {
       kind: 'software',
       projectName: software?.projectName ?? '代码项目',
