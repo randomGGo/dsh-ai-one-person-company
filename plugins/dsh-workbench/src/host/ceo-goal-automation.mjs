@@ -10,6 +10,10 @@ import { minimumRoutineStepRequests } from './goal-workflow-continuation.mjs';
 const ROUTINE_MODEL_REQUESTS = 8;
 const SCOPE_LIFETIME = 60 * 60_000;
 
+function staffingSkillNames(agent, skills) {
+  return skills.filter(skill => agent.skillIds?.includes(skill.id)).map(skill => skill.name);
+}
+
 export function createCeoGoalAutomation({
   store, goalWorkflow, readPlan, prepare, apply, resolveRoute, start, isReady, nativeAuthorization, continuation, getWorkspaceSelection,
 }) {
@@ -83,7 +87,7 @@ export function createCeoGoalAutomation({
       automationState = { status: state.proposal.decision ? 'needs-approval' : 'needs-clarification' };
     }
     if (!row.pause_reason && state.status === 'clarification') automationState = { status: 'needs-clarification' };
-    if (row.pause_reason === 'staffing-no-match' || row.pause_reason === 'staffing-unavailable') {
+    if (['staffing-no-match', 'staffing-unavailable', 'staffing-scope-changed'].includes(row.pause_reason)) {
       automationState.status = 'needs-staffing';
       const staffingTask = staffingProgress && store.getHandoff(staffingProgress.handoffId);
       const advice = staffingProgress?.phase === 'completed' && parseStaffingResult(staffingTask?.execution.result?.summary);
@@ -160,18 +164,22 @@ export function createCeoGoalAutomation({
   }
 
   function makeStaffingTask(row, state, projectName) {
-    const agents = store.listAgents();
-    const hr = agents.find(agent => agent.roleLabel === '人力资源' && agent.projectName === null && agent.status === 'enabled');
+    const agents = new Map(store.listAgents().map(agent => [agent.id, agent]));
+    const hr = [...agents.values()].find(agent => agent.roleLabel === '人力资源' && agent.projectName === null && agent.status === 'enabled');
     if (!hr) return null;
     return store.transaction(() => {
       const existing = find.get(row.target_id)?.staff_handoff_id;
       if (existing) return existing;
+      const { skills } = store.getOrganizationCatalog();
       const candidates = state.scope.members.filter(agent => {
         if ([hr.id, DEFAULT_ARCHIVE_AGENT_ID, PREVIEW_TASK_WORKFLOW_AGENT_ID].includes(agent.id)) return false;
-        const current = agents.find(item => item.id === agent.id);
+        const current = agents.get(agent.id);
         return canAssignCardAgent(current, projectName) && canExecuteCeoSpecialty(current, state.scope.routing);
       })
-        .map((agent, index) => ({ ...agent, ref: 'M' + (index + 1) }));
+        .map((agent, index) => {
+          const skillNames = staffingSkillNames(agents.get(agent.id), skills);
+          return { ...agent, ref: 'M' + (index + 1), ...(skillNames.length && { skillNames }) };
+        });
       const goal = store.getUnassignedTarget(row.target_id).goal;
       const task = store.createHandoff({ requestId: randomUUID(), goal: '核对交办岗位是否能复用现有成员',
         cardId: null, agentId: hr.id, query: true, queryScope: { version: 1, kind: 'question-only' } }, null, {
@@ -275,6 +283,13 @@ export function createCeoGoalAutomation({
         || candidate.projectName !== current.projectName || !canExecuteCeoSpecialty(current, scope.routing)) {
         markPaused.run(advice?.agentId === null ? 'staffing-no-match' : 'staffing-unavailable', targetId);
         return;
+      }
+      if (candidate.skillNames?.length) {
+        const liveSkills = staffingSkillNames(current, store.getOrganizationCatalog().skills);
+        if (candidate.skillNames.some(name => !liveSkills.includes(name))) {
+          markPaused.run('staffing-scope-changed', targetId);
+          return;
+        }
       }
       ownerId = current.id;
     }
