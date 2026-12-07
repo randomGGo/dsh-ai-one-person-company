@@ -571,6 +571,10 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       && (recovered?.textOnly || previousPolicy?.finalTextReview === true
         || previous?.reason === 'owner-delivery-returned' && previousPolicy?.routineRework?.finalTextReview === true)
       && plan.steps.every((step) => step.executionKind === 'local_text' && !step.requiredFiles?.length);
+    const ownerReturnedTextSteps = finalTextReview && previous?.reason === 'owner-delivery-returned'
+      && !ownerRecoveryEvidence && !deferDiscovery
+      ? plan.steps.filter(step => step.status === 'rework' && step.review?.ownerDeliveryReturn === true
+        && step.review.reviewedBy?.source === 'owner').map(step => step.id) : [];
     const policy = { version: 1, rootHandoffId: root.id, goal: root.goal, cardId: root.cardId,
       projectName: root.snapshot.card?.projectName ?? null, agentId: root.agentId,
       snapshotDigest: digest(root.snapshot), plan: boundPlan, participants,
@@ -579,6 +583,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         resultDigest: step.attempts?.at(-1)?.resultDigest ?? null, reviewDigest: digest(step.review ?? null) })),
       ...(reworkBindings.length ? { reworkBindings } : {}),
       ...(recoveredTextRework ? { recoveredTextRework } : {}),
+      ...(ownerReturnedTextSteps.length ? { ownerReturnedTextSteps } : {}),
       ...(finalTextReview ? { finalTextReview: true } : {}),
       ...(routineRework ? { routineRework } : {}),
       ...(fileToolsBinding ? { fileTools: fileToolsBinding } : {}),

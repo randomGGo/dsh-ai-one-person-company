@@ -1,4 +1,4 @@
-import { verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs';
+import { readFailedReviewRecoverySourceEvidence, verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
@@ -1176,13 +1176,17 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     if (!tasks.length || tasks.some((task) => task.status !== 'completed' || !task.handoff_id || !task.session_id)) {
       throw new Error('goal-workflow-delivery-return-not-eligible');
     }
+    const completedTasks = [];
+    const failedReviews = [];
+    const recoveredReviews = new Set();
     for (const task of tasks) {
-      const taskGrant = store.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(task.grant_id);
-      if (!taskGrant) throw new Error('goal-workflow-delivery-return-not-eligible');
+      const taskGrant = store.db.prepare('SELECT root_handoff_id, policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(task.grant_id);
+      if (taskGrant?.root_handoff_id !== handoffId) throw new Error('goal-workflow-delivery-return-not-eligible');
       const taskPolicy = JSON.parse(taskGrant.policy_json);
       const handoff = store.getHandoff(task.handoff_id);
       const native = handoff && store.getNativeTextAuthorization(handoff.id);
-      if (taskPolicy.fileTools || taskPolicy.failedReviewRecovery || !handoff || handoff.execution.status !== 'completed'
+      const terminal = handoff?.execution.status;
+      if (taskPolicy.fileTools || !['completed','failed'].includes(terminal)
         || handoff.agentId !== task.agent_id || handoff.requestId !== task.request_id
         || handoff.execution.sessionId !== task.session_id || !handoff.execution.promptIntentAt
         || handoff.execution.promptIntentAuthorizationId !== task.authorization_id
@@ -1193,13 +1197,31 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
         || native.allowDshFileTools !== false || native.allowArchiveExcerpts !== false) {
         throw new Error('goal-workflow-delivery-return-not-eligible');
       }
+      if (terminal === 'completed') completedTasks.push(task);
+      else failedReviews.push(task.handoff_id);
+
+      const recovery = taskPolicy.failedReviewRecovery;
+      if (recovery) {
+        if (terminal !== 'completed' || !recovery.textOnly || recovery.rootHandoffId !== handoffId
+          || recovery.handoffId !== handoff.id || recovery.stepId !== task.step_id || recovery.attempt !== task.attempt
+          || task.role !== 'reviewer' || task.agent_id !== recovery.reviewerAgentId || task.review_round !== recovery.reviewRound
+          || handoff.execution.queue?.state !== 'done' || !native.revokedAt || !native.goalWorkflowStage?.finalTextReview) {
+          throw new Error('goal-workflow-delivery-return-not-eligible');
+        }
+        const source = readFailedReviewRecoverySourceEvidence(store, recovery);
+        if (createHash('sha256').update(JSON.stringify(source), 'utf8').digest('hex') !== recovery.sourceEvidenceDigest) {
+          throw new Error('goal-workflow-delivery-return-not-eligible');
+        }
+        recoveredReviews.add(recovery.sourceReviewHandoffId);
+      }
     }
+    if (failedReviews.some(id => !recoveredReviews.has(id))) throw new Error('goal-workflow-delivery-return-not-eligible');
     for (const step of workflow.steps) {
       const attempt = step.attempts?.at(-1);
       const assignment = step.review?.reviewTask;
-      const executor = tasks.find((task) => task.step_id === step.id && task.attempt === step.attempt
+      const executor = completedTasks.find((task) => task.step_id === step.id && task.attempt === step.attempt
         && task.role === 'executor' && task.handoff_id === attempt?.childHandoffId && task.agent_id === step.assigneeId);
-      const reviewer = assignment && tasks.find((task) => task.step_id === step.id && task.attempt === step.attempt
+      const reviewer = assignment && completedTasks.find((task) => task.step_id === step.id && task.attempt === step.attempt
         && task.role === 'reviewer' && task.handoff_id === assignment.handoffId && task.agent_id === assignment.reviewerAgentId
         && task.session_id === assignment.sessionId
         && store.getHandoff(task.handoff_id)?.execution.requestId === assignment.requestId);
