@@ -302,10 +302,13 @@ describe('goal workflow decision submission', () => {
 
   it('reads CEO workspace authorization after selection and uses only the latest preview on confirmation', async () => {
     let finishOldPreview;
+    let picker;
+    let workspaces = [{ id: 'workspace-old', title: '旧工作区' }];
     const adapter = {
       getGoalWorkflowContinuation: vi.fn(async () => null),
+      renderDshWorkspacePicker: value => { picker = value; return null; },
       getManagedSessionReuseChoice: vi.fn(async () => ({ nativeSessionSettingsOptions: {
-        workspaces: [{ id: 'workspace-old', title: '旧工作区' }, { id: 'workspace-code', title: '代码工作区' }],
+        workspaces,
         permissionPresets: [{ value: 'read-only' }, { value: 'workspace-write' }],
       } })),
       previewGoalWorkflowContinuation: vi.fn()
@@ -337,7 +340,15 @@ describe('goal workflow decision submission', () => {
     content();
     await settle();
     expect(textContent(content())).toContain('正在读取授权范围');
-    chooseWorkspace('workspace-code');
+    button('选择或添加 DSH 工作区').props.onClick({ currentTarget: { scrollIntoView() {} } });
+    content();
+    expect(picker.open).toBe(true);
+    workspaces = [...workspaces, { id: 'workspace-code', title: '代码工作区' }];
+    picker.onPick('workspace-code');
+    content();
+    await settle();
+    expect(adapter.getManagedSessionReuseChoice).toHaveBeenCalledTimes(2);
+    expect(content().filter(item => item.type === 'select').at(-2).props.value).toBe('workspace-code');
     content();
     await settle();
     expect(button('确认一次性授权并启动')).toBeUndefined();

@@ -118,6 +118,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const [fileToolsEnabled, setFileToolsEnabled] = useState(requiresFileWorkspace);
   const [fileOptions, setFileOptions] = useState(null);
   const [workspaceId, setWorkspaceId] = useState('');
+  const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
+  const workspacePickerAnchor = useRef(null);
   const [permissionPreset, setPermissionPreset] = useState('');
   const [rememberProjectWorkspace, setRememberProjectWorkspace] = useState(false);
   const [projectWorkspaceScope, setProjectWorkspaceScope] = useState(null);
@@ -167,6 +169,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     setMaxModelRequests(ceoWorkspaceRequired ? '8' : ''); setMaxDispatches('');
     setRememberProjectWorkspace(false);
     setFileOptionsLoading(false); setFileOptionsError('');
+    setWorkspacePickerOpen(false);
     void refreshStatus();
     return () => {
       const pending = stageRequest.current;
@@ -370,7 +373,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     return runIssue(attempt, false);
   };
 
-  const chooseFileTools = async (enabled, retryControl) => {
+  const chooseFileTools = async (enabled, retryControl, pickedWorkspaceId) => {
     const request = ++fileOptionsRequest.current;
     setFileToolsEnabled(enabled);
     invalidatePreview();
@@ -389,6 +392,10 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         fileOptionsRetryFocus.current = request;
       }
       setFileOptions(options);
+      if (pickedWorkspaceId) {
+        if (options?.workspaces?.some(item => item.id === pickedWorkspaceId)) setWorkspaceId(pickedWorkspaceId);
+        else setFileOptionsError('尚未读到所选 DSH 工作区，请重新选择。');
+      }
       if (requiresFileWorkspace && options?.permissionPresets?.some(item => item.value === 'workspace-write')) {
         setPermissionPreset('workspace-write');
       }
@@ -613,6 +620,20 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
             onChange={(event) => { setWorkspaceId(event.target.value); invalidatePreview(); }}>
             <option value="">选择工作区</option>{(fileOptions?.workspaces ?? []).map((item) => <option key={item.id} value={item.id}>{item.label ?? item.title}</option>)}
           </select></label>
+          {automaticPreview && adapter.renderDshWorkspacePicker && <>
+            <button className="button" type="button" ref={workspacePickerAnchor} disabled={formBusy || fileOptionsLoading}
+              aria-haspopup="menu" aria-expanded={workspacePickerOpen}
+              onClick={event => {
+                if (!workspacePickerOpen) event.currentTarget?.scrollIntoView({ block: 'center' });
+                setWorkspacePickerOpen(!workspacePickerOpen);
+              }}>选择或添加 DSH 工作区</button>
+            {adapter.renderDshWorkspacePicker({ open: workspacePickerOpen, anchorRef: workspacePickerAnchor,
+              selectedId: workspaceId || undefined, onClose: () => setWorkspacePickerOpen(false),
+              onPick: id => {
+                setWorkspacePickerOpen(false);
+                if (!formBusy && !fileOptionsLoading) void chooseFileTools(true, undefined, id);
+              } })}
+          </>}
           <label>DSH权限预设<select disabled={formBusy || !fileChoicesAvailable} value={permissionPreset}
             onChange={(event) => { setPermissionPreset(event.target.value); invalidatePreview(); }}>
             <option value="">选择权限预设</option>{(fileOptions?.permissionPresets ?? []).filter(item => (requiresFileWorkspace ? ['workspace-write'] : ['read-only', 'workspace-write']).includes(item.value))

@@ -134,11 +134,11 @@ export async function apply(ctx) {
       name: 'sidebar.panellist', id: PANEL_ID, order: 60, label: ACTIVE_PROJECT_NAME,
     }, PanelIcon));
 
-    function WorkbenchPanel() {
-      return React.createElement(WorkbenchBuildGate, { clientBuildTime, readUpdateState, liveUpdate }, (withHost) => React.createElement(ConnectedWorkbench, { withHost }));
+    function WorkbenchPanel({ renderFactorySlot } = {}) {
+      return React.createElement(WorkbenchBuildGate, { clientBuildTime, readUpdateState, liveUpdate }, (withHost) => React.createElement(ConnectedWorkbench, { withHost, renderFactorySlot }));
     }
 
-    function ConnectedWorkbench({ withHost }) {
+    function ConnectedWorkbench({ withHost, renderFactorySlot }) {
       const callPage = (method, ...args) => withHost((hostInstanceId) =>
         callRemote(() => scope.remote.workbench[workbenchPageEndpoint(method)](...args, hostInstanceId)));
       const productAction = (method, ...args) => callPage('invokeProductAction', { method, args }).then(({ value }) => value);
@@ -328,6 +328,7 @@ export async function apply(ctx) {
         previewManagedSessionReuse: (input) => productAction('previewManagedSessionReuse', input),
         issueManagedSessionHistoryGrant: (input) => productAction('issueManagedSessionHistoryGrant', input),
         chooseManagedSessionForHandoff: (input) => productAction('chooseManagedSessionForHandoff', input),
+        ...(renderFactorySlot && { renderDshWorkspacePicker: props => renderFactorySlot('workspace.picker', props) }),
         getManagedSessionReuseChoice: (handoffId) => productAction('getManagedSessionReuseChoice', handoffId),
         previewUndispatchedNativeRetry: (handoffId) => productAction('previewUndispatchedNativeRetry', handoffId),
         prepareUndispatchedNativeRetry: (input) => productAction('prepareUndispatchedNativeRetry', input),
