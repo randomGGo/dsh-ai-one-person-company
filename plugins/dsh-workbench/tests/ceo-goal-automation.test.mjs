@@ -706,6 +706,10 @@ it.each([
   ['给「合成门店」写一个视频处理脚本', { kind: 'software', needsWorkspace: true }],
   ['给现有门店系统加一个导出 MP4 成片的按钮', { kind: 'software', needsWorkspace: true }],
   ['给合成发货项目页面加一个 MP4 下载按钮，交付 download_preview.js。', { kind: 'software', needsWorkspace: true }],
+  ['帮我写一个 TypeScript 函数，直接贴完整代码，不用改文件。', { kind: 'software', needsWorkspace: false }],
+  ['给「代码项目」写 TypeScript 函数 normalizeMp4Name，只交源码正文，不修改文件。', { kind: 'software', needsWorkspace: false }],
+  ['给「代码项目」写 TypeScript 函数，读取仓库中的 src/export.ts，只交源码正文。', { kind: 'software', needsWorkspace: true }],
+  ['给「代码项目」写 TypeScript 函数，写入 src/export.ts，并贴完整代码。', { kind: 'software', needsWorkspace: true }],
 ])('uses the requested deliverable to route %s', (goal, routing) => {
   expect(ceoGoalRouting(goal)).toMatchObject(routing);
 });
