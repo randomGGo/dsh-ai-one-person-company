@@ -314,6 +314,10 @@ export function workflowDecisionAppliesToTask(decision, handoff) {
   return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
 }
 
+export function ceoAuthorizationPending(target) {
+  return Boolean(!target?.ceoContinuationIssued && (target?.ceoWorkspaceRequired || target?.ceoBudgetRequired));
+}
+
 export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, ceoTarget, executionQueueWait, arrangeSavedAssignment = false, attributionHistory = false } = {}) {
   const execution = handoff.execution ?? {};
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
@@ -371,8 +375,7 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   }
   const stepAction = canShowActiveWorkflowStep(handoff) && activeStep && workflowStepActions[activeStep.status];
   if (stepAction) {
-    if (activeStep.status === 'planned' && ceoTarget?.handoffId === handoff.id
-      && (ceoTarget.ceoWorkspaceRequired || ceoTarget.ceoBudgetRequired)) {
+    if (activeStep.status === 'planned' && ceoTarget?.handoffId === handoff.id && ceoAuthorizationPending(ceoTarget)) {
       const workspaceRequired = ceoTarget.ceoWorkspaceRequired;
       const label = workspaceRequired ? '待工作区授权' : '待追加执行授权';
       const button = workspaceRequired ? '查看工作区授权' : '查看追加授权';

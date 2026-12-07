@@ -337,6 +337,8 @@ describe('workspace navigation data views', () => {
     });
     expect(describeTodoActivity(handoff, { activeStep, ceoTarget: { ...ceoTarget, handoffId: 'other' } }))
       .toMatchObject({ label: '步骤待派发' });
+    expect(describeTodoActivity(handoff, { activeStep, ceoTarget: { ...ceoTarget, ceoContinuationIssued: true } }))
+      .toMatchObject({ label: '步骤待派发' });
     const markup = renderToStaticMarkup(React.createElement(TodoPage, {
       handoffs: [handoff], cards: [{ id: 'card', title: '合成卡片' }], activeWorkflowByTask: new Map([[handoff.id, activeStep]]),
       ceoTargetsByHandoff: new Map([[handoff.id, ceoTarget]]), searchState: { filter: 'all', query: handoff.id },

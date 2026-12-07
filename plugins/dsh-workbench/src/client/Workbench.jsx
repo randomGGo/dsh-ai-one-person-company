@@ -25,7 +25,7 @@ import { HandoffCardSearch, HandoffCardSelect, HandoffComposer, suggestHandoffIn
 import { CardRunHistory } from './CardRunHistory.jsx';
 import { canAssignWorkflowAgent, GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
-import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, savedGoalAttributionIds, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowActionChildIds, workflowDecisionAppliesToTask, workflowParentLink, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
+import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, ceoAuthorizationPending, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, savedGoalAttributionIds, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowActionChildIds, workflowDecisionAppliesToTask, workflowParentLink, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
 import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
@@ -1375,7 +1375,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (section?.tagName === 'DETAILS') section.open = true;
       const fileHeading = openDeliverables === 'files' ? section?.querySelector('.task-artifact-review > h4') : null;
       const ceoTarget = ceoTargetsByHandoff.get(handoffId);
-      const authorizationHeading = openTaskSection === 'workflow' && (ceoTarget?.ceoWorkspaceRequired || ceoTarget?.ceoBudgetRequired)
+      const authorizationHeading = openTaskSection === 'workflow' && ceoAuthorizationPending(ceoTarget)
         ? section?.querySelector(':scope > h4') : null;
       const sectionControl = fileHeading ?? section?.querySelector(':scope > summary') ?? section;
       const focusTask = () => {
@@ -2942,7 +2942,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             ? detailWorkspace.unassignedTargets?.find(target => target.handoffId === handoff.id)
             : ceoTargetsByHandoff.get(handoff.id);
           navigation = { ...options, openTaskSection: 'workflow',
-            workflowStepId: step?.status === 'planned' && (ceoTarget?.ceoWorkspaceRequired || ceoTarget?.ceoBudgetRequired)
+            workflowStepId: step?.status === 'planned' && ceoAuthorizationPending(ceoTarget)
               ? undefined : step?.stepId };
         } else if (fromDesk && (options.openDeskDecision || canArrangeSavedAssignment(handoff))) {
           navigation = { ...options, openTaskSection: 'workflow' };
@@ -5948,6 +5948,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               })()}
               {workflowAvailable ? <GoalWorkflowPanel liveRevision={!preview && hasFirstActions ? selectedWorkflowRevision : undefined} adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions} ceoWorkspaceRequired={ceoTarget?.ceoWorkspaceRequired === true}
                 ceoBudgetRequired={ceoTarget?.ceoBudgetRequired === true}
+                ceoContinuationIssued={ceoTarget?.ceoContinuationIssued === true}
                 useGoalAsPlanTitle={workspace.unassignedTargets.some(target => target.handoffId === item.id)}
                 workspaceBindingAvailable={workspace.taskWorkspaceBindingCapability === true}
                 issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
