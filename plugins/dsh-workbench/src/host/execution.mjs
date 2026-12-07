@@ -1052,11 +1052,17 @@ export class HandoffExecutor {
     if (existing) this.#releaseGovernanceTools(handoffId, requestId);
     const releases = [];
     try {
-      if (this.contextGovernanceTools) releases.push(this.contextGovernanceTools.install(agent, handoffId, requestId));
-      const query = this.store.getHandoff(handoffId)?.snapshot?.purpose === 'query';
-      for (const tools of this.additionalAgentTools.filter((item) => !query && (!nativeText || item?.nativeTextAccess === true))) {
-        if (typeof tools?.install !== 'function' || typeof tools?.allows !== 'function') throw new Error('additional-agent-tools-invalid');
-        releases.push(tools.install(agent, handoffId, requestId));
+      const finalTextReview = nativeText && this.store.getNativeTextAuthorization(handoffId)?.goalWorkflowStage?.finalTextReview === true;
+      if (finalTextReview) {
+        if (typeof agent.ctx.tools?.restrict !== 'function') throw new Error('native-text-review-tool-restriction-unavailable');
+        releases.push(agent.ctx.tools.restrict({ allow: [] }));
+      } else {
+        if (this.contextGovernanceTools) releases.push(this.contextGovernanceTools.install(agent, handoffId, requestId));
+        const query = this.store.getHandoff(handoffId)?.snapshot?.purpose === 'query';
+        for (const tools of this.additionalAgentTools.filter((item) => !query && (!nativeText || item?.nativeTextAccess === true))) {
+          if (typeof tools?.install !== 'function' || typeof tools?.allows !== 'function') throw new Error('additional-agent-tools-invalid');
+          releases.push(tools.install(agent, handoffId, requestId));
+        }
       }
     } catch (error) {
       for (const release of releases.reverse()) release?.();
