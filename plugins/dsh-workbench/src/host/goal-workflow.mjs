@@ -4,7 +4,7 @@ import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowTaskGoal, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
-import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, returnableWorkflowDeliverySteps } from '../shared/workflow-delivery-acceptance.mjs';
 import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowExecutionProgress, workflowReviewProgress, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
@@ -1098,6 +1098,71 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
 
   const OWNER_ACTOR = Object.freeze({ actorId: null, source: 'owner' });
 
+  function verifyPureTextReturnedDeliveryScope(handoffId, workflow) {
+    const exists = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuations'").get();
+    if (!exists) throw new Error('goal-workflow-delivery-return-not-eligible');
+    const latest = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE root_handoff_id=? ORDER BY rowid DESC LIMIT 1').get(handoffId);
+    if (!latest || latest.status !== 'complete' || latest.root_handoff_id !== handoffId) {
+      throw new Error('goal-workflow-delivery-return-not-eligible');
+    }
+    const policy = JSON.parse(latest.policy_json);
+    if (policy.fileTools || policy.failedReviewRecovery || policy.archiveExcerpts !== false || policy.osFiles !== false
+      || policy.terminal !== false || policy.network !== false || policy.externalSend !== false
+      || !Array.isArray(policy.operations) || policy.operations.some((item) => !['native_text', 'independent_review'].includes(item))) {
+      throw new Error('goal-workflow-delivery-return-not-eligible');
+    }
+    const tasks = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE root_handoff_id=?').all(handoffId);
+    if (!tasks.length || tasks.some((task) => task.status !== 'completed' || !task.handoff_id || !task.session_id)) {
+      throw new Error('goal-workflow-delivery-return-not-eligible');
+    }
+    for (const task of tasks) {
+      const taskGrant = store.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(task.grant_id);
+      if (!taskGrant) throw new Error('goal-workflow-delivery-return-not-eligible');
+      const taskPolicy = JSON.parse(taskGrant.policy_json);
+      const handoff = store.getHandoff(task.handoff_id);
+      const native = handoff && store.getNativeTextAuthorization(handoff.id);
+      if (taskPolicy.fileTools || taskPolicy.failedReviewRecovery || !handoff || handoff.execution.status !== 'completed'
+        || handoff.agentId !== task.agent_id || handoff.requestId !== task.request_id
+        || handoff.execution.sessionId !== task.session_id || !handoff.execution.promptIntentAt
+        || handoff.execution.promptIntentAuthorizationId !== task.authorization_id
+        || handoff.execution.promptIntentSessionId !== task.session_id
+        || handoff.execution.promptIntentRequestId !== handoff.execution.requestId
+        || native?.handoffId !== handoff.id || native.employeeId !== task.agent_id
+        || native.authorizationId !== task.authorization_id
+        || native.allowDshFileTools !== false || native.allowArchiveExcerpts !== false) {
+        throw new Error('goal-workflow-delivery-return-not-eligible');
+      }
+    }
+    for (const step of workflow.steps) {
+      const attempt = step.attempts?.at(-1);
+      const assignment = step.review?.reviewTask;
+      const executor = tasks.find((task) => task.step_id === step.id && task.attempt === step.attempt
+        && task.role === 'executor' && task.handoff_id === attempt?.childHandoffId && task.agent_id === step.assigneeId);
+      const reviewer = assignment && tasks.find((task) => task.step_id === step.id && task.attempt === step.attempt
+        && task.role === 'reviewer' && task.handoff_id === assignment.handoffId && task.agent_id === assignment.reviewerAgentId
+        && task.session_id === assignment.sessionId
+        && store.getHandoff(task.handoff_id)?.execution.requestId === assignment.requestId);
+      if (!executor || !reviewer || step.executionKind && step.executionKind !== 'local_text'
+        || step.requiredFiles?.length || attempt?.executionKind && attempt.executionKind !== 'local_text'
+        || attempt?.result?.source !== 'workbench_execution' || attempt.result.submittedBy?.source !== 'workflow-continuation'
+        || attempt.review?.reviewedBy?.source !== 'agent'
+        || step.review?.reviewedBy?.source !== 'agent') {
+        throw new Error('goal-workflow-delivery-return-not-eligible');
+      }
+    }
+    return latest;
+  }
+
+  function returnedDeliveryAlreadyApplied(workflow, input, note) {
+    const step = workflow?.steps?.find((item) => item.id === input.stepId);
+    const attempt = step?.attempts?.find((item) => item.attempt === input.attempt);
+    const review = attempt?.review;
+    const digest = attempt?.result ? createHash('sha256').update(JSON.stringify(attempt.result), 'utf8').digest('hex') : null;
+    return Boolean(digest === input.resultDigest && review?.decision === 'rework' && review.ownerDeliveryReturn === true
+      && review.attempt === input.attempt && review.resultDigest === input.resultDigest && review.note === note
+      && review.reviewedBy?.source === 'owner');
+  }
+
   function applyUpdate(input, actor, { afterSave = null, readWorkspaceBinding = null, fromCeo = false } = {}) {
     if (!ownKeysAre(input, ['handoffId', 'action', 'steps', 'stepId', 'agentId', 'reviewerAgentId', 'summary', 'decision', 'note', 'checks', 'attempt', 'resultDigest', 'acceptanceMode', 'discoverySubjectId', 'ownerSave'], ['handoffId', 'action'])) throw new Error('invalid-goal-workflow-update');
     const binding = rootBinding(text(input.handoffId, 80, 'invalid-handoff-id'));
@@ -1108,6 +1173,53 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       || !ownKeysAre(ownerSave.binding, ['attempt', 'childHandoffId', 'resultDigest', 'reviewedAt', 'reviewSaveId'],
         ['attempt', 'childHandoffId', 'resultDigest', 'reviewedAt', 'reviewSaveId'])
       || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(ownerSave.id))) throw new Error('invalid-goal-workflow-owner-save');
+    if (action === 'return-delivery') {
+      if (actor.source !== 'owner' || !ownKeysAre(input,
+        ['handoffId', 'action', 'stepId', 'attempt', 'resultDigest', 'note'],
+        ['handoffId', 'action', 'stepId', 'attempt', 'resultDigest', 'note'])
+        || !Number.isSafeInteger(input.attempt) || input.attempt < 1
+        || typeof input.resultDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.resultDigest)) {
+        throw new Error('invalid-goal-workflow-delivery-return');
+      }
+      const note = text(input.note, 1000, 'invalid-goal-workflow-delivery-return');
+      return store.transaction(() => {
+        const workflow = get(binding.handoffId);
+        if (returnedDeliveryAlreadyApplied(workflow, input, note)) return workflow;
+        const targets = returnableWorkflowDeliverySteps(workflow, input.stepId);
+        if (!targets.length) throw new Error('goal-workflow-delivery-return-not-eligible');
+        const selected = targets[0];
+        const currentAttempt = selected?.attempts?.at(-1);
+        const digest = currentAttempt?.result ? createHash('sha256').update(JSON.stringify(currentAttempt.result), 'utf8').digest('hex') : null;
+        if (!selected || selected.attempt !== input.attempt || currentAttempt.attempt !== input.attempt
+          || digest !== input.resultDigest || currentAttempt.resultDigest !== digest
+          || JSON.stringify(selected.result) !== JSON.stringify(currentAttempt.result)) {
+          throw new Error('goal-workflow-delivery-return-binding-changed');
+        }
+        const grant = verifyPureTextReturnedDeliveryScope(binding.handoffId, workflow);
+        const at = new Date().toISOString();
+        for (const step of targets) {
+          const attempt = step.attempts.at(-1);
+          const priorReview = attempt.review;
+          const stepNote = note;
+          const history = [...(priorReview.history ?? []), { ...priorReview, history: undefined }];
+          const resultDigest = createHash('sha256').update(JSON.stringify(attempt.result), 'utf8').digest('hex');
+          const review = { decision: 'rework', note: stepNote, reviewedAt: at,
+            reviewedBy: { source: 'owner' }, attempt: attempt.attempt, resultDigest, ownerDeliveryReturn: true, history };
+          step.status = 'rework';
+          step.review = review;
+          attempt.status = 'rework';
+          attempt.review = review;
+        }
+        workflow.status = 'active';
+        const saved = save(binding, workflow);
+        const paused = store.db.prepare(`UPDATE workbench_goal_workflow_continuations
+          SET status='paused',reason='owner-delivery-returned',updated_at=?
+          WHERE grant_id=? AND root_handoff_id=? AND status='complete'`)
+          .run(at, grant.grant_id, binding.handoffId);
+        if (Number(paused.changes) !== 1) throw new Error('goal-workflow-delivery-return-binding-changed');
+        return saved;
+      });
+    }
     if (action === 'dispatch') {
       const activeContinuation = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuations'").get()
         && store.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuations WHERE root_handoff_id=? LIMIT 1').get(binding.handoffId);

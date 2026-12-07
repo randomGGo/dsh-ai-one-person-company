@@ -1142,7 +1142,20 @@ async function withWorkflowDeliveryFixture(run) {
           ? [{ id: 'next-plan', title: '整理复核记录', acceptance: '交出核对清单', attempt: 0, status: 'planned' }]
           : acceptanceScenario === 'review-owner-next-acceptance' ? [another] : [];
         const fromArchive = acceptanceScenario?.startsWith('archive-multiple');
-        const isMultiple = acceptanceScenario === 'multiple' || fromArchive;
+        const returnScenario = acceptanceScenario?.startsWith('return-delivery');
+        const isMultiple = acceptanceScenario === 'multiple' || fromArchive || returnScenario;
+        if (returnScenario) {
+          step.executionKind = another.executionKind = 'local_text';
+          review.reviewedBy = { source: 'agent' };
+          for (const delivery of [first.result, second.result, result]) {
+            delivery.source = 'workbench_execution';
+            delivery.submittedBy = { source: 'workflow-continuation', grantId: 'fixture-grant' };
+          }
+          attempt.status = another.attempts[0].status = 'accepted';
+          if (acceptanceScenario === 'return-delivery-signed') another.attempts[0].deliveryAcceptance = {
+            acceptedAt: '2026-11-20T00:02:00.000Z', resultDigest: another.attempts[0].resultDigest,
+          };
+        }
         const alreadyAccepted = { ...step, attempts: [first, second, { ...attempt,
           deliveryAcceptance: { acceptedAt: '2026-11-20T00:01:00.000Z', resultDigest: attempt.resultDigest, note: '其他窗口已接受',
             ...(hasAcceptedOriginals ? { fileEvidence: { revision: 1, files: ['delivery.txt', 'report.txt']
@@ -1159,6 +1172,7 @@ async function withWorkflowDeliveryFixture(run) {
         let savedWorkflow = workflow;
         let writeCount = 0;
         window.deliveryWrites = () => writeCount;
+        window.deliveryReturns = [];
         window.reviewWrites = [];
         window.dispatchWrites = [];
         window.reviewDetailReads = [];
@@ -1278,6 +1292,7 @@ async function withWorkflowDeliveryFixture(run) {
               if (acceptanceScenario === 'archive-lost' && window.fixture.reads === 2) throw new Error('fixture archive reread unavailable');
               return savedWorkflow;
             }
+            if (returnScenario && window.deliveryReturns.length) return savedWorkflow;
             if (window.fixture.accepted || window.fixture.archives.length) throw new Error('fixture workflow reread unavailable');
             return workflow;
           },
@@ -1352,6 +1367,19 @@ async function withWorkflowDeliveryFixture(run) {
             return savedWorkflow;
           },
           updateGoalWorkflow: async (input) => {
+            if (input.action === 'return-delivery' && returnScenario) {
+              window.deliveryReturns.push(input);
+              savedWorkflow = { ...savedWorkflow, status: 'active', steps: savedWorkflow.steps.map(item => {
+                const latest = item.attempts.at(-1);
+                const returned = { decision: 'rework', note: input.note,
+                  ownerDeliveryReturn: true, attempt: item.attempt, resultDigest: latest.resultDigest,
+                  reviewedBy: { source: 'owner' }, history: [latest.review] };
+                return { ...item, status: 'rework', review: returned,
+                  attempts: [...item.attempts.slice(0, -1), { ...latest, status: 'rework', review: returned }] };
+              }) };
+              if (acceptanceScenario === 'return-delivery-lost') throw new Error('fixture lost reply after recording return');
+              return savedWorkflow;
+            }
             if (input.action === 'review' && ownerReviewScenario) {
               window.reviewWrites.push(input);
               const ownerReview = { decision: input.decision, note: input.note, ownerSaveId: input.ownerSave.id,
@@ -2299,6 +2327,38 @@ it('opens the targeted delivery, recovers acceptance receipts and keeps older re
       await current.close();
     }
   }), 60_000);
+
+it.each(['return-delivery', 'return-delivery-lost'])('binds a final return to the current result and preserves the saved note (%s)', (scenario) =>
+  withWorkflowDeliveryFixture(async ({ openTodo }) => {
+    const page = await openTodo(scenario, 820);
+    const queue = page.getByRole('region', { name: '需要你决定' });
+    await queue.getByRole('button', { name: /^查看待终验任务：.*核对交付 · 第 3 轮$/u }).click();
+    const source = page.locator('[data-workflow-step="fixture-step"]');
+    const decision = source.getByRole('region', { name: '终验决定', exact: true });
+    await decision.getByText('退回返工', { exact: true }).press('Enter');
+    await decision.getByText('还会把 核对另一份成果 标为待返工。', { exact: true }).waitFor();
+    const submit = decision.getByRole('button', { name: '记录退回', exact: true });
+    expect(await submit.isDisabled()).toBe(true);
+    const note = '先按原编号找回任务并核对状态。';
+    await decision.getByLabel('退回意见', { exact: true }).fill(note);
+    await submit.press('Enter');
+    await source.getByText('终验退回意见 · ' + note, { exact: true }).waitFor();
+    await page.locator('[data-workflow-step="other-step"]').getByText('终验退回意见 · ' + note, { exact: true }).waitFor();
+    expect(await source.getByRole('button', { name: '接受此版本', exact: true }).count()).toBe(0);
+    expect(await page.evaluate(() => window.deliveryReturns)).toEqual([{ handoffId: 'fixture-task', action: 'return-delivery',
+      stepId: 'fixture-step', attempt: 3, resultDigest: 'a'.repeat(64), note }]);
+    expect(await page.evaluate(() => window.deliveryWrites())).toBe(0);
+  }), 15_000);
+
+it('hides a final return where a dependent delivery has already been signed', () =>
+  withWorkflowDeliveryFixture(async ({ openTodo }) => {
+    const page = await openTodo('return-delivery-signed', 820);
+    const queue = page.getByRole('region', { name: '需要你决定' });
+    await queue.getByRole('button', { name: /^查看待终验任务：.*核对交付 · 第 3 轮$/u }).click();
+    const decision = page.locator('[data-workflow-step="fixture-step"]').getByRole('region', { name: '终验决定', exact: true });
+    await decision.getByRole('button', { name: '接受此版本', exact: true }).waitFor();
+    expect(await decision.getByText('退回返工', { exact: true }).count()).toBe(0);
+  }), 15_000);
 
 it('opens current acceptance choices from a generic archive task', () =>
   withWorkflowDeliveryFixture(async ({ openTodo, applyWorkspaceStyles }) => {

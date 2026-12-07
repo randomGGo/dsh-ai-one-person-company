@@ -469,8 +469,43 @@ function WorkflowDeliveryAcceptance({ step, attempt, files, filesReady, fileTarg
   </div>;
 }
 
+function WorkflowDeliveryReturn({ step, attempt, affectedSteps, busy, note, onNoteChange, onReturn, onRefresh }) {
+  const [activity, setActivity] = useState(null);
+  const inFlight = useRef(false);
+  const [error, setError] = useState(false);
+  const unavailable = busy || Boolean(activity);
+  const submit = async (event) => {
+    if (inFlight.current || unavailable || error || !note.trim()) return;
+    inFlight.current = true;
+    setActivity('正在保存退回意见…');
+    try {
+      await onReturn({ stepId: step.id, attempt: attempt.attempt, resultDigest: attempt.resultDigest, note: note.trim() }, event.currentTarget);
+    } catch { setError(true); }
+    finally { inFlight.current = false; setActivity(null); }
+  };
+  const reload = async (event) => {
+    if (inFlight.current || unavailable) return;
+    inFlight.current = true;
+    setActivity('正在读取当前成果…');
+    try { await onRefresh(event.currentTarget); setError(false); } catch { setError(true); }
+    finally { inFlight.current = false; setActivity(null); }
+  };
+  return <details>
+    <summary>退回返工</summary>
+    <p>记录第 {attempt.attempt} 轮的退回意见。开始返工前需要安排执行。</p>
+    {affectedSteps.length > 1 && <p>还会把 {affectedSteps.slice(1).map(item => item.title).join('、')} 标为待返工。</p>}
+    <label>退回意见<textarea rows={3} maxLength={1000} value={note} readOnly={unavailable || error}
+      onChange={event => onNoteChange(event.target.value)} placeholder="指出需要修正的差异" /></label>
+    {activity && <p role="status">{activity}</p>}
+    {error && <p role="alert">退回暂未确认。请先打开当前成果，核对轮次与状态。</p>}
+    {error && onRefresh && <button className="button" type="button" disabled={unavailable} onClick={reload}>打开当前成果</button>}
+    <button className="button" type="button" disabled={unavailable || error || !note.trim()} onClick={submit}>记录退回</button>
+  </details>;
+}
+
 export function WorkflowDeliveryDetail({ step, review, source, agents, statusText, onViewDeliverables, onViewWorkspace, onAccept, onPreviewFile,
-  onPreviewHistoricalFile, onRefresh, onFocusReceipt, acceptanceNote = '', onAcceptanceNoteChange, nextDeliveryAction, allowInlineAcceptance = false, busy = false }) {
+  onPreviewHistoricalFile, onRefresh, onFocusReceipt, acceptanceNote = '', onAcceptanceNoteChange, onReturn, deliveryReturnSteps = [],
+  returnNote = '', onReturnNoteChange, nextDeliveryAction, allowInlineAcceptance = false, busy = false }) {
   const [fileObservations, setFileObservations] = useState(() => new Map());
   const acceptanceRef = useRef(null);
   const openAcceptance = () => focusDeliveryAcceptance(acceptanceRef.current, onFocusReceipt);
@@ -555,6 +590,8 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       busy={busy} onAccept={onAccept} onRefresh={onRefresh}
       inlineConfirmation={inlineConfirmation} inlineResult={inlineConfirmation ? result : null}
       note={acceptanceNote} onNoteChange={onAcceptanceNoteChange} acceptanceRef={acceptanceRef} onOpenAcceptance={openAcceptance} />
+    {canConfirm && onReturn && <WorkflowDeliveryReturn step={step} attempt={attempt} affectedSteps={deliveryReturnSteps}
+      busy={busy} note={returnNote} onNoteChange={onReturnNoteChange} onReturn={onReturn} onRefresh={onRefresh} />}
     {accepted && nextDeliveryAction}
     {accepted && <HistoricalRequiredFiles attempt={attempt} acceptance onPreview={onPreviewHistoricalFile}
       files={acceptedFiles.filter(file => requiredFiles.includes(file.path)).map(file => file.path)} />}
@@ -614,6 +651,12 @@ export function WorkflowDeliveryDetail({ step, review, source, agents, statusTex
       <h5>交付详情{!accepted && ` · 第 ${step.attempt} 轮`}</h5>
       <span className="delivery-review-state">{reviewState}</span>
       {reviewed && <p><b>{review?.reviewTask ? '独立审核结论' : '审核结论'}</b> · {statusText(review.decision)}</p>}
+      {step.status === 'rework' && review?.ownerDeliveryReturn && <div>
+        <p className="delivery-receipt-note"><b>终验退回意见</b> · {review.note}</p>
+        {review.history?.at(-1)?.note && <details><summary>退回前的复核结论</summary>
+          <p className="delivery-receipt-note">{review.history.at(-1).note}</p>
+        </details>}
+      </div>}
       {step.result && !artifactAttempt && <p>当前成果的指纹待核对。</p>}
       {!accepted && !inlineConfirmation && next && <p className="workflow-delivery-next"><b>下一步</b> · {next}</p>}
       {(canConfirm && !inlineConfirmation || accepted) && <button className={canConfirm ? 'button button-primary' : 'button'} type="button"

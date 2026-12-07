@@ -3202,6 +3202,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     let dispatch;
     let dispatchDetailUnavailable = false;
     const planning = input.action === 'plan';
+    const returningDelivery = input.action === 'return-delivery';
     const savingOwnerStep = input.ownerSave != null;
     const recheckingArchive = input.action === 'read-archive';
     const archiving = input.action === 'archive' || recheckingArchive;
@@ -3224,6 +3225,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             || JSON.stringify(receipt.fileEvidence ?? null) !== JSON.stringify(acceptance.fileEvidence ?? null)) {
             throw new Error('goal-workflow-delivery-acceptance-unconfirmed');
           }
+        } else if (returningDelivery) {
+          const hasReturnReceipt = (value) => {
+            const step = value?.handoffId === input.handoffId && Array.isArray(value.steps) ? value.steps.find(item => item.id === input.stepId) : null;
+            const attempt = step?.attempts?.at(-1);
+            return value?.status === 'active' && step?.status === 'rework' && attempt?.attempt === input.attempt
+              && attempt.resultDigest === input.resultDigest && attempt.review?.ownerDeliveryReturn === true && attempt.review.note === input.note;
+          };
+          try { saved = await readWithDeadline(() => adapter.updateGoalWorkflow(input)); }
+          catch { /* Reconcile the current result without writing again. */ }
+          if (!hasReturnReceipt(saved)) saved = await readWithDeadline(() => adapter.getGoalWorkflow(input.handoffId));
+          if (!hasReturnReceipt(saved)) throw new Error('goal-workflow-delivery-return-unconfirmed');
         } else if (archiving) {
           saved = await readWithDeadline(() => recheckingArchive
             ? adapter.getGoalWorkflow(input.handoffId) : adapter.updateGoalWorkflow(input));
@@ -3243,7 +3255,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           planError = goalWorkflowPlanError(reason);
           return;
         }
-        if (input.action === 'accept-delivery' || archiving || savingOwnerStep) {
+        if (input.action === 'accept-delivery' || returningDelivery || archiving || savingOwnerStep) {
           receiptError = reason || new Error(archiving ? 'goal-workflow-archive-unconfirmed' : 'goal-workflow-delivery-acceptance-unconfirmed');
           return;
         }
@@ -3300,7 +3312,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           else dispatchDetailUnavailable = true;
         }
       }
-    }, planning || savingOwnerStep || input.action === 'accept-delivery' || archiving || assigningReview || dispatching ? undefined : '目标工作流已更新');
+    }, planning || savingOwnerStep || input.action === 'accept-delivery' || returningDelivery || archiving || assigningReview || dispatching ? undefined : '目标工作流已更新');
     if (planError) throw planError;
     if (receiptError) throw receiptError;
     if (ok) {
@@ -3322,6 +3334,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       } else if (input.action === 'accept-delivery') {
         // The saved workflow already contains the acceptance receipt.
         setMessage('已保存本轮交付的用户验收');
+      } else if (returningDelivery) {
+        setMessage('已保存退回意见，相关步骤待返工。');
       } else if (archiving) {
         setMessage(saved.status === 'archived' ? '工作流已归档' : '工作流尚未归档，可核对后再提交。');
       } else if (!planning && !savingOwnerStep) {

@@ -3675,7 +3675,7 @@ export class WorkbenchStore {
           authorization.goalWorkflowStage = { grantId: task.grant_id, rootHandoffId: task.root_handoff_id,
             requestId: task.request_id, handoffId, stepId: task.step_id, attempt: task.attempt, role: task.role,
             agentId: task.agent_id, ...(authorization.allowDshFileTools && policy.fileTools ? { fileTools: policy.fileTools } : {}),
-            ...(task.role === 'reviewer' && policy.routineRework?.finalTextReview && !policy.fileTools
+            ...(task.role === 'reviewer' && (policy.finalTextReview === true || policy.routineRework?.finalTextReview === true) && !policy.fileTools
               && !authorization.allowDshFileTools && !authorization.allowArchiveExcerpts ? { finalTextReview: true } : {}) };
         }
       }

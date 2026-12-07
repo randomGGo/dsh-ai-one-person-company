@@ -22,6 +22,29 @@ export function pendingWorkflowDeliveryAcceptances(workflow) {
   });
 }
 
+export function returnableWorkflowDeliverySteps(workflow, stepId) {
+  if (workflow?.status !== 'complete' || !workflow.handoffId || !Array.isArray(workflow.steps)) return [];
+  const index = workflow.steps.findIndex((step) => step?.id === stepId);
+  if (index < 0) return [];
+  const current = workflow.steps[index];
+  const currentAttempt = currentReviewedDelivery(current);
+  if (!currentAttempt || currentAttempt.status !== 'accepted' || currentAttempt.review?.reviewedBy?.source !== 'agent'
+    || currentAttempt.deliveryAcceptance || currentAttempt.result.submittedBy?.source !== 'workflow-continuation') return [];
+  const affected = workflow.steps.slice(index);
+  if (affected.some((step) => {
+    const attempt = currentReviewedDelivery(step);
+    return !attempt || attempt.status !== 'accepted' || attempt.review?.reviewedBy?.source !== 'agent'
+      || attempt.deliveryAcceptance || attempt.result.submittedBy?.source !== 'workflow-continuation'
+      || (step.executionKind !== undefined && step.executionKind !== 'local_text')
+      || step.requiredFiles?.length || attempt.result.recoveredFiles
+      || step.review.fileDelivery || attempt.review.fileDelivery;
+  }) || workflow.steps.some((step) => (step.executionKind !== undefined && step.executionKind !== 'local_text')
+    || step.requiredFiles?.length || step.attempts?.some((item) => item.executionKind && item.executionKind !== 'local_text'
+      || item.result?.recoveredFiles || item.result && item.result.submittedBy?.source !== 'workflow-continuation'
+      || item.review?.fileDelivery))) return [];
+  return affected;
+}
+
 function acceptedDeliveryReceipts(workflow) {
   if (!['complete', 'archived'].includes(workflow?.status) || !workflow.handoffId || !Array.isArray(workflow.steps)) return [];
   return workflow.steps.flatMap((step) => {
