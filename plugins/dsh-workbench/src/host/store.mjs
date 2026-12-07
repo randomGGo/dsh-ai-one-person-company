@@ -2800,9 +2800,9 @@ export class WorkbenchStore {
       JOIN workbench_ceo_goal_plans plan ON plan.target_id=automation.target_id AND plan.handoff_id=automation.plan_handoff_id
       WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
         AND automation.pause_reason IN ('needs-file-workspace','execution-budget')
-        ${hasContinuations ? `AND NOT EXISTS (SELECT 1 FROM workbench_goal_workflow_continuations grant_record
-          WHERE grant_record.root_handoff_id=link.handoff_id)` : ''}
-    ) AS ceo_pause_reason` : '';
+    ) AS ceo_pause_reason${hasContinuations ? `, EXISTS (
+      SELECT 1 FROM workbench_goal_workflow_continuations grant_record WHERE grant_record.root_handoff_id=link.handoff_id
+    ) AS ceo_continuation_issued` : ''}` : '';
     const join = includeHandoffIds ? 'LEFT JOIN workbench_unassigned_target_handoffs link ON link.target_id=target.id' : '';
     return this.db.prepare(`SELECT target.*${projection} FROM workbench_unassigned_targets target
       ${join} ORDER BY target.created_at DESC`).all()
@@ -2813,7 +2813,8 @@ export class WorkbenchStore {
         return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds,
           ...(row.ceo_plan_applied && { ceoPlanApplied: true }),
           ...(row.ceo_pause_reason === 'needs-file-workspace' && { ceoWorkspaceRequired: true }),
-          ...(row.ceo_pause_reason === 'execution-budget' && { ceoBudgetRequired: true }) };
+          ...(row.ceo_pause_reason === 'execution-budget' && { ceoBudgetRequired: true }),
+          ...(row.ceo_pause_reason && row.ceo_continuation_issued && { ceoContinuationIssued: true }) };
       });
   }
 

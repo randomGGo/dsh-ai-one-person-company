@@ -129,7 +129,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   </details>;
 }
 
-export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, useGoalAsPlanTitle, ceoWorkspaceRequired = false, ceoBudgetRequired = false, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, useGoalAsPlanTitle, ceoWorkspaceRequired = false, ceoBudgetRequired = false, ceoContinuationIssued = false, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
   onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, liveRevision, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, onConfigureStepAgent, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
@@ -734,7 +734,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     ? '已全部终验' : '步骤复核已完成';
   const pendingCount = unconfirmedDeliveries.length;
   const parentLink = workflowParentLink(handoff, workflow);
-  const ceoAuthorizationPending = waitingForDispatch && (ceoWorkspaceRequired || ceoBudgetRequired);
+  const ceoAuthorizationPending = waitingForDispatch && !ceoContinuationIssued && (ceoWorkspaceRequired || ceoBudgetRequired);
   const continuationPanel = workflow?.status === 'active' && adapter.getGoalWorkflowContinuation
     ? <GoalWorkflowContinuationPanel adapter={adapter} handoff={handoff} ceoWorkspaceRequired={ceoWorkspaceRequired}
       ceoBudgetRequired={ceoBudgetRequired} issueAttempts={issueAttempts} onIssueChange={onIssueChange}
