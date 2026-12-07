@@ -128,6 +128,7 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
     sessionId: reviewHandoff.execution.sessionId, requestId: reviewHandoff.execution.requestId });
   expect(JSON.parse(context.split('\n')[1])).toMatchObject({
     role: 'reviewer', goal: target.goal, result: { summary: '合成交付内容' },
+    acceptanceItems: expect.arrayContaining([expect.objectContaining({ criterion: expect.stringContaining('原始交办核对') })]),
   });
   expect(context).toContain('用户交办原文');
   expect(context).toContain('产品名、入口、状态、计数和复试建议须有依据');
@@ -218,9 +219,11 @@ it.each(['malformed', 'wrong-check', 'revoked'])('cannot use a %s native text re
   expect(await product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId: reviewer.execution.sessionId,
     requestId: reviewer.execution.requestId, provider: 'fixed-provider', model })).toMatchObject({ authorized: true });
   if (variant === 'revoked') store.revokeNativeTextAuthorization(reviewer.id, native.authorizationId);
-  const itemId = variant === 'wrong-check' ? 'another-review-check' : workflow.get(root).steps[0].acceptanceItems[0].id;
+  const checks = workflow.get(root).steps[0].acceptanceItems.map((item, index) => ({
+    itemId: variant === 'wrong-check' && index === 0 ? 'another-review-check' : item.id, status: 'passed', evidence: '核对原文',
+  }));
   const summary = variant === 'malformed' ? '同意' : JSON.stringify({
-    decision: 'accept', note: '逐项核对', checks: [{ itemId, status: 'passed', evidence: '核对原文' }],
+    decision: 'accept', note: '逐项核对', checks,
   });
   await complete(reviewer.id, { version: 1, summary, metrics: [] });
   expect(store.getHandoff(reviewer.id).execution).toMatchObject({ status: 'completed', result: { summary } });
@@ -242,9 +245,10 @@ it('preserves both mixed review findings as pending and does not automatically r
   const reviewer = store.getHandoff(starts.at(-1));
   expect(await product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId: reviewer.execution.sessionId,
     requestId: reviewer.execution.requestId, provider: 'fixed-provider', model })).toMatchObject({ authorized: true });
-  const [first, second] = workflow.get(root).steps[0].acceptanceItems;
+  const [first, second, original] = workflow.get(root).steps[0].acceptanceItems;
   const checks = [{ itemId: first.id, status: 'rework', evidence: '正文漏掉了安装步骤。' },
-    { itemId: second.id, status: 'pending_verification', evidence: '未给出资料来源。' }];
+    { itemId: second.id, status: 'pending_verification', evidence: '未给出资料来源。' },
+    { itemId: original.id, status: 'rework', evidence: '提交的安装提示没有完整覆盖原始交办。' }];
   const summary = JSON.stringify({ decision: 'rework', note: '补齐安装步骤及出处。', checks });
   await complete(reviewer.id, { version: 1, summary, metrics: [] });
   expect(workflow.get(root).steps[0]).toMatchObject({ status: 'submitted', review: { decision: 'pending_verification', checks } });
@@ -298,7 +302,9 @@ it('replans an over-split operation card once inside the original handoff and ke
   expect(starts).toEqual([ceo.handoffId, retry.handoffId, assigned.receipt.firstTaskId]);
   expect(store.getHandoff(assigned.receipt.firstTaskId).agentId).toBe(original.ownerId);
   expect(createGoalWorkflowService(store).get(assigned.receipt.handoffId).steps).toEqual([expect.objectContaining({
-    title: steps.map(step => step.title).join('、'), acceptance: steps.flatMap(step => step.checks).join('\n'),
+    title: steps.map(step => step.title).join('、'),
+    acceptanceItems: [...steps.flatMap(step => step.checks).map(criterion => expect.objectContaining({ criterion })),
+      expect.objectContaining({ criterion: expect.stringContaining('原始交办核对：') })],
   })]);
   expect(store.db.prepare('SELECT max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
     .get(assigned.receipt.handoffId)).toMatchObject({ max_model_requests: 7 });

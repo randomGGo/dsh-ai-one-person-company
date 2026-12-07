@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 async function fixture({ goal = 'Synthetic software delivery', stepTitle = 'Write a result file', acceptance = 'File exists\nContents match the requirement',
-  acceptanceScenarios, acceptanceRoleGuides, steps = null, ceoPlan = false } = {}) {
+  acceptanceScenarios, acceptanceRoleGuides, steps = null, ceoPlan = false, checkOriginalGoal = false } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-task-context-'));
   const store = new WorkbenchStore(stateDir);
   resources.push({ store, stateDir });
@@ -36,7 +36,7 @@ async function fixture({ goal = 'Synthetic software delivery', stepTitle = 'Writ
   const workflow = createGoalWorkflowService(store);
   const planSteps = steps ?? [{ title: stepTitle, acceptance, ...(acceptanceScenarios ? { acceptanceScenarios } : {}),
     ...(acceptanceRoleGuides ? { acceptanceRoleGuides } : {}) }];
-  const plan = ceoPlan ? workflow.planFromCeo(root.id, planSteps)
+  const plan = ceoPlan ? workflow.planFromCeo(root.id, planSteps, { checkOriginalGoal })
     : workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized', steps: planSteps });
   const step = plan.steps[0];
   const start = (id, sessionId = randomUUID()) => {
@@ -105,6 +105,36 @@ it('keeps long CEO acceptance in executor and independent reviewer context', asy
   expect(f.store.getHandoff(assignment.reviewHandoffId).goal.length).toBeLessThan(500);
   const reviewing = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(assignment.reviewHandoffId)).split('\n')[1]);
   expect(reviewing.acceptanceItems).toEqual(executing.acceptanceItems);
+});
+
+it('makes an omitted original requirement independently reviewable on a single automated text deliverable', async () => {
+  const goal = '交付操作卡，写明运行环境和启动入口，说明等待退出时如何处理。';
+  const f = await fixture({ goal, ceoPlan: true, checkOriginalGoal: true, acceptance: '写明启动入口' });
+  const [planned, originalGoal] = f.step.acceptanceItems;
+  expect(planned.criterion).toBe('写明启动入口');
+  expect(originalGoal.criterion).toContain('原始交办');
+  expect(f.step.acceptance).toBe(`写明启动入口\n${originalGoal.criterion}`);
+  const child = f.dispatch();
+  f.complete(child, '打开维护包中的启动入口。');
+  const assignment = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: f.step.id, reviewerAgentId: f.reviewer.id });
+  const context = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(assignment.reviewHandoffId)).split('\n')[1]);
+  expect(context.acceptanceItems).toEqual([planned, originalGoal]);
+  const input = { handoffId: f.root.id, action: 'review', stepId: f.step.id, attempt: context.attempt, resultDigest: context.resultDigest };
+  const listedCheck = { itemId: planned.id, status: 'passed', evidence: '已经写明启动入口。' };
+  expect(() => f.workflow.update({ ...input, decision: 'accept', note: '方案内验收已通过。', checks: [listedCheck] }))
+    .toThrow('goal-workflow-review-result-binding-required');
+  const returned = f.workflow.update({ ...input, decision: 'rework', note: '补充运行环境和等待退出的操作。',
+    checks: [listedCheck, { itemId: originalGoal.id, status: 'rework', evidence: '正文漏掉了运行环境和等待退出。' }] });
+  expect(returned.steps[0].status).toBe('rework');
+  expect(returned.steps[0].review.checks.at(-1)).toMatchObject({ itemId: originalGoal.id, status: 'rework' });
+});
+
+it.each([
+  { kind: 'multiple work stages', steps: [{ title: '准备文稿', acceptance: '准备资料' }, { title: '完成文稿', acceptance: '交付正文' }] },
+  { kind: 'file delivery', steps: [{ title: '保存文稿', acceptance: '有目标文件', executionKind: 'file_write', requiredFiles: ['guide.md'] }] },
+])('keeps $kind on the original criteria', async ({ steps }) => {
+  const f = await fixture({ ceoPlan: true, checkOriginalGoal: true, steps });
+  expect(f.steps.map(step => step.acceptanceItems.map(item => item.criterion))).toEqual(steps.map(step => [step.acceptance]));
 });
 
 it('binds dispatch-time scenarios and later evidence to the same acceptance item', async () => {
