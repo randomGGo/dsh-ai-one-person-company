@@ -416,7 +416,7 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'needs-clarification': 'CEO 有一项会影响交付的事项需要确认。',
     'native-not-ready': 'DSH 文本模型未就绪，任务目标已保存。',
     'model-scope-changed': '模型线路与已核对范围不同，等待重新核对。',
-    'execution-budget': '本次交办达到模型请求上限，等待处理。',
+    'execution-budget': '当前模型请求额度不足以覆盖执行和独立复核。',
     'independent-reviewer-required': '没有可用的独立复核 Agent，等待补充安排。',
     'needs-file-workspace': '该任务需要指定文件工作区后才能继续。',
     'staffing-unavailable': '人事岗位暂不可用，CEO 会保留目标和当前进度。',
