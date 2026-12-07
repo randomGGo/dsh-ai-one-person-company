@@ -184,14 +184,22 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       const summary = activeWorkflowStep(workflow, row.updated_at);
       if (!summary) continue;
       steps.push(summary);
+      const step = workflow.steps.find(item => item?.id === summary.stepId);
       if (summary.status === 'dispatched') {
-        const step = workflow.steps.find(item => item?.id === summary.stepId);
         const progress = workflowExecutionProgress(step, roots.get(summary.handoffId), tasks.get(step?.childHandoffId));
         if (progress) summary.executionProgress = progress;
       } else if (summary.status === 'submitted' && summary.attempt) {
-        const step = workflow.steps.find(item => item?.id === summary.stepId);
         delete summary.reviewProgress; // Persisted workflow JSON is not the source of the live assignment.
         submitted.set(summary.handoffId, { summary, step });
+      } else if (summary.status === 'rework' && step.review?.reviewedBy?.source === 'agent' && step.review.attempt === summary.attempt) {
+        const receipt = step.review.reviewTask;
+        const reviewer = receipt?.handoffId && tasks.get(receipt.handoffId);
+        if (reviewer?.execution?.status === 'completed' && reviewer.agentId === receipt.reviewerAgentId
+          && reviewer.agentId !== step.assigneeId && reviewer.cardId === roots.get(summary.handoffId).cardId
+          && receipt.sessionId && reviewer.execution.sessionId === receipt.sessionId
+          && receipt.requestId && reviewer.execution.requestId === receipt.requestId) {
+          summary.returnedReviewHandoffId = reviewer.id;
+        }
       }
     }
     if (!submitted.size) return steps;
