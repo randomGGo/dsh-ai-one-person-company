@@ -88,3 +88,56 @@ it('shows one verified DSH entry on a completed child and none without a session
     await browser.close();
   }
 }, 12000);
+
+it('opens the latest CEO task without changing the priority filter or selecting a child session', async () => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import React, { useState } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { AssignmentTasks } from './AssignmentDesk.jsx';
+        const latest = { id: 'latest-root', goal: '合成标签交付' };
+        const child = { id: 'latest-executor', goal: latest.goal };
+        const older = { id: 'older-root', goal: '需要决定的旧交办' };
+        const unrelated = { id: 'unrelated-root', goal: latest.goal };
+        const handoffs = [child, unrelated, latest, older];
+        function Desk() {
+          const [group, setGroup] = useState();
+          return <AssignmentTasks handoffs={handoffs} attributionGoals={new Map()} goalNextSteps={new Map()}
+            targets={[{ id: 'draft', goal: '还没有安排的目标' },
+              { handoffId: unrelated.id }, { handoffId: latest.id, ceoPlanApplied: true },
+              { handoffId: older.id, ceoPlanApplied: true }]}
+            needsWorkflowDecision={new Set([older.id])} workflowActionChildren={new Set([child.id])}
+            statusForTask={() => 'completed'} completedWorkflowIds={new Set([latest.id])}
+            onOpenTask={task => { window.openedTask = task.id; }} selectedGroup={group} onGroupChange={setGroup} />;
+        }
+        createRoot(document.getElementById('root')).render(<Desk />);
+      `,
+      resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
+      loader: 'jsx',
+    },
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+    loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"test"' },
+  });
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(3000);
+    await page.setContent('<!doctype html><html lang="zh"><body><main id="root"></main></body></html>');
+    await page.addScriptTag({ content: outputFiles[0].text });
+    const latest = page.getByRole('button', { name: '最近交办：合成标签交付' });
+    await latest.press('Enter');
+    expect(await page.evaluate(() => window.openedTask)).toBe('latest-root');
+    expect(await page.getByRole('button', { name: /待我处理/u }).getAttribute('aria-pressed')).toBe('true');
+    await page.getByRole('group', { name: '筛选任务状态' }).getByRole('button', { name: /已完成/u }).click();
+    expect(await latest.count()).toBe(0);
+    expect(await page.locator('[data-desk-handoff-id="latest-root"]').count()).toBe(1);
+    expect(await page.locator('[data-desk-handoff-id="latest-executor"]').count()).toBe(0);
+  } finally {
+    await browser.close();
+  }
+}, 12000);
