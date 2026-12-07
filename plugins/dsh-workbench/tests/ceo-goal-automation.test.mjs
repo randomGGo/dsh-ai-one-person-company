@@ -224,6 +224,28 @@ it.each(['malformed', 'wrong-check', 'revoked'])('cannot use a %s native text re
   expect(starts).toHaveLength(3);
 });
 
+it('preserves both mixed review findings as pending and does not automatically rework', async () => {
+  const { store, save, begin, read, complete, product, starts } = await fixture();
+  const target = await save('替 AI一人公司 写公开安装提示，只交正文');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '用已有业务', cardRef: 'C1',
+    steps: [{ title: '完成本次交付', checks: ['覆盖已确认的目标', '核实资料来源'] }] });
+  const root = (await read(target.id)).receipt.handoffId;
+  await complete(starts.at(-1), { version: 1, summary: '待核对正文', metrics: [] });
+  const workflow = createGoalWorkflowService(store);
+  const reviewer = store.getHandoff(starts.at(-1));
+  expect(await product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId: reviewer.execution.sessionId,
+    requestId: reviewer.execution.requestId, provider: 'fixed-provider', model })).toMatchObject({ authorized: true });
+  const [first, second] = workflow.get(root).steps[0].acceptanceItems;
+  const checks = [{ itemId: first.id, status: 'rework', evidence: '正文漏掉了安装步骤。' },
+    { itemId: second.id, status: 'pending_verification', evidence: '未给出资料来源。' }];
+  const summary = JSON.stringify({ decision: 'rework', note: '补齐安装步骤及出处。', checks });
+  await complete(reviewer.id, { version: 1, summary, metrics: [] });
+  expect(workflow.get(root).steps[0]).toMatchObject({ status: 'submitted', review: { decision: 'pending_verification', checks } });
+  expect(store.getHandoff(reviewer.id).execution.result.summary).toBe(summary);
+  expect(starts).toHaveLength(3);
+});
+
 it('reserves enough requests for later stages or pauses before starting an underfunded plan', async () => {
   const { store, save, begin, read, complete, starts } = await fixture();
   const run = async (deliverables) => {

@@ -903,10 +903,15 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     let outcome;
     try { outcome = JSON.parse(handoff.execution.result.summary); } catch { return; }
     if (!ownKeysAre(outcome, ['decision', 'note', 'checks'], ['decision', 'note'])) return;
+    // Keep the model's evidence and retain mixed findings as pending instead of triggering rework.
+    const statuses = Array.isArray(outcome.checks) ? outcome.checks.map(check => check?.status) : [];
+    const decision = outcome.decision === 'rework' && statuses.includes('rework')
+      && statuses.includes('pending_verification') && !statuses.includes('check_failed')
+      ? 'pending_verification' : outcome.decision;
     const { sessionId, requestId } = handoff.execution;
     const { rootHandoffId, stepId, attempt, resultDigest, reviewerAgentId } = assignment;
     try {
-      applyUpdate({ ...outcome, handoffId: rootHandoffId, action: 'review', stepId, attempt, resultDigest }, {
+      applyUpdate({ ...outcome, decision, handoffId: rootHandoffId, action: 'review', stepId, attempt, resultDigest }, {
         actorId: reviewerAgentId, source: 'agent', sessionId, taskId: handoff.id,
         reviewTask: { handoffId: handoff.id, sessionId, requestId, reviewerAgentId },
       });
