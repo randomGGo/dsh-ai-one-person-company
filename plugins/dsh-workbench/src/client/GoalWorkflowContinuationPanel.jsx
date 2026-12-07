@@ -516,7 +516,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
   const fileChoicesAvailable = Boolean(fileOptions?.workspaces?.length && fileOptions?.permissionPresets?.length);
-  const automaticTextRenewal = renewing && (grant?.reason === 'owner-delivery-returned'
+  const automaticTextRenewal = renewing && (recoveredTextRework || grant?.reason === 'owner-delivery-returned'
     || ['dispatch-budget-exhausted','model-request-budget-exhausted'].includes(grant?.reason)
       && workflow.steps.some(step => step.status === 'rework' && step.review?.reviewedBy?.source === 'agent' && step.review?.reviewTask?.handoffId))
     && (grant.policy?.finalTextReview === true || grant.policy?.routineRework?.finalTextReview === true)
