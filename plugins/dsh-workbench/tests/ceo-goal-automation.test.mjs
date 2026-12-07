@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it } from 'vitest';
+import { CeoGoalPlan } from '../src/client/CeoGoalPlan.jsx';
 import { createDesktopProduct } from '../src/host/desktop-product.mjs';
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { HandoffExecutor, buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
@@ -466,6 +469,32 @@ it.each([
   expect(await read(target.id)).toMatchObject({ status: 'ready',
     automation: { status: 'needs-approval', reason: 'execution-boundary' } });
   expect(starts).toEqual([ceo.handoffId]);
+});
+
+it('keeps a paused major proposal out of the normal Owner dispatch path', async () => {
+  const { store, save, begin, read, complete, starts, call } = await fixture();
+  const goal = '为合成试用项目追加预算 300 元。';
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'new', projectName: '合成试用项目', title: '合成试用预算',
+    reason: '建议创建预算工作项', memberRef: 'M1', steps: oneStep });
+  const paused = await read(target.id);
+  expect(paused).toMatchObject({ status: 'ready', automation: { status: 'needs-approval', reason: 'execution-boundary' } });
+  const cardsBefore = store.listCards();
+  const tasksBefore = store.db.prepare('SELECT id FROM workbench_handoffs ORDER BY rowid').all();
+  expect(() => call('applyCeoGoalPlan', { targetId: target.id, handoffId: paused.handoffId,
+    proposalDigest: paused.proposalDigest, plan: { ...paused.proposal, ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID } }))
+    .toThrow('ceo-plan-execution-boundary');
+  expect(store.listCards()).toEqual(cardsBefore);
+  expect(store.db.prepare('SELECT id FROM workbench_handoffs ORDER BY rowid').all()).toEqual(tasksBefore);
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+  expect(starts).toEqual([ceo.handoffId]);
+  const markup = renderToStaticMarkup(createElement(CeoGoalPlan, {
+    adapter: {}, target: { id: target.id, goal, ceoGoalProgress: paused }, agents: store.listAgents(),
+  }));
+  expect(markup).toContain('执行步骤超出当前授权范围');
+  expect(markup).toContain(oneStep[0].title);
+  expect(markup).not.toContain('确认方案并派发第一步');
 });
 
 it('requires an external delivery decision even when CEO only asks where to file the task', async () => {

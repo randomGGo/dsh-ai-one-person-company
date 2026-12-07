@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { normalizeCeoGoalPlan, parseCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
 import { agentInput } from '../client/schemas.mjs';
-import { ceoGoalRouting } from './ceo-goal-routing.mjs';
+import { ceoGoalRequiresDecision, ceoGoalRouting } from './ceo-goal-routing.mjs';
 import { createCeoGoalAutomation } from './ceo-goal-automation.mjs';
 import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
 
@@ -183,6 +183,9 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       const current = read(targetId);
       if (current.status !== 'ready' || current.handoffId !== handoffId || current.proposalDigest !== proposalDigest) {
         throw new Error('ceo-plan-stale');
+      }
+      if (current.scope.automated && ceoGoalRequiresDecision(store.getUnassignedTarget(targetId).goal)) {
+        throw new Error('ceo-plan-execution-boundary');
       }
       const expected = targetRow.get(targetId);
       let card;
