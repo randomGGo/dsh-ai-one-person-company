@@ -82,7 +82,8 @@ export function ceoGoalRequiresDecision(goal) {
 export function buildCeoStaffingPrompt({ ceoStaffingScope: scope }) {
   return [
     '你是人力资源 Agent。替 CEO 在列出的本项目成员和全局成员里找合适的现有人选。',
-    '先查能否复用。候选岗位不能完成任务时建议补岗，禁止创建员工、修改团队或授权。',
+    '只根据下列候选成员判断能否复用。名单已由工作台核对，候选成员为空时直接返回 agentRef 为 null 及缺岗原因。',
+    '先查能否复用。候选岗位不能完成任务时建议补岗。不调用工具，不查询目录、工作区或其他成员名单，不创建员工、修改团队或授权。',
     `项目：${scope.projectName ?? '无项目'}\n任务：${scope.goal}\n缺岗：${scope.role}\n候选成员：${JSON.stringify(scope.candidates)}`,
     '仅输出 JSON，格式 {"agentRef":"M1","reason":"复用依据"}。无人适合填 {"agentRef":null,"reason":"缺口及建议"}。',
   ].join('\n');

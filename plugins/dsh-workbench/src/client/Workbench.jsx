@@ -4550,18 +4550,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return { deliveries, activity, completedDelivery, activeStep };
   };
   const selectedWorkflow = selectedTask ? workflowProgressFor(selectedTask) : null;
-  const pendingSessionStep = selectedWorkflow?.deliveries.length === 1 ? selectedWorkflow.deliveries[0] : null;
-  const activeSessionStep = selectedWorkflow?.activeStep ?? pendingSessionStep;
-  const sessionRelations = activeSessionStep ? (workspace.workflowTaskRelations ?? []).filter(relation =>
-    relation.parentHandoffId === selectedTask.id && relation.stepId === activeSessionStep.stepId
-    && relation.attempt === activeSessionStep.attempt) : [];
-  const sessionReviewRound = activeSessionStep?.reviewProgress?.reviewRound
-    ?? (activeSessionStep === pendingSessionStep ? Math.max(0, ...sessionRelations.map(relation => relation.reviewRound ?? 0)) : 0);
-  const activeSessionTasks = sessionRelations.flatMap(relation => {
-    const reviewer = relation.role === 'reviewer';
-    if (reviewer && (!sessionReviewRound || relation.reviewRound !== sessionReviewRound)) return [];
-    const task = relatedHandoffs.find(item => item.id === relation.handoffId && item.cardId === selectedTask.cardId);
-    return task?.execution?.sessionId ? [{ task, label: reviewer ? '打开复核 DSH 会话' : '打开执行 DSH 会话' }] : [];
+  const activeSessionStep = selectedWorkflow?.activeStep;
+  const sessionSteps = activeSessionStep ? [activeSessionStep] : selectedWorkflow?.deliveries ?? [];
+  const activeSessionTasks = sessionSteps.flatMap(step => {
+    const relations = (workspace.workflowTaskRelations ?? []).filter(relation =>
+      relation.parentHandoffId === selectedTask.id && relation.stepId === step.stepId && relation.attempt === step.attempt);
+    const reviewRound = step.reviewProgress?.reviewRound
+      ?? (activeSessionStep ? 0 : Math.max(0, ...relations.map(relation => relation.reviewRound ?? 0)));
+    return relations.flatMap(relation => {
+      const reviewer = relation.role === 'reviewer';
+      if (reviewer && (!reviewRound || relation.reviewRound !== reviewRound)) return [];
+      const task = relatedHandoffs.find(item => item.id === relation.handoffId && item.cardId === selectedTask.cardId);
+      const action = reviewer ? '打开复核 DSH 会话' : '打开执行 DSH 会话';
+      const label = sessionSteps.length > 1 ? `${step.stepTitle} · ${action}` : action;
+      return task?.execution?.sessionId ? [{ task, label }] : [];
+    });
   });
   const renderTaskSession = (task, action = '打开 DSH 会话') => {
     const sessionId = task.execution?.sessionId;
