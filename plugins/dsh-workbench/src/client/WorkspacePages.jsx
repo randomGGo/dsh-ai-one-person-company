@@ -2410,7 +2410,7 @@ function AcceptedDeliveryHistory({ receipts, handoffById, cardById, displayGoals
   </section>;
 }
 
-export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, savedGoalAttribution, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, workflowTaskRelations = EMPTY_TODO_RECORDS, workflowActionChildren, pendingCount, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, showingAcceptance = false, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
+export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoffs = EMPTY_TODO_RECORDS, cards, displayGoals, canArrangeSavedAssignment, attributionHistory, savedGoalAttribution, reviewRequests = EMPTY_TODO_RECORDS, workflowDecisions = EMPTY_TODO_RECORDS, pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, ceoTargetsByHandoff, workflowTaskRelations = EMPTY_TODO_RECORDS, workflowActionChildren, pendingCount, osActionProposals = EMPTY_TODO_RECORDS, executionPermissionRequests = EMPTY_TODO_RECORDS, nativeTextAuthorizations = EMPTY_TODO_RECORDS, goalWorkflowDecisionCapability = false, busy, onViewHandoff, reviewReadFeedback, taskReadFeedback, executionStatus, formatDate, children, primaryComposer, pendingGoals, focusedGoal, composerOpen = false, composerHasDraft = false, composerTriggerRef, previewArchiveSummary, previewArchiveSummaryCapability, onRunArchiveSummary, onRefreshArchiveSummary, modelTrialDisclosure, modelTrialProps, longTermContractProps, onCompose, searchState, showingAcceptance = false, onSearchStateChange, resultSummaryRevision, readResultSummaries, onRefreshWorkspace, refreshBlocked = false, executionQueueWait }) {
   const [localSearchState, setLocalSearchState] = useState({ filter: 'followUp', query: '' });
   const { filter, query } = showingAcceptance ? { filter: 'followUp', query: '' } : searchState ?? localSearchState;
   const hasReadableTasks = handoffs.length > 0;
@@ -2473,11 +2473,12 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
       permission: permissionByTask.get(item.id), authorization: authorizationByTask.get(item.id), deliveries: deliveryByTask.get(item.id), completedWorkflowIds,
       completedDelivery: completedDeliveryByTask?.get(item.id), activeStep: activeWorkflowByTask?.get(item.id), executionQueueWait,
       arrangeSavedAssignment: canArrangeSavedAssignment?.(item), attributionHistory: attributionHistory?.has(item.id),
+      ceoTarget: ceoTargetsByHandoff?.get(item.id),
     })]));
     const waitingCount = taskList.filter(task => activityById.get(task.id)?.waiting).length;
     return { allGroups, followUpIds, pendingUserDecisions, pendingGoalWorkflowDecisions, decisionCount, handoffById,
       activeCount, failedCount, queuedCount, activityById, waitingCount };
-  }, [handoffs, taskList, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, workflowActionChildren, executionQueueWait, canArrangeSavedAssignment, attributionHistory]);
+  }, [handoffs, taskList, reviewRequests, workflowDecisions, pendingDeliveryAcceptances, osActionProposals, executionPermissionRequests, nativeTextAuthorizations, completedWorkflowIds, completedDeliveryByTask, activeWorkflowByTask, ceoTargetsByHandoff, workflowActionChildren, executionQueueWait, canArrangeSavedAssignment, attributionHistory]);
   const decisionHeading = pendingGoalWorkflowDecisions.some((decision) => decision.needsBindingReview === true)
     ? '需要你处理' : '需要你决定';
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
@@ -2900,7 +2901,7 @@ function TaskList({ items, cards, displayGoals, busy, onView, executionStatus, f
     const failure = failedExecutionDetails(item);
     const activity = activityById?.get(item.id);
     const workflowFollowUp = activity?.displayStatus === 'workflow_followup';
-    const nextAction = numberKind ? null : activity?.nextAction;
+    const nextAction = numberKind && activity?.nextAction?.kind !== 'workflow-authorization' ? null : activity?.nextAction;
     const target = nextAction && handoffById?.get(nextAction.handoffId);
     const canOpenAction = todoActionMatchesTask(nextAction, target) && (!nextAction.deliveries || Boolean(card));
     const goal = goals[index];

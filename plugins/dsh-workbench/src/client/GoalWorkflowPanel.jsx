@@ -734,11 +734,24 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     ? '已全部终验' : '步骤复核已完成';
   const pendingCount = unconfirmedDeliveries.length;
   const parentLink = workflowParentLink(handoff, workflow);
+  const ceoAuthorizationPending = waitingForDispatch && (ceoWorkspaceRequired || ceoBudgetRequired);
+  const continuationPanel = workflow?.status === 'active' && adapter.getGoalWorkflowContinuation
+    ? <GoalWorkflowContinuationPanel adapter={adapter} handoff={handoff} ceoWorkspaceRequired={ceoWorkspaceRequired}
+      ceoBudgetRequired={ceoBudgetRequired} issueAttempts={issueAttempts} onIssueChange={onIssueChange}
+      workflow={workflow} agents={agents} decisionCapability={decisionCapability === true} busy={busy}
+      onViewHandoff={(action, trigger) => openWorkflowSourceHandoff(action, handoffs, onViewHandoff, trigger,
+        () => setError('当前来源任务或原执行记录尚未匹配。请刷新工作台后再核对。'))}
+      onUpdated={async () => {
+        const updated = await adapter.getGoalWorkflow(handoff.id);
+        if (updated) setWorkflow(updated);
+        await onRefreshWorkspace?.();
+      }} /> : null;
   return <><section ref={workflowRegion} tabIndex={-1} id={`task-diagnostic-workflow-${handoff.id}`} className="team-workflow-details goal-workflow" aria-label="目标工作流"
     onFocus={(event) => {
       if (event.target === event.currentTarget && firstPlanInput.current) onFocusPlanInput?.(firstPlanInput.current, event.currentTarget);
     }}>
-    <h4>分工与验收</h4>
+    <h4>{ceoAuthorizationPending ? (ceoWorkspaceRequired ? '待工作区授权' : '待追加执行授权') : '分工与验收'}</h4>
+    {ceoAuthorizationPending && continuationPanel}
     {stepFocusMessage && <p role="status">{stepFocusMessage}</p>}
     {deliveryFocusMessage && <p role="status">{deliveryFocusMessage}</p>}
     {planStatus?.phase === 'complete' && waitingForDispatch && <p role="status">{planStatus.message}</p>}
@@ -858,12 +871,12 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         onClick={event => onViewHandoff(parentLink.task, { ...parentLink.options, trigger: event.currentTarget })}>返回主任务</button>}
     </div> : <>
       <div className="workflow-status-summary">
-        <p aria-live="polite" data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>
+        {!ceoAuthorizationPending && <p aria-live="polite" data-workflow-action-focus={workflow.status === 'archived' ? 'archive' : undefined} tabIndex={workflow.status === 'archived' ? -1 : undefined}>
           状态：{archiveUnconfirmed ? '归档结果待核对' : workflow.status === 'complete' ? completedStatus
             : waitingForDispatch ? '待派发' : statusText(workflow.status)}
           {!archiveUnconfirmed && pendingCount > 0 && ` · ${pendingCount} 个步骤待终验`}
           {workflow.archivedAt ? ` · ${formatDate(workflow.archivedAt)}` : ''}
-        </p>
+        </p>}
         {canAcceptDelivery && pendingCount === 1 && <button className="button" type="button" disabled={busy}
           onClick={() => openDeliveryAcceptance(unconfirmedDeliveries[0].stepId)}>前往验收</button>}
         {canAcceptDelivery && pendingCount > 1 && <details ref={pendingAcceptancePicker}>
@@ -1271,15 +1284,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         <button className="button" type="button" disabled={busy} onClick={event => act({ action: 'archive' }, event.currentTarget)}>仍要归档</button>
       </details> : <button className="button" type="button" disabled={busy} data-workflow-action-focus="archive"
         onClick={event => act({ action: 'archive' }, event.currentTarget)}>归档工作流</button>)}
-      {workflow.status === 'active' && adapter.getGoalWorkflowContinuation && <GoalWorkflowContinuationPanel adapter={adapter} handoff={handoff} ceoWorkspaceRequired={ceoWorkspaceRequired}
-        ceoBudgetRequired={ceoBudgetRequired}
-        issueAttempts={issueAttempts} onIssueChange={onIssueChange}
-        workflow={workflow} agents={agents} decisionCapability={decisionCapability === true} busy={busy} onViewHandoff={(action, trigger) => openWorkflowSourceHandoff(action, handoffs,
-          onViewHandoff, trigger, () => setError('当前来源任务或原执行记录尚未匹配。请刷新工作台后再核对。'))} onUpdated={async () => {
-          const updated = await adapter.getGoalWorkflow(handoff.id);
-          if (updated) setWorkflow(updated);
-          await onRefreshWorkspace?.();
-        }} />}
+      {!ceoAuthorizationPending && continuationPanel}
     </>}
     {error && workflow && <p role="alert">工作流操作失败：{error}</p>}
   </section>{relatedSections}</>;

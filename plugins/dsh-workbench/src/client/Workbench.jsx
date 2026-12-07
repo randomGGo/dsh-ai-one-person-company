@@ -415,6 +415,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [workspace.unassignedTargets]);
   const savedAssignmentIds = useMemo(() => new Set(workspace.unassignedTargets.map(target => target.handoffId).filter(Boolean)),
     [workspace.unassignedTargets]);
+  const ceoTargetsByHandoff = useMemo(() => new Map(workspace.unassignedTargets
+    .filter(target => target.ceoPlanApplied && target.handoffId).map(target => [target.handoffId, target])),
+  [workspace.unassignedTargets]);
   const completedWorkflowIds = useMemo(() => new Set(workspace.completedWorkflowHandoffIds), [workspace.completedWorkflowHandoffIds]);
   const completedDeliveryByTask = useMemo(() => new Map(workspace.completedWorkflowDeliverySummaries?.map(item => [item.handoffId, item])),
     [workspace.completedWorkflowDeliverySummaries]);
@@ -1371,6 +1374,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         : requestedSection && task.contains(requestedSection) ? requestedSection : null;
       if (section?.tagName === 'DETAILS') section.open = true;
       const fileHeading = openDeliverables === 'files' ? section?.querySelector('.task-artifact-review > h4') : null;
+      const ceoTarget = ceoTargetsByHandoff.get(handoffId);
+      const authorizationHeading = openTaskSection === 'workflow' && (ceoTarget?.ceoWorkspaceRequired || ceoTarget?.ceoBudgetRequired)
+        ? section?.querySelector(':scope > h4') : null;
       const sectionControl = fileHeading ?? section?.querySelector(':scope > summary') ?? section;
       const focusTask = () => {
         const technicalHistory = section?.closest('.task-technical-history');
@@ -1385,7 +1391,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             focus?.focus({ preventScroll: true });
             detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
           } else revealTaskControl(focus, archived ? archivedHandoffRef.current : detailRef.current,
-            fileHeading || (openTaskSection === 'review' && sectionControl) ? 'start' : 'nearest', undefined,
+            fileHeading || authorizationHeading || (openTaskSection === 'review' && sectionControl) ? 'start' : 'nearest',
+            authorizationHeading ?? undefined,
             { withinTaskPane: activeTab === 'todo' && openTaskSection === 'workflow' });
         };
         if (technicalHistory) requestAnimationFrame(reveal);
@@ -2930,7 +2937,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             deliveryAcceptance: delivery ? { stepId: delivery.stepId, attempt: delivery.attempt }
               : deliveries.length > 1 ? { choosePending: true } : null };
         } else if (status === 'workflow_followup') {
-          navigation = { ...options, openTaskSection: 'workflow', workflowStepId: steps.get(handoff.id)?.stepId };
+          const step = steps.get(handoff.id);
+          const ceoTarget = detailWorkspace
+            ? detailWorkspace.unassignedTargets?.find(target => target.handoffId === handoff.id)
+            : ceoTargetsByHandoff.get(handoff.id);
+          navigation = { ...options, openTaskSection: 'workflow',
+            workflowStepId: step?.status === 'planned' && (ceoTarget?.ceoWorkspaceRequired || ceoTarget?.ceoBudgetRequired)
+              ? undefined : step?.stepId };
         } else if (fromDesk && (options.openDeskDecision || canArrangeSavedAssignment(handoff))) {
           navigation = { ...options, openTaskSection: 'workflow' };
         } else if (fromDesk && status === 'completed') {
@@ -4517,8 +4530,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === archivedHandoff.id);
   const todoSplit = activeTab === 'todo' && !editingCard && (!selectedCard || Boolean(selectedHandoffId));
   const selectedTask = selectedHandoffId ? workspace.handoffs.find((item) => item.id === selectedHandoffId) : null;
-  const selectedCeoTarget = selectedTask && workspace.unassignedTargets.find(target =>
-    target.ceoPlanApplied && target.handoffId === selectedTask.id);
+  const selectedCeoTarget = ceoTargetsByHandoff.get(selectedTask?.id);
   const selectedQuestion = selectedTask?.snapshot?.purpose === 'query';
   const selectedAttribution = attributionGoals.has(selectedTask?.id);
   const standaloneQuestion = activeTab === 'todo' && selectedQuestion && selectedTask.cardId === null;
@@ -4616,12 +4628,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     proposal: osActionProposalFor(selectedTask), authorization: selectedAuthorization, deliveries: selectedWorkflow.deliveries,
     completedWorkflowIds, completedDelivery: selectedWorkflow.completedDelivery, activeStep: selectedWorkflow.activeStep,
     executionQueueWait: workspace.executionQueueWait, arrangeSavedAssignment: canArrangeSavedAssignment(selectedTask),
-    attributionHistory: attributionHistory.has(selectedTask.id) }) : null;
+    attributionHistory: attributionHistory.has(selectedTask.id), ceoTarget: selectedCeoTarget }) : null;
   const arrangeSelectedAssignment = selectedTaskActivity?.nextAction?.kind === 'assignment-plan';
   const selectedTaskPhase = selectedTask?.execution?.status;
   const canSetDeliveryPlan = !selectedAttribution && selectedTaskWorkflowAvailable && selectedTaskPhase === 'pending'
     && !selectedWorkflow?.activity && !selectedWorkflow?.activeStep;
   const activeWorkflowShortcut = selectedTaskActivity?.displayStatus === 'workflow_followup' ? selectedTaskActivity.nextAction : null;
+  const workflowAuthorizationPending = activeWorkflowShortcut?.kind === 'workflow-authorization';
   const selectedTaskStartUnconfirmed = selectedTaskPhase === 'pending' && unconfirmedNativeStarts.has(selectedTask.id);
   const selectedTaskPaused = selectedTaskPhase === 'queued_paused';
   const selectedTaskInterrupted = selectedTaskPhase === 'interrupted';
@@ -4635,7 +4648,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedSessionProgress = sessionFollowupProgress?.id === selectedTask?.id ? sessionFollowupProgress?.message : null;
   const cancelPausedTask = selectedTaskPaused && isUnstartedHandoffExecution(selectedTask)
     && !preview && typeof adapter.cancelQueuedHandoff === 'function';
-  const nativeStartup = selectedTaskPhase === 'pending' && !selectedWorkflow?.activity && !osActionProposalFor(selectedTask)
+  const nativeStartup = selectedTaskPhase === 'pending' && !workflowAuthorizationPending && !selectedWorkflow?.activity && !osActionProposalFor(selectedTask)
     && !selectedTask.snapshot?.temporaryAssignment && !isProjectPilotHandoff(selectedTask)
     && !queueCancellationStatus(selectedTask) && isUnstartedHandoffExecution(selectedTask) && typeof adapter.getNativeTextAuthorization === 'function';
   const selectedAuthorizationActive = nativeTextAuthorizationStatus(selectedAuthorization) === 'active';
@@ -4675,7 +4688,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const needsWorkflowExecutor = ['planned', 'rework'].includes(selectedWorkflow?.activeStep?.status)
     && !workspace.agents.some(agent => canAssignWorkflowAgent(agent, selectedTask.snapshot?.card));
   const selectedTaskNext = activeWorkflowShortcut
-    ? (needsWorkflowExecutor ? '请先配置执行人，再回来派发这一步。' : selectedTaskActivity.next)
+    ? (!workflowAuthorizationPending && needsWorkflowExecutor ? '请先配置执行人，再回来派发这一步。' : selectedTaskActivity.next)
     : selectedWorkflow?.deliveries.length ? '复核已通过，可以查看成果并验收。'
     : arrangeSelectedAssignment ? selectedTaskActivity.next
     : attributionHistory.has(selectedTask?.id) ? '可查阅原归属判断。'
@@ -4749,7 +4762,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setDeliveryFocusByTask(old => ({ ...old, [id]: {
         revision: (old[id]?.revision ?? 0) + 1, target: { ...delivery },
       } }));
-    } else if (activeWorkflowShortcut) {
+    } else if (activeWorkflowShortcut?.stepId) {
       setWorkflowStepFocus({ handoffId: selectedTask.id, stepId: activeWorkflowShortcut.stepId });
     }
   };
@@ -5207,6 +5220,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       />}
       {activeTab === 'todo' && (!needsFullWorkspace || canUseTodoOverview) && <TodoPage resultsRef={todoResultsRef} activeTaskId={todoDetailActive ? (archivedHandoff?.id ?? selectedHandoffId) : null} searchState={todoSearchState}
         showingAcceptance={acceptanceQueue} onSearchStateChange={setTodoSearchState}
+        ceoTargetsByHandoff={ceoTargetsByHandoff}
         workflowTaskRelations={workspace.workflowTaskRelations ?? []} workflowActionChildren={workflowActionChildren} pendingCount={pendingCount}
         displayGoals={attributionGoals} canArrangeSavedAssignment={canArrangeSavedAssignment} attributionHistory={attributionHistory} savedGoalAttribution={savedGoalAttribution}
         resultSummaryRevision={workspace.overviewHandoffsRevision} readResultSummaries={adapter.getOverviewResultSummaries}
@@ -5741,7 +5755,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="handoff-list">{currentTaskHistory.length === 0 ? <p className="empty">这张卡片还没有交办记录。</p> : currentTaskHistory.map((item, index) => {
             const { activity: workflowProgress, deliveries: pendingDeliveries, activeStep } = workflowProgressFor(item);
             const executionPhase = item.execution?.status ?? 'pending';
-            const currentProgress = workflowProgress ?? (activeStep ? describeTodoActivity(item, { activeStep }) : null);
+            const ceoTarget = ceoTargetsByHandoff.get(item.id);
+            const currentProgress = workflowProgress ?? (activeStep ? describeTodoActivity(item, { activeStep, ceoTarget }) : null);
             const taskStatus = currentProgress?.label ?? cardExecutionStatus(executionPhase, item);
             const hasFirstActions = Boolean(todoTaskHeading && selectedTask?.id === item.id);
             const showHistoryControls = otherHistoryCount > 0 && index === (currentTaskHistory[0]?.id === selectedHandoffId ? 1 : 0);
@@ -5931,8 +5946,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   onOpenStaffingProposal={activeTab !== 'agentSettings' && item.snapshot.card.projectName && (preview || workspace.companyRolesCapability === true)
                     ? () => openTeamProposal(teamWorkflow, item.goal, { task: item }) : undefined} />;
               })()}
-              {workflowAvailable ? <GoalWorkflowPanel liveRevision={!preview && hasFirstActions ? selectedWorkflowRevision : undefined} adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions} ceoWorkspaceRequired={workspace.unassignedTargets.some(target => target.handoffId === item.id && target.ceoWorkspaceRequired === true)}
-                ceoBudgetRequired={workspace.unassignedTargets.some(target => target.handoffId === item.id && target.ceoBudgetRequired === true)}
+              {workflowAvailable ? <GoalWorkflowPanel liveRevision={!preview && hasFirstActions ? selectedWorkflowRevision : undefined} adapter={adapter} acceptanceDrafts={acceptanceDrafts} planDrafts={workflowPlanDrafts} assignmentDrafts={workflowAssignmentDrafts} handoff={item} agents={workspace.agents} handoffs={relatedHandoffs} workspaceBindingVersions={workspaceBindingVersions} ceoWorkspaceRequired={ceoTarget?.ceoWorkspaceRequired === true}
+                ceoBudgetRequired={ceoTarget?.ceoBudgetRequired === true}
                 useGoalAsPlanTitle={workspace.unassignedTargets.some(target => target.handoffId === item.id)}
                 workspaceBindingAvailable={workspace.taskWorkspaceBindingCapability === true}
                 issueAttempts={continuationIssueAttempts} onIssueChange={onContinuationIssueChange}
