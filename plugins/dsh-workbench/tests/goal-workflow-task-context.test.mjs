@@ -7,6 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
+import { parseExecutionOutput } from '../src/host/execution.mjs';
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 import { goalWorkflowPlanDigest } from '../src/shared/goal-workflow-plan.mjs';
@@ -163,11 +164,19 @@ it('freezes only the accepted immediate predecessor summary into the matching ex
   };
   const plainTextGrant = authorizeText(firstHandoff);
   const firstInput = f.start(firstHandoff);
-  f.complete(firstHandoff, 'Accepted interface contract: /synthetic/interface.json', first.id);
+  const firstSummary = 'Accepted interface contract. Include the test cases and the recorded outcome.\n'.repeat(40).trim();
+  const executionResult = JSON.stringify({ version: 1, summary: firstSummary, metrics: [] });
+  expect(firstSummary.length).toBeGreaterThan(2000);
+  const firstSnapshot = firstInput.handoff.snapshot;
+  expect(parseExecutionOutput(executionResult, firstSnapshot)).toEqual({ summary: firstSummary, metrics: [] });
+  expect(() => parseExecutionOutput(executionResult, { ...firstSnapshot, workflowContext: null })).toThrow();
+  expect(() => parseExecutionOutput(JSON.stringify({ version: 1, summary: 'x'.repeat(4001), metrics: [] }), firstSnapshot)).toThrow();
+  f.complete(firstHandoff, firstSummary, first.id);
   const reviewAssignment = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: first.id,
     reviewerAgentId: f.reviewer.id });
   const reviewInput = f.start(reviewAssignment.reviewHandoffId);
   const reviewPacket = JSON.parse(f.workflow.getTaskContextForPrompt(reviewInput).split('\n')[1]);
+  expect(reviewPacket.result.summary).toBe(firstSummary);
   f.workflow.update({ handoffId: f.root.id, action: 'review', stepId: first.id, decision: 'accept', note: 'Synthetic output accepted',
     attempt: reviewPacket.attempt, resultDigest: reviewPacket.resultDigest,
     checks: reviewPacket.acceptanceItems.map((item) => ({ itemId: item.id, status: 'passed', evidence: 'Synthetic acceptance evidence' })) });
@@ -178,12 +187,12 @@ it('freezes only the accepted immediate predecessor summary into the matching ex
   const nextInput = f.start(nextHandoff);
   const nextPacket = JSON.parse(f.workflow.getTaskContextForPrompt(nextInput).split('\n')[1]);
   expect(nextPacket).toMatchObject({ goal: f.root.snapshot.goal, rootHandoffId: f.root.id, stepId: second.id, attempt: 1,
-    precedingStep: { id: first.id, attempt: 1, status: 'accepted', summary: 'Accepted interface contract: /synthetic/interface.json' } });
+    precedingStep: { id: first.id, attempt: 1, status: 'accepted', summary: firstSummary } });
   expect(nextPacket.precedingStep).not.toHaveProperty('sourceAuthorizationId');
   expect(nextPacket.precedingStep.resultDigest).toMatch(/^[a-f0-9]{64}$/);
   expect(nextPacket.precedingStep).not.toHaveProperty('result');
   expect(nextInput.handoff.snapshot.workflowContext).toEqual(expect.objectContaining({ rootGoal: f.root.snapshot.goal,
-    precedingStep: expect.objectContaining({ id: first.id, summary: 'Accepted interface contract: /synthetic/interface.json',
+    precedingStep: expect.objectContaining({ id: first.id, summary: firstSummary,
       sourceAuthorizationId: plainTextGrant.authorizationId }) }));
   expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('不授予文件、资料、工具或写入权限');
   expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('precedingStep.summary 就是本次接手的已复核成果正文');

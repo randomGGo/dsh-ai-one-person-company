@@ -34,6 +34,7 @@ import { normalizeAgentProfile, agentInstructionsRelativePath } from '../shared/
 import { ACTIVE_PROJECT_NAME, LEGACY_ACTIVE_PROJECT_NAMES, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { ROLE_SET, teamRoleMarkersFromInstructions } from '../shared/team-workflows.mjs';
 import { goalWorkflowAgentContextDigest, goalWorkflowPlanDigest } from '../shared/goal-workflow-plan.mjs';
+import { GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, handoffResultSummaryLimit } from '../shared/goal-workflow-acceptance.mjs';
 import { captureOsExecutionEvidence, OS_RUNNER_ID, OS_RUNNER_POLICY_SIGNATURE } from '../shared/os-execution-evidence.mjs';
 import { modelTrialDigest } from './dsh-model-trial-cost-proof.mjs';
 import { normalizeDshStreamUsage, nativeObservedOutputRate } from '../shared/task-telemetry.mjs';
@@ -2906,7 +2907,8 @@ export class WorkbenchStore {
         || workflowContext.precedingStep.status !== 'accepted'
         || typeof workflowContext.precedingStep.resultDigest !== 'string' || !/^[a-f0-9]{64}$/.test(workflowContext.precedingStep.resultDigest)
         || workflowContext.precedingStep.summary !== undefined && (typeof workflowContext.precedingStep.summary !== 'string'
-          || workflowContext.precedingStep.summary.length > 2000 || typeof workflowContext.precedingStep.sourceAuthorizationId !== 'string'
+          || workflowContext.precedingStep.summary.length > GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT
+          || typeof workflowContext.precedingStep.sourceAuthorizationId !== 'string'
           || workflowContext.precedingStep.sourceAuthorizationId.length > 120)))) {
       throw new Error('invalid-workflow-handoff-context');
     }
@@ -6297,7 +6299,7 @@ export class WorkbenchStore {
       throw new Error('owner-reviewed-result-evidence-invalid');
     }
     if (Object.keys(result).some((key) => !['summary', 'metrics'].includes(key))) throw new Error('invalid-execution-result');
-    const summary = requiredText(result.summary, 'result-summary', 2000);
+    const summary = requiredText(result.summary, 'result-summary', handoffResultSummaryLimit(handoff.snapshot));
     if (!Array.isArray(result.metrics)) throw new Error('invalid-result-metrics');
     if (handoff.snapshot?.purpose === 'query' && result.metrics.length > 0) throw new Error('query-metric-write-forbidden');
     const workflowContinuationSchema = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get();
