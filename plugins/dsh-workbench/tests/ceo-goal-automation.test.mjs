@@ -363,6 +363,25 @@ it('replans an over-split operation card once inside the original handoff and ke
     .get(assigned.receipt.handoffId)).toMatchObject({ max_model_requests: 7 });
 });
 
+it('starts a two-step inline source delivery even when the text restriction describes the final output', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const agent = await store.createAgent({ name: '试用包工具开发', roleLabel: '软件开发' });
+  const card = store.saveCard({ title: 'Windows 试用支持', projectName: 'Windows 试用支持', description: '', responsibleAgentId: agent.id });
+  const goal = '给「Windows 试用支持」做两步纯文本交付。第一步列核对场景。第二步换一个 DSH 会话写可直接保存为 JavaScript ES module 的源码。每步独立复核，最终只贴源码，场景放进注释，不加 Markdown 围栏。纯文本交付，不读取或写入文件，不联网、不执行、不发送。';
+  expect(ceoGoalRouting(goal)).toMatchObject({ kind: 'software', needsWorkspace: false });
+  expect(ceoGoalRouting(goal.replace('不读取或写入文件', '写入 src/check.mjs')))
+    .toMatchObject({ kind: 'software', needsWorkspace: true });
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', cardId: card.id, ownerId: agent.id, reason: '沿用试用支持业务',
+    steps: ['整理核对场景', '编写源码'].map(title => ({ title, checks: ['按原交办逐项核对'] })) });
+  const result = await read(target.id);
+  expect(result).toMatchObject({ automation: { status: 'in-progress' }, receipt: { cardId: card.id }, executionProgress: { phase: 'running' } });
+  expect(starts).toHaveLength(2);
+  const grant = store.getNativeTextAuthorization(starts[1]);
+  expect(grant).toMatchObject({ allowDshFileTools: false, allowArchiveExcerpts: false });
+});
+
 it('preserves an explicit review and session boundary before requesting additional execution scope', async () => {
   const { store, save, begin, read, complete, starts, call, workspaceSelection } = await fixture();
   const developer = await store.createAgent({ name: '合成测试开发', roleLabel: '软件开发' });
