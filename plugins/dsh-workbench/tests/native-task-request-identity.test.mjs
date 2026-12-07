@@ -66,12 +66,56 @@ describe('native task request identity projection', () => {
     expect(f.authorize()).toMatchObject({ authorized: true, requestId });
   });
 
-  it('uses a v3 key and schema so cached v2 projections are rejected', () => {
+  it('uses a v4 key and schema so cached v3 projections are rebuilt', () => {
     const f = fixture();
-    expect(f.projection.key).toBe('dsh-workbench-native-task-request-v3');
-    expect(f.projection.stateVersion).toBe(3);
-    expect(f.state.version).toBe(3);
-    expect(f.projection.stateSchema.safeParse({ ...f.state, version: 2 }).success).toBe(false);
+    expect(f.projection.key).toBe('dsh-workbench-native-task-request-v4');
+    expect(f.projection.stateVersion).toBe(4);
+    expect(f.state.version).toBe(4);
+    expect(f.projection.stateSchema.safeParse({ ...f.state, version: 3 }).success).toBe(false);
+  });
+
+  it('keeps the exact request open when DSH inserts its repeat-tool notice during a later step', () => {
+    const f = fixture({ status: 'running' });
+    const source = { kind: 'repeat-tool-reminder', form: 'notice', summary: 'read × 3' };
+    f.start();
+    f.message(requestId, 2);
+    f.apply({ type: 'agent/inbox/spliced', seq: 3,
+      data: { target: 'next-step', start: 0, inserted: [{ role: 'user', source }] } });
+    f.apply({ type: 'agent/inbox/spliced', seq: 4, data: { target: 'next-step', start: 0, removedCount: 1, inserted: [] } });
+    f.apply({ type: 'user/message', seq: 5, data: { role: 'user', source, content: [] } });
+    expect(f.authorize()).toMatchObject({ authorized: true, requestId, userMessageSeq: 2, lastSeq: 5 });
+    f.message('another-request', 6);
+    expect(f.authorize()).toMatchObject({ authorized: false, reason: 'native-request-turn-ambiguous' });
+  });
+
+  it.each([{ rpcId: 'another-request' }, { rpcId: '' }, { rpcId: null }, { form: 'snapshot' }, { summary: 'unrecognized summary' }])(
+    'rejects a repeat-tool message with mismatched source shape %j', (overrides) => {
+      const f = fixture({ status: 'running' });
+      f.start();
+      f.message(requestId, 2);
+      f.apply({ type: 'user/message', seq: 3, data: { role: 'user',
+        source: { kind: 'repeat-tool-reminder', form: 'notice', summary: 'read × 3', ...overrides }, content: [] } });
+      expect(f.authorize()).toMatchObject({ authorized: false, reason: 'native-request-projection-invalid' });
+    },
+  );
+
+  it('does not establish a request from a repeat-tool notice on its own', () => {
+    const f = fixture();
+    f.start();
+    f.apply({ type: 'user/message', seq: 2, data: { role: 'user',
+      source: { kind: 'repeat-tool-reminder', form: 'notice', summary: 'read × 3' }, content: [] } });
+    expect(f.authorize()).toMatchObject({ authorized: false });
+  });
+
+  it('rejects a repeat-tool notice replayed at the same event sequence', () => {
+    const f = fixture({ status: 'running' });
+    f.start();
+    f.message(requestId, 2);
+    const notice = { type: 'user/message', seq: 3, data: { role: 'user',
+      source: { kind: 'repeat-tool-reminder', form: 'notice', summary: 'read × 3' }, content: [] } };
+    f.apply(notice);
+    f.apply(notice);
+    expect(f.authorize()).toMatchObject({ authorized: false, reason: 'native-request-projection-invalid' });
   });
 
   it('rejects unknown and additional user message sources', () => {
