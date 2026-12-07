@@ -30,7 +30,7 @@ import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
-import { TaskTelemetryPanel } from './TaskTelemetryPanel.jsx';
+import { TaskTelemetryPanel, TaskTokenUsage } from './TaskTelemetryPanel.jsx';
 import { TaskDiagnosticsPanel } from './TaskDiagnosticsPanel.jsx';
 import { TaskMemoryManifest } from './TaskMemoryManifest.jsx';
 import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
@@ -5509,8 +5509,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {renderTaskSession(selectedTask)}
           {activeSessionTasks.map(({ task, label }) => renderTaskSession(task, label))}
         </section>}
-        {todoTaskHeading && selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
-          && <CeoTaskTokenUsage key={selectedTask.id} adapter={adapter} targetId={selectedCeoTarget.id} handoffId={selectedTask.id} />}
+        {todoTaskHeading && selectedTask && (selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
+          ? <CeoTaskTokenUsage key={selectedTask.id} adapter={adapter} targetId={selectedCeoTarget.id} handoffId={selectedTask.id} />
+          : <TaskTokenUsage handoff={selectedTask} onOpen={event => focusTaskShortcut('telemetry', event.currentTarget)} />)}
         {selectedQueryConversation}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"

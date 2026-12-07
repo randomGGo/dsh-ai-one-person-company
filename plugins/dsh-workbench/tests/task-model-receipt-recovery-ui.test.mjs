@@ -14,7 +14,10 @@ it('opens task diagnostics destinations and retries older model receipts in plac
       const card = { id: 'card-receipt', title: '合成回执卡片', projectName: '合成项目', metrics: [] };
       const handoff = { id: 'receipt-task', requestId: 'saved-request', goal: '合成诊断任务', cardId: card.id,
         createdAt: '2026-11-24T08:00:00.000Z', snapshot: { card, agent: { name: '合成 Agent' } },
-        execution: { status: 'failed', sessionId: 'synthetic-session', requestId: 'synthetic-model-request' } };
+        execution: { status: 'failed', sessionId: 'synthetic-session', requestId: 'synthetic-model-request',
+          telemetry: { nativeModelUsage: { version: 1, source: 'dsh-native-llm-stream',
+            scope: 'current-execution-recorded-native-dispatches', status: 'partial',
+            knownAttemptCount: 1, attemptCount: 2, usage: { inputTokens: 123, outputTokens: 45 } } } } };
       window.reads = [];
       const adapter = {
         getWorkspace: async () => ({ cards: [card], agents: [], handoffs: [handoff], executionPlatformPreflightCapability: true }),
@@ -38,10 +41,12 @@ it('opens task diagnostics destinations and retries older model receipts in plac
     await p.setContent('<!doctype html><html lang="zh"><meta charset="UTF-8"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div></html>');
     await p.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css')).text });
     await p.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
-    await p.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /待办/ }).press('Enter');
+    await p.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
     await p.getByRole('button', { name: /合成诊断任务/ }).press('Enter');
     const diagnostics = p.locator('.task-diagnostics');
     if (!await diagnostics.locator('summary').isVisible()) await p.getByText('任务记录与设置', { exact: true }).press('Enter');
+    const usage = p.getByRole('region', { name: '本任务 Token 用量' });
+    await usage.getByText(/输入 123 · 输出 45 · 总计 未提供（部分记录） · 1\/2 次有回执/u).waitFor();
     const platform = p.locator('#task-diagnostic-platform-receipt-task');
     const platformSummary = platform.locator(':scope > summary');
     expect(await platformSummary.isVisible()).toBe(false);
@@ -50,7 +55,7 @@ it('opens task diagnostics destinations and retries older model receipts in plac
     await platformSummary.and(p.locator(':focus')).waitFor();
     await platform.getByText(/当前主机.*Windows/u).waitFor();
     expect(await p.locator('.task-technical-history').getAttribute('open')).not.toBeNull();
-    await diagnostics.getByRole('link', { name: '前往请求回执与耗时', exact: true }).press('Enter');
+    await usage.getByRole('button', { name: '查看耗时与模型回执', exact: true }).press('Enter');
     const telemetry = p.locator('#task-diagnostic-telemetry-receipt-task');
     expect(await telemetry.getAttribute('open')).not.toBeNull();
     expect(await p.locator('.task-technical-history').getAttribute('open')).not.toBeNull();
