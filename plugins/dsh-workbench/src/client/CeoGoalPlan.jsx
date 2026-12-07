@@ -135,7 +135,9 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
 
   const ready = planState?.status === 'ready' && !['planning', 'staffing'].includes(planState.automation?.status);
   const proposed = ready ? planState.proposal : null;
-  const draft = proposed && savedDraft?.digest === planState.proposalDigest ? savedDraft.plan : proposed;
+  const executionBoundary = planState?.automation?.reason === 'execution-boundary';
+  const videoUnavailable = planState?.automation?.reason === 'video-output-unavailable';
+  const draft = proposed && !executionBoundary && savedDraft?.digest === planState.proposalDigest ? savedDraft.plan : proposed;
   const chosen = draft?.kind === 'existing' ? planState.scope.cards.find(card => card.id === draft.cardId) : null;
   const projectName = chosen?.projectName ?? (draft?.kind === 'new' ? draft.projectName?.trim() : null);
   const owners = agents.filter(agent => agent.id !== DEFAULT_CEO_AGENT_ID && canAssignCardAgent(agent, projectName));
@@ -297,11 +299,12 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         }), !clarification.trim())
           : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !planState.proposal.businessConflict && !clarification.trim())}
     </>}
-    {draft && planState.automation?.reason === 'video-output-unavailable' && <section aria-label="已保留的视频方案">
+    {draft && (executionBoundary || videoUnavailable) && <section aria-label={executionBoundary ? '待决定的交办方案' : '已保留的视频方案'}>
+      {executionBoundary && <p>{draft.reason}</p>}
       <p>拟归业务 · {staffingProject}</p>
       <ol>{draft.steps.map((step, index) => <li key={index}>{step.title} · {step.acceptance}</li>)}</ol>
     </section>}
-{draft && !canApproveStaffing && planState.automation?.reason !== 'video-output-unavailable' && <>
+    {draft && !canApproveStaffing && !executionBoundary && !videoUnavailable && <>
       <p>{draft.reason}</p>
       {template && <details>
         <summary>{template.title}流程模板</summary>
@@ -492,6 +495,7 @@ function progressStatusText(status) {
 function message(cause) {
   const code = cause?.message ?? '';
   if (code === 'ceo-plan-business-choice-required') return '请填写上面列出的一个项目或卡片名称，原交办仍保留。';
+  if (code === 'ceo-plan-execution-boundary') return '本次执行超出当前授权，方案已保留，等待你决定。';
   if (code === 'ceo-plan-card-changed' || code === 'ceo-plan-stale' || code === 'ceo-plan-card-owner-changed') return '方案或卡片已变化，请刷新核对，或手动安排。';
   if (code === 'ceo-plan-authorization-changed') return '已有授权与本次范围不同，请核对此任务的授权记录。';
   if (/route|model|模型|ceo/i.test(code) && /unavailable|unsupported|未就绪|不可用/i.test(code)) return '拟案条件尚未就绪，请核对 CEO 的 DSH 模型，或手动安排。';
