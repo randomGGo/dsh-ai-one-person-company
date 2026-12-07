@@ -387,6 +387,18 @@ it.each([
   expect(starts).toEqual([ceo.handoffId]);
 });
 
+it('requires an external delivery decision even when CEO only asks where to file the task', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const target = await save('把这张安全升级操作卡对外发给试用者。');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'question', reason: '尚未确定现有业务归属。', question: '这张操作卡要归入哪个业务再发给试用者？' });
+  expect(await read(target.id)).toMatchObject({
+    status: 'question', automation: { status: 'needs-approval', reason: 'execution-boundary' },
+  });
+  expect(starts).toEqual([ceo.handoffId]);
+  expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+});
+
 it.each(['写一份对外发给试用者的通知草稿。', '只写操作卡，不对外发给试用者。'])('runs an outbound draft without opening a business decision: %s', async goal => {
   const { save, begin, read, complete, starts } = await fixture();
   const target = await save(goal);
