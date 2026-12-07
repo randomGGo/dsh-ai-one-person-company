@@ -297,6 +297,11 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       setPreview(value);
       const usedDispatches = value.usedDispatches ?? grant?.dispatches ?? 0;
       if (value.recoveredTextRework) setMaxModelRequests(String(Math.min(100, value.usedModelRequests + 4)));
+      else if (automaticTextRenewal && value.ownerReturnedTextSteps?.length === 1
+        && value.maxDispatches - usedDispatches === 2 && Number.isSafeInteger(value.usedModelRequests)
+        && value.usedModelRequests >= 0 && value.usedModelRequests + 2 <= 100) {
+        setMaxModelRequests(current => current || String(value.usedModelRequests + 2));
+      }
       setMaxDispatches((current) => Number.isSafeInteger(Number(current)) && Number(current) > usedDispatches
         && Number(current) <= value.maxDispatches ? current : String(value.maxDispatches));
     } catch (reason) {
@@ -488,7 +493,12 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
   const fileChoicesAvailable = Boolean(fileOptions?.workspaces?.length && fileOptions?.permissionPresets?.length);
-  const automaticPreview = ceoWorkspaceRequired && canConfigureNew;
+  const automaticTextRenewal = renewing && grant?.reason === 'owner-delivery-returned'
+    && (grant.policy?.finalTextReview === true || grant.policy?.routineRework?.finalTextReview === true)
+    && !grant.policy?.fileTools && !requiresFileWorkspace && !fileToolsEnabled && !incompatibleStage && !unsupportedStage
+    && workflow.steps.filter(step => step.status !== 'accepted').length === 1
+    && workflow.steps.some(step => step.status === 'rework' && step.executionKind === 'local_text');
+  const automaticPreview = (ceoWorkspaceRequired && canConfigureNew) || automaticTextRenewal;
   const previewInputsReady = !loading && !readError && !fileOptionsLoading && !missingRoles
     && (!fileToolsEnabled || fileChoicesAvailable && workspaceId && permissionPreset);
   useEffect(() => {

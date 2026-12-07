@@ -85,6 +85,39 @@ describe('goal workflow decision submission', () => {
     expect(textContent(content())).toContain('阶段 1 · 合成验收 · 独立复核 · 已完成');
   });
 
+  it('prepares the preview and minimum request count for one returned text step and waits for confirmation', async () => {
+    const grant = { grantId: 'original', status: 'failed-result', reason: 'owner-delivery-returned',
+      dispatches: 6, maxDispatches: 6, modelRequests: 9, maxModelRequests: 9, expiresAt: 0,
+      policy: { finalTextReview: true, plan: [{ id: 'already', assigneeId: 'past-worker', reviewerAgentId: 'past-reviewer' }] } };
+    const adapter = { getGoalWorkflowContinuation: vi.fn(async () => grant),
+      previewGoalWorkflowContinuation: vi.fn(async () => ({ previewDigest: 'returned-preview', maxDispatches: 8,
+        usedDispatches: 6, usedModelRequests: 9, participants: {}, ownerReturnedTextSteps: ['next'] })),
+      issueGoalWorkflowContinuation: vi.fn(async () => null) };
+    const props = { adapter, handoff: { id: 'returned-plan', agentId: 'worker', snapshot: { card: {} } }, agents: availableParticipants,
+      workflow: { steps: [{ id: 'already', status: 'accepted', executionKind: 'local_text' },
+        { id: 'next', status: 'rework', executionKind: 'local_text', assigneeId: 'worker', reviewerAgentId: 'reviewer' }] } };
+    const content = () => elements(renderComponent(props));
+    const button = name => content().find(item => item.type === 'button' && item.props.children[0] === name);
+    renderComponent(props);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await button('预览并重新授权剩余阶段').props.onClick();
+    content();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(adapter.previewGoalWorkflowContinuation).toHaveBeenCalledTimes(1);
+    expect(button('预览授权范围')).toBeUndefined();
+    expect(content().filter(item => item.type === 'input' && item.props.type === 'number').map(item => item.props.value))
+      .toEqual(['60', '11', '8']);
+    expect(adapter.issueGoalWorkflowContinuation).not.toHaveBeenCalled();
+    const confirmation = button('确认一次性授权并启动');
+    expect(confirmation.props.disabled).toBe(false);
+    await confirmation.props.onClick();
+    expect(adapter.issueGoalWorkflowContinuation).toHaveBeenCalledTimes(1);
+    expect(adapter.issueGoalWorkflowContinuation.mock.calls[0][0]).toMatchObject({
+      handoffId: 'returned-plan', expectedPreviewDigest: 'returned-preview', maxModelRequests: 11, maxDispatches: 8,
+      assigneeAgentIds: { already: 'past-worker', next: 'worker' }, reviewerAgentIds: { already: 'past-reviewer', next: 'reviewer' },
+    });
+  });
+
   it('shows one pending preview, retries after the deadline, and preserves edits made during the read', async () => {
     vi.useFakeTimers();
     try {
