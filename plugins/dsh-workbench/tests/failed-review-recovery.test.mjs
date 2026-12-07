@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 const route = { provider: 'synthetic-provider', model: 'synthetic-model', modelSelection: { source: 'dsh-default', selection: null } };
 
-async function fixture({ splitGrants = false, textOnly = false, remainingStep = false, fileTerminalGrants = false } = {}) {
+async function fixture({ splitGrants = false, textOnly = false, remainingStep = false, fileTerminalGrants = false, unrecordedReview = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'failed-review-recovery-'));
   directories.push(directory);
   const workspace = path.join(directory, 'workspace');
@@ -94,8 +94,16 @@ async function fixture({ splitGrants = false, textOnly = false, remainingStep = 
       expiresAt: Date.now() + 3_600_000, maxModelRequests: 9, maxDispatches: 2 });
   }
   const oldReviewId = workflow.get(root.id).steps[0].reviewAssignment.handoffId;
-  store.db.prepare(`UPDATE workbench_handoffs SET execution_status='failed' WHERE id=?`).run(oldReviewId);
-  store.db.prepare(`INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'done',?)`).run(oldReviewId, new Date().toISOString());
+  if (unrecordedReview) {
+    const review = store.getHandoff(oldReviewId);
+    store.db.prepare(`INSERT INTO workbench_execution_queue (handoff_id,state,requested_at,scope_binding_sha256) VALUES (?,'claimed',?,?)`)
+      .run(oldReviewId, new Date().toISOString(), 'a'.repeat(64));
+    store.completeHandoffExecution(oldReviewId, review.execution.sessionId, { summary: JSON.stringify({ decision: 'accept',
+      note: '回复包含清单外条目', checks: [{ itemId: 'original_task', status: 'passed', evidence: '合成证据' }] }), metrics: [] }, review.execution.requestId);
+  } else {
+    store.db.prepare(`UPDATE workbench_handoffs SET execution_status='failed' WHERE id=?`).run(oldReviewId);
+    store.db.prepare(`INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'done',?)`).run(oldReviewId, new Date().toISOString());
+  }
   await continuation.onTerminal(oldReviewId, { reliableTerminal: true });
   const oldGrantId = continuation.get(root.id).grantId;
   store.db.prepare('UPDATE workbench_goal_workflow_continuations SET model_requests=9,max_dispatches=4 WHERE grant_id=?').run(oldGrantId);
@@ -190,6 +198,39 @@ describe('failed independent review recovery integration (synthetic only)', () =
     expect(f.workflow.get(f.root.id).steps[0].result).toEqual(result);
     expect(JSON.parse(f.store.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?')
       .get(f.oldGrantId).policy_json)).toEqual(prior);
+  });
+
+  it('reopens only a terminal text review whose reply was not recorded as a decision', async () => {
+    const f = await fixture({ textOnly: true, unrecordedReview: true });
+    await f.reopen();
+    const original = f.store.getHandoff(f.oldReviewId).execution;
+    const result = f.workflow.get(f.root.id).steps[0].result;
+    expect(original.status).toBe('completed');
+    expect(f.continuation.get(f.root.id)).toMatchObject({ status: 'paused', reason: 'independent-review-did-not-accept' });
+    const preview = await f.recovery.preview(f.input);
+    expect(preview).toMatchObject({ textOnly: true, sourceReviewHandoffId: f.oldReviewId, reviewRound: 2, maxAdditionalModelRequests: 1 });
+    const approval = { ...f.input, maxModelRequests: 1, expiresAt: Date.now() + 60_000, expectedPreviewDigest: preview.previewDigest };
+    const approved = await f.recovery.approve(approval);
+    expect(f.deps.startHandoff).not.toHaveBeenCalled();
+    await f.reopen();
+    const savedReview = f.store.db.prepare('SELECT execution_result_json AS value FROM workbench_handoffs WHERE id=?').get(f.oldReviewId).value;
+    const changeReview = f.store.db.prepare('UPDATE workbench_handoffs SET execution_result_json=? WHERE id=?');
+    changeReview.run(JSON.stringify({ ...original.result, summary: '更改原回执' }), f.oldReviewId);
+    await expect(f.recovery.start({ recoveryId: approved.recoveryId })).rejects.toThrow('failed-review-recovery-binding-stale');
+    expect(f.deps.startHandoff).not.toHaveBeenCalled();
+    changeReview.run(savedReview, f.oldReviewId);
+    expect(await f.recovery.start({ recoveryId: approved.recoveryId })).toMatchObject({ status: 'started' });
+    expect(f.deps.startHandoff.mock.calls).toEqual([[approved.handoffId]]);
+    expect(f.store.getHandoff(f.oldReviewId).execution).toEqual(original);
+    expect(f.workflow.get(f.root.id).steps[0]).toMatchObject({ attempt: 1, status: 'submitted', result });
+    expect(f.store.getNativeTextAuthorization(approved.handoffId)).toMatchObject({ maxModelRequests: 1,
+      allowDshFileTools: false, allowArchiveExcerpts: false, goalWorkflowStage: { role: 'reviewer', finalTextReview: true } });
+  });
+
+  it('keeps terminal reviews with unrecorded file replies out of the text recovery path', async () => {
+    const f = await fixture({ unrecordedReview: true });
+    await expect(f.recovery.preview(f.input)).rejects.toThrow('failed-review-recovery-binding-stale');
+    expect(f.deps.startHandoff).not.toHaveBeenCalled();
   });
 
   it.each([false, true])('renews only a terminal pure-text return on the original step, including legacy unrevoked receipt=%s', async (legacy) => {
