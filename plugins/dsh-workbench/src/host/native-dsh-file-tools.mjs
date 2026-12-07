@@ -39,7 +39,8 @@ export function createNativeDshFileToolAccess({ store, agentRegistry, authorizeN
 
   function executionFingerprint(exec, bound) {
     return JSON.stringify([bound.sessionId, bound.binding.handoffId, bound.binding.requestId, bound.grant.authorizationId,
-      bound.choice.nativeAuthorizationId, bound.settings, exec.turn, exec.name, exec.arguments]);
+      bound.choice.nativeAuthorizationId, bound.settings, bound.grant.goalWorkflowStage?.onlyWriteFile,
+      bound.grant.goalWorkflowStage?.invalidWriteScope, exec.turn, exec.name, exec.arguments]);
   }
   function workflowRoleAllows(grant, toolName) {
     const stage = grant?.goalWorkflowStage;
@@ -76,12 +77,18 @@ export function createNativeDshFileToolAccess({ store, agentRegistry, authorizeN
     return { sessionId, binding, handoff, grant, choice, settings };
   }
 
+  function allowedWritePath(exec, bound, target) {
+    const stage = bound.grant.goalWorkflowStage;
+    return exec.name === 'read' || !stage?.invalidWriteScope && (!stage?.onlyWriteFile
+      || samePath(path.resolve(bound.settings.workspaceCanonicalPath, stage.onlyWriteFile), target));
+  }
+
   function allows(exec) {
     if (!ALLOWED_DSH_FILE_TOOLS.has(exec?.name)) return false;
     const preflight = preflightBindings.get(exec);
     const bound = resolveBoundExecution(exec);
     if (!preflight || !bound || executionFingerprint(exec, bound) !== preflight.fingerprint) return false;
-    try { return samePath(checkPathSync(exec, bound.settings), preflight.physicalTarget); }
+    try { return allowedWritePath(exec, bound, preflight.physicalTarget) && samePath(checkPathSync(exec, bound.settings), preflight.physicalTarget); }
     catch { return false; }
   }
 
@@ -166,7 +173,7 @@ export function createNativeDshFileToolAccess({ store, agentRegistry, authorizeN
     const argumentsJson = JSON.stringify(exec.arguments);
     const physicalTarget = await checkPath(exec, bound.settings);
     const current = resolveBoundExecution(exec);
-    if (!physicalTarget || !current || executionFingerprint(exec, current) !== fingerprint
+    if (!physicalTarget || !current || !allowedWritePath(exec, current, physicalTarget) || executionFingerprint(exec, current) !== fingerprint
       || JSON.stringify(exec.arguments) !== argumentsJson) {
       return { kind: 'deny', reason: 'native-dsh-file-tool-scope-denied' };
     }

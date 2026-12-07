@@ -780,6 +780,26 @@ it('reuses the exact previously approved card workspace for a later code task an
   expect(store.getManagedSessionExecutionChoice(taskId).nativeSessionSettings).toMatchObject(workspaceSelection);
   expect(await call('getVerifiedHandoffSession', { handoffId: taskId })).toEqual({ handoffId: taskId,
     sessionId: second.state.executionProgress.sessionId });
+  const restricted = await routedCode('，交付 fixture.py。只写这一个文件。');
+  const restrictedTaskId = restricted.state.receipt.firstTaskId;
+  const native = store.getNativeTextAuthorization(restrictedTaskId);
+  expect(native.goalWorkflowStage).toMatchObject({ onlyWriteFile: 'fixture.py' });
+  const stored = store.db.prepare('SELECT event_json FROM workbench_goal_workflow_continuation_events WHERE authorization_id=? AND event_type=?')
+    .get(native.authorizationId, 'single-file-native-scope');
+  expect(JSON.parse(stored.event_json)).toEqual({ file: 'fixture.py' });
+  const setEvidence = store.db.prepare('UPDATE workbench_goal_workflow_continuation_events SET event_json=? WHERE event_key=?');
+  setEvidence.run('{', `native-single-file:${native.authorizationId}`);
+  expect(store.getNativeTextAuthorization(restrictedTaskId).goalWorkflowStage).toMatchObject({ invalidWriteScope: true });
+  setEvidence.run(stored.event_json, `native-single-file:${native.authorizationId}`);
+  const grantRow = store.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?')
+    .get(native.goalWorkflowStage.grantId);
+  const wrongPolicy = JSON.parse(grantRow.policy_json);
+  delete wrongPolicy.plan[0].onlyWriteFile;
+  store.db.prepare('UPDATE workbench_goal_workflow_continuations SET policy_json=? WHERE grant_id=?')
+    .run(JSON.stringify(wrongPolicy), native.goalWorkflowStage.grantId);
+  expect(store.getNativeTextAuthorization(restrictedTaskId).goalWorkflowStage).toMatchObject({ invalidWriteScope: true });
+  store.db.prepare('UPDATE workbench_goal_workflow_continuations SET policy_json=? WHERE grant_id=?')
+    .run(grantRow.policy_json, native.goalWorkflowStage.grantId);
   await call('revokeCeoProjectWorkspace', { cardId: card.id });
   const third = await routedCode('丙');
   expect(third.state).toMatchObject({ automation: { status: 'needs-workspace' }, receipt: { firstTaskId: null } });

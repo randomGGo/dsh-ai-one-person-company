@@ -3667,14 +3667,26 @@ export class WorkbenchStore {
     try {
       const task = this.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(handoffId);
       if (task?.authorization_id === authorization.authorizationId) {
+        // Do not fall back to a non-workflow file grant when the stage cannot be reconstructed.
+        authorization.goalWorkflowStage = { invalidWriteScope: true };
         const parent = this.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(task.grant_id);
         const policy = parent && JSON.parse(parent.policy_json);
         const step = policy?.plan?.find((item) => item.id === task.step_id);
         const roleAgent = task.role === 'executor' ? step?.assigneeId : step?.reviewerAgentId;
         if (policy?.rootHandoffId === task.root_handoff_id && roleAgent === task.agent_id) {
+          const plannedWriteFile = task.role === 'executor' && authorization.allowDshFileTools && policy.fileTools
+            ? step.onlyWriteFile ?? null : null;
+          const scopeEvent = task.role === 'executor' && authorization.allowDshFileTools ? this.db.prepare(
+            "SELECT event_json FROM workbench_goal_workflow_continuation_events WHERE event_key=? AND root_handoff_id=? AND grant_id=? AND task_handoff_id=? AND task_request_id=? AND authorization_id=? AND event_type='single-file-native-scope'"
+          ).get(`native-single-file:${authorization.authorizationId}`, task.root_handoff_id, task.grant_id, handoffId, task.request_id, authorization.authorizationId) : null;
+          const issuedWriteFile = scopeEvent ? JSON.parse(scopeEvent.event_json)?.file ?? null : null;
+          const invalidWriteScope = Boolean(scopeEvent && (typeof issuedWriteFile !== 'string' || !issuedWriteFile))
+            || plannedWriteFile !== issuedWriteFile || Boolean(issuedWriteFile
+            && (step.requiredFiles?.length !== 1 || step.requiredFiles[0] !== issuedWriteFile));
           authorization.goalWorkflowStage = { grantId: task.grant_id, rootHandoffId: task.root_handoff_id,
             requestId: task.request_id, handoffId, stepId: task.step_id, attempt: task.attempt, role: task.role,
             agentId: task.agent_id, ...(authorization.allowDshFileTools && policy.fileTools ? { fileTools: policy.fileTools } : {}),
+            ...(invalidWriteScope ? { invalidWriteScope: true } : issuedWriteFile ? { onlyWriteFile: issuedWriteFile } : {}),
             ...(task.role === 'reviewer' && (policy.finalTextReview === true || policy.routineRework?.finalTextReview === true) && !policy.fileTools
               && !authorization.allowDshFileTools && !authorization.allowArchiveExcerpts ? { finalTextReview: true } : {}),
             ...(task.role === 'executor' && !policy.fileTools && (policy.recoveredTextRework?.stepId === task.step_id
@@ -3885,8 +3897,10 @@ export class WorkbenchStore {
       ...(fileContinuationScope ? { fileContinuationScope } : {}),
       targetAttributionScopeDigest,
       ...(goalWorkflowStage ? { goalWorkflowStage: { grantId: goalWorkflowStage.grantId, requestId: goalWorkflowStage.requestId,
-        role: goalWorkflowStage.role, stepId: goalWorkflowStage.stepId, fileToolsDigest: workflowStageFileTools?.digest ?? null } } : {}),
-      ...(fileRecoverySelection ? { fileRecoveryDigest: goalWorkflowRecovery.fileTools.digest } : {}),
+        role: goalWorkflowStage.role, stepId: goalWorkflowStage.stepId, fileToolsDigest: workflowStageFileTools?.digest ?? null,
+        ...(goalWorkflowStage.onlyWriteFile ? { onlyWriteFile: goalWorkflowStage.onlyWriteFile } : {}) } } : {}),
+      ...(fileRecoverySelection ? { fileRecoveryDigest: goalWorkflowRecovery.fileTools.digest,
+        ...(previous.goalWorkflowStage?.onlyWriteFile ? { onlyWriteFile: previous.goalWorkflowStage.onlyWriteFile } : {}) } : {}),
       ...(forContinuation ? { continuationBinding: { sessionId: handoff.execution.sessionId, requestId: handoff.execution.requestId,
         bindingVersion: this.db.prepare('SELECT binding_version AS bindingVersion FROM workbench_agent_session_bindings WHERE employee_id=? AND task_id=?')
           .get(handoff.agentId, handoffId)?.bindingVersion ?? null } } : {}),
@@ -3954,7 +3968,7 @@ export class WorkbenchStore {
         || !/^[a-f0-9]{64}$/.test(workflowRecovery.controlledWait.receiptDigest ?? '')))) throw new Error('goal-workflow-continuation-owner-recovery-binding-invalid');
     if (workflowStage && (Object.keys(workflowStage).some((key) => !['grantId','rootHandoffId','parentStatus','parentExpiresAt',
       'parentMaxDispatches','parentDispatches','parentMaxModelRequests','parentModelRequests','parentPolicyJson','parentUpdatedAt',
-      'requestId','handoffId','stepId','attempt','role','agentId','taskStatus','priorAuthorizationId','participant'].includes(key))
+      'requestId','handoffId','stepId','attempt','role','agentId','taskStatus','priorAuthorizationId','participant','onlyWriteFile'].includes(key))
       || typeof workflowStage.grantId !== 'string' || typeof workflowStage.rootHandoffId !== 'string'
       || typeof workflowStage.requestId !== 'string' || typeof workflowStage.handoffId !== 'string'
       || typeof workflowStage.stepId !== 'string' || !Number.isSafeInteger(workflowStage.attempt)
@@ -3999,6 +4013,9 @@ export class WorkbenchStore {
           || root.goal !== policy?.goal || currentSnapshotDigest !== policy?.snapshotDigest
           || !participant || !participant.roles?.includes(workflowStage.role)
           || authorizedAgentId !== workflowStage.agentId
+          || (workflowStage.onlyWriteFile ?? null) !== (workflowStage.role === 'executor' ? step?.onlyWriteFile ?? null : null)
+          || workflowStage.onlyWriteFile && (!input.allowDshFileTools || step.requiredFiles?.length !== 1
+            || step.requiredFiles[0] !== workflowStage.onlyWriteFile)
           || JSON.stringify(participant) !== JSON.stringify(workflowStage.participant)
           || participant.provider !== input.provider || participant.model !== input.model
           || JSON.stringify(participant.modelSelection) !== JSON.stringify(input.modelSelection)) {
@@ -4011,7 +4028,7 @@ export class WorkbenchStore {
       const previousAuthorization = this.getNativeTextAuthorization(handoffId);
       const fileRecoverySelection = workflowRecovery?.fileTools && input.forContinuation === true && previousAuthorization?.allowDshFileTools
         ? this.getWorkflowFileRecoverySelection(handoffId, workflowRecovery, previousAuthorization.authorizationId) : null;
-      if (workflowRecovery?.fileTools && (!fileRecoverySelection || !allowDshFileTools)) {
+      if (workflowRecovery?.fileTools && (!fileRecoverySelection || !allowDshFileTools || previousAuthorization?.goalWorkflowStage?.invalidWriteScope)) {
         throw new Error('goal-workflow-continuation-file-recovery-scope-changed');
       }
       const workflowFileToolsAuthorized = Boolean(workflowStage && (() => {
@@ -4202,6 +4219,15 @@ export class WorkbenchStore {
           input.allowArchiveExcerpts ? 1 : 0, allowDshFileTools ? 1 : 0, targetAttributionScopeDigest,
           targetAttributionScope ? JSON.stringify(targetAttributionScope) : null,
           input.maxModelRequests, input.expiresAt, new Date().toISOString());
+      const onlyWriteFile = workflowStage?.onlyWriteFile ?? (fileRecoverySelection ? previousAuthorization.goalWorkflowStage?.onlyWriteFile : null);
+      if (onlyWriteFile) {
+        const binding = workflowStage ?? workflowRecovery;
+        this.db.prepare(`INSERT INTO workbench_goal_workflow_continuation_events
+          (event_key,root_handoff_id,grant_id,task_handoff_id,task_request_id,authorization_id,event_type,event_json,created_at)
+          VALUES(?,?,?,?,?,?,'single-file-native-scope',?,?)`)
+          .run(`native-single-file:${authorizationId}`, binding.rootHandoffId, binding.grantId, handoffId,
+            workflowStage?.requestId ?? workflowRecovery.taskRequestId, authorizationId, JSON.stringify({ file: onlyWriteFile }), new Date().toISOString());
+      }
       if (managedRecoverySourceRow) {
         const newGrantId = randomUUID();
         const recoverySource = managedSessionRecovery.recoverySource;
