@@ -231,6 +231,11 @@ it('continues an independently returned text step with one explicit renewal and 
   await finish('第二份原稿');
   await finish(assessment('rework'));
   expect(step()).toMatchObject({ status: 'rework', attempt: 2 });
+  const returnedReviewHandoffId = starts.at(-1);
+  expect(workflow.listActiveWorkflowSteps(store.listHandoffs())[0]).toMatchObject({ handoffId, returnedReviewHandoffId });
+  const staleReview = store.listHandoffs().map(item => item.id === returnedReviewHandoffId
+    ? { ...item, execution: { ...item.execution, sessionId: 'changed-session' } } : item);
+  expect(workflow.listActiveWorkflowSteps(staleReview)[0]).not.toHaveProperty('returnedReviewHandoffId');
   const originalAttempts = structuredClone(step().attempts);
   const originalGrant = await call('getGoalWorkflowContinuation', handoffId);
   expect(originalGrant).toMatchObject({ reason: 'dispatch-budget-exhausted', dispatches: 4, modelRequests: 4 });

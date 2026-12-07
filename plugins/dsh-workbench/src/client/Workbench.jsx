@@ -4588,7 +4588,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       ?? (step === activeSessionStep ? 0 : Math.max(0, ...relations.map(relation => relation.reviewRound ?? 0)));
     return relations.flatMap(relation => {
       const reviewer = relation.role === 'reviewer';
-      if (reviewer && (!reviewRound || relation.reviewRound !== reviewRound)) return [];
+      if (reviewer && (step.returnedReviewHandoffId ? relation.handoffId !== step.returnedReviewHandoffId
+        : !reviewRound || relation.reviewRound !== reviewRound)) return [];
       const task = relatedHandoffs.find(item => item.id === relation.handoffId && item.cardId === selectedTask.cardId);
       const action = reviewer ? '打开复核 DSH 会话' : '打开执行 DSH 会话';
       const label = sessionSteps.length > 1 ? `${step.stepTitle ?? step.title} · ${action}` : action;
