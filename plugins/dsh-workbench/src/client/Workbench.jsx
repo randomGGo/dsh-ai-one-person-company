@@ -36,7 +36,7 @@ import { TaskMemoryManifest } from './TaskMemoryManifest.jsx';
 import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
 import { TaskDeliverablesPanel, WorkflowResultPreview } from './TaskDeliverablesPanel.jsx';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
-import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
+import { activeWorkflowStep, workflowExecutionProgress, workflowReturnedReviewHandoffId } from '../shared/active-workflow-step.mjs';
 import { hasReviewableTaskResult, matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
 import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
@@ -3171,10 +3171,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           && item.attempt === active.attempt && item.status === active.status);
         const recordedAt = !active.recordedAt || Date.parse(prior?.recordedAt) > Date.parse(active.recordedAt)
           ? prior?.recordedAt ?? active.recordedAt : active.recordedAt;
-        const step = active.status === 'dispatched' && workflow.steps.find(item => item.id === active.stepId);
+        const step = workflow.steps.find(item => item.id === active.stepId);
         const readTask = id => old.handoffs.find(item => item.id === id) ?? old.overviewHandoffs?.find(item => item.id === id);
-        const progress = step && workflowExecutionProgress(step, readTask(active.handoffId), readTask(step.childHandoffId));
-        activeSteps.push({ ...active, recordedAt, ...(progress && { executionProgress: progress }) });
+        const root = readTask(active.handoffId);
+        const progress = active.status === 'dispatched' && workflowExecutionProgress(step, root, readTask(step?.childHandoffId));
+        const returnedReviewHandoffId = active.status === 'rework'
+          && workflowReturnedReviewHandoffId(step, root, readTask(step?.review?.reviewTask?.handoffId));
+        activeSteps.push({ ...active, recordedAt, ...(progress && { executionProgress: progress }),
+          ...(returnedReviewHandoffId && { returnedReviewHandoffId }) });
       }
       return {
         ...old, pendingDeliveryAcceptances: [...current, ...old.pendingDeliveryAcceptances.filter(item => item.handoffId !== workflow.handoffId)],

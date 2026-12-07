@@ -5,7 +5,7 @@ import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowTaskGoal, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, returnableWorkflowDeliverySteps } from '../shared/workflow-delivery-acceptance.mjs';
-import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowExecutionProgress, workflowReviewProgress, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
+import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowExecutionProgress, workflowReviewProgress, workflowReturnedReviewHandoffId, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
 
@@ -191,15 +191,10 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       } else if (summary.status === 'submitted' && summary.attempt) {
         delete summary.reviewProgress; // Persisted workflow JSON is not the source of the live assignment.
         submitted.set(summary.handoffId, { summary, step });
-      } else if (summary.status === 'rework' && step.review?.reviewedBy?.source === 'agent' && step.review.attempt === summary.attempt) {
-        const receipt = step.review.reviewTask;
-        const reviewer = receipt?.handoffId && tasks.get(receipt.handoffId);
-        if (reviewer?.execution?.status === 'completed' && reviewer.agentId === receipt.reviewerAgentId
-          && reviewer.agentId !== step.assigneeId && reviewer.cardId === roots.get(summary.handoffId).cardId
-          && receipt.sessionId && reviewer.execution.sessionId === receipt.sessionId
-          && receipt.requestId && reviewer.execution.requestId === receipt.requestId) {
-          summary.returnedReviewHandoffId = reviewer.id;
-        }
+      } else if (summary.status === 'rework') {
+        const reviewer = tasks.get(step.review?.reviewTask?.handoffId);
+        const returnedReviewHandoffId = workflowReturnedReviewHandoffId(step, roots.get(summary.handoffId), reviewer);
+        if (returnedReviewHandoffId) summary.returnedReviewHandoffId = returnedReviewHandoffId;
       }
     }
     if (!submitted.size) return steps;

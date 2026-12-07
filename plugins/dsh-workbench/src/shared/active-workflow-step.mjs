@@ -38,6 +38,16 @@ export function workflowReviewProgress(step, assignment = step?.reviewAssignment
   return { reviewerAgentId, reviewRound, status };
 }
 
+export function workflowReturnedReviewHandoffId(step, root, reviewer) {
+  if (step?.status !== 'rework' || step.review?.reviewedBy?.source !== 'agent' || step.review.attempt !== step.attempt) return null;
+  const receipt = step.review.reviewTask;
+  if (!root?.cardId || !receipt?.handoffId || reviewer?.id !== receipt.handoffId || reviewer.cardId !== root.cardId
+    || reviewer.execution?.status !== 'completed' || reviewer.agentId !== receipt.reviewerAgentId || reviewer.agentId === step.assigneeId
+    || !receipt.sessionId || reviewer.execution.sessionId !== receipt.sessionId
+    || !receipt.requestId || reviewer.execution.requestId !== receipt.requestId) return null;
+  return reviewer.id;
+}
+
 export function activeWorkflowStep(workflow, updatedAt) {
   if (workflow?.status !== 'active' || !workflow.handoffId || !Array.isArray(workflow.steps)) return null;
   for (const status of stepPriority) {
