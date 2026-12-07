@@ -132,6 +132,8 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   });
   expect(context).toContain('用户交办原文');
   expect(context).toContain('产品名、入口、状态、计数和复试建议须有依据');
+  expect(context).toContain('分别核对适用阶段、触发条件和随后的动作');
+  expect(context).toContain('冲突时引用冲突的两处原句');
   expect(context).toContain('工作台收到本回合的最终答复后会登记决定');
   expect(context).toContain('不调用工具');
   expect(context).not.toContain('workbench_manage_goal_workflow');
