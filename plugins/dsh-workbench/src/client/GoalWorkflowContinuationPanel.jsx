@@ -620,20 +620,23 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
             onChange={(event) => { setWorkspaceId(event.target.value); invalidatePreview(); }}>
             <option value="">选择工作区</option>{(fileOptions?.workspaces ?? []).map((item) => <option key={item.id} value={item.id}>{item.label ?? item.title}</option>)}
           </select></label>
-          {automaticPreview && adapter.renderDshWorkspacePicker && <>
+          {automaticPreview && adapter.renderDshWorkspacePicker && <div className="button-row" onMouseDownCapture={event => {
+            const item = event.target.closest?.('button[role="menuitem"]');
+            if (event.button !== 0 || !item) return;
+            // Native focus can scroll the task pane and move the portalled menu before mouseup.
+            event.preventDefault();
+            item.focus({ preventScroll: true });
+          }}>
             <button className="button" type="button" ref={workspacePickerAnchor} disabled={formBusy || fileOptionsLoading}
               aria-haspopup="menu" aria-expanded={workspacePickerOpen}
-              onClick={event => {
-                if (!workspacePickerOpen) event.currentTarget?.scrollIntoView({ block: 'center' });
-                setWorkspacePickerOpen(!workspacePickerOpen);
-              }}>选择或添加 DSH 工作区</button>
+              onClick={() => setWorkspacePickerOpen(open => !open)}>选择或添加 DSH 工作区</button>
             {adapter.renderDshWorkspacePicker({ open: workspacePickerOpen, anchorRef: workspacePickerAnchor,
               selectedId: workspaceId || undefined, onClose: () => setWorkspacePickerOpen(false),
               onPick: id => {
                 setWorkspacePickerOpen(false);
                 if (!formBusy && !fileOptionsLoading) void chooseFileTools(true, undefined, id);
               } })}
-          </>}
+          </div>}
           <label>DSH权限预设<select disabled={formBusy || !fileChoicesAvailable} value={permissionPreset}
             onChange={(event) => { setPermissionPreset(event.target.value); invalidatePreview(); }}>
             <option value="">选择权限预设</option>{(fileOptions?.permissionPresets ?? []).filter(item => (requiresFileWorkspace ? ['workspace-write'] : ['read-only', 'workspace-write']).includes(item.value))

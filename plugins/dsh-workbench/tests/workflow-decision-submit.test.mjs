@@ -340,9 +340,17 @@ describe('goal workflow decision submission', () => {
     content();
     await settle();
     expect(textContent(content())).toContain('正在读取授权范围');
-    button('选择或添加 DSH 工作区').props.onClick({ currentTarget: { scrollIntoView() {} } });
+    button('选择或添加 DSH 工作区').props.onClick();
     content();
     expect(picker.open).toBe(true);
+    const capture = content().find(item => item.props.onMouseDownCapture)?.props.onMouseDownCapture;
+    const item = { focus: vi.fn() };
+    const pointer = { button: 0, target: { closest: () => item }, preventDefault: vi.fn() };
+    capture(pointer);
+    expect(pointer.preventDefault).toHaveBeenCalledOnce();
+    expect(item.focus).toHaveBeenCalledWith({ preventScroll: true });
+    capture({ ...pointer, button: 2 });
+    expect(pointer.preventDefault).toHaveBeenCalledOnce();
     workspaces = [...workspaces, { id: 'workspace-code', title: '代码工作区' }];
     picker.onPick('workspace-code');
     content();
