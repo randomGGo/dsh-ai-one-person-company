@@ -1,4 +1,5 @@
-const PROJECTION_KEY = 'dsh-workbench-native-task-request-v3';
+const PROJECTION_VERSION = 4;
+const PROJECTION_KEY = 'dsh-workbench-native-task-request-v' + PROJECTION_VERSION;
 
 function copyState(state, updates) {
   return { ...state, ...updates };
@@ -34,7 +35,7 @@ export function nativeRequestFromInboxEvent(event) {
 export function createNativeTaskRequestProjection({ z } = {}) {
   if (!z?.object || !z?.number || !z?.string || !z?.boolean) throw new Error('native-task-request-zod-unavailable');
   const stateSchema = z.object({
-    version: z.number().int().min(3).max(3),
+    version: z.number().int().min(PROJECTION_VERSION).max(PROJECTION_VERSION),
     turn: z.number().int().nonnegative().nullable(),
     turnStartSeq: z.number().int().nonnegative().nullable(),
     latestRequestId: z.string().nullable(),
@@ -54,10 +55,10 @@ export function createNativeTaskRequestProjection({ z } = {}) {
   return Object.freeze({
     key: PROJECTION_KEY,
     stateSchema,
-    stateVersion: 3,
+    stateVersion: PROJECTION_VERSION,
     init(_header, inheritedEventCount) {
       const inherited = Number.isSafeInteger(inheritedEventCount) && inheritedEventCount > 0 ? inheritedEventCount : 0;
-      return { version: 3, turn: null, turnStartSeq: null, latestRequestId: null, userMessageSeq: null, requestSource: null,
+      return { version: PROJECTION_VERSION, turn: null, turnStartSeq: null, latestRequestId: null, userMessageSeq: null, requestSource: null,
         requestCount: 0, open: false, closed: false, ambiguous: false, forkInherited: inherited > 0,
         forked: false, inheritedEventCount: inherited, lastSeq: -1,
         invalidReason: Number.isSafeInteger(inheritedEventCount) && inheritedEventCount >= 0 ? null : 'inherited-event-count-invalid' };
@@ -104,6 +105,12 @@ export function createNativeTaskRequestProjection({ z } = {}) {
         if (source?.kind === 'model-selection' && source.form === 'notice') return state;
         if (isKnownContextMessage(source)) return state;
         if (!state.open) return copyState(state, { lastSeq: event.seq, invalidReason: 'user-message-outside-turn' });
+        // DSH inserts this notice on the next step of the open turn, without a new user RPC.
+        if (state.requestCount === 1 && state.invalidReason === null && event.data?.role === 'user'
+          && source?.kind === 'repeat-tool-reminder' && source.form === 'notice' && !Object.hasOwn(source, 'rpcId')
+          && typeof source.summary === 'string' && /^[\w.-]+ × [1-9]\d*$/u.test(source.summary)) {
+          return copyState(state, { lastSeq: event.seq });
+        }
         if (source?.kind !== 'user' || !validRequestId(source.rpcId)) {
           return copyState(state, { lastSeq: event.seq, invalidReason: 'user-request-source-invalid' });
         }
@@ -125,7 +132,7 @@ export function createNativeTaskRequestProjection({ z } = {}) {
 }
 
 function validProjectionState(state) {
-  return state && state.version === 3 && Number.isSafeInteger(state.turn) && state.turn >= 0
+  return state && state.version === PROJECTION_VERSION && Number.isSafeInteger(state.turn) && state.turn >= 0
     && Number.isSafeInteger(state.turnStartSeq) && state.turnStartSeq >= 0
     && (state.latestRequestId === null || validRequestId(state.latestRequestId))
     && (state.requestSource === null || ['turn-message', 'inbox-splice'].includes(state.requestSource))
