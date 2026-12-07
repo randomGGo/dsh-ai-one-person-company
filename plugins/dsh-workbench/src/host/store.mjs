@@ -3674,7 +3674,9 @@ export class WorkbenchStore {
         if (policy?.rootHandoffId === task.root_handoff_id && roleAgent === task.agent_id) {
           authorization.goalWorkflowStage = { grantId: task.grant_id, rootHandoffId: task.root_handoff_id,
             requestId: task.request_id, handoffId, stepId: task.step_id, attempt: task.attempt, role: task.role,
-            agentId: task.agent_id, ...(authorization.allowDshFileTools && policy.fileTools ? { fileTools: policy.fileTools } : {}) };
+            agentId: task.agent_id, ...(authorization.allowDshFileTools && policy.fileTools ? { fileTools: policy.fileTools } : {}),
+            ...(task.role === 'reviewer' && policy.routineRework?.finalTextReview && !policy.fileTools
+              && !authorization.allowDshFileTools && !authorization.allowArchiveExcerpts ? { finalTextReview: true } : {}) };
         }
       }
     } catch { /* Legacy or partial workflow rows remain without stage context. */ }

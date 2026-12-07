@@ -510,6 +510,7 @@ export function createGoalWorkflowTools({ store, goalWorkflow, goalWorkflowConti
 
   const install = (agent, handoffId, requestId) => {
     if (!hasNativeToolScope(agent)) throw new Error('goal-workflow-native-tool-mode-required');
+    if (store.getNativeTextAuthorization(handoffId)?.goalWorkflowStage?.finalTextReview) return () => {};
     if (records.has(agent)) throw new Error('goal-workflow-tools-already-installed');
     const handoff = store.getHandoff(handoffId);
     if (!handoff || handoff.execution.requestId !== requestId || handoff.execution.sessionId !== agent.session?.id

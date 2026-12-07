@@ -280,7 +280,7 @@ export async function apply(ctx) {
       authorizeNativeTaskRequest,
       onHandoffTerminal: (handoffId) => product?.onHandoffTerminal?.(handoffId),
       defineTool: toolsRuntime.defineTool, hasNativeToolScope, logger: ctx.logger };
-    executor = new HandoffExecutor(executorOptions);
+    executor = new HandoffExecutor({ ...executorOptions, completeNativeExecutionResult: product.completeNativeExecutionResult });
     recoveredReworkRunner=createRecoveredReworkExecutionRunner(executorOptions);
     product.attachRecoveredReworkRunner(recoveredReworkRunner);
     product.attachExecutor?.(executor);

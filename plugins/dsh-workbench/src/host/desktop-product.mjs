@@ -2436,6 +2436,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     goalWorkflow,
     goalWorkflowContinuation,
     goalWorkflowChangeDriver,
+    completeNativeExecutionResult: goalWorkflowContinuation.completeNativeExecutionResult,
     assignedTaskControl,
     additionalAgentTools: [goalWorkflowTools, managedSessionChoiceTools, assignedTaskTools, taskMemoryTools, ceoControlledTools, archiveGovernanceTools, osActionProposalTools].filter(Boolean),
     async onHandoffTerminal(handoffId, terminalEvidence = {}) {
