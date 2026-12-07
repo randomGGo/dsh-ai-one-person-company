@@ -48,7 +48,7 @@ async function fixture({ splitGrants = false, textOnly = false, remainingStep = 
   ] });
   const stepId = planned.steps[0].id;
   const deps = {
-    isOwnerAction: () => true, workspaceMatches: () => true, resolveRoute: async () => route,
+    isOwnerAction: () => true, workspaceMatches: () => true, resolveRoute: vi.fn(async () => route),
     issueNativeAuthorization: vi.fn(async ({ handoff, grant, participant, goalWorkflowStage }) => {
       const preview = store.previewNativeTextAuthorization({ handoffId: handoff.id, provider: participant.provider,
         model: participant.model, allowDshFileTools: !textOnly, goalWorkflowStage });
@@ -154,6 +154,59 @@ async function fillSchedulerSlot(f) {
 }
 
 describe('failed independent review recovery integration (synthetic only)', () => {
+  const alternateRoute = { ...route, provider: 'synthetic-account', model: 'synthetic-flash' };
+
+  it('pins a new route to one explicitly approved text review without rewriting its original grant', async () => {
+    const f = await fixture({ textOnly: true });
+    const prior = f.continuation.get(f.root.id).policy;
+    const review = f.store.getHandoff(f.oldReviewId);
+    const result = f.workflow.get(f.root.id).steps[0].result;
+    const originalPreview = await f.recovery.preview(f.input);
+    f.deps.resolveRoute.mockResolvedValue(alternateRoute);
+    const expiresAt = Date.now() + 60_000;
+    await expect(f.recovery.approve({ ...f.input, expectedPreviewDigest: originalPreview.previewDigest,
+      maxModelRequests: 1, expiresAt })).rejects.toThrow('failed-review-recovery-binding-stale');
+    const preview = await f.recovery.preview(f.input);
+    expect(preview.routeChange).toEqual({ previous: route, next: alternateRoute });
+    const approved = await f.recovery.approve({ ...f.input, expectedPreviewDigest: preview.previewDigest, maxModelRequests: 1, expiresAt });
+    const policy = f.continuation.get(f.root.id).policy;
+    expect(policy.participants[f.reviewer.id]).toMatchObject(alternateRoute);
+    expect(policy.failedReviewRecovery.routeChange).toEqual(preview.routeChange);
+    expect(() => verifyFailedReviewRecoveryBinding(f.store, { ...policy,
+      failedReviewRecovery: { ...policy.failedReviewRecovery, routeChange: undefined } }, approved.handoffId))
+      .toThrow('failed-review-recovery-binding-stale');
+    expect(f.deps.startHandoff).not.toHaveBeenCalled();
+    f.deps.resolveRoute.mockResolvedValue(route);
+    await expect(f.recovery.start({ recoveryId: approved.recoveryId })).rejects.toThrow('failed-review-recovery-binding-stale');
+    expect(f.deps.issueNativeAuthorization).not.toHaveBeenCalled();
+    f.deps.resolveRoute.mockResolvedValue(alternateRoute);
+    expect(await f.recovery.start({ recoveryId: approved.recoveryId })).toMatchObject({ status: 'started', additionalModelRequests: 1 });
+    expect(f.store.getNativeTextAuthorization(approved.handoffId)).toMatchObject({ ...alternateRoute,
+      maxModelRequests: 1, allowDshFileTools: false, allowArchiveExcerpts: false });
+    const task = f.store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(approved.handoffId);
+    expect(f.store.isGoalWorkflowContinuationTaskValid(task, f.store.getHandoff(approved.handoffId))).toBe(true);
+    expect(f.deps.startHandoff.mock.calls).toEqual([[approved.handoffId]]);
+    expect(f.store.getHandoff(f.oldReviewId)).toEqual(review);
+    expect(f.workflow.get(f.root.id).steps[0].result).toEqual(result);
+    expect(JSON.parse(f.store.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?')
+      .get(f.oldGrantId).policy_json)).toEqual(prior);
+  });
+
+  it('keeps a file review bound to the original route', async () => {
+    const f = await fixture();
+    f.deps.resolveRoute.mockResolvedValue(alternateRoute);
+    await expect(f.recovery.preview(f.input)).rejects.toThrow('failed-review-recovery-binding-stale');
+    expect(f.deps.startHandoff).not.toHaveBeenCalled();
+  });
+
+  it('keeps a text review with an Agent-specific model override on its original route', async () => {
+    const f = await fixture({ textOnly: true });
+    f.deps.resolveRoute.mockResolvedValue({ ...alternateRoute, modelSelection: { source: 'agent',
+      selection: { provider: alternateRoute.provider, model: alternateRoute.model } } });
+    await expect(f.recovery.preview(f.input)).rejects.toThrow('failed-review-recovery-binding-stale');
+    expect(f.deps.startHandoff).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('reopens exact pure text using one request with subsequent step=%s', async (remainingStep) => {
     const f = await fixture({ textOnly: true, remainingStep });
     const result = f.workflow.get(f.root.id).steps[0].result;

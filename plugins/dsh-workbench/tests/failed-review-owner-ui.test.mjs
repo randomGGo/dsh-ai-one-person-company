@@ -22,15 +22,25 @@ const preview = { previewDigest: 'a'.repeat(64), stepId: 'step-1', usedModelRequ
 const render = (props) => renderToStaticMarkup(React.createElement(FailedReviewRecoveryView, props));
 
 describe('failed independent review Owner controls', () => {
-  it('shows previous usage, incremental paid scope, readonly boundary and approval without start', () => {
+  it('shows usage, the separate authorization scope and approval without start', () => {
     const markup = render({ preview, failedSteps: [], agents: [{ id: 'reviewer', name: '独立审核员' }] });
     expect(markup).toContain('此前累计：2 次启动、9 次模型请求');
-    expect(markup).toContain('不借用原授权剩余额度');
-    expect(markup).toContain('可能计费');
+    expect(markup).toContain('此处需要单独授权 1 次启动');
+    expect(markup).toContain('本次新增模型请求上限');
     expect(markup).toContain('CEO 与执行者零新增启动');
     expect(markup).toContain('agent-preset.mjs');
     expect(markup).toContain('批准本次审核范围（暂不启动）');
     expect(markup).not.toContain('使用本次新授权启动一次只读审核');
+  });
+  it('names both routes and requires a specific approval to switch models', () => {
+    const routeChange = { previous: { provider: 'previous', model: 'reviewer-model' },
+      next: { provider: 'current', model: 'account-model' } };
+    const markup = render({ preview: { ...preview, textOnly: true, maxAdditionalModelRequests: 1, files: undefined, routeChange }, requests: '1' });
+    expect(markup).toContain('本次改用 current / account-model。原复核使用 previous / reviewer-model。');
+    expect(markup).toContain('批准本次改用新模型（暂不启动）');
+    expect(markup).not.toContain('使用本次新授权启动一次只读审核');
+    expect(render({ recovery: { recoveryId: 'recovery-route', textOnly: true, routeChange } }))
+      .toContain('本次已批准 current / account-model。');
   });
   it('only offers explicit start for an approved recovery and disables it during submission', () => {
     const recovery = { recoveryId: 'recovery-1', additionalModelRequests: 4 };

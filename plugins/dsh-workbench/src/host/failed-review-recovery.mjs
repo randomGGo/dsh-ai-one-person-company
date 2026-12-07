@@ -8,6 +8,10 @@ const latest = (store, root) => store.db.prepare('SELECT * FROM workbench_goal_w
 const taskFor = (store, id) => store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(id);
 const supportsTextReview = (policy) => !policy.fileTools && policy.archiveExcerpts === false && policy.osFiles === false
   && (policy.finalTextReview === true || policy.routineRework?.finalTextReview === true);
+const participantRoute = ({ provider, model, modelSelection }) => ({ provider, model, modelSelection });
+const supportsDefaultRouteChange = (policy, previous, next) => policy.finalTextReview === true
+  && supportsTextReview(policy) && policy.terminal === false && policy.network === false && policy.externalSend === false
+  && previous?.modelSelection?.source === 'dsh-default' && next?.modelSelection?.source === 'dsh-default';
 function participantFor(store, id, route) {
   const agent = store.getEnabledAgentProfile(id);
   if (!agent) fail();
@@ -117,6 +121,16 @@ export function verifyFailedReviewRecoveryBinding(store, policy, handoffId, { ch
   const original = JSON.parse(store.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(b.sourceGrantId).policy_json);
   if (JSON.stringify(policy.fileTools) !== JSON.stringify(original.fileTools)
     || JSON.stringify(step.requiredFiles) !== JSON.stringify(original.plan.find((s) => s.id === b.stepId)?.requiredFiles)) fail();
+  if (b.routeChange) {
+    const originalReviewer = original.participants?.[b.reviewerAgentId];
+    const reviewer = policy.participants?.[b.reviewerAgentId];
+    if (!b.textOnly || !originalReviewer || !reviewer || !supportsDefaultRouteChange(original, originalReviewer, reviewer)
+      || !supportsDefaultRouteChange(policy, originalReviewer, reviewer) || !b.routeChange.previous || !b.routeChange.next
+      || hash(b.routeChange.previous) !== hash(participantRoute(originalReviewer))
+      || hash(b.routeChange.next) !== hash(participantRoute(reviewer))
+      || hash(policy.participants) !== hash({ ...original.participants,
+        [b.reviewerAgentId]: { ...originalReviewer, ...participantRoute(reviewer) } })) fail();
+  } else if (hash(policy.participants) !== hash(original.participants)) fail();
   if (b.textOnly) {
     if (!supportsTextReview(policy) || step.executionKind !== 'local_text' || step.requiredFiles?.length || b.files !== undefined
       || !supportsTextReview(original)) fail();
@@ -160,13 +174,19 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     const source = store.getHandoff(step.childHandoffId);
     const originalReviewer = policy.participants?.[assignment.reviewerAgentId];
     const participant = participantFor(store, assignment.reviewerAgentId, route);
-    if (!originalReviewer || JSON.stringify({ ...originalReviewer, roles: ['reviewer'] }) !== JSON.stringify(participant)) fail();
+    if (!originalReviewer) fail();
+    const previousRoute = participantRoute(originalReviewer);
+    const nextRoute = participantRoute(participant);
+    const routeChange = hash(previousRoute) !== hash(nextRoute);
+    if (routeChange && (!textOnly || !supportsDefaultRouteChange(policy, originalReviewer, participant))) fail();
+    if (hash({ ...originalReviewer, ...nextRoute, roles: ['reviewer'] }) !== hash(participant)) fail();
     const binding = { version: 1, rootHandoffId: handoffId, stepId, attempt: step.attempt,
       reviewRound: (assignment.reviewRound ?? 1) + 1, sourceReviewHandoffId: assignment.handoffId,
       sourceGrantId: parent.grant_id, sourceHandoffId: source?.id, sourceSessionId: source?.execution.sessionId,
       sourceRequestId: source?.execution.requestId, reviewerAgentId: assignment.reviewerAgentId,
       resultDigest: assignment.resultDigest, usedModelRequests: parent.model_requests, usedDispatches: parent.dispatches,
-      ...(textOnly ? { textOnly: true } : {}) };
+      ...(textOnly ? { textOnly: true } : {}),
+      ...(routeChange ? { routeChange: { previous: previousRoute, next: nextRoute } } : {}) };
     if (hash(step.result) !== binding.resultDigest || step.attempts?.at(-1)?.resultDigest !== binding.resultDigest) fail();
     const submittedBy = step.result?.submittedBy;
     if (submittedBy?.source === 'workflow-continuation' && submittedBy.grantId !== parent.grant_id) {
@@ -203,7 +223,8 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     return { recoveryId: b.recoveryId, rootHandoffId: row.root_handoff_id, handoffId: b.handoffId,
       status: failedReviewRecoveryStatus(store, row),
       additionalModelRequests: b.additionalModelRequests, maxDispatches: 1, expiresAt: row.expires_at,
-      ...(b.textOnly ? { textOnly: true } : {}) };
+      ...(b.textOnly ? { textOnly: true } : {}),
+      ...(b.routeChange ? { routeChange: b.routeChange } : {}) };
   }
   async function approve(input) {
     owner();
@@ -239,6 +260,10 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       additionalModelRequests: input.maxModelRequests, additionalDispatches: 1 };
     delete b.policy; delete b.parentStamp; delete b.participant; delete b.maxAdditionalModelRequests; delete b.maxAdditionalDispatches;
     const policy = { ...current.policy, failedReviewRecovery: b };
+    if (b.routeChange) {
+      policy.participants = { ...policy.participants,
+        [b.reviewerAgentId]: { ...policy.participants[b.reviewerAgentId], ...b.routeChange.next } };
+    }
     const reserve = () => workflow.reserveFailedReviewRound(input.handoffId, input.stepId, {
       sourceReviewHandoffId: current.sourceReviewHandoffId, expectedResultDigest: current.resultDigest,
       reviewRound: current.reviewRound, requestId, reviewerAgentId: current.reviewerAgentId, grantId,
