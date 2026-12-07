@@ -68,17 +68,20 @@ export function ceoGoalRouting(goal) {
     needsWorkspace: requiresVideoOutput, ...(requiresVideoOutput && { requiresVideoOutput: true }) };
 }
 
-const externalDelivery = /对外\s*发(?:送|给|放)|发给(?:客户|试用者|外部(?:用户|人员|试用者))|发邮件|send\s+email/iu;
+const externalDelivery = /对外\s*发(?:送|给|放)|发(?:送)?给(?:客户|试用者|外部(?:用户|人员|试用者))|发邮件|send\s+email/iu;
 const outboundDraft = /^(?:请\s*)?(?:(?:只|仅)(?:需|要)?\s*)?(?:写|起草|拟写|准备).*(?:草稿|初稿|样稿|模板)\s*$/u;
-const sendAfterDraft = /(?:并(?:且)?|再|然后|随后|完成后|写好后)\s*.*(?:对外\s*发|发给|发邮件)/u;
+const sendAfterDraft = /(?:并(?:且)?|再|然后|随后|完成后|写好后)\s*.*(?:对外\s*发|发(?:送)?给|发邮件)/u;
+const sendWithoutRecipient = /^(?:(?:等|待|经)?(?:用户|我|你|负责人)?(?:确认|批准|同意|决定|审批(?:通过)?)后\s*)?(?:(?:再|然后|随后|完成后|写好后|并(?:且)?)\s*)?发(?:送(?:出去)?|出(?:去)?)?(?:\s*(?:这|该)(?:份|则)?(?:通知|公告|稿件|草稿))?$/u;
 const majorProposalDraft = /^(?:请\s*)?(?:先\s*)?(?:(?:只|仅)(?:需|要)?\s*)?(?:写|起草|拟写|准备|整理)\s*(?:一份|一版|一个)?\s*(?:关于\s*)?(?:追加预算|正式上线|上线发布)\s*(?:的\s*)?(?:审批(?:申请)?草稿|方案(?:草稿)?|草稿|建议(?:稿)?|检查清单)(?:[，,]\s*(?:实际操作待我决定|实际操作另行确认|暂不执行|不执行))?[。！？.!?]?$/u;
 
 export function ceoGoalRequiresDecision(goal) {
   if (majorProposalDraft.test(goal.trim())) return false;
   const actions = goal.split(/[。！？；;\n，,]/u).map(part => part.trim());
+  const externalDraftRequested = actions.some(part => externalDelivery.test(part) && outboundDraft.test(part));
   return actions.some(part => !/^(?:请\s*)?(?:先\s*)?(?:不(?:要|必|需要|做|能|允许|发送|发给|对外发)|无需|禁止|暂不)/u.test(part)
     && (/部署到|部署生产|正式上线|上线发布|发布到|上架|付款|充值|追加预算|扩大权限|删除(?:真实|数据库|目录|项目|仓库)|清空(?:数据库|目录|工作库)|重置数据|格式化磁盘|不可逆|git\s+push|push\s+to|production\s+deploy/iu.test(part)
-      || (externalDelivery.test(part) && (!outboundDraft.test(part) || sendAfterDraft.test(part)))));
+      || (externalDelivery.test(part) && (!outboundDraft.test(part) || sendAfterDraft.test(part)))
+      || (externalDraftRequested && sendWithoutRecipient.test(part))));
 }
 
 export function buildCeoStaffingPrompt({ ceoStaffingScope: scope }) {
