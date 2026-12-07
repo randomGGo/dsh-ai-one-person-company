@@ -209,7 +209,10 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       if (!task || task.cardId !== roots.get(assignment.rootId).cardId || task.agentId !== assignment.reviewerAgentId) continue;
       const { summary, step } = submitted.get(assignment.rootId);
       const progress = workflowReviewProgress(step, { ...assignment, status: task.execution?.status });
-      if (progress) summary.reviewProgress = progress;
+      if (progress) summary.reviewProgress = {
+        ...progress,
+        ...(progress.status === 'failed' && task.execution?.diagnostic?.code === 'RESULT_TEXT_MISSING' ? { resultMissing: true } : {}),
+      };
     }
     return steps;
   }
