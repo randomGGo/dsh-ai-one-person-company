@@ -339,7 +339,10 @@ it('uses an independent HR query to reuse an existing specialist and stops file 
   expect(staffing).toMatchObject({ automation: { status: 'staffing' }, staffingProgress: { phase: 'running' }, routing: { kind: 'software' } });
   const hr = store.getHandoff(staffing.staffingProgress.handoffId);
   expect(hr.agentId).toBe(PREVIEW_HR_AGENT_ID);
-  expect(buildExecutionPrompt(hr.snapshot)).toContain('先查能否复用');
+  const prompt = buildExecutionPrompt(hr.snapshot);
+  expect(prompt).toContain('先查能否复用');
+  expect(prompt).toContain('候选成员为空时直接返回 agentRef 为 null');
+  expect(prompt).toContain('不调用工具，不查询目录、工作区或其他成员名单');
   const ref = hr.snapshot.ceoStaffingScope.candidates.find(candidate => candidate.id === programmer.id).ref;
   await complete(hr.id, { agentRef: ref, reason: '已有专职开发者' });
   expect(await read(target.id)).toMatchObject({ status: 'applied', automation: { status: 'needs-workspace' },

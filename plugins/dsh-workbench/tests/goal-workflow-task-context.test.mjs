@@ -154,12 +154,15 @@ it('freezes only the accepted immediate predecessor summary into the matching ex
   f.store.db.exec('CREATE TABLE archive_workspace_card_links (card_id TEXT NOT NULL, rel_path TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(card_id, rel_path))');
   const firstHandoff = f.dispatch(first.id);
   const provider = 'synthetic', model = 'synthetic';
-  const preview = f.store.previewNativeTextAuthorization({ handoffId: firstHandoff, provider, model });
-  const plainTextGrant = f.store.issueNativeTextAuthorization({ handoffId: firstHandoff, authorizationId: randomUUID(), provider, model,
-    modelSelection: preview.modelSelection, snapshotDigest: preview.snapshotDigest, instructionsDigest: preview.instructionsDigest,
-    expectedPreviewDigest: preview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: false }),
-    expiresAt: Date.now() + 60_000, maxModelRequests: 2, allowArchiveExcerpts: false, allowDshFileTools: false });
-  f.start(firstHandoff);
+  const authorizeText = handoffId => {
+    const preview = f.store.previewNativeTextAuthorization({ handoffId, provider, model });
+    return f.store.issueNativeTextAuthorization({ handoffId, authorizationId: randomUUID(), provider, model,
+      modelSelection: preview.modelSelection, snapshotDigest: preview.snapshotDigest, instructionsDigest: preview.instructionsDigest,
+      expectedPreviewDigest: preview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: false }),
+      expiresAt: Date.now() + 60_000, maxModelRequests: 2, allowArchiveExcerpts: false, allowDshFileTools: false });
+  };
+  const plainTextGrant = authorizeText(firstHandoff);
+  const firstInput = f.start(firstHandoff);
   f.complete(firstHandoff, 'Accepted interface contract: /synthetic/interface.json', first.id);
   const reviewAssignment = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: first.id,
     reviewerAgentId: f.reviewer.id });
@@ -171,6 +174,7 @@ it('freezes only the accepted immediate predecessor summary into the matching ex
   expect(() => f.workflow.getTaskContextForPrompt(reviewInput)).toThrow('goal-workflow-task-context-stale');
 
   const nextHandoff = f.dispatch(second.id);
+  authorizeText(nextHandoff);
   const nextInput = f.start(nextHandoff);
   const nextPacket = JSON.parse(f.workflow.getTaskContextForPrompt(nextInput).split('\n')[1]);
   expect(nextPacket).toMatchObject({ goal: f.root.snapshot.goal, rootHandoffId: f.root.id, stepId: second.id, attempt: 1,
@@ -182,17 +186,36 @@ it('freezes only the accepted immediate predecessor summary into the matching ex
     precedingStep: expect.objectContaining({ id: first.id, summary: 'Accepted interface contract: /synthetic/interface.json',
       sourceAuthorizationId: plainTextGrant.authorizationId }) }));
   expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('不授予文件、资料、工具或写入权限');
+  expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('precedingStep.summary 就是本次接手的已复核成果正文');
+  expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('省略“本次仅写文案”“未实际操作”等执行说明');
   f.store.db.prepare("UPDATE workbench_handoffs SET execution_prompt_intent_authorization_id='different-grant' WHERE id=?").run(firstHandoff);
   expect(() => f.workflow.getTaskContextForPrompt(nextInput)).toThrow('goal-workflow-predecessor-grant-changed');
   f.store.db.prepare('UPDATE workbench_handoffs SET execution_prompt_intent_authorization_id=? WHERE id=?')
     .run(plainTextGrant.authorizationId, firstHandoff);
+  f.complete(nextHandoff, 'Connected the accepted interface.', second.id);
+  const nextReview = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: second.id, reviewerAgentId: f.reviewer.id });
+  authorizeText(nextReview.reviewHandoffId);
+  const nextReviewInput = f.start(nextReview.reviewHandoffId);
+  const reviewContext = f.workflow.getTaskContextForPrompt(nextReviewInput);
+  expect(JSON.parse(reviewContext.split('\n')[1])).toMatchObject({
+    role: 'reviewer', precedingStep: { ...nextPacket.precedingStep, separateExecutionSession: true },
+  });
+  expect(reviewContext).toContain('用它核对接手的来源内容');
+  const setNextSession = f.store.db.prepare('UPDATE workbench_handoffs SET execution_session_id=?,execution_prompt_intent_session_id=? WHERE id=?');
+  setNextSession.run(firstInput.sessionId, firstInput.sessionId, nextHandoff);
+  const sameSession = JSON.parse(f.workflow.getTaskContextForPrompt(nextReviewInput).split('\n')[1]);
+  expect(sameSession.precedingStep.separateExecutionSession).toBe(false);
+  setNextSession.run(nextInput.sessionId, null, nextHandoff);
+  const unknownSession = JSON.parse(f.workflow.getTaskContextForPrompt(nextReviewInput).split('\n')[1]);
+  expect(unknownSession.precedingStep.separateExecutionSession).toBeNull();
+  setNextSession.run(nextInput.sessionId, nextInput.sessionId, nextHandoff);
 
   const row = f.store.db.prepare('SELECT workflow_json FROM workbench_goal_workflows WHERE handoff_id=?').get(f.root.id);
   const changed = JSON.parse(row.workflow_json);
   changed.steps[0].result.summary = 'Changed after dispatch';
   changed.steps[0].attempts[0].result.summary = 'Changed after dispatch';
   f.store.db.prepare('UPDATE workbench_goal_workflows SET workflow_json=? WHERE handoff_id=?').run(JSON.stringify(changed), f.root.id);
-  expect(() => f.workflow.getTaskContextForPrompt(nextInput)).toThrow('goal-workflow-predecessor-result-changed');
+  expect(() => f.workflow.getTaskContextForPrompt(nextReviewInput)).toThrow('goal-workflow-predecessor-result-changed');
 });
 
 it('does not forward previous result material when no accepted predecessor exists', async () => {
