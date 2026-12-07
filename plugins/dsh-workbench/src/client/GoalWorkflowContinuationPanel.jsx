@@ -599,11 +599,12 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         onAnswer={answerDecision} />}
     </> : (canConfigureNew || (!loading && !readError)) && (incompatibleStage ? <p role="status">「{incompatibleStage.title || '当前阶段'}」已有执行或复核记录，缺少连续推进授权绑定。请在对应工作流步骤中继续处理。</p>
       : unsupportedStage ? <p role="status">「{unsupportedStage.title || '当前阶段'}」的执行类型或当前状态无法加入连续推进。请在对应工作流步骤中处理。</p>
-      : <details className="workflow-continuation-config" open={renewing || requiresFileWorkspace || undefined}>
+      : <details className="workflow-continuation-config" open={renewing || requiresFileWorkspace || ceoBudgetRequired || undefined}>
       <summary>{renewing ? '重新配置剩余阶段' : '配置连续推进授权'}</summary>
       {!loading && !readError && <>
       <p>{grant ? `已累计使用 ${grant.dispatches} 次派发、${grant.modelRequests} 次模型分发。新上限按累计总数填写。`
-        : `${issueLocked ? '' : '尚未授权。'}你可以逐步派发，也可以在这里选好执行人与复核人，确认授权后按计划推进。`}</p>
+        : ceoWorkspaceRequired || ceoBudgetRequired ? '确认本次范围后，任务会按原方案启动。'
+          : `${issueLocked ? '' : '尚未授权。'}你可以逐步派发，也可以在这里选好执行人与复核人，确认授权后按计划推进。`}</p>
       <p>默认处理任务文本。可另选 DSH 文本文件工具，复核保持只读。档案、终端、网络、外发和指标写回沿各自的授权流程。</p>
       <p>请求上限按 DSH 发起请求的次数计算。费用、Token 和服务商内部重试单独计算。</p>
       {plannedParticipants && <p>已按任务方案预设执行与复核人员：{plannedParticipantSummary}。</p>}

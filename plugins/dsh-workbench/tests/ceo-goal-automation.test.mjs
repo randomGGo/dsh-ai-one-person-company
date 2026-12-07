@@ -356,6 +356,8 @@ it('preserves an explicit review and session boundary before requesting addition
   await call('issueGoalWorkflowContinuation', { ...manualScope, ...bounds, expectedPreviewDigest: fallback.previewDigest });
   expect(starts).toHaveLength(2);
   expect(store.getHandoff(starts[1]).agentId).toBe(developer.id);
+  expect(store.listUnassignedTargets({ includeHandoffIds: true }).find(item => item.id === target.id))
+    .not.toHaveProperty('ceoBudgetRequired');
 });
 
 it.each(['existing','new'])('retries a wrong %s plan once without asking when the original business is clear', async kind => {

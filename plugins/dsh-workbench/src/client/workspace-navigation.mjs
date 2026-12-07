@@ -314,7 +314,7 @@ export function workflowDecisionAppliesToTask(decision, handoff) {
   return decision.rootHandoffId === handoff.id || todoActionMatchesTask(decision, handoff);
 }
 
-export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, executionQueueWait, arrangeSavedAssignment = false, attributionHistory = false } = {}) {
+export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, ceoTarget, executionQueueWait, arrangeSavedAssignment = false, attributionHistory = false } = {}) {
   const execution = handoff.execution ?? {};
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
     permission?.createdAt, ...deliveries.map(item => item.reviewedAt), completedDelivery?.acceptedAt, execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
@@ -371,6 +371,16 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   }
   const stepAction = canShowActiveWorkflowStep(handoff) && activeStep && workflowStepActions[activeStep.status];
   if (stepAction) {
+    if (activeStep.status === 'planned' && ceoTarget?.handoffId === handoff.id
+      && (ceoTarget.ceoWorkspaceRequired || ceoTarget.ceoBudgetRequired)) {
+      const workspaceRequired = ceoTarget.ceoWorkspaceRequired;
+      const label = workspaceRequired ? '待工作区授权' : '待追加执行授权';
+      const button = workspaceRequired ? '查看工作区授权' : '查看追加授权';
+      const next = workspaceRequired ? '选择 DSH 工作区并确认授权。' : '核对本次执行范围并确认。';
+      return { ...describe([label, next, '你'], { reason: activeStep.title,
+        nextAction: { ...taskAction(button, 'workflow'), kind: 'workflow-authorization' } }),
+      displayStatus: 'workflow_followup', recentAt: activeStep.recordedAt ?? null };
+    }
     const [label, next, button] = stepAction;
     const reviewProgress = activeStep.status === 'submitted' ? activeStep.reviewProgress : null;
     if (reviewProgress) {

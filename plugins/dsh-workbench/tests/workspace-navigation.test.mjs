@@ -324,6 +324,28 @@ describe('workspace navigation data views', () => {
       .toMatchObject({ label: '正在执行' });
   });
 
+  it.each([
+    ['ceoWorkspaceRequired', '待工作区授权', '查看工作区授权'],
+    ['ceoBudgetRequired', '待追加执行授权', '查看追加授权'],
+  ])('opens the original task authorization by number when %s', (flag, status, action) => {
+    const handoff = { id: '3200f547-cb6f-438f-a2fb-a1f352c27e3b', goal: '原代码交办',
+      cardId: 'card', execution: { status: 'pending' } };
+    const activeStep = { stepId: 'step-1', status: 'planned' };
+    const ceoTarget = { handoffId: handoff.id, [flag]: true };
+    expect(describeTodoActivity(handoff, { activeStep, ceoTarget })).toMatchObject({
+      label: status, waiting: true, nextAction: { handoffId: handoff.id, label: action, section: 'workflow' },
+    });
+    expect(describeTodoActivity(handoff, { activeStep, ceoTarget: { ...ceoTarget, handoffId: 'other' } }))
+      .toMatchObject({ label: '步骤待派发' });
+    const markup = renderToStaticMarkup(React.createElement(TodoPage, {
+      handoffs: [handoff], cards: [{ id: 'card', title: '合成卡片' }], activeWorkflowByTask: new Map([[handoff.id, activeStep]]),
+      ceoTargetsByHandoff: new Map([[handoff.id, ceoTarget]]), searchState: { filter: 'all', query: handoff.id },
+      onViewHandoff() {}, executionStatus: String, formatDate: String,
+    }));
+    expect(markup).toContain(status);
+    expect(markup).toContain(`aria-label="${action}：${handoff.goal}"`);
+  });
+
   it('groups only idle CEO helpers with their saved goals while keeping them searchable', () => {
     const id = '3200f547-cb6f-438f-a2fb-a1f352c27e3b';
     const goal = 'CEO 判断归属 · 样例安装指南';
