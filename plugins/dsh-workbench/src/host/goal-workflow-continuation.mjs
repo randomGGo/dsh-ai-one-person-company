@@ -5,11 +5,11 @@ import { createFailedReviewRecovery, failedReviewRecoveryStatus } from './failed
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 
-const minimumReviewRequests = fileTools => fileTools ? 3 : 2;
+const minimumReviewRequests = (fileTools, finalTextReview = false) => fileTools ? 3 : finalTextReview ? 1 : 2;
 const minimumExecutorRequests = fileTools => fileTools ? 2 : 1;
 
-export function minimumRoutineStepRequests(fileTools) {
-  return minimumExecutorRequests(fileTools) + minimumReviewRequests(fileTools);
+export function minimumRoutineStepRequests(fileTools, finalTextReview = false) {
+  return minimumExecutorRequests(fileTools) + minimumReviewRequests(fileTools, finalTextReview);
 }
 
 const DDL = `
@@ -512,7 +512,8 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       && store.db.prepare(`SELECT 1 FROM workbench_ceo_goal_plans p
         JOIN workbench_ceo_goal_automation a ON a.target_id=p.target_id AND a.plan_handoff_id=p.handoff_id
         WHERE json_extract(p.receipt_json,'$.handoffId')=? AND (a.pause_reason IS NULL OR a.pause_reason='needs-file-workspace')`).get(root.id)
-      ? { ...(rememberedWorkspaceScopeId ? { rememberedWorkspaceScopeId } : {}) } : null;
+      ? { ...(!fileToolsBinding ? { finalTextReview: true } : {}),
+          ...(rememberedWorkspaceScopeId ? { rememberedWorkspaceScopeId } : {}) } : null;
     const policy = { version: 1, rootHandoffId: root.id, goal: root.goal, cardId: root.cardId,
       projectName: root.snapshot.card?.projectName ?? null, agentId: root.agentId,
       snapshotDigest: digest(root.snapshot), plan: boundPlan, participants,
@@ -1347,8 +1348,9 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       let stageModelLimit;
       if (policy.routineRework) {
         const laterSteps = workflow.get(row.root_handoff_id).steps.filter(item => item.id !== step.id && item.status !== 'accepted').length;
-        const reviewMinimum = minimumReviewRequests(policy.fileTools);
-        const reserved = laterSteps * minimumRoutineStepRequests(policy.fileTools) + (role === 'executor' ? reviewMinimum : 0);
+        const finalTextReview = policy.routineRework.finalTextReview;
+        const reviewMinimum = minimumReviewRequests(policy.fileTools, finalTextReview);
+        const reserved = laterSteps * minimumRoutineStepRequests(policy.fileTools, finalTextReview) + (role === 'executor' ? reviewMinimum : 0);
         const available = row.max_model_requests - row.model_requests - reserved;
         const currentMinimum = role === 'executor' ? minimumExecutorRequests(policy.fileTools) : reviewMinimum;
         if (attempt > 1 && available < 1) throw new Error('goal-workflow-continuation-budget-blocked');
@@ -1451,7 +1453,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     }
     const unfinishedSteps = plan.steps.filter(item => item.status !== 'accepted').length;
     if (row.max_dispatches - row.dispatches < unfinishedSteps * 2
-      || row.max_model_requests - row.model_requests < unfinishedSteps * minimumRoutineStepRequests(policy.fileTools)) {
+      || row.max_model_requests - row.model_requests < unfinishedSteps * minimumRoutineStepRequests(policy.fileTools, policy.routineRework.finalTextReview)) {
       return 'routine-rework-budget-insufficient';
     }
     return null;
@@ -1574,6 +1576,32 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     store.db.prepare(`UPDATE workbench_goal_workflow_continuations SET status='complete',updated_at=?
       WHERE grant_id=? AND status='active'`).run(new Date().toISOString(), row.grant_id);
     return get(handoffId);
+  }
+
+  // Called only from the Native collector after it resolves the exact successful DSH turn.
+  function completeNativeExecutionResult(handoffId, sessionId, result, requestId) {
+    const authorization = store.getNativeTextAuthorization(handoffId);
+    if (!authorization?.goalWorkflowStage?.finalTextReview) {
+      return store.completeHandoffExecution(handoffId, sessionId, result, requestId);
+    }
+    return store.transaction(() => {
+      const handoff = store.getHandoff(handoffId);
+      const task = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(handoffId);
+      const row = task && getRow(task.root_handoff_id);
+      const native = store.getNativeTextAuthorization(handoffId);
+      const current = handoff?.execution.status === 'running' && handoff.execution.queue?.state === 'claimed'
+        && handoff.execution.sessionId === sessionId && handoff.execution.requestId === requestId
+        && handoff.execution.promptIntentAt && handoff.execution.promptIntentAuthorizationId === native?.authorizationId
+        && task?.role === 'reviewer' && task.request_id === handoff.requestId && (!task.session_id || task.session_id === sessionId)
+        && row?.grant_id === task.grant_id && native?.goalWorkflowStage?.finalTextReview
+        && ['active', 'exhausted'].includes(native.status) && native.modelRequests > 0
+        && store.getExecutionSourceId(handoffId, requestId, sessionId) === null
+        && store.isGoalWorkflowContinuationTaskValid(task, handoff, native, { allowBudgetExhausted: true })
+        && !hasCurrentDecisionGate(task.root_handoff_id, row);
+      const completed = store.completeHandoffExecution(handoffId, sessionId, result, requestId);
+      if (current && completed?.execution.status === 'completed') workflow.captureCompletedRoutineTextReview(completed, native.goalWorkflowStage);
+      return completed;
+    });
   }
 
   async function onTerminal(handoffId, { reliableTerminal = false, terminalDiagnostic = null, controlledWaitEvidence = null } = {}) {
@@ -1923,7 +1951,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
   }
 
   const failedReviewRecovery = createFailedReviewRecovery({ store, workflow, resolveRoute, issueNativeAuthorization, startHandoff, isOwnerAction, workspaceMatches });
-  return { failedReviewRecovery, get, preview, issue, pause, resume, cancel, advance, onTerminal, captureOwnerReviewedResult,
+  return { failedReviewRecovery, get, preview, issue, pause, resume, cancel, advance, onTerminal, completeNativeExecutionResult, captureOwnerReviewedResult,
     ownerRecoveryBinding, reservePendingDiscoveryAdoption, activatePendingDiscoveryAdoption,
     askDecision, answerDecision, listPendingDecisions, listWorkspaceDecisions, getDecisionContextForTask, getChangeState };
 }

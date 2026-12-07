@@ -367,7 +367,8 @@ export class HandoffExecutor {
     getNativeExecutionReadiness = () => ({ toolsReady: false, modelHookReady: false, nativeAuthorizationReady: false, requestIdentityReady: false }),
     authorizeNativeTaskRequest = () => false,
     verifyManagedSessionReuse = () => false,
-    authorizeNativeToolOperation = async () => true, onHandoffTerminal = async () => {} }) {
+    authorizeNativeToolOperation = async () => true, onHandoffTerminal = async () => {},
+    completeNativeExecutionResult = (...args) => store.completeHandoffExecution(...args) }) {
     if (recoveredRunner) recoveredRunnerAdapters.add(this);
     this.store = store;
     this.maintenance = maintenance;
@@ -386,6 +387,7 @@ export class HandoffExecutor {
     this.verifyManagedSessionReuse = verifyManagedSessionReuse;
     this.authorizeNativeToolOperation = authorizeNativeToolOperation;
     this.onHandoffTerminal = onHandoffTerminal;
+    this.completeNativeExecutionResult = completeNativeExecutionResult;
     this.contextGovernance = contextGovernance;
     this.sessionLifecycle = sessionLifecycle ?? (contextGovernance && agentRegistry
       && typeof store?.getAgentSessionState === 'function' && typeof store?.requestAgentSessionSwitch === 'function'
@@ -1261,7 +1263,7 @@ export class HandoffExecutor {
       snapshot,
       complete: (result) => {
         if (!isCurrentWatch()) return this.store.getHandoff(handoffId);
-        const completed = this.store.completeHandoffExecution(handoffId, sessionId, result, requestId);
+        const completed = this.completeNativeExecutionResult(handoffId, sessionId, result, requestId);
         if (completed?.execution.status === 'completed') {
           const record = this.store.getAgentSessionState?.({ employeeId: completed.agentId, taskId: handoffId })
             .find((item) => item.sessionId === sessionId);
