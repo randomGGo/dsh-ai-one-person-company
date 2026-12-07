@@ -712,6 +712,7 @@ it.each([
   ['给「合成门店」写一个视频处理脚本', { kind: 'software', needsWorkspace: true }],
   ['给现有门店系统加一个导出 MP4 成片的按钮', { kind: 'software', needsWorkspace: true }],
   ['给合成发货项目页面加一个 MP4 下载按钮，交付 download_preview.js。', { kind: 'software', needsWorkspace: true }],
+  ['给「合成发货统计」编写并在已授权工作区交付 shipment-counts.mjs。导出 JavaScript 函数 countShipmentLabels(labels)。只可写这一个文件。', { kind: 'software', needsWorkspace: true }],
   ['帮我写一个 TypeScript 函数，直接贴完整代码，不用改文件。', { kind: 'software', needsWorkspace: false }],
   ['给「代码项目」写 TypeScript 函数 normalizeMp4Name，只交源码正文，不修改文件。', { kind: 'software', needsWorkspace: false }],
   ['给「代码项目」写 TypeScript 函数，读取仓库中的 src/export.ts，只交源码正文。', { kind: 'software', needsWorkspace: true }],
@@ -722,6 +723,8 @@ it.each([
 
 it('leaves negative requests and independent mixed deliverables to planning', () => {
   expect(ceoGoalRouting('不要写视频脚本')).toBeNull();
+  expect(ceoGoalRouting('不要生成 shipment-counts.mjs，只读项目目标。')).toBeNull();
+  expect(ceoGoalRouting('写一段介绍 shipment-counts.mjs 的说明。')).toBeNull();
   expect(ceoGoalRouting('做一支合成宣传片，再开发一个门店登录系统')).toBeNull();
 });
 
@@ -788,7 +791,7 @@ it('reuses the exact previously approved card workspace for a later code task an
   expect(store.getManagedSessionExecutionChoice(taskId).nativeSessionSettings).toMatchObject(workspaceSelection);
   expect(await call('getVerifiedHandoffSession', { handoffId: taskId })).toEqual({ handoffId: taskId,
     sessionId: second.state.executionProgress.sessionId });
-  const restricted = await routedCode('，交付 fixture.py。只写这一个文件。');
+  const restricted = await routedCode('，交付 fixture.py。只可写这一个文件。');
   const restrictedTaskId = restricted.state.receipt.firstTaskId;
   const native = store.getNativeTextAuthorization(restrictedTaskId);
   expect(native.goalWorkflowStage).toMatchObject({ onlyWriteFile: 'fixture.py' });
