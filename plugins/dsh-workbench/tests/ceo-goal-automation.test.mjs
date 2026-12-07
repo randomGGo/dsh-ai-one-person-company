@@ -139,6 +139,13 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   const expired = createGoalWorkflowService(store).getTaskContextForPrompt({ handoff: reviewHandoff,
     sessionId: reviewHandoff.execution.sessionId, requestId: reviewHandoff.execution.requestId });
   expect(JSON.parse(expired.split('\n')[1])).not.toHaveProperty('goal');
+  store.failHandoffExecution(reviewHandoff.id, 'DSH 回合已结束，未收到任务结果正文。', 'failed',
+    { reasonKind: 'completed', code: 'RESULT_TEXT_MISSING', retry: null, maxRetries: null });
+  await product.onHandoffTerminal(reviewHandoff.id);
+  expect(await read(target.id)).toMatchObject({ automation: { status: 'blocked', reason: 'stage-failed' },
+    executionProgress: { role: 'reviewer', phase: 'failed', resultMissing: true, sessionId: reviewHandoff.execution.sessionId } });
+  expect(store.getHandoff(taskId).execution.result).toMatchObject({ summary: '合成交付内容' });
+  expect(starts).toHaveLength(3);
 });
 
 it('finishes two plain-text steps and one routine rework with six native model dispatches and one grant', async () => {

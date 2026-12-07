@@ -8,6 +8,7 @@ export function summarizeTaskFailure(execution) {
   const diagnostic = execution.diagnostic;
   const terminal = diagnostic?.reasonKind === 'completed';
   const rateLimit = diagnostic?.code === 'RATE_LIMIT';
+  const resultMissing = terminal && diagnostic.code === 'RESULT_TEXT_MISSING';
   const internalAppendix = terminal && diagnostic.code === 'RESULT_INTERNAL_EXECUTION_APPENDIX';
   const outputFormatFailure = terminal && (internalAppendix || diagnostic.code === 'RESULT_FORMAT_INVALID' || execution.error === 'execution-output-invalid');
   const modelPermissionDenied = !terminal && ['native-text-model-request-not-authorized', 'native-text-model-route-not-authorized']
@@ -18,7 +19,7 @@ export function summarizeTaskFailure(execution) {
   const telemetryMatches = sessionPresent && requestPresent
     && telemetry?.sessionId === execution.sessionId && telemetry?.requestId === execution.requestId;
   const category = rateLimit && !terminal ? 'rate-limit' : modelPermissionDenied ? 'authorization'
-    : outputFormatFailure ? 'result-format' : terminal ? 'result-check' : execution.status === 'interrupted' ? 'interrupted' : 'unknown';
+    : resultMissing ? 'result-missing' : outputFormatFailure ? 'result-format' : terminal ? 'result-check' : execution.status === 'interrupted' ? 'interrupted' : 'unknown';
   let lastConfirmed = null;
   if (terminal) lastConfirmed = 'DSH 回合已结束，尚不能确认任务完成';
   else if (telemetryMatches && recordedTime(telemetry.firstVisibleAt)) lastConfirmed = '已记录本次请求的可见输出，结果未确认';
@@ -26,7 +27,7 @@ export function summarizeTaskFailure(execution) {
   return {
     status: execution.status,
     category,
-    step: internalAppendix ? '交付包含内部执行说明' : outputFormatFailure ? '执行结果格式校验' : terminal && !rateLimit ? '结果校验或写回' : rateLimit && !terminal ? '模型请求（触发频率限制）'
+    step: resultMissing ? '未收到任务结果正文' : internalAppendix ? '交付包含内部执行说明' : outputFormatFailure ? '执行结果格式校验' : terminal && !rateLimit ? '结果校验或写回' : rateLimit && !terminal ? '模型请求（触发频率限制）'
       : modelPermissionDenied ? '模型权限检查未通过' : null,
     lastConfirmed,
     nextAction: execution.status === 'interrupted' || rateLimit || terminal
@@ -35,6 +36,7 @@ export function summarizeTaskFailure(execution) {
         : '查看原任务的失败原因与已有结果，再决定下一步',
     recoveryCondition: category === 'rate-limit' ? '等待频率限制解除后再查续作条件。当前记录没有可核实的恢复时间。'
       : category === 'authorization' ? '当前授权通过核对后，再检查原任务的续作条件。'
+      : resultMissing ? '打开关联 DSH 会话核对回合，再从原任务检查可续作的步骤。'
       : internalAppendix ? '核对原会话的输出，然后从原任务返工，只提交任务要求的成果正文。'
         : category === 'result-format' ? '先核对回合结束后的原始结果与结构化格式提示；不要重派整项任务。'
         : category === 'result-check' ? '先核对回合结束后生成的结果和写回记录。'

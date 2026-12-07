@@ -325,6 +325,10 @@ export function createEventCollector({ requestId, snapshot, complete, fail, inte
           await interrupt('会话轮换执行结果不确定；已保留原会话与治理证据，不会重发提示');
           return true;
         }
+        if (!answer.trim()) {
+          await fail('DSH 回合已结束，未收到任务结果正文。', { ...diagnostic, code: 'RESULT_TEXT_MISSING' });
+          return true;
+        }
         let result;
         try {
           result = parseExecutionOutput(answer, snapshot);

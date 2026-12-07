@@ -50,6 +50,9 @@ describe('task failure summaries only use recorded evidence', () => {
     expect(terminal.recoveryCondition).toContain('结构化格式提示');
     expect(terminal.nextAction).toContain('不会自动重试');
     expect(summarizeTaskFailure({ status: 'failed', diagnostic: { reasonKind: 'completed', code: 'RESULT_FORMAT_INVALID' } })).toEqual(terminal);
+    expect(summarizeTaskFailure({ status: 'failed', diagnostic: { reasonKind: 'completed', code: 'RESULT_TEXT_MISSING' } }))
+      .toMatchObject({ category: 'result-missing', step: '未收到任务结果正文',
+        recoveryCondition: expect.stringContaining('关联 DSH 会话') });
     expect(summarizeTaskFailure({ status: 'failed', error: 'native-text-model-route-not-authorized' }).category).toBe('unknown');
   });
   it('explains the specific content rejection from the recorded completion diagnostic', () => {
