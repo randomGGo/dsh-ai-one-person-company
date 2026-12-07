@@ -492,6 +492,7 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'independent-reviewer-required': '没有可用的独立复核 Agent，等待补充安排。',
     'needs-file-workspace': '该任务需要指定文件工作区后才能继续。',
     'staffing-unavailable': '人事岗位暂不可用，CEO 会保留目标和当前进度。',
+    'staffing-scope-changed': '人事查岗后，候选成员的技能配置已变化。原交办已保留。',
     'staffing-no-match': '人事未找到可复用的 Agent，等待补岗决定。',
     'staffing-expired': '补岗建议的有效期已结束，可在原任务手动安排。',
     'execution-boundary': '执行步骤超出当前授权范围，等待你决定。',

@@ -609,10 +609,15 @@ it('rechecks a named business before dispatch when a second same-title card appe
   expect(starts).toEqual([ceo.handoffId]);
 });
 
-it('uses an independent HR query to reuse an existing specialist and stops file work before unapproved access', async () => {
+it.each([false, true])('uses independent HR skill evidence and stops file work before unapproved access (skill changed: %s)', async changed => {
   const { store, save, begin, read, complete, starts } = await fixture();
   const card = store.saveCard({ title: '合成库存项目', projectName: '合成库存项目', description: '' });
-  const programmer = await store.createAgent({ name: '合成开发者', projectName: '合成库存项目', roleLabel: '软件开发' });
+  const exportSkill = store.createSkill({ name: '表格数据导出', description: '合成技能正文不得交给人事模型' });
+  const otherSkill = store.createSkill({ name: '数据库查询维护' });
+  const programmer = await store.createAgent({ name: '开发成员甲', projectName: '合成库存项目',
+    roleLabel: '软件开发', skillIds: [exportSkill.id], instructions: '合成执行指令不得交给人事模型' });
+  const other = await store.createAgent({ name: '开发成员乙', projectName: '合成库存项目',
+    roleLabel: '软件开发', skillIds: [otherSkill.id] });
   const target = await save('给合成库存项目加一个导出按钮');
   const ceo = await begin(target.id);
   await complete(ceo.handoffId, { kind: 'existing', reason: '沿用库存项目并补足编码能力', cardRef: 'C1',
@@ -625,12 +630,25 @@ it('uses an independent HR query to reuse an existing specialist and stops file 
   expect(prompt).toContain('先查能否复用');
   expect(prompt).toContain('候选成员为空时直接返回 agentRef 为 null');
   expect(prompt).toContain('不调用工具，不查询目录、工作区或其他成员名单');
-  const ref = hr.snapshot.ceoStaffingScope.candidates.find(candidate => candidate.id === programmer.id).ref;
+  const candidates = hr.snapshot.ceoStaffingScope.candidates;
+  expect(candidates.find(candidate => candidate.id === programmer.id)?.skillNames).toEqual(['表格数据导出']);
+  expect(candidates.find(candidate => candidate.id === other.id)?.skillNames).toEqual(['数据库查询维护']);
+  expect(prompt).toContain('表格数据导出');
+  expect(prompt).not.toContain(exportSkill.description);
+  expect(prompt).not.toContain(programmer.instructions);
+  const ref = candidates.find(candidate => candidate.id === programmer.id).ref;
+  if (changed) store.updateSkill({ id: exportSkill.id, name: '文档排版' });
   await complete(hr.id, { agentRef: ref, reason: '已有专职开发者' });
+  if (changed) {
+    expect(await read(target.id)).toMatchObject({ automation: { status: 'needs-staffing', reason: 'staffing-scope-changed' } });
+    expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
+    expect(starts).toEqual([ceo.handoffId, hr.id]);
+    return;
+  }
   expect(await read(target.id)).toMatchObject({ status: 'applied', automation: { status: 'needs-workspace' },
     businessName: '合成库存项目', receipt: { cardId: card.id, firstTaskId: null } });
   expect(starts).toEqual([ceo.handoffId, hr.id]);
-  expect(store.listAgents()).toHaveLength(6);
+  expect(store.listAgents()).toHaveLength(7);
 });
 
 it.each([
