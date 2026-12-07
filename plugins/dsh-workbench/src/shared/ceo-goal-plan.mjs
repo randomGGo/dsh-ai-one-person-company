@@ -26,6 +26,12 @@ export function canRetryCeoBusiness(state) {
     && !state.proposal?.decision && Object.values(CEO_BUSINESS_CLARIFICATION).includes(state.proposal?.reason)
     && (state.proposal.reason !== CEO_BUSINESS_CLARIFICATION.ambiguous || ceoBusinessChoiceNames(state.scope.cards).length > 0);
 }
+export function ceoGoalRequiresSeparateSteps(goal) {
+  const separateSession = /(?:另开|另起|换(?:到)?(?:一个)?|(?:在|使用)(?:一个)?(?:新(?:的)?|另一个|不同(?:的)?))\s*(?:DSH\s*)?会话/iu;
+  const approvedPredecessor = /(?:复核|验收)(?:通过|合格)后[，,\s]*(?:再[\s：:]*)?(?:第[二三四五六2-6]步|下一步)/u;
+  return approvedPredecessor.test(goal) || goal.split(/[，,。！？；;\n]/u).some(clause =>
+    !/^(?:请\s*)?(?:无需|不用|不必|不要|禁止|不需要)/u.test(clause.trim()) && separateSession.test(clause));
+}
 export function normalizeCeoGoalPlan(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('ceo-plan-invalid');
   const reason = text(input.reason, 240);

@@ -310,6 +310,31 @@ it('replans an over-split operation card once inside the original handoff and ke
     .get(assigned.receipt.handoffId)).toMatchObject({ max_model_requests: 7 });
 });
 
+it('preserves an explicit review and session boundary before requesting additional execution scope', async () => {
+  const { store, save, begin, read, complete, starts, call, workspaceSelection } = await fixture();
+  const developer = await store.createAgent({ name: '合成测试开发', roleLabel: '软件开发' });
+  const card = store.saveCard({ title: '合成发货统计', projectName: '合成发货统计', description: '', responsibleAgentId: developer.id });
+  const target = await save('给「合成发货统计」写函数，交付 shipment-totals.mjs。第一步复核通过后，第二步换一个 DSH 会话读取该文件，再交付 shipment-totals-guide.md。');
+  const ceo = await begin(target.id);
+  const files = ['shipment-totals.mjs', 'shipment-totals-guide.md'];
+  await complete(ceo.handoffId, { kind: 'existing', cardId: card.id, ownerId: developer.id, reason: '沿用业务和原步骤',
+    steps: files.map(file => ({ title: file, checks: ['核对原交办与指定文件'], executionKind: 'file_write', requiredFiles: [file] })) });
+  const saved = await read(target.id);
+  expect(saved).toMatchObject({ status: 'applied', automation: { status: 'needs-approval', reason: 'execution-budget' },
+    receipt: { cardId: card.id, firstTaskId: null } });
+  const handoffId = saved.receipt.handoffId;
+  expect(starts).toEqual([ceo.handoffId]);
+  expect(createGoalWorkflowService(store).get(handoffId).steps.map(step => step.requiredFiles)).toEqual(files.map(file => [file]));
+  const { workspaceId, permissionPreset } = workspaceSelection;
+  const fileTools = { workspaceId, permissionPreset };
+  const preview = await call('previewGoalWorkflowContinuation', { handoffId, fileTools });
+  expect(starts).toEqual([ceo.handoffId]);
+  await call('issueGoalWorkflowContinuation', { handoffId, fileTools, expectedPreviewDigest: preview.previewDigest,
+    maxDispatches: preview.maxDispatches, maxModelRequests: 12, expiresAt: Date.now() + 60_000 });
+  expect(starts).toHaveLength(2);
+  expect(store.getHandoff(starts[1]).agentId).toBe(developer.id);
+});
+
 it.each(['existing','new'])('retries a wrong %s plan once without asking when the original business is clear', async kind => {
   const { store, save, begin, read, complete, starts, product } = await fixture();
   const intended = store.saveCard({ title: '合成库存项目', projectName: '库存业务', description: '' });
