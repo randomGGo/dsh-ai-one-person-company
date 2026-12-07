@@ -126,10 +126,19 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   const reviewHandoff = store.getHandoff(review.executionProgress.handoffId);
   const context = createGoalWorkflowService(store).getTaskContextForPrompt({ handoff: reviewHandoff,
     sessionId: reviewHandoff.execution.sessionId, requestId: reviewHandoff.execution.requestId });
-  expect(JSON.parse(context.split('\n')[1])).toMatchObject({ role: 'reviewer', result: { summary: '合成交付内容' } });
+  expect(JSON.parse(context.split('\n')[1])).toMatchObject({
+    role: 'reviewer', goal: target.goal, result: { summary: '合成交付内容' },
+  });
+  expect(context).toContain('用户交办原文');
+  expect(context).toContain('没有依据的产品名、界面入口、状态、等待时长或操作建议');
   expect(context).toContain('第一步使用 workbench_manage_goal_workflow 的 review 操作登记');
   expect(context).toContain('不调用工作区、终端、工作台状态或档案记忆工具');
   expect(starts).toHaveLength(3);
+  store.db.prepare('UPDATE workbench_native_text_authorizations SET expires_at=? WHERE handoff_id=?')
+    .run(Date.now() - 1, reviewHandoff.id);
+  const expired = createGoalWorkflowService(store).getTaskContextForPrompt({ handoff: reviewHandoff,
+    sessionId: reviewHandoff.execution.sessionId, requestId: reviewHandoff.execution.requestId });
+  expect(JSON.parse(expired.split('\n')[1])).not.toHaveProperty('goal');
 });
 
 it('reserves enough requests for later stages or pauses before starting an underfunded plan', async () => {

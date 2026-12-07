@@ -210,6 +210,7 @@ it('freezes only the accepted immediate predecessor summary into the matching ex
   expect(JSON.parse(reviewContext.split('\n')[1])).toMatchObject({
     role: 'reviewer', precedingStep: { ...nextPacket.precedingStep, separateExecutionSession: true },
   });
+  expect(JSON.parse(reviewContext.split('\n')[1])).not.toHaveProperty('goal');
   expect(reviewContext).toContain('用它核对接手的来源内容');
   expect(reviewContext).toContain('无法直接粘贴运行的普通文字或 Markdown 围栏属于交付缺陷');
   const setNextSession = f.store.db.prepare('UPDATE workbench_handoffs SET execution_session_id=?,execution_prompt_intent_session_id=? WHERE id=?');
