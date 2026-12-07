@@ -5,6 +5,7 @@ import { canRetryCeoBusiness } from '../shared/ceo-goal-plan.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { PREVIEW_TASK_WORKFLOW_AGENT_ID } from './preview-company-roles.mjs';
 import { canExecuteCeoSpecialty, ceoGoalRequiresDecision, ceoStaffingRole } from './ceo-goal-routing.mjs';
+import { minimumRoutineStepRequests } from './goal-workflow-continuation.mjs';
 
 const ROUTINE_MODEL_REQUESTS = 8;
 const SCOPE_LIFETIME = 60 * 60_000;
@@ -153,7 +154,7 @@ export function createCeoGoalAutomation({
     const planScope = state.scope ?? store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope;
     const maxModelRequests = ROUTINE_MODEL_REQUESTS - (planScope?.businessRetry ? 1 : 0);
     const reason = workspaceNeeded && !fileTools ? 'needs-file-workspace'
-      : steps.length * 2 > maxModelRequests ? 'execution-budget'
+      : steps.length * minimumRoutineStepRequests(fileTools) > maxModelRequests ? 'execution-budget'
       : !reviewer ? 'independent-reviewer-required' : null;
     const receipt = newAssignment ? apply({ targetId, handoffId: state.handoffId, proposalDigest: state.proposalDigest,
       plan: { ...state.proposal, ownerId } }, true, reviewer?.id ?? null) : state.receipt;

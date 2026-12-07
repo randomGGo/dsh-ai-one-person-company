@@ -82,7 +82,7 @@ afterEach(async () => {
 const oneStep = [{ title: '完成本次交付', checks: ['覆盖已确认的目标'] }];
 
 it('leaves saved goals idle and deduplicates CEO start, then dispatches and launches without an Owner step', async () => {
-  const { store, save, begin, read, complete, starts } = await fixture();
+  const { store, save, begin, read, complete, starts, product } = await fixture();
   expect(store.listAgents()).toHaveLength(5);
   const target = await save('替 AI一人公司 整理三条公开发布说明要点');
   expect((await read(target.id)).status).toBe('idle');
@@ -97,10 +97,34 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(starts).toEqual([first.handoffId, dispatched.receipt.firstTaskId]);
   expect(store.db.prepare('SELECT max_dispatches,max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
     .get(dispatched.receipt.handoffId)).toMatchObject({ max_dispatches: 4, max_model_requests: 8 });
-  await complete(dispatched.receipt.firstTaskId, { version: 1, summary: '合成交付内容', metrics: [] });
+  const taskId = dispatched.receipt.firstTaskId;
+  expect(store.getNativeTextAuthorization(taskId).maxModelRequests).toBe(6);
+  const { sessionId, requestId } = store.getHandoff(taskId).execution;
+  const request = () => product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId, requestId, provider: 'fixed-provider', model });
+  for (let index = 0; index < 6; index++) expect(await request()).toMatchObject({ authorized: true, modelRequest: index + 1 });
+  expect(await request()).toMatchObject({ authorized: false });
+  await complete(taskId, { version: 1, summary: '合成交付内容', metrics: [] });
   const review = await read(target.id);
   expect(review.executionProgress).toMatchObject({ phase: 'running', agentName: '任务拆分与验收 Agent', sessionId: expect.any(String) });
+  expect(store.getNativeTextAuthorization(review.executionProgress.handoffId).maxModelRequests).toBe(2);
   expect(starts).toHaveLength(3);
+});
+
+it('reserves enough requests for later stages or pauses before starting an underfunded plan', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const run = async (deliverables) => {
+    const target = await save('替 AI一人公司 整理公开材料 ' + deliverables.join('、'));
+    const ceo = await begin(target.id);
+    await complete(ceo.handoffId, { kind: 'existing', reason: '沿用已有项目', cardRef: 'C1',
+      steps: deliverables.map(title => ({ title, checks: ['独立交付可核对的正文'] })) });
+    return { ceo, state: await read(target.id) };
+  };
+  const allowed = await run(['Windows 操作卡', '版本发布说明']);
+  expect(allowed.state.automation.status).toBe('in-progress');
+  expect(store.getNativeTextAuthorization(allowed.state.receipt.firstTaskId).maxModelRequests).toBe(3);
+  const blocked = await run(['Windows 操作卡', '版本发布说明', '试用支持分流卡']);
+  expect(blocked.state).toMatchObject({ automation: { status: 'needs-approval', reason: 'execution-budget' }, receipt: { firstTaskId: null } });
+  expect(starts).toEqual([allowed.ceo.handoffId, allowed.state.receipt.firstTaskId, blocked.ceo.handoffId]);
 });
 
 it.each(['existing','new'])('retries a wrong %s plan once without asking when the original business is clear', async kind => {
@@ -493,7 +517,7 @@ it('reuses the exact previously approved card workspace for a later code task an
   const second = await routedCode('乙');
   expect(second.state).toMatchObject({ automation: { status: 'in-progress' }, executionProgress: { phase: 'running' } });
   const taskId = second.state.receipt.firstTaskId;
-  expect(store.getNativeTextAuthorization(taskId).allowDshFileTools).toBe(true);
+  expect(store.getNativeTextAuthorization(taskId)).toMatchObject({ allowDshFileTools: true, maxModelRequests: 5 });
   expect(store.getManagedSessionExecutionChoice(taskId).nativeSessionSettings).toMatchObject(workspaceSelection);
   expect(await call('getVerifiedHandoffSession', { handoffId: taskId })).toEqual({ handoffId: taskId,
     sessionId: second.state.executionProgress.sessionId });

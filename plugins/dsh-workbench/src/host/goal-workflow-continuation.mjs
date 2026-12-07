@@ -5,6 +5,13 @@ import { createFailedReviewRecovery, failedReviewRecoveryStatus } from './failed
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 
+const minimumReviewRequests = fileTools => fileTools ? 3 : 2;
+const minimumExecutorRequests = fileTools => fileTools ? 2 : 1;
+
+export function minimumRoutineStepRequests(fileTools) {
+  return minimumExecutorRequests(fileTools) + minimumReviewRequests(fileTools);
+}
+
 const DDL = `
 CREATE TABLE IF NOT EXISTS workbench_goal_workflow_continuations (
   grant_id TEXT PRIMARY KEY,
@@ -1338,11 +1345,15 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       const policy = JSON.parse(row.policy_json);
       const participant = policy.participants[agentId];
       let stageModelLimit;
-      if (policy.routineRework && attempt > 1) {
+      if (policy.routineRework) {
         const laterSteps = workflow.get(row.root_handoff_id).steps.filter(item => item.id !== step.id && item.status !== 'accepted').length;
-        const reserved = laterSteps * minimumStepRequests(policy) + (role === 'executor' ? minimumReviewRequests(policy) : 0);
-        stageModelLimit = row.max_model_requests - row.model_requests - reserved;
-        if (stageModelLimit < 1) throw new Error('goal-workflow-continuation-budget-blocked');
+        const reviewMinimum = minimumReviewRequests(policy.fileTools);
+        const reserved = laterSteps * minimumRoutineStepRequests(policy.fileTools) + (role === 'executor' ? reviewMinimum : 0);
+        const available = row.max_model_requests - row.model_requests - reserved;
+        const currentMinimum = role === 'executor' ? minimumExecutorRequests(policy.fileTools) : reviewMinimum;
+        if (attempt > 1 && available < 1) throw new Error('goal-workflow-continuation-budget-blocked');
+        // Already issued grants can predate the routine plan admission check.
+        if (attempt > 1 || available >= currentMinimum) stageModelLimit = available;
       }
       const issued = await issueNativeAuthorization({ handoff, grant: publicGrant(row), participant, stageModelLimit,
         goalWorkflowStage: { grantId: row.grant_id, rootHandoffId: row.root_handoff_id, parentStatus: row.status,
@@ -1408,9 +1419,6 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       WHERE request_id=? AND status IN ('queued','running','completed')`).run(Number(queued), launched.execution.sessionId ?? null, requestId);
   }
 
-  const minimumReviewRequests = policy => policy.fileTools ? 3 : 2;
-  const minimumStepRequests = policy => (policy.fileTools ? 2 : 1) + minimumReviewRequests(policy);
-
   function routineReworkBlock(row, plan, step, policy) {
     const prior = step.attempts?.at(-1);
     const review = prior?.review;
@@ -1443,7 +1451,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     }
     const unfinishedSteps = plan.steps.filter(item => item.status !== 'accepted').length;
     if (row.max_dispatches - row.dispatches < unfinishedSteps * 2
-      || row.max_model_requests - row.model_requests < unfinishedSteps * minimumStepRequests(policy)) {
+      || row.max_model_requests - row.model_requests < unfinishedSteps * minimumRoutineStepRequests(policy.fileTools)) {
       return 'routine-rework-budget-insufficient';
     }
     return null;
