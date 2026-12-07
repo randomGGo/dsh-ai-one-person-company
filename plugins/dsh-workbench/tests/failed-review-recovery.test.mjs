@@ -712,6 +712,8 @@ describe('failed independent review recovery integration (synthetic only)', () =
     expect(await f.recovery.start({ recoveryId: approved.recoveryId })).toMatchObject({ status: 'started' });
     expect(f.deps.startHandoff).toHaveBeenCalledExactlyOnceWith(approved.handoffId);
     expect(f.store.getNativeTextAuthorization(approved.handoffId).goalWorkflowStage.role).toBe('reviewer');
+    expect(f.store.getManagedSessionExecutionChoice(approved.handoffId).nativeSessionSettings)
+      .toMatchObject({ ...f.assigned.fileTools, permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' } });
     expect(fs.readFileSync(path.join(f.workspace, 'result.mjs'))).toEqual(originalFile);
   });
   it('does not retire a terminal file grant if the exact executor event is missing', async () => {
@@ -851,12 +853,13 @@ describe('failed independent review recovery integration (synthetic only)', () =
       const policy = f.continuation.get(f.root.id).policy, binding = policy.failedReviewRecovery;
       const selection = policy.fileTools.selection;
       const session = { id: reviewer.execution.sessionId, header: { cwd: selection.workspacePath } };
-      let preset = selection.permissionPreset;
+      let preset = 'read-only';
       const workspace = { id: selection.workspaceId, path: selection.workspacePath, title: 'Synthetic recovery workspace', sessionIds: [session.id] };
       const services = {
         workspaceRegistry: { get: (id) => id === workspace.id ? workspace : null, list: () => [workspace] },
-        permissionPresets: { catalog: () => ({ options: [{ value: selection.permissionPreset }] }),
-          resolve: () => selection.presetSpec, current: () => preset },
+        permissionPresets: { catalog: () => ({ options: [{ value: selection.permissionPreset }, { value: 'read-only' }] }),
+          resolve: (value) => value === 'read-only' ? { sandbox: 'read-only', approval: 'ask' } : selection.presetSpec,
+          current: () => preset },
       };
       const settings = createDshNativeSessionSettings({ agentRegistry: { get: (id) => id === session.id ? { id, session } : null },
         getService: (name) => services[name] });

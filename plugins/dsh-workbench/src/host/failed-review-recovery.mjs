@@ -356,7 +356,8 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       verifyFailedReviewRecoveryBinding(store,policy,handoff.id);
       if (store.db.prepare('SELECT status FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(row.grant_id)?.status !== 'active') fail();
       store.db.prepare('UPDATE workbench_goal_workflow_continuation_tasks SET authorization_id=? WHERE handoff_id=? AND activation_claim_id=?').run(authorizationId,handoff.id,recoveryId);
-      if (!b.textOnly) store.chooseNewSessionForHandoff(handoff.id,policy.fileTools.selection);
+      if (!b.textOnly) store.chooseNewSessionForHandoff(handoff.id, { ...policy.fileTools.selection,
+        permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' } });
       await startHandoff(handoff.id);
       const launched = store.getHandoff(handoff.id);
       const settledParent = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(row.grant_id);
