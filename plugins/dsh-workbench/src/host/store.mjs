@@ -3697,6 +3697,9 @@ export class WorkbenchStore {
             ...(invalidWriteScope ? { invalidWriteScope: true } : issuedWriteFile ? { onlyWriteFile: issuedWriteFile } : {}),
             ...(task.role === 'reviewer' && (policy.finalTextReview === true || policy.routineRework?.finalTextReview === true) && !policy.fileTools
               && !authorization.allowDshFileTools && !authorization.allowArchiveExcerpts ? { finalTextReview: true } : {}),
+            ...(task.role === 'executor' && policy.routineRework?.toolFreeExecutor === true && step.executionKind === 'local_text'
+              && !step.requiredFiles?.length && !policy.fileTools && !authorization.allowDshFileTools
+              && !authorization.allowArchiveExcerpts ? { toolFreeExecutor: true } : {}),
             ...(task.role === 'executor' && !policy.fileTools && (policy.recoveredTextRework?.stepId === task.step_id
               || policy.ownerReturnedTextSteps?.includes(task.step_id))
               && policy.reworkBindings?.some(binding => binding.stepId === task.step_id && task.attempt === binding.sourceAttempt + 1)

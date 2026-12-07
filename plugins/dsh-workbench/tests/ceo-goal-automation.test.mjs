@@ -85,6 +85,29 @@ afterEach(async () => {
 
 const oneStep = [{ title: '完成本次交付', checks: ['覆盖已确认的目标'] }];
 
+it.each([
+  ['给 AI一人公司写 PowerShell 函数。只交源码正文，不读取文件，不写入文件，不运行。', true],
+  ['给 AI一人公司写一页公开安装说明，只交正文，不调用工具。', true],
+  ['给 AI一人公司写 PowerShell 函数。只交源码正文，先查阅最新接口说明，不读取文件，不写入文件，不运行。', false],
+  ['给 AI一人公司写 PowerShell 函数。只交源码正文。', false],
+])('binds tool-free execution only to an explicit text-only request (%s)', async (goal, expected) => {
+  const { store, save, begin, read, complete, product } = await fixture();
+  const developer = await store.createAgent({ name: '软件开发 Agent' });
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用当前业务', cardRef: 'C1',
+    ownerId: developer.id, steps: oneStep });
+  const assigned = await read(target.id);
+  const handoff = store.getHandoff(assigned.receipt.firstTaskId);
+  const authorization = store.getNativeTextAuthorization(handoff.id);
+  expect(authorization.goalWorkflowStage?.toolFreeExecutor === true).toBe(expected);
+  if (expected) {
+    await expect(product.authorizeNativeToolOperation({ handoffId: handoff.id, employeeId: handoff.agentId,
+      sessionId: handoff.execution.sessionId, requestId: handoff.execution.requestId,
+      toolName: 'workbench_manage_goal_workflow', operation: 'read' })).resolves.toBe(false);
+  }
+});
+
 it('leaves saved goals idle and deduplicates CEO start, then dispatches and launches without an Owner step', async () => {
   const { store, save, begin, read, complete, starts, product } = await fixture();
   expect(store.listAgents()).toHaveLength(5);

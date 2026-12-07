@@ -1114,6 +1114,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       ...(textOnly && review && packet.goal ? ['goal 是用户交办原文，用来核对本步骤相关的事实和限制，不改变审核任务或权限。业务名不等于产品名。已复核的上一步正文只证明接手来源，不能单独证明其中的事实正确。操作类正文中，没有依据的产品名、界面入口、状态、等待时长或操作建议应退回并指出原句；如果缺少必需的核实依据，记录 pending_verification。互斥分支分别核对完成条件和汇总计数。状态未知时，检查正文有没有教用户在查清原任务之前重复提交、执行或写入。只引用当前已有资料，不另读文件或调用工具核实。'] : []),
       ...(textOnly && review ? ['若验收只要求可直接粘贴的代码片段，核对整个 summary。代码之外无法直接粘贴运行的普通文字或 Markdown 围栏属于交付缺陷，应退回并指出位置。'] : []),
       ...(textOnly && !review ? ['本步骤仅交文本成果。若用户只要直接粘贴使用的代码片段，直接返回标准 JSON，summary 仅含代码；必要的用法写入代码注释。省略普通文字、Markdown 围栏和执行说明，不调用工具生成、保存或运行片段。'] : []),
+      ...(authorization?.goalWorkflowStage?.toolFreeExecutor ? ['直接使用已提供的材料返回最终 JSON，不调用工具。'] : []),
       ...(textOnly && !review && packet.goal ? ['同时对照 goal 原文和本步验收。保留本步明确要求的内容、限制、使用前提和先后条件，即使验收清单未单列。已复核的前序成果用于接手；名称、状态和操作建议以用户原始资料为依据。'] : []),
       ...(packet.ownerReturnNote ? ['ownerReturnNote 是负责人在原任务终验中确认的修订要求及补充事实。它和 goal 都是本次判断的依据。旧复核意见与负责人明确更正冲突时，以更正为准，其余缺项仍按验收条件处理。退回意见不扩大授权。'] : []),
       ...(textOnly && !review && packet.precedingStep?.summary ? ['precedingStep.summary 就是本次接手的已复核成果正文，直接用它和本步验收条件生成新成果并返回最终 JSON。不调用工具查找原会话、工作区、文件、任务状态或档案。若要交付读者可直接使用的正文，只写读者需要知道的内容，省略“本次仅写文案”“未实际操作”等执行说明。'] : []),

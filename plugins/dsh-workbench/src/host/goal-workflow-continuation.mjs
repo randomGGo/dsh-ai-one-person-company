@@ -4,6 +4,7 @@ import { goalWorkflowRequestIdFor } from './goal-workflow.mjs';
 import { createFailedReviewRecovery, failedReviewRecoveryStatus, ownerReturnedRecoveredReview, verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
+import { ceoGoalRequestsToolFreeOutput } from './ceo-goal-routing.mjs';
 
 const minimumReviewRequests = (fileTools, finalTextReview = false) => fileTools ? 3 : finalTextReview ? 1 : 2;
 const minimumExecutorRequests = fileTools => fileTools ? 2 : 1;
@@ -565,6 +566,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       return { stepId: step.id, sourceAttempt: sourceAttempt.attempt, sourceChildHandoffId: sourceAttempt.childHandoffId,
         sourceResultDigest: sourceAttempt.resultDigest, sourceReviewDigest: digest(sourceAttempt.review) };
     });
+    const finalTextPlan = !fileToolsBinding && plan.steps.every(step => step.executionKind === 'local_text' && !step.requiredFiles?.length);
     const routineRework = !previous && !deferDiscovery && !ownerRecoveryEvidence
       && plan.steps.every(step => step.status === 'planned' && step.attempt === 0)
       && store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_ceo_goal_automation'").get()
@@ -572,8 +574,8 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         JOIN workbench_ceo_goal_automation a ON a.target_id=p.target_id AND a.plan_handoff_id=p.handoff_id
         WHERE json_extract(p.receipt_json,'$.handoffId')=? AND (a.pause_reason IS NULL OR a.pause_reason='needs-file-workspace')`).get(root.id)
       ? { ...(!fileToolsBinding ? { finalTextReview: true } : {}),
+          ...(finalTextPlan && ceoGoalRequestsToolFreeOutput(root.goal) ? { toolFreeExecutor: true } : {}),
           ...(rememberedWorkspaceScopeId ? { rememberedWorkspaceScopeId } : {}) } : null;
-    const finalTextPlan = !fileToolsBinding && plan.steps.every(step => step.executionKind === 'local_text' && !step.requiredFiles?.length);
     const remainingSteps = plan.steps.filter(step => step.status !== 'accepted');
     const independentTextRenewal = finalTextPlan && previous?.status === 'paused' && !ownerRecoveryEvidence && !deferDiscovery
       && ['dispatch-budget-exhausted','model-request-budget-exhausted'].includes(previous.reason)
