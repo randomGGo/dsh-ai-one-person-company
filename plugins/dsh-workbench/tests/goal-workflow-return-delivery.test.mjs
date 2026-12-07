@@ -33,6 +33,7 @@ async function fixture({ signedBefore = false, signedAfter = false, archived = f
     title: `第 ${index + 1} 步`, acceptance: '文字结果可核对', assigneeId: executor.id, reviewerAgentId: reviewers[index].id,
   })) });
   const workflowJson = workflow.get(root.id);
+  if (fileScope) workflowJson.steps[0].requiredFiles = ['input.txt'];
   const grantId = randomUUID();
   const policy = { version: 1, rootHandoffId: root.id, plan: planned.steps.map((step, index) => ({
     id: step.id, title: step.title, acceptance: step.acceptance, executionKind: 'local_text',
@@ -96,6 +97,19 @@ async function fixture({ signedBefore = false, signedAfter = false, archived = f
   store.db.prepare('UPDATE workbench_goal_workflows SET workflow_json=?,updated_at=? WHERE handoff_id=?')
     .run(JSON.stringify(workflowJson), at, root.id);
   const realGetNative = store.getNativeTextAuthorization.bind(store);
+  const realGetHandoff = store.getHandoff.bind(store);
+  store.getHandoff = (handoffId, options) => {
+    const handoff = realGetHandoff(handoffId, options);
+    const proof = store.db.prepare(`SELECT execution_prompt_intent_at,execution_prompt_intent_session_id,
+      execution_prompt_intent_request_id,execution_prompt_intent_authorization_id FROM workbench_handoffs WHERE id=?`).get(handoffId);
+    if (handoff && proof?.execution_prompt_intent_at) Object.assign(handoff.execution, {
+      promptIntentAt: proof.execution_prompt_intent_at,
+      promptIntentSessionId: proof.execution_prompt_intent_session_id,
+      promptIntentRequestId: proof.execution_prompt_intent_request_id,
+      promptIntentAuthorizationId: proof.execution_prompt_intent_authorization_id,
+    });
+    return handoff;
+  };
   store.getNativeTextAuthorization = (handoffId) => {
     const task = store.db.prepare('SELECT authorization_id FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(handoffId);
     return task ? { ...realGetNative(handoffId), authorizationId: task.authorization_id,
@@ -153,7 +167,7 @@ describe('owner return of an accepted text delivery', () => {
     expect(() => f.workflow.update({ ...base, resultDigest: '0'.repeat(64) })).toThrow('goal-workflow-delivery-return-binding-changed');
     expect(() => f.workflow.update({ ...base, attempt: 2 })).toThrow('goal-workflow-delivery-return-binding-changed');
     expect(() => f.workflow.update({ ...base, note: '   ' })).toThrow('invalid-goal-workflow-delivery-return');
-    expect(() => f.workflow.update({ ...base, extra: true })).toThrow('invalid-goal-workflow-delivery-return');
+    expect(() => f.workflow.update({ ...base, extra: true })).toThrow('invalid-goal-workflow-update');
     expect(f.workflow.get(f.root.id)).toEqual(original);
     expect(f.store.db.prepare('SELECT status,reason FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(f.grantId))
       .toMatchObject({ status: 'complete', reason: null });
@@ -161,7 +175,9 @@ describe('owner return of an accepted text delivery', () => {
     for (const options of [{ signedAfter: true }, { archived: true }, { fileScope: true }]) {
       const blocked = await fixture(options);
       const source = blocked.steps[0];
-      expect(returnableWorkflowDeliverySteps(blocked.workflow.get(blocked.root.id), source.id)).toEqual([]);
+      const loaded = blocked.workflow.get(blocked.root.id);
+      if (options.signedAfter) expect(loaded.steps[1].attempts[0].deliveryAcceptance).toBeTruthy();
+      expect(returnableWorkflowDeliverySteps(loaded, source.id)).toEqual([], JSON.stringify(options));
       expect(() => blocked.workflow.update({ handoffId: blocked.root.id, action: 'return-delivery', stepId: source.id,
         attempt: 1, resultDigest: source.attempts[0].resultDigest, note: '原因明确' })).toThrow('goal-workflow-delivery-return-not-eligible');
       expect(blocked.store.db.prepare('SELECT status,reason FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(blocked.grantId))
