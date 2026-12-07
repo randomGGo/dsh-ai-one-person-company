@@ -13,6 +13,30 @@ function observedRateLabel(rate) {
   return `${value} token/s（${rate.status === 'partial' ? '部分计时 ' : '已计时 '}${coverage}；含响应等待与消费延迟）`;
 }
 
+function taskTokenUsage(telemetry) {
+  const native = telemetry?.nativeModelUsage;
+  if (native?.version === 1 && native.source === 'dsh-native-llm-stream'
+    && native.scope === 'current-execution-recorded-native-dispatches') {
+    return { native, usage: ['partial', 'complete'].includes(native.status) ? native.usage : null };
+  }
+  return { native: null, usage: native == null ? telemetry?.tokenUsage : null };
+}
+
+function tokenCount(usage, key) {
+  return Number.isSafeInteger(usage?.[key]) && usage[key] >= 0 ? usage[key].toLocaleString() : '未提供';
+}
+
+export function TaskTokenUsage({ handoff, onOpen }) {
+  const { native, usage } = taskTokenUsage(handoff.execution?.telemetry);
+  return <section className="handoff-box" aria-label="本任务 Token 用量">
+    <p><b>Token 用量</b> · {usage
+      ? `输入 ${tokenCount(usage, 'inputTokens')} · 输出 ${tokenCount(usage, 'outputTokens')} · 总计 ${tokenCount(usage, 'totalTokens')}`
+      : '暂无可核对的用量'}{native?.status === 'partial' && '（部分记录）'}
+      {native?.attemptCount > 0 && ` · ${native.knownAttemptCount}/${native.attemptCount} 次有回执`}</p>
+    <button className="text-link" type="button" onClick={onOpen}>查看耗时与模型回执</button>
+  </section>;
+}
+
 export function TaskTelemetryPanel({ handoff, onReadReceipts, formatDate }) {
   const execution = handoff?.execution ?? {};
   const telemetry = execution.telemetry;
@@ -23,17 +47,11 @@ export function TaskTelemetryPanel({ handoff, onReadReceipts, formatDate }) {
   const queueRequestedAt = taskQueueRequestedAt(execution);
   const queueDuration = elapsedMilliseconds(queueRequestedAt, execution.startedAt);
   const executionDuration = elapsedMilliseconds(execution.startedAt, liveEnd);
-  const nativeUsage = telemetry?.nativeModelUsage;
-  const hasNativeUsage = nativeUsage?.version === 1 && nativeUsage.source === 'dsh-native-llm-stream'
-    && nativeUsage.scope === 'current-execution-recorded-native-dispatches';
+  const { native: nativeUsage, usage: tokenUsage } = taskTokenUsage(telemetry);
+  const hasNativeUsage = nativeUsage !== null;
   const authorizationCoverage = hasNativeUsage ? nativeUsage.authorizationCoverage : null;
   const observedRate = hasNativeUsage ? nativeObservedOutputRate(nativeUsage) : null;
-  const tokenUsage = hasNativeUsage
-    ? ['partial', 'complete'].includes(nativeUsage.status) ? nativeUsage.usage : null
-    : nativeUsage != null ? null : telemetry?.tokenUsage;
   const tokenLabel = hasNativeUsage ? nativeUsage.status === 'partial' ? '已知回执小计' : '已记录请求' : '本次执行';
-  const tokenCount = (key) => Number.isSafeInteger(tokenUsage?.[key]) && tokenUsage[key] >= 0
-    ? tokenUsage[key].toLocaleString() : '未提供';
   const finishLabel = execution.status === 'interrupted' ? '中断记录' : '终态';
   const finalPhase = firstVisibleAt ? `首次可见回复到${finishLabel}` : `请求到${finishLabel}（未记录可见回复）`;
   const finalPhaseDuration = elapsedMilliseconds(firstVisibleAt ?? requestStartedAt, execution.completedAt);
@@ -63,12 +81,12 @@ export function TaskTelemetryPanel({ handoff, onReadReceipts, formatDate }) {
       {(firstVisibleAt || finalPhaseDuration !== null) && <div><dt>{finalPhase}</dt><dd>{formatElapsed(finalPhaseDuration)}</dd></div>}
       {hasNativeUsage && <div><dt>最长模型队列等待</dt><dd>{modelQueueTimes.length
         ? `${receiptDuration(modelQueueTimes.reduce((longest, value) => Math.max(longest, value), 0))}（${modelQueueTimes.length}/${nativeUsage.attemptCount} 次有记录）` : '未记录'}</dd></div>}
-      <div><dt>{tokenLabel}输入 token</dt><dd>{tokenCount('inputTokens')}</dd></div>
-      <div><dt>{tokenLabel}输出 token</dt><dd>{tokenCount('outputTokens')}</dd></div>
-      <div><dt>{tokenLabel}总 token</dt><dd>{tokenCount('totalTokens')}</dd></div>
+      <div><dt>{tokenLabel}输入 token</dt><dd>{tokenCount(tokenUsage, 'inputTokens')}</dd></div>
+      <div><dt>{tokenLabel}输出 token</dt><dd>{tokenCount(tokenUsage, 'outputTokens')}</dd></div>
+      <div><dt>{tokenLabel}总 token</dt><dd>{tokenCount(tokenUsage, 'totalTokens')}</dd></div>
       {hasNativeUsage && [['cacheReadTokens', '缓存读取'], ['cacheWriteTokens', '缓存写入'], ['reasoningTokens', '推理']]
         .filter(([key]) => tokenUsage?.[key] != null)
-        .map(([key, label]) => <div key={key}><dt>{tokenLabel}{label} token</dt><dd>{tokenCount(key)}</dd></div>)}
+        .map(([key, label]) => <div key={key}><dt>{tokenLabel}{label} token</dt><dd>{tokenCount(tokenUsage, key)}</dd></div>)}
       <div><dt>纯生成速度</dt><dd>未测</dd></div>
       <div><dt>观测平均输出速率</dt><dd>{observedRateLabel(observedRate)}</dd></div>
     </dl>

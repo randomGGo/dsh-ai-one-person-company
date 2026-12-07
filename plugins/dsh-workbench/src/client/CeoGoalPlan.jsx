@@ -372,9 +372,8 @@ function CeoTokenUsage({ tokens }) {
     ? `输入 ${count(record.usage.inputTokens)} · 输出 ${count(record.usage.outputTokens)} · 总计 ${count(record.usage.totalTokens)}`
     : '用量未提供';
   return <details className="handoff-box" aria-label="本次交办 Token 用量">
-    <summary>Token 用量 · {tokens.usage ? `总计 ${count(tokens.usage.totalTokens)}` : '暂无回执'}
-      {tokens.status === 'partial' && '（部分记录）'}</summary>
-    <p>{amount(tokens)}{tokens.requests > 0 ? ` · ${coverage(tokens)}` : ''}</p>
+    <summary>交办 Token 用量 · {amount(tokens)}{tokens.status === 'partial' && '（部分记录）'}
+      {tokens.requests > 0 && ` · ${coverage(tokens)}`}</summary>
     {tokens.stages.length > 0 && <ul>
       {tokens.stages.map(stage => <li key={stage.handoffId}>{stage.label} · {amount(stage)} · {coverage(stage)}</li>)}
     </ul>}
@@ -384,6 +383,7 @@ function CeoTokenUsage({ tokens }) {
 export function CeoTaskTokenUsage({ adapter, targetId, handoffId }) {
   const [tokens, setTokens] = useState(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let timer;
@@ -401,9 +401,14 @@ export function CeoTaskTokenUsage({ adapter, targetId, handoffId }) {
     };
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [adapter, targetId, handoffId]);
-  if (tokens) return <CeoTokenUsage tokens={tokens} />;
-  return <p>{unavailable ? '暂时无法读取本次交办的 Token 用量。' : '正在读取 Token 用量…'}</p>;
+  }, [adapter, targetId, handoffId, retry]);
+  return <>
+    {tokens && <CeoTokenUsage tokens={tokens} />}
+    {unavailable ? <div className="handoff-box">
+      <p role="status">暂时无法读取最新的交办 Token 用量。</p>
+      <button className="text-link" type="button" onClick={() => { setUnavailable(false); setRetry(value => value + 1); }}>重试读取用量</button>
+    </div> : !tokens && <p role="status">正在读取交办 Token 用量…</p>}
+  </>;
 }
 
 function CeoPlanProgress({ progress, checkedAt = null, adapter, label = '任务进度' }) {
