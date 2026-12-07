@@ -130,6 +130,19 @@ describe('native DSH local text file tool access', () => {
     }
   });
 
+  it('limits a planned single-file executor to the named physical write target', async () => {
+    const { access, exec, grant } = await fixture({ role: 'executor' });
+    grant.goalWorkflowStage.onlyWriteFile = 'sample.txt';
+    const write = { ...exec, name: 'write', arguments: { file_path: 'sample.txt', content: 'changed' } };
+    const outside = { ...write, arguments: { ...write.arguments, file_path: 'other.txt' } };
+    expect(await access.preExecute(write)).toBeNull();
+    expect(access.allows(write)).toBe(true);
+    expect(await access.preExecute(outside)).toMatchObject({ kind: 'deny' });
+    expect(access.allows(outside)).toBe(false);
+    grant.goalWorkflowStage.onlyWriteFile = 'another.txt';
+    expect(access.allows(write)).toBe(false);
+  });
+
   it('signs only the explicit preview digest into a real Native authorization row', async () => {
     const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'native-dsh-capability-grant-'));
     temporary.push(stateDir);

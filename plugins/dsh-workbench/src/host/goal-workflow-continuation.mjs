@@ -383,6 +383,8 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     }
     const participants = {};
     const boundPlan = [];
+    const namedFileOnly = plan.steps.length === 1 && !deferDiscovery && root.goal.split(/[，。；！？\n]/u).some(clause =>
+      /^(?:只|仅)(?:在[^，。；！？]{1,32})?(?:写|新增|修改)(?:这|该)?(?:一|1)个文件$/u.test(clause.trim()));
     for (const step of plan.steps) {
       if (['accepted','dispatched','submitted'].includes(step.status)) {
         const priorStep = previousPolicy?.plan?.find((item) => item.id === step.id);
@@ -429,8 +431,11 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       const assigneeId = reworkStage?.assigneeId ?? assigneeAgentIds[step.id] ?? step.assigneeId ?? root.agentId;
       const reviewerId = reworkStage?.reviewerAgentId ?? reviewerAgentIds[step.id] ?? step.reviewerAgentId;
       if (!reviewerId || reviewerId === assigneeId) throw new Error('goal-workflow-continuation-reviewer-required');
+      const onlyWriteFile = namedFileOnly && fileTools && step.requiredFiles?.length === 1
+        && root.goal.replaceAll('\\', '/').includes(step.requiredFiles[0]) ? step.requiredFiles[0] : null;
       boundPlan.push({ id: step.id, title: step.title, acceptance: step.acceptance, executionKind: step.executionKind,
-        assigneeId, reviewerAgentId: reviewerId, ...(step.requiredFiles ? { requiredFiles: step.requiredFiles } : {}) });
+        assigneeId, reviewerAgentId: reviewerId, ...(step.requiredFiles ? { requiredFiles: step.requiredFiles } : {}),
+        ...(onlyWriteFile ? { onlyWriteFile } : {}) });
       for (const [agentId, role] of [[assigneeId, 'executor'], [reviewerId, 'reviewer']]) {
         const employee = store.getEnabledAgentProfile(agentId);
         if (!employee || (employee.projectName !== null && employee.projectName !== root.snapshot.card?.projectName)) {
@@ -1414,6 +1419,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     else if (!authorizationId) {
       const policy = JSON.parse(row.policy_json);
       const participant = policy.participants[agentId];
+      const onlyWriteFile = role === 'executor' ? policy.plan.find(item => item.id === step.id)?.onlyWriteFile : null;
       let stageModelLimit;
       if (policy.routineRework || policy.finalTextReview) {
         const laterSteps = workflow.get(row.root_handoff_id).steps.filter(item => item.id !== step.id && item.status !== 'accepted').length;
@@ -1433,6 +1439,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
           parentPolicyJson: row.policy_json, parentUpdatedAt: row.updated_at, requestId: task.request_id,
           handoffId: task.handoff_id, stepId: task.step_id, attempt: task.attempt, role: task.role,
           agentId: task.agent_id, taskStatus: task.status, priorAuthorizationId: task.authorization_id ?? null,
+          ...(onlyWriteFile ? { onlyWriteFile } : {}),
           participant } });
       authorizationId = issued?.authorizationId;
       newlyIssuedAuthorizationId = authorizationId ?? null;

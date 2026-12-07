@@ -265,7 +265,10 @@ export function createWorkflowFileDeliveryInspector({ store, nativeSessionSettin
       if (!readGrant?.allowDshFileTools || !['active', 'exhausted'].includes(readGrant.status)
         || readGrant.revokedAt || readGrant.expiresAt <= Date.now()) return unavailable;
       const root = selection.workspaceCanonicalPath;
-      const observation = inspectRequiredFiles({ root, requiredFiles });
+      const observed = inspectRequiredFiles({ root, requiredFiles });
+      const onlyWriteFile = stage.onlyWriteFile;
+      const observation = observed.status === 'present' && !recoveredFiles && source.execution.queue?.state === 'done'
+        && onlyWriteFile && approvedStep.onlyWriteFile === onlyWriteFile ? { ...observed, executorWriteLimit: onlyWriteFile } : observed;
       if (observation.status !== 'present' || !reviewHandoffId || !snapshotScope
         || stage.rootHandoffId !== snapshotScope.rootHandoffId || stage.stepId !== snapshotScope.stepId) return observation;
       return { ...observation, ...captureFileSnapshot?.({ root, requiredFiles, ...snapshotScope,
