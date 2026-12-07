@@ -7,7 +7,7 @@ import { GOAL_WORKFLOW_MAX_STEPS } from '../shared/goal-workflow-acceptance.mjs'
 import { readWithDeadline } from './workspace-read.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 
-export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onApplied }) {
+export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onApplied, openWorkspaceOnNeeded = false }) {
   const { id: targetId } = target;
   const [planState, setPlanState] = useState(target.ceoGoalProgress ?? null);
   const [scopePreview, setScopePreview] = useState(null);
@@ -21,6 +21,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const mounted = useRef(false);
   const previewHeading = useRef(null);
   const planHeading = useRef(null);
+  const workspaceOpenAttempted = useRef(false);
 
   const latestPlan = useRef(planState);
   const planRequest = useRef(0);
@@ -94,6 +95,16 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     catch (cause) { setError(message(cause)); }
     finally { lock.current = false; setWorking(false); }
   }
+
+  useEffect(() => {
+    const receipt = planState?.receipt;
+    if (!openWorkspaceOnNeeded || busy || working || workspaceOpenAttempted.current
+      || planState?.status !== 'applied' || phase !== 'needs-workspace'
+      || planState.automation.reason !== 'needs-file-workspace'
+      || receipt?.targetId !== targetId || !receipt.handoffId || !receipt.cardId || receipt.firstTaskId) return;
+    workspaceOpenAttempted.current = true;
+    void operate(() => onApplied(receipt, planHeading.current, true));
+  }, [openWorkspaceOnNeeded, busy, working, planState, phase, targetId, onApplied]);
 
   async function prepare(retry = false, confirmedRewriteDigest = null) {
     setScopePreview(null);

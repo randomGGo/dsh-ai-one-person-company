@@ -130,3 +130,51 @@ it('recovers progress automatically after a transient read failure', async () =>
     await page.getByRole('region', { name: '任务进度', exact: true }).getByText(/执行 Agent/u).waitFor({ timeout: 1500 });
   }, { clock: true });
 });
+
+it('opens first workspace approval only for the still-open new submission and keeps the manual fallback', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+    const wanted = { status: 'applied',
+      automation: { status: 'needs-workspace', reason: 'needs-file-workspace' },
+      receipt: { targetId: 'target-1', handoffId: 'root-1', cardId: 'card-1', firstTaskId: null } };
+    let plan = { status: 'working', handoffId: 'planning-task' };
+    let fail = true;
+    const adapter = { getCeoGoalPlan: async () => plan };
+    const root = createRoot(document.getElementById('root'));
+    window.opened = [];
+    window.setPlan = (kind) => {
+      plan = kind === 'foreign' ? { ...wanted, receipt: { ...wanted.receipt, targetId: 'foreign-target' } }
+        : kind === 'major' ? { ...wanted, automation: { status: 'blocked', reason: 'execution-boundary' } }
+        : wanted;
+    };
+    window.renderPlan = (fresh) => root.render(<CeoGoalPlan key={String(fresh)} adapter={adapter}
+      target={{ id: 'target-1', goal: '合成任务' }} agents={[]} openWorkspaceOnNeeded={fresh}
+      onDraftChange={() => {}} onApplied={(receipt, trigger, automatic) => {
+        window.opened.push([receipt.handoffId, trigger.tagName, Boolean(automatic)]);
+        if (fail) { fail = false; throw new Error('测试首次跳转失败'); }
+      }} />);
+    window.renderPlan(true);
+  `, async page => {
+    const check = page.getByRole('button', { name: '核对方案进度' });
+    await check.waitFor();
+    for (const kind of ['foreign', 'major']) {
+      await page.evaluate(value => window.setPlan(value), kind);
+      await check.click();
+      await page.getByText(/已核对方案状态 · 方案已保存/u).waitFor();
+      if ((await page.evaluate(() => window.opened.length)) !== 0) throw new Error('An unrelated plan opened automatically');
+    }
+    await page.evaluate(() => window.setPlan('workspace'));
+    await check.click();
+    await page.waitForFunction(() => JSON.stringify(window.opened) === JSON.stringify([['root-1', 'H3', true]]), null, { timeout: 2000 });
+    await page.getByRole('alert').filter({ hasText: '测试首次跳转失败' }).waitFor();
+    await check.click();
+    const open = page.getByRole('button', { name: '查看任务与方案' });
+    await open.click();
+    await page.waitForFunction(() => JSON.stringify(window.opened) === JSON.stringify([['root-1', 'H3', true], ['root-1', 'BUTTON', false]]));
+    await page.evaluate(() => window.renderPlan(false));
+    await open.waitFor();
+    if ((await page.evaluate(() => window.opened.length)) !== 2) throw new Error('Reopening the plan redirected again');
+  });
+}, 12000);
