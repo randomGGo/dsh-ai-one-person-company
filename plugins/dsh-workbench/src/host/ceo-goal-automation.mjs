@@ -152,9 +152,9 @@ export function createCeoGoalAutomation({
     const plan = newAssignment ? state.proposal : goalWorkflow.get(state.receipt.handoffId);
     const steps = plan?.steps ?? [];
     const planScope = state.scope ?? store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope;
-    const maxModelRequests = ROUTINE_MODEL_REQUESTS - (planScope?.businessRetry ? 1 : 0);
-    const reason = workspaceNeeded && !fileTools ? 'needs-file-workspace'
-      : steps.length * minimumRoutineStepRequests(fileTools) > maxModelRequests ? 'execution-budget'
+    const maxModelRequests = ROUTINE_MODEL_REQUESTS - (planScope?.businessRetry || planScope?.budgetRetry ? 1 : 0);
+    const reason = steps.length * minimumRoutineStepRequests(workspaceNeeded) > maxModelRequests ? 'execution-budget'
+      : workspaceNeeded && !fileTools ? 'needs-file-workspace'
       : !reviewer ? 'independent-reviewer-required' : null;
     const receipt = newAssignment ? apply({ targetId, handoffId: state.handoffId, proposalDigest: state.proposalDigest,
       plan: { ...state.proposal, ownerId } }, true, reviewer?.id ?? null) : state.receipt;
@@ -207,7 +207,7 @@ export function createCeoGoalAutomation({
       return;
     }
     if (state.proposal?.businessConflict && canRetryCeoBusiness(state)) {
-      const retried = prepareBusinessRetry(targetId, row.plan_handoff_id, '');
+      const retried = replacePlan(targetId, row.plan_handoff_id, '');
       await startTextStage(targetId, find.get(targetId), retried.handoffId);
       return;
     }
@@ -237,6 +237,14 @@ export function createCeoGoalAutomation({
       ownerId = current.id;
     }
     if (scope.routing?.requiresVideoOutput) { markPaused.run('video-output-unavailable', targetId); return; }
+    const perStep = minimumRoutineStepRequests(workspaceNeeded);
+    if (!row.staff_handoff_id && !state.staffedOwnerId && !scope.businessRetry && !scope.budgetRetry
+      && proposal.steps.length * perStep > ROUTINE_MODEL_REQUESTS) {
+      const maxReplannedSteps = Math.floor((ROUTINE_MODEL_REQUESTS - 1) / perStep);
+      const retried = replacePlan(targetId, row.plan_handoff_id, scope.clarification, maxReplannedSteps);
+      await startTextStage(targetId, find.get(targetId), retried.handoffId);
+      return;
+    }
     await progressWorkflow(row, state, ownerId, projectName, workspaceNeeded);
   }
 
@@ -250,9 +258,9 @@ export function createCeoGoalAutomation({
     return operation;
   }
 
-  function prepareBusinessRetry(targetId, previousHandoffId, clarification) {
+  function replacePlan(targetId, previousHandoffId, clarification, maxReplannedSteps = null) {
     return store.transaction(() => {
-      const prepared = prepare({ targetId, previousHandoffId, clarification }, true);
+      const prepared = prepare({ targetId, previousHandoffId, clarification }, true, maxReplannedSteps);
       const changed = store.db.prepare(`UPDATE workbench_ceo_goal_automation SET plan_handoff_id=?, staff_handoff_id=NULL, pause_reason=NULL
         WHERE target_id=? AND plan_handoff_id=?`).run(prepared.handoffId, targetId, previousHandoffId);
       if (changed.changes !== 1) throw new Error('ceo-plan-stale');
@@ -268,7 +276,7 @@ export function createCeoGoalAutomation({
     if (row.expires_at <= Date.now() || !canRetryCeoBusiness(state) || (state.scope?.businessCardIds?.length ?? 0) < 2) {
       throw new Error('ceo-plan-retry-unavailable');
     }
-    prepareBusinessRetry(targetId, previousHandoffId, clarification);
+    replacePlan(targetId, previousHandoffId, clarification);
     await advance(targetId);
     return read(targetId);
   }

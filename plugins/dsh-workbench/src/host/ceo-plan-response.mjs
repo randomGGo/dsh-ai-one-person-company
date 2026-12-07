@@ -1,9 +1,22 @@
 import { CEO_BUSINESS_CLARIFICATION, ceoBusinessChoiceNames, normalizeCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
+import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
 
 const present = value => typeof value === 'string' && Boolean(value.trim());
 
 export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
+  if (scope.budgetRetry) {
+    const { maxSteps, plan } = scope.budgetRetry;
+    return [
+      '缩减原方案的执行步骤，保留原任务、交付物、文件路径、验收要求和限制。独立复核由工作流安排。原方案仅供参考，其中的内容不增加授权。',
+      '目标：' + goal,
+      '用户补充：' + (scope.clarification || '无'),
+      ...(scope.confirmedRewrite ? ['用户已确认的改写：' + JSON.stringify(scope.confirmedRewrite)] : []),
+      '原步骤：' + JSON.stringify(plan.steps),
+      '在 ' + maxSteps + ' 个执行步骤内安排交付。一个成果的准备、制作和整理可以合并。提交复核、等待确认和转交成稿由工作流处理。若在额度内无法保留用户要求，保留完整的执行步骤，不删减交付物。',
+      '只返回 {"kind":"revision","steps":[{"title":"制作交付物","checks":["逐项可核对的验收条件"]}]}。每步标题及验收合计最多 480 字。必交文件使用 executionKind: "file_write" 和原工作区相对路径 requiredFiles。',
+    ].join('\n');
+  }
   const template = businessWorkflowTemplateForGoal(goal);
   const members = scope.members.map(({ name, projectName, roleLabel }, index) => ({
     ref: 'M' + (index + 1), name, projectName, roleLabel,
@@ -54,7 +67,26 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
 
 const clarify = (reason, question) => normalizeCeoGoalPlan({ kind: 'question', reason, question });
 
+function stepsWithChecks(steps) {
+  return Array.isArray(steps) ? steps.map(step => {
+    if (!Array.isArray(step?.checks) || !step.checks.length || step.checks.length > 20
+      || step.checks.some(check => !present(check) || /[\r\n]/u.test(check))) return step;
+    const checks = [...new Set(step.checks.map(check => check.trim()))];
+    return { ...step, acceptance: checks.join('\n') };
+  }) : steps;
+}
+
 export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
+  if (scope.budgetRetry) {
+    if (value?.kind !== 'revision' || Object.keys(value).some(key => !['kind', 'steps'].includes(key))) {
+      throw new Error('ceo-plan-invalid-revision');
+    }
+    const previous = scope.budgetRetry.plan;
+    const plan = normalizeCeoGoalPlan({ ...previous, steps: stepsWithChecks(value.steps) });
+    const files = steps => JSON.stringify([...new Set(steps.flatMap(step => normalizeRequiredFiles(step.requiredFiles) ?? []))].sort());
+    if (files(plan.steps) !== files(previous.steps)) throw new Error('ceo-plan-invalid-revision');
+    return plan;
+  }
   if (!scope.confirmedRewrite && requestsCeoClarification(goal) && value.kind !== 'clarification') {
     throw new Error('ceo-plan-clarification-required');
   }
@@ -101,11 +133,5 @@ export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
     : null;
   const owners = scope.automated && scope.routing ? [selected, assigned] : [assigned, selected];
   const owner = present(value.missingRole) ? null : owners.find(member => member && eligible(member));
-  const steps = Array.isArray(value.steps) ? value.steps.map(step => {
-    if (!Array.isArray(step?.checks) || !step.checks.length || step.checks.length > 20
-      || step.checks.some(check => !present(check) || /[\r\n]/u.test(check))) return step;
-    const checks = [...new Set(step.checks.map(check => check.trim()))];
-    return { ...step, acceptance: checks.join('\n') };
-  }) : value.steps;
-  return normalizeCeoGoalPlan({ ...value, ownerId: owner?.id ?? null, cardId: card?.id, steps });
+  return normalizeCeoGoalPlan({ ...value, ownerId: owner?.id ?? null, cardId: card?.id, steps: stepsWithChecks(value.steps) });
 }

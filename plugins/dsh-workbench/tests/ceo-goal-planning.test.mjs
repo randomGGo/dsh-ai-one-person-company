@@ -45,6 +45,33 @@ it('keeps automatic CEO steps focused on deliverables even when a template match
   expect(buildCeoPlanPrompt({ goal, ceoPlanScope: scope })).toContain('沿用匹配的分工、交付和复核步骤');
 });
 
+it('lets an automatic budget revision regroup steps without changing the frozen business, agent or required files', () => {
+  const snapshot = { purpose: 'query', goal: '交付两个合成脚本', ceoPlanScope: {
+    automated: true, cards: [], members: [], clarification: '沿用原路径',
+    budgetRetry: { maxSteps: 1, plan: {
+      kind: 'existing', reason: '沿用合成业务', cardId: 'original-card', ownerId: 'original-agent',
+      steps: ['first.ps1', 'second.ps1'].map(file => ({ title: '编写 ' + file, acceptance: '核对文件内容',
+        executionKind: 'file_write', requiredFiles: [file] })),
+    } },
+  } };
+  const prompt = buildCeoPlanPrompt(snapshot);
+  expect(prompt).toContain('在 1 个执行步骤内安排交付');
+  expect(prompt).toContain('沿用原路径');
+  const revision = { kind: 'revision', steps: [{ title: '交付两个合成脚本', checks: ['分别核对两个文件的内容'],
+    executionKind: 'file_write', requiredFiles: ['first.ps1', 'second.ps1'] }] };
+  expect(JSON.parse(parseExecutionOutput(JSON.stringify(revision), snapshot).summary)).toMatchObject({
+    kind: 'existing', cardId: 'original-card', ownerId: 'original-agent',
+    steps: [{ requiredFiles: ['first.ps1', 'second.ps1'] }],
+  });
+  expect(() => normalizeCeoPlanResponse({ ...revision, cardId: 'other-card' }, snapshot)).toThrow('ceo-plan-invalid-revision');
+  for (const files of [['first.ps1'], ['first.ps1', 'elsewhere.ps1']]) {
+    expect(() => normalizeCeoPlanResponse({ ...revision, steps: [{ ...revision.steps[0], requiredFiles: files }] }, snapshot))
+      .toThrow('ceo-plan-invalid-revision');
+  }
+  expect(() => parseExecutionOutput(JSON.stringify({ version: 1, metrics: [], summary: JSON.stringify(snapshot.ceoPlanScope.budgetRetry.plan) }), snapshot))
+    .toThrow('直接查询任务不得回写指标');
+});
+
 it('reads direct CEO plan JSON and preserves the legacy response contract', () => {
   const plan = { kind: 'question', reason: '交付对象不明', question: '这份指南给谁使用？' };
   const json = JSON.stringify(plan);

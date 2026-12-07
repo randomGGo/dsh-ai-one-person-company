@@ -82,7 +82,7 @@ export function parseExecutionOutput(text, snapshot) {
   try { value = JSON.parse(fencedPlan ? fencedPlan[1] : trimmed); }
   catch { throw new Error('Agent 返回的内容无法按 JSON 读取'); }
   if (snapshot.ceoStaffingScope) return { summary: JSON.stringify(normalizeCeoStaffingResponse(value, snapshot.ceoStaffingScope)), metrics: [] };
-  if (snapshot.ceoPlanScope && typeof value?.kind === 'string') {
+  if (snapshot.ceoPlanScope && (snapshot.ceoPlanScope.budgetRetry || typeof value?.kind === 'string')) {
     if (Object.hasOwn(value, 'metrics')) throw new Error('直接查询任务不得回写指标');
     const summary = JSON.stringify(normalizeCeoPlanResponse(value, snapshot));
     if (summary.length > 2000) throw new Error('CEO 方案超出长度限制');

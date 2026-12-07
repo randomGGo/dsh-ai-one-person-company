@@ -100,7 +100,19 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     const cards = namedBusinessCards(availableCards(scope.chosenCardId), goal, scope.chosenCardId, scope.clarification);
     return cards.length === 1 && cards[0].id === scope.businessCardIds[0];
   }
-  function prepare({ targetId, previousHandoffId = null, clarification = '', confirmedRewriteDigest = null }, automated = false) {
+  function savePlan(target, current, previousHandoffId, scope) {
+    const task = store.createHandoff({ requestId: randomUUID(), goal: target.goal, cardId: null,
+      agentId: DEFAULT_CEO_AGENT_ID, query: true, queryScope: { version: 1, kind: 'question-only' } },
+    null, { ceoPlanScope: scope });
+    store.db.prepare(`INSERT INTO workbench_ceo_goal_plans
+      (target_id,target_revision,handoff_id,previous_handoff_id,clarification,scope_json) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(target_id) DO UPDATE SET target_revision=excluded.target_revision,handoff_id=excluded.handoff_id,
+      previous_handoff_id=excluded.previous_handoff_id,clarification=excluded.clarification,scope_json=excluded.scope_json`)
+      .run(target.id, current.revision, task.id, previousHandoffId, scope.clarification, JSON.stringify(scope));
+    return read(target.id);
+  }
+
+  function prepare({ targetId, previousHandoffId = null, clarification = '', confirmedRewriteDigest = null }, automated = false, maxReplannedSteps = null) {
     if (!automated) requireOwner();
     if (typeof clarification !== 'string' || clarification.trim().length > 500) throw new Error('ceo-plan-invalid-clarification');
     const answer = clarification.trim();
@@ -110,6 +122,16 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       if (!target || !current || unassignedTargetHandoff.get(targetId)) throw new Error('ceo-plan-target-unavailable');
       const previous = find.get(targetId);
       const prior = previous ? read(targetId) : null;
+      if (maxReplannedSteps !== null) {
+        if (!automated || prior?.status !== 'ready' || previous.handoff_id !== previousHandoffId
+          || !prior.scope?.automated || prior.scope.businessRetry || prior.scope.budgetRetry
+          || !Number.isSafeInteger(maxReplannedSteps) || maxReplannedSteps < 1 || maxReplannedSteps >= prior.proposal.steps.length) {
+          throw new Error('ceo-plan-retry-unavailable');
+        }
+        return savePlan(target, current, previousHandoffId, {
+          ...prior.scope, budgetRetry: { maxSteps: maxReplannedSteps, plan: prior.proposal },
+        });
+      }
       if (prior && !previousHandoffId) return prior;
       const repeatedRequest = previous?.previous_handoff_id === previousHandoffId && previous?.clarification === answer
         && (!confirmedRewriteDigest || confirmedRewriteDigest === prior?.scope?.confirmedRewriteDigest);
@@ -140,15 +162,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         ...(automated && previous && { businessRetry: true }),
         ...(automated ? { automated: true, routing, fallbackProjectName: routing?.projectName ?? '通用交办' } : {}),
         ...(confirmedRewrite && { confirmedRewrite, confirmedRewriteDigest: confirming ? prior.proposalDigest : prior.scope.confirmedRewriteDigest }) };
-      const task = store.createHandoff({ requestId: randomUUID(), goal: target.goal, cardId: null,
-        agentId: DEFAULT_CEO_AGENT_ID, query: true, queryScope: { version: 1, kind: 'question-only' } },
-      null, { ceoPlanScope: scope });
-      store.db.prepare(`INSERT INTO workbench_ceo_goal_plans
-        (target_id,target_revision,handoff_id,previous_handoff_id,clarification,scope_json) VALUES(?,?,?,?,?,?)
-        ON CONFLICT(target_id) DO UPDATE SET target_revision=excluded.target_revision,handoff_id=excluded.handoff_id,
-        previous_handoff_id=excluded.previous_handoff_id,clarification=excluded.clarification,scope_json=excluded.scope_json`)
-        .run(targetId, current.revision, task.id, previousHandoffId, answer, JSON.stringify(scope));
-      return read(targetId);
+      return savePlan(target, current, previousHandoffId, scope);
     });
   }
 
