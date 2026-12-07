@@ -202,6 +202,9 @@ export function AssignmentTasks({ handoffs, workflowActionChildren, targets, goa
   const returnedGroup = returnedTask?.group;
   const displayed = visible.slice(0, visibleLimit);
   if (returnedGroup === group && !displayed.includes(returnedTask)) displayed.push(returnedTask);
+  const latestTarget = targets.find(target => target.ceoPlanApplied && target.handoffId);
+  const latestTask = latestTarget && rows.find(row => row.handoff?.id === latestTarget.handoffId);
+  const latestShortcut = latestTask && !displayed.includes(latestTask) ? latestTask : null;
   const remaining = visible.length - displayed.length;
   const feedbackRow = readFeedback && displayed.find(row => row.handoff?.id === readFeedback.taskId);
   useEffect(() => {
@@ -219,6 +222,10 @@ export function AssignmentTasks({ handoffs, workflowActionChildren, targets, goa
       <h2 id="assignment-tasks-title" tabIndex={-1} ref={headingRef}>我的任务</h2>
       {onFindTasks && <button className="text-link" type="button" disabled={busy} onClick={onFindTasks}>查找任务</button>}
     </div>
+    {latestShortcut && <button className="text-link" type="button" disabled={busy}
+      onClick={event => onOpenTask(latestShortcut.handoff, event.currentTarget)}>
+      最近交办：{taskGoalPreview(latestShortcut.goal)}
+    </button>}
     {rows.length > 0 && <div role="group" aria-label="筛选任务状态" className="assignment-filters">
       {Object.entries(taskGroups).map(([id, label]) => (
         <button type="button" key={id} className="button" aria-pressed={group === id} onClick={() => onGroupChange(id)}>
