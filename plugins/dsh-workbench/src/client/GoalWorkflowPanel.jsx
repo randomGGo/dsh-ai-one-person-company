@@ -129,7 +129,7 @@ export function WorkflowAttemptHistory({ workflow, handoffId, step, handoffs, st
   </details>;
 }
 
-export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, useGoalAsPlanTitle, ceoWorkspaceRequired = false, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
+export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assignmentDrafts, issueAttempts, onIssueChange, handoff, useGoalAsPlanTitle, ceoWorkspaceRequired = false, ceoBudgetRequired = false, agents, handoffs, workspaceBindingVersions, workspaceBindingAvailable, decisionCapability, busy, onAction, onViewHandoff, onFocusPlanInput,
   onFocusDeliveryReceipt, onRefreshWorkspace, onDeliveryRead, refreshToken, liveRevision, deliveryFocus, deliveryFocusRevision, onDeliveryFocused, stepFocus, onStepFocused, onConfigureStepAgent, renderRelatedSections }) {
   const planId = useId();
   const [workflowRead, setWorkflowRead] = useState(null);
@@ -1272,6 +1272,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       </details> : <button className="button" type="button" disabled={busy} data-workflow-action-focus="archive"
         onClick={event => act({ action: 'archive' }, event.currentTarget)}>归档工作流</button>)}
       {workflow.status === 'active' && adapter.getGoalWorkflowContinuation && <GoalWorkflowContinuationPanel adapter={adapter} handoff={handoff} ceoWorkspaceRequired={ceoWorkspaceRequired}
+        ceoBudgetRequired={ceoBudgetRequired}
         issueAttempts={issueAttempts} onIssueChange={onIssueChange}
         workflow={workflow} agents={agents} decisionCapability={decisionCapability === true} busy={busy} onViewHandoff={(action, trigger) => openWorkflowSourceHandoff(action, handoffs,
           onViewHandoff, trigger, () => setError('当前来源任务或原执行记录尚未匹配。请刷新工作台后再核对。'))} onUpdated={async () => {

@@ -323,14 +323,37 @@ it('preserves an explicit review and session boundary before requesting addition
   expect(saved).toMatchObject({ status: 'applied', automation: { status: 'needs-approval', reason: 'execution-budget' },
     receipt: { cardId: card.id, firstTaskId: null } });
   const handoffId = saved.receipt.handoffId;
+  expect(store.listUnassignedTargets({ includeHandoffIds: true }).find(item => item.id === target.id))
+    .toMatchObject({ handoffId, ceoBudgetRequired: true });
   expect(starts).toEqual([ceo.handoffId]);
   expect(createGoalWorkflowService(store).get(handoffId).steps.map(step => step.requiredFiles)).toEqual(files.map(file => [file]));
   const { workspaceId, permissionPreset } = workspaceSelection;
-  const fileTools = { workspaceId, permissionPreset };
-  const preview = await call('previewGoalWorkflowContinuation', { handoffId, fileTools });
+  const manualScope = { handoffId, fileTools: { workspaceId, permissionPreset } };
+  const rememberedWorkspaceScopeId = randomUUID();
+  const workspaceExpiresAt = Date.now() + 120_000;
+  const now = new Date().toISOString();
+  store.db.prepare(`INSERT INTO workbench_ceo_project_workspaces
+    (card_id,project_name,scope_id,source_handoff_id,source_grant_id,selection_json,selection_digest,expires_at,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(card.id, card.projectName, rememberedWorkspaceScopeId, 'fixture-source', 'fixture-grant',
+      JSON.stringify(workspaceSelection), createHash('sha256').update(JSON.stringify([card.id, card.projectName, workspaceSelection])).digest('hex'),
+      workspaceExpiresAt, now, now);
+  const boundScope = { ...manualScope, rememberedWorkspaceScopeId };
+  expect(() => call('previewGoalWorkflowContinuation', { ...boundScope, rememberedWorkspaceScopeId: randomUUID() }))
+    .toThrow('needs-file-workspace');
+  const preview = await call('previewGoalWorkflowContinuation', boundScope);
+  expect(preview.recommendedModelRequests).toBe(16);
+  const bounds = { expectedPreviewDigest: preview.previewDigest, maxDispatches: preview.maxDispatches,
+    maxModelRequests: preview.recommendedModelRequests, expiresAt: workspaceExpiresAt };
+  await expect(call('issueGoalWorkflowContinuation', { ...manualScope, ...bounds }))
+    .rejects.toThrow('goal-workflow-continuation-preview-stale');
+  expect(() => call('issueGoalWorkflowContinuation', { ...boundScope, ...bounds, expiresAt: workspaceExpiresAt + 1 }))
+    .toThrow('needs-file-workspace');
+  await call('revokeCeoProjectWorkspace', { cardId: card.id });
+  expect(() => call('issueGoalWorkflowContinuation', { ...boundScope, ...bounds })).toThrow('needs-file-workspace');
+  expect(await call('getGoalWorkflowContinuation', handoffId)).toBeNull();
   expect(starts).toEqual([ceo.handoffId]);
-  await call('issueGoalWorkflowContinuation', { handoffId, fileTools, expectedPreviewDigest: preview.previewDigest,
-    maxDispatches: preview.maxDispatches, maxModelRequests: 12, expiresAt: Date.now() + 60_000 });
+  const fallback = await call('previewGoalWorkflowContinuation', manualScope);
+  await call('issueGoalWorkflowContinuation', { ...manualScope, ...bounds, expectedPreviewDigest: fallback.previewDigest });
   expect(starts).toHaveLength(2);
   expect(store.getHandoff(starts[1]).agentId).toBe(developer.id);
 });
