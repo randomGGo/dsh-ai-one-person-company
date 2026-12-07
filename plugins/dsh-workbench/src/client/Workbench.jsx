@@ -4564,19 +4564,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return { deliveries, activity, completedDelivery, activeStep };
   };
   const selectedWorkflow = selectedTask ? workflowProgressFor(selectedTask) : null;
-  const activeSessionStep = selectedWorkflow?.activeStep;
-  const sessionSteps = activeSessionStep ? [activeSessionStep] : selectedWorkflow?.deliveries ?? [];
+  const activeSessionStep = selectedTask && activeWorkflowByTask.get(selectedTask.id);
+  const sessionSteps = [...(activeSessionStep ? [activeSessionStep] : []), ...(selectedWorkflow?.deliveries ?? [])];
+  const parallelWorkflowActivity = activeSessionStep && selectedWorkflow.deliveries.length
+    ? describeTodoActivity(selectedTask, { activeStep: activeSessionStep }) : null;
   const activeSessionTasks = sessionSteps.flatMap(step => {
     const relations = (workspace.workflowTaskRelations ?? []).filter(relation =>
       relation.parentHandoffId === selectedTask.id && relation.stepId === step.stepId && relation.attempt === step.attempt);
     const reviewRound = step.reviewProgress?.reviewRound
-      ?? (activeSessionStep ? 0 : Math.max(0, ...relations.map(relation => relation.reviewRound ?? 0)));
+      ?? (step === activeSessionStep ? 0 : Math.max(0, ...relations.map(relation => relation.reviewRound ?? 0)));
     return relations.flatMap(relation => {
       const reviewer = relation.role === 'reviewer';
       if (reviewer && (!reviewRound || relation.reviewRound !== reviewRound)) return [];
       const task = relatedHandoffs.find(item => item.id === relation.handoffId && item.cardId === selectedTask.cardId);
       const action = reviewer ? '打开复核 DSH 会话' : '打开执行 DSH 会话';
-      const label = sessionSteps.length > 1 ? `${step.stepTitle} · ${action}` : action;
+      const label = sessionSteps.length > 1 ? `${step.stepTitle ?? step.title} · ${action}` : action;
       return task?.execution?.sessionId ? [{ task, label }] : [];
     });
   });
@@ -5480,6 +5482,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             </p>
             {selectedTaskPaused ? <p>{taskQueuePauseReason(selectedTask.execution)}</p>
               : selectedTaskActivity?.reason && <p>{selectedTaskActivity.reason}</p>}
+            {parallelWorkflowActivity?.label && <p role="status"><b>{parallelWorkflowActivity.label}</b>
+              {parallelWorkflowActivity.reason && <> · {parallelWorkflowActivity.reason}</>}
+            </p>}
             {selectedTaskFailure?.lastConfirmed && <p>最后确认 · {selectedTaskFailure.lastConfirmed}</p>}
             {selectedTaskFailure && <>
               <p>{selectedTaskFailure.recoveryCondition}</p>
