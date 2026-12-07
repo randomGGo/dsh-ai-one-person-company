@@ -137,6 +137,9 @@ describe('task telemetry', () => {
     expect(normalizeDshStreamUsage({ inputTokens: 12, outputTokens: '7' })).toBeNull();
     expect(normalizeDshStreamUsage({ inputTokens: 12, outputTokens: 7, cacheWriteTokens: -1 })).toBeNull();
     expect(normalizeDshStreamUsage({ inputTokens: Number.MAX_SAFE_INTEGER + 1, outputTokens: 7 })).toBeNull();
+    expect(normalizeDshStreamUsage({ inputTokens: 0, outputTokens: 0, totalTokens: 0 })).toBeNull();
+    expect(normalizeDshStreamUsage({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 7 }))
+      .toEqual({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 7 });
   });
 
   it('persists current-request Native attempts, keeps duplicate usage ambiguous, and exposes partial subtotals', async () => {
@@ -155,6 +158,10 @@ describe('task telemetry', () => {
     expect(store.recordNativeModelUsageChunk('synthetic-attempt-2', { inputTokens: 5, outputTokens: 3, totalTokens: 8 })).toBe(true);
     expect(store.finishNativeModelUsageAttempt('synthetic-attempt-2', { finish: 'completed' })).toBe(true);
     const saved = store.getHandoff(handoff.id).execution.telemetry;
+    const grouped = store.getNativeTaskTokenUsage([handoff.id, handoff.id]);
+    expect(grouped.total).toEqual(grouped.byTask.get(handoff.id));
+    expect(grouped.total).toMatchObject({ requests: 2, knownRequests: 1, status: 'partial',
+      usage: { inputTokens: 12, outputTokens: 7, totalTokens: 19 } });
     expect(saved).toMatchObject({ sessionId: 'synthetic-session', requestId });
     expect(saved.nativeModelUsage).toMatchObject({ source: 'dsh-native-llm-stream',
       scope: 'current-execution-recorded-native-dispatches', status: 'partial', attemptCount: 2, knownAttemptCount: 1,

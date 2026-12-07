@@ -99,12 +99,25 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
     .get(dispatched.receipt.handoffId)).toMatchObject({ max_dispatches: 4, max_model_requests: 8 });
   const taskId = dispatched.receipt.firstTaskId;
   expect(store.getNativeTextAuthorization(taskId).maxModelRequests).toBe(6);
+  expect(dispatched.tokens).toMatchObject({ requests: 0, knownRequests: 0, usage: null });
   const { sessionId, requestId } = store.getHandoff(taskId).execution;
   const request = () => product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId, requestId, provider: 'fixed-provider', model });
-  for (let index = 0; index < 6; index++) expect(await request()).toMatchObject({ authorized: true, modelRequest: index + 1 });
+  const firstRequest = await request();
+  expect(firstRequest).toMatchObject({ authorized: true, modelRequest: 1 });
+  const attemptId = randomUUID();
+  expect(store.recordNativeModelUsageAttempt({ attemptId, binding: { handoffId: taskId, sessionId, requestId,
+    authorizationId: store.getNativeTextAuthorization(taskId).authorizationId, modelRequest: firstRequest.modelRequest,
+    provider: 'fixed-provider', model } })).toBe(true);
+  expect(store.recordNativeModelUsageChunk(attemptId, { inputTokens: 20, outputTokens: 10, totalTokens: 30 })).toBe(true);
+  expect(store.finishNativeModelUsageAttempt(attemptId, { finish: 'completed' })).toBe(true);
+  for (let index = 1; index < 6; index++) expect(await request()).toMatchObject({ authorized: true, modelRequest: index + 1 });
   expect(await request()).toMatchObject({ authorized: false });
   await complete(taskId, { version: 1, summary: '合成交付内容', metrics: [] });
   const review = await read(target.id);
+  expect(review.tokens).toMatchObject({ requests: 6, knownRequests: 1, status: 'partial',
+    usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 },
+    stages: [{ handoffId: taskId, label: '完成本次交付 · 第 1 轮执行', requests: 6, knownRequests: 1 }],
+  });
   expect(review.executionProgress).toMatchObject({ phase: 'running', agentName: '任务拆分与验收 Agent', sessionId: expect.any(String) });
   expect(store.getNativeTextAuthorization(review.executionProgress.handoffId).maxModelRequests).toBe(2);
   const reviewHandoff = store.getHandoff(review.executionProgress.handoffId);

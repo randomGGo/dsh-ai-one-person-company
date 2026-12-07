@@ -194,6 +194,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     {progressCheckedAt && <p role="status">已核对方案状态 · {progressStatusText(planState?.status)} · {progressCheckedAt.toLocaleTimeString()}</p>}
     {planState?.routing && <p role="status">CEO 识别为{planState.routing.kind === 'video' ? '视频制作' : '软件开发'}任务。</p>}
     {planState?.businessName && <p>业务归属 · {planState.businessName}</p>}
+    {planState?.tokens && <CeoTokenUsage tokens={planState.tokens} />}
     <CeoAutomationProgress automation={planState?.automation} staffing={planState?.staffingProgress} adapter={adapter} />
     {canApproveStaffing && <section aria-label="补岗决定">
       <h4>需你决定 · 是否新增岗位</h4>
@@ -362,6 +363,47 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     </>}
     {working && <p role="status">正在处理，请稍候…</p>}
   </section>;
+}
+
+function CeoTokenUsage({ tokens }) {
+  const count = value => value == null ? '未提供' : value.toLocaleString('zh-CN');
+  const coverage = record => `${record.knownRequests}/${record.requests} 次有回执`;
+  const amount = record => record.usage
+    ? `输入 ${count(record.usage.inputTokens)} · 输出 ${count(record.usage.outputTokens)} · 总计 ${count(record.usage.totalTokens)}`
+    : '用量未提供';
+  return <details className="handoff-box" aria-label="本次交办 Token 用量">
+    <summary>Token 用量 · {tokens.usage ? `总计 ${count(tokens.usage.totalTokens)}` : '暂无回执'}
+      {tokens.status === 'partial' && '（部分记录）'}</summary>
+    <p>{amount(tokens)}{tokens.requests > 0 ? ` · ${coverage(tokens)}` : ''}</p>
+    {tokens.stages.length > 0 && <ul>
+      {tokens.stages.map(stage => <li key={stage.handoffId}>{stage.label} · {amount(stage)} · {coverage(stage)}</li>)}
+    </ul>}
+  </details>;
+}
+
+export function CeoTaskTokenUsage({ adapter, targetId, handoffId }) {
+  const [tokens, setTokens] = useState(null);
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer;
+    const read = async () => {
+      try {
+        const plan = await readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }), controller);
+        if (controller.signal.aborted) return;
+        const matches = plan.receipt?.handoffId === handoffId;
+        setTokens(matches ? plan.tokens : null);
+        setUnavailable(!matches || !plan.tokens);
+        if (matches && plan.automation?.status === 'in-progress') timer = setTimeout(read, 2500);
+      } catch (reason) {
+        if (!controller.signal.aborted || reason?.name === 'TimeoutError') setUnavailable(true);
+      }
+    };
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [adapter, targetId, handoffId]);
+  if (tokens) return <CeoTokenUsage tokens={tokens} />;
+  return <p>{unavailable ? '暂时无法读取本次交办的 Token 用量。' : '正在读取 Token 用量…'}</p>;
 }
 
 function CeoPlanProgress({ progress, checkedAt = null, adapter, label = '任务进度' }) {

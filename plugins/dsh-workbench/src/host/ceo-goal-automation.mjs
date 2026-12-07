@@ -14,6 +14,11 @@ export function createCeoGoalAutomation({
   store, goalWorkflow, readPlan, prepare, apply, resolveRoute, start, isReady, nativeAuthorization, continuation, getWorkspaceSelection,
 }) {
   const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_automation WHERE target_id=?');
+  const previousPlan = store.db.prepare('SELECT previous_handoff_id FROM workbench_ceo_goal_plans WHERE target_id=?');
+  const workflowReviews = store.db.prepare(`SELECT review_handoff_id,step_id,attempt,review_round
+    FROM workbench_goal_workflow_reviews WHERE root_handoff_id=? ORDER BY attempt,review_round`);
+  const workflowCollections = store.db.prepare(`SELECT task_handoff_id,step_id,attempt
+    FROM workbench_goal_workflow_collections WHERE root_handoff_id=? ORDER BY attempt`);
   const findByHandoff = store.db.prepare('SELECT target_id FROM workbench_ceo_goal_automation WHERE plan_handoff_id=? OR staff_handoff_id=?');
   const markPaused = store.db.prepare('UPDATE workbench_ceo_goal_automation SET pause_reason=? WHERE target_id=?');
   const advancing = new Map();
@@ -27,6 +32,39 @@ export function createCeoGoalAutomation({
       ?.some(binding => binding.isCurrent && binding.sessionId === execution.sessionId);
     return { handoffId: task.id, phase: execution.status, agentName: task.snapshot.agent?.name ?? null,
       ...(sessionCreated ? { sessionId: execution.sessionId } : {}) };
+  }
+
+  function tokenUsage(row, state, workflow) {
+    const stages = new Map();
+    const add = (id, label) => { if (id && !stages.has(id)) stages.set(id, label); };
+    add(previousPlan.get(row.target_id)?.previous_handoff_id, 'CEO 前次拟案');
+    add(row.plan_handoff_id, 'CEO 拟案');
+    add(row.staff_handoff_id, '人事查岗');
+    add(state.receipt?.handoffId, '交办任务');
+    if (workflow) {
+      const reviews = workflowReviews.all(workflow.handoffId);
+      const collections = workflowCollections.all(workflow.handoffId);
+      for (const step of workflow.steps) {
+        for (const attempt of step.attempts) {
+          const round = `${step.title} · 第 ${attempt.attempt} 轮`;
+          add(attempt.childHandoffId, `${round}执行`);
+          for (const review of reviews) {
+            if (review.step_id === step.id && review.attempt === attempt.attempt) {
+              add(review.review_handoff_id, `${round}复核${review.review_round > 1 ? ` · 第 ${review.review_round} 次` : ''}`);
+            }
+          }
+          for (const collection of collections) {
+            if (collection.step_id === step.id && collection.attempt === attempt.attempt) add(collection.task_handoff_id, `${round}收集`);
+          }
+        }
+      }
+    }
+    add(state.receipt?.firstTaskId, '首步任务');
+    const { total, byTask } = store.getNativeTaskTokenUsage([...stages.keys()]);
+    return { ...total, stages: [...stages].flatMap(([handoffId, label]) => {
+      const usage = byTask.get(handoffId);
+      return usage.requests ? [{ handoffId, label, ...usage }] : [];
+    }) };
   }
 
   function read(targetId, state = readPlan(targetId)) {
@@ -61,8 +99,8 @@ export function createCeoGoalAutomation({
       || row.pause_reason === 'model-scope-changed' || row.pause_reason === 'independent-reviewer-required') {
       automationState.status = 'needs-approval';
     }
+    const workflow = state.status === 'applied' ? goalWorkflow.get(state.receipt.handoffId) : null;
     if (state.status === 'applied') {
-      const workflow = goalWorkflow.get(state.receipt.handoffId);
       const firstTaskId = state.receipt.firstTaskId ?? workflow?.steps?.[0]?.childHandoffId ?? null;
       const active = workflow?.steps?.find(step => step.status !== 'accepted') ?? workflow?.steps?.at(-1);
       const reviewId = active?.reviewAssignment?.handoffId;
@@ -82,7 +120,9 @@ export function createCeoGoalAutomation({
       state = { ...state, receipt: { ...state.receipt, firstTaskId }, executionProgress,
         businessName: card?.projectName ?? card?.title ?? null };
     }
-    return { ...state, automation: automationState, progress: progress(row.plan_handoff_id),
+    let tokens = null;
+    try { tokens = tokenUsage(row, state, workflow); } catch { /* Observational data must not block progress. */ }
+    return { ...state, automation: automationState, progress: progress(row.plan_handoff_id), tokens,
       staffingProgress, routing: planTask?.snapshot.ceoPlanScope?.routing ?? null };
   }
 
