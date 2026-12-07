@@ -11,7 +11,7 @@ import { ensureDefaultOrganization } from '../src/host/default-organization.mjs'
 import { HandoffExecutor, buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
 import { PREVIEW_HR_AGENT_ID } from '../src/host/preview-company-roles.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
-import { canExecuteCeoSpecialty, ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
+import { canExecuteCeoSpecialty, ceoGoalRequiresDecision, ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../src/shared/default-organization.mjs';
 
@@ -509,13 +509,31 @@ it('requires an external delivery decision even when CEO only asks where to file
   expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
 });
 
-it.each(['写一份对外发给试用者的通知草稿。', '只写操作卡，不对外发给试用者。'])('runs an outbound draft without opening a business decision: %s', async goal => {
+it.each([
+  '写一份对外发给试用者的通知草稿。',
+  '只写操作卡，不对外发给试用者。',
+  '写一份追加预算的审批草稿。',
+  '请只起草一份正式上线方案，实际操作待我决定。',
+  '整理一份追加预算的建议，暂不执行。',
+])('runs a draft without opening a business decision: %s', async goal => {
   const { save, begin, read, complete, starts } = await fixture();
   const target = await save(goal);
   const ceo = await begin(target.id);
   await complete(ceo.handoffId, { kind: 'existing', reason: '对应业务的文字草稿', cardRef: 'C1', steps: oneStep });
   expect(await read(target.id)).toMatchObject({ status: 'applied', automation: { status: 'in-progress' } });
   expect(starts).toHaveLength(2);
+});
+
+it.each([
+  '写一份追加预算的审批草稿，再付款 300 元。',
+  '写一份追加预算草稿并实际增加预算。',
+  '写一份追加预算草稿，实际增加预算 300 元。',
+  '写一份正式上线方案，然后按方案执行。',
+  '写一份正式上线方案，然后上线。',
+  '写一份上线发布方案草稿之后正式上线。',
+  '追加预算 300 元，记录成审批草稿。',
+])('keeps the decision when the same request also asks for action: %s', goal => {
+  expect(ceoGoalRequiresDecision(goal)).toBe(true);
 });
 
 it('recognizes code maintenance, scripts and video as work types without treating research as execution', () => {
