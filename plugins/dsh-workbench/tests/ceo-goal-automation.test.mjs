@@ -141,6 +141,10 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(context).not.toContain('workbench_manage_goal_workflow');
   expect(context).not.toContain('fileVersion');
   expect(starts).toHaveLength(3);
+  expect(await product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId: reviewHandoff.execution.sessionId,
+    requestId: reviewHandoff.execution.requestId, provider: 'fixed-provider', model })).toMatchObject({ authorized: true });
+  expect(await read(target.id)).toMatchObject({ automation: { status: 'in-progress', reason: null },
+    executionProgress: { role: 'reviewer', phase: 'running' } });
   store.db.prepare('UPDATE workbench_native_text_authorizations SET expires_at=? WHERE handoff_id=?')
     .run(Date.now() - 1, reviewHandoff.id);
   const expired = createGoalWorkflowService(store).getTaskContextForPrompt({ handoff: reviewHandoff,
@@ -173,6 +177,7 @@ it('finishes two plain-text steps and one routine rework with six native model d
     expect(stage.grantId).toBe(firstGrant);
     expect(await product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId: handoff.execution.sessionId,
       requestId: handoff.execution.requestId, provider: 'fixed-provider', model })).toMatchObject({ authorized: true, modelRequest: 1 });
+    expect(await read(target.id)).toMatchObject({ automation: { status: 'in-progress', reason: null } });
     await complete(id, { version: 1, summary, metrics: [] });
     return id;
   };

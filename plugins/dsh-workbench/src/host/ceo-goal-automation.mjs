@@ -114,8 +114,10 @@ export function createCeoGoalAutomation({
       const grant = continuation.get(state.receipt.handoffId);
       if (grant && row.pause_reason !== 'progress-unconfirmed') {
         const stageBlocked = grant.reason === 'stage-failed' || grant.reason?.startsWith('independent-review');
+        // These public limits describe an active grant. The scheduler pauses it if another stage needs approval.
+        const running = ['active', 'budget-exhausted', 'dispatch-limit-reached'].includes(grant.status);
         automationState = { status: grant.status === 'complete' ? 'awaiting-acceptance'
-          : grant.status === 'active' ? 'in-progress' : stageBlocked ? 'blocked' : 'needs-approval',
+          : running ? 'in-progress' : stageBlocked ? 'blocked' : 'needs-approval',
           reason: grant.reason ?? null };
       } else if (!row.pause_reason) {
         automationState = advancing.has(targetId) ? { status: 'in-progress' } : { status: 'blocked', reason: 'progress-unconfirmed' };
