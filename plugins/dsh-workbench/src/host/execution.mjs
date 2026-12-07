@@ -1052,13 +1052,16 @@ export class HandoffExecutor {
     if (existing) this.#releaseGovernanceTools(handoffId, requestId);
     const releases = [];
     try {
-      const finalTextReview = nativeText && this.store.getNativeTextAuthorization(handoffId)?.goalWorkflowStage?.finalTextReview === true;
-      if (finalTextReview) {
-        if (typeof agent.ctx.tools?.restrict !== 'function') throw new Error('native-text-review-tool-restriction-unavailable');
+      const snapshot = this.store.getHandoff(handoffId)?.snapshot;
+      const authorization = nativeText ? this.store.getNativeTextAuthorization(handoffId) : null;
+      const staffingQuery = snapshot?.purpose === 'query' && snapshot.ceoStaffingScope
+        && authorization?.allowDshFileTools === false && authorization.allowArchiveExcerpts === false;
+      if (authorization?.goalWorkflowStage?.finalTextReview === true || staffingQuery) {
+        if (typeof agent.ctx.tools?.restrict !== 'function') throw new Error('native-text-tool-restriction-unavailable');
         releases.push(agent.ctx.tools.restrict({ allow: [] }));
       } else {
         if (this.contextGovernanceTools) releases.push(this.contextGovernanceTools.install(agent, handoffId, requestId));
-        const query = this.store.getHandoff(handoffId)?.snapshot?.purpose === 'query';
+        const query = snapshot?.purpose === 'query';
         for (const tools of this.additionalAgentTools.filter((item) => !query && (!nativeText || item?.nativeTextAccess === true))) {
           if (typeof tools?.install !== 'function' || typeof tools?.allows !== 'function') throw new Error('additional-agent-tools-invalid');
           releases.push(tools.install(agent, handoffId, requestId));
