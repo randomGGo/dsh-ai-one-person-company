@@ -103,7 +103,8 @@ describe('goal workflow decision submission', () => {
     const button = name => content().find(item => item.type === 'button' && item.props.children[0] === name);
     renderComponent(props);
     await new Promise(resolve => setTimeout(resolve, 0));
-    await button('预览并重新授权剩余阶段').props.onClick();
+    if (ownerReturned) content();
+    else await button('预览并重新授权剩余阶段').props.onClick();
     content();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(adapter.previewGoalWorkflowContinuation).toHaveBeenCalledTimes(1);
@@ -317,7 +318,8 @@ describe('goal workflow decision submission', () => {
     expect(found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.disabled).toBe(true);
     const selects = found.filter((item) => item.type === 'select');
     selects.at(-2).props.onChange({ target: { value: 'workspace-synthetic' } });
-    selects.at(-1).props.onChange({ target: { value: 'workspace-write' } });
+    found = elements(renderComponent(props));
+    found.filter((item) => item.type === 'select').at(-1).props.onChange({ target: { value: 'workspace-write' } });
     found = elements(renderComponent(props));
     await found.find((item) => item.type === 'button' && item.props.children[0] === '预览授权范围').props.onClick();
     expect(adapter.previewGoalWorkflowContinuation.mock.lastCall[0].fileTools).toEqual({ workspaceId: 'workspace-synthetic', permissionPreset: 'workspace-write' });

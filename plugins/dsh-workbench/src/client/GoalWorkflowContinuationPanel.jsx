@@ -149,6 +149,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const [renewing, setRenewing] = useState(false);
   const statusRefreshControl = useRef(null);
   const restoreStatusFocus = useRef(false);
+  const dismissedOwnerReturn = useRef(null);
   const [refreshingGrant, setRefreshingGrant] = useState(false);
   const [decisionAnswers, setDecisionAnswers] = useState({});
   const [answeringDecision, setAnsweringDecision] = useState(null);
@@ -517,13 +518,22 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
   const fileChoicesAvailable = Boolean(fileOptions?.workspaces?.length && fileOptions?.permissionPresets?.length);
-  const automaticTextRenewal = renewing && (recoveredTextRework || grant?.reason === 'owner-delivery-returned'
+  const canPreviewTextRenewal = (recoveredTextRework || grant?.reason === 'owner-delivery-returned'
     || ['dispatch-budget-exhausted','model-request-budget-exhausted'].includes(grant?.reason)
       && workflow.steps.some(step => step.status === 'rework' && step.review?.reviewedBy?.source === 'agent' && step.review?.reviewTask?.handoffId))
     && (grant.policy?.finalTextReview === true || grant.policy?.routineRework?.finalTextReview === true)
     && !grant.policy?.fileTools && !requiresFileWorkspace && !fileToolsEnabled && !incompatibleStage && !unsupportedStage
     && workflow.steps.filter(step => step.status !== 'accepted').length === 1
     && workflow.steps.some(step => step.status === 'rework' && step.executionKind === 'local_text');
+  const prepareOwnerReturn = canPreviewTextRenewal && grant.reason === 'owner-delivery-returned' && grant.grantId
+    && ['paused', 'failed-result'].includes(grant.status)
+    && !grant.decisions?.some(decision => decision.status === 'pending_user' || decision.needsBindingReview);
+  useEffect(() => {
+    if (!prepareOwnerReturn || renewing || stageActionsDisabled || dismissedOwnerReturn.current === grant.grantId) return;
+    setAssignments(defaultAssignments(workflow, handoff, grant));
+    setRenewing(true);
+  }, [prepareOwnerReturn, renewing, stageActionsDisabled, grant, workflow, handoff]);
+  const automaticTextRenewal = renewing && canPreviewTextRenewal;
   const automaticPreview = ((ceoWorkspaceRequired || ceoBudgetRequired) && canConfigureNew) || automaticTextRenewal;
   const previewInputsReady = !loading && !readError && !fileOptionsLoading && !missingRoles
     && (!fileToolsEnabled || fileChoicesAvailable && workspaceId && permissionPreset);
@@ -560,6 +570,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       }}>{readError ? '重试读取阶段状态' : '刷新阶段状态'}</button>
     </div>}
     {renewing && <button className="button" type="button" disabled={formBusy} onClick={() => {
+      if (grant?.reason === 'owner-delivery-returned') dismissedOwnerReturn.current = grant.grantId;
       restoreStatusFocus.current = true;
       invalidatePreview();
       setRenewing(false);
