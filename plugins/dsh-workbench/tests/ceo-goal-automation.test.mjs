@@ -105,6 +105,12 @@ it.each([
     await expect(product.authorizeNativeToolOperation({ handoffId: handoff.id, employeeId: handoff.agentId,
       sessionId: handoff.execution.sessionId, requestId: handoff.execution.requestId,
       toolName: 'workbench_manage_goal_workflow', operation: 'read' })).resolves.toBe(false);
+    await complete(handoff.id, { version: 1, summary: '固定测试正文', metrics: [] });
+    const review = store.getHandoff((await read(target.id)).executionProgress.handoffId);
+    const context = createGoalWorkflowService(store).getTaskContextForPrompt({
+      handoff: review, sessionId: review.execution.sessionId, requestId: review.execution.requestId,
+    });
+    expect(context.includes('末尾空格或换行')).toBe(goal.includes('PowerShell'));
   }
 });
 
