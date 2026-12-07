@@ -532,8 +532,8 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       ? { ...(!fileToolsBinding ? { finalTextReview: true } : {}),
           ...(rememberedWorkspaceScopeId ? { rememberedWorkspaceScopeId } : {}) } : null;
     const finalTextReview = !routineRework && !fileToolsBinding
-      && (recovered?.textOnly || previous?.reason === 'owner-delivery-returned'
-        && (previousPolicy?.routineRework?.finalTextReview === true || previousPolicy?.finalTextReview === true))
+      && (recovered?.textOnly || previousPolicy?.finalTextReview === true
+        || previous?.reason === 'owner-delivery-returned' && previousPolicy?.routineRework?.finalTextReview === true)
       && plan.steps.every((step) => step.executionKind === 'local_text' && !step.requiredFiles?.length);
     const policy = { version: 1, rootHandoffId: root.id, goal: root.goal, cardId: root.cardId,
       projectName: root.snapshot.card?.projectName ?? null, agentId: root.agentId,

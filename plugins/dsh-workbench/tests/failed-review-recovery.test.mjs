@@ -220,6 +220,18 @@ describe('failed independent review recovery integration (synthetic only)', () =
     expect(packet.precedingStep).toMatchObject({ summary: '合成文字已提交', separateExecutionSession: true });
     f.store.db.prepare("UPDATE workbench_goal_workflow_continuation_tasks SET session_id='changed-proof' WHERE handoff_id=?").run(approved.handoffId);
     expect(getReviewPrompt).toThrow('goal-workflow-predecessor-grant-changed');
+    f.store.db.prepare('UPDATE workbench_goal_workflow_continuation_tasks SET session_id=? WHERE handoff_id=?').run(sessionId, approved.handoffId);
+    const returned = { decision: 'rework', note: '后续正文需要修订',
+      checks: later.acceptanceItems.map(item => ({ itemId: item.id, status: 'rework', evidence: '步骤不完整' })) };
+    f.store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'claimed',?)")
+      .run(laterReview.id, new Date().toISOString());
+    f.store.db.prepare('UPDATE workbench_native_text_authorizations SET model_requests=1 WHERE handoff_id=?').run(laterReview.id);
+    f.continuation.completeNativeExecutionResult(laterReview.id, laterReview.execution.sessionId,
+      { summary: JSON.stringify(returned), metrics: [] }, laterReview.execution.requestId);
+    await f.continuation.onTerminal(laterReview.id, { reliableTerminal: true });
+    expect(f.workflow.get(f.root.id).steps[1].status).toBe('rework');
+    expect(f.continuation.get(f.root.id).reason).toBe('independent-review-did-not-accept');
+    expect(await f.continuation.preview(f.root.id, f.assigned)).toMatchObject({ finalTextReview: true });
   });
   it('reopens only the failed review when its grant renews the completed executor grant', async () => {
     const f = await fixture({ splitGrants: true });
