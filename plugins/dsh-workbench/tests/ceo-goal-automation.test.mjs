@@ -372,14 +372,28 @@ it.each(['new', 'existing'])('binds an approved HR recommendation to the origina
   expect(store.getHandoff(starts[2]).agentId).toBe(approved.id);
 });
 
-it('records a major boundary and keeps the execution stage unlaunched', async () => {
+it.each([
+  ['正式上线', '将 AI一人公司 新版本正式上线'],
+  ['外发动作', '把这张安全升级操作卡对外发给试用者。'],
+  ['发给试用者', '把这张操作卡发给试用者。'],
+  ['写完再外发', '写一份操作卡，然后把卡对外发给试用者。'],
+])('keeps %s unlaunched before a decision', async (_label, goal) => {
   const { save, begin, read, complete, starts } = await fixture();
-  const target = await save('将 AI一人公司 新版本正式上线');
+  const target = await save(goal);
   const ceo = await begin(target.id);
   await complete(ceo.handoffId, { kind: 'existing', reason: '请求来自当前业务', cardRef: 'C1', steps: oneStep });
   expect(await read(target.id)).toMatchObject({ status: 'ready',
     automation: { status: 'needs-approval', reason: 'execution-boundary' } });
   expect(starts).toEqual([ceo.handoffId]);
+});
+
+it.each(['写一份对外发给试用者的通知草稿。', '只写操作卡，不对外发给试用者。'])('runs an outbound draft without opening a business decision: %s', async goal => {
+  const { save, begin, read, complete, starts } = await fixture();
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '对应业务的文字草稿', cardRef: 'C1', steps: oneStep });
+  expect(await read(target.id)).toMatchObject({ status: 'applied', automation: { status: 'in-progress' } });
+  expect(starts).toHaveLength(2);
 });
 
 it('recognizes code maintenance, scripts and video as work types without treating research as execution', () => {
