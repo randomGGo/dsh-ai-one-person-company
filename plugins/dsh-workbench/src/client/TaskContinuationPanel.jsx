@@ -1,11 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NativeTextAuthorizationPanel, permissionPresetLabel } from './NativeSessionPanels.jsx';
 import { buildTaskContinuationEvidence, taskContinuationProgressIssue } from './task-continuation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
 const actionLabels = { approved: '批准续作', cancelled: '撤回批准', started: '启动续作' };
 
-export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, onOpenTaskProgress }) {
+export function TaskContinuationPanel({ adapter, handoff, authorization, busy, onRefresh, onAuthorizationUpdated, onOpenTaskProgress, registerCheck }) {
   const [review, setReview] = useState(null);
   const [receiptId, setReceiptId] = useState(null);
   const [confirmOriginalResultReviewed, setConfirmOriginalResultReviewed] = useState(false);
@@ -17,6 +17,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
   const [errorCode, setErrorCode] = useState('');
   const [operationBlock, setOperationBlock] = useState(null);
   const [inspection, setInspection] = useState(null);
+  const inspectionInFlight = useRef(false);
   const heading = useRef(null);
   const blocked = busy || working;
   const inspectedProgressIssue = review?.status === 'blocked' && !review.outcomeUnknown
@@ -70,6 +71,8 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
     } finally { setWorking(false); }
   };
   const inspect = async (event) => {
+    if (inspectionInFlight.current) return null;
+    inspectionInFlight.current = true;
     const origin = event?.currentTarget;
     const restoreFocus = origin && origin.ownerDocument.activeElement === origin;
     setInspection('loading');
@@ -86,6 +89,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
         || (checked?.status === 'original_result_found' && checked.originalResult)) return checked;
       throw new Error('task-continuation-inspect-incomplete');
     });
+    inspectionInFlight.current = false;
     setInspection(result ? null : 'failed');
     if (!result) clearReview();
     if (result) {
@@ -103,6 +107,9 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
     }
     return result;
   };
+  useEffect(() => registerCheck?.(handoff.id, () => {
+    if (!blocked) void inspect();
+  }), [blocked, handoff.id, inspect, registerCheck]);
   const approve = async () => {
     const result = await runAction(() => adapter.approveTaskContinuation({ handoffId: handoff.id,
       expectedEvidence: buildTaskContinuationEvidence(review.review), confirmOriginalResultReviewed, continuationSessionMode,

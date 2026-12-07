@@ -466,6 +466,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const taskOpenAttempt = useRef(null);
   const taskOpenNotice = useRef(null);
   const taskSectionOrigins = useRef({});
+  const taskContinuationChecks = useRef(new Map());
   const [selectedId, setSelectedId] = useState(null);
   const [draft, setDraft] = useState(emptyCard);
   const [editingCard, setEditingCard] = useState(false);
@@ -4733,6 +4734,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const focusTaskShortcut = (section, control) => {
     if (focusTaskSection(section)) taskSectionOrigins.current[section] = control;
   };
+  const registerTaskContinuationCheck = useCallback((taskId, check) => {
+    const checks = taskContinuationChecks.current;
+    checks.set(taskId, check);
+    return () => checks.delete(taskId);
+  }, []);
+  const checkTaskContinuation = (taskId = selectedTask?.id) => {
+    if (focusTaskSection('continuation', taskId)) taskContinuationChecks.current.get(taskId)?.();
+  };
   const focusSelectedWorkflow = (delivery) => {
     if (!focusTaskSection('workflow')) return;
     if (delivery) {
@@ -5503,7 +5512,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             {selectedTaskPaused && <button className="button" type="button" onClick={(event) => focusTaskShortcut('recovery', event.currentTarget)}>查看暂停记录</button>}
             {cancelPausedTask && queueCancelControls(selectedTask)}
             {selectedTaskFailure && canOpenTaskContinuation(selectedTask) && <button className="button button-primary" type="button"
-              onClick={(event) => focusTaskShortcut('continuation', event.currentTarget)}>{selectedTaskInterrupted ? '查看如何续作' : '检查原任务续作条件'}</button>}
+              onClick={() => checkTaskContinuation()}>检查原任务续作条件</button>}
             {(selectedTaskInterrupted || selectedSessionReadback) && (confirmOriginalSession
               ? <>
                 {(selectedSessionProgress || selectedSessionReadback) && <p role="status">{selectedSessionProgress ?? selectedSessionReadback.message}</p>}
@@ -5829,7 +5838,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               const renderRelatedSections = (workflowRead) => <>
                 {progressAvailable &&
                   <ContextGovernancePanel adapter={adapter} handoff={item} handoffs={relatedHandoffs} overviewAvailable={workspace.sessionGovernanceOverviewCapability === true}
-                    onReturnToContinuation={continuationAvailable ? () => focusTaskSection('continuation', item.id) : undefined}
+                    onReturnToContinuation={continuationAvailable ? () => checkTaskContinuation(item.id) : undefined}
                     onOpenArchiveMaintenance={archiveMaintenanceAvailable ? (event) => {
                       const archive = event.currentTarget.closest('details.handoff-row')?.querySelector('.archive-maintenance-panel');
                       if (!archive) return false;
@@ -5871,7 +5880,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </div>}
               {!hasFirstActions && renderTaskSession(item)}
               <TaskFailureSummary handoff={item} showGuidance={!hasFirstActions} supportEnvironment={supportEnvironment}
-                continuationAvailable={continuationAvailable} onOpenContinuation={() => focusTaskSection('continuation', item.id)}
+                continuationAvailable={continuationAvailable} onOpenContinuation={() => checkTaskContinuation(item.id)}
                 onReturnToOverview={hasFirstActions ? () => returnFromTaskSection('failure') : undefined} />
               {!preview && !osActionProposalFor(item) && <NativeUndispatchedRetryPanel
                 adapter={adapter} handoff={item} busy={busy} onPrepared={refreshGoalWorkflowWorkspace} />}
@@ -5994,6 +6003,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 busy={busy} formatDate={formatDate} onChoiceUpdated={updateChoice} />}
               {continuationAvailable && <TaskContinuationPanel
                 adapter={adapter} handoff={item} authorization={(workspace.nativeTextAuthorizations ?? []).find((authorization) => authorization.handoffId === item.id)}
+                registerCheck={registerTaskContinuationCheck}
                 onOpenTaskProgress={progressAvailable ? () => focusTaskSection('progress', item.id) : undefined}
                 busy={busy} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
