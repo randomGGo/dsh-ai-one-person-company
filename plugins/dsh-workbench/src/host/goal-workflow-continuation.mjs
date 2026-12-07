@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { goalWorkflowAgentContextDigest, goalWorkflowPlanDigest } from '../shared/goal-workflow-plan.mjs';
 import { goalWorkflowRequestIdFor } from './goal-workflow.mjs';
-import { createFailedReviewRecovery, failedReviewRecoveryStatus, verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs';
+import { createFailedReviewRecovery, failedReviewRecoveryStatus, ownerReturnedRecoveredReview, verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 
@@ -305,8 +305,9 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const native = store.getNativeTextAuthorization(recovered.handoffId);
     const handoff = store.getHandoff(recovered.handoffId);
     const execution = handoff?.execution;
-    const review = stage?.review?.reviewTask;
-    const rework = previous.status === 'paused' && previous.reason === 'independent-review-did-not-accept'
+    const ownerReturned = previous.reason === 'owner-delivery-returned' && ownerReturnedRecoveredReview(stage, recovered);
+    const review = (ownerReturned || stage?.review)?.reviewTask;
+    const rework = previous.status === 'paused' && (previous.reason === 'independent-review-did-not-accept' || ownerReturned)
       && stage?.status === 'rework' && stage.review?.decision === 'rework'
       && plan.steps.every(step => step.id === stage.id || step.status === 'accepted');
     const accepted = previous.reason === 'failed-review-recovery-finished'
@@ -323,7 +324,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       || execution.promptIntentRequestId !== execution.requestId || execution.promptIntentAuthorizationId !== native.authorizationId) {
       throw new Error('failed-review-recovery-explicit-scope-required');
     }
-    verifyFailedReviewRecoveryBinding(store, policy, recovered.handoffId, { allowDecided: true });
+    verifyFailedReviewRecoveryBinding(store, policy, recovered.handoffId, { allowDecided: true, allowOwnerReturned: Boolean(ownerReturned) });
     return rework ? { stepId: stage.id, handoffId: recovered.handoffId, authorizationId: native.authorizationId,
       evidenceDigest: digest({ task: reviewTask, execution, review: stage.review }) } : null;
   }

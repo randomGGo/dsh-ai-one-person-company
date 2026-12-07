@@ -342,6 +342,33 @@ describe('failed independent review recovery integration (synthetic only)', () =
     expect(f.deps.startHandoff).toHaveBeenCalledTimes(1);
     if (!remainingStep) {
       expect(f.continuation.get(f.root.id)).toMatchObject({ status: 'complete', reason: null });
+      const accepted = f.workflow.get(f.root.id).steps[0];
+      const previousReview = f.store.getHandoff(approved.handoffId).execution;
+      const feedback = '请区分插件版本和 DSH 兼容版本。';
+      const action = { handoffId: f.root.id, action: 'return-delivery', stepId: f.stepId, attempt: accepted.attempt,
+        resultDigest: accepted.attempts.at(-1).resultDigest, note: feedback };
+      const returned = f.workflow.update(action);
+      expect(f.workflow.update(action)).toEqual(returned);
+      expect(returned.steps[0]).toMatchObject({ status: 'rework', review: { ownerDeliveryReturn: true, note: feedback } });
+      expect(returned.steps[0].review.history.at(-1)).toMatchObject({ decision: 'accept', reviewTask: { handoffId: approved.handoffId } });
+      expect(f.deps.startHandoff).toHaveBeenCalledTimes(1);
+      const saved = f.store.db.prepare('SELECT workflow_json AS value FROM workbench_goal_workflows WHERE handoff_id=?').get(f.root.id).value;
+      const write = f.store.db.prepare('UPDATE workbench_goal_workflows SET workflow_json=? WHERE handoff_id=?');
+      const drifted = JSON.parse(saved);
+      drifted.steps[0].review.history.at(-1).resultDigest = 'a'.repeat(64);
+      write.run(JSON.stringify(drifted), f.root.id);
+      await expect(f.continuation.preview(f.root.id, f.assigned)).rejects.toThrow('failed-review-recovery-explicit-scope-required');
+      write.run(saved, f.root.id);
+      const renewal = await f.continuation.preview(f.root.id, f.assigned);
+      expect(renewal).toMatchObject({ ownerReturnedTextSteps: [f.stepId], recoveredTextRework: { handoffId: approved.handoffId } });
+      await f.continuation.issue({ handoffId: f.root.id, ...f.assigned, expectedPreviewDigest: renewal.previewDigest,
+        expiresAt: Date.now() + 60_000, maxModelRequests: 14, maxDispatches: renewal.maxDispatches });
+      const activated = f.workflow.get(f.root.id).steps[0];
+      expect(activated).toMatchObject({ status: 'dispatched', attempt: accepted.attempt + 1 });
+      expect(f.deps.startHandoff.mock.calls).toEqual([[approved.handoffId], [activated.childHandoffId]]);
+      expect(f.store.getHandoff(approved.handoffId).execution).toEqual(previousReview);
+      expect(f.store.getNativeTextAuthorization(activated.childHandoffId)).toMatchObject({ allowDshFileTools: false,
+        allowArchiveExcerpts: false, goalWorkflowStage: { recoveredTextRework: true } });
       return;
     }
     expect(f.continuation.get(f.root.id)).toMatchObject({ status: 'paused', reason: 'failed-review-recovery-finished' });

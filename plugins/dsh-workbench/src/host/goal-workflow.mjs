@@ -1172,7 +1172,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
 
   const OWNER_ACTOR = Object.freeze({ actorId: null, source: 'owner' });
 
-  function verifyPureTextReturnedDeliveryScope(handoffId, workflow) {
+  function verifyPureTextReturnedDeliveryScope(handoffId, workflow, targets) {
     const exists = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuations'").get();
     if (!exists) throw new Error('goal-workflow-delivery-return-not-eligible');
     const latest = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE root_handoff_id=? ORDER BY rowid DESC LIMIT 1').get(handoffId);
@@ -1180,11 +1180,15 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       throw new Error('goal-workflow-delivery-return-not-eligible');
     }
     const policy = JSON.parse(latest.policy_json);
-    if (policy.fileTools || policy.failedReviewRecovery || policy.archiveExcerpts !== false || policy.osFiles !== false
+    const recovery = policy.failedReviewRecovery;
+    if (policy.fileTools || policy.archiveExcerpts !== false || policy.osFiles !== false
       || policy.terminal !== false || policy.network !== false || policy.externalSend !== false
-      || !Array.isArray(policy.operations) || policy.operations.some((item) => !['native_text', 'independent_review'].includes(item))) {
+      || !Array.isArray(policy.operations) || policy.operations.some((item) => !['native_text', 'independent_review'].includes(item))
+      || recovery && (!recovery.textOnly || targets.length !== 1 || targets[0].id !== recovery.stepId
+        || targets[0].review?.reviewTask?.handoffId !== recovery.handoffId)) {
       throw new Error('goal-workflow-delivery-return-not-eligible');
     }
+    if (recovery) verifyFailedReviewRecoveryBinding(store, policy, recovery.handoffId, { allowDecided: true });
     const tasks = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE root_handoff_id=?').all(handoffId);
     if (!tasks.length || tasks.some((task) => task.status !== 'completed' || !task.handoff_id || !task.session_id)) {
       throw new Error('goal-workflow-delivery-return-not-eligible');
@@ -1291,7 +1295,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           || JSON.stringify(selected.result) !== JSON.stringify(currentAttempt.result)) {
           throw new Error('goal-workflow-delivery-return-binding-changed');
         }
-        const grant = verifyPureTextReturnedDeliveryScope(binding.handoffId, workflow);
+        const grant = verifyPureTextReturnedDeliveryScope(binding.handoffId, workflow, targets);
         const at = new Date().toISOString();
         for (const step of targets) {
           const attempt = step.attempts.at(-1);

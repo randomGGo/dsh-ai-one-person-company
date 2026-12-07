@@ -113,8 +113,19 @@ export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTe
     sourceChoice: store.getManagedSessionExecutionChoice(source.id), failedChoice: store.getManagedSessionExecutionChoice(failed.id) };
 }
 
+export function ownerReturnedRecoveredReview(step, recovery) {
+  const owner = step?.review;
+  const accepted = owner?.history?.at(-1);
+  return recovery.textOnly && step?.id === recovery.stepId && step.status === 'rework'
+    && owner?.ownerDeliveryReturn === true && owner.decision === 'rework' && owner.reviewedBy?.source === 'owner'
+    && owner.attempt === recovery.attempt && owner.resultDigest === recovery.resultDigest
+    && accepted?.decision === 'accept' && accepted.reviewedBy?.source === 'agent'
+    && accepted.attempt === owner.attempt && accepted.resultDigest === owner.resultDigest
+    && accepted.reviewTask?.handoffId === recovery.handoffId ? accepted : null;
+}
+
 // Used again by trusted model/tool gates and by file acceptance, not just by the Owner button.
-export function verifyFailedReviewRecoveryBinding(store, policy, handoffId, { checkFiles = true, allowDecided = false } = {}) {
+export function verifyFailedReviewRecoveryBinding(store, policy, handoffId, { checkFiles = true, allowDecided = false, allowOwnerReturned = false } = {}) {
   const b = policy?.failedReviewRecovery;
   if (!b || b.version !== 1 || b.handoffId !== handoffId || b.additionalDispatches !== 1
     || !Number.isSafeInteger(b.additionalModelRequests) || b.additionalModelRequests < 1
@@ -124,7 +135,11 @@ export function verifyFailedReviewRecoveryBinding(store, policy, handoffId, { ch
   const step = plan?.steps?.find((s) => s.id === b.stepId);
   const assignment = store.db.prepare(`SELECT * FROM workbench_goal_workflow_reviews WHERE root_handoff_id=? AND step_id=?
     ORDER BY attempt DESC, review_round DESC LIMIT 1`).get(policy.rootHandoffId, b.stepId);
-  if (!step || !(step.status === 'submitted' && !step.review || allowDecided && ['submitted','accepted','rework'].includes(step.status) && ['accept','rework','pending_verification','check_failed'].includes(step.review?.decision) && step.review?.reviewTask?.handoffId === handoffId) || step.attempt !== b.attempt || step.childHandoffId !== b.sourceHandoffId
+  const ownerReturned = allowOwnerReturned && ownerReturnedRecoveredReview(step, b);
+  const review = ownerReturned || step?.review;
+  const recorded = allowDecided && ['submitted', 'accepted', 'rework'].includes(step?.status)
+    && ['accept', 'rework', 'pending_verification', 'check_failed'].includes(review?.decision) && review?.reviewTask?.handoffId === handoffId;
+  if (!step || !(step.status === 'submitted' && !step.review || recorded) || step.attempt !== b.attempt || step.childHandoffId !== b.sourceHandoffId
     || hash(step.result) !== b.resultDigest || step.attempts?.at(-1)?.resultDigest !== b.resultDigest
     || assignment?.review_handoff_id !== handoffId || assignment.review_round !== b.reviewRound
     || assignment.reviewer_agent_id !== b.reviewerAgentId || assignment.result_digest !== b.resultDigest
