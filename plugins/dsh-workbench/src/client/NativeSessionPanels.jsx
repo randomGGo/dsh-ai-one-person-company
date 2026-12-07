@@ -356,7 +356,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
   </section>;
 }
 
-export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session', targetAttribution = false, onReturnToOverview, onContinueToSession }) {
+export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: initialAuthorization = null, allowNewAuthorization = true, busy, formatDate, onUpdated = () => {}, onIssuedAndAnswer = null, canIssueAndAnswer = true, continuation = false, continuationSessionMode = 'same-session', autoPreview = false, targetAttribution = false, onReturnToOverview, onContinueToSession }) {
   const query = handoff.snapshot?.purpose === 'query';
   const directQuery = query && !continuation;
   const [authorization, setAuthorization] = useState(initialAuthorization);
@@ -512,6 +512,10 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
     ? handoff.execution?.status === 'interrupted' && !handoff.execution?.result
     : handoff.execution?.status === 'pending' && !handoff.snapshot?.temporaryAssignment
       && !(directQuery && handoff.snapshot?.queryThread?.turnNumber > 1 && currentStatus === 'active'));
+  useEffect(() => {
+    if (autoPreview && continuation && eligible && !controlsBlocked && !preview && previewRead === 'idle'
+      && currentStatus !== 'active' && currentStatus !== 'exhausted') void loadPreview();
+  }, [autoPreview, continuation, eligible, controlsBlocked, preview, previewRead, currentStatus, loadPreview]);
   const controlledContinuation = Boolean(continuation && preview?.controlledContinuation);
   const fileRecovery = continuation && preview?.goalWorkflowRecovery?.fileTools ? preview.goalWorkflowRecovery : null;
   const useMinutes = controlledContinuation || Boolean(fileRecovery);
@@ -612,7 +616,7 @@ export function NativeTextAuthorizationPanel({ adapter, handoff, authorization: 
         aria-disabled={previewRead === 'loading' || undefined} onClick={loadPreview}>
         {previewRead === 'failed' || previewRead === 'timeout'
           ? `重试读取${scopeLabel}`
-          : `查看${scopeLabel}`}
+          : `${autoPreview && preview ? '重新读取' : '查看'}${scopeLabel}`}
       </button>
       {previewRead === 'loading' && <p role="status">正在读取{scopeLabel}…</p>}
       {['timeout', 'failed'].includes(previewRead) && <p className="notice notice-error" role="alert">

@@ -196,7 +196,7 @@ export function TaskContinuationPanel({ adapter, handoff, authorization, busy, o
         || managedRecovery?.status === 'unknown')
         && (!review.review.originalResultReviewRequired || confirmOriginalResultReviewed)
         && <NativeTextAuthorizationPanel key={`${handoff.id}-${continuationSessionMode}`} adapter={adapter} handoff={handoff} authorization={authorization} continuation
-          continuationSessionMode={continuationSessionMode}
+          continuationSessionMode={continuationSessionMode} autoPreview={Boolean(workflowRecovery && !workflowRecovery.nativeRenewed)}
           busy={blocked} formatDate={(value) => new Date(value).toLocaleString()}
           onUpdated={async (value, action) => {
             await onAuthorizationUpdated?.(value);
