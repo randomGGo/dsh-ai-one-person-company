@@ -226,6 +226,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     {planState?.businessName && <p>业务归属 · {planState.businessName}</p>}
     {planState?.tokens && <CeoTokenUsage tokens={planState.tokens} />}
     <CeoAutomationProgress automation={planState?.automation} staffing={planState?.staffingProgress} adapter={adapter} />
+    {['ready', 'question'].includes(planState?.status) && (phase === 'needs-approval' || decision) && planState.progress?.sessionId
+      && <CeoPlanProgress progress={planState.progress} adapter={adapter} label="CEO 拟案会话" />}
     {canApproveStaffing && <section aria-label="补岗决定">
       <h4>需你决定 · 是否新增岗位</h4>
       <p>{staffingProject} · {approvalRole}。批准后由新成员接回原任务，文件操作仍需有效的工作区授权。</p>
@@ -455,8 +457,9 @@ function CeoPlanProgress({ progress, checkedAt = null, adapter, label = '任务�
     ? (progress.role === 'reviewer' ? '复核回合已结束，未收到复核结论' : 'DSH 回合已结束，未收到任务结果正文')
     : null;
   const staffingPhase = label === '人事查岗进度' && progress.phase === 'completed' ? '查岗已完成' : null;
+  const planningPhase = label === 'CEO 拟案会话' && progress.phase === 'completed' ? 'CEO 拟案已完成' : null;
   return <section aria-label={label} className="ceo-plan-progress">
-    <p role="status">{missingResult ?? staffingPhase ?? reviewPhase ?? phaseLabels[progress.phase] ?? progress.phase}{progress.agentName ? ` · ${progress.agentName}` : ''}</p>
+    <p role="status">{missingResult ?? staffingPhase ?? planningPhase ?? reviewPhase ?? phaseLabels[progress.phase] ?? progress.phase}{progress.agentName ? ` · ${progress.agentName}` : ''}</p>
     {checkedAt && <small>已核对进度 · {checkedAt.toLocaleTimeString()}</small>}
     {progress.sessionId && <>
       <button type="button" className="button" disabled={opening || typeof adapter.openHandoffSession !== 'function'} onClick={async () => {
