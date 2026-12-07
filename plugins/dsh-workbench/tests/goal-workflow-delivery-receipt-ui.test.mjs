@@ -46,6 +46,9 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       const roleStep = { id: 'role-step', title: '角色选择合成步骤', acceptance: '核对结果', status: 'planned', attempt: 0,
         executionKind: 'local_text', assigneeId: 'executor' };
       window.continuationPreviewCalls = [];
+      window.continuationIssueCalls = [];
+      const returnedStep = { ...roleStep, status: 'rework', attempt: 1, reviewerAgentId: 'reviewer',
+        review: { decision: 'rework', ownerDeliveryReturn: true } };
       const assigned = [];
       const reworkSteps = Array.from({ length: 12 }, (_, index) => ({ id: 'rework-step-' + index,
         title: '合成返工步骤 ' + index, acceptance: '核对结果', executionKind: 'file_write', requiredFiles: ['delivery.txt'],
@@ -64,6 +67,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           ] };
           if (storedPlan?.handoffId === id) return storedPlan;
           if (id === 'role-picker' || id === 'role-picker-renew') return { handoffId: id, status: 'active', steps: [roleStep] };
+          if (id.startsWith('role-picker-return')) return { handoffId: id, status: 'active', steps: [returnedStep] };
           if (id === 'role-picker-started') return { handoffId: id, status: 'active', steps: [{ ...roleStep, status: 'submitted' }] };
           if (id === 'stale') return new Promise(resolve => { window.finishOldRead = () => resolve(null); });
           if (id === 'deadline-plan' && !window.finishDeadlinePlan) return new Promise(resolve => {
@@ -80,13 +84,21 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           return null;
         },
         async getGoalWorkflowContinuation(id) {
+          if (id.startsWith('role-picker-return')) return { handoffId: id, grantId: 'returned-grant', status: 'paused',
+            reason: 'owner-delivery-returned', dispatches: 2, maxDispatches: 2, modelRequests: 2, maxModelRequests: 2,
+            policy: { finalTextReview: true },
+            decisions: id.endsWith('-pending') ? [{ decisionId: 'pending', version: 1, question: '核对重大变更', status: 'pending_user' }] : [] };
           return id === 'role-picker-renew' ? { handoffId: id, grantId: 'synthetic-grant', status: 'paused',
             dispatches: 1, maxDispatches: 2, modelRequests: 1, maxModelRequests: 2 } : null;
         },
         async previewGoalWorkflowContinuation(input) {
           window.continuationPreviewCalls.push(input);
+          if (input.handoffId === 'role-picker-return') return { rootHandoffId: input.handoffId,
+            previewDigest: 'returned-preview', maxDispatches: 4, participants: {}, ownerReturnedTextSteps: ['role-step'],
+            usedDispatches: 2, usedModelRequests: 2 };
           return { previewDigest: 'preview-synthetic', maxDispatches: 2, participants: {} };
         },
+        async issueGoalWorkflowContinuation(input) { window.continuationIssueCalls.push(input); },
         async getGoalWorkflowSuggestion(id) {
           calls.push(['suggestion', id]);
           if (id === 'template-slow' || id === 'deadline-plan') return new Promise(resolve => {
@@ -406,6 +418,21 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
     await continuation.getByRole('button', { name: '返回当前授权状态', exact: true }).press('Enter');
     await continuation.getByRole('button', { name: '刷新阶段状态', exact: true }).and(page.locator(':focus')).waitFor();
     expect(await continuation.getByText('重新配置剩余阶段', { exact: true }).count()).toBe(0);
+
+    await page.evaluate(() => window.openWorkflow('role-picker-return'));
+    const confirmReturn = continuation.getByRole('button', { name: '确认一次性授权并启动', exact: true });
+    await confirmReturn.waitFor();
+    expect(await confirmReturn.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.continuationPreviewCalls.filter(call => call.handoffId === 'role-picker-return')))
+      .toEqual([{ handoffId: 'role-picker-return', assigneeAgentIds: { 'role-step': 'executor' }, reviewerAgentIds: { 'role-step': 'reviewer' } }]);
+    expect(await page.evaluate(() => window.continuationIssueCalls)).toEqual([]);
+    await continuation.getByRole('button', { name: '返回当前授权状态', exact: true }).press('Enter');
+    await continuation.getByRole('button', { name: '刷新阶段状态', exact: true }).and(page.locator(':focus')).waitFor();
+    expect(await confirmReturn.count()).toBe(0);
+    await page.evaluate(() => window.openWorkflow('role-picker-return-pending'));
+    await continuation.getByText('核对重大变更', { exact: true }).waitFor();
+    expect(await confirmReturn.count()).toBe(0);
+    expect(await page.evaluate(() => window.continuationPreviewCalls.some(call => call.handoffId === 'role-picker-return-pending'))).toBe(false);
 
     await page.evaluate(() => window.openWorkflow('control-stale'));
     await page.waitForFunction(() => typeof window.finishStaleControlRead === 'function');
