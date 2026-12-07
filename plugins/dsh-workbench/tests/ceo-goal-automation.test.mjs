@@ -134,6 +134,7 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(context).toContain('产品名、入口、状态、计数和复试建议须有依据');
   expect(context).toContain('分别核对适用阶段、触发条件和随后的动作');
   expect(context).toContain('冲突时引用冲突的两处原句');
+  expect(context).toContain('「原始交办核对」项只在 acceptanceItems 已列出时填写');
   expect(context).toContain('工作台收到本回合的最终答复后会登记决定');
   expect(context).toContain('不调用工具');
   expect(context).not.toContain('workbench_manage_goal_workflow');
@@ -201,6 +202,9 @@ it('finishes two plain-text steps and one routine rework with six native model d
   expect(context).toContain('宿主已核对：上一步和本步的执行使用了不同的 DSH 会话。内容是否承接上一步，仍需对照两份正文。');
   const packet = JSON.parse(context.split('\n').find(line => line.startsWith('{"rootHandoffId":')));
   expect(packet.precedingStep).toMatchObject({ separateExecutionSession: true, summary: '安装 AI一人公司。' });
+  expect(packet.acceptanceItems.map(item => item.criterion)).toEqual(['与前一份保持一致']);
+  expect(context).toContain('未单列的缺项写入 note，并将最相关的已有检查项标为不通过或待核实');
+  expect(context).toContain('不要自行添加 itemId');
   await finish(assessment(1, 'accept'), 'reviewer');
   await product.onHandoffTerminal(revisedReviewer);
   expect(workflow.get(root).steps.map(step => step.status)).toEqual(['accepted','accepted']);
@@ -259,7 +263,7 @@ it('continues an independently returned text step with one explicit renewal and 
   expect(await call('getGoalWorkflowContinuation', handoffId)).toMatchObject({ status: 'complete', dispatches: 6, modelRequests: 6 });
 });
 
-it.each(['malformed', 'wrong-check', 'revoked'])('cannot use a %s native text review to advance a workflow', async variant => {
+it.each(['malformed', 'wrong-check', 'extra-check', 'revoked'])('cannot use a %s native text review to advance a workflow', async variant => {
   const { store, save, begin, read, complete, product, starts } = await fixture();
   const target = await save('替 AI一人公司 写公开安装提示，只交正文');
   const ceo = await begin(target.id);
@@ -275,6 +279,7 @@ it.each(['malformed', 'wrong-check', 'revoked'])('cannot use a %s native text re
   const checks = workflow.get(root).steps[0].acceptanceItems.map((item, index) => ({
     itemId: variant === 'wrong-check' && index === 0 ? 'another-review-check' : item.id, status: 'passed', evidence: '核对原文',
   }));
+  if (variant === 'extra-check') checks.push({ itemId: 'original_task', status: 'passed', evidence: '核对原交办' });
   const summary = variant === 'malformed' ? '同意' : JSON.stringify({
     decision: 'accept', note: '逐项核对', checks,
   });
