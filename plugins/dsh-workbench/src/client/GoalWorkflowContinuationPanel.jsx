@@ -508,10 +508,11 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     && workflow.steps.some(step => step.status === 'rework');
   const textReviewRecovered = grant?.reason === 'failed-review-recovery-finished' && grant.policy?.failedReviewRecovery?.textOnly
     && workflow.steps.some(step => step.status === 'accepted' && step.review?.reviewTask?.handoffId === grant.policy.failedReviewRecovery.handoffId);
-  const recoveredTextRework = grant?.status === 'paused' && grant.reason === 'independent-review-did-not-accept'
+  const recoveredTextRework = grant?.status === 'paused' && ['independent-review-did-not-accept', 'owner-delivery-returned'].includes(grant.reason)
     && grant.policy?.failedReviewRecovery?.textOnly && workflow.steps.filter(step => step.status !== 'accepted').length === 1
     && workflow.steps.some(step => step.status === 'rework' && step.review?.decision === 'rework'
-      && step.review?.reviewTask?.handoffId === grant.policy.failedReviewRecovery.handoffId);
+      && (step.review.ownerDeliveryReturn && grant.reason === 'owner-delivery-returned' ? step.review.history?.at(-1) : step.review)
+        ?.reviewTask?.handoffId === grant.policy.failedReviewRecovery.handoffId);
   const stageBusy = busy || issueLocked || loading || refreshingGrant || Boolean(answeringDecision);
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
