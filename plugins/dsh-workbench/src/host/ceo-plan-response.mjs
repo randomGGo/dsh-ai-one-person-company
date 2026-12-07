@@ -43,6 +43,7 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
       : '① question：目标只有通用动作、文件名称或计划类型，归属或交付依据不够时，先问最关键的一个问题；无需写计划或猜新业务。',
     '{"kind":"question","reason":"无法确定业务归属","question":"这份交接记录要沿用哪个业务，还是新建业务？"}',
     '重大事项也用 question。仅在必须改变已确认的方向、新增长期岗位、追加原定投入或扩大资料范围时，加 decision 对象，category 对应 direction、permanent_staffing、budget、data_access，recommendation 写 CEO 建议，impact 写影响。缺少普通交付信息时直接追问，临时补位走方案。不把用户的答复当成工具或费用授权。',
+    '仅起草预算建议、上线方案或拟发稿件时，按普通文字交付拟案。用户同时要求实际投入资金、上线或外发时，保留原要求并列为待决定事项。草稿交付本身不产生执行授权。',
     '{"kind":"question","reason":"需要追加投入","question":"是否追加本次计划的投入？","decision":{"category":"budget","recommendation":"保持现有投入并缩小首批范围","impact":"追加投入才可一次覆盖全部范围"}}',
     '② clarification：仅用于上述先澄清场景。列 8–12 个真正相关的专业词（相关词不足时可更少），用白话解释含义和使用时机；给成熟做法、各自取舍、可能漏项、建议及原因；列仍待核实的问题。改写必须保留用户目标和限制，写清交付物、验收和约束。依据只可来自本次可用工具能可靠核对的来源；没有可核对来源时 sources 留空、明确不确定处，不得声称已查询或编造来源、链接和事实。所有新增建议均作为建议，涉及目标、范围、成本或权限的选择留给用户确认。用户确认改写前不得生成执行拟案。',
     '{"kind":"clarification","reason":"专业交付要求需要先对齐","terms":[{"term":"合成术语","meaning":"白话解释","whenToUse":"适用时机"}],"approaches":[{"name":"成熟做法","description":"做法说明","tradeoff":"适用条件与取舍"}],"omissions":["可能漏掉的事项"],"uncertainties":[{"question":"待核实问题","basis":"目前依据与不确定处"}],"sources":[],"recommendation":{"approach":"建议做法","why":"建议原因"},"rewrite":{"goal":"保留用户业务目标的专业改写","deliverables":["交付物"],"acceptance":["可核对的完成标准"],"constraints":["用户限制"]}}',
