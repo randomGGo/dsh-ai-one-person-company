@@ -470,6 +470,8 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
     && ['independent-review-did-not-accept', 'independent-review-requested-rework', 'routine-rework-budget-insufficient',
       'routine-rework-scope-changed', 'model-request-budget-exhausted', 'dispatch-budget-exhausted', 'owner-delivery-returned'].includes(grant.reason)
     && workflow.steps.some(step => step.status === 'rework');
+  const textReviewRecovered = grant?.reason === 'failed-review-recovery-finished' && grant.policy?.failedReviewRecovery?.textOnly
+    && workflow.steps.some(step => step.status === 'accepted' && step.review?.reviewTask?.handoffId === grant.policy.failedReviewRecovery.handoffId);
   const stageBusy = busy || issueLocked || loading || refreshingGrant || Boolean(answeringDecision);
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
@@ -525,6 +527,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       {grant.reason && <p>{grant.reason === 'routine-rework-budget-insufficient' ? '剩余请求或派发额度不足。在追加授权前，返工和复核保持暂停。'
         : grant.reason === 'routine-rework-scope-changed' ? '文件工作区授权已变化。核对工作区后重新授权才能继续。'
         : grant.reason === 'owner-delivery-returned' ? '终验已记录退回意见。重新授权后可启动返工与复核。'
+        : textReviewRecovered ? '原成果已通过重开的独立审核。剩余阶段等待补充授权。'
         : reworkNeedsAuthorization ? '独立复核已退回。重新授权后才能启动返工与下一次复核。'
         : grant.reason === 'stage-result-unknown' ? '阶段结果未知；系统不会自动重发。请先核对原任务。'
         : grant.reason === 'goal-workflow-controlled-wait' ? '受控Native额度已用尽，来源任务仍未完成；请核对原终态和B07续作包。'
@@ -539,7 +542,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         {grant.status === 'active' && <button className="button" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.pauseGoalWorkflowContinuation(handoff.id))}>暂停后续阶段</button>}
         {!grant.policy?.failedReviewRecovery && !reworkNeedsAuthorization && ['paused','active'].includes(grant.status) && <button className="button button-primary" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.resumeGoalWorkflowContinuation(handoff.id))}>继续已授权流程</button>}
         {['active','paused','controlled-wait'].includes(grant.status) && <button className="button" type="button" disabled={stageActionsDisabled} onClick={() => act(() => adapter.cancelGoalWorkflowContinuation(handoff.id))}>取消剩余阶段</button>}
-        {!grant.policy?.failedReviewRecovery && !['complete','cancelled','revoked'].includes(grant.status)
+        {(!grant.policy?.failedReviewRecovery || textReviewRecovered) && !['complete','cancelled','revoked'].includes(grant.status)
           && workflow.steps.some((step) => step.status !== 'accepted')
           && <button className="button" type="button" disabled={stageActionsDisabled || grant.status === 'active' && grant.expiresAt > Date.now() && grant.modelRequests < grant.maxModelRequests && grant.dispatches < grant.maxDispatches}
             onClick={beginRenewal}>{refreshingGrant ? '正在读取最新用量…' : '预览并重新授权剩余阶段'}</button>}
@@ -774,7 +777,10 @@ export function FailedReviewRecoveryPanel({ adapter, handoff, workflow, grant, a
   const makePreview = (stepId) => run(async (isCurrent) => {
     setPreview(null);
     const result = await adapter.previewFailedGoalWorkflowReview({ handoffId: handoff.id, stepId });
-    if (isCurrent()) setPreview(result);
+    if (isCurrent()) {
+      setRequests(String(result.maxAdditionalModelRequests ?? 4));
+      setPreview(result);
+    }
   });
   const approve = () => run(async (isCurrent) => {
     if (!preview) return;
@@ -804,13 +810,14 @@ export function FailedReviewRecoveryPanel({ adapter, handoff, workflow, grant, a
 
 export function FailedReviewRecoveryView({ failedSteps = [], preview, recovery, approved = false, agents = [],
   requests = '4', minutes = '60', busy = false, error = '', onPreview, onApprove, onStart, onRequests, onMinutes }) {
-  const boundsValid = Number.isSafeInteger(Number(requests)) && Number(requests) >= 1 && Number(requests) <= 4
+  const maxRequests = preview?.maxAdditionalModelRequests ?? 4;
+  const boundsValid = Number.isSafeInteger(Number(requests)) && Number(requests) >= 1 && Number(requests) <= maxRequests
     && Number.isSafeInteger(Number(minutes)) && Number(minutes) >= 1 && Number(minutes) <= 1440;
   return <section className="execution-isolation-note" aria-label="仅重开失败的独立审核"
     style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere', display: 'grid', gap: 8, fontSize: 13 }}>
     <h4>仅重开失败的独立审核</h4>
     <p>保留原失败记录、会话和累计用量，只让原独立审核 Agent 重新只读核对同一份成果。CEO 与执行者零新增启动，不自动返工。</p>
-    <p>此处需要单独新增授权，不借用原授权剩余额度。最多新增 1 次启动、4 次模型请求，可能计费；文件内容会发送给原审核模型。</p>
+    <p>此处需要单独授权 1 次启动。{preview?.textOnly || recovery?.textOnly ? '原审核模型只核对已提交的文字成果，最多 1 次模型请求。' : '最多 4 次模型请求，若成果有文件，会使用授权范围内的文件内容。'}</p>
     {!recovery && failedSteps.map((step) => <button key={step.id} type="button" className="button" disabled={busy}
       onClick={() => onPreview(step.id)}>核对“{step.title}”的审核恢复范围</button>)}
     {preview && !recovery && <>
@@ -821,7 +828,7 @@ export function FailedReviewRecoveryView({ failedSteps = [], preview, recovery, 
       <ul>{(Array.isArray(preview.files) ? preview.files : preview.files?.files ?? []).map((file) => <li key={file.path}>{file.path} · {file.size} 字节</li>)}</ul>
       <details><summary>冻结证据</summary><p>原审核任务：{preview.sourceReviewHandoffId}</p><p>成果摘要：{preview.resultDigest}</p></details>
       <div className="goal-workflow-continuation-bounds">
-        <label>本次新增模型请求上限<input type="number" min="1" max="4" value={requests} disabled={busy} onChange={(event) => onRequests(event.target.value)} /></label>
+        <label>本次新增模型请求上限<input type="number" min="1" max={maxRequests} value={requests} disabled={busy || maxRequests === 1} onChange={(event) => onRequests(event.target.value)} /></label>
         <label>本次授权有效期（分钟）<input type="number" min="1" max="1440" value={minutes} disabled={busy} onChange={(event) => onMinutes(event.target.value)} /></label>
       </div>
       <button type="button" className="button button-primary" disabled={busy || !boundsValid} onClick={onApprove}>批准本次审核范围（暂不启动）</button>

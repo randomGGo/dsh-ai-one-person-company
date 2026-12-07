@@ -6,6 +6,8 @@ const hash = (value) => createHash('sha256').update(JSON.stringify(value), 'utf8
 const fail = () => { throw new Error('failed-review-recovery-binding-stale'); };
 const latest = (store, root) => store.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE root_handoff_id=? ORDER BY rowid DESC LIMIT 1').get(root);
 const taskFor = (store, id) => store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(id);
+const supportsTextReview = (policy) => !policy.fileTools && policy.archiveExcerpts === false && policy.osFiles === false
+  && (policy.finalTextReview === true || policy.routineRework?.finalTextReview === true);
 function participantFor(store, id, route) {
   const agent = store.getEnabledAgentProfile(id);
   if (!agent) fail();
@@ -55,13 +57,14 @@ export function readFailedReviewRecoverySourceEvidence(store, binding) {
     || sourceTask.step_id !== binding.stepId || failedTask.step_id !== binding.stepId
     || sourceTask.attempt !== binding.attempt || failedTask.attempt !== binding.attempt
     || failedGrant?.authorizationId !== failedTask.authorization_id || !failedGrant?.revokedAt
-    || sourceGrant?.authorizationId !== sourceTask.authorization_id || !sourceGrant?.revokedAt || !sourceGrant.allowDshFileTools
+    || sourceGrant?.authorizationId !== sourceTask.authorization_id || !sourceGrant?.revokedAt
+    || sourceGrant.allowDshFileTools !== !binding.textOnly
     || source.execution.promptIntentAuthorizationId !== sourceGrant.authorizationId
     || source.execution.promptIntentSessionId !== binding.sourceSessionId || source.execution.promptIntentRequestId !== binding.sourceRequestId
     || sourceGrant.goalWorkflowStage?.grantId !== executorGrantId || sourceGrant.goalWorkflowStage?.role !== 'executor'
     || sourceGrant.goalWorkflowStage?.stepId !== binding.stepId || sourceGrant.goalWorkflowStage?.attempt !== binding.attempt) fail();
   let executorTerminal;
-  if (executorParent) {
+  if (executorParent || binding.textOnly) {
     const stage = failedGrant.goalWorkflowStage;
     if (stage?.grantId !== parent.grant_id || stage.rootHandoffId !== binding.rootHandoffId
       || stage.role !== 'reviewer' || stage.stepId !== binding.stepId || stage.attempt !== binding.attempt
@@ -72,6 +75,9 @@ export function readFailedReviewRecoverySourceEvidence(store, binding) {
       || failed.execution.promptIntentAuthorizationId !== failedGrant.authorizationId
       || failed.execution.promptIntentSessionId !== failed.execution.sessionId
       || failed.execution.promptIntentRequestId !== failed.execution.requestId) fail();
+    if (binding.textOnly && (!supportsTextReview(JSON.parse(parent.policy_json)) || !stage.finalTextReview
+      || failedGrant.allowDshFileTools || sourceGrant.allowArchiveExcerpts || failedGrant.allowArchiveExcerpts
+      || failedGrant.modelRequests < 1)) fail();
     // The continuation task request and the DSH execution request have distinct IDs.
     executorTerminal = store.db.prepare(`SELECT event_json FROM workbench_goal_workflow_continuation_events
       WHERE grant_id=? AND task_handoff_id=? AND task_request_id=? AND session_id=? AND event_type='task-terminal-completed'`).all(
@@ -87,7 +93,7 @@ export function readFailedReviewRecoverySourceEvidence(store, binding) {
   if (!terminal.some((row) => JSON.parse(row.event_json).sourceExecutionRequestId === failed.execution.requestId)) fail();
   return { sourceExecution: source.execution, sourceSnapshot: source.snapshot, failedExecution: failed.execution,
     failedSnapshot: failed.snapshot, sourceTask, failedTask, parent, sourceGrant, failedGrant, terminal,
-    ...(executorParent ? { executorParent, executorTerminal } : {}),
+    ...(executorParent || binding.textOnly ? { executorParent, executorTerminal } : {}),
     sourceChoice: store.getManagedSessionExecutionChoice(source.id), failedChoice: store.getManagedSessionExecutionChoice(failed.id) };
 }
 
@@ -95,7 +101,8 @@ export function readFailedReviewRecoverySourceEvidence(store, binding) {
 export function verifyFailedReviewRecoveryBinding(store, policy, handoffId, { checkFiles = true, allowDecided = false } = {}) {
   const b = policy?.failedReviewRecovery;
   if (!b || b.version !== 1 || b.handoffId !== handoffId || b.additionalDispatches !== 1
-    || !Number.isSafeInteger(b.additionalModelRequests) || b.additionalModelRequests < 1 || b.additionalModelRequests > 4) fail();
+    || !Number.isSafeInteger(b.additionalModelRequests) || b.additionalModelRequests < 1
+    || b.additionalModelRequests > (b.textOnly ? 1 : 4)) fail();
   const row = store.db.prepare('SELECT workflow_json FROM workbench_goal_workflows WHERE handoff_id=?').get(policy.rootHandoffId);
   const plan = row && JSON.parse(row.workflow_json);
   const step = plan?.steps?.find((s) => s.id === b.stepId);
@@ -109,7 +116,10 @@ export function verifyFailedReviewRecoveryBinding(store, policy, handoffId, { ch
   const original = JSON.parse(store.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(b.sourceGrantId).policy_json);
   if (JSON.stringify(policy.fileTools) !== JSON.stringify(original.fileTools)
     || JSON.stringify(step.requiredFiles) !== JSON.stringify(original.plan.find((s) => s.id === b.stepId)?.requiredFiles)) fail();
-  if (checkFiles && hash(snapshotFailedReviewFiles({ root: policy.fileTools.selection.workspaceCanonicalPath, requiredFiles: step.requiredFiles })) !== hash(b.files)) fail();
+  if (b.textOnly) {
+    if (!supportsTextReview(policy) || step.executionKind !== 'local_text' || step.requiredFiles?.length || b.files !== undefined
+      || !supportsTextReview(original)) fail();
+  } else if (checkFiles && hash(snapshotFailedReviewFiles({ root: policy.fileTools.selection.workspaceCanonicalPath, requiredFiles: step.requiredFiles })) !== hash(b.files)) fail();
   return true;
 }
 
@@ -140,8 +150,10 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     if (!root || plan?.status !== 'active' || !step || step.status !== 'submitted' || step.review
       || !assignment || assignment.status !== 'failed' || !parent || policy.failedReviewRecovery
       || goalWorkflowPlanDigest(plan) !== parent.plan_digest || hash(root.snapshot) !== policy.snapshotDigest
-      || !step.requiredFiles?.length || policy.fileTools?.version !== 1 || policy.deferDiscoveryUntilClaim
+      || policy.deferDiscoveryUntilClaim
       || step.attempts?.at(-1)?.discoveryEvidence) fail();
+    const textOnly = step.executionKind === 'local_text' && !step.requiredFiles?.length && supportsTextReview(policy);
+    if (!textOnly && (!step.requiredFiles?.length || policy.fileTools?.version !== 1)) fail();
     if (store.db.prepare(`SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE root_handoff_id=?
       AND status IN ('launch_claimed','queued','running','unknown','failed','cancelled') LIMIT 1`).get(handoffId)) fail();
     const source = store.getHandoff(step.childHandoffId);
@@ -152,7 +164,8 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       reviewRound: (assignment.reviewRound ?? 1) + 1, sourceReviewHandoffId: assignment.handoffId,
       sourceGrantId: parent.grant_id, sourceHandoffId: source?.id, sourceSessionId: source?.execution.sessionId,
       sourceRequestId: source?.execution.requestId, reviewerAgentId: assignment.reviewerAgentId,
-      resultDigest: assignment.resultDigest, usedModelRequests: parent.model_requests, usedDispatches: parent.dispatches };
+      resultDigest: assignment.resultDigest, usedModelRequests: parent.model_requests, usedDispatches: parent.dispatches,
+      ...(textOnly ? { textOnly: true } : {}) };
     if (hash(step.result) !== binding.resultDigest || step.attempts?.at(-1)?.resultDigest !== binding.resultDigest) fail();
     const submittedBy = step.result?.submittedBy;
     if (submittedBy?.source === 'workflow-continuation' && submittedBy.grantId !== parent.grant_id) {
@@ -160,17 +173,19 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       binding.sourceExecutorGrantId = submittedBy.grantId;
     }
     const evidence = readFailedReviewRecoverySourceEvidence(store, binding);
-    const sourceChoice = store.getManagedSessionExecutionChoice(source.id);
-    const selection = policy.fileTools.selection;
-    if (workspaceMatches(selection) !== true) fail();
-    if (!sourceChoice || sourceChoice.nativeSessionSettingsInvalid || sourceChoice.nativeAuthorizationId !== evidence.sourceGrant.authorizationId
-      || sourceChoice.nativeSessionSettings?.nativeAuthorizationId !== evidence.sourceGrant.authorizationId
-      || !['workspaceId','workspacePath','workspaceCanonicalPath','permissionPreset'].every((key) => sourceChoice.nativeSessionSettings?.[key] === selection[key])
-      || JSON.stringify(sourceChoice.nativeSessionSettings?.presetSpec) !== JSON.stringify(selection.presetSpec)) fail();
+    if (!textOnly) {
+      const sourceChoice = store.getManagedSessionExecutionChoice(source.id);
+      const selection = policy.fileTools.selection;
+      if (workspaceMatches(selection) !== true) fail();
+      if (!sourceChoice || sourceChoice.nativeSessionSettingsInvalid || sourceChoice.nativeAuthorizationId !== evidence.sourceGrant.authorizationId
+        || sourceChoice.nativeSessionSettings?.nativeAuthorizationId !== evidence.sourceGrant.authorizationId
+        || !['workspaceId','workspacePath','workspaceCanonicalPath','permissionPreset'].every((key) => sourceChoice.nativeSessionSettings?.[key] === selection[key])
+        || JSON.stringify(sourceChoice.nativeSessionSettings?.presetSpec) !== JSON.stringify(selection.presetSpec)) fail();
+      binding.files = snapshotFailedReviewFiles({ root: selection.workspaceCanonicalPath, requiredFiles: step.requiredFiles });
+    }
     binding.sourceEvidenceDigest = hash(evidence);
-    binding.files = snapshotFailedReviewFiles({ root: selection.workspaceCanonicalPath, requiredFiles: step.requiredFiles });
     return { ...binding, participant, planDigest: parent.plan_digest, policy, parentStamp: hash(parent),
-      maxAdditionalModelRequests: 4, maxAdditionalDispatches: 1 };
+      maxAdditionalModelRequests: textOnly ? 1 : 4, maxAdditionalDispatches: 1 };
   }
   function owner() { if (isOwnerAction() !== true) throw new Error('failed-review-recovery-owner-required'); }
   async function preview(input) {
@@ -186,7 +201,8 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     const b = JSON.parse(row.policy_json).failedReviewRecovery;
     return { recoveryId: b.recoveryId, rootHandoffId: row.root_handoff_id, handoffId: b.handoffId,
       status: failedReviewRecoveryStatus(store, row),
-      additionalModelRequests: b.additionalModelRequests, maxDispatches: 1, expiresAt: row.expires_at };
+      additionalModelRequests: b.additionalModelRequests, maxDispatches: 1, expiresAt: row.expires_at,
+      ...(b.textOnly ? { textOnly: true } : {}) };
   }
   async function approve(input) {
     owner();
@@ -210,7 +226,7 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     if (racedBinding?.previewDigest === input.expectedPreviewDigest && racedBinding.additionalModelRequests === input.maxModelRequests
       && raced.expires_at === input.expiresAt) return publicRecovery(raced);
     if (current.previewDigest !== input.expectedPreviewDigest) fail();
-    if (!Number.isSafeInteger(input.maxModelRequests) || input.maxModelRequests < 1 || input.maxModelRequests > 4
+    if (!Number.isSafeInteger(input.maxModelRequests) || input.maxModelRequests < 1 || input.maxModelRequests > current.maxAdditionalModelRequests
       || !Number.isSafeInteger(input.expiresAt) || input.expiresAt <= Date.now() || input.expiresAt > Date.now() + 86400000) {
       throw new Error('failed-review-recovery-bounds-invalid');
     }
@@ -230,7 +246,7 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     }, ({ handoff }) => {
       if (hash(latest(store,input.handoffId)) !== current.parentStamp
         || hash(readFailedReviewRecoverySourceEvidence(store,b)) !== b.sourceEvidenceDigest
-        || hash(snapshotFailedReviewFiles({root: policy.fileTools.selection.workspaceCanonicalPath,requiredFiles: current.policy.plan.find((s) => s.id === input.stepId).requiredFiles})) !== hash(b.files)) fail();
+        || !b.textOnly && hash(snapshotFailedReviewFiles({root: policy.fileTools.selection.workspaceCanonicalPath,requiredFiles: current.policy.plan.find((s) => s.id === input.stepId).requiredFiles})) !== hash(b.files)) fail();
       b.handoffId = handoff.id;
       store.db.prepare(`INSERT INTO workbench_goal_workflow_continuations
         (grant_id,root_handoff_id,plan_digest,policy_json,expires_at,max_dispatches,dispatches,max_model_requests,model_requests,status,reason,created_at,updated_at)
@@ -262,7 +278,7 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     if (b.recoveryId !== recoveryId || latest(store,row.root_handoff_id)?.grant_id !== row.grant_id) fail();
     const task = taskFor(store,b.handoffId);
     if (task?.activation_state) return publicRecovery(row); // Never replay a consumed/uncertain start.
-    if (workspaceMatches(policy.fileTools.selection) !== true) fail();
+    if (!b.textOnly && workspaceMatches(policy.fileTools.selection) !== true) fail();
     const participant = policy.participants[b.reviewerAgentId];
     const route = await resolveRoute(b.reviewerAgentId);
     if (JSON.stringify(participantFor(store,b.reviewerAgentId,route)) !== JSON.stringify({ ...participant, roles: ['reviewer'] })) fail();
@@ -295,7 +311,7 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       verifyFailedReviewRecoveryBinding(store,policy,handoff.id);
       if (store.db.prepare('SELECT status FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(row.grant_id)?.status !== 'active') fail();
       store.db.prepare('UPDATE workbench_goal_workflow_continuation_tasks SET authorization_id=? WHERE handoff_id=? AND activation_claim_id=?').run(authorizationId,handoff.id,recoveryId);
-      store.chooseNewSessionForHandoff(handoff.id,policy.fileTools.selection);
+      if (!b.textOnly) store.chooseNewSessionForHandoff(handoff.id,policy.fileTools.selection);
       await startHandoff(handoff.id);
       const launched = store.getHandoff(handoff.id);
       const settledParent = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(row.grant_id);
