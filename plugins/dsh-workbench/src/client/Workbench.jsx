@@ -2678,7 +2678,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (activeTab === 'desk') {
       if (deskFilter !== 'attention') setDeskTaskLimit(undefined);
       setDeskFilter('attention');
-      showDeskTarget(target.id);
+      showDeskTarget(target.id, null, false, true);
     } else {
       focusCeoGoalReceipt.current = document.activeElement === control.current;
       setCeoSavedTargetId(target.id);
@@ -4399,10 +4399,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     void saveCeoGoal();
   };
-  const showDeskTarget = (targetId, archiveFile = null, fromTaskList = false) => {
+  const showDeskTarget = (targetId, archiveFile = null, fromTaskList = false, openWorkspaceOnNeeded = false) => {
     setActiveTab('todo');
     setUnassignedCardQuery('');
-    setDeskTarget({ id: targetId, archiveFile, fromTaskList });
+    setDeskTarget({ id: targetId, archiveFile, fromTaskList, openWorkspaceOnNeeded });
     setCeoSavedTargetId(targetId);
   };
   const openDeskTarget = (targetId, archiveFile = null) => {
@@ -5338,6 +5338,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {useCeoPlan ? <>
             <CeoGoalPlan key={item.id} adapter={adapter} target={item} agents={workspace.agents}
               busy={targetBusy} canRequest={workspace.nativeTextExecutionReadiness?.ready === true}
+              openWorkspaceOnNeeded={pageVisible && deskTarget.openWorkspaceOnNeeded && typeof adapter.getGoalWorkflowContinuation === 'function'}
               savedDraft={ceoPlanningDrafts[item.id]?.adapter === adapter ? ceoPlanningDrafts[item.id].draft : null}
               onDraftChange={draft => setCeoPlanningDrafts(old => ({ ...old, [item.id]: { adapter, draft } }))}
               onStaffing={({ projectName, missingRole, firstStep, plannedProject }) => {
@@ -5353,10 +5354,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 startAgentManagementDraft(null, { name: (missingRole || '交付负责人').slice(0, 60), projectName: projectName || null,
                   managerId: manager?.id ?? null, description: firstStep.title, deliverables: firstStep.acceptance, ceoStaffing });
               }}
-              onApplied={async (receipt, trigger) => {
+              onApplied={async (receipt, trigger, automatic) => {
                 const fresh = canUseTaskScope ? null : await readWithDeadline(() => adapter.getWorkspace());
+                if (automatic && (!trigger?.getClientRects().length || adapter !== currentSaveAdapter.current)) return;
                 const opened = await viewOverviewHandoff({ id: receipt.firstTaskId ?? receipt.handoffId, cardId: receipt.cardId }, {
                   expectedCardId: receipt.cardId, overviewTaskSource: 'desk', trigger, deskReturnGoal: deskTarget, cards: fresh?.cards,
+                  ...(automatic && { openTaskSection: 'workflow' }),
                 });
                 if (!opened) throw new Error('方案和派发已保存。工作台暂未打开待启动任务，可重新查看。');
                 if (fresh) setWorkspace(workspaceWithDefaults(fresh));
