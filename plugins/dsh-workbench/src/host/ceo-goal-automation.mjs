@@ -199,21 +199,21 @@ export function createCeoGoalAutomation({
       await progressWorkflow(row, state, ownerId, store.getCard(state.receipt.cardId)?.projectName, workspaceNeeded);
       return;
     }
-    if (state.handoffId === row.plan_handoff_id && state.proposal?.businessConflict && canRetryCeoBusiness(state)) {
-      if (ceoGoalRequiresDecision(store.getUnassignedTarget(targetId).goal)) {
-        markPaused.run('execution-boundary', targetId);
-        return;
-      }
+    if (state.handoffId !== row.plan_handoff_id) return;
+    const goal = store.getUnassignedTarget(targetId).goal;
+    if (['ready', 'question', 'clarification'].includes(state.status) && ceoGoalRequiresDecision(goal)) {
+      markPaused.run('execution-boundary', targetId);
+      return;
+    }
+    if (state.proposal?.businessConflict && canRetryCeoBusiness(state)) {
       const retried = prepareBusinessRetry(targetId, row.plan_handoff_id, '');
       await startTextStage(targetId, find.get(targetId), retried.handoffId);
       return;
     }
-    if (state.status !== 'ready' || state.handoffId !== row.plan_handoff_id) return;
+    if (state.status !== 'ready') return;
     const { proposal, scope } = state;
     const existing = proposal.kind === 'existing' ? store.getCard(proposal.cardId) : null;
     const projectName = existing?.projectName ?? proposal.projectName ?? null;
-    const goal = store.getUnassignedTarget(targetId).goal;
-    if (ceoGoalRequiresDecision(goal)) { markPaused.run('execution-boundary', targetId); return; }
     const workspaceNeeded = Boolean(scope.routing?.needsWorkspace || proposal.steps.some(step => step.executionKind === 'file_write'));
     let ownerId = state.staffedOwnerId ?? proposal.ownerId;
     const proposedOwner = ownerId && store.getEnabledAgentProfile(ownerId);
