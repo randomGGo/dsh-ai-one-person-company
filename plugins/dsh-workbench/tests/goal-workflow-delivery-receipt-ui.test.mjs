@@ -48,7 +48,8 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
       window.continuationPreviewCalls = [];
       const assigned = [];
       const reworkSteps = Array.from({ length: 12 }, (_, index) => ({ id: 'rework-step-' + index,
-        title: '合成返工步骤 ' + index, acceptance: '核对结果', status: index === 0 ? 'accepted' : 'planned', attempt: index === 0 ? 2 : 0 }));
+        title: '合成返工步骤 ' + index, acceptance: '核对结果', executionKind: 'file_write', requiredFiles: ['delivery.txt'],
+        status: index === 0 ? 'accepted' : 'planned', attempt: index === 0 ? 2 : 0 }));
       const historicalRework = { receiptId: 'historical-rework', status: 'finished', expiresAt: 0, executorUsed: 1, reviewerUsed: 1,
         additionalBudgets: { executorModelRequests: 1, reviewerModelRequests: 1, maxAdditionalDispatches: 2 }, tasks: [] };
       const adapter = {
@@ -72,7 +73,7 @@ it('reads only the workflow data needed by a child, existing plan, or new plan',
           if (id === 'child') return { handoffId: id, status: 'child', parentHandoffId: 'parent', steps: [] };
           if (id === 'parent') return { handoffId: id, status: 'active', steps: [] };
           if (id === 'rework-batch' || id === 'rework-fallback') return { handoffId: id, status: 'active',
-            steps: id === 'rework-batch' ? reworkSteps : reworkSteps.slice(0, 2) };
+            steps: [roleStep, ...(id === 'rework-batch' ? reworkSteps : reworkSteps.slice(0, 2))] };
           if (['control-stale', 'control-parent'].includes(id)) return { handoffId: id, status: 'active', steps: [
             { id: 'dispatch-step', title: '已派发的合成步骤', acceptance: '可核对', status: 'dispatched', attempt: 1, childHandoffId: child.id },
           ] };
@@ -796,7 +797,7 @@ it('returns from workflow child tasks to the actual opener even when it was not 
         step('dispatch', '已派发', { status: 'dispatched', childHandoffId: child.id, assigneeId: agent.id }),
         step('review', '复核交付', { reviewAssignment: { handoffId: review.id, reviewerAgentId: reviewer.id, status: 'pending' } }),
         step('collect', '收集交付', { collectionAssignment: { handoffId: collector.id, status: 'pending' } }),
-        step('rework', '复核返工', {}),
+        step('rework', '复核返工', { executionKind: 'file_write', requiredFiles: ['delivery.txt'] }),
         step('retry-review', '再次复核', { status: 'submitted', attempt: 2, attempts: [{ attempt: 2, resultDigest: currentDigest }],
           reviewAssignment: { handoffId: retryReview.id, reviewerAgentId: reviewer.id, status: 'pending',
             attempt: 2, reviewRound: 2, resultDigest: currentDigest, ...retryReview.execution } }),
@@ -1123,7 +1124,7 @@ async function withWorkflowDeliveryFixture(run) {
         const hasTwoFiles = hasHistoricalFiles || hasAcceptedOriginals || acceptanceScenario === 'two-file-acceptance';
         if (hasAcceptedOriginals) Object.assign(review, { attempt: 3, resultDigest: attempt.resultDigest,
           checks: [{ ...check, runEvidence: { ...check.runEvidence, reference: acceptedReport, status: 'passed' } }] });
-        const hasDeliveryFile = hasTwoFiles || ['stale-file', 'unbound-file', 'no-file-preview', 'review-owner-files'].includes(acceptanceScenario);
+         const hasDeliveryFile = hasTwoFiles || reworkScenario || ['stale-file', 'unbound-file', 'no-file-preview', 'review-owner-files'].includes(acceptanceScenario);
         const child = { ...task, id: 'fixture-child', goal: '合成交付文件', ...(dispatchScenario ? { execution: { status: 'pending' } } : {}) };
         if (ownerReviewScenario || skippedRunScenario || hasAcceptedOriginals) attempt.childHandoffId = child.id;
         const reviewer = { ...agent, id: 'fixture-reviewer', name: '合成复核者' };
@@ -1465,7 +1466,8 @@ async function withWorkflowDeliveryFixture(run) {
       await page.getByRole('region', { name: '需要你决定' }).getByRole('button', { name: /^查看待终验任务：/ }).click();
       const focus = acceptanceScenario === 'accepted-originals' ? '#workflow-delivery-acceptance-fixture-step:focus'
         : acceptanceScenario === 'no-file-preview' ? '#workflow-delivery-acceptance-fixture-step-source[open] summary:focus'
-        : ['stale-file', 'unbound-file', 'two-file-acceptance', 'historical-files'].includes(acceptanceScenario)
+         : acceptanceScenario?.startsWith('rework-link-')
+           || ['stale-file', 'unbound-file', 'two-file-acceptance', 'historical-files'].includes(acceptanceScenario)
           ? '#workflow-delivery-acceptance-fixture-step-files:focus' : '#workflow-delivery-acceptance-fixture-step > h6:focus';
       await page.locator(focus).waitFor();
       expect(await page.evaluate(() => window.workspaceReads)).toEqual({ overview: compact ? 1 : 0, full: compact ? 0 : 1,
