@@ -86,6 +86,8 @@ async function fixture({ splitGrants = false, textOnly = false, remainingStep = 
     await continuation.pause(root.id);
   }
   await continuation.onTerminal(childId, { reliableTerminal: true });
+  if (textOnly) store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'done',?)")
+    .run(childId, new Date().toISOString());
   if (splitGrants) {
     const renewal = await continuation.preview(root.id, assigned);
     await continuation.issue({ handoffId: root.id, ...assigned, expectedPreviewDigest: renewal.previewDigest,
@@ -99,7 +101,7 @@ async function fixture({ splitGrants = false, textOnly = false, remainingStep = 
   store.db.prepare('UPDATE workbench_goal_workflow_continuations SET model_requests=9,max_dispatches=4 WHERE grant_id=?').run(oldGrantId);
   for (const [id, usage] of [[childId, 5], [oldReviewId, 4]]) {
     store.db.prepare('UPDATE workbench_native_text_authorizations SET model_requests=? WHERE handoff_id=?').run(usage, id);
-    store.revokeNativeTextAuthorization(id, store.getNativeTextAuthorization(id).authorizationId);
+    if (!textOnly) store.revokeNativeTextAuthorization(id, store.getNativeTextAuthorization(id).authorizationId);
   }
   deps.startHandoff.mockClear(); deps.issueNativeAuthorization.mockClear();
   const recovery = continuation.failedReviewRecovery;
@@ -162,7 +164,10 @@ describe('failed independent review recovery integration (synthetic only)', () =
     expect(preview.files).toBeUndefined();
     const input = { ...f.input, expectedPreviewDigest: preview.previewDigest, expiresAt: Date.now() + 60_000 };
     await expect(f.recovery.approve({ ...input, maxModelRequests: 2 })).rejects.toThrow('failed-review-recovery-bounds-invalid');
+    expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeNull();
     const approved = await f.recovery.approve({ ...input, maxModelRequests: 1 });
+    expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeTruthy();
+    expect(f.store.getNativeTextAuthorization(f.childId).revokedAt).toBeTruthy();
     expect(f.deps.startHandoff).not.toHaveBeenCalled();
     await f.reopen();
     const start = () => f.recovery.start({ recoveryId: approved.recoveryId });
@@ -194,9 +199,7 @@ describe('failed independent review recovery integration (synthetic only)', () =
     }
     expect(f.continuation.get(f.root.id)).toMatchObject({ status: 'paused', reason: 'failed-review-recovery-finished' });
     expect(f.workflow.get(f.root.id).steps[1].status).toBe('planned');
-    await expect(f.continuation.preview(f.root.id, f.assigned)).rejects.toThrow('failed-review-recovery-explicit-scope-required');
-    const authorization = f.store.getNativeTextAuthorization(approved.handoffId);
-    f.store.revokeNativeTextAuthorization(approved.handoffId, authorization.authorizationId);
+    expect(f.store.getNativeTextAuthorization(approved.handoffId).revokedAt).toBeTruthy();
     const extension = await f.continuation.preview(f.root.id, f.assigned);
     expect(extension).toMatchObject({ finalTextReview: true, usedDispatches: 3 });
     await f.continuation.issue({ handoffId: f.root.id, ...f.assigned, expectedPreviewDigest: extension.previewDigest,

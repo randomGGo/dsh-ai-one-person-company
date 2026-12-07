@@ -1700,7 +1700,10 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       const recovery = JSON.parse(row.policy_json).failedReviewRecovery;
       if (recovery) {
         const allAccepted = recovery.textOnly && workflow.get(task.root_handoff_id)?.status === 'complete';
-        setStatus(task.root_handoff_id, allAccepted ? 'complete' : 'paused', allAccepted ? null : 'failed-review-recovery-finished');
+        store.transaction(() => {
+          if (recovery.textOnly) store.revokeNativeTextAuthorization(handoffId, task.authorization_id);
+          setStatus(task.root_handoff_id, allAccepted ? 'complete' : 'paused', allAccepted ? null : 'failed-review-recovery-finished');
+        });
         return get(task.root_handoff_id);
       }
       if (row.status === 'active' && row.expires_at > Date.now()) await advance(task.root_handoff_id);

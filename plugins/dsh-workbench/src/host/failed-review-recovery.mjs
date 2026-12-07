@@ -20,7 +20,7 @@ function participantFor(store, id, route) {
 }
 
 // This is evidence, not a revival of the old grant. Old sessions, grants, and counters are never rewritten.
-export function readFailedReviewRecoverySourceEvidence(store, binding) {
+export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTerminalTextAuthorization = false } = {}) {
   const source = store.getHandoff(binding.sourceHandoffId);
   const failed = store.getHandoff(binding.sourceReviewHandoffId);
   const sourceTask = taskFor(store, source?.id);
@@ -45,6 +45,7 @@ export function readFailedReviewRecoverySourceEvidence(store, binding) {
   const failedGrant = failed && store.getNativeTextAuthorization(failed.id);
   const sourceGrant = source && store.getNativeTextAuthorization(source.id);
   const queue = failed && store.db.prepare('SELECT state FROM workbench_execution_queue WHERE handoff_id=?').get(failed.id);
+  const canRetire = binding.textOnly && allowTerminalTextAuthorization && source?.execution.queue?.state === 'done';
   if (!source || source.execution.status !== 'completed' || !source.execution.result
     || source.execution.sessionId !== binding.sourceSessionId || source.execution.requestId !== binding.sourceRequestId
     || !failed || failed.execution.status !== 'failed' || failed.execution.result !== null
@@ -56,8 +57,8 @@ export function readFailedReviewRecoverySourceEvidence(store, binding) {
     || sourceTask.role !== 'executor' || sourceTask.status !== 'completed' || failedTask.role !== 'reviewer' || failedTask.status !== 'completed'
     || sourceTask.step_id !== binding.stepId || failedTask.step_id !== binding.stepId
     || sourceTask.attempt !== binding.attempt || failedTask.attempt !== binding.attempt
-    || failedGrant?.authorizationId !== failedTask.authorization_id || !failedGrant?.revokedAt
-    || sourceGrant?.authorizationId !== sourceTask.authorization_id || !sourceGrant?.revokedAt
+    || failedGrant?.authorizationId !== failedTask.authorization_id || !failedGrant?.revokedAt && !canRetire
+    || sourceGrant?.authorizationId !== sourceTask.authorization_id || !sourceGrant?.revokedAt && !canRetire
     || sourceGrant.allowDshFileTools !== !binding.textOnly
     || source.execution.promptIntentAuthorizationId !== sourceGrant.authorizationId
     || source.execution.promptIntentSessionId !== binding.sourceSessionId || source.execution.promptIntentRequestId !== binding.sourceRequestId
@@ -172,7 +173,7 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       if (typeof submittedBy.grantId !== 'string' || !submittedBy.grantId) fail();
       binding.sourceExecutorGrantId = submittedBy.grantId;
     }
-    const evidence = readFailedReviewRecoverySourceEvidence(store, binding);
+    const evidence = readFailedReviewRecoverySourceEvidence(store, binding, { allowTerminalTextAuthorization: textOnly });
     if (!textOnly) {
       const sourceChoice = store.getManagedSessionExecutionChoice(source.id);
       const selection = policy.fileTools.selection;
@@ -234,13 +235,11 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     const requestId = randomUUID();
     const grantId = randomUUID();
     const now = new Date().toISOString();
-    const confirmed = readPreviewState(input, current.participant);
-    if (hash(confirmed) !== current.previewDigest) fail();
     const b = { ...current, recoveryId, requestId, previewDigest: current.previewDigest,
       additionalModelRequests: input.maxModelRequests, additionalDispatches: 1 };
     delete b.policy; delete b.parentStamp; delete b.participant; delete b.maxAdditionalModelRequests; delete b.maxAdditionalDispatches;
     const policy = { ...current.policy, failedReviewRecovery: b };
-    workflow.reserveFailedReviewRound(input.handoffId, input.stepId, {
+    const reserve = () => workflow.reserveFailedReviewRound(input.handoffId, input.stepId, {
       sourceReviewHandoffId: current.sourceReviewHandoffId, expectedResultDigest: current.resultDigest,
       reviewRound: current.reviewRound, requestId, reviewerAgentId: current.reviewerAgentId, grantId,
     }, ({ handoff }) => {
@@ -259,6 +258,18 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       store.db.prepare(`INSERT INTO workbench_goal_workflow_continuation_events
         (event_key,root_handoff_id,grant_id,task_handoff_id,task_request_id,event_type,event_json,created_at)
         VALUES (?,?,?,?,?,'failed-review-recovery-approved',?,?)`).run(recoveryId,input.handoffId,grantId,handoff.id,requestId,JSON.stringify(b),now);
+    });
+    store.transaction(() => {
+      const confirmed = readPreviewState(input, current.participant);
+      if (hash(confirmed) !== current.previewDigest) fail();
+      if (b.textOnly) {
+        const evidence = readFailedReviewRecoverySourceEvidence(store, b, { allowTerminalTextAuthorization: true });
+        if (hash(evidence) !== b.sourceEvidenceDigest) fail();
+        store.revokeNativeTextAuthorization(b.sourceHandoffId, evidence.sourceGrant.authorizationId);
+        store.revokeNativeTextAuthorization(b.sourceReviewHandoffId, evidence.failedGrant.authorizationId);
+        b.sourceEvidenceDigest = hash(readFailedReviewRecoverySourceEvidence(store, b));
+      }
+      reserve();
     });
     return publicRecovery(latest(store, input.handoffId));
   }
