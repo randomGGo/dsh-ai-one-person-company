@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 const route = { provider: 'synthetic-provider', model: 'synthetic-model', modelSelection: { source: 'dsh-default', selection: null } };
 
-async function fixture({ splitGrants = false } = {}) {
+async function fixture({ splitGrants = false, textOnly = false, remainingStep = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'failed-review-recovery-'));
   directories.push(directory);
   const workspace = path.join(directory, 'workspace');
@@ -42,18 +42,21 @@ async function fixture({ splitGrants = false } = {}) {
     parentHandoffId: parentHandoff.id, stepId: step.id, attempt: step.attempt, resultDigest: step.attempts.at(-1).resultDigest,
   }) });
   let workflow = makeWorkflow();
-  const planned = workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized', steps: [{ title: '提交合成文件', acceptance: '文件可读', requiredFiles: ['result.mjs'] }] });
+  const planned = workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized', steps: [
+    textOnly ? { title: '提交合成文字', acceptance: '正文清晰' } : { title: '提交合成文件', acceptance: '文件可读', requiredFiles: ['result.mjs'] },
+    ...(remainingStep ? [{ title: '接手已审正文', acceptance: '说明后续步骤' }] : []),
+  ] });
   const stepId = planned.steps[0].id;
   const deps = {
     isOwnerAction: () => true, workspaceMatches: () => true, resolveRoute: async () => route,
     issueNativeAuthorization: vi.fn(async ({ handoff, grant, participant, goalWorkflowStage }) => {
       const preview = store.previewNativeTextAuthorization({ handoffId: handoff.id, provider: participant.provider,
-        model: participant.model, allowDshFileTools: true, goalWorkflowStage });
+        model: participant.model, allowDshFileTools: !textOnly, goalWorkflowStage });
       return store.issueNativeTextAuthorization({ handoffId: handoff.id, authorizationId: randomUUID(),
         provider: participant.provider, model: participant.model, modelSelection: preview.modelSelection,
-        expectedPreviewDigest: preview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: true }),
+        expectedPreviewDigest: preview.previewDigest({ allowArchiveExcerpts: false, allowDshFileTools: !textOnly }),
         expiresAt: grant.expiresAt, maxModelRequests: grant.maxModelRequests,
-        allowArchiveExcerpts: false, allowDshFileTools: true,
+        allowArchiveExcerpts: false, allowDshFileTools: !textOnly,
         snapshotDigest: preview.snapshotDigest, instructionsDigest: preview.instructionsDigest, goalWorkflowStage });
     }),
     startHandoff: vi.fn(async (id) => {
@@ -66,7 +69,9 @@ async function fixture({ splitGrants = false } = {}) {
   const continuation = createGoalWorkflowContinuation({ store, workflow, ...deps });
   const selection = { workspaceId: 'synthetic-workspace', workspacePath: workspace, workspaceCanonicalPath: fs.realpathSync.native(workspace),
     permissionPreset: 'workspace-write', presetSpec: { sandbox: 'workspace-write', approval: 'ask' } };
-  const assigned = { assigneeAgentIds: { [stepId]: worker.id }, reviewerAgentIds: { [stepId]: reviewer.id }, fileTools: selection };
+  const assigned = { assigneeAgentIds: Object.fromEntries(planned.steps.map(step => [step.id, worker.id])),
+    reviewerAgentIds: Object.fromEntries(planned.steps.map(step => [step.id, reviewer.id])),
+    ...(textOnly ? {} : { fileTools: selection }) };
   const originalPreview = await continuation.preview(root.id, assigned);
   await continuation.issue({ handoffId: root.id, ...assigned, expectedPreviewDigest: originalPreview.previewDigest,
     expiresAt: Date.now() + 3_600_000, maxModelRequests: splitGrants ? 5 : 16, maxDispatches: splitGrants ? 1 : 2 });
@@ -74,11 +79,15 @@ async function fixture({ splitGrants = false } = {}) {
   store.db.prepare(`UPDATE workbench_handoffs SET execution_status='completed',execution_result_json=? WHERE id=?`)
     .run(JSON.stringify({ summary: '合成文件已提交', metrics: [] }), childId);
   const executorGrantId = continuation.get(root.id).grantId;
+  if (textOnly) store.db.prepare("UPDATE workbench_goal_workflow_continuations SET policy_json=json_set(policy_json,'$.finalTextReview',json('true')) WHERE grant_id=?")
+    .run(executorGrantId);
   if (splitGrants) {
     store.db.prepare('UPDATE workbench_goal_workflow_continuations SET model_requests=5 WHERE grant_id=?').run(executorGrantId);
     await continuation.pause(root.id);
   }
   await continuation.onTerminal(childId, { reliableTerminal: true });
+  if (textOnly) store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'done',?)")
+    .run(childId, new Date().toISOString());
   if (splitGrants) {
     const renewal = await continuation.preview(root.id, assigned);
     await continuation.issue({ handoffId: root.id, ...assigned, expectedPreviewDigest: renewal.previewDigest,
@@ -92,12 +101,12 @@ async function fixture({ splitGrants = false } = {}) {
   store.db.prepare('UPDATE workbench_goal_workflow_continuations SET model_requests=9,max_dispatches=4 WHERE grant_id=?').run(oldGrantId);
   for (const [id, usage] of [[childId, 5], [oldReviewId, 4]]) {
     store.db.prepare('UPDATE workbench_native_text_authorizations SET model_requests=? WHERE handoff_id=?').run(usage, id);
-    store.revokeNativeTextAuthorization(id, store.getNativeTextAuthorization(id).authorizationId);
+    if (!textOnly) store.revokeNativeTextAuthorization(id, store.getNativeTextAuthorization(id).authorizationId);
   }
   deps.startHandoff.mockClear(); deps.issueNativeAuthorization.mockClear();
   const recovery = continuation.failedReviewRecovery;
   const input = { handoffId: root.id, stepId };
-  const f = { store, workflow, continuation, recovery, deps, input, root, stepId, childId, oldReviewId, oldGrantId, executorGrantId, reviewer, workspace };
+  const f = { store, workflow, continuation, recovery, deps, input, root, stepId, childId, oldReviewId, oldGrantId, executorGrantId, reviewer, workspace, assigned };
   f.reopen = async () => {
     for (const scheduler of schedulers.splice(0)) { scheduler.close(); await scheduler.idle(); }
     store.close(); stores.splice(stores.indexOf(store), 1);
@@ -145,6 +154,60 @@ async function fillSchedulerSlot(f) {
 }
 
 describe('failed independent review recovery integration (synthetic only)', () => {
+  it.each([false, true])('reopens exact pure text using one request with subsequent step=%s', async (remainingStep) => {
+    const f = await fixture({ textOnly: true, remainingStep });
+    const result = f.workflow.get(f.root.id).steps[0].result;
+    const originalPolicy = f.continuation.get(f.root.id).policy;
+    const preview = await f.recovery.preview(f.input);
+    expect(preview).toMatchObject({ textOnly: true, maxAdditionalModelRequests: 1, usedModelRequests: 9,
+      sourceHandoffId: f.childId, sourceReviewHandoffId: f.oldReviewId, reviewRound: 2 });
+    expect(preview.files).toBeUndefined();
+    const input = { ...f.input, expectedPreviewDigest: preview.previewDigest, expiresAt: Date.now() + 60_000 };
+    await expect(f.recovery.approve({ ...input, maxModelRequests: 2 })).rejects.toThrow('failed-review-recovery-bounds-invalid');
+    expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeNull();
+    const approved = await f.recovery.approve({ ...input, maxModelRequests: 1 });
+    expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeTruthy();
+    expect(f.store.getNativeTextAuthorization(f.childId).revokedAt).toBeTruthy();
+    expect(f.deps.startHandoff).not.toHaveBeenCalled();
+    await f.reopen();
+    const start = () => f.recovery.start({ recoveryId: approved.recoveryId });
+    expect(await start()).toMatchObject({ status: 'started', textOnly: true, additionalModelRequests: 1 });
+    expect(await start()).toMatchObject({ status: 'started' });
+    expect(f.deps.startHandoff.mock.calls).toEqual([[approved.handoffId]]);
+    expect(f.store.getNativeTextAuthorization(approved.handoffId)).toMatchObject({ maxModelRequests: 1,
+      allowDshFileTools: false, allowArchiveExcerpts: false, goalWorkflowStage: { finalTextReview: true } });
+    const policy = f.continuation.get(f.root.id).policy;
+    expect(verifyFailedReviewRecoveryBinding(f.store, policy, approved.handoffId)).toBe(true);
+    expect(f.workflow.get(f.root.id).steps[0].result).toEqual(result);
+    expect(f.store.getHandoff(f.oldReviewId).execution.status).toBe('failed');
+    expect(JSON.parse(f.store.db.prepare('SELECT policy_json FROM workbench_goal_workflow_continuations WHERE grant_id=?')
+      .get(f.oldGrantId).policy_json)).toEqual(originalPolicy);
+    const step = f.workflow.get(f.root.id).steps[0];
+    const review = { decision: 'accept', note: '正文清晰',
+      checks: step.acceptanceItems.map(item => ({ itemId: item.id, status: 'passed', evidence: '正文可读' })) };
+    f.store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'claimed',?)")
+      .run(approved.handoffId, new Date().toISOString());
+    f.store.db.prepare('UPDATE workbench_native_text_authorizations SET model_requests=1 WHERE handoff_id=?').run(approved.handoffId);
+    const { sessionId, requestId } = f.store.getHandoff(approved.handoffId).execution;
+    f.continuation.completeNativeExecutionResult(approved.handoffId, sessionId, { summary: JSON.stringify(review), metrics: [] }, requestId);
+    await f.continuation.onTerminal(approved.handoffId, { reliableTerminal: true });
+    expect(f.workflow.get(f.root.id).steps[0]).toMatchObject({ status: 'accepted', review: { decision: 'accept' } });
+    expect(f.deps.startHandoff).toHaveBeenCalledTimes(1);
+    if (!remainingStep) {
+      expect(f.continuation.get(f.root.id)).toMatchObject({ status: 'complete', reason: null });
+      return;
+    }
+    expect(f.continuation.get(f.root.id)).toMatchObject({ status: 'paused', reason: 'failed-review-recovery-finished' });
+    expect(f.workflow.get(f.root.id).steps[1].status).toBe('planned');
+    expect(f.store.getNativeTextAuthorization(approved.handoffId).revokedAt).toBeTruthy();
+    const extension = await f.continuation.preview(f.root.id, f.assigned);
+    expect(extension).toMatchObject({ finalTextReview: true, usedDispatches: 3 });
+    await f.continuation.issue({ handoffId: f.root.id, ...f.assigned, expectedPreviewDigest: extension.previewDigest,
+      expiresAt: Date.now() + 60_000, maxModelRequests: 13, maxDispatches: extension.maxDispatches });
+    const later = f.workflow.get(f.root.id).steps[1];
+    expect(later.status).toBe('dispatched');
+    expect(f.deps.startHandoff.mock.calls).toEqual([[approved.handoffId], [later.childHandoffId]]);
+  });
   it('reopens only the failed review when its grant renews the completed executor grant', async () => {
     const f = await fixture({ splitGrants: true });
     expect(f.executorGrantId).not.toBe(f.oldGrantId);

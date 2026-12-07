@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { goalWorkflowAgentContextDigest, goalWorkflowPlanDigest } from '../shared/goal-workflow-plan.mjs';
 import { goalWorkflowRequestIdFor } from './goal-workflow.mjs';
-import { createFailedReviewRecovery, failedReviewRecoveryStatus } from './failed-review-recovery.mjs';
+import { createFailedReviewRecovery, failedReviewRecoveryStatus, verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 
@@ -304,7 +304,24 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const plan = workflow.get(handoffId);
     const previous = getRow(handoffId);
     const previousPolicy = previous ? JSON.parse(previous.policy_json) : null;
-    if (previousPolicy?.failedReviewRecovery) throw new Error('failed-review-recovery-explicit-scope-required');
+    const recovered = previousPolicy?.failedReviewRecovery;
+    if (recovered) {
+      const reviewTask = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(recovered.handoffId);
+      const stage = plan?.steps?.find(step => step.id === recovered.stepId);
+      const native = store.getNativeTextAuthorization(recovered.handoffId);
+      const execution = store.getHandoff(recovered.handoffId)?.execution;
+      if (!recovered.textOnly || fileTools || previous.reason !== 'failed-review-recovery-finished'
+        || stage?.status !== 'accepted' || stage.review?.decision !== 'accept' || stage.review?.reviewTask?.handoffId !== recovered.handoffId
+        || reviewTask?.status !== 'completed' || reviewTask.activation_state !== 'started' || reviewTask.grant_id !== previous.grant_id
+        || native?.authorizationId !== reviewTask.authorization_id || !native.revokedAt || !native.goalWorkflowStage?.finalTextReview
+        || execution?.status !== 'completed' || execution.queue?.state !== 'done' || !execution.promptIntentAt
+        || execution.sessionId !== reviewTask.session_id || execution.sessionId !== stage.review.reviewTask.sessionId
+        || execution.requestId !== stage.review.reviewTask.requestId || execution.promptIntentSessionId !== execution.sessionId
+        || execution.promptIntentRequestId !== execution.requestId || execution.promptIntentAuthorizationId !== native.authorizationId) {
+        throw new Error('failed-review-recovery-explicit-scope-required');
+      }
+      verifyFailedReviewRecoveryBinding(store, previousPolicy, recovered.handoffId, { allowDecided: true });
+    }
     const recoveryTask = verifyOwnerRecoveryEvidence(handoffId, ownerRecoveryEvidence);
     const unopenedRoot = root?.execution?.status === 'pending' && !root.execution.sessionId && !root.execution.requestId
       && !root.execution.promptIntentAt && !root.execution.queue;
@@ -514,8 +531,9 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         WHERE json_extract(p.receipt_json,'$.handoffId')=? AND (a.pause_reason IS NULL OR a.pause_reason='needs-file-workspace')`).get(root.id)
       ? { ...(!fileToolsBinding ? { finalTextReview: true } : {}),
           ...(rememberedWorkspaceScopeId ? { rememberedWorkspaceScopeId } : {}) } : null;
-    const finalTextReview = !routineRework && previous?.reason === 'owner-delivery-returned'
-      && previousPolicy?.routineRework?.finalTextReview === true && !fileToolsBinding
+    const finalTextReview = !routineRework && !fileToolsBinding
+      && (recovered?.textOnly || previous?.reason === 'owner-delivery-returned'
+        && (previousPolicy?.routineRework?.finalTextReview === true || previousPolicy?.finalTextReview === true))
       && plan.steps.every((step) => step.executionKind === 'local_text' && !step.requiredFiles?.length);
     const policy = { version: 1, rootHandoffId: root.id, goal: root.goal, cardId: root.cardId,
       projectName: root.snapshot.card?.projectName ?? null, agentId: root.agentId,
@@ -1679,8 +1697,13 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         }
         store.db.prepare(`UPDATE workbench_goal_workflow_continuation_tasks SET status='completed' WHERE request_id=?`).run(task.request_id);
       }
-      if (JSON.parse(row.policy_json).failedReviewRecovery) {
-        setStatus(task.root_handoff_id, 'paused', 'failed-review-recovery-finished');
+      const recovery = JSON.parse(row.policy_json).failedReviewRecovery;
+      if (recovery) {
+        const allAccepted = recovery.textOnly && workflow.get(task.root_handoff_id)?.status === 'complete';
+        store.transaction(() => {
+          if (recovery.textOnly) store.revokeNativeTextAuthorization(handoffId, task.authorization_id);
+          setStatus(task.root_handoff_id, allAccepted ? 'complete' : 'paused', allAccepted ? null : 'failed-review-recovery-finished');
+        });
         return get(task.root_handoff_id);
       }
       if (row.status === 'active' && row.expires_at > Date.now()) await advance(task.root_handoff_id);
