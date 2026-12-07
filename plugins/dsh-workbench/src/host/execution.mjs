@@ -1058,10 +1058,10 @@ export class HandoffExecutor {
     try {
       const snapshot = this.store.getHandoff(handoffId)?.snapshot;
       const authorization = nativeText ? this.store.getNativeTextAuthorization(handoffId) : null;
-      const staffingQuery = snapshot?.purpose === 'query' && snapshot.ceoStaffingScope
+      const planningQuery = snapshot?.purpose === 'query' && (snapshot.ceoPlanScope || snapshot.ceoStaffingScope)
         && authorization?.allowDshFileTools === false && authorization.allowArchiveExcerpts === false;
       const textRework = authorization?.goalWorkflowStage?.recoveredTextRework === true;
-      const toolFree = authorization?.goalWorkflowStage?.finalTextReview === true || staffingQuery;
+      const toolFree = authorization?.goalWorkflowStage?.finalTextReview === true || planningQuery;
       if ((toolFree || textRework) && typeof agent.ctx.tools?.restrict !== 'function') {
         throw new Error('native-text-tool-restriction-unavailable');
       }

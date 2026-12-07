@@ -113,6 +113,7 @@ function createRuntime() {
           },
           tools: {
             modeFor: () => 'native',
+            restrict: vi.fn(() => vi.fn()),
             register(definition) { toolDefinitions.set(definition.name, definition); return () => toolDefinitions.delete(definition.name); },
             get: (name, owner) => owner === agent ? toolDefinitions.get(name) : undefined,
           },
@@ -2302,6 +2303,7 @@ describe('Native text host product integration', () => {
       expect(agent.ctx.tools.get('workbench_manage_goal_workflow', agent)).toBeUndefined();
       expect(agent.ctx.tools.get('workbench_delegate_temporary_subagent', agent)).toBeUndefined();
       expect(agent.ctx.tools.get('workbench_save_task_checkpoint', agent)).toBeDefined();
+      expect(agent.ctx.tools.restrict).not.toHaveBeenCalled();
       expect(() => f.runtime.agentRegistry.withInitiator(agent,
         () => f.executor.resolveCurrentAgentContext({ action: 'employee-subagent' }))).toThrow('query-business-tool-forbidden');
       expect(f.executor.allowsGovernanceToolExecution({ agent, name: 'workbench_task_memory' })).toBe(false);
@@ -2366,6 +2368,8 @@ describe('Native text host product integration', () => {
       await authorize(prepared.handoffId);
       const starting = f.executor.start(prepared.handoffId);
       const { request, agent } = await waitForPrompt(f, starting);
+      expect(agent.ctx.tools.restrict).toHaveBeenCalledExactlyOnceWith({ allow: [] });
+      expect(agent.ctx.tools.get('workbench_save_task_checkpoint', agent)).toBeUndefined();
       projectPromptRequest(f, agent, request);
       const prompt = request.content[0].text;
       expect(prompt).toContain(goal);
@@ -2395,6 +2399,7 @@ describe('Native text host product integration', () => {
         { type: 'event', event: { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
       ] });
       await vi.waitFor(() => expect(f.store.getHandoff(prepared.handoffId).execution.status).toBe('completed'));
+      expect(agent.ctx.tools.restrict.mock.results[0].value).toHaveBeenCalledTimes(1);
       const ready = await invoke('getCeoGoalPlan', input);
       expect(ready).toMatchObject({ status: 'ready', proposal: plan });
       expect(f.store.listUnassignedTargets({ includeHandoffIds: true }).find(item => item.id === target.id).handoffId).toBeNull();
