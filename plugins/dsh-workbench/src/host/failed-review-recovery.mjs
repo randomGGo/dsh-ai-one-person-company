@@ -24,7 +24,7 @@ function participantFor(store, id, route) {
 }
 
 // This is evidence, not a revival of the old grant. Old sessions, grants, and counters are never rewritten.
-export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTerminalTextAuthorization = false } = {}) {
+export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTerminalAuthorizationRetirement = false } = {}) {
   const source = store.getHandoff(binding.sourceHandoffId);
   const failed = store.getHandoff(binding.sourceReviewHandoffId);
   const sourceTask = taskFor(store, source?.id);
@@ -49,7 +49,9 @@ export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTe
   const failedGrant = failed && store.getNativeTextAuthorization(failed.id);
   const sourceGrant = source && store.getNativeTextAuthorization(source.id);
   const queue = failed && store.db.prepare('SELECT state FROM workbench_execution_queue WHERE handoff_id=?').get(failed.id);
-  const canRetire = binding.textOnly && allowTerminalTextAuthorization && source?.execution.queue?.state === 'done';
+  const fileRetirement = binding.retireTerminalFileAuthorizations === true;
+  const canRetire = allowTerminalAuthorizationRetirement && (binding.textOnly || fileRetirement)
+    && source?.execution.queue?.state === 'done';
   if (!source || source.execution.status !== 'completed' || !source.execution.result
     || source.execution.sessionId !== binding.sourceSessionId || source.execution.requestId !== binding.sourceRequestId
     || !failed || failed.execution.status !== 'failed' || failed.execution.result !== null
@@ -69,7 +71,7 @@ export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTe
     || sourceGrant.goalWorkflowStage?.grantId !== executorGrantId || sourceGrant.goalWorkflowStage?.role !== 'executor'
     || sourceGrant.goalWorkflowStage?.stepId !== binding.stepId || sourceGrant.goalWorkflowStage?.attempt !== binding.attempt) fail();
   let executorTerminal;
-  if (executorParent || binding.textOnly) {
+  if (executorParent || binding.textOnly || fileRetirement) {
     const stage = failedGrant.goalWorkflowStage;
     if (stage?.grantId !== parent.grant_id || stage.rootHandoffId !== binding.rootHandoffId
       || stage.role !== 'reviewer' || stage.stepId !== binding.stepId || stage.attempt !== binding.attempt
@@ -83,6 +85,8 @@ export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTe
     if (binding.textOnly && (!supportsTextReview(JSON.parse(parent.policy_json)) || !stage.finalTextReview
       || failedGrant.allowDshFileTools || sourceGrant.allowArchiveExcerpts || failedGrant.allowArchiveExcerpts
       || failedGrant.modelRequests < 1)) fail();
+    if (fileRetirement && (source.execution.queue?.state !== 'done' || !failedGrant.allowDshFileTools
+      || sourceGrant.grantHandoffId !== source.id || failedGrant.grantHandoffId !== failed.id)) fail();
     // The continuation task request and the DSH execution request have distinct IDs.
     executorTerminal = store.db.prepare(`SELECT event_json FROM workbench_goal_workflow_continuation_events
       WHERE grant_id=? AND task_handoff_id=? AND task_request_id=? AND session_id=? AND event_type='task-terminal-completed'`).all(
@@ -98,7 +102,7 @@ export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTe
   if (!terminal.some((row) => JSON.parse(row.event_json).sourceExecutionRequestId === failed.execution.requestId)) fail();
   return { sourceExecution: source.execution, sourceSnapshot: source.snapshot, failedExecution: failed.execution,
     failedSnapshot: failed.snapshot, sourceTask, failedTask, parent, sourceGrant, failedGrant, terminal,
-    ...(executorParent || binding.textOnly ? { executorParent, executorTerminal } : {}),
+    ...(executorParent || binding.textOnly || fileRetirement ? { executorParent, executorTerminal } : {}),
     sourceChoice: store.getManagedSessionExecutionChoice(source.id), failedChoice: store.getManagedSessionExecutionChoice(failed.id) };
 }
 
@@ -193,7 +197,11 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       if (typeof submittedBy.grantId !== 'string' || !submittedBy.grantId) fail();
       binding.sourceExecutorGrantId = submittedBy.grantId;
     }
-    const evidence = readFailedReviewRecoverySourceEvidence(store, binding, { allowTerminalTextAuthorization: textOnly });
+    if (!textOnly && source && [source.id, assignment.handoffId].some(id => {
+      const authorization = store.getNativeTextAuthorization(id);
+      return authorization && !authorization.revokedAt;
+    })) binding.retireTerminalFileAuthorizations = true;
+    const evidence = readFailedReviewRecoverySourceEvidence(store, binding, { allowTerminalAuthorizationRetirement: true });
     if (!textOnly) {
       const sourceChoice = store.getManagedSessionExecutionChoice(source.id);
       const selection = policy.fileTools.selection;
@@ -287,11 +295,12 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     store.transaction(() => {
       const confirmed = readPreviewState(input, current.participant);
       if (hash(confirmed) !== current.previewDigest) fail();
-      if (b.textOnly) {
-        const evidence = readFailedReviewRecoverySourceEvidence(store, b, { allowTerminalTextAuthorization: true });
+      if (b.textOnly || b.retireTerminalFileAuthorizations) {
+        const evidence = readFailedReviewRecoverySourceEvidence(store, b, { allowTerminalAuthorizationRetirement: true });
         if (hash(evidence) !== b.sourceEvidenceDigest) fail();
-        store.revokeNativeTextAuthorization(b.sourceHandoffId, evidence.sourceGrant.authorizationId);
-        store.revokeNativeTextAuthorization(b.sourceReviewHandoffId, evidence.failedGrant.authorizationId);
+        for (const [handoffId, authorization] of [[b.sourceHandoffId, evidence.sourceGrant], [b.sourceReviewHandoffId, evidence.failedGrant]]) {
+          if (!authorization.revokedAt && !store.revokeNativeTextAuthorization(handoffId, authorization.authorizationId).revoked) fail();
+        }
         b.sourceEvidenceDigest = hash(readFailedReviewRecoverySourceEvidence(store, b));
       }
       reserve();
@@ -347,7 +356,8 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       verifyFailedReviewRecoveryBinding(store,policy,handoff.id);
       if (store.db.prepare('SELECT status FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(row.grant_id)?.status !== 'active') fail();
       store.db.prepare('UPDATE workbench_goal_workflow_continuation_tasks SET authorization_id=? WHERE handoff_id=? AND activation_claim_id=?').run(authorizationId,handoff.id,recoveryId);
-      if (!b.textOnly) store.chooseNewSessionForHandoff(handoff.id,policy.fileTools.selection);
+      if (!b.textOnly) store.chooseNewSessionForHandoff(handoff.id, { ...policy.fileTools.selection,
+        permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' } });
       await startHandoff(handoff.id);
       const launched = store.getHandoff(handoff.id);
       const settledParent = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuations WHERE grant_id=?').get(row.grant_id);

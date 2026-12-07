@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 const route = { provider: 'synthetic-provider', model: 'synthetic-model', modelSelection: { source: 'dsh-default', selection: null } };
 
-async function fixture({ splitGrants = false, textOnly = false, remainingStep = false } = {}) {
+async function fixture({ splitGrants = false, textOnly = false, remainingStep = false, fileTerminalGrants = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'failed-review-recovery-'));
   directories.push(directory);
   const workspace = path.join(directory, 'workspace');
@@ -86,7 +86,7 @@ async function fixture({ splitGrants = false, textOnly = false, remainingStep = 
     await continuation.pause(root.id);
   }
   await continuation.onTerminal(childId, { reliableTerminal: true });
-  if (textOnly) store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'done',?)")
+  if (textOnly || fileTerminalGrants) store.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES (?,'done',?)")
     .run(childId, new Date().toISOString());
   if (splitGrants) {
     const renewal = await continuation.preview(root.id, assigned);
@@ -101,7 +101,7 @@ async function fixture({ splitGrants = false, textOnly = false, remainingStep = 
   store.db.prepare('UPDATE workbench_goal_workflow_continuations SET model_requests=9,max_dispatches=4 WHERE grant_id=?').run(oldGrantId);
   for (const [id, usage] of [[childId, 5], [oldReviewId, 4]]) {
     store.db.prepare('UPDATE workbench_native_text_authorizations SET model_requests=? WHERE handoff_id=?').run(usage, id);
-    if (!textOnly) store.revokeNativeTextAuthorization(id, store.getNativeTextAuthorization(id).authorizationId);
+    if (!textOnly && !fileTerminalGrants) store.revokeNativeTextAuthorization(id, store.getNativeTextAuthorization(id).authorizationId);
   }
   deps.startHandoff.mockClear(); deps.issueNativeAuthorization.mockClear();
   const recovery = continuation.failedReviewRecovery;
@@ -274,6 +274,7 @@ describe('failed independent review recovery integration (synthetic only)', () =
     expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeTruthy();
     expect(f.store.getNativeTextAuthorization(f.childId).revokedAt).toBeTruthy();
     expect(f.deps.startHandoff).not.toHaveBeenCalled();
+    expect(f.store.getNativeTextAuthorization(approved.handoffId)).toBeNull();
     await f.reopen();
     const start = () => f.recovery.start({ recoveryId: approved.recoveryId });
     expect(await start()).toMatchObject({ status: 'started', textOnly: true, additionalModelRequests: 1 });
@@ -690,11 +691,50 @@ describe('failed independent review recovery integration (synthetic only)', () =
     await expect(f.recovery.preview(f.input)).rejects.toThrow();
     expect(f.deps.startHandoff).not.toHaveBeenCalled();
   });
-  it('rejects an old reviewer grant which has not been revoked', async () => {
+  it('rejects an unrevoked old reviewer grant without a terminal executor queue receipt', async () => {
     const f = await fixture();
     f.store.db.prepare('UPDATE workbench_native_text_authorizations SET revoked_at=NULL WHERE handoff_id=?').run(f.oldReviewId);
     await expect(f.recovery.preview(f.input)).rejects.toThrow();
     expect(f.deps.startHandoff).not.toHaveBeenCalled();
+  });
+  it('retires fully bound terminal file grants only when the owner approves a replacement review', async () => {
+    const f = await fixture({ fileTerminalGrants: true });
+    const originalFile = fs.readFileSync(path.join(f.workspace, 'result.mjs'));
+    const preview = await f.recovery.preview(f.input);
+    expect(preview.files.files.map(file => file.path)).toEqual(['result.mjs']);
+    expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeNull();
+    expect(f.store.getNativeTextAuthorization(f.childId).revokedAt).toBeNull();
+    const approved = await f.recovery.approve({ ...f.input, expectedPreviewDigest: preview.previewDigest,
+      maxModelRequests: 4, expiresAt: Date.now() + 60_000 });
+    expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeTruthy();
+    expect(f.store.getNativeTextAuthorization(f.childId).revokedAt).toBeTruthy();
+    expect(f.deps.startHandoff).not.toHaveBeenCalled();
+    expect(await f.recovery.start({ recoveryId: approved.recoveryId })).toMatchObject({ status: 'started' });
+    expect(f.deps.startHandoff).toHaveBeenCalledExactlyOnceWith(approved.handoffId);
+    expect(f.store.getNativeTextAuthorization(approved.handoffId).goalWorkflowStage.role).toBe('reviewer');
+    expect(f.store.getManagedSessionExecutionChoice(approved.handoffId).nativeSessionSettings)
+      .toMatchObject({ ...f.assigned.fileTools, permissionPreset: 'read-only', presetSpec: { sandbox: 'read-only', approval: 'ask' } });
+    expect(fs.readFileSync(path.join(f.workspace, 'result.mjs'))).toEqual(originalFile);
+  });
+  it('does not retire a terminal file grant if the exact executor event is missing', async () => {
+    const f = await fixture({ fileTerminalGrants: true });
+    f.store.db.prepare("DELETE FROM workbench_goal_workflow_continuation_events WHERE task_handoff_id=? AND event_type='task-terminal-completed'")
+      .run(f.childId);
+    await expect(f.recovery.preview(f.input)).rejects.toThrow('failed-review-recovery-binding-stale');
+    expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeNull();
+    expect(f.store.getNativeTextAuthorization(f.childId).revokedAt).toBeNull();
+  });
+  it('rolls back terminal file grant retirement if the second revocation cannot be verified', async () => {
+    const f = await fixture({ fileTerminalGrants: true });
+    const preview = await f.recovery.preview(f.input);
+    const revoke = f.store.revokeNativeTextAuthorization.bind(f.store);
+    vi.spyOn(f.store, 'revokeNativeTextAuthorization').mockImplementation((id, authorizationId) =>
+      id === f.oldReviewId ? { revoked: false } : revoke(id, authorizationId));
+    await expect(f.recovery.approve({ ...f.input, expectedPreviewDigest: preview.previewDigest,
+      maxModelRequests: 4, expiresAt: Date.now() + 60_000 })).rejects.toThrow('failed-review-recovery-binding-stale');
+    expect(f.store.getNativeTextAuthorization(f.oldReviewId).revokedAt).toBeNull();
+    expect(f.store.getNativeTextAuthorization(f.childId).revokedAt).toBeNull();
+    expect(f.workflow.get(f.root.id).steps[0].reviewAssignment.handoffId).toBe(f.oldReviewId);
   });
   it('returns the same recovery for simultaneous identical approvals', async () => {
     const f = await fixture(); const preview = await f.recovery.preview(f.input);
@@ -813,12 +853,13 @@ describe('failed independent review recovery integration (synthetic only)', () =
       const policy = f.continuation.get(f.root.id).policy, binding = policy.failedReviewRecovery;
       const selection = policy.fileTools.selection;
       const session = { id: reviewer.execution.sessionId, header: { cwd: selection.workspacePath } };
-      let preset = selection.permissionPreset;
+      let preset = 'read-only';
       const workspace = { id: selection.workspaceId, path: selection.workspacePath, title: 'Synthetic recovery workspace', sessionIds: [session.id] };
       const services = {
         workspaceRegistry: { get: (id) => id === workspace.id ? workspace : null, list: () => [workspace] },
-        permissionPresets: { catalog: () => ({ options: [{ value: selection.permissionPreset }] }),
-          resolve: () => selection.presetSpec, current: () => preset },
+        permissionPresets: { catalog: () => ({ options: [{ value: selection.permissionPreset }, { value: 'read-only' }] }),
+          resolve: (value) => value === 'read-only' ? { sandbox: 'read-only', approval: 'ask' } : selection.presetSpec,
+          current: () => preset },
       };
       const settings = createDshNativeSessionSettings({ agentRegistry: { get: (id) => id === session.id ? { id, session } : null },
         getService: (name) => services[name] });

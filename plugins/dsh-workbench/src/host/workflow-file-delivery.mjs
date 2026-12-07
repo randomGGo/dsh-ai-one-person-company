@@ -190,14 +190,18 @@ export function createWorkflowFileDeliveryInspector({ store, nativeSessionSettin
         const recovery = reviewPolicy?.failedReviewRecovery;
         if (recovery) {
           const choice = store.getManagedSessionExecutionChoice(reviewHandoffId);
+          const settings = choice?.nativeSessionSettings;
+          const selection = reviewPolicy.fileTools?.selection;
           if (!reviewer || !['starting','running'].includes(reviewer.execution.status)
             || !['active','paused'].includes(reviewParent.status) || reviewParent.expires_at <= Date.now()
             || !readGrant.allowDshFileTools || !['active','exhausted'].includes(readGrant.status) || readGrant.revokedAt || readGrant.expiresAt <= Date.now()
             || reviewStage.role !== 'reviewer' || recovery.sourceHandoffId !== sourceHandoffId || recovery.sourceSessionId !== sourceSessionId
             || recovery.sourceRequestId !== sourceRequestId || recovery.attempt !== attempt
             || choice?.nativeAuthorizationId !== readGrant.authorizationId || choice.nativeSessionSettingsInvalid
-            || nativeSessionSettings?.matches?.(reviewPolicy.fileTools.selection) !== true
-            || nativeSessionSettings?.verify?.({ selection: choice.nativeSessionSettings, sessionId: reviewer.execution.sessionId }) !== true
+            || settings?.permissionPreset !== 'read-only' || settings.presetSpec?.sandbox !== 'read-only'
+            || settings.workspaceId !== selection?.workspaceId || settings.workspaceCanonicalPath !== selection?.workspaceCanonicalPath
+            || nativeSessionSettings?.matches?.(selection) !== true
+            || nativeSessionSettings?.verify?.({ selection: settings, sessionId: reviewer.execution.sessionId }) !== true
             || JSON.stringify(requiredFiles) !== JSON.stringify(recovery.files.files.map((file) => file.path))) return unavailable;
           verifyFailedReviewRecoveryBinding(store, reviewPolicy, reviewHandoffId, { allowDecided: true });
           return { status: 'present', assurance: ASSURANCE, files: recovery.files.files.map((file) => ({ path: file.path, size: file.size, status: 'present' })) };
