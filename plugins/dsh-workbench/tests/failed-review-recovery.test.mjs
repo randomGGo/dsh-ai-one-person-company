@@ -77,7 +77,7 @@ async function fixture({ splitGrants = false, textOnly = false, remainingStep = 
     expiresAt: Date.now() + 3_600_000, maxModelRequests: splitGrants ? 5 : 16, maxDispatches: splitGrants ? 1 : 2 });
   const childId = workflow.get(root.id).steps[0].childHandoffId;
   store.db.prepare(`UPDATE workbench_handoffs SET execution_status='completed',execution_result_json=? WHERE id=?`)
-    .run(JSON.stringify({ summary: '合成文件已提交', metrics: [] }), childId);
+    .run(JSON.stringify({ summary: textOnly ? '合成文字已提交' : '合成文件已提交', metrics: [] }), childId);
   const executorGrantId = continuation.get(root.id).grantId;
   if (textOnly) store.db.prepare("UPDATE workbench_goal_workflow_continuations SET policy_json=json_set(policy_json,'$.finalTextReview',json('true')) WHERE grant_id=?")
     .run(executorGrantId);
@@ -207,6 +207,19 @@ describe('failed independent review recovery integration (synthetic only)', () =
     const later = f.workflow.get(f.root.id).steps[1];
     expect(later.status).toBe('dispatched');
     expect(f.deps.startHandoff.mock.calls).toEqual([[approved.handoffId], [later.childHandoffId]]);
+    const laterChild = f.store.getHandoff(later.childHandoffId);
+    expect(laterChild.snapshot.workflowContext.precedingStep).toMatchObject({ status: 'accepted', summary: '合成文字已提交',
+      resultDigest: step.attempts.at(-1).resultDigest });
+    f.store.db.prepare("UPDATE workbench_handoffs SET execution_status='completed',execution_result_json=? WHERE id=?")
+      .run(JSON.stringify({ summary: '后续步骤已写', metrics: [] }), laterChild.id);
+    await f.continuation.onTerminal(laterChild.id, { reliableTerminal: true });
+    const laterReview = f.store.getHandoff(f.workflow.get(f.root.id).steps[1].reviewAssignment.handoffId);
+    const getReviewPrompt = () => f.workflow.getTaskContextForPrompt({ handoff: laterReview,
+      sessionId: laterReview.execution.sessionId, requestId: laterReview.execution.requestId });
+    const packet = JSON.parse(getReviewPrompt().split('\n')[1]);
+    expect(packet.precedingStep).toMatchObject({ summary: '合成文字已提交', separateExecutionSession: true });
+    f.store.db.prepare("UPDATE workbench_goal_workflow_continuation_tasks SET session_id='changed-proof' WHERE handoff_id=?").run(approved.handoffId);
+    expect(getReviewPrompt).toThrow('goal-workflow-predecessor-grant-changed');
   });
   it('reopens only the failed review when its grant renews the completed executor grant', async () => {
     const f = await fixture({ splitGrants: true });

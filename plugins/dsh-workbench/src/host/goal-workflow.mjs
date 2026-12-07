@@ -913,6 +913,30 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     }
   }
 
+  function verifiedRetiredTextPredecessor(previous, source) {
+    const review = previous.review?.reviewTask;
+    if (previous.status !== 'accepted' || previous.review?.decision !== 'accept' || !review || !source) return false;
+    const row = store.db.prepare(`SELECT t.status, t.session_id, t.authorization_id, t.request_id, t.grant_id, t.review_round, g.policy_json
+      FROM workbench_goal_workflow_continuation_tasks t JOIN workbench_goal_workflow_continuations g ON g.grant_id=t.grant_id
+      WHERE t.handoff_id=? AND t.step_id=? AND t.attempt=? AND t.role='reviewer'`).get(review.handoffId, previous.id, previous.attempt);
+    const policy = row && JSON.parse(row.policy_json);
+    const recovery = policy?.failedReviewRecovery;
+    if (!recovery?.textOnly || recovery.sourceHandoffId !== source.id || recovery.reviewRound !== row.review_round
+      || row.status !== 'completed' || row.session_id !== review.sessionId) return false;
+    const completed = store.getHandoff(review.handoffId);
+    const authorization = store.getNativeTextAuthorization(review.handoffId);
+    const stage = authorization?.goalWorkflowStage;
+    if (completed?.execution.status !== 'completed' || completed.execution.queue?.state !== 'done'
+      || completed.agentId !== review.reviewerAgentId || completed.execution.sessionId !== review.sessionId
+      || completed.execution.requestId !== review.requestId || authorization?.authorizationId !== row.authorization_id
+      || !authorization.revokedAt || !stage?.finalTextReview || stage.grantId !== row.grant_id
+      || stage.rootHandoffId !== policy.rootHandoffId || stage.stepId !== previous.id || stage.attempt !== previous.attempt
+      || stage.role !== 'reviewer' || stage.agentId !== review.reviewerAgentId || stage.handoffId !== review.handoffId
+      || stage.requestId !== row.request_id) return false;
+    try { return verifyFailedReviewRecoveryBinding(store, policy, review.handoffId, { allowDecided: true }); }
+    catch { return false; }
+  }
+
   function getTaskContextForPrompt({ handoff, sessionId, requestId } = {}, readVerifiedWorkflowRunReports = null) {
     if (!handoff?.id) return null;
     const relation = get(handoff.id);
@@ -1015,7 +1039,9 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
             || source.execution.promptIntentAuthorizationId !== grant?.authorizationId
             || grant?.authorizationId !== workflowContext.precedingStep.sourceAuthorizationId
             || grant.handoffId !== source.id || grant.grantHandoffId !== source.id || grant.employeeId !== source.agentId
-            || grant.snapshotDigest !== sourceSnapshotDigest || grant.revokedAt || !['active', 'exhausted'].includes(grant.status)
+            || grant.snapshotDigest !== sourceSnapshotDigest
+            || !(grant.revokedAt ? textOnly && authorization.goalWorkflowStage && verifiedRetiredTextPredecessor(preceding, source)
+              : ['active', 'exhausted'].includes(grant.status))
             || grant.allowArchiveExcerpts !== false || grant.allowDshFileTools !== false) {
             throw new Error('goal-workflow-predecessor-grant-changed');
           }
@@ -1272,7 +1298,9 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           && source.execution.status === 'completed' && resultContentMatches
           && source.execution.promptIntentAuthorizationId === grant?.authorizationId
           && grant?.handoffId === source.id && grant.grantHandoffId === source.id && grant.employeeId === source.agentId
-          && grant.snapshotDigest === sourceSnapshotDigest && !grant.revokedAt && ['active', 'exhausted'].includes(grant.status)
+          && grant.snapshotDigest === sourceSnapshotDigest
+          && (grant.revokedAt ? actor.source === 'workflow-continuation' && verifiedRetiredTextPredecessor(previous, source)
+            : ['active', 'exhausted'].includes(grant.status))
           && grant.allowArchiveExcerpts === false && grant.allowDshFileTools === false) {
           precedingStep.summary = previous.result.summary;
           precedingStep.sourceAuthorizationId = grant.authorizationId;
